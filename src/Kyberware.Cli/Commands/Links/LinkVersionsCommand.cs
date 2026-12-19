@@ -1,0 +1,235 @@
+using System.CommandLine;
+using System.Globalization;
+
+using Kyberware.Cli.Http;
+using Kyberware.Cli.Infrastructure;
+using Kyberware.Cli.Links;
+using Kyberware.Cli.Output;
+using Kyberware.Cli.Rules;
+using Kyberware.Domain.Contracts;
+
+namespace Kyberware.Cli.Commands.Links;
+
+/// <summary>
+/// <c>kyberware links versions &lt;link&gt;</c>: the change history of a link, newest first
+/// (<c>GET /api/v1/links/{id}/versions</c>), or one version in full with <c>--version</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Versions are numbered from 1 without gaps, and the server returns only the newest ones (50 unless
+/// configured otherwise), so older versions exist exactly when the oldest returned one is above 1.
+/// </para>
+/// <para>
+/// A version's values come from its stored snapshot (<see cref="VersionSnapshot"/>). JSON and YAML
+/// print the versions as the server returned them, snapshot included.
+/// </para>
+/// </remarks>
+internal sealed class LinkVersionsCommand
+{
+    /// <summary>The help text of the command.</summary>
+    public const string Description = "Show the change history of a link, newest first.";
+
+    /// <summary>The largest <c>--limit</c>, and the limit sent to find one version.</summary>
+    public const int MaxLimit = 500;
+
+    /// <summary>The CSV columns.</summary>
+    private static readonly Column<LinkVersionSummary>[] CsvColumns =
+    [
+        new("version", version => version.Version.ToString(CultureInfo.InvariantCulture)),
+        new("changed_at", version => DisplayFormat.Iso(version.ChangedAt)),
+        new("changed_by", version => version.ChangedBy?.ToString("D", CultureInfo.InvariantCulture)),
+        new("change_note", version => version.ChangeNote),
+    ];
+
+    /// <summary>The <c>&lt;link&gt;</c> argument.</summary>
+    private readonly Argument<string?> _link = LinkOptionFactory.LinkArgument();
+
+    /// <summary><c>--domain &lt;host|id&gt;</c>.</summary>
+    private readonly Option<string?> _domain = LinkOptionFactory.Domain(LinkOptionFactory.LinkDomainDescription);
+
+    /// <summary><c>--limit &lt;n&gt;</c>.</summary>
+    private readonly Option<int?> _limit = new("--limit")
+    {
+        Description = "Show at most this many versions, from 1 to 500. The server returns at most its own limit, usually 50.",
+        HelpName = "n",
+    };
+
+    /// <summary><c>--version &lt;n&gt;</c>.</summary>
+    private readonly Option<int?> _version = new("--version")
+    {
+        Description = "Show one version in full: its values and routing rules.",
+        HelpName = "n",
+    };
+
+    /// <summary>Builds <c>kyberware links versions</c>.</summary>
+    /// <param name="services">The services the command runs with.</param>
+    /// <returns>The command.</returns>
+    public static Command Create(CliServices services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        LinkVersionsCommand versions = new();
+        Command command = new("versions", Description);
+        command.Arguments.Add(versions._link);
+        command.Options.Add(versions._domain);
+        command.Options.Add(versions._limit);
+        command.Options.Add(versions._version);
+        command.SetAction((parse, cancellationToken) =>
+        {
+            CliContext context = new(services, parse);
+            return CommandRunner.RunAsync(context, token => versions.RunAsync(context, token), cancellationToken);
+        });
+        return command;
+    }
+
+    /// <summary>Shows the versions, or one version.</summary>
+    /// <param name="context">The context of the invocation.</param>
+    /// <param name="cancellationToken">Cancels the command.</param>
+    /// <returns>The exit code.</returns>
+    private async Task<int> RunAsync(CliContext context, CancellationToken cancellationToken)
+    {
+        string reference = context.Parse.GetValue(_link) ?? string.Empty;
+        string? domainText = context.Parse.GetValue(_domain);
+        int? limit = context.Parse.GetValue(_limit);
+        int? number = context.Parse.GetValue(_version);
+
+        if (limit is not null && number is not null)
+        {
+            throw new CliException("Use either --limit or --version, not both.", ExitCodes.Usage);
+        }
+
+        if (limit is int given && (given < 1 || given > MaxLimit))
+        {
+            throw new CliException("--limit must be between 1 and 500.", ExitCodes.Usage);
+        }
+
+        if (number is < 1)
+        {
+            throw new CliException("--version must be 1 or more.", ExitCodes.Usage);
+        }
+
+        ResolvedProfile profile = await context.ResolveProfileAsync(requireCredential: true, cancellationToken);
+        KyberwareApiClient api = context.CreateApiClient(profile);
+        ResolvedLink resolved = await new LinkResolver(api, new DomainResolver(api)).ResolveAsync(reference, domainText, cancellationToken);
+        LinkResponse link = resolved.Link;
+
+        int? sent = number is null ? limit : MaxLimit;
+        Dictionary<string, string?>? query = sent is int size
+            ? new Dictionary<string, string?>(StringComparer.Ordinal) { ["limit"] = size.ToString(CultureInfo.InvariantCulture) }
+            : null;
+        PagedResponse<LinkVersionSummary> page =
+            await api.GetAsync<PagedResponse<LinkVersionSummary>>(LinkApi.Versions(link.Id), query, cancellationToken);
+        IReadOnlyList<LinkVersionSummary> items = page.Items;
+
+        if (number is int wanted)
+        {
+            return ShowVersion(context, resolved, items, wanted);
+        }
+
+        Column<LinkVersionSummary>[] columns = context.Output.Format == OutputFormat.Csv
+            ? CsvColumns
+            : TableColumns(context.LocalTimeZone);
+        context.Output.WriteList(items, columns, "Link " + LinkDisplay.ShortLink(link) + " has no versions.");
+
+        int oldest = items.Count > 0 ? items.Min(version => version.Version) : 1;
+        if (oldest > 1)
+        {
+            context.Output.Info(oldest == 2
+                ? "Version 1 is older than the server returns."
+                : "Versions 1 to " + (oldest - 1).ToString(CultureInfo.InvariantCulture) + " are older than the server returns.");
+        }
+
+        return ExitCodes.Success;
+    }
+
+    /// <summary>Shows one version: its details and its routing rules.</summary>
+    /// <param name="context">The context of the invocation.</param>
+    /// <param name="resolved">The link.</param>
+    /// <param name="items">The versions the server returned.</param>
+    /// <param name="number">The version asked for.</param>
+    /// <returns>The exit code.</returns>
+    /// <exception cref="CliException">The version is not among the ones returned (exit code <see cref="ExitCodes.NotFound"/>).</exception>
+    private static int ShowVersion(CliContext context, ResolvedLink resolved, IReadOnlyList<LinkVersionSummary> items, int number)
+    {
+        string hint = "`kyberware links versions " + LinkDisplay.HintReference(resolved) + "` lists them.";
+        int newest = items.Count == 0 ? 0 : items.Max(candidate => candidate.Version);
+        if (number > newest)
+        {
+            throw new CliException(
+                "Link " + LinkDisplay.ShortLink(resolved.Link) + " has only " + newest.ToString(CultureInfo.InvariantCulture)
+                    + (newest == 1 ? " version." : " versions."),
+                ExitCodes.NotFound,
+                hint);
+        }
+
+        LinkVersionSummary? selected = items.FirstOrDefault(candidate => candidate.Version == number);
+        if (selected is null)
+        {
+            throw new CliException(
+                "Version " + number.ToString(CultureInfo.InvariantCulture) + " is older than the newest "
+                    + items.Count.ToString(CultureInfo.InvariantCulture) + " versions the server returns.",
+                ExitCodes.NotFound,
+                hint);
+        }
+
+        VersionSnapshot snapshot = VersionSnapshot.Read(selected.Snapshot);
+        if (context.Output.Format == OutputFormat.Csv)
+        {
+            // One row with snake_case columns and the server's times in ISO 8601, as every other CSV.
+            context.Output.WriteList<LinkVersionSummary>([selected], VersionCsvColumns(snapshot));
+            return ExitCodes.Success;
+        }
+
+        context.Output.WriteDetails(selected, LinkDetailRows.ForVersion(selected, snapshot, context.LocalTimeZone));
+        IReadOnlyList<string> routing = snapshot.Rules is { } rules
+            ? RuleDescriber.Describe(rules)
+            : ["The stored rules could not be read."];
+        context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, routing);
+        return ExitCodes.Success;
+    }
+
+    /// <summary>
+    /// The CSV columns of one version: the list columns, then the values of its snapshot
+    /// (<c>title,target_url,deeplink_path,tags,utm,is_active,starts_at,expires_at,expired_url,routing</c>),
+    /// with the tags and the UTM parameters (<c>key=value</c>, sorted by key) joined with <c>;</c> and the
+    /// times in ISO 8601. A value the snapshot does not hold is empty.
+    /// </summary>
+    /// <param name="snapshot">The values of the version.</param>
+    /// <returns>The columns.</returns>
+    private static Column<LinkVersionSummary>[] VersionCsvColumns(VersionSnapshot snapshot) =>
+    [
+        .. CsvColumns,
+        new("title", _ => snapshot.Title),
+        new("target_url", _ => snapshot.TargetUrl),
+        new("deeplink_path", _ => snapshot.DeeplinkPath),
+        new("tags", _ => string.Join(';', snapshot.Tags)),
+        new("utm", _ => snapshot.Utm is { Count: > 0 } utm
+            ? string.Join(';', utm.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value))
+            : null),
+        new("is_active", _ => snapshot.IsActive switch
+        {
+            true => "true",
+            false => "false",
+            null => null,
+        }),
+        new("starts_at", _ => snapshot.StartsAt is DateTimeOffset startsAt ? DisplayFormat.Iso(startsAt) : null),
+        new("expires_at", _ => snapshot.ExpiresAt is DateTimeOffset expiresAt ? DisplayFormat.Iso(expiresAt) : null),
+        new("expired_url", _ => snapshot.ExpiredUrl),
+        new("routing", _ => snapshot.Rules is { } rules ? RuleDescriber.Summary(rules) : null),
+    ];
+
+    /// <summary>
+    /// The table columns: <c>Version</c> (right-aligned), <c>Changed</c> (local time), <c>By</c> (the last 8
+    /// characters of the actor id: the ids are UUIDv7, whose first characters are a timestamp shared by
+    /// everything created in the same minute, while the end is random) and <c>Note</c>.
+    /// </summary>
+    /// <param name="zone">The zone times are shown in.</param>
+    /// <returns>The columns.</returns>
+    private static Column<LinkVersionSummary>[] TableColumns(TimeZoneInfo zone) =>
+    [
+        new("Version", version => version.Version.ToString(CultureInfo.InvariantCulture), AlignRight: true),
+        new("Changed", version => DisplayFormat.Timestamp(version.ChangedAt, zone)),
+        new("By", version => version.ChangedBy?.ToString("D", CultureInfo.InvariantCulture)[^8..]),
+        new("Note", version => LinkDetailRows.Text(version.ChangeNote)),
+    ];
+}

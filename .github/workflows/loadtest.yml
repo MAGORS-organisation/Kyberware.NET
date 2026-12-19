@@ -1,0 +1,143 @@
+# Load test — the k6 resolve profile against a compose stack built from this commit.
+#
+# release.yml runs the same profile as its k6 gate (the loadtest job), against the released images.
+# This workflow is the rehearsal before a tag, run by hand on the machine the release will use: both
+# images are built here from the checked-out commit, the stack starts from deploy/docker-compose.yml,
+# docker-compose.dev.yml and tests/load/compose.loadtest.yml, and tests/load/run-on-compose.sh seeds it and
+# runs tests/load/resolve.js straight against the edge. The thresholds inside resolve.js decide,
+# exactly as in the release.
+#
+# The machine is the runner input, else the repository variable KYBERWARE_LOADTEST_RUNNER, else a standard
+# runner (4 vCPU), which holds the steady scenario but cannot generate the 12 000/s spike next to the
+# stack. There is no pull-request trigger for that reason.
+#
+# Read-only: no registry login, no push.
+
+name: Load test
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: runs-on label (empty = KYBERWARE_LOADTEST_RUNNER, else ubuntu-latest)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loadtest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  k6:
+    name: k6 resolve profile (compose stack on the runner)
+    runs-on: ${{ inputs.runner || vars.KYBERWARE_LOADTEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    env:
+      COMPOSE_FILES: -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml -f tests/load/compose.loadtest.yml
+      KYBERWARE_EDGE_IMAGE: kyberware-edge:loadtest
+      KYBERWARE_CONTROL_IMAGE: kyberware-control:loadtest
+      KYBERWARE_DOMAIN: localhost
+      KYBERWARE_TLS: internal
+      # Caddy is the one service docker-compose.yml publishes; on a self-hosted machine with no
+      # inbound firewall the throw-away stack would otherwise face the network (Docker's own
+      # iptables rules bypass ufw, and the daemon's "ip" default does not reach compose networks).
+      KYBERWARE_HTTP_PORT: "127.0.0.1:8088"
+      KYBERWARE_HTTPS_PORT: "127.0.0.1:8443"
+      # Placeholders so that "Stack logs" and "Tear down" can interpolate the compose file even when
+      # the job fails before the throw-away-secrets step, which overrides all four for the real stack.
+      POSTGRES_PASSWORD: placeholder-overridden-before-the-stack-starts
+      VALKEY_PASSWORD: placeholder-overridden-before-the-stack-starts
+      KYBERWARE_MASTER_SECRET: placeholder-overridden-before-the-stack-starts-32chars
+      KYBERWARE_EDGE_SECRET: placeholder-overridden-before-the-stack-starts-edge-32
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The cache scopes are the ones the other workflows write; this one only reads them.
+      - name: Build kyberware-edge
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.edge
+          load: true
+          push: false
+          platforms: linux/amd64
+          tags: kyberware-edge:loadtest
+          cache-from: type=gha,scope=kyberware-edge
+
+      - name: Build kyberware-control
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.control
+          load: true
+          push: false
+          platforms: linux/amd64
+          tags: kyberware-control:loadtest
+          cache-from: type=gha,scope=kyberware-control
+
+      - name: Throw-away secrets for this stack
+        # The same five as the release gate: four the compose file requires, and the owner key the
+        # stack is seeded with (kyberware_ + 8 + _ + 43 characters). Random, masked, never reused.
+        run: |
+          pg="$(openssl rand -hex 24)"; vk="$(openssl rand -hex 24)"; ms="$(openssl rand -base64 48 | tr -d '\n')"; es="$(openssl rand -base64 48 | tr -d '\n')"
+          key="kyberware_$(openssl rand -hex 4)_$(openssl rand -hex 22 | cut -c1-43)"
+          echo "::add-mask::$pg"; echo "::add-mask::$vk"; echo "::add-mask::$ms"; echo "::add-mask::$es"; echo "::add-mask::$key"
+          echo "POSTGRES_PASSWORD=$pg" >> "$GITHUB_ENV"
+          echo "VALKEY_PASSWORD=$vk" >> "$GITHUB_ENV"
+          echo "KYBERWARE_MASTER_SECRET=$ms" >> "$GITHUB_ENV"
+          echo "KYBERWARE_EDGE_SECRET=$es" >> "$GITHUB_ENV"
+          echo "KYBERWARE_BOOTSTRAP_INITIAL_API_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Start the stack
+        run: |
+          export KYBERWARE_LOADTEST_EDGE_CPUS="$(nproc)"
+          echo "KYBERWARE_LOADTEST_EDGE_CPUS=$KYBERWARE_LOADTEST_EDGE_CPUS" >> "$GITHUB_ENV"
+          # A self-hosted machine may still hold the stack of an interrupted run.
+          docker compose $COMPOSE_FILES down --volumes --remove-orphans || true
+          docker compose $COMPOSE_FILES up -d --no-build --wait --wait-timeout 300
+          curl -fsS http://127.0.0.1:8080/healthz && echo " edge healthy"
+          curl -fsS http://127.0.0.1:8081/readyz  && echo " control ready"
+
+      - name: Set up k6
+        uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+        with:
+          k6-version: "2.4.0"
+
+      - name: Set up Node 22 (seeder)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: k6 — resolve load profile
+        run: |
+          rm -rf k6-out
+          status=0
+          KYBERWARE_API_KEY="$KYBERWARE_BOOTSTRAP_INITIAL_API_KEY" bash tests/load/run-on-compose.sh k6-out || status=$?
+          { echo "### k6 load profile"; echo; cat k6-out/report.md 2>/dev/null || echo "No report: the run stopped before k6."; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload k6 summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: k6-summary
+          path: k6-out/
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Stack logs (on failure)
+        if: ${{ failure() }}
+        run: docker compose $COMPOSE_FILES logs --no-color --tail 300
+
+      - name: Tear down
+        if: ${{ always() }}
+        run: docker compose $COMPOSE_FILES down --volumes --remove-orphans

@@ -1,0 +1,107 @@
+# =============================================================================
+# Android SDK (sdk/android) — :kyberware-sdk release AAR, its unit tests, and the :sample app.
+#
+# This workflow is the SDK's build check: `:kyberware-sdk:assembleRelease`, the unit tests and the sample
+# app are compiled on every change to sdk/android, so a compile error or a failing test shows up
+# here, not in a consumer's build.
+#
+# Gradle: sdk/android/gradle/wrapper/gradle-wrapper.properties exists but there is NO gradlew
+# script and NO gradle-wrapper.jar in the repository (a committed wrapper JAR is also a
+# supply-chain question). The version is read from the properties file and installed with
+# gradle/actions/setup-gradle, so the properties file stays the single source of truth.
+#
+# Toolchain (from sdk/android/gradle/libs.versions.toml and the module build files):
+#   AGP 9.3.1 (built-in Kotlin), Kotlin 2.4.21, compileSdk 35 (:kyberware-sdk) / 37 (:sample),
+#   JDK 17 (JavaVersion.VERSION_17).
+# =============================================================================
+name: Android SDK
+
+on:
+  pull_request:
+    paths:
+      - "sdk/android/**"
+      - ".github/workflows/sdk-android.yml"
+  push:
+    branches: [develop, master]
+    paths:
+      - "sdk/android/**"
+      - ".github/workflows/sdk-android.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build and unit-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GRADLE_OPTS: -Dorg.gradle.daemon=false
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+        with:
+          # AGP downloads anything else it needs once the licences are accepted; these are the
+          # components the modules declare (:kyberware-sdk compileSdk 35, :sample compileSdk 37; AGP 9.3
+          # needs build-tools 36 or later).
+          packages: platform-tools platforms;android-35 platforms;android-37.0 build-tools;37.0.0
+          accept-android-sdk-licenses: true
+          log-accepted-android-sdk-licenses: false
+
+      - name: Read Gradle version from the wrapper properties
+        id: wrapper
+        run: |
+          version="$(sed -n 's#.*gradle-\([0-9][0-9.]*\)-\(bin\|all\)\.zip.*#\1#p' sdk/android/gradle/wrapper/gradle-wrapper.properties)"
+          if [ -z "$version" ]; then
+            echo "::error file=sdk/android/gradle/wrapper/gradle-wrapper.properties::could not read distributionUrl"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Gradle $version"
+
+      - name: Set up Gradle ${{ steps.wrapper.outputs.version }}
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          gradle-version: ${{ steps.wrapper.outputs.version }}
+          # Only develop/master write the dependency cache; PRs read it.
+          cache-read-only: ${{ github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/master' }}
+
+      - name: Build SDK (release), run unit tests, build sample (debug)
+        working-directory: sdk/android
+        # AGP 9 creates unit-test tasks for the tested build type (debug) only.
+        run: gradle --no-daemon --stacktrace --warning-mode all :kyberware-sdk:assembleRelease :kyberware-sdk:testDebugUnitTest :sample:assembleDebug
+
+      - name: Upload AAR
+        if: ${{ success() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kyberware-sdk-android-aar-${{ github.sha }}
+          path: sdk/android/kyberware-sdk/build/outputs/aar/*.aar
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload unit-test reports
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kyberware-sdk-android-test-reports-${{ github.sha }}
+          path: |
+            sdk/android/kyberware-sdk/build/reports/tests/
+            sdk/android/kyberware-sdk/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 14

@@ -1,0 +1,133 @@
+# =============================================================================
+# Dependabot — defence against a compromised dependency: locked versions + Dependabot + review.
+#
+# Every ecosystem the repository actually contains. Pull requests target `develop` (the
+# integration branch; `master` is reserved for releases). Minor and patch updates are grouped
+# per ecosystem so a week's worth of bumps is one reviewable PR; majors stay individual.
+#
+# NuGet uses Central Package Management (Directory.Packages.props) with per-project
+# packages.lock.json — Dependabot updates both. Restore is not locked inside the updater
+# (Directory.Build.props skips RestoreLockedMode when DEPENDABOT=true), so it can rewrite the lock
+# files; CI's `dotnet restore --locked-mode` then checks every lock file in the pull request.
+# Dependabot rewrites the lock files of the projects that reference a package directly, but not of
+# projects that get it through a ProjectReference (dependabot-core #13950). If CI fails with NU1004,
+# check out the PR branch, run a plain `dotnet restore Kyberware.sln` with CI, GITHUB_ACTIONS and
+# TF_BUILD unset, and push the changed packages.lock.json files.
+# GitHub Actions are pinned to commit SHAs with a version comment; Dependabot keeps the SHA and the
+# comment in step.
+# =============================================================================
+version: 2
+
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Bratislava
+    target-branch: develop
+    open-pull-requests-limit: 5
+    labels: [dependencies, nuget]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      nuget-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /sdk/web
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Bratislava
+    target-branch: develop
+    open-pull-requests-limit: 5
+    labels: [dependencies, sdk-web]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      web-sdk-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Held until after 1.0. TypeScript 7 ships no JavaScript compiler API, which
+      # typescript-eslint (peer < 6.1) and tsup's declaration build need.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: gradle
+    directory: /sdk/android
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Bratislava
+    target-branch: develop
+    open-pull-requests-limit: 5
+    labels: [dependencies, sdk-android]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      android-minor-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Held on OkHttp 4.12.x, which upstream supports until 2028-08-31 with security backports.
+      # okhttp is a runtime dependency of the SDK, so the version pinned here becomes the floor in
+      # every customer app (Gradle picks the highest). okhttp-android 5.4 declares minCompileSdk 36
+      # and 5.5 declares 37 in its AAR metadata, which would force every app that updates the SDK
+      # to compile against Android 17. 5.x also adds androidx.startup to their manifest.
+      # Revisit by 2028-03-01, or earlier if the SDK moves to compileSdk 37 for its own reasons.
+      # Note: an ignore rule also suppresses security updates for these artifacts.
+      - dependency-name: "com.squareup.okhttp3:okhttp"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "com.squareup.okhttp3:mockwebserver"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: swift
+    directory: /sdk/ios
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Bratislava
+    target-branch: develop
+    open-pull-requests-limit: 5
+    labels: [dependencies, sdk-ios]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      ios-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Bratislava
+    target-branch: develop
+    open-pull-requests-limit: 5
+    labels: [dependencies, ci]
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      actions-minor-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /deploy/docker
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Bratislava
+    target-branch: develop
+    open-pull-requests-limit: 5
+    labels: [dependencies, docker]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      base-images-minor-patch:
+        update-types: [minor, patch]

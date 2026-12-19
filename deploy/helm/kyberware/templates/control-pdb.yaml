@@ -1,0 +1,21 @@
+{{- if .Values.control.pdb.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "kyberware.control.fullname" . }}
+  labels:
+    {{- include "kyberware.control.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.control.pdb.maxUnavailable }}
+  maxUnavailable: {{ .Values.control.pdb.maxUnavailable }}
+  {{- else }}
+  minAvailable: {{ .Values.control.pdb.minAvailable }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "kyberware.control.selectorLabels" . | nindent 6 }}
+{{- end }}

@@ -1,0 +1,504 @@
+using Kyberware.Control.Configuration;
+using Kyberware.Control.Identity;
+using Kyberware.Crypto;
+using Kyberware.Domain.Entities;
+using Kyberware.Persistence;
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+using Npgsql;
+
+namespace Kyberware.Control.Features.Bootstrap;
+
+/// <summary>
+/// Gives an empty installation its first tenant and its first owner key, and tells the identity module
+/// which tenant operates the instance.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>The secret.</b> The owner key is the one credential nobody can obtain any other way. The intended
+/// route is that the operator generates it and hands it in through
+/// <see cref="BootstrapOptions.InitialApiKey"/>, so it never has to leave the process at all. A key
+/// the engine mints itself leaves by exactly one route: the file named in
+/// <see cref="BootstrapOptions.ExportKeyPath"/> when that is set (written owner-only on Unix), or
+/// otherwise, only when explicitly allowed, a block on standard output marked
+/// <c>KYBERWARE BOOTSTRAP OWNER KEY</c>. With none of the three configured nothing is provisioned. It never goes through
+/// <see cref="ILogger"/>: the logging pipeline exports to OTLP collectors and log stores that keep it
+/// forever and show it to everybody with dashboard access. The log records only the key's non-secret
+/// prefix, so the operator can find and revoke it later.
+/// </para>
+/// <para>
+/// <b>The operator.</b> When <c>Kyberware:Control:InstanceTenantId</c> is not configured, the tenant found
+/// under <see cref="BootstrapOptions.DefaultTenantSlug"/> is reported to <see cref="KyberwareInstanceOperator"/>
+/// on every start — not only on the start that created it — so the first owner keeps the right to
+/// create tenants across restarts and configuration reloads.
+/// </para>
+/// <para>
+/// <b>Several replicas.</b> Two control-plane replicas starting on an empty database both see no
+/// tenant. The unique constraint on the tenant lets exactly one insert win; the loser recognises the
+/// unique violation, provisions nothing, prints nothing and just discovers the winner's tenant.
+/// </para>
+/// <para>
+/// <b>Failures are loud.</b> A database that cannot be reached is retried a few times and then
+/// reported at error level with what to do; it is never swallowed at debug level, which used to leave
+/// a fresh installation with no credential and no explanation.
+/// </para>
+/// </remarks>
+public sealed class ControlBootstrapService : IHostedService
+{
+    /// <summary>The marker an operator greps for in the container output.</summary>
+    public const string ConsoleMarker = "KYBERWARE BOOTSTRAP OWNER KEY";
+
+    /// <summary>What an operator does after changing the bootstrap configuration.</summary>
+    private const string RecreateAdvice =
+        "recreate kyberware-control so it reads the new value (Docker Compose: `docker compose up -d`, not "
+        + "`restart`; Helm: `helm upgrade`, or `kubectl rollout restart` after editing an existing Secret).";
+
+    private const string UniqueViolation = "23505";
+
+    private static readonly TimeSpan[] RetryDelays =
+        [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(6)];
+
+    private readonly IServiceScopeFactory _scopeFactory;
+    private readonly IOptionsMonitor<BootstrapOptions> _bootstrapOptions;
+    private readonly IOptionsMonitor<KyberwareControlOptions> _controlOptions;
+    private readonly KyberwareInstanceOperator _instanceOperator;
+    private readonly ILogger<ControlBootstrapService> _logger;
+    private readonly TextWriter _console;
+
+    /// <summary>Creates the bootstrap service.</summary>
+    /// <param name="scopeFactory">Creates the scope the database work runs in.</param>
+    /// <param name="bootstrapOptions">Bootstrap configuration.</param>
+    /// <param name="controlOptions">Control-plane configuration (the configured operator tenant).</param>
+    /// <param name="instanceOperator">Receives the operator tenant the bootstrap provisions or finds.</param>
+    /// <param name="logger">Logger. Never receives the secret.</param>
+    public ControlBootstrapService(
+        IServiceScopeFactory scopeFactory,
+        IOptionsMonitor<BootstrapOptions> bootstrapOptions,
+        IOptionsMonitor<KyberwareControlOptions> controlOptions,
+        KyberwareInstanceOperator instanceOperator,
+        ILogger<ControlBootstrapService> logger)
+        : this(scopeFactory, bootstrapOptions, controlOptions, instanceOperator, logger, Console.Out)
+    {
+    }
+
+    /// <summary>Creates the bootstrap service with an explicit standard output, for tests.</summary>
+    /// <param name="scopeFactory">Creates the scope the database work runs in.</param>
+    /// <param name="bootstrapOptions">Bootstrap configuration.</param>
+    /// <param name="controlOptions">Control-plane configuration (the configured operator tenant).</param>
+    /// <param name="instanceOperator">Receives the operator tenant the bootstrap provisions or finds.</param>
+    /// <param name="logger">Logger. Never receives the secret.</param>
+    /// <param name="console">Where the one-time key block is written.</param>
+    internal ControlBootstrapService(
+        IServiceScopeFactory scopeFactory,
+        IOptionsMonitor<BootstrapOptions> bootstrapOptions,
+        IOptionsMonitor<KyberwareControlOptions> controlOptions,
+        KyberwareInstanceOperator instanceOperator,
+        ILogger<ControlBootstrapService> logger,
+        TextWriter console)
+    {
+        _scopeFactory = scopeFactory ?? throw new ArgumentNullException(nameof(scopeFactory));
+        _bootstrapOptions = bootstrapOptions ?? throw new ArgumentNullException(nameof(bootstrapOptions));
+        _controlOptions = controlOptions ?? throw new ArgumentNullException(nameof(controlOptions));
+        _instanceOperator = instanceOperator ?? throw new ArgumentNullException(nameof(instanceOperator));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _console = console ?? throw new ArgumentNullException(nameof(console));
+    }
+
+    /// <inheritdoc />
+    public async Task StartAsync(CancellationToken cancellationToken)
+    {
+        BootstrapOptions options = _bootstrapOptions.CurrentValue;
+
+        if (!options.Enabled)
+        {
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                string source = _instanceOperator.IsConfigured ? "Kyberware:Control:InstanceTenantId" : "not set";
+                _logger.LogInformation("Bootstrap provisioning is disabled. The operator tenant is {Source}.", source);
+            }
+
+            return;
+        }
+
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await RunAsync(options, cancellationToken);
+                return;
+            }
+            catch (Exception exception) when (IsTransient(exception) && attempt < RetryDelays.Length
+                                              && !cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogWarning(
+                    "The database is not reachable yet (attempt {Attempt}); bootstrap retries in {Delay}.",
+                    attempt + 1,
+                    RetryDelays[attempt]);
+
+                await Task.Delay(RetryDelays[attempt], cancellationToken);
+            }
+            catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                _logger.LogError(
+                    exception,
+                    "Bootstrap could not run: the database is unreachable or not migrated. No tenant and "
+                    + "no owner key were provisioned, and the operator tenant is unknown until the next "
+                    + "start. Run the migration, make sure PostgreSQL is reachable, then restart kyberware-control.");
+                return;
+            }
+        }
+    }
+
+    /// <inheritdoc />
+    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Writes the one-time key block in the form the documentation tells operators to grep for.</summary>
+    /// <param name="console">Standard output.</param>
+    /// <param name="tenantSlug">Slug of the provisioned tenant.</param>
+    /// <param name="tenantId">Identifier of the provisioned tenant.</param>
+    /// <param name="token">The owner key.</param>
+    internal static void WriteKeyBlock(TextWriter console, string tenantSlug, Guid tenantId, string token)
+    {
+        string rule = new('=', 78);
+
+        console.WriteLine(rule);
+        console.WriteLine(ConsoleMarker + " — shown once, store it now");
+        console.WriteLine("  tenant: " + tenantSlug + " (" + tenantId.ToString() + ")");
+        console.WriteLine("  key:    " + token);
+        console.WriteLine("  Sign in with `kyberware login`, create a named owner key for everyday use");
+        console.WriteLine("  with `kyberware keys create`, then revoke this one with `kyberware keys revoke`.");
+        console.WriteLine(rule);
+        console.Flush();
+    }
+
+    /// <summary>Writes the key to a file only its owner can read.</summary>
+    /// <param name="path">Target path.</param>
+    /// <param name="token">The owner key.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when the file is written.</returns>
+    internal static async Task ExportKeyAsync(string path, string token, CancellationToken cancellationToken)
+    {
+        string? directory = Path.GetDirectoryName(path);
+
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        FileStreamOptions fileOptions = new()
+        {
+            Mode = FileMode.Create,
+            Access = FileAccess.Write,
+            Share = FileShare.None,
+        };
+
+        if (!OperatingSystem.IsWindows())
+        {
+            // Owner-only from the moment it exists, and again if it already existed with a wider mode,
+            // so the secret is never in a file anyone else can read.
+            fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        }
+
+        await using (FileStream stream = new(path, fileOptions))
+        await using (StreamWriter writer = new(stream))
+        {
+            await writer.WriteLineAsync(token.AsMemory(), cancellationToken);
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
+
+    private async Task RunAsync(BootstrapOptions options, CancellationToken cancellationToken)
+    {
+        using IServiceScope scope = _scopeFactory.CreateScope();
+        KyberwareDbContext db = scope.ServiceProvider.GetRequiredService<KyberwareDbContext>();
+
+        string slug = string.IsNullOrWhiteSpace(options.DefaultTenantSlug)
+            ? "default"
+            : options.DefaultTenantSlug.Trim().ToLowerInvariant();
+
+        bool anyTenants;
+        using (db.BeginCrossTenantScope("checking whether initial tenant bootstrap is needed"))
+        {
+            anyTenants = await db.Tenants.AcrossTenants().AnyAsync(cancellationToken);
+        }
+
+        if (!anyTenants)
+        {
+            string keyName = scope.ServiceProvider.GetRequiredService<IOptions<CryptoOptions>>().Value.ApiKeyPrefix;
+            FirstKeySource source = ResolveFirstKeySource(options, keyName);
+
+            switch (source)
+            {
+                case FirstKeySource.None:
+                    _logger.LogError(
+                        "No tenant exists and no first owner key was supplied, so nothing was provisioned and "
+                        + "nobody can sign in. Set Kyberware:Bootstrap:InitialApiKey to a key you generated "
+                        + "(KYBERWARE_BOOTSTRAP_INITIAL_API_KEY with Docker Compose, secrets.bootstrapOwnerKey in the "
+                        + "Helm chart), then " + RecreateAdvice);
+                    break;
+
+                case FirstKeySource.Malformed:
+                    _logger.LogError(
+                        "Kyberware:Bootstrap:InitialApiKey is not an API key this instance accepts: it must be "
+                        + "'{KeyName}_', 8 characters from A-Z a-z 0-9, '_' and 43 more from A-Z a-z 0-9. "
+                        + "Nothing was provisioned; fix the value, then " + RecreateAdvice,
+                        keyName);
+                    break;
+
+                default:
+                    await ProvisionAsync(scope.ServiceProvider, db, options, source, slug, cancellationToken);
+                    break;
+            }
+        }
+
+        await DiscoverOperatorAsync(db, slug, cancellationToken);
+    }
+
+    /// <summary>Where the first owner key comes from, decided from configuration alone.</summary>
+    /// <param name="options">Bootstrap configuration.</param>
+    /// <param name="keyName">
+    /// The name field an API key must carry to authenticate, <c>Kyberware:Crypto:ApiKeyPrefix</c>. A key with
+    /// another name would be stored and then refused at sign-in, locking the operator out for good.
+    /// </param>
+    /// <returns>
+    /// <see cref="FirstKeySource.Operator"/> for a key this instance would accept at sign-in,
+    /// <see cref="FirstKeySource.Malformed"/> for any other non-blank value — a key the operator meant to
+    /// supply is never silently replaced by a generated one — <see cref="FirstKeySource.Generated"/> when
+    /// a generated key has a way out (an export file or the opted-in console), and
+    /// <see cref="FirstKeySource.None"/> otherwise.
+    /// </returns>
+    internal static FirstKeySource ResolveFirstKeySource(BootstrapOptions options, string keyName)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        string? preset = options.InitialApiKey?.Trim();
+
+        if (!string.IsNullOrEmpty(preset))
+        {
+            // The name and the prefix are what authentication parses; the secret is held to the same
+            // alphabet, because a character outside it may not survive an HTTP header on the way back.
+            if (!KyberwareKeyCredentialReader.TryReadPrefix(preset, keyName, out _))
+            {
+                return FirstKeySource.Malformed;
+            }
+
+            ReadOnlySpan<char> secret = preset.AsSpan(preset.LastIndexOf(ApiKeyHasher.FieldSeparator) + 1);
+
+            foreach (char c in secret)
+            {
+                if (!Base62.Alphabet.Contains(c, StringComparison.Ordinal))
+                {
+                    return FirstKeySource.Malformed;
+                }
+            }
+
+            return FirstKeySource.Operator;
+        }
+
+        return !string.IsNullOrWhiteSpace(options.ExportKeyPath) || options.AllowConsoleSecretOutput
+            ? FirstKeySource.Generated
+            : FirstKeySource.None;
+    }
+
+    private async Task ProvisionAsync(
+        IServiceProvider services,
+        KyberwareDbContext db,
+        BootstrapOptions options,
+        FirstKeySource source,
+        string slug,
+        CancellationToken cancellationToken)
+    {
+        ApiKeyHasher hasher = services.GetRequiredService<ApiKeyHasher>();
+        ControlPrivacyOptions privacy = services.GetRequiredService<IOptions<ControlPrivacyOptions>>().Value;
+
+        Guid tenantId = _controlOptions.CurrentValue.InstanceTenantId is Guid configured && configured != Guid.Empty
+            ? configured
+            : Guid.NewGuid();
+
+        Tenant tenant = new()
+        {
+            Id = tenantId,
+            Slug = slug,
+            Name = string.IsNullOrWhiteSpace(options.DefaultTenantName) ? "Default Tenant" : options.DefaultTenantName.Trim(),
+            Status = "active",
+            ConsentMode = privacy.ConsentMode,
+        };
+
+        string? presetToken = options.InitialApiKey?.Trim();
+        string presetPrefix = string.Empty;
+        bool hasPresetToken = source == FirstKeySource.Operator
+            && ApiKeyHasher.TryReadPrefix(presetToken, out presetPrefix);
+
+        ApiKeyCredential credential =
+            hasPresetToken
+                ? hasher.CreateWithToken(presetToken!, presetPrefix)
+                : hasher.Create();
+
+        ApiKey apiKey = new()
+        {
+            TenantId = tenant.Id,
+            Name = string.IsNullOrWhiteSpace(options.InitialKeyName) ? "root-bootstrap" : options.InitialKeyName.Trim(),
+            Prefix = credential.Prefix,
+            Hash = credential.Hash,
+            Role = KyberwareRoles.Owner,
+            Scopes = [],
+        };
+
+        // A minted key is handed out BEFORE anything is stored. Committed first, a failed hand-out
+        // would leave a tenant whose only key nobody holds, and no later start would provision again.
+        bool exported = false;
+
+        if (!hasPresetToken && !string.IsNullOrWhiteSpace(options.ExportKeyPath))
+        {
+            try
+            {
+                await ExportKeyAsync(options.ExportKeyPath, credential.Token, cancellationToken);
+                exported = true;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                if (!options.AllowConsoleSecretOutput)
+                {
+                    _logger.LogError(
+                        exception,
+                        "Could not write the bootstrap key to {ExportPath}, and console secret output is disabled. "
+                        + "Nothing was provisioned; fix the path or set Kyberware:Bootstrap:InitialApiKey, then "
+                        + RecreateAdvice,
+                        options.ExportKeyPath);
+                    return;
+                }
+
+                // Development fallback: allow console emission only when explicitly opted into.
+                _logger.LogError(
+                    exception,
+                    "Could not write the bootstrap key to {ExportPath}; printing it to standard output instead.",
+                    options.ExportKeyPath);
+            }
+        }
+
+        try
+        {
+            using (db.BeginCrossTenantScope("provisioning initial bootstrap tenant and owner API key"))
+            {
+                db.Tenants.Add(tenant);
+                db.ApiKeys.Add(apiKey);
+                await db.SaveChangesAsync(cancellationToken);
+            }
+        }
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        {
+            // Another replica provisioned the instance a moment earlier. Nothing to print: its key is
+            // the key, and a file holding this replica's key would hold one that does not exist.
+            db.ChangeTracker.Clear();
+
+            if (exported)
+            {
+                TryDeleteExportedKey(options.ExportKeyPath!, credential.Token);
+            }
+
+            _logger.LogInformation("Another control-plane replica provisioned the instance; nothing to do.");
+            return;
+        }
+
+        string destination = hasPresetToken
+            ? "supplied by the operator in Kyberware:Bootstrap:InitialApiKey"
+            : exported
+                ? "written to " + options.ExportKeyPath
+                : "printed once to standard output under '" + ConsoleMarker + "'";
+
+        _logger.LogWarning(
+            "Bootstrap provisioned tenant {TenantSlug} ({TenantId}) and owner key {KeyPrefix}. The secret was "
+            + "{Destination}; it is not in this log. Revoke that key once a named owner key exists.",
+            tenant.Slug,
+            tenant.Id,
+            credential.Prefix,
+            destination);
+
+        // The operator already holds a supplied key, and an exported one is in its file: repeating
+        // either anywhere would only add a copy.
+        if (!hasPresetToken && !exported && options.AllowConsoleSecretOutput)
+        {
+            WriteKeyBlock(_console, tenant.Slug, tenant.Id, credential.Token);
+        }
+    }
+
+    /// <summary>
+    /// Removes an exported key that turned out not to be the instance's key, leaving the file
+    /// alone when another replica has already replaced it with the winning key.
+    /// </summary>
+    /// <param name="path">The export path.</param>
+    /// <param name="expectedToken">The token this replica wrote.</param>
+    private void TryDeleteExportedKey(string path, string expectedToken)
+    {
+        try
+        {
+            if (File.Exists(path) && string.Equals(File.ReadAllText(path).Trim(), expectedToken, StringComparison.Ordinal))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(
+                exception,
+                "Could not delete {ExportPath}, which holds a key that was never stored; delete it by hand.",
+                path);
+        }
+    }
+
+    private async Task DiscoverOperatorAsync(KyberwareDbContext db, string slug, CancellationToken cancellationToken)
+    {
+        if (_instanceOperator.IsConfigured)
+        {
+            return;
+        }
+
+        Guid? found;
+        using (db.BeginCrossTenantScope("discovering the operator tenant provisioned by bootstrap"))
+        {
+            found = await db.Tenants.AcrossTenants()
+                .Where(t => t.Slug == slug)
+                .Select(t => (Guid?)t.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        if (found is Guid operatorTenant)
+        {
+            _instanceOperator.Discovered(operatorTenant);
+
+            if (_logger.IsEnabled(LogLevel.Information))
+            {
+                _logger.LogInformation(
+                    "Operator tenant is {TenantSlug} ({TenantId}); its owners may manage tenants.",
+                    slug,
+                    operatorTenant);
+            }
+        }
+        else
+        {
+            _logger.LogWarning(
+                "No tenant with slug {TenantSlug} exists and Kyberware:Control:InstanceTenantId is not set, so no "
+                + "tenant may manage other tenants. Set Kyberware:Control:InstanceTenantId to the operator tenant.",
+                slug);
+        }
+    }
+
+    private static bool IsUniqueViolation(DbUpdateException exception) =>
+        exception.InnerException is PostgresException postgres
+        && string.Equals(postgres.SqlState, UniqueViolation, StringComparison.Ordinal);
+
+    private static bool IsTransient(Exception exception) =>
+        exception is NpgsqlException { IsTransient: true }
+        || exception is TimeoutException
+        || exception.InnerException is NpgsqlException { IsTransient: true }
+        || exception is InvalidOperationException { InnerException: NpgsqlException };
+}

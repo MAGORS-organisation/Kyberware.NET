@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kyberware webhook payload: link.updated",
+  "description": "A link's configuration changed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event",
+    "id",
+    "occurred_at",
+    "data"
+  ],
+  "properties": {
+    "event": {
+      "const": "link.updated",
+      "description": "Event type. Fixed for this schema."
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Delivery identifier the receiver uses for replay protection."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the underlying event happened, ISO 8601 with an offset."
+    },
+    "data": {
+      "type": "object",
+      "description": "Event payload. Every member is a string: the envelope is a flat string map on purpose, so a receiver never has to guess at a type it was not told about.",
+      "required": [
+        "link_id",
+        "domain_id",
+        "slug",
+        "version"
+      ],
+      "properties": {
+        "link_id": {
+          "type": "string",
+          "description": "Identifier of the link, as a decimal string.",
+          "pattern": "^-?[0-9]+$"
+        },
+        "domain_id": {
+          "type": "string",
+          "description": "Identifier of the domain that serves the link.",
+          "format": "uuid"
+        },
+        "slug": {
+          "type": "string",
+          "description": "The link's slug, normalized to lower case."
+        },
+        "version": {
+          "type": "string",
+          "description": "The link's version after the change, as a decimal string. It grows by one with every change, so a receiver that sees two events out of order keeps the higher one.",
+          "pattern": "^[0-9]+$"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Hot-path persistence: hand-written Dapper queries for the resolve path and
+    NpgsqlBinaryImporter (COPY) for batched click/SDK event writes.
+
+    Blocking I/O other than one cache hit and one DB query is forbidden here.
+
+    This assembly is kept ahead-of-time friendly on purpose: the edge
+    resolver is the component where AOT pays off, and one reflective dependency in
+    its data access would close that door. Consequences visible below and in the
+    code: no reflective configuration binder, no reflective JSON, and every row
+    mapped by hand from an NpgsqlDataReader rather than by Dapper's IL-emitting
+    materializer, which is not AOT-safe.
+  -->
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Kyberware.Persistence.Fast</PackageId>
+    <Description>Kyberware hot-path data access: Dapper link lookups, HybridCache-backed link store and NpgsqlBinaryImporter batch event writers.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kyberware.Domain\Kyberware.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Raw Npgsql only. Dapper was the original choice for this layer, but its object
+      materializer emits IL at run time and would forfeit the AOT profile above, so
+      every read goes through NpgsqlCommand and is mapped by ordinal in Links/,
+      WellKnown/ and Attribution/. The Dapper* class names are historical.
+    -->
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
+    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyberware.UnitTests" />
+  </ItemGroup>
+
+</Project>

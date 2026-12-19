@@ -1,0 +1,94 @@
+# =============================================================================
+# CLA — Contributor License Agreement gate (required on develop and master).
+#
+#   cla      Runs on every pull_request event. Checks out the TARGET base commit
+#            (never untrusted fork code!) to read .github/cla-signers.json and
+#            run .github/scripts/check-cla.py against the GitHub REST API,
+#            verifying every commit author, committer, PR opener, and
+#            Co-authored-by trailer.
+#   recheck  Runs when a contributor posts the CLA signature comment on an open
+#            pull request and triggers a rerun of the failed CLA workflow run so
+#            the required status check turns green automatically.
+# =============================================================================
+name: CLA
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  cla:
+    name: CLA
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out target base branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Check out head branch (same-repo bootstrap fallback only)
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+          persist-credentials: false
+
+      - name: Run CLA self-tests and verify pull request contributors
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if [ -f base/.github/scripts/check-cla.py ] && [ -f base/.github/cla-signers.json ]; then
+            root="base"
+          elif [ "$HEAD_REPO" = "$BASE_REPO" ] && [ -f head/.github/scripts/check-cla.py ]; then
+            root="head"
+          else
+            echo "::error::CLA verifier is missing on the target base branch." >&2
+            exit 1
+          fi
+          python3 "$root/.github/scripts/test_check_cla.py"
+          python3 "$root/.github/scripts/check-cla.py" check \
+            --signers "$root/.github/cla-signers.json"
+
+  recheck:
+    name: Re-run CLA on signature comment
+    if: >-
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request != null &&
+      contains(github.event.comment.body, 'I have read the CLA Document and I hereby sign the CLA')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out default branch verifier
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Trigger rerun of CLA check for pull request head
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/check-cla.py rerun

@@ -1,0 +1,114 @@
+# Kyberware Android SDK
+
+The Android SDK for [Kyberware](../../README.md), the self-hosted deep-linking and attribution service.
+It does three things:
+- asks once after an install which link brought the user in, using the Google Play install
+  referrer;
+- reports App Link opens;
+- batches events.
+
+MIT-licensed. Version `1.0.0-a1`, an alpha. Requires Android 6.0 (API 23) or later.
+
+## Install
+
+The library is not on Maven Central yet. Build it from this repository and publish it to your local
+Maven repository. You need:
+- JDK 17;
+- the Android SDK (`ANDROID_HOME`);
+- Gradle 9.9.2, the version `gradle/wrapper/gradle-wrapper.properties` names. The repository ships no
+  `gradlew`.
+
+```sh
+cd sdk/android
+gradle :kyberware-sdk:publishToMavenLocal -Pkyberware.sdk.version=1.0.0-a1
+```
+
+Then add it to your app:
+
+```kotlin
+// settings.gradle.kts
+dependencyResolutionManagement { repositories { mavenLocal(); google(); mavenCentral() } }
+
+// app/build.gradle.kts
+dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-a1") }
+```
+
+## Use
+
+Initialise the SDK in your `Application`. That lets it see the very first activity, so an App Link
+that cold-starts the app is reported as an open.
+
+```kotlin
+class App : Application() {
+    override fun onCreate() {
+        super.onCreate()
+        Kyberware.initialize(
+            this,
+            // The endpoint is the host that routes /v1/* to Kyberware's control plane: your link
+            // domain with the shipped Compose file and default chart values.
+            kyberwareConfig("https://go.example.com", "kybsdk_…") {
+                consent(KyberwareConsent.denied())   // until the user decides
+            },
+        )
+    }
+}
+```
+
+After the first launch, ask which link brought the user in. The first answer is cached and returned
+on every later call, so check whether you have already acted on it, or the app will route to the
+same screen on every launch:
+
+```kotlin
+lifecycleScope.launch {
+    val alreadyDelivered = Kyberware.shared.cachedLink?.matched == true
+    val link = Kyberware.resolve()
+    if (!alreadyDelivered && link.isDeterministic) {
+        // Route to link.link?.deeplinkPath. Check it against an allowlist of your own screens first.
+    }
+}
+```
+
+A match needs two things:
+- the tenant in consent mode `full`;
+- the user's attribution consent on the click (the interstitial asks for it) and in the app.
+
+Otherwise `resolve()` answers without a match.
+
+Hand App Link intents to the SDK, so that it can report them and give you the URL:
+
+```kotlin
+override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    Kyberware.handleIntent(intent)?.let { open -> /* route on open */ }
+}
+```
+
+The [sample app](sample) shows the complete flow, including consent and an allowlist for deep-link
+paths.
+
+### App Links
+
+1. Register the app with its package name and the SHA-256 fingerprint of its signing certificate:
+   `kyberware apps add android <package> --fingerprint <sha256>`. With Play App Signing, that is the
+   app signing key's certificate (Play Console › Test and release › App integrity), not the upload
+   key's.
+2. Kyberware then publishes `/.well-known/assetlinks.json` on your link domain.
+3. Declare the domain in an `intent-filter` with `android:autoVerify="true"`.
+
+## Privacy
+
+- **Events:** every event other than `link_open` is dropped at `track` time until analytics consent
+  is given (`KyberwareConsent`). This is the default; `requireAnalyticsConsentForEvents(false)` turns
+  it off.
+- **App Link opens:** a `link_open` is reported whatever the consent state, as a first-party
+  measurement of your own link. The server records it as a direct open.
+- **Attribution:** a resolve without attribution consent is answered without a match.
+- **Device signals:** they are attached only when `probabilisticSignals(true)` is set and attribution
+  consent was given.
+- **Install referrer:** read through Google Play's Install Referrer library.
+
+## Develop
+
+```sh
+gradle --no-daemon :kyberware-sdk:assembleRelease :kyberware-sdk:testDebugUnitTest :sample:assembleDebug
+```

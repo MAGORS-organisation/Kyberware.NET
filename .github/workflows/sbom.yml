@@ -1,0 +1,151 @@
+# =============================================================================
+# SBOM + CBOM — on pushes to the long-lived branches, on pull requests that change dependencies,
+# on dispatch and when a release calls it.
+#
+#   kyberware-dotnet.cdx.json      CycloneDX .NET tool over Kyberware.sln (test projects excluded)
+#   kyberware-web-sdk.cdx.json     `npm sbom` of sdk/web (production tree)
+#   kyberware-cbom.cdx.json        .github/scripts/cbom.py — the cryptographic inventory defined there
+#
+# Every document is validated against the CycloneDX JSON schema (.github/scripts/validate-cdx.py)
+# before it is uploaded. Container-image SBOMs are produced separately by BuildKit at release
+# (docker/build-push-action `sbom: true`) and attached to the image index.
+#
+# Reusable: release.yml calls it with the release version and attaches the artefact to the release.
+# =============================================================================
+name: SBOM
+
+on:
+  push:
+    branches: [develop, master]
+  pull_request:
+    paths:
+      - "**/packages.lock.json"
+      - "Directory.Packages.props"
+      - "**/package-lock.json"
+      - ".github/scripts/cbom.py"
+      - ".github/scripts/validate-cdx.py"
+      - ".github/workflows/sbom.yml"
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Product version to stamp into the documents (a leading "v" is stripped).
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbom-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_NOLOGO: "1"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  NUGET_XMLDOC_MODE: skip
+  CI: "true"
+
+jobs:
+  sbom:
+    name: Generate and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          v="${INPUT_VERSION#v}"
+          if [ -z "$v" ]; then
+            v="0.0.0-ci.${GITHUB_RUN_NUMBER}+${GITHUB_SHA::7}"
+          elif ! printf '%s' "$v" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?'; then
+            echo "::error::Invalid version input '$v' (expected SemVer)"
+            exit 2
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Stamping version $v"
+
+      - name: Set up .NET 11
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Restore (locked mode)
+        run: dotnet restore Kyberware.sln --locked-mode
+
+      - name: Install CycloneDX .NET tool
+        run: dotnet tool install --global CycloneDX --version 6.2.0
+
+      - name: .NET SBOM (CycloneDX 1.6 JSON)
+        env:
+          SBOM_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p sbom
+          dotnet-CycloneDX Kyberware.sln \
+            --output sbom --filename kyberware-dotnet.cdx.json \
+            --output-format Json --spec-version 1.6 \
+            --exclude-test-projects --disable-package-restore \
+            --set-name kyberware --set-version "$SBOM_VERSION" --set-type Application
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: npm SBOM (sdk/web)
+        # `npm sbom` reads the lock file (--package-lock-only), so no install is needed. The
+        # production tree is what ships; dev tooling is covered by the licence and audit jobs.
+        run: |
+          ( cd sdk/web           && npm sbom --sbom-format cyclonedx --sbom-type library     --omit dev --package-lock-only ) > sbom/kyberware-web-sdk.cdx.json
+
+      - name: CBOM (cryptographic bill of materials)
+        env:
+          SBOM_VERSION: ${{ steps.version.outputs.version }}
+        run: python3 .github/scripts/cbom.py --repo-root . --version "$SBOM_VERSION" --output sbom/kyberware-cbom.cdx.json
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Validate every document against the CycloneDX schema
+        run: |
+          python -m pip install --quiet "cyclonedx-python-lib[json-validation]==11.12.0"
+          python .github/scripts/validate-cdx.py sbom/*.cdx.json
+
+      - name: Summary
+        env:
+          SBOM_VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "### SBOM / CBOM ($SBOM_VERSION)"
+            echo
+            echo "| Document | specVersion | components |"
+            echo "|---|---|---|"
+            for f in sbom/*.cdx.json; do
+              python - "$f" <<'PY'
+          import json, sys
+          p = sys.argv[1]; d = json.load(open(p, encoding="utf-8"))
+          print(f"| `{p}` | {d.get('specVersion')} | {len(d.get('components') or [])} |")
+          PY
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: sbom/*.cdx.json
+          if-no-files-found: error
+          retention-days: 90

@@ -1,0 +1,58 @@
+# =============================================================================
+# Local development overrides, loaded only when named. Aspire-free: this is the plain compose stack,
+# nothing here depends on deploy/aspire. It is deliberately not called docker-compose.override.yml,
+# which `docker compose up` would merge on its own, production hosts included.
+#
+#   cp .env.example .env    # set KYBERWARE_DOMAIN=localhost, KYBERWARE_TLS=internal, POSTGRES_PASSWORD, VALKEY_PASSWORD,
+#                           # KYBERWARE_MASTER_SECRET, KYBERWARE_EDGE_SECRET and KYBERWARE_BOOTSTRAP_INITIAL_API_KEY
+#                           # (see .env.example) — or run setup-dev.sh / setup-dev.ps1, which does all of it
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+#
+# What it changes:
+#   - kyberware-edge, kyberware-control, postgres and valkey publish their ports on 127.0.0.1, so you can talk
+#     to the services over plain HTTP without Caddy:   http://localhost:8080  (edge)
+#                                                      http://localhost:8081  (control, for the CLI)
+#   - one edge replica (a published port cannot be shared by two containers)
+#   - Caddy still runs, on https://localhost with its own local CA (KYBERWARE_TLS=internal), because the
+#     /.well-known files only count over https — accept the certificate warning or install the CA
+#     from the caddy_data volume (/data/caddy/pki/authorities/local/root.crt).
+#   - Development environment: verbose errors, PublicScheme=http, tenant self-service on, no https
+#     requirement on OIDC metadata.
+#
+# PRODUCTION MUST NOT LOAD THIS FILE. Production is `docker compose up -d`, which never reads it.
+# =============================================================================
+
+services:
+
+  caddy:
+    environment:
+      KYBERWARE_DOMAIN: ${KYBERWARE_DOMAIN:-localhost}
+      KYBERWARE_TLS: internal
+
+  kyberware-edge:
+    ports:
+      - "127.0.0.1:8080:8080"
+    deploy:
+      replicas: 1
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      # Reverse-DNS bot verification needs outbound DNS to work; on a laptop behind a captive
+      # portal it only adds latency. It is ON in production.
+      Kyberware__Edge__BotDetection__ReverseDnsVerify: "false"
+
+  kyberware-control:
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Kyberware__Control__PublicScheme: http
+      Kyberware__Control__AllowTenantSelfService: "true"
+      Kyberware__Identity__Oidc__RequireHttpsMetadata: "false"
+
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  valkey:
+    ports:
+      - "127.0.0.1:6379:6379"

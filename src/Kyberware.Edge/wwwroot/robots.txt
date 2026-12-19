@@ -1,0 +1,10 @@
+# Kyberware edge.
+#
+# Short links are campaign infrastructure, not content: they must stay fetchable
+# by the social crawlers that build link previews and stay out of search
+# indexes. Disallow would break the preview, so indexing is suppressed per page
+# with <meta name="robots" content="noindex, nofollow"> instead, and the preview
+# page carries rel=canonical pointing to the short link URL itself.
+User-agent: *
+Allow: /
+Disallow: /.well-known/

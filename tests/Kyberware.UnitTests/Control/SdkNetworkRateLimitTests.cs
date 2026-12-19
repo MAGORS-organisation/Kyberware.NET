@@ -1,0 +1,116 @@
+using System.Threading.RateLimiting;
+
+using Kyberware.Control.Features.Attribution;
+
+using Microsoft.Extensions.Options;
+
+using Xunit;
+
+namespace Kyberware.UnitTests.Control;
+
+/// <summary>
+/// The per-installation limits of <c>/v1/resolve</c> and <c>/v1/events</c> are keyed on
+/// <c>install_id</c>, which the caller chooses. The per-network limits are what bounds a client that
+/// sends a fresh one every time, so they have to count across installations, stay separate per
+/// network and tenant, and be possible to switch off.
+/// </summary>
+public sealed class SdkNetworkRateLimitTests
+{
+    private const string NetworkA = "tenant-1|203.0.113.0/24";
+    private const string NetworkB = "tenant-1|198.51.100.0/24";
+
+    [Fact]
+    public async Task Resolve_FromOneNetwork_IsRefusedOnceItsBudgetIsSpent_WhateverTheInstallIds()
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions { ResolvePerNetworkPerMinute = 3 });
+
+        for (int i = 0; i < 3; i++)
+        {
+            using RateLimitLease granted = await limiters.AcquireResolveFromNetworkAsync(NetworkA, Ct);
+            Assert.True(granted.IsAcquired, "call " + i.ToString(System.Globalization.CultureInfo.InvariantCulture) + " is within the budget");
+        }
+
+        using RateLimitLease refused = await limiters.AcquireResolveFromNetworkAsync(NetworkA, Ct);
+        Assert.False(refused.IsAcquired);
+        Assert.NotNull(AttributionRateLimiters.RetryAfter(refused));
+
+        // Another network is not charged for the first one's traffic.
+        using RateLimitLease other = await limiters.AcquireResolveFromNetworkAsync(NetworkB, Ct);
+        Assert.True(other.IsAcquired);
+    }
+
+    [Fact]
+    public async Task Events_AreChargedPerEvent_AgainstTheNetwork()
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions { EventsPerNetworkPerMinute = 250 });
+
+        using (RateLimitLease first = await limiters.AcquireEventsFromNetworkAsync(NetworkA, 120, Ct))
+        {
+            Assert.True(first.IsAcquired);
+        }
+
+        using (RateLimitLease second = await limiters.AcquireEventsFromNetworkAsync(NetworkA, 120, Ct))
+        {
+            Assert.True(second.IsAcquired);
+        }
+
+        using RateLimitLease third = await limiters.AcquireEventsFromNetworkAsync(NetworkA, 120, Ct);
+        Assert.False(third.IsAcquired);
+    }
+
+    [Fact]
+    public async Task ABatchLargerThanTheNetworkLimit_IsCappedRatherThanThrowing()
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions { EventsBurstLimit = 120, EventsPerNetworkPerMinute = 120 });
+
+        using RateLimitLease lease = await limiters.AcquireEventsFromNetworkAsync(NetworkA, 500, Ct);
+
+        Assert.True(lease.IsAcquired);
+    }
+
+    [Fact]
+    public async Task Zero_SwitchesTheNetworkLimitsOff()
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions { ResolvePerNetworkPerMinute = 0, EventsPerNetworkPerMinute = 0 });
+
+        for (int i = 0; i < 50; i++)
+        {
+            using RateLimitLease resolve = await limiters.AcquireResolveFromNetworkAsync(NetworkA, Ct);
+            using RateLimitLease events = await limiters.AcquireEventsFromNetworkAsync(NetworkA, 100, Ct);
+            Assert.True(resolve.IsAcquired && events.IsAcquired);
+        }
+    }
+
+    [Fact]
+    public void TheDefaults_AreValid_AndBoundARotatingClient()
+    {
+        var defaults = new AttributionRateLimitOptions();
+
+        Assert.True(new AttributionOptionsValidator().Validate(null, defaults).Succeeded);
+        Assert.InRange(defaults.ResolvePerNetworkPerMinute, 1, 10_000);
+        Assert.InRange(defaults.EventsPerNetworkPerMinute, defaults.EventsBurstLimit, 100_000);
+    }
+
+    [Theory]
+    [InlineData(-1, 6000)]
+    [InlineData(600, -1)]
+    [InlineData(600, 50)]
+    public void AnUnusableNetworkLimit_IsRefusedAtStartup(int resolvePerMinute, int eventsPerMinute)
+    {
+        var options = new AttributionRateLimitOptions
+        {
+            ResolvePerNetworkPerMinute = resolvePerMinute,
+            EventsPerNetworkPerMinute = eventsPerMinute,
+        };
+
+        ValidateOptionsResult result = new AttributionOptionsValidator().Validate(null, options);
+
+        Assert.True(result.Failed);
+        Assert.Contains("PerNetworkPerMinute", result.FailureMessage, StringComparison.Ordinal);
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static AttributionRateLimiters Limiters(AttributionRateLimitOptions options) =>
+        new(Options.Create(options));
+}

@@ -1,0 +1,472 @@
+# Kyberware
+
+Minimalist, high-performance self-hosted deep linking and attribution engine built with .NET 11, EF Core 11, and PostgreSQL.
+
+Kyberware runs short links on your own domain. It routes each visitor to a mobile app, an app store, or a web page. It publishes the association files that iOS Universal Links and Android App Links require. It also tells a newly installed app which short link brought the visitor in (deferred deep link).
+
+Kyberware serves teams that want full ownership of their routing infrastructure and visitor data. It replaces discontinued services, such as Firebase Dynamic Links. It does not send click data to third-party vendors.
+
+> **NOTICE — Alpha Release (`1.0.0-a1`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API, configuration, and behavior can change before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
+
+---
+
+## Business Architecture
+
+**Target audience:** Engineering Leads, Product Managers, and SaaS Operators
+
+```text
++---------------------------------------------------------------------------------------------------+
+|                                   KYBERWARE BUSINESS ECOSYSTEM                                    |
++---------------------------------------------------------------------------------------------------+
+|                                                                                                   |
+|  [ TARGET USERS ]                                                                                 |
+|  +-----------------------+    +----------------------------+    +------------------------------+  |
+|  |   Mobile Developers   |    |  Product & Growth Teams    |    |  Enterprise / SaaS Operators |  |
+|  |  (Firebase Dynamic    |    |  (Campaigns, A/B splits,   |    |  (Custom domains, SLA,       |  |
+|  |   Links replacement)  |    |   conversion attribution)  |    |   strict GDPR isolation)     |  |
+|  +-----------+-----------+    +-------------+--------------+    +--------------+---------------+  |
+|              |                              |                                  |                  |
+|              +------------------------------+----------------------------------+                  |
+|                                             |                                                     |
+|                                             v                                                     |
+|  [ CORE VALUE PROPOSITION ]                                                                       |
+|  +---------------------------------------------------------------------------------------------+  |
+|  |  1. Full Data Ownership: Self-hosted infrastructure with strict tenant consent gates.       |  |
+|  |  2. Low-Latency Routing: Universal Links, App Links, web fallbacks, and QR code generation. |  |
+|  |  3. Deterministic & Probabilistic Attribution: install referrer, claim codes, login hints.  |  |
+|  |  4. Automation-First Management: Cross-platform CLI client (`kyberware`) and REST API.      |  |
+|  +----------------------------------------------+----------------------------------------------+  |
+|                                                 |                                                 |
+|                          +----------------------+----------------------+                          |
+|                          |                                             |                          |
+|                          v                                             v                          |
+|  [ DEPLOYMENT & LICENSING MODELS ]                                                                |
+|  +-----------------------------------------------+   +-----------------------------------------+  |
+|  |            OPEN-SOURCE (Self-Hosted)          |   |        COMMERCIAL / ENTERPRISE          |  |
+|  |  - Engine License: AGPL-3.0-only              |   |  - Dual-licensing ready (CLA protected) |  |
+|  |  - Client SDKs: MIT (for closed-source apps)  |   |  - Multi-tenant isolation & custom host |  |
+|  |  - Deployment: Docker Compose or Helm         |   |  - Support, LTS, and dedicated hosting  |  |
+|  +-----------------------------------------------+   +-----------------------------------------+  |
+|                                                                                                   |
++---------------------------------------------------------------------------------------------------+
+```
+
+---
+
+## Application Architecture
+
+**Target audience:** System Architects and Backend Engineers
+
+```text
++---------------------------------------------------------------------------------------------------+
+|                                     EXTERNAL CLIENTS & INPUTS                                     |
+|  +-------------------------+    +---------------------------+    +-----------------------------+  |
+|  |        Visitors         |    |    Mobile & Web Apps      |    |   Operators & Automation    |  |
+|  |  (iOS, Android, Web,    |    |   (Swift, Kotlin, and     |    |   (kyberware single-file    |  |
+|  |   social crawlers)      |    |    TypeScript SDKs)       |    |    CLI, CI/CD, REST API)    |  |
+|  +------------+------------+    +-------------+-------------+    +--------------+--------------+  |
+|               |                               |                                 |                 |
++---------------|-------------------------------|---------------------------------|-----------------+
+                | HTTPS / HTTP/3                | HTTPS (/v1/*)                   | HTTPS (/api/*)
+                v                               v                                 v
++---------------------------------------------------------------------------------------------------+
+|                                   EDGE & GATEWAY LAYER (CADDY)                                    |
+|  +---------------------------------------------------------------------------------------------+  |
+|  |  Caddy Reverse Proxy & Load Balancer                                                        |  |
+|  |  - Terminates TLS (HTTP/1.1, HTTP/2, HTTP/3) and issues automatic ACME certificates         |  |
+|  |  - Routes /api/*, /v1/*, /abuse-reports/*, and /.well-known/jwks.json to the control plane  |  |
+|  |  - Routes all other custom domain traffic to the edge nodes (blocks /metrics externally)    |  |
+|  +----------------------------------+-----------------------------------+----------------------+  |
+|                                     |                                   |                         |
++-------------------------------------|-----------------------------------|-------------------------+
+                                      |                                   |
+          +---------------------------+                                   +-----------------------+
+          | (Hot Path - low latency)                                      | (Control Path)        |
+          v                                                               v                       |
++---------------------------------------------------+   +-----------------------------------------+ |
+|  EDGE NODE: KYBERWARE-EDGE (xN replicas)          |   |  CONTROL PLANE: KYBERWARE-CONTROL       | |
+|  (.NET 11 Minimal APIs - Stateless)               |   |  (.NET 11 - Management & Ingestion)     | |
+|  +---------------------------------------------+  |   |  +-----------------------------------+  | |
+|  | - L1 In-Process Memory Cache (HybridCache)  |  |   |  | - Management API (Tenants, Links) |  | |
+|  | - Platform Routing & Interstitial Engine    |  |   |  | - SDK Ingestion (/v1/*)           |  | |
+|  | - /.well-known/* (AASA & assetlinks.json)   |  |   |  | - Attribution & Consent Engine    |  | |
+|  | - Open Graph Previews (stored metadata)     |  |   |  | - Background Workers & Outbox     |  | |
+|  | - QR Code Generator (SVG / PNG)             |  |   |  | - SSRF-Guarded Webhooks & Checks  |  | |
+|  +----+------------------------------------+---+  |   |  +----+----------------------+-------+  | |
++-------|------------------------------------|------+   +-------|----------------------|----------+ |
+        |                                    |                  |                      |            |
+        | (Read L2)                          | (Read L3 /       | (Read / Write        | (Read      |
+        v                                    |  Batch COPY)     |  Primary + Outbox)   |  Analytics)|
++--------------------------------------------|------------------|----------------------|------------+
+|                                       DATA & CACHE LAYER                                          |
+|  +-------------------------------+         |     +------------v------------+   +-----v---------+  |
+|  |        VALKEY 8 (Cache)       |<--------+---->|  POSTGRESQL 16+ (19)    |   |  CLICKHOUSE   |  |
+|  |  - L2 distributed link cache  |               |  (Source of Truth)      |   |  (Optional)   |  |
+|  |  - Shared rate-limit counters |               |  - Tenants, links, keys |   |  - Read-only  |  |
+|  |  - Replay guard & Pub/Sub     |               |  - Raw events & outbox  |   |  - OLAP views |  |
+|  +-------------------------------+               +------------+------------+   +---------------+  |
++---------------------------------------------------------------|-----------------------------------+
+                                                                | (Signed Webhooks)
+                                                                v
+                                                   +-------------------------+
+                                                   |  EXTERNAL ENDPOINTS     |
+                                                   |  (attribution.created)  |
+                                                   +-------------------------+
+```
+
+Kyberware runs as two ASP.NET Core services on .NET 11 behind Caddy (or a Kubernetes Ingress):
+
+- **`kyberware-edge` (edge node):** Answers every visitor request. It resolves short links and serves redirects, interstitials, Open Graph previews, QR codes, and association files. It renders Open Graph previews from stored metadata and makes no outbound HTTP calls. It uses `CreateSlimBuilder` and plain Npgsql commands, not Entity Framework Core. Its load profile targets a p95 latency under 25 ms and a p99 latency under 50 ms at 2,000 resolves per second.
+- **`kyberware-control` (control plane):** Manages tenants, custom domains, apps, short links, API keys, and SDK keys. It ingests SDK events under `/v1/*`, matches deferred deep links, delivers signed SSRF-guarded webhooks, and runs background jobs. Background jobs take PostgreSQL advisory locks so only one replica executes each job at a time.
+- **Security Hardening:** Both services run as a non-root user with diagnostics disabled (`DOTNET_EnableDiagnostics=0`). The shipped Docker Compose file and Helm chart mount their root filesystems as read-only, and edge nodes never receive `KYBERWARE_MASTER_SECRET`.
+
+---
+
+## How Kyberware Works
+
+1. **Create a short link:** Use the `kyberware` CLI client ([`docs/cli.md`](docs/cli.md)) or the management API. A short link holds a slug, a web target, an app path, and UTM parameters. It can also hold Open Graph metadata, a validity window, and routing rules.
+2. **Route the visitor:** The visitor opens the short link. If the device has the app, the operating system opens the app directly through Universal Links or App Links. If the app is absent, the edge node evaluates the request. The edge node redirects desktop browsers to the web target. Mobile browsers under an app-or-store rule receive an interstitial with an app button and a store fallback. Recognized social crawlers receive an Open Graph preview card.
+3. **Match the install:** The visitor opens the new app for the first time, and the client SDK calls `POST /v1/resolve`. The control plane connects the install to the prior click. It uses the Google Play install referrer, a six-character iOS claim code, or a web login hint. As an option, it can also use a probabilistic match on device signals. The control plane matches an install only when the tenant uses consent mode `full` and the visitor granted attribution consent.
+4. **Export and notify:** Inspect analytics with `kyberware stats` and `kyberware watch`. Export analytics as CSV or Parquet through the API or the CLI client. Your backend receives signed webhooks, for example `link.created`, `link.updated`, and `attribution.created`.
+
+---
+
+## Three-Tier Data Storage (L1, L2, L3)
+
+Kyberware stores link snapshots across three tiers to minimize latency and survive short database outages.
+
+| Tier | Technology | Storage Location | Scope | Default Lifetime | Function |
+|---|---|---|---|---|---|
+| **L1** | HybridCache (.NET 11) | RAM of one edge node | Single replica | 30 s (`L1Seconds`) | Answers frequent link lookups without network hops |
+| **L2** | Valkey 8 | RAM of Valkey server | All replicas | 10 min (`L2Minutes`) | Serves newly started replicas and absorbs traffic spikes |
+| **L3** | PostgreSQL 16+ (19 in Compose) | Disk | Global | Persistent | Acts as the primary source of truth for all data |
+
+### Link Read Flow
+
+```text
+  click on go.example.com/summer
+      │
+      ▼
+  L1  in-process RAM of edge node ───────── hit ───────────▶ return response
+      │ miss
+      ▼
+  L2  Valkey shared cache ───────────────── hit ───────────▶ store in L1, return response
+      │ miss
+      ▼
+  L3  PostgreSQL single query ─────────────────────────────▶ store in L2 & L1, return response
+```
+
+- **Snapshot Keys:** The edge node caches each short link under `lnk:{host}:{slug}`, domain branding under `dom:{host}`, and association files for 15 minutes. Entries carry `tenant:{id}` and host tags for targeted invalidation.
+- **Negative Cache:** Unknown slugs cache as misses for 15 seconds. Networks (`/24` IPv4 or `/48` IPv6) that exceed their miss budget receive HTTP `429` and then `404` responses for 15 minutes.
+- **Cache Invalidation:** When you update a short link or a custom domain, the control plane writes the change to PostgreSQL. Then it removes the affected Valkey keys and publishes an invalidation event on `kyberware:cache:invalidation`. Edge nodes subscribe to this channel and evict their L1 entries.
+- **Asynchronous Click Writes:** Edge nodes queue click events in RAM (up to 100,000 events, non-blocking `DropWrite`). They write the events to daily PostgreSQL partitions with binary `COPY`. An edge node writes a batch when it holds 5,000 rows or after 250 ms, whichever comes first.
+
+### Resilience During Outages
+
+| Unavailable Component | Operational Behavior | Degraded Behavior |
+|---|---|---|
+| **Valkey** | Edge nodes resolve short links from L1 and PostgreSQL. Rate limits fall back to local replica counters. | Replicas do not receive cache invalidations until L1 expires (30 s for links, 15 min for association files). Single-use consent token replay checks (`POST /_dl/consent`) fail closed. |
+| **PostgreSQL** | Edge nodes continue to resolve short links cached in L1 or L2 until expiration. | Uncached short links return HTTP `503`. Click events drop while PostgreSQL is unreachable. Control plane endpoints and SDK routes return HTTP `503`. |
+
+---
+
+## Solution Layout
+
+```text
+Kyberware.sln
+├── src/
+│   ├── Kyberware.Domain                 Shared kernel: entities, routing engine, consent gate (zero dependencies)
+│   ├── Kyberware.Crypto                 HKDF-SHA-256, slug permutation, Argon2id hashing, Ed25519/HMAC signing
+│   ├── Kyberware.Persistence            EF Core 11 model, migrations, and control plane repositories
+│   ├── Kyberware.Persistence.Fast       Hot path: plain Npgsql reads, binary COPY writers, HybridCache + Valkey
+│   ├── Kyberware.Analytics.Postgres     Analytics store: partitions, rollups, retention, CSV/Parquet export
+│   ├── Kyberware.Analytics.ClickHouse   Experimental read-only ClickHouse analytics query provider
+│   ├── Kyberware.Edge                   Edge node service (`kyberware-edge`)
+│   ├── Kyberware.Control                Control plane service (`kyberware-control`)
+│   └── Kyberware.Cli                    Cross-platform single-file CLI client (`kyberware`, docs/cli.md)
+├── tests/
+│   ├── Kyberware.UnitTests              Routing, consent, slugs, and crypto property tests (CsCheck)
+│   ├── Kyberware.ContractTests          OpenAPI, RFC 9457 problem-type, and webhook schema tests
+│   ├── Kyberware.SecurityTests          Open redirect, SSRF, tampering, enumeration, and tenant isolation tests
+│   ├── Kyberware.IntegrationTests       End-to-end tests against PostgreSQL 19 and Valkey 8 (Testcontainers)
+│   ├── Kyberware.Cli.Tests              CLI commands, credential stores, completion scripts, and exit codes
+│   ├── Kyberware.FuzzDriver             SharpFuzz driver for security fuzz targets
+│   └── load/                            k6 resolve load test profiles
+├── deploy/
+│   ├── docker/                          Dockerfiles for edge, control, and PostgreSQL 19 with pg_partman
+│   ├── docker-compose.yml               Single-server stack behind Caddy
+│   ├── helm/kyberware/                  Kubernetes Helm chart with NetworkPolicies
+│   └── aspire/Kyberware.AppHost         Local .NET Aspire orchestrator
+└── sdk/
+    ├── web/                             @kyberware/web (TypeScript — ESM, CJS, IIFE)
+    ├── android/                         net.kyberware:kyberware-sdk (Kotlin, API 23+)
+    └── ios/                             KyberwareSDK (Swift Package, iOS 15+)
+```
+
+---
+
+## Quick Start (Local Development)
+
+**Target audience:** Developers
+
+**Prerequisites:**
+
+- Docker Engine 24+ with Docker Compose v2.
+- The `kyberware` CLI client ([`docs/cli.md`](docs/cli.md#install)). As an alternative, install the .NET SDK 11 and run the CLI client from source (`dotnet run --project src/Kyberware.Cli --`).
+- Free TCP ports on `127.0.0.1`: `8080` (edge node), `8081` (control plane), `5432` (PostgreSQL), and `6379` (Valkey).
+- Free ports `80/TCP`, `443/TCP`, and `443/UDP` for Caddy. To use other ports, set `KYBERWARE_HTTP_PORT` and `KYBERWARE_HTTPS_PORT` in `deploy/.env`.
+
+### 1. Start the Local Stack
+
+1. Open the `deploy` directory.
+2. Run `./setup-dev.sh --build` on Linux or macOS, or `.\setup-dev.ps1 -Build` on Windows PowerShell.
+
+   The script generates `deploy/.env` with random secrets. It sets `KYBERWARE_DOMAIN=localhost` and `KYBERWARE_TLS=internal`. Then it builds the images and starts the stack. The file `docker-compose.dev.yml` binds the service ports to `127.0.0.1`.
+3. **Verification:** Run `curl -i http://localhost:8080/healthz` and `curl -i http://localhost:8081/healthz`. Both services must return HTTP `200`.
+
+### 2. Authenticate and Configure Your First Short Link
+
+On an empty database, the control plane creates the `default` tenant. It gives this tenant the bootstrap owner key from `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY` in `deploy/.env`.
+
+> **WARNING — Credential Security:** The bootstrap owner key grants full administrative control over the tenant. Create a named owner key and revoke `root-bootstrap` immediately after your first sign-in. Never commit `deploy/.env` to version control.
+
+1. Run `kyberware login --server http://localhost:8081`. At the prompt, paste the value of `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`.
+2. Create a named owner API key: `kyberware keys create --name <your-name> --role owner`.
+3. Sign in with the new key: `kyberware login --server http://localhost:8081`.
+4. Revoke the bootstrap owner key: `kyberware keys revoke root-bootstrap`.
+5. Register your custom domain: `kyberware domains add localhost`. As an alternative, run the interactive wizard `kyberware setup`.
+6. Register your iOS app: `kyberware apps add ios <bundle-id> --team-id <team-id> --store-id 123456789`.
+7. Register your Android app: `kyberware apps add android <package> --fingerprint <sha256>`.
+8. Create an SDK key for each app: `kyberware apps sdk-keys create <app>`.
+9. Create a short link: `kyberware links create https://example.com/welcome --app <bundle-id>`.
+10. If you need deferred deep links, set the consent mode of the tenant to `full`: `kyberware workspace edit --consent-mode full`.
+11. **Verification:** Open the short link in a browser, or run `kyberware links test <link>`. The short link must route to your target URL.
+
+---
+
+## Production Deployment
+
+**Target audience:** System Administrators
+
+> **NOTICE — Public HTTPS Requirement:** Apple and Google fetch association files only over HTTPS with a publicly trusted certificate. Universal Links and App Links do not verify when `KYBERWARE_TLS=internal`.
+
+### Option A: Single Server (Docker Compose)
+
+**Prerequisites:**
+
+- A Linux server with Docker Compose v2.
+- Open public ports `80/TCP`, `443/TCP`, and `443/UDP`.
+- A DNS record that points your custom domain to the IP address of the server.
+
+> **WARNING — Data Loss Risk:** The default Compose file ships `postgres:19` and mounts the PostgreSQL 18+ data path. If you set `POSTGRES_IMAGE` to PostgreSQL 16 or 17 in Compose, you will lose all database data when you run `docker compose down`. Keep PostgreSQL 18 or newer in Compose, or connect an external PostgreSQL 16+ server.
+
+> **WARNING — Key Loss:** Kyberware derives slug permutations and the webhook and token signing keys from `KYBERWARE_MASTER_SECRET`. It derives click IDs, IP hashes, and claim-code peppers from `KYBERWARE_EDGE_SECRET`. If you lose or change a secret, the new derived values do not agree with the values from before. A database backup cannot restore a lost secret. Back up both secrets together with your PostgreSQL backups ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
+
+1. Open the `deploy` directory.
+2. Copy `.env.example` to `.env`.
+3. Set every `REQUIRED` variable in `.env`: `KYBERWARE_DOMAIN`, `KYBERWARE_TLS` (your ACME e-mail), `POSTGRES_PASSWORD`, `VALKEY_PASSWORD`, `KYBERWARE_MASTER_SECRET`, and `KYBERWARE_EDGE_SECRET`. For the first start, also set `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`. `KYBERWARE_EDGE_SECRET` must differ from `KYBERWARE_MASTER_SECRET`.
+4. Run `docker compose up -d`.
+5. **Verification:** Open `https://<your-domain>/healthz`. The response must be HTTP `200`. After you register an iOS app, open `https://<your-domain>/.well-known/apple-app-site-association`. The response must be HTTP `200` with `application/json` content.
+
+### Option B: Kubernetes (Helm)
+
+**Prerequisites:** Kubernetes 1.29+, Helm 3.14+, an Ingress controller, and external PostgreSQL 16+ and Valkey 8 instances.
+
+1. Create `my-values.yaml` with your host, connection strings, and NetworkPolicy egress CIDRs:
+   ```yaml
+   ingress:
+     host: go.example.com
+   externalPostgres:
+     connectionString: "Host=pg.example.internal;Database=kyberware;Username=kyberware;Password=REPLACE_ME"
+   externalValkey:
+     connectionString: "valkey.example.internal:6379,password=REPLACE_ME"
+   networkPolicy:
+     postgres:
+       cidrs: ["10.20.0.0/24"]
+     valkey:
+       cidrs: ["10.20.1.0/24"]
+   ```
+2. Generate a bootstrap owner key and two secrets:
+   ```sh
+   owner_key="kyberware_$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 8)_$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 43)"
+   master_secret="$(openssl rand -base64 48)"
+   edge_secret="$(openssl rand -base64 48)"
+   ```
+   > **WARNING — Key Loss:** If you lose `master_secret` or `edge_secret`, a database backup cannot restore them (see the Key Loss warning in Option A). Copy the three values to secure storage before you continue.
+3. Install the chart:
+   > **CAUTION — Commas in `--set`:** `helm --set` splits a value at each comma. Put Valkey connection strings with commas in `my-values.yaml`, not in `--set`.
+   ```sh
+   helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a1 \
+     -f my-values.yaml \
+     --set secrets.masterSecret="$master_secret" \
+     --set secrets.edgeSecret="$edge_secret" \
+     --set secrets.bootstrapOwnerKey="$owner_key"
+   ```
+   To read the secrets from an existing Kubernetes Secret in production, add `-f deploy/helm/kyberware/values-production.yaml`.
+4. **Verification:** Run `kubectl get pods`. The migration job must show `Completed`. The `edge` and `control` pods must show `Running` and `Ready`.
+
+---
+
+## Operation and Maintenance
+
+**Target audience:** System Administrators
+
+The procedures in this section apply to the Docker Compose installation (Option A). For a Helm installation, back up your external PostgreSQL server with your own tools.
+
+### Data That Kyberware Keeps
+
+- **PostgreSQL (`postgres_data` volume):** The source of truth for tenants, short links, keys, events, and the outbox. Back it up.
+- **`deploy/.env`:** The secrets and passwords of the installation. Back it up.
+- **Valkey:** Cache entries, rate-limit counters, and replay guards only. The Compose file gives Valkey no volume, so a backup is not necessary.
+- **Caddy (`caddy_data` and `caddy_config` volumes):** TLS certificates and the local certificate authority. Caddy can issue new certificates, so a backup is optional.
+
+### Back Up the Database and the Secrets
+
+**Prerequisites:** A running stack and a shell on the server in the `deploy` directory.
+
+1. Run `docker compose exec -T postgres pg_dump -U kyberware -Fc kyberware > kyberware.dump`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values.
+
+   > **WARNING — Secret Exposure:** `deploy/.env` holds every secret of the installation. A person with a copy can forge tokens and webhook signatures. Keep each copy in encrypted storage with restricted access.
+2. Copy `kyberware.dump` and `.env` to secure storage outside the server.
+3. **Verification:** Run `docker compose exec -T postgres pg_restore --list < kyberware.dump`. The command must list the archive contents without an error.
+
+### Restore the Database
+
+**Prerequisites:**
+
+- A new server that meets the prerequisites of Option A.
+- The `deploy` directory of the same release. Run all commands in this directory.
+- `kyberware.dump` and `.env` from the same backup.
+
+1. Copy `.env` from the backup to `deploy/.env`.
+2. Start only PostgreSQL: `docker compose up -d postgres`.
+
+   > **WARNING — Data Loss Risk:** With `--clean`, `pg_restore` deletes the current objects of the target database. Restore only into a new installation.
+3. Restore the dump: `docker compose exec -T postgres pg_restore -U kyberware -d kyberware --clean --if-exists --no-owner < kyberware.dump`.
+4. Set the storage parameter of the `links` table again, because a dump can omit it: `docker compose exec -T postgres psql -U kyberware -d kyberware -c "ALTER TABLE links SET (autovacuum_vacuum_scale_factor = 0.02);"`.
+5. Start the stack: `docker compose up -d`.
+6. **Verification:** Open `https://<your-domain>/healthz`. The response must be HTTP `200`. Run `kyberware links list`. The list must show the short links from the backup.
+
+### Upgrade
+
+> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade.
+
+1. Back up the database and the secrets ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
+2. In `deploy/.env`, set `KYBERWARE_VERSION` to the new release.
+3. Run `docker compose pull`.
+4. Run `docker compose up -d`. The `migrate` service applies the database migrations before `kyberware-control` and `kyberware-edge` start.
+5. **Verification:** Run `docker compose ps -a`. The `migrate` service must show `Exited (0)`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+
+### Troubleshooting
+
+| Symptom | Cause | Remedy |
+|---|---|---|
+| Universal Links or App Links do not open the app. | `KYBERWARE_TLS=internal`. Apple and Google accept association files only over HTTPS with a publicly trusted certificate. | Set `KYBERWARE_TLS` to your ACME e-mail address and use a public custom domain. |
+| `kyberware domains verify localhost` fails. | `localhost` is an internal name. | No action is necessary in local development. Verify a public custom domain. |
+| `kyberware links qr <link>` fails against the local stack. | The local stack serves the edge node over plain HTTP on port `8080`. | Add `--edge-url http://localhost:8080`. |
+| Uncached short links and control plane routes return HTTP `503`. | PostgreSQL is not available. | Run `docker compose logs postgres`. Start PostgreSQL again with `docker compose up -d postgres`. |
+| `POST /_dl/consent` fails. | Valkey is not available, and the replay check fails closed. | Run `docker compose logs valkey`. Start Valkey again with `docker compose up -d valkey`. |
+| SDK requests return HTTP `429`. | The rate limits apply per `install_id` and caller network. Without forwarded headers, all clients share the network of the proxy. | Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs. |
+
+### Decommission and Erase the Data
+
+> **WARNING — Irreversible Data Loss:** `docker compose down -v` deletes the `postgres_data`, `caddy_data`, and `caddy_config` volumes. Without a backup, you cannot recover the data. If you must keep the data, make a final backup first.
+
+1. Open the `deploy` directory.
+2. Run `docker compose down -v`.
+3. Delete `deploy/.env` and each backup copy that you do not need.
+4. Remove the DNS records that point your custom domains to the server.
+5. **Verification:** Run `docker volume ls`. The list must not show the volumes of this stack that end with `postgres_data`, `caddy_data`, or `caddy_config`.
+
+---
+
+## SDK Integration
+
+**Target audience:** Mobile and Frontend Developers
+
+| Platform | Package | Minimum Version | Documentation |
+|---|---|---|---|
+| **Web** | `@kyberware/web` | ES2020+ (9.85 kB gzip IIFE) | [sdk/web/README.md](sdk/web/README.md) |
+| **Android** | `net.kyberware:kyberware-sdk` | Android 6.0 (API 23) | [sdk/android/README.md](sdk/android/README.md) |
+| **iOS** | `KyberwareSDK` (SwiftPM) | iOS 15.0 (Swift 6) | [sdk/ios/README.md](sdk/ios/README.md) |
+
+- **Authentication:** Configure each SDK with a publishable SDK key (`Authorization: Bearer kybsdk_...`). SDK keys can only call ingestion routes (`/v1/resolve`, `/v1/resolve-link`, `/v1/events`, `/v1/login-hints`) and cannot access `/api/v1/*`.
+- **Endpoint URL:** Set the SDK endpoint to the host that routes `/v1/*` to `kyberware-control`. By default, this host is your custom domain. With `values-production.yaml`, it is `ingress.controlHost`.
+
+---
+
+## Management API Reference
+
+- **OpenAPI Specification:** [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json).
+- **Interactive Reference:** The control plane serves `/openapi/v1.json` and `/scalar/v1` on port `8081` in the `Development` environment. In other environments, it serves them only when `Kyberware:Control:ExposeApiDocs` is `true`. By default, the public custom domain does not expose them.
+- **Authentication:** Send `Authorization: Bearer kyberware_...` with a scoped API key, or sign in through OIDC SSO in the CLI client (`kyberware login --sso`).
+- **Error Format:** The API returns all errors as RFC 9457 Problem Details with types under `https://kyberware.net/problems/`.
+- **Idempotency:** Mutation routes on links, templates, domains, apps, tenants, and keys accept an `Idempotency-Key` header. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, and privacy erasure do not accept `Idempotency-Key`.
+
+---
+
+## Privacy and Data Lifecycle
+
+- **Tenant Consent Modes:**
+  - `off`: Stores no per-click data.
+  - `aggregate_only` (default): Counts clicks and installs, but does not connect them.
+  - `full`: Matches clicks to installs only when the visitor grants attribution consent on the interstitial or via the `dl_consent` query parameter.
+- **IP Address Storage:** `KYBERWARE_IP_STORAGE` restricts client IP derivation (`none`, `hash_only` [default, daily rotated salt], `prefix`, or `full`). By default, Kyberware does not store raw IP addresses.
+- **SDK Consent Enforcement:** Without analytics consent, SDKs drop all behavioural events except first-party `link_open` measurements. Without attribution consent, `/v1/resolve` returns no match and sends no device signals.
+- **Data Erasure:** `kyberware privacy erase <install-id>` (`DELETE /api/v1/privacy/installs/{installId}`) deletes the `installs`, `attributions`, and `sdk_events` rows of that `install_id` in PostgreSQL. It also replaces `install_id` with `[erased]` in the stored `webhook_deliveries` payloads. The erasure does not reach copies outside PostgreSQL: payloads that external webhook endpoints received, and data that you copied to ClickHouse.
+- **Data Export:** `kyberware export` (`GET /api/v1/exports/tenant`) downloads a ZIP archive with the tenant configuration, attribution records, abuse reports, and audit logs.
+
+---
+
+## Known Limitations
+
+- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.0, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0`.
+- **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
+- **SDK Registry Distribution:** The project does not publish the SDKs to npm or Maven Central yet. CocoaPods trunk is read-only, so the project does not use it. Build the Web and Android packages from `sdk/`. Add `KyberwareSDK` through SwiftPM from this repository.
+- **Tenant Self-Service:** A change of the tenant name or the consent mode requires an instance operator key. The API has no `PATCH /api/v1/tenants/me` endpoint yet (see [docs/cli.md](docs/cli.md#instance-operator)).
+- **GeoIP Database:** Country routing rules and geographic breakdowns require a MaxMind GeoLite2 or GeoIP2 database from the operator (`KYBERWARE_GEOIP_PATH`).
+- **ClickHouse Provider:** The ClickHouse provider is experimental and strictly read-only. Kyberware does not register `ClickHouseEventSink` for writes. Kyberware writes click events and SDK events to PostgreSQL. The operator manages the replication to ClickHouse (see [docs/clickhouse-sync.md](docs/clickhouse-sync.md)).
+- **Database Outages:** During a PostgreSQL outage, edge nodes resolve cached short links only until the L1 (30 s) and L2 (10 min) entries expire. Edge nodes drop the click events of the outage.
+- **SDK Rate Limits:** `/v1/resolve` defaults to 600 requests/min and `/v1/events` defaults to 6,000 requests/min per `install_id` and caller network (`/24` or `/48`). Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs.
+- **Single-Domain TLS/Ingress:** Docker Compose (`Caddyfile`) and Helm (`ingress.host`) configure automatic TLS and routing for one primary custom domain. Additional custom domains need manual Caddy or Ingress rules until version `1.1`.
+- **Firebase Dynamic Links Migration:** Kyberware has no dedicated bulk importer for Firebase Dynamic Links yet. To migrate `app_or_store` routing rules, use the CSV link import with a link template.
+- **Initial Consent Mode Variable:** `KYBERWARE_CONSENT_MODE` applies only when the control plane creates the first tenant at the first start. To change the consent mode of an existing tenant, run `kyberware workspace edit --consent-mode full`.
+- **Deferred Deep Links and `store_only`:** Use `app_or_store` routing rules for deferred deep links. A `store_only` rule always redirects to the store. It does not show the zero-JS consent prompt or an iOS claim code.
+- **Local Development Caveats:** `kyberware domains verify localhost` fails because `localhost` is an internal name. With the local HTTP Compose stack, `kyberware links qr <link>` requires `--edge-url http://localhost:8080`.
+- **Valkey-Optional Helm Mode:** Without Valkey, the replay protection of `POST /_dl/consent` uses per-pod memory (`InMemoryTokenReplayGuard`). Cache invalidations do not reach the other pods.
+- **Automatic Key Rotation & GeoIP Refresh:** `KeyRotationDays` sets the lifetime for manual key rotation. Kyberware has no scheduled rotation worker yet. If you enable `GeoIpUpdateWorker`, mount a writable shared volume for `control` and `edge`. By default, Compose and Helm mount `/geoip` read-only on `edge`.
+- **Web Smart Banner Icon:** `data-banner` `iconUrl` must be an absolute `https://` URL. The Web SDK ignores a relative path.
+
+---
+
+## Build and Test from Source
+
+**Target audience:** Contributors and Developers
+
+**Prerequisites:** .NET SDK 11 (`global.json` uses `Microsoft.Testing.Platform`), Node.js 22+ (for `sdk/web`), Python 3.12 (for the scripts in `.github/scripts/`), and Docker (only for `Kyberware.IntegrationTests`).
+
+```sh
+dotnet restore Kyberware.sln --locked-mode
+dotnet build Kyberware.sln -c Release --no-restore
+dotnet run --project tests/Kyberware.UnitTests -c Release
+dotnet run --project tests/Kyberware.ContractTests -c Release
+dotnet run --project tests/Kyberware.SecurityTests -c Release
+dotnet run --project tests/Kyberware.Cli.Tests -c Release
+dotnet run --project tests/Kyberware.IntegrationTests -c Release
+```
+
+**Verification:** Each test command ends with exit code `0`, and its summary shows `Failed: 0`.
+
+- **Run the CLI client from source:** `dotnet run --project src/Kyberware.Cli -- --help`
+- **Package the single-file CLI archive:** `python .github/scripts/cli-package.py package --rid win-x64 --version 1.0.0-a1 --out artifacts/cli --smoke always`
+
+---
+
+## Contributions, Security, and License
+
+- **Contributions and CLA:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and sign the Contributor License Agreement ([CLA.md](CLA.md)) before you open a pull request.
+- **Security Reports:** Report vulnerabilities privately according to [SECURITY.md](SECURITY.md) (`security@kyberware.net` or GitHub private vulnerability reporting).
+- **Changelog:** Review release history and phpBB versioning rules in [CHANGELOG.md](CHANGELOG.md).
+- **License:**
+  - **Engine (all components outside `sdk/`):** [GNU Affero General Public License v3.0 only](LICENSE). See [NOTICE](NOTICE).
+  - **Client SDKs (`sdk/` and `Package.swift`):** MIT License. You can include the SDKs in closed-source and commercial applications.

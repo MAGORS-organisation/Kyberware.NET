@@ -1,0 +1,347 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+using Kyberware.Cli.Tests.Links;
+
+namespace Kyberware.Cli.Tests.Commands.Links;
+
+public sealed class LinkVersionsTests
+{
+    private const string LinksPath = "/api/v1/links";
+
+    private const string VersionsPath = LinkFixtures.LinkPath + "/versions";
+
+    private const string ActorId = "0193a7c2-5b1e-7c3d-9f00-1234567890ab";
+
+    /// <summary>Stored rules with the enum values spelled the .NET way.</summary>
+    private const string PascalCaseRules =
+        """[{"id":"ios","when":{"platform":["ios"]},"then":{"action":"AppOrStore","store_url":"https://apps.apple.com/app/id123456789","interstitial":"Auto"}},{"id":"default","then":{"action":"Web","url":"https://shop.example.com/autumn","interstitial":"Auto"}}]""";
+
+    /// <summary>The same rules with the enum values spelled the API's way.</summary>
+    private const string SnakeCaseRules =
+        """[{"id":"ios","when":{"platform":["ios"]},"then":{"action":"app_or_store","store_url":"https://apps.apple.com/app/id123456789"}},{"id":"default","then":{"action":"web","url":"https://shop.example.com/autumn"}}]""";
+
+    [Fact]
+    public async Task The_versions_are_listed_newest_first_with_a_note_about_older_ones()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        AnswerVersions(cli, 5, 4, 3);
+
+        int exit = await cli.RunAsync("links", "versions", "autumn");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(string.Empty, Assert.Single(cli.RequestsTo(HttpMethod.Get, VersionsPath)).Uri.Query);
+        string[] lines = cli.StdoutLines;
+        Assert.Equal(5, lines.Length);
+        Assert.Equal(["Version", "Changed", "By", "Note"], Cells(lines[0]));
+        Assert.Equal(["5", "2026-11-28 09:30", "567890ab", "Note 5"], Cells(lines[1]));
+        Assert.Equal(["4", "2026-11-27 09:30", "567890ab", "Note 4"], Cells(lines[2]));
+        Assert.Equal(["3", "2026-11-26 09:30", "567890ab", "-"], Cells(lines[3]));
+        Assert.Equal("· Versions 1 to 2 are older than the server returns.", lines[4]);
+        Assert.Empty(cli.StderrLines);
+        cli.AssertBearerOnEveryRequest();
+        cli.AssertNoSecretLeaked();
+    }
+
+    [Fact]
+    public async Task The_by_column_shows_the_end_of_the_actor_id_which_tells_actors_of_the_same_minute_apart()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        JsonObject byKey = Version(3);
+        byKey["changed_by"] = "01a22e01-b3c4-7a11-9e55-0123456789ab";
+        JsonObject bySystem = Version(1);
+        _ = bySystem.Remove("changed_by");
+        cli.Answer(
+            HttpMethod.Get,
+            VersionsPath,
+            HttpStatusCode.OK,
+            Versions(byKey, Version(2, actor: "01a22e01-ae20-7fb6-8b2d-ad1f933210c1"), bySystem));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        string[] lines = cli.StdoutLines;
+        Assert.Equal("456789ab", Cells(lines[1])[2]);
+        Assert.Equal("933210c1", Cells(lines[2])[2]);
+        Assert.Equal("-", Cells(lines[3])[2]);
+    }
+
+    [Fact]
+    public async Task One_older_version_is_named_in_the_singular()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        AnswerVersions(cli, 3, 2);
+
+        int exit = await cli.RunAsync("links", "versions", "autumn");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal("· Version 1 is older than the server returns.", cli.StdoutLines[^1]);
+    }
+
+    [Fact]
+    public async Task The_limit_is_sent_and_the_server_may_return_fewer()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        AnswerVersions(cli, 3, 2, 1);
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--limit", "100");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal("limit=100", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, VersionsPath))));
+        Assert.Equal(4, cli.StdoutLines.Length);
+        Assert.DoesNotContain("older", cli.Stdout, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("501")]
+    public async Task A_limit_out_of_range_is_refused(string limit)
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--limit", limit);
+
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Equal("✗ --limit must be between 1 and 500.", cli.StderrLines[0]);
+        Assert.Empty(cli.Requests);
+    }
+
+    [Fact]
+    public async Task A_limit_and_a_version_cannot_be_combined()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--limit", "10", "--version", "2");
+
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Equal("✗ Use either --limit or --version, not both.", cli.StderrLines[0]);
+        Assert.Empty(cli.Requests);
+    }
+
+    [Theory]
+    [InlineData(PascalCaseRules)]
+    [InlineData(SnakeCaseRules)]
+    public async Task A_version_shows_the_values_and_rules_of_its_snapshot(string rules)
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        cli.Answer(
+            HttpMethod.Get,
+            VersionsPath,
+            HttpStatusCode.OK,
+            Versions(Version(5), Version(4, Snapshot(rules)), Version(3)));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal("limit=500", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, VersionsPath))));
+        Assert.Equal("4", cli.DetailValue("Version"));
+        Assert.Equal("2026-11-27 09:30", cli.DetailValue("Changed"));
+        Assert.Equal(ActorId, cli.DetailValue("By"));
+        Assert.Equal("Note 4", cli.DetailValue("Note"));
+        Assert.Equal("Autumn sale", cli.DetailValue("Title"));
+        Assert.Equal(LinkFixtures.TargetUrl, cli.DetailValue("Target URL"));
+        Assert.Equal("-", cli.DetailValue("Deep link path"));
+        Assert.Equal("q4, sale", cli.DetailValue("Tags"));
+        Assert.Equal("utm_source=newsletter", cli.DetailValue("UTM"));
+        Assert.Equal("yes", cli.DetailValue("Active"));
+        Assert.Equal("-", cli.DetailValue("Starts"));
+        Assert.Equal("2026-12-31 23:00", cli.DetailValue("Expires"));
+        Assert.Equal("-", cli.DetailValue("Expired URL"));
+        Assert.Equal(
+            [
+                "",
+                "Routing",
+                "  1. platform ios → app or store https://apps.apple.com/app/id123456789",
+                "  2. everyone else → web https://shop.example.com/autumn",
+            ],
+            cli.StdoutLines[^4..]);
+        Assert.Empty(cli.StderrLines);
+    }
+
+    [Fact]
+    public async Task Rules_that_cannot_be_read_are_named_and_the_rest_is_shown()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5), Version(4, Snapshot("not json"))));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal("Autumn sale", cli.DetailValue("Title"));
+        Assert.Equal(["", "Routing", "  The stored rules could not be read."], cli.StdoutLines[^3..]);
+    }
+
+    [Fact]
+    public async Task A_version_newer_than_the_newest_is_not_found()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        AnswerVersions(cli, 5, 4, 3);
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "9");
+
+        Assert.Equal(ExitCodes.NotFound, exit);
+        Assert.Equal(
+            ["✗ Link go.example.com/autumn has only 5 versions.", "  `kyberware links versions autumn` lists them."],
+            cli.StderrLines);
+    }
+
+    [Fact]
+    public async Task A_version_older_than_the_server_returns_is_not_found()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        AnswerVersions(cli, 5, 4, 3);
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "2");
+
+        Assert.Equal(ExitCodes.NotFound, exit);
+        Assert.Equal(
+            ["✗ Version 2 is older than the newest 3 versions the server returns.", "  `kyberware links versions autumn` lists them."],
+            cli.StderrLines);
+    }
+
+    [Fact]
+    public async Task Json_prints_the_versions_as_the_server_returned_them()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5, Snapshot(SnakeCaseRules)), Version(4)));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--json");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        JsonArray versions = JsonNode.Parse(cli.Stdout)!.AsArray();
+        Assert.Equal(2, versions.Count);
+        JsonNode snapshot = versions[0]!["snapshot"]!;
+        Assert.Equal(JsonValueKind.String, snapshot["routing_rules"]!.GetValueKind());
+        Assert.Equal(SnakeCaseRules, snapshot["routing_rules"]!.GetValue<string>());
+        Assert.Equal(7319422148110589953L, snapshot["id"]!.GetValue<long>());
+        Assert.Equal(["· Versions 1 to 3 are older than the server returns."], cli.StderrLines);
+    }
+
+    [Fact]
+    public async Task Csv_has_the_version_columns()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        AnswerVersions(cli, 2, 1);
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--output", "csv");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(
+            [
+                "version,changed_at,changed_by,change_note",
+                "2,2026-11-25T09:30:00.0000000+00:00," + ActorId + ",Note 2",
+                "1,2026-11-24T09:30:00.0000000+00:00," + ActorId + ",",
+            ],
+            cli.StdoutLines);
+    }
+
+    [Fact]
+    public async Task Csv_of_one_version_has_snake_case_columns_and_the_server_times_in_iso_8601()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        cli.LocalTimeZone = TimeZoneInfo.CreateCustomTimeZone("Test+1", TimeSpan.FromHours(1), "Test+1", "Test+1");
+        AnswerLink(cli);
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5), Version(4, Snapshot(SnakeCaseRules))));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4", "--output", "csv");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(
+            [
+                "version,changed_at,changed_by,change_note,title,target_url,deeplink_path,tags,utm,is_active,starts_at,expires_at,expired_url,routing",
+                "4,2026-11-27T09:30:00.0000000+00:00," + ActorId + ",Note 4,Autumn sale," + LinkFixtures.TargetUrl
+                    + ",,q4;sale,utm_source=newsletter,true,,2026-12-31T23:00:00.0000000+00:00,,2 rules: ios → app or store",
+            ],
+            cli.StdoutLines);
+        Assert.Empty(cli.StderrLines);
+    }
+
+    /// <summary>The cells of a table line: the text between runs of two or more spaces.</summary>
+    private static string[] Cells(string line) =>
+        line.Split("  ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>Answers the slug search with the fixture link.</summary>
+    private static void AnswerLink(CliHarness cli) =>
+        cli.Answer(HttpMethod.Get, LinksPath, HttpStatusCode.OK, LinkFixtures.Page(LinkFixtures.LinkObject()));
+
+    /// <summary>Answers the version list with versions of the given numbers, each with the default snapshot.</summary>
+    private static void AnswerVersions(CliHarness cli, params int[] numbers) =>
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(numbers.Select(number => Version(number)).ToArray()));
+
+    /// <summary>The answer of the version list.</summary>
+    private static string Versions(params JsonObject[] versions) =>
+        new JsonObject
+        {
+            ["items"] = new JsonArray(versions.Select(version => (JsonNode?)version).ToArray()),
+            ["total"] = versions.Length,
+        }.ToJsonString();
+
+    /// <summary>
+    /// One version: changed on 2026-11-23 plus its number in days at 09:30 UTC by <paramref name="actor"/>,
+    /// noted <c>Note &lt;n&gt;</c> except versions 1 and 3.
+    /// </summary>
+    private static JsonObject Version(int number, JsonObject? snapshot = null, string actor = ActorId)
+    {
+        JsonObject version = new()
+        {
+            ["version"] = number,
+            ["changed_by"] = actor,
+            ["changed_at"] = new DateTimeOffset(2026, 11, 23, 9, 30, 0, TimeSpan.Zero)
+                .AddDays(number)
+                .ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
+            ["snapshot"] = snapshot ?? Snapshot(SnakeCaseRules),
+        };
+        if (number is not 1 and not 3)
+        {
+            version["change_note"] = "Note " + number.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return version;
+    }
+
+    /// <summary>A stored link document as the server keeps it: a numeric id and rules and UTM as JSON text.</summary>
+    private static JsonObject Snapshot(string rules) =>
+        new()
+        {
+            ["id"] = 7319422148110589953L,
+            ["tenant_id"] = LinkFixtures.TenantId,
+            ["domain_id"] = LinkFixtures.DomainId,
+            ["slug"] = LinkFixtures.Slug,
+            ["title"] = "Autumn sale",
+            ["target_url"] = LinkFixtures.TargetUrl,
+            ["routing_rules"] = rules,
+            ["og_meta"] = "{}",
+            ["utm"] = """{"utm_source":"newsletter"}""",
+            ["tags"] = new JsonArray((JsonNode?)"q4", (JsonNode?)"sale"),
+            ["is_active"] = true,
+            ["expires_at"] = "2026-12-31T23:00:00+00:00",
+            ["created_at"] = "0001-01-01T00:00:00+00:00",
+            ["updated_at"] = "0001-01-01T00:00:00+00:00",
+            ["version"] = 4,
+        };
+}

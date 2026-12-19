@@ -1,0 +1,144 @@
+# syntax=docker/dockerfile:1.7
+# =============================================================================
+# Kyberware — kyberware-edge image (data plane: resolve, interstitial, /.well-known, QR).
+#
+# Build from the REPOSITORY ROOT (the Dockerfile lives in deploy/docker/ but needs src/):
+#   docker build -f deploy/docker/Dockerfile.edge -t kyberware-edge:dev .
+#   docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile.edge .
+#
+# Stages
+#   build            .NET 11 SDK on the BUILD platform, cross-publishes for TARGETARCH
+#   runtime-chiseled aspnet:11.0-resolute-chiseled — no shell, no package manager, no curl; non-root
+#                    by default. Use it (--target runtime-chiseled) where the orchestrator probes
+#                    over HTTP itself (Kubernetes httpGet, deploy/helm); the HEALTHCHECK below is
+#                    absent there because nothing in the image could run it.
+#   runtime (final)  aspnet:11.0-resolute + curl for the container HEALTHCHECK that docker compose
+#                    relies on. Non-root, read-only rootfs capable (compose sets read_only: true).
+#
+# Notes
+#   - InvariantGlobalization=true is already set in Directory.Build.props, so no ICU package is
+#     needed in any runtime image (the chiseled image ships none).
+#   - TieredPGO, ServerGC=false: also from Directory.Build.props; nothing to set here.
+#   - The restore runs in locked mode, like CI's: it fails when a packages.lock.json no longer
+#     matches the project graph, so the image ships the dependency graph that was reviewed. It
+#     restores without a runtime identifier. Kyberware.Edge.csproj lists linux-x64 and linux-arm64
+#     as RuntimeIdentifiers, so its lock file and the assets file hold both platforms and the
+#     publish for TARGETARCH needs no second restore. A RID on the restore fails the lock check
+#     (NU1004): -a passes the RID on to the referenced libraries, whose lock files have no RID
+#     section because they stay RID-agnostic, and -r replaces the list. The restore layer is the
+#     same for every TARGETARCH, which is therefore declared after it. Only linux/amd64 and
+#     linux/arm64 build; any other TARGETARCH fails at publish (NETSDK1047).
+# =============================================================================
+
+ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0
+ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0-resolute
+ARG CHISELED_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
+
+# ---- build ---------------------------------------------------------------------------------------
+FROM --platform=$BUILDPLATFORM ${SDK_IMAGE} AS build
+ARG BUILD_CONFIGURATION=Release
+# Packages are restored INTO the image (NUGET_PACKAGES under /src), not into a BuildKit cache
+# mount. A cache mount is empty on every fresh runner while the restore layer may be a layer-cache
+# hit, and dotnet publish --no-restore then fails with NETSDK1064 on packages the assets file
+# lists but the mount no longer holds. Inside a layer the two cannot diverge.
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    NUGET_XMLDOC_MODE=skip
+ENV NUGET_PACKAGES=/src/.nuget/packages
+WORKDIR /src
+
+# Restore first, from the project graph only, so that source edits do not invalidate the
+# package layer. global.json pins the SDK band; .editorconfig carries the analyzer severities
+# that the -warnaserror build depends on.
+COPY global.json Directory.Build.props Directory.Packages.props NuGet.config .editorconfig ./
+COPY src/Kyberware.Domain/Kyberware.Domain.csproj src/Kyberware.Domain/packages.lock.json src/Kyberware.Domain/
+COPY src/Kyberware.Crypto/Kyberware.Crypto.csproj src/Kyberware.Crypto/packages.lock.json src/Kyberware.Crypto/
+COPY src/Kyberware.Persistence.Fast/Kyberware.Persistence.Fast.csproj src/Kyberware.Persistence.Fast/packages.lock.json src/Kyberware.Persistence.Fast/
+COPY src/Kyberware.Edge/Kyberware.Edge.csproj src/Kyberware.Edge/packages.lock.json src/Kyberware.Edge/
+RUN dotnet restore src/Kyberware.Edge/Kyberware.Edge.csproj --locked-mode
+
+ARG TARGETARCH
+COPY src/ src/
+# The release passes the tag (1.0.0-a1) so the binaries report the version the image is labelled
+# with. A source build passes nothing and keeps VersionPrefix from Directory.Build.props. Declared
+# after the restore so that a new version does not invalidate the package layer.
+ARG VERSION
+RUN dotnet publish src/Kyberware.Edge/Kyberware.Edge.csproj \
+      -c "$BUILD_CONFIGURATION" -a "$TARGETARCH" --no-restore --self-contained false \
+      ${VERSION:+"-p:Version=$VERSION"} \
+      -o /app/publish
+
+# ---- runtime-chiseled (opt-in: --target runtime-chiseled) ----------------------------------------
+FROM ${CHISELED_IMAGE} AS runtime-chiseled
+ARG VERSION=1.0.0-a1
+ARG VCS_REF=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.title="kyberware-edge" \
+      org.opencontainers.image.description="Kyberware — edge (data plane)" \
+      org.opencontainers.image.source="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.url="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.vendor="Kyberware" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.base.name="mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled"
+WORKDIR /app
+COPY --from=build --chown=$APP_UID:$APP_UID /app/publish ./
+# The licence travels with the binaries (AGPL-3.0-only): LICENSE and NOTICE from the build context.
+COPY --chown=$APP_UID:$APP_UID LICENSE NOTICE /app/licenses/
+ENV ASPNETCORE_HTTP_PORTS=8080 \
+    ASPNETCORE_ENVIRONMENT=Production \
+    DOTNET_EnableDiagnostics=0
+USER $APP_UID
+EXPOSE 8080
+ENTRYPOINT ["dotnet", "Kyberware.Edge.dll"]
+
+# ---- runtime (default) ---------------------------------------------------------------------------
+FROM ${RUNTIME_IMAGE} AS runtime
+ARG VERSION=1.0.0-a1
+ARG VCS_REF=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.title="kyberware-edge" \
+      org.opencontainers.image.description="Kyberware — edge (data plane)" \
+      org.opencontainers.image.source="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.url="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.vendor="Kyberware" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.base.name="mcr.microsoft.com/dotnet/aspnet:11.0-resolute"
+
+# curl for HEALTHCHECK; ca-certificates is already in the base image. The upgrade applies the
+# Ubuntu security updates published since the base image was built (glibc, perl-base, …), so the
+# image never ships fixable CVEs while it waits for the next base image refresh. The chiseled
+# target has no package manager and follows that refresh.
+# The Ubuntu 26.04 base layer also carries Pebble (/usr/bin/pebble, Canonical's service manager):
+# a Go binary outside dpkg that this image never runs, and whose Go runtime lags behind Go's
+# security releases. It is removed, so it is neither in the image nor in the scanners' findings.
+# The chiseled base has no Pebble.
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/bin/pebble /var/lib/pebble
+
+WORKDIR /app
+# APP_UID (1654, user `app`) is defined by the aspnet base image.
+COPY --from=build --chown=$APP_UID:$APP_UID /app/publish ./
+# The licence travels with the binaries (AGPL-3.0-only): LICENSE and NOTICE from the build context.
+COPY --chown=$APP_UID:$APP_UID LICENSE NOTICE /app/licenses/
+
+ENV ASPNETCORE_HTTP_PORTS=8080 \
+    ASPNETCORE_ENVIRONMENT=Production \
+    DOTNET_EnableDiagnostics=0
+# Configuration is environment-only: ConnectionStrings__Postgres, ConnectionStrings__Valkey,
+# Kyberware__Crypto__MasterSecret (required — the EDGE secret, never the control plane's), Kyberware__Edge__* … — see src/Kyberware.Edge/appsettings.json.
+
+USER $APP_UID
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
+ENTRYPOINT ["dotnet", "Kyberware.Edge.dll"]
