@@ -61,7 +61,7 @@
   <ItemGroup Label="AspNetCore">
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
-    <PackageVersion Include="Scalar.AspNetCore" Version="3.5.2" />
+    <PackageVersion Include="Scalar.AspNetCore" Version="3.6.0" />
     <!--
       Emits the OpenAPI document to disk during the build so a contract test can diff it
       against the committed copy; a breaking change to the public surface then shows up in a
@@ -74,7 +74,7 @@
        Client classification, QR codes, GeoIP
        ==================================================================== -->
   <ItemGroup Label="Edge runtime">
-    <PackageVersion Include="QRCoder" Version="1.9.0" />
+    <PackageVersion Include="QRCoder" Version="1.10.0" />
     <PackageVersion Include="UAParser" Version="3.1.47" />
     <PackageVersion Include="MaxMind.GeoIP2" Version="6.2.0" />
   </ItemGroup>
@@ -103,9 +103,9 @@
        ==================================================================== -->
   <ItemGroup Label="Observability">
     <PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
-    <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.22.0" />
+    <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.22.0" />
     <PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
   </ItemGroup>
 
