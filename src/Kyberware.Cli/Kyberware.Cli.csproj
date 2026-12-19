@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    kyberware: the command-line interface that operates a Kyberware server.
+    It is a client of the control-plane REST API (/api/v1) and shares the
+    request and response contracts with the server through Kyberware.Domain.
+    English is the only supported language.
+  -->
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>kyberware</AssemblyName>
+    <RootNamespace>Kyberware.Cli</RootNamespace>
+    <Description>Kyberware command-line interface: links, routing rules, domains, apps, analytics and administration over the control-plane API.</Description>
+    <!--
+      The LibraryImport source generator emits unsafe marshalling code, and the Windows Credential
+      Manager interop (Credentials/NativeMethods.cs) passes the CREDENTIALW structure by pointer.
+      Unsafe code is confined to Credentials/NativeMethods.cs, NativeCredential.cs and
+      WindowsCredentialStore.cs.
+    -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!--
+    Release binaries (.github/scripts/cli-package.py): dotnet publish -p:KyberwareCliRuntime=<rid>
+    -p:KyberwareCliReleaseLock=<file>. Self-contained, single file, ReadyToRun, not trimmed. The script derives the
+    release lock from packages.lock.json plus the six runtime identifiers; a normal build never downloads runtime
+    packs. RuntimeIdentifier is set here, not with -r, so Kyberware.Domain restores and builds as it always does.
+  -->
+  <PropertyGroup Label="Release binaries" Condition="'$(KyberwareCliRuntime)' != ''">
+    <RuntimeIdentifiers>win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <RuntimeIdentifier>$(KyberwareCliRuntime)</RuntimeIdentifier>
+    <NuGetLockFilePath>$(KyberwareCliReleaseLock)</NuGetLockFilePath>
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+    <SelfContained>true</SelfContained>
+    <PublishSingleFile>true</PublishSingleFile>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishTrimmed>false</PublishTrimmed>
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
+    <DebugType>embedded</DebugType>
+    <PublishDocumentationFiles>false</PublishDocumentationFiles>
+  </PropertyGroup>
+
+  <!-- The single-file analyzer (IL3000 and related), off above because its package would tie the release lock to the
+       SDK patch; ci.yml runs it with -p:KyberwareCliSingleFileCheck=true against a throw-away lock file. -->
+  <PropertyGroup Label="Single-file check" Condition="'$(KyberwareCliRuntime)' != '' And '$(KyberwareCliSingleFileCheck)' == 'true'">
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <NuGetLockFilePath>$(MSBuildProjectDirectory)/obj/single-file-check.lock.json</NuGetLockFilePath>
+    <RestoreLockedMode>false</RestoreLockedMode>
+  </PropertyGroup>
+
+  <!-- NuGet writes a missing lock file even in locked mode, so a release build without the derived lock stops here. -->
+  <Target Name="KyberwareCliReleaseLockExists" BeforeTargets="_GenerateRestoreProjectSpec;Restore"
+          Condition="'$(KyberwareCliRuntime)' != '' And '$(KyberwareCliSingleFileCheck)' != 'true' And !Exists('$(KyberwareCliReleaseLock)')">
+    <Error Text="A release build needs -p:KyberwareCliReleaseLock=&lt;file&gt;. Build it with: python .github/scripts/cli-package.py package --rid $(KyberwareCliRuntime)" />
+  </Target>
+
+  <PropertyGroup>
+    <!-- English is the only language; with InvariantGlobalization no satellite assembly can load anyway. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kyberware.Domain\Kyberware.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+    <PackageReference Include="Spectre.Console" />
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyberware.Cli.Tests" />
+  </ItemGroup>
+
+</Project>

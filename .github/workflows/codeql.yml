@@ -1,0 +1,69 @@
+# =============================================================================
+# CodeQL — SAST on every pull request; the Definition of Done allows no new findings.
+#
+# Covered:
+#   csharp                 src/** and tests/** (build-mode none: no compiler run needed)
+#   javascript-typescript  sdk/web, tests/load
+#
+# NOT analysed yet, stated here so nobody assumes otherwise:
+#   Kotlin (sdk/android)   CodeQL analyses Kotlin only through a traced build (`java-kotlin`,
+#                          build-mode autobuild/manual), which this workflow does not run. Adding
+#                          it means a `java-kotlin` matrix entry with the Gradle build step from
+#                          sdk-android.yml.
+#   Swift (sdk/ios)        CodeQL `swift` needs a macOS runner and a traced xcodebuild, which this
+#                          workflow does not run either; the build steps are in sdk-ios.yml.
+#                          Neither language is supported by build-mode none.
+# =============================================================================
+name: CodeQL
+
+on:
+  pull_request:
+  push:
+    branches: [develop, master]
+  schedule:
+    - cron: "41 4 * * 1" # Mondays 04:41 UTC — picks up new queries against an unchanged tree
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: csharp
+            build-mode: none
+          - language: javascript-typescript
+            build-mode: none
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+          # security-extended: the default suite plus lower-precision security queries. Noisier
+          # than the default, which is the point for a product whose job is redirecting people.
+          queries: security-extended
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}

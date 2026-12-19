@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Tests of the kyberware command-line interface: command parsing, output
+    formats, exit codes and the HTTP client against a fake control plane.
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kyberware.Cli\Kyberware.Cli.csproj" />
+  </ItemGroup>
+
+</Project>

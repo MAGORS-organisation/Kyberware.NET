@@ -1,0 +1,159 @@
+# syntax=docker/dockerfile:1.7
+# =============================================================================
+# Kyberware — kyberware-control image (control plane and migration bundle).
+#
+# Build from the REPOSITORY ROOT:
+#   docker build -f deploy/docker/Dockerfile.control -t kyberware-control:dev .
+#   docker buildx build --platform linux/amd64,linux/arm64 -f deploy/docker/Dockerfile.control .
+#
+# Stages
+#   build            .NET 11 SDK on the BUILD platform: publishes Kyberware.Control for TARGETARCH and
+#                    produces /app/efbundle (`dotnet ef migrations bundle`, framework-dependent)
+#   runtime-chiseled aspnet:11.0-resolute-chiseled, no HEALTHCHECK (no curl) — for Kubernetes
+#   runtime (final)  aspnet:11.0-resolute + curl, HEALTHCHECK, non-root
+#
+# The control plane has no web interface. It is operated with the kyberware CLI over its REST API.
+#
+# Migrations: /app/efbundle applies src/Kyberware.Persistence migrations. It is framework-dependent
+# (runs on the runtime already in the image) and uses KyberwareDesignTimeDbContextFactory, which reads
+# ConnectionStrings__Postgres (or KYBERWARE_DESIGN_TIME_CONNECTION) from the environment:
+#   docker run --rm -e ConnectionStrings__Postgres="Host=…" --entrypoint /app/efbundle kyberware-control
+# Fallback without the bundle: `dotnet tool restore && dotnet ef database update --project
+# src/Kyberware.Persistence` from a checkout, with the same environment variable.
+#
+# InvariantGlobalization=true (Directory.Build.props): no ICU needed in any runtime image.
+# The NuGet restore runs in locked mode and without a runtime identifier; see Dockerfile.edge.
+# =============================================================================
+
+ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:11.0
+ARG RUNTIME_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0-resolute
+ARG CHISELED_IMAGE=mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled
+
+# ---- build ---------------------------------------------------------------------------------------
+FROM --platform=$BUILDPLATFORM ${SDK_IMAGE} AS build
+ARG BUILD_CONFIGURATION=Release
+# Packages are restored INTO the image (NUGET_PACKAGES under /src), not into a BuildKit cache
+# mount. A cache mount is empty on every fresh runner while the restore layer may be a layer-cache
+# hit, and dotnet publish --no-restore then fails with NETSDK1064 on packages the assets file
+# lists but the mount no longer holds. Inside a layer the two cannot diverge.
+ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 \
+    NUGET_XMLDOC_MODE=skip
+ENV NUGET_PACKAGES=/src/.nuget/packages
+WORKDIR /src
+
+COPY global.json Directory.Build.props Directory.Packages.props NuGet.config .editorconfig ./
+COPY .config/dotnet-tools.json .config/
+COPY src/Kyberware.Domain/Kyberware.Domain.csproj src/Kyberware.Domain/packages.lock.json src/Kyberware.Domain/
+COPY src/Kyberware.Crypto/Kyberware.Crypto.csproj src/Kyberware.Crypto/packages.lock.json src/Kyberware.Crypto/
+COPY src/Kyberware.Persistence/Kyberware.Persistence.csproj src/Kyberware.Persistence/packages.lock.json src/Kyberware.Persistence/
+COPY src/Kyberware.Persistence.Fast/Kyberware.Persistence.Fast.csproj src/Kyberware.Persistence.Fast/packages.lock.json src/Kyberware.Persistence.Fast/
+COPY src/Kyberware.Analytics.ClickHouse/Kyberware.Analytics.ClickHouse.csproj src/Kyberware.Analytics.ClickHouse/packages.lock.json src/Kyberware.Analytics.ClickHouse/
+COPY src/Kyberware.Analytics.Postgres/Kyberware.Analytics.Postgres.csproj src/Kyberware.Analytics.Postgres/packages.lock.json src/Kyberware.Analytics.Postgres/
+COPY src/Kyberware.Control/Kyberware.Control.csproj src/Kyberware.Control/packages.lock.json src/Kyberware.Control/
+RUN dotnet restore src/Kyberware.Control/Kyberware.Control.csproj --locked-mode \
+ && dotnet tool restore
+
+# Declared after the restore, whose layer is the same for every platform (see Dockerfile.edge).
+ARG TARGETARCH
+COPY src/ src/
+# The release passes the tag (1.0.0-a1) so the binaries report the version the image is labelled
+# with. A source build passes nothing and keeps VersionPrefix from Directory.Build.props. Declared
+# after the restore so that a new version does not invalidate the package layer. Every later RUN
+# also sees VERSION as an environment variable, which MSBuild reads as $(Version), so the migration
+# bundle below is built with the same version without passing it again.
+ARG VERSION
+RUN dotnet publish src/Kyberware.Control/Kyberware.Control.csproj \
+      -c "$BUILD_CONFIGURATION" -a "$TARGETARCH" --no-restore --self-contained false \
+      ${VERSION:+"-p:Version=$VERSION"} \
+      -o /app/publish
+
+# Migration bundle for the target platform. The bundle command builds Kyberware.Persistence itself
+# (a RID-less build, distinct from the RID-specific publish above), which is why --no-build is
+# not passed. dotnet-ef comes from the tool manifest in .config/dotnet-tools.json.
+RUN case "$TARGETARCH" in \
+      arm64) RID=linux-arm64 ;; \
+      arm)   RID=linux-arm ;; \
+      *)     RID=linux-x64 ;; \
+    esac \
+ && dotnet ef migrations bundle \
+      --project src/Kyberware.Persistence \
+      --configuration "$BUILD_CONFIGURATION" \
+      --target-runtime "$RID" \
+      --output /app/efbundle \
+      --force
+
+# ---- runtime-chiseled (opt-in: --target runtime-chiseled) ----------------------------------------
+FROM ${CHISELED_IMAGE} AS runtime-chiseled
+ARG VERSION=1.0.0-a1
+ARG VCS_REF=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.title="kyberware-control" \
+      org.opencontainers.image.description="Kyberware — control plane and migration bundle" \
+      org.opencontainers.image.source="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.url="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.vendor="Kyberware" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.base.name="mcr.microsoft.com/dotnet/aspnet:11.0-resolute-chiseled"
+WORKDIR /app
+COPY --from=build --chown=$APP_UID:$APP_UID /app/publish ./
+COPY --from=build --chown=$APP_UID:$APP_UID /app/efbundle ./efbundle
+# The licence travels with the binaries (AGPL-3.0-only): LICENSE and NOTICE from the build context.
+COPY --chown=$APP_UID:$APP_UID LICENSE NOTICE /app/licenses/
+ENV ASPNETCORE_HTTP_PORTS=8081 \
+    ASPNETCORE_ENVIRONMENT=Production \
+    DOTNET_EnableDiagnostics=0
+USER $APP_UID
+EXPOSE 8081
+ENTRYPOINT ["dotnet", "Kyberware.Control.dll"]
+
+# ---- runtime (default) ---------------------------------------------------------------------------
+FROM ${RUNTIME_IMAGE} AS runtime
+ARG VERSION=1.0.0-a1
+ARG VCS_REF=unknown
+ARG BUILD_DATE=unknown
+LABEL org.opencontainers.image.title="kyberware-control" \
+      org.opencontainers.image.description="Kyberware — control plane and migration bundle" \
+      org.opencontainers.image.source="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.url="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.vendor="Kyberware" \
+      org.opencontainers.image.version="${VERSION}" \
+      org.opencontainers.image.revision="${VCS_REF}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.base.name="mcr.microsoft.com/dotnet/aspnet:11.0-resolute"
+
+# curl for HEALTHCHECK. The upgrade applies the Ubuntu security updates published since the base
+# image was built (glibc, perl-base, …), so the image never ships fixable CVEs while it waits for
+# the next base image refresh. The chiseled target has no package manager and follows that refresh.
+# The Ubuntu 26.04 base layer also carries Pebble (/usr/bin/pebble, Canonical's service manager):
+# a Go binary outside dpkg that this image never runs, and whose Go runtime lags behind Go's
+# security releases. It is removed, so it is neither in the image nor in the scanners' findings.
+# The chiseled base has no Pebble.
+RUN apt-get update \
+ && apt-get upgrade -y --no-install-recommends \
+ && apt-get install -y --no-install-recommends curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/bin/pebble /var/lib/pebble
+
+WORKDIR /app
+COPY --from=build --chown=$APP_UID:$APP_UID /app/publish ./
+COPY --from=build --chown=$APP_UID:$APP_UID /app/efbundle ./efbundle
+# The licence travels with the binaries (AGPL-3.0-only): LICENSE and NOTICE from the build context.
+COPY --chown=$APP_UID:$APP_UID LICENSE NOTICE /app/licenses/
+
+ENV ASPNETCORE_HTTP_PORTS=8081 \
+    ASPNETCORE_ENVIRONMENT=Production \
+    DOTNET_EnableDiagnostics=0
+# Required at run time: ConnectionStrings__Postgres, Kyberware__Crypto__MasterSecret.
+# Everything else: src/Kyberware.Control/appsettings.json.
+
+USER $APP_UID
+EXPOSE 8081
+HEALTHCHECK --interval=15s --timeout=3s --start-period=30s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:8081/healthz || exit 1
+ENTRYPOINT ["dotnet", "Kyberware.Control.dll"]

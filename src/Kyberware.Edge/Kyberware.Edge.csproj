@@ -1,0 +1,64 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <!--
+    Data plane. ASP.NET Core minimal API that serves the resolve hot path,
+    the interstitial, /.well-known/* and QR codes.
+
+    Program.cs must call exactly:
+      AddKyberwareEdgeCore, AddKyberwareTelemetry, AddKyberwareFastPersistence, AddKyberwareCrypto,
+      AddKyberwareEdgeRateLimiting
+      -> MapResolve, MapWellKnown, MapQr, MapHealth, MapMetrics
+  -->
+
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <OutputType>Exe</OutputType>
+    <UserSecretsId>kyberware-edge-9f2a6c31-4f0b-4a2e-9c47-2f6b8d1e7a53</UserSecretsId>
+    <DockerDefaultTargetOS>Linux</DockerDefaultTargetOS>
+
+    <!--
+      The platforms of the container image (deploy/docker/Dockerfile.edge; keep them equal to the
+      platforms release.yml builds). The image restores this project in locked mode without a
+      runtime identifier. Listing both runtimes gives packages.lock.json and the restore's assets
+      file a linux-x64 and a linux-arm64 section, so the publish for either needs no second
+      restore. Only the application sets this: the referenced libraries stay RID-agnostic, so their
+      build output does not change. Every publish is framework-dependent, so the per-runtime
+      runtime packs are not downloaded; only the apphost packs are.
+    -->
+    <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
+    <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kyberware.Domain\Kyberware.Domain.csproj" />
+    <ProjectReference Include="..\Kyberware.Crypto\Kyberware.Crypto.csproj" />
+    <ProjectReference Include="..\Kyberware.Persistence.Fast\Kyberware.Persistence.Fast.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Label="Client classification and rendering">
+    <PackageReference Include="UAParser" />
+    <PackageReference Include="MaxMind.GeoIP2" />
+    <PackageReference Include="QRCoder" />
+  </ItemGroup>
+
+  <ItemGroup Label="Hosting">
+    <PackageReference Include="Microsoft.Extensions.Caching.Hybrid" />
+    <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
+  </ItemGroup>
+
+  <ItemGroup Label="Observability">
+    <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.AspNetCore" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Http" />
+    <PackageReference Include="OpenTelemetry.Instrumentation.Runtime" />
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyberware.UnitTests" />
+    <InternalsVisibleTo Include="Kyberware.IntegrationTests" />
+    <InternalsVisibleTo Include="Kyberware.ContractTests" />
+    <InternalsVisibleTo Include="Kyberware.SecurityTests" />
+  </ItemGroup>
+
+</Project>

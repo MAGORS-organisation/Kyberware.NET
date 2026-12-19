@@ -1,0 +1,110 @@
+# Kyberware iOS SDK
+
+The iOS SDK for [Kyberware](../../README.md), the self-hosted deep-linking and attribution service.
+It does three things:
+- asks once after an install which link brought the user in;
+- reports Universal Link opens;
+- batches events.
+
+MIT-licensed. Version `1.0.0-a1`, an alpha. iOS 15 or later, Swift 6.
+
+## Install
+
+Add the package with Swift Package Manager. In Xcode use **File › Add Package Dependencies…** with
+the repository URL, or in `Package.swift`:
+
+```swift
+.package(url: "https://github.com/MAGORS-organisation/Kyberware.NET", exact: "1.0.0-a1"),
+```
+
+Then depend on the product `KyberwareSDK`. The manifest at the repository root builds only the SDK
+from `sdk/ios`.
+
+## Use
+
+Configure the SDK once at launch:
+
+```swift
+import KyberwareSDK
+
+try Kyberware.configure(KyberwareConfig(
+    endpoint: URL(string: "https://go.example.com")!,   // the host that routes /v1/* to Kyberware's control plane
+    sdkKey: "kybsdk_…",
+    linkHosts: ["go.example.com"],   // exactly the hosts of your applinks: entitlement
+    consent: .denied(),              // until the user decides
+    deferredStrategies: .deterministic))
+```
+
+Report Universal Link opens and route on the URL the SDK hands back:
+
+```swift
+.onOpenURL { url in
+    guard let kyberware = try? Kyberware.shared, let routed = kyberware.handle(url: url) else { return }
+    router.route(routed)
+}
+```
+
+After the first launch, ask which link brought the user in. The answer is stored and returned on
+every later call without a request, so check whether you have already acted on it, or the app will
+route to the same screen on every launch:
+
+```swift
+let kyberware = try Kyberware.shared
+let alreadyDelivered = kyberware.deferredLink?.matched == true
+let link = try await kyberware.resolve()
+if !alreadyDelivered, link.isDeterministic, let path = link.link?.deeplinkPath {
+    // Route to path. Check it against an allowlist of your own screens first.
+}
+```
+
+A match needs two things:
+- the tenant in consent mode `full`;
+- the user's attribution consent on the click (the interstitial asks for it) and in the app.
+
+Otherwise `resolve()` answers without a match.
+
+### Deferred deep linking on iOS
+
+iOS gives an app no install referrer, so the deterministic match uses a **claim code**:
+1. Kyberware's interstitial page shows the user a six-character code before they go to the App Store.
+2. After the install, your app asks the user for that code and passes it on:
+   `resolve(claimCode: code)`.
+
+A code is accepted once. A user who signs in can also be matched through a login hint
+(`resolve(loginKey:)`) that the web SDK recorded before the install.
+
+Probabilistic matching is off by default. It is enabled through `deferredStrategies` and runs only
+after the user has given attribution consent.
+
+### Universal Links
+
+1. Register the app with `kyberware apps add ios <bundle-id> --team-id <team-id>`. Kyberware then
+   publishes `/.well-known/apple-app-site-association` on your link domain.
+2. Add `applinks:go.example.com` to the app's Associated Domains entitlement.
+
+Apple fetches that file only over HTTPS with a publicly trusted certificate.
+
+## Privacy
+
+- **Events:** every event other than `link_open` is dropped until analytics consent is given
+  (`updateConsent(_:)`). This is the default; `gateEventsOnAnalyticsConsent: false` turns it off.
+- **Universal Link opens:** a `link_open` is reported whatever the consent state, as a first-party
+  measurement of your own link. The server records it as a direct open.
+- **Attribution:** a resolve without attribution consent is answered without a match.
+- **Device signals:** attached only when probabilistic matching is enabled and attribution consent
+  was given.
+- **Privacy manifest:** the package ships `PrivacyInfo.xcprivacy`.
+
+The [sample app](Sample) shows the complete flow.
+
+## Develop
+
+Build and test on macOS with Xcode, against an iOS Simulator, the way
+[`.github/workflows/sdk-ios.yml`](../../.github/workflows/sdk-ios.yml) does:
+
+```sh
+cd sdk/ios
+xcodebuild build -scheme KyberwareSDK -destination 'generic/platform=iOS Simulator'
+```
+
+The workflow also runs the tests on a simulator; see it for the exact destination.

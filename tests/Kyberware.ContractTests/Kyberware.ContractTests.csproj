@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Wire-format guards: the generated OpenAPI 3.1 document, the snake_case DTO
+    contract, the RFC 9457 problem codes and the webhook
+    payload schema. A breaking change to a published
+    contract must fail here before it reaches an SDK.
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kyberware.Edge\Kyberware.Edge.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Control\Kyberware.Control.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Domain\Kyberware.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+  </ItemGroup>
+
+</Project>

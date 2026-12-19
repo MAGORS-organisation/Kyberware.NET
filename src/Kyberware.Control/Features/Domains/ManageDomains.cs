@@ -1,0 +1,504 @@
+using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Shared;
+using Kyberware.Control.Identity;
+using Kyberware.Control.Infrastructure;
+
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+
+using Npgsql;
+
+namespace Kyberware.Control.Features.Domains;
+
+/// <summary>
+/// <c>GET</c>, <c>POST</c>, <c>PATCH</c> and <c>DELETE /api/v1/domains</c>.
+/// </summary>
+/// <remarks>
+/// A domain cannot be renamed. Every short URL already in circulation names the host, so a rename
+/// would break all of them at once, and the association files on the old host would keep claiming an
+/// application that no longer serves it. Moving to a new host is register-and-retire, which is also
+/// the only sequence in which both hosts stay correct throughout.
+/// </remarks>
+public static class ManageDomains
+{
+    /// <summary>PostgreSQL SQLSTATE for a unique violation.</summary>
+    private const string UniqueViolation = "23505";
+
+    /// <summary>Lists the tenant's domains.</summary>
+    /// <param name="domains">Domain storage.</param>
+    /// <param name="ownership">DNS TXT challenge generator.</param>
+    /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The domains, ordered by host.</returns>
+    public static async Task<IResult> ListAsync(
+        DomainRepository domains,
+        DomainOwnershipVerifier ownership,
+        IOptions<KyberwareControlOptions> controlOptions,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(domains);
+        ArgumentNullException.ThrowIfNull(ownership);
+        ArgumentNullException.ThrowIfNull(controlOptions);
+
+        bool includeTxt = controlOptions.Value.RequireDomainOwnershipVerification;
+        IReadOnlyList<LinkDomain> rows = await domains.ListAsync(cancellationToken);
+        List<DomainResponse> items = new(rows.Count);
+
+        foreach (LinkDomain row in rows)
+        {
+            items.Add(Project(row, includeTxt ? ownership : null));
+        }
+
+        return TypedResults.Ok(new PagedResponse<DomainResponse>
+        {
+            Items = items,
+            Total = items.Count,
+        });
+    }
+
+    /// <summary>Reads one domain.</summary>
+    /// <param name="id">The domain identifier.</param>
+    /// <param name="domains">Domain storage.</param>
+    /// <param name="ownership">DNS TXT challenge generator.</param>
+    /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>200 with the domain, or 404.</returns>
+    public static async Task<IResult> GetAsync(
+        Guid id,
+        DomainRepository domains,
+        DomainOwnershipVerifier ownership,
+        IOptions<KyberwareControlOptions> controlOptions,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(domains);
+        ArgumentNullException.ThrowIfNull(ownership);
+        ArgumentNullException.ThrowIfNull(controlOptions);
+
+        LinkDomain? domain = await domains.GetAsync(id, cancellationToken);
+
+        return domain is null
+            ? KyberwareProblem.NotFound("There is no domain with that identifier.")
+            : TypedResults.Ok(Project(domain, controlOptions.Value.RequireDomainOwnershipVerification ? ownership : null));
+    }
+
+    /// <summary>Registers a domain.</summary>
+    /// <param name="request">The host to register.</param>
+    /// <param name="http">The request, for the authenticated caller.</param>
+    /// <param name="domains">Domain storage.</param>
+    /// <param name="tenants">Tenant storage, read for the consent mode the override may not widen.</param>
+    /// <param name="audit">The administrative audit trail.</param>
+    /// <param name="cache">Drops any cached configuration the edge holds for the host.</param>
+    /// <param name="ownership">DNS TXT challenge generator.</param>
+    /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="clock">Time provider.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>201 with the domain, or a problem document.</returns>
+    public static async Task<IResult> CreateAsync(
+        CreateDomainRequest request,
+        HttpContext http,
+        DomainRepository domains,
+        TenantRepository tenants,
+        AuditLogWriter audit,
+        ILinkCacheInvalidator cache,
+        DomainOwnershipVerifier ownership,
+        IOptions<KyberwareControlOptions> controlOptions,
+        TimeProvider clock,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(domains);
+        ArgumentNullException.ThrowIfNull(tenants);
+        ArgumentNullException.ThrowIfNull(audit);
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(ownership);
+        ArgumentNullException.ThrowIfNull(controlOptions);
+        ArgumentNullException.ThrowIfNull(clock);
+
+        KyberwareControlOptions config = controlOptions.Value;
+        bool requireOwnership = config.RequireDomainOwnershipVerification;
+
+        KyberwareCaller caller = http.RequireKyberwareCaller();
+
+        if (!HostNormalizer.TryNormalize(request.Host, out string host))
+        {
+            return KyberwareProblem.Validation(
+                "host",
+                "The host is not a usable domain name. Register a host such as link.customer.example.");
+        }
+
+        Tenant? tenant = await tenants.GetAsync(caller.TenantId, cancellationToken);
+
+        if (tenant is null)
+        {
+            return KyberwareProblem.NotFound("The tenant no longer exists.");
+        }
+
+        if (!TryReadConsentOverride(
+                request.ConsentModeOverride,
+                tenant.ConsentMode,
+                out string? consentOverride,
+                out IResult? consentFailure))
+        {
+            return consentFailure!;
+        }
+
+        if (!ControlJson.TryValidateOgMeta(request.DefaultOg, out string? ogError))
+        {
+            return KyberwareProblem.Validation("default_og.image_url", ogError);
+        }
+
+        LinkDomain domain = new()
+        {
+            TenantId = caller.TenantId,
+            Host = host,
+            IsDefault = request.IsDefault,
+            ConsentModeOverride = consentOverride,
+            DefaultOg = ControlJson.WriteOgMeta(request.DefaultOg),
+            IsActive = !requireOwnership,
+        };
+
+        try
+        {
+            await domains.AddAsync(domain, cancellationToken);
+        }
+        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        {
+            bool reclaimed = false;
+            if (requireOwnership)
+            {
+                DateTimeOffset cutoff = clock.GetUtcNow().AddHours(-config.UnverifiedDomainTtlHours);
+                if (await domains.ReclaimExpiredUnverifiedAsync(host, cutoff, cancellationToken) > 0)
+                {
+                    try
+                    {
+                        await domains.AddAsync(domain, cancellationToken);
+                        reclaimed = true;
+                    }
+                    catch (DbUpdateException)
+                    {
+                        reclaimed = false;
+                    }
+                }
+            }
+
+            if (!reclaimed)
+            {
+                // The host is taken. The answer says so without saying by whom: which tenant holds a host
+                // is not the caller's business, and a message that revealed it would be a disclosure
+                // dressed up as a validation error.
+                return KyberwareProblem.Conflict(
+                    ProblemCodes.DomainTaken,
+                    "The host is already registered.",
+                    "That host is already registered on this instance. A host serves exactly one tenant.");
+            }
+        }
+
+        await AdministrativeAudit.RecordAsync(
+            audit,
+            caller,
+            AuditActions.DomainCreated,
+            AuditActions.DomainSubject,
+            domain.Id.ToString(),
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = host },
+            cancellationToken);
+
+        await cache.InvalidateHostAsync(host, cancellationToken);
+
+        return TypedResults.Created(
+            string.Create(CultureInfo.InvariantCulture, $"/api/v1/domains/{domain.Id}"),
+            Project(domain, requireOwnership ? ownership : null));
+    }
+
+    /// <summary>Changes a domain.</summary>
+    /// <param name="id">The domain identifier.</param>
+    /// <param name="request">The fields to change.</param>
+    /// <param name="http">The request, for the authenticated caller.</param>
+    /// <param name="domains">Domain storage.</param>
+    /// <param name="tenants">Tenant storage, read for the consent mode the override may not widen.</param>
+    /// <param name="audit">The administrative audit trail.</param>
+    /// <param name="cache">Drops the cached configuration the edge holds for the host.</param>
+    /// <param name="ownership">DNS TXT challenge generator.</param>
+    /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>200 with the domain, or a problem document.</returns>
+    public static async Task<IResult> UpdateAsync(
+        Guid id,
+        UpdateDomainRequest request,
+        HttpContext http,
+        DomainRepository domains,
+        TenantRepository tenants,
+        AuditLogWriter audit,
+        ILinkCacheInvalidator cache,
+        DomainOwnershipVerifier ownership,
+        IOptions<KyberwareControlOptions> controlOptions,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(domains);
+        ArgumentNullException.ThrowIfNull(tenants);
+        ArgumentNullException.ThrowIfNull(audit);
+        ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(ownership);
+        ArgumentNullException.ThrowIfNull(controlOptions);
+
+        KyberwareControlOptions config = controlOptions.Value;
+        bool requireOwnership = config.RequireDomainOwnershipVerification;
+
+        KyberwareCaller caller = http.RequireKyberwareCaller();
+
+        LinkDomain? domain = await domains.GetAsync(id, cancellationToken);
+
+        if (domain is null)
+        {
+            return KyberwareProblem.NotFound("There is no domain with that identifier.");
+        }
+
+        if (request.ConsentModeOverride is not null)
+        {
+            Tenant? tenant = await tenants.GetAsync(caller.TenantId, cancellationToken);
+
+            if (tenant is null)
+            {
+                return KyberwareProblem.NotFound("The tenant no longer exists.");
+            }
+
+            if (!TryReadConsentOverride(
+                    request.ConsentModeOverride,
+                    tenant.ConsentMode,
+                    out string? consentOverride,
+                    out IResult? consentFailure))
+            {
+                return consentFailure!;
+            }
+
+            domain.ConsentModeOverride = consentOverride;
+        }
+
+        if (request.IsActive == true && requireOwnership && domain.OwnershipVerifiedAt is null)
+        {
+            return KyberwareProblem.Conflict(
+                ProblemCodes.DomainNotVerified,
+                "Domain ownership has not been verified.",
+                $"Publish a DNS TXT record at {DomainOwnershipVerifier.GetTxtHost(domain.Host)} "
+                + $"with value '{ownership.GetExpectedTxtValue(domain.TenantId, domain.Host)}' "
+                + $"and call POST /api/v1/domains/{domain.Id}/verify-ownership before activating.");
+        }
+
+        domain.IsDefault = request.IsDefault ?? domain.IsDefault;
+        domain.IsActive = request.IsActive ?? domain.IsActive;
+
+        if (request.DefaultOg is not null)
+        {
+            if (!ControlJson.TryValidateOgMeta(request.DefaultOg, out string? ogError))
+            {
+                return KyberwareProblem.Validation("default_og.image_url", ogError);
+            }
+
+            domain.DefaultOg = ControlJson.WriteOgMeta(request.DefaultOg);
+        }
+
+        await domains.UpdateAsync(domain, cancellationToken);
+
+        await AdministrativeAudit.RecordAsync(
+            audit,
+            caller,
+            AuditActions.DomainUpdated,
+            AuditActions.DomainSubject,
+            domain.Id.ToString(),
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host },
+            cancellationToken);
+
+        // Consent, branding and Open Graph defaults all live in the cached domain configuration, so
+        // any of them changing has to drop it — otherwise a tightened consent mode would keep being
+        // ignored for as long as the entry lives.
+        await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+
+        return TypedResults.Ok(Project(domain, requireOwnership ? ownership : null));
+    }
+
+    /// <summary>Removes a domain.</summary>
+    /// <param name="id">The domain identifier.</param>
+    /// <param name="http">The request, for the authenticated caller.</param>
+    /// <param name="domains">Domain storage.</param>
+    /// <param name="audit">The administrative audit trail.</param>
+    /// <param name="cache">Drops the cached configuration the edge holds for the host.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>204, 404, or 409 when links still hang off the domain.</returns>
+    public static async Task<IResult> DeleteAsync(
+        Guid id,
+        HttpContext http,
+        DomainRepository domains,
+        AuditLogWriter audit,
+        ILinkCacheInvalidator cache,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(domains);
+        ArgumentNullException.ThrowIfNull(audit);
+        ArgumentNullException.ThrowIfNull(cache);
+
+        KyberwareCaller caller = http.RequireKyberwareCaller();
+
+        LinkDomain? domain = await domains.GetAsync(id, cancellationToken);
+
+        if (domain is null)
+        {
+            return KyberwareProblem.NotFound("There is no domain with that identifier.");
+        }
+
+        try
+        {
+            if (!await domains.RemoveAsync(id, cancellationToken))
+            {
+                return KyberwareProblem.NotFound("There is no domain with that identifier.");
+            }
+        }
+        catch (DbUpdateException exception) when (IsForeignKeyViolation(exception))
+        {
+            // Links still point at it. Deleting the domain would orphan short URLs that are in
+            // circulation, so the operator is told to deal with the links first rather than having
+            // them silently removed.
+            return KyberwareProblem.Conflict(
+                ProblemCodes.DomainInUse,
+                "The domain still serves links.",
+                "Delete or move the links on this host before removing it. Short URLs already in "
+                + "circulation would otherwise stop resolving with no trace of why.");
+        }
+
+        await AdministrativeAudit.RecordAsync(
+            audit,
+            caller,
+            AuditActions.DomainDeleted,
+            AuditActions.DomainSubject,
+            id.ToString(),
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host },
+            cancellationToken);
+
+        await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+
+        return TypedResults.NoContent();
+    }
+
+    /// <summary>Projects a stored domain.</summary>
+    /// <param name="domain">The stored row.</param>
+    /// <param name="ownership">Optional DNS TXT challenge generator when ownership verification is enabled.</param>
+    /// <returns>The representation.</returns>
+    internal static DomainResponse Project(LinkDomain domain, DomainOwnershipVerifier? ownership = null) => new()
+    {
+        Id = domain.Id,
+        TenantId = domain.TenantId,
+        Host = domain.Host,
+        IsDefault = domain.IsDefault,
+        IsActive = domain.IsActive,
+        TlsStatus = domain.TlsStatus,
+        AasaStatus = domain.AasaStatus,
+        AssetlinksStatus = domain.AssetlinksStatus,
+        LastVerifiedAt = domain.LastVerifiedAt,
+        ConsentModeOverride = domain.ConsentModeOverride,
+        OwnershipVerifiedAt = domain.OwnershipVerifiedAt,
+        OwnershipTxtHost = ownership is null ? null : DomainOwnershipVerifier.GetTxtHost(domain.Host),
+        OwnershipTxtValue = ownership is null ? null : ownership.GetExpectedTxtValue(domain.TenantId, domain.Host),
+        CreatedAt = domain.CreatedAt,
+    };
+
+    /// <summary>
+    /// Reads the consent mode override, refusing one that would widen the tenant's setting.
+    /// </summary>
+    /// <param name="requested">The value supplied; an empty string clears the override.</param>
+    /// <param name="tenantMode">The tenant's stored consent mode.</param>
+    /// <param name="stored">The value to store, or <see langword="null"/> for no override.</param>
+    /// <param name="failure">The problem document when the value is unusable.</param>
+    /// <returns><see langword="true"/> when the value may be stored.</returns>
+    /// <remarks>
+    /// A domain may only narrow what the tenant allows. Letting it widen would mean a per-host escape
+    /// hatch from the tenant's own privacy decision, and the effective mode the consent gate computes
+    /// is the narrower of the two anyway — so an override that claimed to widen would be silently
+    /// ignored at resolve time, which is worse than being refused here.
+    /// </remarks>
+    private static bool TryReadConsentOverride(
+        string? requested,
+        string tenantMode,
+        out string? stored,
+        out IResult? failure)
+    {
+        stored = null;
+        failure = null;
+
+        if (requested is null || requested.Length == 0)
+        {
+            return true;
+        }
+
+        if (!TryParseConsentMode(requested, out ConsentMode mode))
+        {
+            failure = KyberwareProblem.Validation(
+                "consent_mode_override",
+                "The consent mode must be off, aggregate_only or full.");
+
+            return false;
+        }
+
+        if (!TryParseConsentMode(tenantMode, out ConsentMode tenant))
+        {
+            tenant = ConsentMode.Off;
+        }
+
+        if (mode > tenant)
+        {
+            failure = KyberwareProblem.Validation(
+                "consent_mode_override",
+                "A domain override may only tighten the tenant's consent mode, never widen it.");
+
+            return false;
+        }
+
+        stored = requested.Trim().ToLowerInvariant();
+        return true;
+    }
+
+    /// <summary>Reads a consent mode name.</summary>
+    /// <param name="value">The name.</param>
+    /// <param name="mode">The mode.</param>
+    /// <returns><see langword="true"/> when the name is recognised.</returns>
+    internal static bool TryParseConsentMode(string? value, out ConsentMode mode)
+    {
+        switch (value?.Trim().ToLowerInvariant())
+        {
+            case "off":
+                mode = ConsentMode.Off;
+                return true;
+            case "aggregate_only":
+                mode = ConsentMode.AggregateOnly;
+                return true;
+            case "full":
+                mode = ConsentMode.Full;
+                return true;
+            default:
+                mode = ConsentMode.Off;
+                return false;
+        }
+    }
+
+    /// <summary>Tells a unique violation from any other write failure.</summary>
+    /// <param name="exception">The failure reported by EF Core.</param>
+    /// <returns><see langword="true"/> when the failure is a unique violation.</returns>
+    private static bool IsUniqueViolation(DbUpdateException exception) =>
+        exception.InnerException is PostgresException postgres
+        && string.Equals(postgres.SqlState, UniqueViolation, StringComparison.Ordinal);
+
+    /// <summary>Tells a foreign key violation from any other write failure.</summary>
+    /// <param name="exception">The failure reported by EF Core.</param>
+    /// <returns><see langword="true"/> when rows still reference the domain.</returns>
+    /// <remarks>
+    /// PostgreSQL reports a constraint declared <c>ON DELETE RESTRICT</c>, which is how
+    /// <c>fk_links_domain</c> is declared, as <c>23001</c> (<c>restrict_violation</c>), and only a
+    /// <c>NO ACTION</c> constraint as <c>23503</c> (<c>foreign_key_violation</c>). Matching one of
+    /// the two turned the documented 409 into a 500.
+    /// </remarks>
+    private static bool IsForeignKeyViolation(DbUpdateException exception) =>
+        exception.InnerException is PostgresException postgres
+        && (string.Equals(postgres.SqlState, "23503", StringComparison.Ordinal)
+            || string.Equals(postgres.SqlState, "23001", StringComparison.Ordinal));
+}

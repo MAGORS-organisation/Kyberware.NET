@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Release builds strictly forbid cleartext traffic; only https endpoints are allowed.
+  Debug builds override this from src/debug/res/xml/network_security_config.xml to permit
+  local emulator testing against 10.0.2.2 and localhost.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+</network-security-config>

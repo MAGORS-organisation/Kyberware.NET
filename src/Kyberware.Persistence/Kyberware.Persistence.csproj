@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Control-plane persistence: EF Core DbContext, entity configurations and
+    migrations against PostgreSQL 19.
+  -->
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Kyberware.Persistence</PackageId>
+    <Description>Kyberware control-plane persistence: EF Core 11 DbContext, entity configurations and PostgreSQL migrations.</Description>
+    <RootNamespace>Kyberware.Persistence</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kyberware.Domain\Kyberware.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <!-- PostgresException is inspected directly to tell a unique violation apart. -->
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
+    <!--
+      AddKyberwarePersistence(IServiceCollection, IConfiguration) needs the options binder;
+      IConfiguration and ILogger abstractions are part of Microsoft.NETCore.App on net11.0.
+    -->
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!--
+      Design-time only: `dotnet ef migrations add`. PrivateAssets=all keeps it out of the
+      dependencies of the produced package. Unlike the stock template this project also takes
+      the `compile` assets, because KyberwareDesignTimeDbContextFactory implements
+      IDesignTimeDbContextFactory<T>, which lives in this assembly — without compile assets the
+      interface is invisible and a migration cannot be generated without a running database.
+    -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>compile; runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+</Project>

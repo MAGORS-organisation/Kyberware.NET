@@ -1,0 +1,100 @@
+# Security Policy
+
+**Audience:** developers, operators, and security reviewers.
+Keep this file in sync with `docs/arch.md`.
+
+## 1. Supported versions & reporting a vulnerability
+
+Kyberware is in its pre-release phase (`1.0.0-a1`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
+
+**Do not open a public issue, pull request or discussion for a security problem.**
+
+Report it privately using either channel:
+
+- Email: `security@kyberware.net`
+- GitHub private vulnerability reporting (public repository):
+  <https://github.com/MAGORS-organisation/Kyberware.NET/security/advisories/new>
+
+Please include:
+
+- the affected component (`kyberware-edge`, `kyberware-control`, `kyberware` CLI, Helm chart or Compose file, or one of the SDKs) and the version or commit;
+- the configuration needed to reproduce it, if it differs from the shipped defaults;
+- steps to reproduce, or a proof of concept, and the impact you expect;
+- whether you want to be credited, and under which name.
+
+We confirm receipt, keep you informed while we investigate, and agree a disclosure date with you before anything is published. Fixes are released as a new version and described in a GitHub security advisory and in [CHANGELOG.md](CHANGELOG.md).
+
+### Scope
+
+In scope: the code in this repository, the container images and the Helm chart built from it, the CLI programs attached to each release, and the SDKs in `sdk/`.
+
+Out of scope:
+
+- findings that require a deployment to ignore the documented setup, for example running with `KYBERWARE_TLS=internal` on the internet, or publishing PostgreSQL, Valkey or `/metrics` without authentication;
+- denial of service by volume alone;
+- vulnerabilities in third-party dependencies that do not affect Kyberware's use of them (report those upstream);
+- the warnings macOS and Windows show for the unsigned CLI programs (see [docs/cli.md](docs/cli.md#verify-the-download)).
+
+### Verifying releases
+
+The release workflow signs everything it publishes with Sigstore (keyless, through GitHub Actions). Verify with `cosign` 3.0 or later:
+
+- **Container images and the Helm chart** in GHCR:
+  `cosign verify ghcr.io/magors-organisation/kyberware-edge:<version>` or
+  `cosign verify ghcr.io/magors-organisation/charts/kyberware:<version>`.
+- **Files attached to a release** (CLI archives, checksum list, SBOMs, CBOM and chart):
+  `cosign verify-blob --bundle <file>.sigstore.json <file>`.
+
+Both require `--certificate-oidc-issuer https://token.actions.githubusercontent.com` and the release workflow identity:
+
+- exact tag:
+  `--certificate-identity https://github.com/MAGORS-organisation/Kyberware.NET/.github/workflows/release.yml@refs/tags/v<version>`
+- any release:
+  `--certificate-identity-regexp '^https://github\.com/MAGORS-organisation/Kyberware\.NET/\.github/workflows/release\.yml@refs/tags/v'`
+
+### Good faith
+
+We will not pursue anyone who acts in good faith under this policy: test only against your own installation, do not access, change or delete other people's data, and give us reasonable time to fix the problem before disclosing it.
+
+## 2. Trust boundaries
+
+Treat these inputs as untrusted:
+
+- Every request to an edge node (`kyberware-edge`). Visitors are anonymous.
+- Every request with an SDK key (`kybsdk_*`). Client apps contain the SDK key, so any person can extract it.
+- Every value that a tenant controls: short link targets, custom domains, app metadata, webhook URLs, Open Graph metadata. This also applies when Kyberware shows the value to another party or gives it to an AI agent through a future MCP server.
+- Every response from an external URL (webhook receivers, domain verification endpoints).
+
+An API key (`kyberware_*`) gives access only to its own tenant and its own scopes.
+The operator controls the hosts, the environment variables, `KYBERWARE_MASTER_SECRET`, `KYBERWARE_EDGE_SECRET`, and the OIDC/GeoIP/URLhaus endpoints.
+
+## 3. Security invariants
+
+A violation of an invariant is a vulnerability. *(Known current implementation gaps are documented transparently in `docs/arch.md` §3.)*
+
+1. **Tenant isolation:** every control plane query filters by `tenant_id`. The tenant comes from the verified API key or OIDC scope, never from a client value.
+2. **SDK key scope:** an SDK key gives write access to the SDK ingestion routes (`/v1/resolve`, `/v1/resolve-link`, `/v1/events`, `/v1/login-hints`) only — never `/api/v1/*` or `POST /v1/claim-codes`.
+3. **Consent mode:** `aggregate_only` and `off` store no individual visitor signals and block click-to-install matching.
+4. **SSRF:** an HTTP client that fetches an external URL uses `PublicEndpointGuard` to block loopback, link-local (`169.254.0.0/16`), and private RFC 1918 / special IPv4 and IPv6 addresses on the resolved address of every request and redirect.
+5. **Outbox:** domain events and webhooks go into the outbox in the same database transaction as the state change.
+6. **ClickHouse:** ClickHouse is read-only. It never replaces a PostgreSQL write path.
+7. **Edge availability:** an analytics write never blocks a redirect.
+8. **Attribution integrity:** attribution rejects install referrer timestamps of clicks after the install.
+9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only.
+
+## 4. Secrets
+
+- Never put a real secret in the repository or its git history. `deploy/.env.example` contains placeholders only.
+- Never put a real token in test fixtures, eval data, or prompt fixtures. Synthetic test-only fixtures live in `tests/` and must never resemble live credentials.
+- Keep each real secret outside the repository folder. Any tool that reads the repository can also read a secret in it.
+
+## 5. Continuous integration
+
+This repository is **public**, where GitHub Free includes the following automated security gates:
+
+- **CodeQL** (`.github/workflows/codeql.yml`), **Trivy** filesystem & container image scans with SARIF upload (`.github/workflows/security.yml`), and **OWASP ZAP** baseline scan (`.github/workflows/release.yml`, `security.yml`).
+- **Dependency and licence checks:** Dependabot alerts & PR updates (`.github/dependabot.yml`), `.github/scripts/nuget-vulnerabilities.py` (hard gate), `npm audit` (`sdk/web`), `nuget-license`, CycloneDX SBOMs & CBOM (`.github/workflows/sbom.yml`).
+- **Secrets:** GitHub secret scanning + push protection, plus local `gitleaks` checks (`gitleaks git .` before a push).
+- **Branch protection and CLA:** rulesets enforcing required CI checks and the fork-safe `CLA` check (`.github/workflows/cla.yml`).
+
+*Note:* If this repository is ever made private on GitHub Free, code scanning (SARIF/CodeQL), secret scanning, push protection, and rulesets become unavailable; keep deterministic local checks (`dotnet list package --vulnerable`, `npm audit`, `gitleaks`, Semgrep) active.

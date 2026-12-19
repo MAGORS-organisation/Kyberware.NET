@@ -1,0 +1,336 @@
+# =============================================================================
+# Kyberware — one server, one `docker compose up`.
+#
+#   Topology:
+#     caddy (TLS, HTTP/2+3)  →  kyberware-edge (2 replicas)  ┐
+#                               kyberware-control (1)        ├→ postgres:19
+#                                                      └→ valkey:8
+#   Sized for 2 vCPU / 4 GB RAM / 20 GB disk; ~1 000 req/s.
+#
+# Configuration comes from ./.env (copy .env.example, or let setup-dev.sh / setup-dev.ps1 generate
+# it). Six values are REQUIRED and compose refuses to start without them: KYBERWARE_DOMAIN, KYBERWARE_TLS,
+# POSTGRES_PASSWORD, VALKEY_PASSWORD, KYBERWARE_MASTER_SECRET and KYBERWARE_EDGE_SECRET. Every other variable
+# has a default below. KYBERWARE_BOOTSTRAP_INITIAL_API_KEY is not enforced but is needed on the first
+# start: without it the stack runs healthy, provisions nothing and nobody can sign in.
+#
+# Images: KYBERWARE_VERSION defaults to the exact release this file ships with (1.0.0-a1) and is bumped with
+# every release, so a plain `docker compose pull` never moves to a newer version on its own.
+#
+# Start-up order (all enforced with depends_on conditions):
+#   postgres, valkey  →  migrate (one-shot EF Core migration, exits 0)  →  kyberware-control, kyberware-edge
+#   →  caddy
+#
+# Production: `docker compose up -d` in this directory reads this file alone. Local development
+# adds docker-compose.dev.yml by name (published ports, plain HTTP, Development); see its header.
+# =============================================================================
+
+name: kyberware
+
+# ---- shared fragments --------------------------------------------------------------------------
+
+x-dotnet-service: &dotnet-service
+  restart: unless-stopped
+  # The images run as the non-root `app` user (uid 1654) with a read-only root filesystem; /tmp is
+  # the only writable path .NET needs (diagnostics IPC sockets, temporary files).
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  networks:
+    - kyberware
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+x-control-build: &control-build
+  context: ..
+  dockerfile: deploy/docker/Dockerfile.control
+
+# Both services connect with the same role; Npgsql "Application Name" tells pg_stat_activity apart.
+x-postgres-connection: &postgres-connection
+  "Host=postgres;Port=5432;Database=${POSTGRES_DB:-kyberware};Username=${POSTGRES_USER:-kyberware};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}"
+
+# ---- services ----------------------------------------------------------------------------------
+
+services:
+
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2}
+    restart: unless-stopped
+    ports:
+      - "${KYBERWARE_HTTP_PORT:-80}:80"
+      - "${KYBERWARE_HTTPS_PORT:-443}:443"
+      - "${KYBERWARE_HTTPS_PORT:-443}:443/udp"   # HTTP/3 (QUIC)
+    environment:
+      KYBERWARE_DOMAIN: ${KYBERWARE_DOMAIN:?KYBERWARE_DOMAIN is required — the public host name of your links}
+      KYBERWARE_TLS: ${KYBERWARE_TLS:?KYBERWARE_TLS is required — an ACME e-mail address, or internal for local use}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data        # certificates and ACME account — keep it, or you hit rate limits
+      - caddy_config:/config
+    depends_on:
+      kyberware-edge:
+        condition: service_healthy
+      kyberware-control:
+        condition: service_healthy
+    healthcheck:
+      # The caddy image is Alpine/busybox: wget is present, curl is not. 2019 is the admin API.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          cpus: "${KYBERWARE_CADDY_CPUS:-0.5}"
+          memory: ${KYBERWARE_CADDY_MEMORY:-128M}
+    networks:
+      - kyberware
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  kyberware-edge:
+    <<: *dotnet-service
+    image: ${KYBERWARE_EDGE_IMAGE:-ghcr.io/magors-organisation/kyberware-edge:${KYBERWARE_VERSION:-1.0.0-a1}}
+    build:
+      context: ..
+      dockerfile: deploy/docker/Dockerfile.edge
+    deploy:
+      replicas: ${KYBERWARE_EDGE_REPLICAS:-2}
+      resources:
+        limits:
+          cpus: "${KYBERWARE_EDGE_CPUS:-0.75}"
+          memory: ${KYBERWARE_EDGE_MEMORY:-384M}
+        reservations:
+          memory: 128M
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__Postgres: *postgres-connection
+      ConnectionStrings__Valkey: "valkey:6379,password=${VALKEY_PASSWORD:?VALKEY_PASSWORD is required — see .env.example}"
+      # The internet-facing edge never holds KYBERWARE_MASTER_SECRET (from which the control plane derives
+      # its signing and slug keys). It gets its own secret, from which it derives only what it needs:
+      # the click-identifier, IP-hash and claim-code keys. The control plane receives the same secret
+      # for exactly those three purposes, so both sides agree on them.
+      Kyberware__Crypto__MasterSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required — at least 32 characters and different from KYBERWARE_MASTER_SECRET, see .env.example}
+      # Caddy terminates TLS and is the only peer whose X-Forwarded-* headers may be honoured.
+      # KnownNetworks is the compose subnet; a wider range would let any client choose its own
+      # address for rate limiting, click attribution and GeoIP (src/Kyberware.Edge/appsettings.json).
+      Kyberware__Edge__Network__UseForwardedHeaders: "true"
+      Kyberware__Edge__Network__ForwardLimit: "1"
+      Kyberware__Edge__Network__KnownNetworks__0: ${KYBERWARE_NETWORK_SUBNET:-172.28.0.0/24}
+      Kyberware__Edge__GeoIp__Path: ${KYBERWARE_GEOIP_PATH:-}
+      Kyberware__Edge__Interstitial__ProductName: ${KYBERWARE_PRODUCT_NAME:-}
+      Kyberware__Edge__Interstitial__SupportUrl: ${KYBERWARE_SUPPORT_URL:-}
+      Kyberware__Edge__Interstitial__PrivacyUrl: ${KYBERWARE_PRIVACY_URL:-}
+      Kyberware__Persistence__Fast__MaxPoolSize: ${KYBERWARE_EDGE_DB_POOL:-32}
+      Kyberware__Privacy__IpStorage: ${KYBERWARE_IP_STORAGE:-hash_only}
+      Kyberware__Telemetry__OtlpEndpoint: ${KYBERWARE_OTLP_ENDPOINT:-}
+    volumes:
+      # MaxMind mmdb, read-only, supplied by the operator. Never downloaded from here.
+      - ${KYBERWARE_GEOIP_DIR:-./geoip}:/geoip:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+
+  kyberware-control:
+    <<: *dotnet-service
+    image: ${KYBERWARE_CONTROL_IMAGE:-ghcr.io/magors-organisation/kyberware-control:${KYBERWARE_VERSION:-1.0.0-a1}}
+    build: *control-build
+    deploy:
+      resources:
+        limits:
+          cpus: "${KYBERWARE_CONTROL_CPUS:-0.5}"
+          memory: ${KYBERWARE_CONTROL_MEMORY:-512M}
+        reservations:
+          memory: 192M
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_HTTP_PORTS: "8081"
+      ConnectionStrings__Postgres: *postgres-connection
+      ConnectionStrings__Valkey: "valkey:6379,password=${VALKEY_PASSWORD:?VALKEY_PASSWORD is required — see .env.example}"
+      Kyberware__Crypto__MasterSecret: ${KYBERWARE_MASTER_SECRET:?KYBERWARE_MASTER_SECRET is required — at least 32 characters, see .env.example}
+      # The three keys the edge also holds come from the edge's secret, not from the master secret.
+      Kyberware__Crypto__ClickIdSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required — at least 32 characters and different from KYBERWARE_MASTER_SECRET, see .env.example}
+      Kyberware__Crypto__IpHashSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
+      Kyberware__Crypto__ClaimCodeSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
+      # Links are rendered with this scheme; Caddy serves https even when the control plane is
+      # reached over plain http on the compose network.
+      Kyberware__Control__PublicScheme: https
+      # Same trust boundary as the edge: Caddy is the only peer whose X-Forwarded-* is honoured.
+      # Without it every request reaches the control plane from Caddy's address, so the abuse-report
+      # and failed-authentication limiters would share one bucket across all clients.
+      Kyberware__Control__Network__UseForwardedHeaders: "true"
+      Kyberware__Control__Network__ForwardLimit: "1"
+      Kyberware__Control__Network__KnownNetworks__0: ${KYBERWARE_NETWORK_SUBNET:-172.28.0.0/24}
+      Kyberware__Control__InstanceTenantId: ${KYBERWARE_INSTANCE_TENANT_ID:-}
+      # First owner key, used once on an empty database (see .env.example). The key never appears
+      # in a log: you generated it, so you already hold it.
+      Kyberware__Bootstrap__Enabled: ${KYBERWARE_BOOTSTRAP_ENABLED:-true}
+      Kyberware__Bootstrap__InitialApiKey: ${KYBERWARE_BOOTSTRAP_INITIAL_API_KEY:-}
+      Kyberware__Control__AllowTenantSelfService: ${KYBERWARE_ALLOW_TENANT_SELF_SERVICE:-false}
+      Kyberware__Control__RequireDomainOwnershipVerification: ${KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION:-false}
+      Kyberware__Identity__Oidc__Authority: ${KYBERWARE_OIDC_AUTHORITY:-}
+      Kyberware__Identity__Oidc__ClientId: ${KYBERWARE_OIDC_CLIENT_ID:-}
+      Kyberware__Identity__Oidc__Audience: ${KYBERWARE_OIDC_AUDIENCE:-}
+      Kyberware__Persistence__MaxPoolSize: ${KYBERWARE_CONTROL_DB_POOL:-32}
+      Kyberware__Persistence__Fast__ApplicationName: kyberware-control
+      Kyberware__Persistence__Fast__MaxPoolSize: ${KYBERWARE_CONTROL_FAST_DB_POOL:-16}
+      Kyberware__Persistence__Fast__MinPoolSize: "2"
+      Kyberware__Analytics__Provider: ${KYBERWARE_ANALYTICS_PROVIDER:-postgres}
+      Kyberware__Privacy__ConsentMode: ${KYBERWARE_CONSENT_MODE:-aggregate_only}
+      Kyberware__Telemetry__OtlpEndpoint: ${KYBERWARE_OTLP_ENDPOINT:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8081/healthz"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+
+  # One-shot: applies the EF Core migrations (src/Kyberware.Persistence, InitialSchema and later) and
+  # exits. The control image carries /app/efbundle, a framework-dependent `dotnet ef migrations
+  # bundle` built in Dockerfile.control, so no SDK is needed at run time. The bundle uses the
+  # design-time factory in Kyberware.Persistence, which reads ConnectionStrings__Postgres from the
+  # environment. Re-runs are idempotent (already-applied migrations are skipped).
+  migrate:
+    <<: *dotnet-service
+    image: ${KYBERWARE_CONTROL_IMAGE:-ghcr.io/magors-organisation/kyberware-control:${KYBERWARE_VERSION:-1.0.0-a1}}
+    build: *control-build
+    restart: "no"
+    entrypoint: ["/app/efbundle"]
+    command: ["--verbose"]
+    environment:
+      ConnectionStrings__Postgres: *postgres-connection
+    depends_on:
+      postgres:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:19}
+    # For a postgres:19 that also has pg_partman (daily click_events partitions with automatic
+    # retention), build the variant and set POSTGRES_IMAGE=kyberware-postgres:19 in .env:
+    #   docker build -t kyberware-postgres:19 -f docker/Dockerfile.postgres docker
+    # Without it the migration installs a plain-SQL fallback maintenance function instead.
+    restart: unless-stopped
+    shm_size: 256m
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-kyberware}
+      POSTGRES_USER: ${POSTGRES_USER:-kyberware}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+    volumes:
+      # postgres:18+ keeps PGDATA in a versioned sub-directory (/var/lib/postgresql/19/docker for 19);
+      # mounting the parent is what the image documents for 18+ and it keeps in-place major
+      # upgrades possible. It needs an 18+ image: postgres:16 and :17 keep their data in their own
+      # VOLUME at /var/lib/postgresql/data, which is not on this named volume, so their data is
+      # lost on `docker compose down` and `up`. Kyberware itself runs on 16+; use 16 or 17 only as
+      # an external database, not with this service.
+      - postgres_data:/var/lib/postgresql
+      # Run once, on an empty data directory only: extensions and the tuning include.
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      # Included from postgresql.conf by init/00-include-tuning.sh; edit and restart to apply.
+      - ./postgres/postgresql.tuning.conf:/etc/postgresql/tuning.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "${KYBERWARE_POSTGRES_CPUS:-1.0}"
+          memory: ${KYBERWARE_POSTGRES_MEMORY:-1536M}
+        reservations:
+          memory: 512M
+    networks:
+      - kyberware
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  valkey:
+    image: ${VALKEY_IMAGE:-valkey/valkey:8}
+    restart: unless-stopped
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required — see .env.example}
+    # Cache only (HybridCache L2): bounded memory, LRU eviction, nothing written to disk. A cold
+    # Valkey after a restart costs one round of L1 misses, which is fine; a volume would not be.
+    command:
+      - valkey-server
+      - --requirepass
+      - ${VALKEY_PASSWORD:?VALKEY_PASSWORD is required — see .env.example}
+      - --maxmemory
+      - ${VALKEY_MAXMEMORY:-256mb}
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${VALKEY_PASSWORD}\" valkey-cli ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          cpus: "${KYBERWARE_VALKEY_CPUS:-0.25}"
+          memory: ${KYBERWARE_VALKEY_MEMORY:-320M}
+    networks:
+      - kyberware
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# ---- networks and volumes ----------------------------------------------------------------------
+
+networks:
+  kyberware:
+    driver: bridge
+    # Fixed subnet so the edge can name the proxy network it trusts (KnownNetworks above).
+    ipam:
+      config:
+        - subnet: ${KYBERWARE_NETWORK_SUBNET:-172.28.0.0/24}
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

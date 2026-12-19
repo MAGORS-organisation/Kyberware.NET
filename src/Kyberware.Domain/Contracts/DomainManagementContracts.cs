@@ -1,0 +1,47 @@
+namespace Kyberware.Domain.Contracts;
+
+/// <summary>
+/// Body of <c>PATCH /api/v1/domains/{id}</c>. Every member is optional; only the supplied ones
+/// change.
+/// </summary>
+/// <remarks>
+/// The host is deliberately absent. Renaming a domain would silently break every short URL already
+/// in circulation on the old host, so a move is register-and-retire, not an edit — which is also the
+/// only sequence in which the association files on both hosts stay correct throughout.
+/// </remarks>
+public sealed record UpdateDomainRequest
+{
+    /// <summary>Make this the default domain for new links in the tenant.</summary>
+    public bool? IsDefault { get; init; }
+
+    /// <summary>Switch serving on or off for this domain.</summary>
+    public bool? IsActive { get; init; }
+
+    /// <summary>
+    /// Consent mode override: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. It may only tighten
+    /// the tenant setting; an empty string clears the override.
+    /// </summary>
+    public string? ConsentModeOverride { get; init; }
+
+    /// <summary>Replacement default Open Graph metadata for links on this domain.</summary>
+    public OgMeta? DefaultOg { get; init; }
+}
+
+/// <summary>One recorded verification run.</summary>
+public sealed record DomainVerificationRecord
+{
+    /// <summary>What was checked: <c>dns</c>, <c>tls</c>, <c>aasa</c> or <c>assetlinks</c>.</summary>
+    public required string Kind { get; init; }
+
+    /// <summary>Outcome: <c>ok</c>, <c>warning</c> or <c>failed</c>.</summary>
+    public required string Status { get; init; }
+
+    /// <summary>HTTP status the association file answered with, when a request was made.</summary>
+    public int? HttpStatus { get; init; }
+
+    /// <summary>How many redirects were seen. Any value above zero fails the check.</summary>
+    public required int RedirectCount { get; init; }
+
+    /// <summary>When the run happened.</summary>
+    public required DateTimeOffset CheckedAt { get; init; }
+}

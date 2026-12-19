@@ -1,0 +1,94 @@
+{{- /*
+Non-secret configuration, one ConfigMap per service, consumed through `envFrom`. Every entry is an
+ASP.NET Core environment variable (Kyberware__Section__Key → Kyberware:Section:Key); the mapping from the
+chart's camelCase values is explicit here so that `helm template` shows exactly what a pod sees.
+Empty values are not rendered — the image's appsettings.json default then applies (see kyberware.env
+in _helpers.tpl). The deployments carry a checksum of this file, so a change rolls the pods.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kyberware.edge.fullname" . }}
+  labels:
+    {{- include "kyberware.edge.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  # ---- shared (Kyberware:Telemetry, config.extra) ----
+  {{- include "kyberware.sharedEnv" . }}
+  # ---- Kyberware:Privacy (edge enforces the IP storage ceiling) ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Privacy:IpStorage" "value" .Values.config.privacy.ipStorage) }}
+  # ---- Kyberware:Edge:Network — trust X-Forwarded-* only from the ingress controller ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:Network:UseForwardedHeaders" "value" .Values.edge.config.network.useForwardedHeaders) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:Network:ForwardLimit" "value" .Values.edge.config.network.forwardLimit) }}
+  {{- range $i, $cidr := .Values.edge.config.network.knownNetworks }}
+  {{- include "kyberware.env" (dict "key" (printf "Kyberware:Edge:Network:KnownNetworks:%d" $i) "value" $cidr) }}
+  {{- end }}
+  {{- range $i, $ip := .Values.edge.config.network.knownProxies }}
+  {{- include "kyberware.env" (dict "key" (printf "Kyberware:Edge:Network:KnownProxies:%d" $i) "value" $ip) }}
+  {{- end }}
+  # ---- Kyberware:Edge:GeoIp — a local mmdb, never downloaded ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:GeoIp:Path" "value" .Values.edge.config.geoIp.path) }}
+  # ---- Kyberware:Edge:BotDetection ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:BotDetection:ReverseDnsVerify" "value" .Values.edge.config.botDetection.reverseDnsVerify) }}
+  # ---- Kyberware:Edge:Interstitial ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:Interstitial:ProductName" "value" .Values.edge.config.interstitial.productName) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:Interstitial:SupportUrl" "value" .Values.edge.config.interstitial.supportUrl) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:Interstitial:PrivacyUrl" "value" .Values.edge.config.interstitial.privacyUrl) }}
+  # ---- Kyberware:Edge:Cache (HybridCache L1 / L2 / negative) ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:Cache:L1Seconds" "value" .Values.edge.config.cache.l1Seconds) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:Cache:L2Minutes" "value" .Values.edge.config.cache.l2Minutes) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:Cache:NegativeSeconds" "value" .Values.edge.config.cache.negativeSeconds) }}
+  # ---- Kyberware:Persistence:Fast — Npgsql pool per pod ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:Fast:MaxPoolSize" "value" .Values.edge.config.dbPool.maxPoolSize) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:Fast:MinPoolSize" "value" .Values.edge.config.dbPool.minPoolSize) }}
+  # ---- edge.config.extra ----
+  {{- include "kyberware.envMap" (dict "map" .Values.edge.config.extra) }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "kyberware.control.fullname" . }}
+  labels:
+    {{- include "kyberware.control.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+data:
+  # ---- shared (Kyberware:Telemetry, config.extra) ----
+  {{- include "kyberware.sharedEnv" . }}
+  # ---- Kyberware:Privacy (control applies default tenant consent mode on bootstrap) ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Privacy:ConsentMode" "value" .Values.config.privacy.consentMode) }}
+  # ---- Kyberware:Control ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Control:PublicScheme" "value" .Values.control.config.publicScheme) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Control:InstanceTenantId" "value" .Values.control.config.instanceTenantId) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Control:AllowTenantSelfService" "value" .Values.control.config.allowTenantSelfService) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Control:RequireDomainOwnershipVerification" "value" .Values.control.config.requireDomainOwnershipVerification) }}
+  # ---- Kyberware:Control:Network — the same ingress fronts the control plane, so the same trust list
+  # applies (edge.config.network). Without it every caller shares the ingress controller's address
+  # in the abuse-report and failed-authentication limiters. ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Control:Network:UseForwardedHeaders" "value" .Values.edge.config.network.useForwardedHeaders) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Control:Network:ForwardLimit" "value" .Values.edge.config.network.forwardLimit) }}
+  {{- range $i, $cidr := .Values.edge.config.network.knownNetworks }}
+  {{- include "kyberware.env" (dict "key" (printf "Kyberware:Control:Network:KnownNetworks:%d" $i) "value" $cidr) }}
+  {{- end }}
+  {{- range $i, $ip := .Values.edge.config.network.knownProxies }}
+  {{- include "kyberware.env" (dict "key" (printf "Kyberware:Control:Network:KnownProxies:%d" $i) "value" $ip) }}
+  {{- end }}
+  # ---- Kyberware:Identity:Oidc (empty authority = API keys only) ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Identity:Oidc:Authority" "value" .Values.control.config.oidc.authority) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Identity:Oidc:ClientId" "value" .Values.control.config.oidc.clientId) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Identity:Oidc:Audience" "value" .Values.control.config.oidc.audience) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Identity:Oidc:RequireHttpsMetadata" "value" .Values.control.config.oidc.requireHttpsMetadata) }}
+  # ---- Kyberware:Analytics ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Analytics:Provider" "value" .Values.control.config.analytics.provider) }}
+  # ---- Kyberware:Persistence — Npgsql pool caps per control pod ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:MaxPoolSize" "value" .Values.control.config.dbPool.maxPoolSize) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:Fast:ApplicationName" "value" "kyberware-control") }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:Fast:MaxPoolSize" "value" .Values.control.config.dbPool.fastMaxPoolSize) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:Fast:MinPoolSize" "value" .Values.control.config.dbPool.fastMinPoolSize) }}
+  # ---- control.config.extra ----
+  {{- include "kyberware.envMap" (dict "map" .Values.control.config.extra) }}

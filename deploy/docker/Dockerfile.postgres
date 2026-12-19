@@ -1,0 +1,38 @@
+# syntax=docker/dockerfile:1.7
+# =============================================================================
+# Kyberware — optional PostgreSQL 19 image WITH pg_partman.
+#
+# The official postgres image ships citext (contrib) but not pg_partman, which Kyberware uses for the
+# daily click_events partitions and their 180-day retention.
+# The schema migration copes without it (deploy/postgres/init/01-extensions.sql explains how),
+# but a real installation wants the extension. This file installs the PGDG package
+# postgresql-<major>-partman on top of the official Debian-based image; PG_MAJOR is an
+# environment variable the official image defines.
+#
+#   docker build -t kyberware-postgres:19 -f deploy/docker/Dockerfile.postgres deploy/docker
+#   # then in deploy/.env:  POSTGRES_IMAGE=kyberware-postgres:19
+#
+# Alternatives that already contain pg_partman: ghcr.io/dbsystel/postgresql-partman (check the
+# tag for your major version) or the CrunchyData images. Managed services: Amazon RDS, Aurora,
+# Azure Flexible Server and Google Cloud SQL all offer pg_partman — create the extension there
+# and the migration picks it up.
+# =============================================================================
+ARG POSTGRES_IMAGE=postgres:19
+FROM ${POSTGRES_IMAGE}
+
+# The Debian variants of the official image already carry the PGDG apt repository, which is
+# where postgresql-<major>-partman lives. Alpine variants (postgres:19-alpine) do not; use a
+# Debian tag as the base.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends "postgresql-${PG_MAJOR}-partman"; \
+    rm -rf /var/lib/apt/lists/*
+
+LABEL org.opencontainers.image.title="kyberware-postgres" \
+      org.opencontainers.image.description="PostgreSQL with pg_partman for Kyberware" \
+      org.opencontainers.image.source="https://github.com/MAGORS-organisation/Kyberware.NET" \
+      org.opencontainers.image.licenses="PostgreSQL"
+
+# The pg_partman background worker (pg_partman_bgw) runs partition maintenance without pg_cron.
+# It needs shared_preload_libraries; postgresql.tuning.conf has the commented settings — enable
+# them only with this image, a server without the library refuses to start.

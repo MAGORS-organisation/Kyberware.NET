@@ -1,0 +1,139 @@
+Kyberware {{ .Chart.AppVersion }} — release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}"
+
+  edge     {{ include "kyberware.edge.fullname" . }}  ({{ if .Values.edge.autoscaling.enabled }}HPA {{ .Values.edge.autoscaling.minReplicas }}–{{ .Values.edge.autoscaling.maxReplicas }} pods{{ else }}{{ .Values.edge.replicaCount }} replicas{{ end }}, port 8080)
+  control  {{ include "kyberware.control.fullname" . }}  ({{ .Values.control.replicaCount }} replicas, port 8081)
+  images   {{ include "kyberware.image.edge" . }}
+           {{ include "kyberware.image.control" . }}
+{{- if .Values.ingress.enabled }}
+
+Links host: {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}/
+{{- if .Values.ingress.exposeControlOnHost }}
+  CLI server      {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}/
+{{- if and (has "/scalar" .Values.ingress.controlPaths) (has "/openapi" .Values.ingress.controlPaths) }}
+  API reference   {{ if .Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}/scalar/v1  (with Kyberware:Control:ExposeApiDocs=true)
+{{- end }}
+{{- end }}
+{{- with .Values.ingress.controlHost }}
+  control plane   {{ if $.Values.ingress.tls.enabled }}https{{ else }}http{{ end }}://{{ . }}/  (CLI server, API /api; API reference /scalar/v1 with Kyberware:Control:ExposeApiDocs=true)
+{{- end }}
+
+1. Apple and Google refuse a REDIRECTED association file. Verify both lines print 200:
+
+     curl -sI http://{{ .Values.ingress.host }}/.well-known/apple-app-site-association  | head -1
+     curl -sI https://{{ .Values.ingress.host }}/.well-known/apple-app-site-association | head -1
+
+   The chart renders a separate Ingress "{{ include "kyberware.fullname" . }}-well-known" for those
+   paths with the {{ .Values.ingress.controller }} redirect exemption. Never add a rewrite,
+   trailing-slash or redirect annotation to it.
+{{- else }}
+
+Ingress is disabled: expose the Services yourself and keep /.well-known/* free of ANY redirect
+(HTTP→HTTPS included) — Apple and Google refuse a redirected association file.
+  edge     {{ include "kyberware.edge.fullname" . }}:{{ .Values.edge.service.port }}
+  control  {{ include "kyberware.control.fullname" . }}:{{ .Values.control.service.port }}
+{{- end }}
+
+2. Watch the rollout:
+
+     kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "kyberware.edge.fullname" . }}
+     kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "kyberware.control.fullname" . }}
+{{- if .Values.migrate.enabled }}
+     kubectl -n {{ .Release.Namespace }} logs job/{{ include "kyberware.migrate.fullname" . }}    # EF Core migration ({{ include "kyberware.migrate.hooks" . }} hook)
+{{- end }}
+
+3. First credential: on an empty database the control plane creates the tenant "default" with the
+   owner API key "root-bootstrap" you supplied in secrets.bootstrapOwnerKey (or, with
+   secrets.existingSecret, under the "{{ .Values.secrets.keys.bootstrapOwnerKey }}" key of that Secret). The key is
+   never printed or logged. Sign in with `kyberware login`, create a named owner key with
+   `kyberware keys create` and revoke "root-bootstrap"; the value is unused from then on.
+{{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.bootstrapOwnerKey) }}
+
+   WARNING: secrets.bootstrapOwnerKey is empty, so a fresh database gets no tenant and nobody can
+   sign in. Generate a key and upgrade; the control plane provisions on its next start:
+
+     key="$(printf 'kyberware_%s_%s' "$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 8)" "$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 43)")"
+     helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} --reuse-values --set secrets.bootstrapOwnerKey="$key"
+{{- else if .Values.secrets.existingSecret }}
+
+   Secret "{{ .Values.secrets.existingSecret }}" must carry "{{ .Values.secrets.keys.bootstrapOwnerKey }}" on the first start, or nothing
+   is provisioned. A key added to it later takes effect only after:
+
+     kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "kyberware.control.fullname" . }}
+{{- end }}
+
+   OIDC (control.config.oidc) does not create a tenant, so the key above is still needed on the
+   first start. Afterwards owners may use SSO: the identity provider sends kyberware_tenant=default (or
+   set Kyberware__Identity__Oidc__DefaultTenant) and kyberware_role=owner.
+{{- if and (not .Values.control.config.instanceTenantId) (not .Values.control.config.allowTenantSelfService) }}
+
+   NOTE: neither control.config.instanceTenantId nor control.config.allowTenantSelfService is
+   set, so only owners of the bootstrap tenant may manage tenants (nobody, if Kyberware:Bootstrap:Enabled
+   is off or the bootstrap never provisioned that tenant).
+{{- end }}
+{{- $postgresPeers := include "kyberware.networkPolicy.postgresPeers" . | trim }}
+{{- $valkeyPeers := include "kyberware.networkPolicy.valkeyPeers" . | trim }}
+{{- if .Values.networkPolicy.enabled }}
+{{- if or (not $postgresPeers) (not $valkeyPeers) }}
+
+WARNING — network policy peers missing: no peer is configured for
+{{- if not $postgresPeers }} PostgreSQL (networkPolicy.postgres.cidrs / selectors){{ end }}
+{{- if and (not $postgresPeers) (not $valkeyPeers) }} and{{ end }}
+{{- if not $valkeyPeers }} Valkey (networkPolicy.valkey.cidrs / selectors){{ end }}.
+{{- if .Values.networkPolicy.allowUnscopedDataStoreEgress }} Unscoped port egress (0.0.0.0/0) is enabled via networkPolicy.allowUnscopedDataStoreEgress. Name explicit peers to keep the rule of no third-party egress from the resolve path enforceable.
+{{- else }} Egress rules to unconfigured external data stores have been omitted by default; set networkPolicy.postgres / networkPolicy.valkey peers before pods will be allowed to connect.
+{{- end }}
+{{- end }}
+{{- else }}
+
+WARNING — networkPolicy.enabled=false: nothing stops the edge from calling out.
+{{- end }}
+{{- if not .Values.secrets.existingSecret }}
+
+NOTE — inline secrets: the master secret and connection strings are stored in Helm's release
+history (Secret "{{ include "kyberware.fullname" . }}"). Prefer secrets.existingSecret.
+{{- if .Values.migrate.enabled }}
+The migration hook's copy "{{ include "kyberware.migrate.fullname" . }}" is a hook resource: `helm
+uninstall` leaves it behind — delete it by hand afterwards:
+     kubectl -n {{ .Release.Namespace }} delete secret {{ include "kyberware.migrate.fullname" . }}
+{{- end }}
+{{- end }}
+{{- if and .Values.migrate.enabled .Values.serviceAccount.create }}
+
+NOTE — the migration hook runs under its own ServiceAccount "{{ include "kyberware.migrate.serviceAccountName" . }}": a
+{{ include "kyberware.migrate.hooks" . }} hook can only name accounts that already exist. It is a hook resource too, so it
+outlives `helm uninstall` — which is what lets the migration be re-run by hand (before
+migrate.ttlSecondsAfterFinished expires, 600 s by default):
+     kubectl -n {{ .Release.Namespace }} create job --from=job/{{ include "kyberware.migrate.fullname" . }} {{ include "kyberware.migrate.fullname" . }}-retry
+     kubectl -n {{ .Release.Namespace }} delete serviceaccount {{ include "kyberware.migrate.serviceAccountName" . }}
+{{- end }}
+{{- if or .Values.postgresql.enabled .Values.valkey.enabled }}
+
+NOTE — bundled {{ if .Values.postgresql.enabled }}PostgreSQL{{ end }}{{ if and .Values.postgresql.enabled .Values.valkey.enabled }} and {{ end }}{{ if .Values.valkey.enabled }}Valkey{{ end }} subchart(s) are for evaluation only. Production wants
+a PostgreSQL primary with read replicas and a Valkey cluster run by an operator or a managed
+service, handed to this chart as externalPostgres.* / externalValkey.*.
+The bundled images are Bitnami builds pinned by digest in values.yaml:
+{{- if .Values.postgresql.enabled }} PostgreSQL 18 (Bitnami has no 19){{ end }}
+{{- if and .Values.postgresql.enabled .Values.valkey.enabled }},{{ end }}
+{{- if .Values.valkey.enabled }} Valkey 9 (Compose and CI test Valkey 8){{ end }}.
+{{- if .Values.postgresql.enabled }}
+The Bitnami image has no pg_partman: click_events and sdk_events partition maintenance runs
+through the plain-SQL fallbacks kyberware_click_events_maintain() and kyberware_sdk_events_maintain(), which
+must run daily. A running control plane creates partitions ahead of time (the rollup worker hourly,
+the retention job on every run) and drops expired ones itself at Kyberware:Privacy:Retention:RawDays,
+but only while both the rollup and the retention worker run and dry run is off. In any other
+case, and with control.config.analytics.provider=clickhouse, schedule
+"SELECT kyberware_click_events_maintain(), kyberware_sdk_events_maintain();" (pg_cron, cron or a CronJob);
+with their defaults they keep 7 days ahead and drop partitions older than 180 days.
+{{- end }}
+{{- end }}
+{{- if not .Values.edge.config.geoIp.path }}
+
+NOTE — no GeoIP database (edge.config.geoIp.path is empty): country stays null and geo rules
+fall through to their default rule.
+{{- end }}
+
+Back up Kyberware:Crypto:MasterSecret and the edge secret (secrets.edgeSecret) together with the
+database: changing MasterSecret changes the slug permutation and signing keys, and changing the edge
+secret breaks in-flight click IDs, IP hashes and unredeemed claim codes. After a PostgreSQL restore
+from a dump that dropped storage parameters, re-apply:
+     ALTER TABLE links SET (autovacuum_vacuum_scale_factor = 0.02);

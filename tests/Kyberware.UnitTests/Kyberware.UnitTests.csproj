@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Fast, in-process tests: routing engine determinism,
+    consent gate matrix, slug policy, base62 and
+    Feistel round-trips, well-known builders, URL policy.
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kyberware.Domain\Kyberware.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Crypto\Kyberware.Crypto.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Edge\Kyberware.Edge.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Control\Kyberware.Control.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Persistence\Kyberware.Persistence.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Property-based testing for the bijective slug permutation and parsers. -->
+    <PackageReference Include="CsCheck" />
+  </ItemGroup>
+
+</Project>

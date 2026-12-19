@@ -1,0 +1,501 @@
+# Helm chart — resolve dependencies, lint, render every supported profile, validate the manifests.
+#
+# This is the chart's check on every change: the first job resolves the pinned bitnami dependencies
+# in Chart.yaml and runs `helm dependency update`, `helm lint` and `helm template` for the three
+# ways the chart is meant to be deployed:
+#
+#   external  — managed PostgreSQL and Valkey handed in as connection strings
+#   bundled   — the bitnami sub-charts, for a single-node evaluation install
+#   production — values-production.yaml with an existing Secret
+#
+# The rendered manifests are then validated against the Kubernetes API schemas (and the CRD catalog
+# for ServiceMonitor) with kubeconform, pinned by version and checksum like every other tool here.
+#
+# The second job installs the chart for real. Rendering proves a template produces valid YAML; it
+# cannot tell whether the migration hook runs before the pods that need the schema, whether a probe
+# path answers, whether a Secret key the Deployment names is one the Secret actually has, or whether
+# the images even start. Those are exactly the failures an operator meets on their first install, so
+# the job builds both images, loads them into a throw-away kind cluster, installs the chart against
+# PostgreSQL and Valkey it brings itself, and then asserts on the database and on both services.
+#
+# Read-only: no registry login, no push. Packaging and publishing stay in release.yml.
+
+name: Helm chart
+
+on:
+  pull_request:
+    paths:
+      - "deploy/helm/**"
+      - "deploy/docker/**"
+      - ".github/helm/**"
+      - ".github/workflows/helm.yml"
+  push:
+    branches: [develop, master]
+    paths:
+      - "deploy/helm/**"
+      - "deploy/docker/**"
+      - ".github/helm/**"
+      - ".github/workflows/helm.yml"
+  # The install job runs the product, not only the chart, so it is also reachable by hand and from
+  # the nightly: a change to src/ can break an install without touching a file listed above.
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: helm-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CHART_DIR: deploy/helm/kyberware
+  KUBERNETES_VERSION: "1.31.0"
+  KUBECONFORM_VERSION: "0.8.0"
+  KUBECONFORM_SHA256: "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883"
+  # Placeholder inputs for rendering only; nothing here reaches a cluster.
+  RENDER_HOST: go.example.test
+  RENDER_MASTER_SECRET: render-only-master-secret-0123456789abcdef
+  RENDER_EDGE_SECRET: render-only-edge-secret-fedcba9876543210abcdef
+
+jobs:
+  render:
+    name: Lint, render and validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Install kubeconform (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          curl -sSfL -o kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          echo "${KUBECONFORM_SHA256}  kubeconform.tar.gz" | sha256sum -c -
+          tar -xzf kubeconform.tar.gz kubeconform
+          install -m 0755 kubeconform /usr/local/bin/kubeconform
+          kubeconform -v
+
+      - name: Resolve chart dependencies
+        # Chart.yaml pins exact sub-chart versions. A failure here means the registry no longer
+        # serves one of them, or a bump in Chart.yaml names a version that does not exist.
+        run: |
+          set -euo pipefail
+          helm dependency update "$CHART_DIR"
+          ls -l "$CHART_DIR/charts"
+          helm dependency list "$CHART_DIR"
+
+      - name: Lint (external services profile)
+        run: |
+          helm lint "$CHART_DIR" --strict \
+            --set ingress.host="$RENDER_HOST" \
+            --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
+            --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
+            --set externalPostgres.connectionString='Host=pg-primary.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require' \
+            --set externalPostgres.readConnectionString='Host=pg-ro.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require' \
+            --set externalValkey.connectionString='valkey.cache:6379,ssl=true'
+
+      - name: Lint (bundled sub-charts profile)
+        run: |
+          helm lint "$CHART_DIR" --strict \
+            --set ingress.host="$RENDER_HOST" \
+            --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
+            --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
+            --set postgresql.enabled=true \
+            --set postgresql.auth.password=render-only-postgres \
+            --set valkey.enabled=true
+
+      - name: Lint (production values)
+        run: |
+          helm lint "$CHART_DIR" --strict \
+            -f "$CHART_DIR/values-production.yaml" \
+            --set ingress.host="$RENDER_HOST"
+
+      - name: Render the three profiles
+        run: |
+          set -euo pipefail
+          mkdir -p rendered
+          helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+            --set ingress.host="$RENDER_HOST" \
+            --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
+            --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
+            --set externalPostgres.connectionString='Host=pg-primary.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require' \
+            --set externalPostgres.readConnectionString='Host=pg-ro.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require' \
+            --set externalValkey.connectionString='valkey.cache:6379,ssl=true' \
+            > rendered/external.yaml
+          helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+            --set ingress.host="$RENDER_HOST" \
+            --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
+            --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
+            --set postgresql.enabled=true \
+            --set postgresql.auth.password=render-only-postgres \
+            --set valkey.enabled=true \
+            > rendered/bundled.yaml
+          helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+            -f "$CHART_DIR/values-production.yaml" \
+            --set ingress.host="$RENDER_HOST" \
+            > rendered/production.yaml
+          for f in rendered/*.yaml; do
+            printf '%s: %s documents, kinds: %s\n' "$f" "$(grep -c '^kind:' "$f")" \
+              "$(grep '^kind:' "$f" | sort | uniq -c | awk '{printf "%s×%s ", $3, $1}')"
+          done
+
+      - name: What the chart must render
+        # A chart that renders an empty document set would pass every schema check. Pin the
+        # objects a production deployment relies on.
+        run: |
+          set -euo pipefail
+          for kind in Deployment Service Ingress ServiceAccount NetworkPolicy PodDisruptionBudget HorizontalPodAutoscaler Job ConfigMap Secret; do
+            grep -q "^kind: ${kind}$" rendered/external.yaml || { echo "::error::external profile renders no ${kind}"; exit 1; }
+          done
+          test "$(grep -c '^kind: Deployment$' rendered/external.yaml)" -eq 2 || { echo "::error::expected exactly two Deployments (edge, control)"; exit 1; }
+          # The production profile hands secrets in, so it must not render one of its own.
+          if grep -q '^kind: Secret$' rendered/production.yaml; then echo "::error::production profile rendered a Secret despite secrets.existingSecret"; exit 1; fi
+          # And in the profiles that are handed the placeholder secrets, no document other than a
+          # Secret may carry them (a ConfigMap or a plain env value would publish them).
+          for f in rendered/external.yaml rendered/bundled.yaml; do
+            awk -v m="$RENDER_MASTER_SECRET" -v e="$RENDER_EDGE_SECRET" '
+              BEGIN { RS = "\n---" }
+              $0 !~ /(^|\n)kind: Secret(\n|$)/ && (index($0, m) || index($0, e)) { bad = 1 }
+              END { exit bad }' "$f" || { echo "::error::$f renders a placeholder secret outside a Secret"; exit 1; }
+          done
+          # Every PostgreSQL connection string the chart writes must start with Host=. A template
+          # that prints the value of a `required` check in front of it glues that value to the first
+          # key ("<password>Host=…"), Npgsql rejects the string, the migration Job fails, and no
+          # schema check above would notice.
+          for f in rendered/external.yaml rendered/bundled.yaml; do
+            grep -qE '^[[:space:]]+postgres-connection-string: "Host=' "$f" \
+              || { echo "::error::$f renders no well-formed postgres-connection-string"; exit 1; }
+            if grep -E '^[[:space:]]+postgres(-read)?-connection-string:' "$f" | grep -qvE ': "Host='; then
+              echo "::error::$f renders a PostgreSQL connection string that does not start with Host="; exit 1
+            fi
+          done
+          # The Bitnami subcharts default to the floating tag `latest`. values.yaml pins both images
+          # by digest, so a new major version never reaches a bundled install unnoticed.
+          for image in postgresql valkey; do
+            grep -qE "image: \"?registry-1\.docker\.io/bitnami/${image}@sha256:[a-f0-9]{64}\"?$" rendered/bundled.yaml \
+              || { echo "::error::bundled profile renders bitnami/${image} without a digest pin"; exit 1; }
+            if grep -qE "bitnami/${image}:" rendered/bundled.yaml; then
+              echo "::error::bundled profile renders bitnami/${image} by tag"; exit 1
+            fi
+          done
+
+      - name: Render the ServiceMonitor profile
+        # The Ingress forwards /metrics, so it must never be anonymous: without a scrape token the
+        # chart refuses to render, and with one the ServiceMonitor sends it and both pods require it.
+        run: |
+          set -euo pipefail
+          monitored=(kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION"
+            --set ingress.host="$RENDER_HOST"
+            --set secrets.masterSecret="$RENDER_MASTER_SECRET"
+            --set secrets.edgeSecret="$RENDER_EDGE_SECRET"
+            --set externalPostgres.connectionString='Host=pg-primary.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require'
+            --set serviceMonitor.enabled=true)
+          if helm template "${monitored[@]}" > /dev/null 2>&1; then
+            echo "::error::serviceMonitor.enabled rendered without secrets.metricsScrapeToken"; exit 1
+          fi
+          helm template "${monitored[@]}" --set secrets.metricsScrapeToken=render-only-scrape-token \
+            > rendered/monitored.yaml
+          # With an existing Secret the chart cannot see the key, so the pods must refuse to start
+          # without it (optional: false) rather than serve an anonymous /metrics.
+          helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+            -f "$CHART_DIR/values-production.yaml" \
+            --set ingress.host="$RENDER_HOST" \
+            --set serviceMonitor.enabled=true \
+            > rendered/monitored-existing-secret.yaml
+          for f in rendered/monitored.yaml rendered/monitored-existing-secret.yaml; do
+            grep -q '^kind: ServiceMonitor$' "$f"
+            grep -q 'type: Bearer' "$f"
+            test "$(grep -c 'name: Kyberware__Telemetry__ExposePrometheusMetrics$' "$f")" -eq 2
+            test "$(grep -A5 'name: Kyberware__Telemetry__PrometheusScrapeToken$' "$f" | grep -c 'optional: false')" -eq 2 ||
+              { echo "::error::$f: the scrape token is optional under the ServiceMonitor"; exit 1; }
+          done
+
+      - name: Validate manifests (kubeconform)
+        run: |
+          set -euo pipefail
+          for f in rendered/*.yaml; do
+            echo "== $f"
+            kubeconform -strict -summary \
+              -kubernetes-version "$KUBERNETES_VERSION" \
+              -schema-location default \
+              -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
+              "$f"
+          done
+
+      - name: Upload rendered manifests
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helm-rendered-${{ github.sha }}
+          path: rendered/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------------------------
+  install:
+    name: Install into a kind cluster
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      KIND_VERSION: "0.33.0"
+      KIND_SHA256: "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
+      # Pinned by digest, from the kind v0.33.0 release notes. The chart declares
+      # kubeVersion ">=1.29.0-0"; this is well above it and is what kind itself tests against.
+      KIND_NODE_IMAGE: "kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d"
+      CLUSTER: kyberware-ci
+      RELEASE: kyberware
+      VALUES_FILE: .github/helm/values-kind.yaml
+      STORES_FILE: .github/helm/stores.yaml
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Install kind (pinned, checksum verified)
+        run: |
+          set -euo pipefail
+          curl -sSfL -o kind \
+            "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64"
+          echo "${KIND_SHA256}  kind" | sha256sum -c -
+          install -m 0755 kind /usr/local/bin/kind
+          kind version
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The two images are the slowest part of this job, not the install: Dockerfile.control also
+      # builds the EF migration bundle. The cache scopes are the ones the other
+      # workflows write, so a run that follows a security.yml run on the same commit is mostly warm.
+      - name: Build kyberware-edge
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.edge
+          load: true
+          push: false
+          platforms: linux/amd64
+          tags: kyberware-edge:ci
+          cache-from: type=gha,scope=kyberware-edge
+          cache-to: type=gha,mode=max,scope=kyberware-edge
+
+      - name: Build kyberware-control
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.control
+          load: true
+          push: false
+          platforms: linux/amd64
+          tags: kyberware-control:ci
+          cache-from: type=gha,scope=kyberware-control
+          cache-to: type=gha,mode=max,scope=kyberware-control
+
+      - name: Create the cluster
+        run: |
+          set -euo pipefail
+          kind create cluster --name "$CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
+          kubectl cluster-info
+          kubectl get nodes -o wide
+
+      - name: Load the images into the cluster
+        # values-kind.yaml sets pullPolicy Never, so a load that did not work shows up as
+        # ErrImageNeverPull rather than as a silent pull of the last published GHCR image.
+        run: |
+          set -euo pipefail
+          kind load docker-image kyberware-edge:ci kyberware-control:ci --name "$CLUSTER"
+          docker exec "${CLUSTER}-control-plane" crictl images | grep -E 'kyberware-(edge|control)'
+
+      - name: PostgreSQL and Valkey
+        run: |
+          set -euo pipefail
+          kubectl apply -f "$STORES_FILE"
+          kubectl rollout status deploy/kyberware-postgres --timeout=180s
+          kubectl rollout status deploy/kyberware-valkey --timeout=120s
+
+      - name: Resolve chart dependencies
+        # Helm refuses to install a chart whose declared dependencies are absent from charts/, even
+        # when their condition is false, and this install disables both.
+        run: |
+          set -euo pipefail
+          helm dependency update "$CHART_DIR"
+          ls -l "$CHART_DIR/charts"
+
+      - name: Install the chart
+        # No --atomic: on failure it rolls back and deletes the pods, which takes the logs and the
+        # events with it, and each rediscovery costs another run of this job.
+        run: |
+          set -euo pipefail
+          master_secret="$(openssl rand -base64 48 | tr -d '\n')"
+          edge_secret="$(openssl rand -base64 48 | tr -d '\n')"
+          # The first owner key, generated the way NOTES.txt tells an operator to.
+          base62() { (set +o pipefail; LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c "$1"); }
+          owner_key="kyberware_$(base62 8)_$(base62 43)"
+          echo "::add-mask::$master_secret"
+          echo "::add-mask::$edge_secret"
+          echo "::add-mask::$owner_key"
+          helm install "$RELEASE" "$CHART_DIR" \
+            --values "$VALUES_FILE" \
+            --set "secrets.masterSecret=$master_secret" \
+            --set "secrets.edgeSecret=$edge_secret" \
+            --set "secrets.bootstrapOwnerKey=$owner_key" \
+            --wait \
+            --timeout 12m
+          helm status "$RELEASE"
+
+      - name: The migration ran
+        # With external PostgreSQL the Job is a pre-install hook, so `helm install` has already
+        # waited for it. Asserting on it anyway is what distinguishes "the pods are up" from "the
+        # schema is there", and the second is the thing an operator actually needs.
+        run: |
+          set -euo pipefail
+          kubectl get jobs -o wide
+          kubectl wait --for=condition=complete "job/${RELEASE}-migrate" --timeout=60s
+
+      - name: The schema is in the database
+        # The tables the product writes to, read from PostgreSQL itself rather than from a health
+        # endpoint that only proves a connection could be opened.
+        run: |
+          set -euo pipefail
+          pod="$(kubectl get pod -l app.kubernetes.io/name=postgres -o jsonpath='{.items[0].metadata.name}')"
+          tables="$(kubectl exec "$pod" -- psql -U kyberware -d kyberware -tAc \
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name IN ('tenants','domains','links','apps','click_events','api_keys','webhook_subscriptions','__kyberware_migrations_history')")"
+          echo "tables found: $tables of 8"
+          test "$tables" = "8"
+
+      - name: Both services answer
+        # Reached by port-forward rather than through an Ingress: there is no controller here, and
+        # an assertion against an address nothing serves would be an assertion about nothing.
+        run: |
+          set -euo pipefail
+          kubectl port-forward "svc/${RELEASE}-edge" 18080:80 >/dev/null 2>&1 &
+          kubectl port-forward "svc/${RELEASE}-control" 18081:80 >/dev/null 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -fsS -o /dev/null http://127.0.0.1:18080/healthz && curl -fsS -o /dev/null http://127.0.0.1:18081/healthz; then
+              break
+            fi
+            sleep 2
+          done
+
+          echo "== edge"
+          curl -fsS -o /dev/null -w 'healthz %{http_code}\n' http://127.0.0.1:18080/healthz
+          curl -fsS -o /dev/null -w 'robots %{http_code}\n' http://127.0.0.1:18080/robots.txt
+          edge_readyz="$(curl -fsS http://127.0.0.1:18080/readyz)"
+          edge_ready="$(printf '%s' "$edge_readyz" | head -n 1)"
+          echo "readyz:"
+          echo "$edge_readyz"
+
+          echo "== control"
+          curl -fsS -o /dev/null -w 'healthz %{http_code}\n' http://127.0.0.1:18081/healthz
+          # /readyz is gated on the database: a 200 here is the pod's own statement that it reached
+          # the PostgreSQL the chart wired it to, through the Secret the chart wrote. Control writes
+          # that report as JSON where the edge writes plain text, so the two are read differently
+          # below — a substring match against the wrong shape would have passed on nothing at all.
+          control_ready="$(curl -fsS http://127.0.0.1:18081/readyz)"
+          echo "readyz: $control_ready"
+          # The OpenAPI document only exists once the application has finished composing itself.
+          curl -fsS -o /dev/null -w 'openapi %{http_code}\n' http://127.0.0.1:18081/openapi/v1.json
+
+          # The edge reports two checks by name. `database` is the one that matters here: it is the
+          # edge's own statement that it reached the PostgreSQL the chart wired it to, through the
+          # Secret the chart wrote, which no probe in this cluster would have caught — both edge
+          # probes point at /healthz, which runs no checks at all.
+          case "$edge_readyz" in
+            *"database: Healthy"*) ;;
+            *) echo "the edge cannot reach its database"; exit 1 ;;
+          esac
+
+          # No MaxMind database is named here, which is a supported setup, and no click has been sent
+          # yet, so nothing can be dropped: `resolve` has no reason to be anything but Healthy, and
+          # neither has the overall status. A Degraded here is the regression of an install that
+          # reports a deliberate choice as a fault.
+          case "$edge_readyz" in
+            *"resolve: Healthy"*) ;;
+            *) echo "the resolve path is not healthy"; exit 1 ;;
+          esac
+          case "$edge_ready" in
+            Healthy) ;;
+            *) echo "edge readiness is $edge_ready"; exit 1 ;;
+          esac
+
+          # Control's only readiness check is the database, so its overall status is that check.
+          # Both are asserted by name: the status alone would also be Healthy if the check had
+          # silently stopped being registered, which is the failure this step exists to catch.
+          echo "$control_ready" | jq -e '.status == "Healthy" and .checks.postgres == "Healthy"' >/dev/null \
+            || { echo "control is not ready: $control_ready"; exit 1; }
+
+      - name: The first owner key signs in
+        # The operator's way in on a fresh install: the key handed to the chart must have created
+        # the tenant and must authenticate, and nothing else may.
+        run: |
+          set -euo pipefail
+          owner_key="$(kubectl get secret "$RELEASE" -o jsonpath='{.data.bootstrap-owner-key}' | base64 -d)"
+          echo "::add-mask::$owner_key"
+          kubectl port-forward "svc/${RELEASE}-control" 18082:80 >/dev/null 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:18082/healthz && break
+            sleep 2
+          done
+          keys="$(curl -fsS -H "Authorization: Bearer $owner_key" http://127.0.0.1:18082/api/v1/api-keys)"
+          case "$keys" in
+            *'"root-bootstrap"'*) echo "the first owner key authenticates and lists itself" ;;
+            *) echo "the first owner key was not provisioned: $keys"; exit 1 ;;
+          esac
+          if [ "${owner_key: -1}" = x ]; then altered="${owner_key%?}y"; else altered="${owner_key%?}x"; fi
+          status="$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $altered" \
+            http://127.0.0.1:18082/api/v1/api-keys)"
+          test "$status" = "401" || { echo "an altered key answered $status, not 401"; exit 1; }
+
+      - name: Upgrade in place
+        # The other half of what an operator does with a chart. The migration hook runs again on
+        # pre-upgrade, against a database that is already migrated, so this also says that a second
+        # run of the bundle is a no-op rather than a failure.
+        run: |
+          set -euo pipefail
+          master_secret="$(kubectl get secret "$RELEASE" -o jsonpath='{.data.master-secret}' | base64 -d)"
+          edge_secret="$(kubectl get secret "$RELEASE" -o jsonpath='{.data.edge-secret}' | base64 -d)"
+          owner_key="$(kubectl get secret "$RELEASE" -o jsonpath='{.data.bootstrap-owner-key}' | base64 -d)"
+          echo "::add-mask::$master_secret"
+          echo "::add-mask::$edge_secret"
+          echo "::add-mask::$owner_key"
+          helm upgrade "$RELEASE" "$CHART_DIR" \
+            --values "$VALUES_FILE" \
+            --set "secrets.masterSecret=$master_secret" \
+            --set "secrets.edgeSecret=$edge_secret" \
+            --set "secrets.bootstrapOwnerKey=$owner_key" \
+            --set "control.config.allowTenantSelfService=true" \
+            --wait \
+            --timeout 8m
+          helm history "$RELEASE"
+          kubectl wait --for=condition=complete "job/${RELEASE}-migrate" --timeout=120s
+
+      - name: What the cluster looked like
+        if: ${{ failure() }}
+        run: |
+          kubectl get all -o wide || true
+          kubectl get events --sort-by=.lastTimestamp | tail -40 || true
+          for p in $(kubectl get pods -o jsonpath='{.items[*].metadata.name}'); do
+            echo "===== describe $p"; kubectl describe pod "$p" | tail -30 || true
+            echo "===== logs $p";     kubectl logs "$p" --all-containers --tail=80 || true
+          done
+          helm status "$RELEASE" || true
+
+      - name: Uninstall and tear down
+        if: ${{ always() }}
+        run: |
+          helm uninstall "$RELEASE" --wait --timeout 3m || true
+          kind delete cluster --name "$CLUSTER" || true

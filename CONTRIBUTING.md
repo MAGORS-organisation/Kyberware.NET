@@ -1,0 +1,134 @@
+# Contributing to Kyberware
+
+Thank you for helping. This page says how changes reach the project and what they must pass.
+
+## Before you start
+
+- **Bugs and features:** open an issue first for anything larger than a small fix, so that the
+  approach can be agreed before you spend time on it.
+- **Security problems:** report them privately as [SECURITY.md](SECURITY.md) describes, never in an
+  issue or pull request.
+
+## Branches and pull requests
+
+The project uses git-flow:
+
+- `develop` is the default branch, and every change reaches it.
+- `master` holds released code only; every commit on it is a tagged release (`v1.0.0-a1`, `v1.0.0`).
+- Work happens on a `feature/<topic>` branch made from `develop`. Use this prefix for every change,
+  fixes included.
+- A pull request targets `develop` and is squash-merged once its required checks pass.
+- `release/<version>` and `hotfix/<version>` branches are created and finished by the maintainers.
+
+Write the pull request title as the commit message you want on `develop`, in the conventional style
+the history uses: `fix: …`, `feat: …`, `refactor: …`, `docs: …`, `chore: …`.
+
+## What a change must pass
+
+CI runs the same checks on every pull request; the workflows in [.github/workflows](.github/workflows)
+are the reference. Run the relevant ones locally before you push:
+
+```sh
+dotnet build Kyberware.sln -c Release
+dotnet format Kyberware.sln --verify-no-changes
+dotnet run --project tests/Kyberware.UnitTests -c Release
+dotnet run --project tests/Kyberware.ContractTests -c Release
+dotnet run --project tests/Kyberware.SecurityTests -c Release
+dotnet run --project tests/Kyberware.Cli.Tests -c Release
+dotnet run --project tests/Kyberware.IntegrationTests -c Release
+```
+
+The build treats warnings as errors, and the integration tests need Docker.
+
+- **NuGet lock files:** every .NET project has a `packages.lock.json`, and CI restores with
+  `--locked-mode`. A change to `Directory.Packages.props`, to a `PackageReference` or to a
+  `ProjectReference` commits the lock files that change with it: a plain
+  `dotnet restore Kyberware.sln` rewrites the ones that no longer match (run it with `CI`,
+  `GITHUB_ACTIONS` and `TF_BUILD` unset, because those turn locked mode on). Check them the way CI
+  does with `dotnet restore Kyberware.sln --locked-mode`.
+- **CLI** (`src/Kyberware.Cli`): part of `Kyberware.sln`, built with the commands above and tested by
+  `tests/Kyberware.Cli.Tests`.
+  - A test parses every `kyberware` command written in `docs/cli.md`, the README and the SDK guides,
+    so a changed option shows up as a failing test until the docs follow.
+  - Pull requests also build the release archives on the same hosts as a release, and start them where
+    a runner can: `CLI package (windows)`, `CLI package (linux)` and `CLI package (macos)`. Locally:
+    `python .github/scripts/cli-package.py package --rid <your rid> --smoke always`, for example with
+    `win-x64`, `linux-x64` or `osx-arm64` (Python 3.12 and the .NET SDK 11).
+  - The release build restores against a lock file derived from `src/Kyberware.Cli/packages.lock.json`
+    at build time, so a package update needs no second lock file.
+  - Two builds give byte-identical archives with the same .NET SDK, the same runtime pack and the same
+    `SOURCE_DATE_EPOCH` (by default the time of the last commit).
+- **Web SDK** (`sdk/web`): `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`,
+  `npm run size`.
+- **Android and iOS SDKs:** see their READMEs. Their workflows build and test them on GitHub's
+  runners.
+
+Two thresholds apply to coverage:
+- `Kyberware.Domain` and `Kyberware.Crypto` keep at least 90 % line coverage.
+- The product as a whole keeps at least 70 %, measured over all five test suites.
+
+A change in behaviour comes with a test that fails without it.
+
+## Versions
+
+A release branch bumps every version file to the same version at once, and the check
+`Version files agree` (`.github/scripts/version-files.sh`) compares them on every pull request; the
+release workflow runs it again on the tag:
+
+- `Directory.Build.props` (`VersionPrefix`, `VersionSuffix`);
+- the image tag defaults of `deploy/docker-compose.yml`, and `KYBERWARE_VERSION` in
+  `deploy/.env.example`;
+- `ARG VERSION` in `deploy/docker/Dockerfile.edge` and `deploy/docker/Dockerfile.control`;
+- `deploy/helm/kyberware/Chart.yaml` (`version`, `appVersion`) and the image tags of
+  `deploy/helm/kyberware/values-production.yaml`;
+- the web SDK: `package.json`, the root version in `package-lock.json`, `src/index.ts` and its README;
+- the Android SDK: `gradle.properties` and its README; the iOS SDK: `Kyberware.swift` and its README;
+- the README: the chart version and the status line at its top; the install snippets of
+  `docs/cli.md`; and a dated section of `CHANGELOG.md` with its link.
+
+Versions follow the phpBB-style scheme defined in [CHANGELOG.md](CHANGELOG.md#versioning):
+`X.Y.Z-aN` → `X.Y.Z-bN` → `X.Y.Z-RCN` → `X.Y.Z`, with `N` from `1` to `9` per stage (`a` and `b`
+lowercase, `RC` in capitals without a dot; in-progress builds use `-dev` and are never released).
+In `sdk/web`, always pin pre-release versions by exact version or dist-tag because npm sorts
+`1.0.0-RC1` before `1.0.0-a1` in ASCII order.
+
+## Contracts
+
+The HTTP API is a public contract, so a deliberate change to it shows up in review:
+- `tests/Kyberware.ContractTests` compares the running API with the baseline
+  `tests/Kyberware.ContractTests/Contracts/openapi-v1.contract.json`.
+- If you change the API on purpose, regenerate that baseline in the same pull request. The run that
+  rewrites it reports a failure on purpose; read the diff afterwards.
+
+  ```sh
+  KYBERWARE_UPDATE_CONTRACT_BASELINE=1 dotnet run --project tests/Kyberware.ContractTests -c Release
+  ```
+
+- Regenerate the readable copy `src/Kyberware.Control/openapi/kyberware-control.json` as well, with
+  `dotnet build src/Kyberware.Control -p:KyberwareGenerateOpenApi=true`. The host starts during that
+  build, so it needs a connection string and `Kyberware__Crypto__MasterSecret` in the environment.
+
+Problem `type` identifiers (`src/Kyberware.Domain/Contracts/ProblemCodes.cs`) may be added, never
+changed or removed.
+
+## Contributor License Agreement (CLA)
+
+Every external contributor must sign the [Kyberware Contributor License Agreement](CLA.md) before a
+pull request can be merged. The `CLA` status check is required on `develop` and `master`:
+
+- Outbound open-source licensing stays unchanged: the GNU AGPL v3.0 only (`AGPL-3.0-only`) for the
+  engine, and the MIT licence (`MIT`) for the SDKs in `sdk/` and the root `Package.swift`.
+- You keep ownership of your copyright while granting **MAGØRS, organisation.** a license to
+  distribute your contribution under both those open-source licences and commercial or open-core
+  terms (see [CLA.md](CLA.md) for the full text).
+- To sign on your first pull request, read [CLA.md](CLA.md) and post a comment on the pull request
+  with the exact line:
+
+  ```text
+  I have read the CLA Document and I hereby sign the CLA
+  ```
+
+- Every commit in the pull request (including `Co-authored-by:` trailers) must come from a GitHub
+  account that has signed the CLA, with the commit email linked to that GitHub account.
+- Automation bots in the `exempt_bots` list of `.github/cla-signers.json` (for example Dependabot)
+  do not sign the CLA. This rule also applies to `Co-authored-by:` trailers.

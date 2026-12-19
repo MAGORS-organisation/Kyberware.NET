@@ -1,0 +1,57 @@
+# Kyberware Glossary
+
+**Target audience:** Software Developers, System Administrators, Technical Writers, and AI Agents (MCP)  
+**Standards compliance:** STN ISO 704, ASD-STE100, STN EN IEC/IEEE 82079-1, and STN 01 6910  
+
+This document defines the approved technical terms for Kyberware. Contributors and AI agents must use these exact terms in all code, CLI help texts, MCP tool schemas, and user documentation. Do not use deprecated synonyms.
+
+---
+
+## 1. Architecture Components
+
+| Approved Term (EN) | Slovak Equivalent (SK) | Definition (ASD-STE100 & ISO 704) | Deprecated Synonyms |
+| :--- | :--- | :--- | :--- |
+| **Control plane** | Riadiaca rovina | A backend service (`kyberware-control`) that manages configuration, API keys, SDK event ingestion, background workers, and attribution matching. | Admin server, management backend |
+| **Edge node** | Hraničný uzol | A stateless backend service (`kyberware-edge`) that resolves short links, serves association files, and redirects visitors with minimal latency. | Redirect server, worker node |
+| **Tenant** | Nájomca | An isolated organizational workspace inside Kyberware that owns its domains, mobile apps, short links, and analytics data. | Organization, workspace, account |
+| **CLI client** | Príkazový klient | A standalone cross-platform executable (`kyberware`) that sends administrative commands to the control plane over HTTPS. | Console tool, admin script |
+| **MCP server** | Server MCP | A Model Context Protocol interface that exposes Kyberware management and analytical tools to AI agents. | AI plugin, agent bridge |
+
+---
+
+## 2. Links & Platform Routing
+
+| Approved Term (EN) | Slovak Equivalent (SK) | Definition (ASD-STE100 & ISO 704) | Deprecated Synonyms |
+| :--- | :--- | :--- | :--- |
+| **Short link** | Krátky odkaz | A compact URL on a registered domain that routes a visitor to a web target, a mobile app, or an app store. | Vanity URL, shortened link, alias |
+| **Slug** | Identifikátor odkazu | The unique path segment at the end of a short link that identifies a specific routing rule. | Short code, hash, path ID |
+| **Deep link** | Hlboký odkaz | A URI scheme or universal path that opens a specific screen or content item inside an installed mobile app. | In-app link, app route |
+| **Deferred deep link** | Odložený hlboký odkaz | A deep link that opens a specific screen inside a mobile app after the visitor installs and opens the app for the first time. | Post-install link, delayed link |
+| **Interstitial** | Prechodová stránka | An intermediate web page that Kyberware shows to mobile visitors to open the installed app or direct them to the app store. | Splash page, landing page |
+| **Association file** | Asociačný súbor | A JSON metadata file (`apple-app-site-association` or `assetlinks.json`) that proves domain ownership to iOS or Android. | Verification file, well-known config |
+| **Custom domain** | Vlastná doména | A domain name owned by a tenant that points to an edge node through a DNS `CNAME` record. | Branded domain, white-label host |
+
+---
+
+## 3. Attribution & Privacy
+
+| Approved Term (EN) | Slovak Equivalent (SK) | Definition (ASD-STE100 & ISO 704) | Deprecated Synonyms |
+| :--- | :--- | :--- | :--- |
+| **Attribution** | Atribúcia | The process that connects a mobile app install or conversion event to the specific short link click that preceded it. | Install tracking, conversion matching |
+| **Claim code** | Nárokovací kód | A short-lived alphanumeric token on an iOS interstitial that deterministically links a click to a post-install app session. | Match token, iOS pin |
+| **Install referrer** | Odkazovač inštalácie | A signed metadata string from Google Play that deterministically identifies the click that initiated an Android app install. | Play referrer, store token |
+| **Login hint** | Prihlasovacia nápoveda | A temporary identifier recorded by the web SDK before user registration that matches a web click to a subsequent app sign-in. | Auth hint, user match key |
+| **Probabilistic match** | Pravdepodobnostné párovanie | A heuristic attribution method that connects a click to an install through shared device signals when deterministic tokens are absent. | Fingerprinting, heuristic match |
+| **Consent mode** | Režim súhlasu | A tenant privacy setting (`off`, `aggregate_only`, or `full`) that controls whether Kyberware stores visitor signals for individual install matching. | Privacy level, GDPR mode |
+
+---
+
+## 4. Security & Credentials
+
+| Approved Term (EN) | Slovak Equivalent (SK) | Definition (ASD-STE100 & ISO 704) | Deprecated Synonyms |
+| :--- | :--- | :--- | :--- |
+| **API key** | Kľúč API | A secret credential hashed with Argon2id that authenticates administrative requests from the CLI client or external backend systems. | Auth token, admin secret |
+| **SDK key** | Kľúč SDK | A restricted credential embedded in client apps that grants write access only to public SDK ingestion routes (`/v1/*`). | Public key, client token |
+| **Bootstrap owner key** | Zavádzací kľúč vlastníka | An initial owner API key (`KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`) that provisions the first tenant on an empty database. | Root key, initial secret |
+| **Master secret** | Hlavný tajný kľúč | A high-entropy cryptographic key (`KYBERWARE_MASTER_SECRET`) that derives deterministic slug permutations and internal signatures. | Root secret, encryption key |
+| **Outbox** | Odosielacia fronta | A transactional database table that stores domain events before background workers deliver them as signed webhooks. | Event queue, webhook buffer |

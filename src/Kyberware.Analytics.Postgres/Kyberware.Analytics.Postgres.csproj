@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Default IClickAnalyticsStore implementation over partitioned PostgreSQL
+    tables (pg_partman, BRIN).
+
+    Why this project references Kyberware.Analytics.ClickHouse:
+    The composition surface is fixed: Kyberware.Control/Program.cs calls
+    AddKyberwareAnalytics and nothing else, so the single extension has to be able to
+    hand back either provider named by Kyberware:Analytics:Provider. Selecting the
+    opt-in provider without a compile-time reference would mean reflection over
+    an assembly name, which is neither verifiable at build time nor trimmable.
+    The reference costs a NuGet dependency; it costs no runtime work, because no
+    ClickHouse type is touched unless the provider is actually selected.
+  -->
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Kyberware.Analytics.Postgres</PackageId>
+    <Description>Kyberware analytics store backed by partitioned PostgreSQL tables. The default provider (Kyberware:Analytics:Provider = postgres).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kyberware.Domain\Kyberware.Domain.csproj" />
+    <ProjectReference Include="..\Kyberware.Analytics.ClickHouse\Kyberware.Analytics.ClickHouse.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" />
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="Parquet.Net" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
+  </ItemGroup>
+
+  <ItemGroup Label="Embedded DDL and rollup maintenance statements">
+    <EmbeddedResource Include="Sql\*.sql">
+      <LogicalName>Kyberware.Analytics.Postgres.Sql.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyberware.UnitTests" />
+    <InternalsVisibleTo Include="Kyberware.IntegrationTests" />
+  </ItemGroup>
+
+</Project>

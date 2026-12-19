@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    End-to-end tests against real infrastructure started with Testcontainers:
+    PostgreSQL 19 and Valkey. Covers the resolve path, partitioned event writes,
+    cache invalidation and the attribution pipeline.
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kyberware.Edge\Kyberware.Edge.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Control\Kyberware.Control.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Persistence\Kyberware.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Persistence.Fast\Kyberware.Persistence.Fast.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Analytics.Postgres\Kyberware.Analytics.Postgres.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Testcontainers.Redis" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" />
+  </ItemGroup>
+
+</Project>

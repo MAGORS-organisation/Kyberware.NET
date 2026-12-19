@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Implementations of the Kyberware.Domain.Crypto abstractions: ISigner/IVerifier,
+    the keyed Feistel slug permutation, click-id codec, IP hashing,
+    JWKS and key rotation.
+  -->
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Kyberware.Crypto</PackageId>
+    <Description>Kyberware cryptography: crypto-agile signing (HS256, Ed25519, ML-DSA-65, SLH-DSA), JWKS, key rotation, keyed slug permutation and click-id codec.</Description>
+
+    <!--
+      As of .NET 11, SLH-DSA, Composite ML-DSA and Composite ML-KEM, and the
+      pre-hash and external-mu members of ML-DSA, are still marked
+      [Experimental] with diagnostic id SYSLIB5006, which is emitted as an
+      error, as is X509SignatureGenerator.CreateForMLDsa. ML-KEM and the rest
+      of ML-DSA are no longer experimental. The
+      signers in this project use BouncyCastle rather than these types, but
+      this is the one project where adopting them would be an explicit
+      architectural decision, so the diagnostic is suppressed here and only
+      here.
+    -->
+    <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kyberware.Domain\Kyberware.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="Konscious.Security.Cryptography.Argon2" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+    <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,1011 @@
+# =============================================================================
+# Release — on a `v*` tag.
+#
+#   version ─┬─ ci (reusable: build, format, the test suites, coverage gate, CLI package, version files)
+#            ├─ sbom (reusable: SBOM ×2 + CBOM, schema-validated)
+#            ├─ cli ×6  the kyberware CLI for Windows, Linux and macOS on x64 and arm64
+#            │          (.github/scripts/cli-package.py): self-contained, single file, ReadyToRun; win-* and
+#            │          osx-* built on windows-latest, linux-* on ubuntu-latest; win-x64 and linux-x64 are
+#            │          started on their build runners
+#            ├─ cli-smoke  starts the macOS programs on macos-latest (osx-x64 under Rosetta when the runner
+#            │             has it) and, with KYBERWARE_ARM64_SMOKE (see below), the Arm64 ones
+#            ├─ images  [edge, control]  buildx linux/amd64+arm64 → ghcr.io as :VERSION only,
+#            │                           provenance + SBOM attestations, cosign keyless signature
+#            ├─ helm    after gates + loadtest + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
+#            ├─ gates   compose stack from the pushed images: Trivy (hard) → smoke (/healthz,
+#            │          /readyz, edge stays up with postgres stopped) → ZAP baseline (hard)
+#            ├─ loadtest k6 resolve profile on its own machine (KYBERWARE_LOADTEST_RUNNER, see below)
+#            ├─ promote plain tags whose k6 gate passed and whose CLI built and started:
+#            │          :MAJOR.MINOR and :latest → the gated digest
+#            └─ release CLI archives checked (collect) → checksum list → cosign sign-blob SBOM/CBOM/chart/CLI →
+#                       verify the CLI signatures → GitHub release with CLI, SBOM, CBOM, chart, digests
+#
+# CLI on Arm64: the cli-smoke job starts linux-arm64 on ubuntu-24.04-arm and win-arm64 on windows-11-arm only
+# when the repository variable KYBERWARE_ARM64_SMOKE is true. Set it only when the repository can use those
+# runners (a public repository, or a plan with Arm64 hosted runners), or every tag waits for a runner that
+# never comes. Unset, the two Arm64 programs are built and checked for format only, and the release notes'
+# Gates section says so.
+#
+# k6 gate (the loadtest job): tests/load/resolve.js, with a corpus seeded by tests/load/seed.js. By
+# default the job starts the compose stack from the released images with
+# tests/load/compose.loadtest.yml (resolve limiter off, 404 budget lifted, the machine's CPUs), and
+# tests/load/run-on-compose.sh registers link.kyberware.test with the throw-away bootstrap owner key (a
+# domain is active at once while Kyberware:Control:RequireDomainOwnershipVerification is off, its
+# default), points it at 127.0.0.1 and runs the profile straight against the edge. Stack and
+# generator share the machine, and the release notes say so. A standard runner (4 vCPU) holds the
+# steady scenario but cannot generate the 12 000/s spike next to the stack, so a GA tag needs a
+# larger machine: set the repository variable KYBERWARE_LOADTEST_RUNNER to the runs-on label of a larger
+# GitHub-hosted runner or of a dedicated self-hosted one (Linux x64 with Docker, curl and jq, and
+# 127.0.0.1 link.kyberware.test in /etc/hosts or passwordless sudo; on a public repository with fork pull
+# request workflows from outside collaborators requiring approval, since a workflow chooses its own
+# runner). Only this job runs there. Delete the variable before the machine goes away, or every
+# later tag waits for a runner that no longer exists. A persistent staging instance takes the
+# stack's place when all four repository secrets are set:
+#   KYBERWARE_LOADTEST_CONTROL_URL, KYBERWARE_LOADTEST_API_KEY, KYBERWARE_LOADTEST_DOMAIN_ID, KYBERWARE_LOADTEST_LINK_HOST
+# The thresholds inside resolve.js decide. For a plain tag a miss fails the release; for a
+# pre-release tag it is reported and the release stays a pre-release. Only a plain tag whose run
+# passed becomes a full release and moves :MAJOR.MINOR and :latest.
+#
+# Image names are ghcr.io/<owner lower-cased>/kyberware-edge and kyberware-control, matching the defaults in
+# deploy/docker-compose.yml and deploy/helm/kyberware/values.yaml.
+# =============================================================================
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  # ---------------------------------------------------------------------------------------------
+  version:
+    name: Version from tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      owner: ${{ steps.v.outputs.owner }}
+    steps:
+      - name: Parse
+        id: v
+        env:
+          TAG: ${{ github.ref_name }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          version="${TAG#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'; then
+            echo "::error::tag '$TAG' is not vMAJOR.MINOR.PATCH[-prerelease][+build]"; exit 1
+          fi
+          prerelease=false; case "$version" in *-*) prerelease=true ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "owner=${OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "version=$version prerelease=$prerelease owner=${OWNER,,}"
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The files that pin the release a plain `docker compose pull`, `helm install`, SDK install or CLI
+      # download of the source gets are bumped by hand; .github/scripts/version-files.sh names and checks
+      # them all (ci.yml runs it on every pull request as "Version files agree"). The gates below override
+      # KYBERWARE_VERSION, so without this check a release could ship files that still pull the previous
+      # version. The pin is the full release without build metadata, which is the image tag the release
+      # publishes: v1.0.0-a1 expects 1.0.0-a1 and v1.0.0 expects 1.0.0. Directory.Build.props is checked
+      # with them (VersionPrefix the core, VersionSuffix the pre-release part, none for a plain release):
+      # the images and the CLI get the tag through -p:Version, but a build from the tagged source (compose
+      # without a pulled image, a fork) reports those two.
+      - name: Version files pin this release
+        env:
+          VERSION: ${{ steps.v.outputs.version }}
+          OWNER: ${{ steps.v.outputs.owner }}
+          REPO: ${{ github.repository }}
+        run: bash .github/scripts/version-files.sh "${VERSION%%+*}" "$OWNER" "$REPO"
+
+      # A plain tag is a supported release and must not ship a preview or release-candidate package;
+      # a pre-release tag may, and its notes come from the same Directory.Packages.props.
+      - name: No prerelease packages in a plain release
+        if: ${{ steps.v.outputs.prerelease == 'false' }}
+        run: |
+          if grep -nE 'Version="[^"]*-(alpha|beta|preview|rc)[^"]*"' Directory.Packages.props; then
+            echo "::error file=Directory.Packages.props::a plain release cannot depend on the prerelease packages listed above; tag a pre-release or move them to GA"
+            exit 1
+          fi
+
+  # ---------------------------------------------------------------------------------------------
+  ci:
+    name: CI
+    needs: [version]
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  sbom:
+    name: SBOM
+    needs: [version]
+    uses: ./.github/workflows/sbom.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+
+  # ---------------------------------------------------------------------------------------------
+  cli:
+    name: CLI ${{ matrix.rid }}
+    # The same script and hosts as the "CLI package" jobs of ci.yml: Windows builds the Windows and
+    # macOS programs, Linux the Linux ones (both verify NuGet package signatures). No Actions cache:
+    # the program bundles what the package folder holds, so it comes from a fresh restore.
+    needs: [version, ci]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { rid: win-x64, os: windows-latest, smoke: always }
+          - { rid: win-arm64, os: windows-latest, smoke: never }
+          - { rid: osx-x64, os: windows-latest, smoke: never }
+          - { rid: osx-arm64, os: windows-latest, smoke: never }
+          - { rid: linux-x64, os: ubuntu-latest, smoke: always }
+          - { rid: linux-arm64, os: ubuntu-latest, smoke: never }
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 11
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+          cache: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Build, check and package ${{ matrix.rid }}
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          RID: ${{ matrix.rid }}
+          SMOKE: ${{ matrix.smoke }}
+        run: python .github/scripts/cli-package.py package --rid "$RID" --version "$VERSION" --out artifacts/cli --smoke "$SMOKE"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-release-${{ matrix.rid }}
+          path: artifacts/cli/*
+          if-no-files-found: error
+          retention-days: 90
+
+  cli-smoke:
+    name: CLI smoke ${{ matrix.rid }}
+    # Starts the programs the build runners cannot: the macOS ones on a Mac and, when the repository
+    # variable KYBERWARE_ARM64_SMOKE is true (see the header), the Arm64 ones on GitHub's Arm64 runners.
+    needs: [version, cli]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # One folded line: the four legs with KYBERWARE_ARM64_SMOKE, else the two macOS legs.
+        include: >-
+          ${{ fromJSON(vars.KYBERWARE_ARM64_SMOKE == 'true'
+          && '[{"os": "macos-latest", "rid": "osx-arm64", "smoke": "always"},
+          {"os": "macos-latest", "rid": "osx-x64", "smoke": "auto"},
+          {"os": "ubuntu-24.04-arm", "rid": "linux-arm64", "smoke": "always"},
+          {"os": "windows-11-arm", "rid": "win-arm64", "smoke": "always"}]'
+          || '[{"os": "macos-latest", "rid": "osx-arm64", "smoke": "always"},
+          {"os": "macos-latest", "rid": "osx-x64", "smoke": "auto"}]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Download the archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cli-release-${{ matrix.rid }}
+          path: in
+
+      - name: Unpack and start ${{ matrix.rid }}
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          RID: ${{ matrix.rid }}
+          SMOKE: ${{ matrix.smoke }}
+        run: |
+          release="${VERSION%%+*}"
+          case "$RID" in
+            win-*)   archive="kyberware-cli-${release}-windows-${RID#win-}.zip" ;;
+            linux-*) archive="kyberware-cli-${release}-linux-${RID#linux-}.tar.gz" ;;
+            osx-*)   archive="kyberware-cli-${release}-macos-${RID#osx-}.tar.gz" ;;
+          esac
+          python .github/scripts/cli-package.py smoke --archive "in/$archive" --rid "$RID" --smoke "$SMOKE"
+          cat "in/$archive.smoke.json"
+
+      - name: Upload the smoke record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cli-smoke-${{ matrix.rid }}
+          path: in/*.smoke.json
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------------------------
+  images:
+    name: Image kyberware-${{ matrix.image }}
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      id-token: write # cosign keyless (Fulcio certificate bound to this workflow's OIDC identity)
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [edge, control]
+    env:
+      IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up QEMU (arm64 emulation for the runtime stage)
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          # Only the exact version here. The moving tags (MAJOR.MINOR, latest) are what anyone who
+          # follows a release line pulls, so the promote job sets them after the gates have passed.
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}},value=v${{ needs.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.title=kyberware-${{ matrix.image }}
+            org.opencontainers.image.vendor=Kyberware
+            org.opencontainers.image.licenses=AGPL-3.0-only
+
+      - name: Build date
+        id: now
+        run: echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push (linux/amd64, linux/arm64)
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.${{ matrix.image }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            VERSION=${{ needs.version.outputs.version }}
+            VCS_REF=${{ github.sha }}
+            BUILD_DATE=${{ steps.now.outputs.date }}
+          # BuildKit attestations, attached to the image index: SLSA provenance and a per-image SBOM.
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha,scope=kyberware-${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=kyberware-${{ matrix.image }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign the image index (keyless, Rekor-logged)
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Verify the signature we just made
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          cosign verify "${IMAGE}@${DIGEST}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity-regexp "^https://github.com/${{ github.repository }}/\.github/workflows/release\.yml@refs/tags/v" \
+            > verify.json
+          head -c 2000 verify.json
+
+      - name: Record digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p digests
+          printf '%s@%s\n' "$IMAGE" "$DIGEST" > "digests/kyberware-${{ matrix.image }}.txt"
+          echo "kyberware-${{ matrix.image }}: ${IMAGE}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest-${{ matrix.image }}
+          path: digests/*.txt
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------------------------
+  helm:
+    name: Helm chart
+    # After the gates and the k6 gate: like the GitHub release, the chart is stable only for a plain
+    # tag whose load test passed. A failed job publishes no chart; a pre-release tag whose k6 run
+    # missed still publishes one, marked prerelease. A CLI that failed to build or start publishes no
+    # chart either.
+    needs: [version, ci, gates, loadtest, cli, cli-smoke]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      CHART_DIR: deploy/helm/kyberware
+      CHART_OCI: oci://ghcr.io/${{ needs.version.outputs.owner }}/charts
+      VERSION: ${{ needs.version.outputs.version }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease == 'true' || needs.loadtest.outputs.loadtest != 'ran' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.2
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Resolve chart dependencies
+        # Chart.yaml declares optional bitnami postgresql/valkey sub-charts, pinned to exact versions
+        # that helm.yml resolves on every chart change. If this step fails, the registry no longer
+        # serves a pinned version and Chart.yaml needs a deliberate bump, checked by helm.yml.
+        run: helm dependency update "$CHART_DIR"
+
+      - name: Lint
+        run: helm lint "$CHART_DIR"
+
+      - name: Package
+        run: |
+          mkdir -p chart
+          # Artifact Hub reads the prerelease flag from Chart.yaml; derive it from the tag and the
+          # k6 gate, exactly as the GitHub release does.
+          sed -i "s|^  artifacthub.io/prerelease: .*|  artifacthub.io/prerelease: \"$PRERELEASE\"|" "$CHART_DIR/Chart.yaml"
+          grep -q "^  artifacthub.io/prerelease: \"$PRERELEASE\"$" "$CHART_DIR/Chart.yaml"
+          helm package "$CHART_DIR" --version "$VERSION" --app-version "$VERSION" --destination chart
+          ls -l chart
+
+      # cosign reads registry credentials from the Docker config, not from Helm's own registry login.
+      - name: Login to GHCR (cosign signs the pushed chart)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push to GHCR and sign
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push "chart/kyberware-${VERSION}.tgz" "$CHART_OCI" 2>&1 | tee push.log
+          digest="$(sed -n 's/^Digest: *//p' push.log | tr -d '[:space:]')"
+          if [ -z "$digest" ]; then echo "::error::helm push printed no digest"; exit 1; fi
+          ref="ghcr.io/${{ needs.version.outputs.owner }}/charts/kyberware@${digest}"
+          cosign sign --yes "$ref"
+          echo "helm chart: ${ref}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload chart
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: helm-chart
+          path: chart/*.tgz
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------------------------
+  gates:
+    name: Release gates (compose smoke, ZAP)
+    needs: [version, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    env:
+      COMPOSE_FILES: -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml
+      KYBERWARE_VERSION: ${{ needs.version.outputs.version }}
+      KYBERWARE_EDGE_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-edge:${{ needs.version.outputs.version }}
+      KYBERWARE_CONTROL_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-control:${{ needs.version.outputs.version }}
+      KYBERWARE_DOMAIN: localhost
+      KYBERWARE_TLS: internal
+      KYBERWARE_HTTP_PORT: "8088"
+      KYBERWARE_HTTPS_PORT: "8443"
+      # Placeholders so that the "Stack logs" and "Tear down" steps can interpolate the compose file
+      # (every :? variable must be set) even when the job fails before the throw-away-secrets step
+      # has run. That step overrides all four through GITHUB_ENV for the real stack; these values
+      # never reach a running container. KYBERWARE_DOMAIN, the fifth required variable, is set above.
+      POSTGRES_PASSWORD: placeholder-overridden-before-the-stack-starts
+      VALKEY_PASSWORD: placeholder-overridden-before-the-stack-starts
+      KYBERWARE_MASTER_SECRET: placeholder-overridden-before-the-stack-starts-32chars
+      KYBERWARE_EDGE_SECRET: placeholder-overridden-before-the-stack-starts-edge-32
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Login to GHCR (the packages may be private on first publish)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Throw-away secrets for this stack
+        # All four are required by the compose file (:? interpolation). Random, masked, never reused.
+        run: |
+          pg="$(openssl rand -hex 24)"; vk="$(openssl rand -hex 24)"; ms="$(openssl rand -base64 48 | tr -d '\n')"; es="$(openssl rand -base64 48 | tr -d '\n')"
+          echo "::add-mask::$pg"; echo "::add-mask::$vk"; echo "::add-mask::$ms"; echo "::add-mask::$es"
+          echo "POSTGRES_PASSWORD=$pg" >> "$GITHUB_ENV"
+          echo "VALKEY_PASSWORD=$vk" >> "$GITHUB_ENV"
+          echo "KYBERWARE_MASTER_SECRET=$ms" >> "$GITHUB_ENV"
+          echo "KYBERWARE_EDGE_SECRET=$es" >> "$GITHUB_ENV"
+
+      - name: Start the stack from the released images
+        run: |
+          docker compose $COMPOSE_FILES pull --quiet
+          docker compose $COMPOSE_FILES up -d --no-build --wait --wait-timeout 300
+          curl -fsS http://127.0.0.1:8080/healthz && echo " edge healthy"
+          curl -fsS http://127.0.0.1:8081/healthz && echo " control healthy"
+          curl -fsS http://127.0.0.1:8081/readyz  && echo " control ready"
+
+      # The released images themselves (the host-arch variant just pulled), with the same policy as
+      # the trivy-image job of security.yml.
+      - name: Trivy — kyberware-edge as released (hard gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.KYBERWARE_EDGE_IMAGE }}
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - name: Trivy — kyberware-control as released (hard gate)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.KYBERWARE_CONTROL_IMAGE }}
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+          skip-setup-trivy: true
+
+      - name: Smoke — edge stays up with PostgreSQL down, control reports not-ready
+        # The edge serves from cache and must not fall over with the database (chaos tests
+        # in Kyberware.IntegrationTests); /readyz on control gates on the database and must say so.
+        run: |
+          docker compose $COMPOSE_FILES stop postgres
+          sleep 5
+          curl -fsS http://127.0.0.1:8080/healthz && echo " edge still healthy without postgres"
+          if curl -fsS http://127.0.0.1:8081/readyz; then echo "::error::control /readyz returned success with postgres stopped"; exit 1; fi
+          echo " control correctly not ready"
+          docker compose $COMPOSE_FILES start postgres
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8081/readyz && break; sleep 2; done
+          curl -fsS http://127.0.0.1:8081/readyz && echo " control ready again"
+
+      - name: ZAP baseline scan of the edge (hard gate)
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: http://localhost:8080
+          rules_file_name: .github/zap/edge-baseline.conf
+          allow_issue_writing: false
+          fail_action: true
+          artifact_name: zap-baseline-edge-release
+
+      - name: Stack logs (on failure)
+        if: ${{ failure() }}
+        run: docker compose $COMPOSE_FILES logs --no-color --tail 300
+
+      - name: Tear down
+        if: ${{ always() }}
+        run: docker compose $COMPOSE_FILES down --volumes --remove-orphans
+
+  # ---------------------------------------------------------------------------------------------
+  loadtest:
+    name: k6 resolve profile
+    needs: [version, images]
+    # A larger machine for the 12 000/s spike (see the header); the standard runner otherwise.
+    runs-on: ${{ vars.KYBERWARE_LOADTEST_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      # ran = the thresholds held; failed = they did not, which only a pre-release tag gets past.
+      loadtest: ${{ steps.k6.outcome == 'success' && 'ran' || 'failed' }}
+      loadtest_target: ${{ steps.k6.outputs.target }}
+    env:
+      COMPOSE_FILES: -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml -f tests/load/compose.loadtest.yml
+      KYBERWARE_VERSION: ${{ needs.version.outputs.version }}
+      KYBERWARE_EDGE_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-edge:${{ needs.version.outputs.version }}
+      KYBERWARE_CONTROL_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-control:${{ needs.version.outputs.version }}
+      KYBERWARE_DOMAIN: localhost
+      KYBERWARE_TLS: internal
+      # Caddy is the one service docker-compose.yml publishes; on a self-hosted machine with no
+      # inbound firewall the throw-away stack would otherwise face the network (Docker's own
+      # iptables rules bypass ufw, and the daemon's "ip" default does not reach compose networks).
+      KYBERWARE_HTTP_PORT: "127.0.0.1:8088"
+      KYBERWARE_HTTPS_PORT: "127.0.0.1:8443"
+      # Placeholders, as in the gates job, so that "Stack logs" and "Tear down" can interpolate the
+      # compose file even when the job fails before the throw-away-secrets step.
+      POSTGRES_PASSWORD: placeholder-overridden-before-the-stack-starts
+      VALKEY_PASSWORD: placeholder-overridden-before-the-stack-starts
+      KYBERWARE_MASTER_SECRET: placeholder-overridden-before-the-stack-starts-32chars
+      KYBERWARE_EDGE_SECRET: placeholder-overridden-before-the-stack-starts-edge-32
+      # `secrets` is not available in `if:`; it is in `env:`.
+      HAS_LOADTEST_TARGET: ${{ secrets.KYBERWARE_LOADTEST_CONTROL_URL != '' && secrets.KYBERWARE_LOADTEST_API_KEY != '' && secrets.KYBERWARE_LOADTEST_DOMAIN_ID != '' && secrets.KYBERWARE_LOADTEST_LINK_HOST != '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Login to GHCR (the packages may be private on first publish)
+        if: ${{ env.HAS_LOADTEST_TARGET != 'true' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Throw-away secrets for this stack
+        # Four the compose file requires, and the owner key the stack is seeded with (kyberware_ + 8 + _ +
+        # 43 characters, hex being a subset of the accepted alphabet). Random, masked, never reused.
+        if: ${{ env.HAS_LOADTEST_TARGET != 'true' }}
+        run: |
+          pg="$(openssl rand -hex 24)"; vk="$(openssl rand -hex 24)"; ms="$(openssl rand -base64 48 | tr -d '\n')"; es="$(openssl rand -base64 48 | tr -d '\n')"
+          key="kyberware_$(openssl rand -hex 4)_$(openssl rand -hex 22 | cut -c1-43)"
+          echo "::add-mask::$pg"; echo "::add-mask::$vk"; echo "::add-mask::$ms"; echo "::add-mask::$es"; echo "::add-mask::$key"
+          echo "POSTGRES_PASSWORD=$pg" >> "$GITHUB_ENV"
+          echo "VALKEY_PASSWORD=$vk" >> "$GITHUB_ENV"
+          echo "KYBERWARE_MASTER_SECRET=$ms" >> "$GITHUB_ENV"
+          echo "KYBERWARE_EDGE_SECRET=$es" >> "$GITHUB_ENV"
+          echo "KYBERWARE_BOOTSTRAP_INITIAL_API_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Start the stack from the released images
+        if: ${{ env.HAS_LOADTEST_TARGET != 'true' }}
+        run: |
+          export KYBERWARE_LOADTEST_EDGE_CPUS="$(nproc)"
+          echo "KYBERWARE_LOADTEST_EDGE_CPUS=$KYBERWARE_LOADTEST_EDGE_CPUS" >> "$GITHUB_ENV"
+          # A self-hosted machine may still hold the stack of an interrupted run.
+          docker compose $COMPOSE_FILES down --volumes --remove-orphans || true
+          docker compose $COMPOSE_FILES pull --quiet
+          docker compose $COMPOSE_FILES up -d --no-build --wait --wait-timeout 300
+          curl -fsS http://127.0.0.1:8080/healthz && echo " edge healthy"
+          curl -fsS http://127.0.0.1:8081/readyz  && echo " control ready"
+
+      - name: Set up k6
+        uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1.3.0
+        with:
+          k6-version: "2.4.0"
+
+      - name: Set up Node 22 (seeder)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: k6 — resolve load profile
+        id: k6
+        # A pre-release tag gets past a miss (reported, and the release stays a pre-release); a
+        # plain tag does not.
+        continue-on-error: ${{ needs.version.outputs.prerelease == 'true' }}
+        env:
+          KYBERWARE_CONTROL_URL: ${{ secrets.KYBERWARE_LOADTEST_CONTROL_URL }}
+          KYBERWARE_API_KEY: ${{ secrets.KYBERWARE_LOADTEST_API_KEY }}
+          KYBERWARE_DOMAIN_ID: ${{ secrets.KYBERWARE_LOADTEST_DOMAIN_ID }}
+          KYBERWARE_LINK_HOST: ${{ secrets.KYBERWARE_LOADTEST_LINK_HOST }}
+        run: |
+          rm -rf k6-out && mkdir -p k6-out
+          if [ "$HAS_LOADTEST_TARGET" = "true" ]; then
+            echo "target=staging" >> "$GITHUB_OUTPUT"
+            # Seed the corpus (prefix k6load; links from an earlier run are kept), then run.
+            node tests/load/seed.js --total 10000 --hot 100
+            (cd k6-out && k6 run -e BASE_URL="https://${KYBERWARE_LINK_HOST}" --summary-export k6-summary.json ../tests/load/resolve.js)
+            { echo "### k6 load profile"; echo; echo "Ran against the staging target https://${KYBERWARE_LINK_HOST}; thresholds in tests/load/resolve.js held."; } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "target=runner" >> "$GITHUB_OUTPUT"
+          status=0
+          KYBERWARE_API_KEY="$KYBERWARE_BOOTSTRAP_INITIAL_API_KEY" KYBERWARE_CONTROL_URL="" KYBERWARE_DOMAIN_ID="" KYBERWARE_LINK_HOST="" \
+            bash tests/load/run-on-compose.sh k6-out || status=$?
+          { echo "### k6 load profile"; echo; cat k6-out/report.md 2>/dev/null || echo "No report: the run stopped before k6."; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload k6 summary
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: k6-summary
+          path: k6-out/
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Stack logs (on failure)
+        if: ${{ failure() && env.HAS_LOADTEST_TARGET != 'true' }}
+        run: docker compose $COMPOSE_FILES logs --no-color --tail 300
+
+      - name: Tear down
+        if: ${{ always() && env.HAS_LOADTEST_TARGET != 'true' }}
+        run: docker compose $COMPOSE_FILES down --volumes --remove-orphans
+
+  # ---------------------------------------------------------------------------------------------
+  promote:
+    name: Promote kyberware-${{ matrix.image }} to MAJOR.MINOR and latest
+    # Only a plain tag whose k6 gate passed, and whose CLI built and started, moves the tags that
+    # follow a release line (see the header). The index is re-tagged by digest, so the signature and
+    # attestations made in `images` still apply.
+    needs: [version, images, gates, loadtest, cli, cli-smoke]
+    if: ${{ needs.version.outputs.prerelease == 'false' && needs.loadtest.outputs.loadtest == 'ran' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [edge, control]
+    steps:
+      - name: Download image digest
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image-digest-${{ matrix.image }}
+          path: digests
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the gated digest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          ref="$(cat "digests/kyberware-${{ matrix.image }}.txt")"
+          repo="${ref%@*}"
+          minor="$(printf '%s' "$VERSION" | cut -d. -f1,2)"
+          docker buildx imagetools create --tag "${repo}:${minor}" --tag "${repo}:latest" "$ref"
+          echo "kyberware-${{ matrix.image }}: ${repo}:${minor} and :latest -> ${ref#*@}" >> "$GITHUB_STEP_SUMMARY"
+
+  # ---------------------------------------------------------------------------------------------
+  release:
+    name: GitHub release
+    needs: [version, ci, sbom, cli, cli-smoke, images, helm, gates, loadtest, promote]
+    # Every need must succeed, except promote: it is skipped for a pre-release tag (and only a
+    # pre-release tag gets past a failed k6 gate), and neither must skip the release. Looking for
+    # 'failure' or 'cancelled' in needs.*.result is not enough: a matrix job whose legs never got a
+    # runner put neither into the list, while helm after it was skipped.
+    if: >-
+      ${{ !cancelled()
+      && needs.version.result == 'success' && needs.ci.result == 'success'
+      && needs.sbom.result == 'success' && needs.cli.result == 'success'
+      && needs.cli-smoke.result == 'success' && needs.images.result == 'success'
+      && needs.helm.result == 'success' && needs.gates.result == 'success'
+      && needs.loadtest.result == 'success'
+      && (needs.promote.result == 'success' || needs.promote.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # create the release and upload its assets
+      id-token: write # cosign sign-blob (keyless)
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      # A pre-release tag, or a plain tag whose k6 gate did not pass.
+      PUBLISH_AS_PRERELEASE: ${{ needs.version.outputs.prerelease == 'true' || needs.loadtest.outputs.loadtest != 'ran' }}
+    steps:
+      - name: Checkout (.github/scripts/cli-package.py)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download SBOM/CBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom
+          path: assets/sbom
+
+      - name: Download Helm chart
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: helm-chart
+          path: assets/chart
+
+      - name: Download image digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-digest-*
+          merge-multiple: true
+          path: assets/digests
+
+      - name: Download k6 report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: k6-summary
+          path: assets/k6
+
+      # cli-release-* and cli-smoke-*, never cli-*: the reusable CI leaves cli-package-macos-input in
+      # the same run.
+      - name: Download the CLI archives
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-release-*
+          merge-multiple: true
+          path: assets/cli
+
+      - name: Download the CLI smoke records
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cli-smoke-*
+          merge-multiple: true
+          path: assets/cli
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # The six archives with their manifests (one SDK, one runtime) and smoke records; writes the
+      # checksum list, and the runtime and Gates line for the notes.
+      - name: Check the CLI archives
+        id: cli
+        env:
+          ARM64_SMOKE: ${{ vars.KYBERWARE_ARM64_SMOKE }}
+        run: |
+          required=win-x64,linux-x64,osx-arm64
+          if [ "$ARM64_SMOKE" = "true" ]; then required="$required,linux-arm64,win-arm64"; fi
+          python .github/scripts/cli-package.py collect --dir assets/cli --version "${VERSION%%+*}" --require-smoke "$required"
+
+      - name: Check the CLI checksum list
+        working-directory: assets/cli
+        run: |
+          release="${VERSION%%+*}"
+          list="kyberware-cli-${release}-sha256sums.txt"
+          sha256sum -c "$list"
+          # [.] rather than \. : bash 5.2+ applies quote removal to the replacement, which eats the backslash.
+          pattern="^[0-9a-f]{64}  kyberware-cli-${release//./[.]}-(windows-(x64|arm64)[.]zip|(linux|macos)-(x64|arm64)[.]tar[.]gz)$"
+          lines=$(wc -l < "$list")
+          matching=$(grep -cE "$pattern" "$list" || true)
+          if [ "$lines" -ne 6 ] || [ "$matching" -ne 6 ]; then
+            echo "::error file=$list::expected six lines '<sha256>  <archive>', found $lines lines, $matching of them matching"
+            cat "$list"
+            exit 1
+          fi
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Sign SBOM, CBOM, chart and CLI (keyless blob signatures, Sigstore bundles)
+        run: |
+          for f in assets/sbom/*.cdx.json assets/chart/*.tgz assets/cli/*.zip assets/cli/*.tar.gz assets/cli/*-sha256sums.txt; do
+            cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
+          done
+          ls -l assets/sbom assets/chart assets/cli
+
+      # The exact identity of this tag, as docs/cli.md tells users to verify the downloads.
+      - name: Verify the CLI signatures
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+        run: |
+          count=0
+          for f in assets/cli/*.zip assets/cli/*.tar.gz assets/cli/*-sha256sums.txt; do
+            cosign verify-blob --bundle "$f.sigstore.json" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity "$IDENTITY" \
+              "$f"
+            count=$((count + 1))
+          done
+          if [ "$count" -ne 7 ]; then echo "::error::expected seven signed CLI files, verified $count"; exit 1; fi
+
+      # notes.md in three parts: the artefacts, the CLI section (a quoted heredoc, so that neither
+      # $env:… nor backticks expand; placeholders filled by sed) and the verify and gates part.
+      - name: Release notes header
+        env:
+          LOADTEST: ${{ needs.loadtest.outputs.loadtest }}
+          LOADTEST_TARGET: ${{ needs.loadtest.outputs.loadtest_target }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+          REPO: ${{ github.repository }}
+          RUNTIME: ${{ steps.cli.outputs.runtime }}
+          GATES: ${{ steps.cli.outputs.gates }}
+        run: |
+          {
+            echo "## Artefacts"
+            echo
+            echo "| Image | Digest |"; echo "|---|---|"
+            for f in assets/digests/*.txt; do n="$(basename "$f" .txt)"; echo "| $n | \`$(cat "$f")\` |"; done
+            echo
+            echo "Helm chart: \`oci://ghcr.io/${{ needs.version.outputs.owner }}/charts/kyberware\` version \`${VERSION}\` (also attached)."
+            echo
+            echo "Attached: the Kyberware CLI for six platforms with a SHA-256 checksum list, CycloneDX SBOMs (.NET, web SDK), the CBOM, the chart, and a \`.sigstore.json\` bundle for each."
+            if [ "$PRERELEASE" = "true" ]; then
+              echo
+              echo "Pre-release: \`deploy/docker-compose.yml\` and \`deploy/.env.example\` pin this pre-release (\`KYBERWARE_VERSION=${VERSION%%+*}\`), so a plain \`docker compose pull\` gets these images."
+            fi
+            echo
+          } > notes.md
+          cat <<'NOTES' | sed -e "s|@V@|${VERSION%%+*}|g" -e "s|@TAG@|$GITHUB_REF_NAME|g" -e "s|@REPO@|$REPO|g" -e "s|@RUNTIME@|$RUNTIME|g" >> notes.md
+          ## Kyberware CLI
+
+          | System | Archive |
+          |---|---|
+          | Windows x64 | `kyberware-cli-@V@-windows-x64.zip` |
+          | Windows Arm64 | `kyberware-cli-@V@-windows-arm64.zip` |
+          | Linux x64 | `kyberware-cli-@V@-linux-x64.tar.gz` |
+          | Linux Arm64 | `kyberware-cli-@V@-linux-arm64.tar.gz` |
+          | macOS Intel | `kyberware-cli-@V@-macos-x64.tar.gz` |
+          | macOS Apple silicon | `kyberware-cli-@V@-macos-arm64.tar.gz` |
+
+          Each archive holds one self-contained program, `kyberware` (`kyberware.exe` on Windows), with LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt. It bundles the .NET runtime @RUNTIME@, so no .NET installation is needed. `kyberware-cli-@V@-sha256sums.txt` lists the SHA-256 checksums. Install, sign-in and verification: [docs/cli.md](https://github.com/@REPO@/blob/@TAG@/docs/cli.md#install).
+
+          Linux and macOS (example: Linux x64); verifying needs cosign 3.0 or later:
+
+          ```sh
+          curl -fsSLO https://github.com/@REPO@/releases/download/@TAG@/kyberware-cli-@V@-linux-x64.tar.gz
+          curl -fsSLO https://github.com/@REPO@/releases/download/@TAG@/kyberware-cli-@V@-linux-x64.tar.gz.sigstore.json
+          cosign verify-blob --bundle kyberware-cli-@V@-linux-x64.tar.gz.sigstore.json \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity https://github.com/@REPO@/.github/workflows/release.yml@refs/tags/@TAG@ \
+            kyberware-cli-@V@-linux-x64.tar.gz
+          tar -xzf kyberware-cli-@V@-linux-x64.tar.gz
+          sudo mkdir -p /usr/local/bin
+          sudo install -m 0755 kyberware-cli-@V@-linux-x64/kyberware /usr/local/bin/kyberware
+          kyberware --version
+          ```
+
+          Windows PowerShell (example: x64):
+
+          ```powershell
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest https://github.com/@REPO@/releases/download/@TAG@/kyberware-cli-@V@-windows-x64.zip -OutFile kyberware-cli.zip
+          Expand-Archive kyberware-cli.zip -DestinationPath "$env:LOCALAPPDATA\Programs\Kyberware" -Force
+          & "$env:LOCALAPPDATA\Programs\Kyberware\kyberware.exe" --version
+          ```
+
+          To type `kyberware` in any folder, add `%LOCALAPPDATA%\Programs\Kyberware` to your user `Path` as [docs/cli.md](https://github.com/@REPO@/blob/@TAG@/docs/cli.md#install) shows.
+
+          The programs are not signed with an Apple or Microsoft code-signing certificate: macOS blocks the first start of a file downloaded with a browser, and Windows may warn. [docs/cli.md](https://github.com/@REPO@/blob/@TAG@/docs/cli.md#verify-the-download) says what to do.
+
+          NOTES
+          {
+            echo "## Verify"
+            echo
+            echo '```sh'
+            echo "cosign verify ghcr.io/${{ needs.version.outputs.owner }}/kyberware-edge:${VERSION} \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
+            echo "  --certificate-identity-regexp '^https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/v'"
+            echo "cosign verify-blob --bundle kyberware-cbom.cdx.json.sigstore.json kyberware-cbom.cdx.json \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com \\"
+            echo "  --certificate-identity-regexp '^https://github.com/${REPO}/.github/workflows/release.yml@refs/tags/v'"
+            echo '```'
+            echo
+            echo "## Gates"
+            echo
+            echo "- CI (build, format, version files, unit, contract, security, integration, CLI suites, CLI packaging, coverage gate): passed"
+            echo "- Trivy (CRITICAL/HIGH with a fix available) against the released images (linux/amd64): passed; SLSA provenance and per-image SBOM attached to each index"
+            echo "- Compose smoke and OWASP ZAP baseline against the released images: passed"
+            echo "$GATES"
+            if [ "$LOADTEST_TARGET" = "staging" ]; then where="against the staging target"; else where="on the release machine, against the compose stack from the released images"; fi
+            if [ "$LOADTEST" = "ran" ]; then
+              echo "- k6 resolve load profile: passed $where (thresholds in tests/load/resolve.js)"
+            elif [ -f assets/k6/k6-summary.json ]; then
+              echo "- k6 resolve load profile: **FAILED** $where — reported rather than blocking because this is a pre-release tag"
+            else
+              echo "- k6 resolve load profile: **did not complete** $where (stopped before k6; see the loadtest job log) — this is a pre-release tag"
+            fi
+            if [ -f assets/k6/report.md ]; then echo; sed 's/^/  /' assets/k6/report.md; fi
+            echo
+          } >> notes.md
+          cat notes.md
+          release="${VERSION%%+*}"
+          problems=0
+          if ! grep -qF '$env:LOCALAPPDATA' notes.md; then
+            echo "::error::notes.md lost \$env:LOCALAPPDATA of the PowerShell install snippet"; problems=1
+          fi
+          for name in windows-x64.zip windows-arm64.zip linux-x64.tar.gz linux-arm64.tar.gz macos-x64.tar.gz macos-arm64.tar.gz; do
+            if ! grep -qF "kyberware-cli-${release}-${name}" notes.md; then
+              echo "::error::notes.md does not name kyberware-cli-${release}-${name}"; problems=1
+            fi
+          done
+          if grep -nE '@V@|@TAG@|@REPO@|@RUNTIME@|<v>' notes.md; then
+            echo "::error::notes.md still holds a placeholder (the lines above)"; problems=1
+          fi
+          exit "$problems"
+
+      # The repository has immutable releases: assets can be added only before a release is
+      # published. The action creates a plain release as a draft, uploads the assets and publishes
+      # it, but it publishes a pre-release at once unless the pre-release is a draft. So a
+      # pre-release is created as a draft here and published by the next step, after its assets.
+      - name: Create GitHub release
+        id: release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: Kyberware ${{ needs.version.outputs.version }}
+          body_path: notes.md
+          generate_release_notes: true
+          prerelease: ${{ env.PUBLISH_AS_PRERELEASE }}
+          draft: ${{ env.PUBLISH_AS_PRERELEASE }}
+          fail_on_unmatched_files: true
+          files: |
+            assets/sbom/*.cdx.json
+            assets/sbom/*.sigstore.json
+            assets/chart/*.tgz
+            assets/chart/*.sigstore.json
+            assets/digests/*.txt
+            assets/cli/*.zip
+            assets/cli/*.tar.gz
+            assets/cli/*-sha256sums.txt
+            assets/cli/*.sigstore.json
+
+      # Runs only once every asset is on the draft: the action above fails the job on any upload
+      # error, and then the draft stays unpublished and the job can be re-run.
+      - name: Publish the pre-release
+        if: ${{ env.PUBLISH_AS_PRERELEASE == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        run: |
+          gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=false \
+            --jq '"published \(.html_url): prerelease=\(.prerelease), assets=\(.assets | length)"'

@@ -1,0 +1,230 @@
+{{- /*
+Network policies (no outbound call to any third party from the resolve path).
+
+  <release>-edge     ingress ONLY from the ingress controller (and the monitoring namespace when
+                     serviceMonitor.enabled); egress ONLY to cluster DNS, PostgreSQL and Valkey,
+                     plus networkPolicy.edge.extraEgress (an OTLP collector on your own network).
+  <release>-control  ingress only from the ingress controller; egress unrestricted unless
+                     networkPolicy.control.restrictEgress (webhooks and OIDC discovery then need
+                     explicit extraEgress entries).
+  <release>-migrate  hook-scoped: the migration Job may reach DNS and PostgreSQL even in a
+                     namespace with a default-deny egress policy.
+
+PostgreSQL / Valkey peers come from networkPolicy.<store>.cidrs (managed instances) or the
+selectors, or — with the bundled subchart — its pods. With none of those the egress rule is
+omitted unless networkPolicy.allowUnscopedDataStoreEgress is explicitly set to true.
+DNS is matched by namespace + pod selector (k8s-app=kube-dns fits CoreDNS on every major
+distribution; adjust networkPolicy.dns for the rest).
+*/ -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $ingressController := include "kyberware.networkPolicy.peers" (dict "cidrs" list "namespaceSelector" .Values.networkPolicy.ingressController.namespaceSelector "podSelector" .Values.networkPolicy.ingressController.podSelector) | trim }}
+{{- $dns := include "kyberware.networkPolicy.peers" (dict "cidrs" list "namespaceSelector" .Values.networkPolicy.dns.namespaceSelector "podSelector" .Values.networkPolicy.dns.podSelector) | trim }}
+{{- $postgres := include "kyberware.networkPolicy.postgresPeers" . | trim }}
+{{- $valkey := include "kyberware.networkPolicy.valkeyPeers" . | trim }}
+{{- $clickhouse := include "kyberware.networkPolicy.clickHousePeers" . | trim }}
+{{- $monitoring := include "kyberware.networkPolicy.peers" (dict "cidrs" list "namespaceSelector" .Values.networkPolicy.monitoring.namespaceSelector "podSelector" dict) | trim }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "kyberware.edge.fullname" . }}
+  labels:
+    {{- include "kyberware.edge.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kyberware.edge.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # The ingress controller.
+    -
+      {{- if $ingressController }}
+      from:
+        {{- $ingressController | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: 8080
+          protocol: TCP
+    {{- if and .Values.serviceMonitor.enabled $monitoring }}
+    # Prometheus.
+    - from:
+        {{- $monitoring | nindent 8 }}
+      ports:
+        - port: 8080
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.networkPolicy.edge.extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  egress:
+    # Cluster DNS (service discovery and reverse-DNS bot verification).
+    -
+      {{- if $dns }}
+      to:
+        {{- $dns | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.dns.port }}
+          protocol: UDP
+        - port: {{ .Values.networkPolicy.dns.port }}
+          protocol: TCP
+    # PostgreSQL (primary and read replica). Omit unscoped 0.0.0.0/0 egress when peers are unset
+    # unless allowUnscopedDataStoreEgress is explicitly true.
+    {{- if or $postgres .Values.networkPolicy.allowUnscopedDataStoreEgress }}
+    -
+      {{- if $postgres }}
+      to:
+        {{- $postgres | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.postgres.port }}
+          protocol: TCP
+    {{- end }}
+    # Valkey (L2 cache).
+    {{- if or $valkey .Values.networkPolicy.allowUnscopedDataStoreEgress }}
+    -
+      {{- if $valkey }}
+      to:
+        {{- $valkey | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.valkey.port }}
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.networkPolicy.edge.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "kyberware.control.fullname" . }}
+  labels:
+    {{- include "kyberware.control.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kyberware.control.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    {{- if .Values.networkPolicy.control.restrictEgress }}
+    - Egress
+    {{- end }}
+  ingress:
+    -
+      {{- if $ingressController }}
+      from:
+        {{- $ingressController | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: 8081
+          protocol: TCP
+    {{- if and .Values.serviceMonitor.enabled $monitoring }}
+    - from:
+        {{- $monitoring | nindent 8 }}
+      ports:
+        - port: 8081
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.networkPolicy.control.extraIngress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- if .Values.networkPolicy.control.restrictEgress }}
+  egress:
+    -
+      {{- if $dns }}
+      to:
+        {{- $dns | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.dns.port }}
+          protocol: UDP
+        - port: {{ .Values.networkPolicy.dns.port }}
+          protocol: TCP
+    {{- if or $postgres .Values.networkPolicy.allowUnscopedDataStoreEgress }}
+    -
+      {{- if $postgres }}
+      to:
+        {{- $postgres | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.postgres.port }}
+          protocol: TCP
+    {{- end }}
+    {{- if or $valkey .Values.networkPolicy.allowUnscopedDataStoreEgress }}
+    -
+      {{- if $valkey }}
+      to:
+        {{- $valkey | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.valkey.port }}
+          protocol: TCP
+    {{- end }}
+    {{- if and .Values.externalClickHouse.connectionString (or $clickhouse .Values.networkPolicy.allowUnscopedDataStoreEgress) }}
+    -
+      {{- if $clickhouse }}
+      to:
+        {{- $clickhouse | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.clickhouse.port }}
+          protocol: TCP
+    {{- end }}
+    {{- with .Values.networkPolicy.control.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+{{- if .Values.migrate.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "kyberware.migrate.fullname" . }}
+  labels:
+    {{- include "kyberware.migrate.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: {{ include "kyberware.migrate.hooks" . }}
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation
+    {{- with .Values.commonAnnotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "kyberware.migrate.selectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Egress
+  egress:
+    -
+      {{- if $dns }}
+      to:
+        {{- $dns | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.dns.port }}
+          protocol: UDP
+        - port: {{ .Values.networkPolicy.dns.port }}
+          protocol: TCP
+    {{- if or $postgres .Values.networkPolicy.allowUnscopedDataStoreEgress }}
+    -
+      {{- if $postgres }}
+      to:
+        {{- $postgres | nindent 8 }}
+      {{- end }}
+      ports:
+        - port: {{ .Values.networkPolicy.postgres.port }}
+          protocol: TCP
+    {{- end }}
+{{- end }}
+{{- end }}

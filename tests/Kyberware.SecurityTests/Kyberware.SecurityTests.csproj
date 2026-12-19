@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Adversarial tests: open-redirect and SSRF fuzzing, click-id tampering,
+    cross-tenant access returning 404 not 403,
+    timing-safe secret comparison and rate-limit enforcement.
+  -->
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Kyberware.Edge\Kyberware.Edge.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Control\Kyberware.Control.csproj" />
+    <ProjectReference Include="..\..\src\Kyberware.Domain\Kyberware.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="CsCheck" />
+  </ItemGroup>
+
+</Project>

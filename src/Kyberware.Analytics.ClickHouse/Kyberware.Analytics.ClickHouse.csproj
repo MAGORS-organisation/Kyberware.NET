@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Opt-in IClickAnalyticsStore implementation over ClickHouse, selected with
+    Kyberware:Analytics:Provider = clickhouse.
+
+    Nothing in this assembly runs unless AddKyberwareAnalytics selects the ClickHouse
+    provider: there is no hosted service, no module initializer and no eagerly
+    constructed connection, so an installation on the default PostgreSQL
+    provider never pays for it.
+  -->
+
+  <PropertyGroup>
+    <IsPackable>true</IsPackable>
+    <PackageId>Kyberware.Analytics.ClickHouse</PackageId>
+    <Description>[Experimental] Query-only Kyberware analytics store backed by ClickHouse over an external PostgreSQL-to-ClickHouse CDC mirror.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Kyberware.Domain\Kyberware.Domain.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ClickHouse.Client" />
+    <PackageReference Include="Microsoft.Extensions.Options.ConfigurationExtensions" />
+  </ItemGroup>
+
+  <ItemGroup Label="Embedded DDL">
+    <EmbeddedResource Include="Sql\*.sql">
+      <LogicalName>Kyberware.Analytics.ClickHouse.Sql.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyberware.UnitTests" />
+    <InternalsVisibleTo Include="Kyberware.IntegrationTests" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,27 @@
+{
+  "cla_version": "1.0",
+  "cla_document": "CLA.md",
+  "signature_phrase": "I have read the CLA Document and I hereby sign the CLA",
+  "exempt_bots": [
+    {
+      "login": "dependabot[bot]",
+      "id": 49699333
+    },
+    {
+      "login": "github-actions[bot]",
+      "id": 41898282
+    }
+  ],
+  "signers": [
+    {
+      "login": "PRAESTAR",
+      "id": 45663590,
+      "kind": "maintainer",
+      "signed_at": "2026-12-14",
+      "note": "MAGORS-organisation founder and copyright holder"
+    }
+  ],
+  "trusted_git_emails_for_maintainers": [
+    "dev@kyberware.net"
+  ]
+}
