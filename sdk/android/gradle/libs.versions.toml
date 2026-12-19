@@ -9,7 +9,7 @@ installreferrer = "2.2"
 securityCrypto = "1.1.0"
 junit5 = "6.1.3"
 junitPlatform = "6.1.3"
-androidxCore = "1.19.1"
+androidxCore = "1.20.0"
 androidxActivity = "1.9.3"
 androidxLifecycle = "2.8.7"
 
