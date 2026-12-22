@@ -119,7 +119,7 @@
       Parses the routing-rules YAML; only the low-level parser (YamlDotNet.Core) is used, never the
       reflection-based deserializer, so the CLI stays trimmable.
     -->
-    <PackageVersion Include="YamlDotNet" Version="18.1.1" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 
   <!-- ====================================================================

@@ -30,6 +30,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Security
 
+- **CLI (`kyberware`):** updated YamlDotNet from 18.1.1 to 18.1.2, which corrects
+  [GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h) (stack exhaustion in
+  `YamlStream.Load`). The CLI does not call the affected code: it reads routing rules with the
+  low-level parser only.
+
 ## [1.0.0-a1] - 2026-12-19
 
 ### Added

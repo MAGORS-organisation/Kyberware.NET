@@ -16,7 +16,9 @@
 #   CLI package (macos)    starts the two macOS programs from the windows job on macos-latest (osx-x64 under
 #                          Rosetta when the runner has it)
 # Version files agree: every file that pins the release (.github/scripts/version-files.sh) pins the one
-# Directory.Build.props names, so a tag of that version passes release.yml's check of the same files.
+# Directory.Build.props names, so a tag of that version passes release.yml's check of the same files. Between
+# two releases Directory.Build.props names the next one plus -dev; the files that say what to download then pin
+# the newest release of CHANGELOG.md.
 #
 # Test hosts: xunit.v3 v4 in-process runner (NOT VSTest, NOT `dotnet test`). Each suite is an
 # executable run with `dotnet run --project … -- <runner options>`; the runner's TRX switch is
@@ -354,6 +356,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test the check itself
+        run: python3 .github/scripts/test_version_files.py
+
       - name: Every version file pins the release of Directory.Build.props
         run: |
           # Directory.Build.props is checked out with CRLF on every OS (.gitattributes).
@@ -363,6 +368,13 @@ jobs:
             echo "::error file=Directory.Build.props::expected one VersionPrefix and at most one VersionSuffix"
             exit 1
           fi
-          release="$prefix${suffix:+-$suffix}"
-          echo "Directory.Build.props: $release"
-          bash .github/scripts/version-files.sh "$release" magors-organisation MAGORS-organisation/Kyberware.NET
+          version="$prefix${suffix:+-$suffix}"
+          echo "Directory.Build.props: $version"
+          release="$version"
+          in_progress=()
+          if [[ $version == *-dev ]]; then
+            release=$(sed -n '/^## \[[0-9]/{s/^## \[\([^]]*\)\].*/\1/p;q}' CHANGELOG.md | tr -d '\r')
+            in_progress=("$version")
+            echo "Newest release in CHANGELOG.md: $release"
+          fi
+          bash .github/scripts/version-files.sh "$release" magors-organisation MAGORS-organisation/Kyberware.NET "${in_progress[@]}"
