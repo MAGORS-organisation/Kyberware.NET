@@ -319,6 +319,7 @@ public sealed partial class RecordEvents
         AttributionCommitResult commit = stored is null
             ? await _store.TryCreateAttributionAtomicAsync(
                 record,
+                refusal: null,
                 claimCode: null,
                 WebhookEvents.AttributionCreated,
                 now,

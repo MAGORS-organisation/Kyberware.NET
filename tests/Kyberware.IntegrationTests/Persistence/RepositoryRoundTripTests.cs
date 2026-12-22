@@ -294,6 +294,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
                 WindowSeconds = 3600,
                 Evidence = """{"strategy":"install_referrer"}""",
             },
+            announce: null,
             Ct);
 
         Assert.Equal(AttributionOutcome.Created, write.Outcome);

@@ -26,6 +26,19 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Fixed
 
+- **Control plane (`kyberware-control`), attribution (`POST /v1/resolve`, `POST /v1/events`):**
+  - A claim code is spent only in the database transaction that stores the attribution decision.
+    Before, when a different install already had the click, the code was spent outside that
+    transaction. A database error could then use up the code and store no decision.
+  - The control plane repeats the attribution transaction after a temporary database error, for
+    example a deadlock. Before, the repeat could send `attribution.created` two times, or answer
+    with a match that was not stored.
+  - When two calls for one install run at the same time and the install has a stored `none`, the
+    first match stays. Before, the second match replaced it and `attribution.created` was sent for
+    both. A second call with the same claim code now gets the stored match, not `none`.
+  - The `kyberware.attribution.claim_code` metric counts each redeemed code with the outcome
+    `redeemed`. Before, it did not count these codes.
+
 ### Removed
 
 ### Security

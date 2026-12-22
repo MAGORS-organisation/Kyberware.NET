@@ -33,17 +33,15 @@ public sealed record AttributedLink(
     ConsentMode? DomainConsentMode = null);
 
 /// <summary>
-/// Outcome of an atomic attribution write that optionally consumes a claim code and enqueues an
-/// outbox webhook event inside the same transaction.
+/// Outcome of one attribution decision: what was stored, and what became of the claim code it was
+/// made from.
 /// </summary>
 /// <param name="Write">The attribution write outcome and resulting row.</param>
-/// <param name="OutboxPersisted"><see langword="true"/> when the store already persisted outbox rows
-/// inside the same transaction; <see langword="false"/> when the caller should enqueue them.</param>
-/// <param name="ClaimCodeConsumed"><see langword="true"/> when the store already marked the claim code
-/// consumed inside the same transaction.</param>
+/// <param name="ClaimCodeConsumed"><see langword="true"/> when this decision spent its claim code;
+/// <see langword="false"/> when it was made without one, or when a concurrent redemption had already
+/// spent the code.</param>
 public sealed record AttributionCommitResult(
     AttributionWriteResult Write,
-    bool OutboxPersisted,
     bool ClaimCodeConsumed);
 
 /// <summary>
@@ -111,18 +109,47 @@ public interface IAttributionStore
     Task<AttributionRecord?> FindAttributionByInstallAsync(Guid installRowId, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Writes an attribution, honouring both uniqueness rules.
+    /// Decides an installation that has no attribution yet. Writes the attribution and its outbox
+    /// webhook deliveries, and spends its claim code, in one transaction.
     /// </summary>
     /// <param name="record">The attribution to write.</param>
+    /// <param name="refusal">The decision to store instead, in the same transaction, when the click
+    /// is already claimed or the claim code was spent meanwhile. <see langword="null"/> stores
+    /// nothing in that case.</param>
+    /// <param name="claimCode">The claim code the attribution was made from, or
+    /// <see langword="null"/>. It is spent on every outcome, also when it bought nothing.</param>
+    /// <param name="eventType">Event type that announces a created attribution.</param>
+    /// <param name="now">The instant of the decision.</param>
+    /// <param name="buildOutboxPayloadJson">Renders the event payload for the attribution as it will
+    /// be stored, or <see langword="null"/> to announce nothing.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>What happened, and the attribution now in force.</returns>
-    Task<AttributionWriteResult> TryCreateAttributionAsync(AttributionRecord record, CancellationToken cancellationToken);
+    /// <remarks>
+    /// There is deliberately no default implementation, and no other member spends a claim code: a
+    /// store that cannot write all of this in the attribution transaction must not compile, because
+    /// no caller announces an attribution or spends a code after the commit.
+    /// </remarks>
+    Task<AttributionCommitResult> TryCreateAttributionAtomicAsync(
+        AttributionRecord record,
+        AttributionRecord? refusal,
+        ClaimCodeRecord? claimCode,
+        string eventType,
+        DateTimeOffset now,
+        Func<AttributionRecord, string>? buildOutboxPayloadJson,
+        CancellationToken cancellationToken);
 
     /// <summary>
-    /// Replaces a stored <c>none</c> decision with a deterministic one, in place.
+    /// Replaces a stored <c>none</c> decision with a deterministic one, in place. Writes the
+    /// attribution and its outbox webhook deliveries, and spends its claim code, in one transaction.
     /// </summary>
     /// <param name="replacement">The decision that should take its place. Its
     /// <see cref="AttributionRecord.InstallId"/> names the row to replace.</param>
+    /// <param name="claimCode">The claim code the attribution was made from, or
+    /// <see langword="null"/>. It is spent on every outcome, also when it bought nothing.</param>
+    /// <param name="eventType">Event type that announces a replaced decision.</param>
+    /// <param name="now">The instant of the decision.</param>
+    /// <param name="buildOutboxPayloadJson">Renders the event payload for the attribution as it will
+    /// be stored, or <see langword="null"/> to announce nothing.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
     /// <see cref="AttributionOutcome.Created"/> when the row was replaced,
@@ -131,36 +158,15 @@ public interface IAttributionStore
     /// the click is spoken for.
     /// </returns>
     /// <remarks>
+    /// <para>
     /// This is the narrow remedy for an expired claim code. A user whose claim code had expired asks for a new
     /// one and enters it; without this the stored "organic" verdict would be permanent and the new
     /// code would be pointless. It is deliberately the only mutation path: it never creates a second
     /// attribution, it only fires when the stored verdict is <c>none</c>, and the caller only offers
     /// it deterministic evidence.
+    /// </para>
+    /// <para>No default implementation, for the reason given on <see cref="TryCreateAttributionAtomicAsync"/>.</para>
     /// </remarks>
-    Task<AttributionWriteResult> TryUpgradeNoneAttributionAsync(AttributionRecord replacement, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Atomically creates an attribution, optionally consumes its claim code, and writes its
-    /// outbox webhook deliveries inside the same transaction.
-    /// </summary>
-    /// <remarks>
-    /// There is deliberately no default implementation: a store that cannot write the outbox in
-    /// the attribution transaction must not compile, because no caller announces an attribution
-    /// after the commit.
-    /// </remarks>
-    Task<AttributionCommitResult> TryCreateAttributionAtomicAsync(
-        AttributionRecord record,
-        ClaimCodeRecord? claimCode,
-        string eventType,
-        DateTimeOffset now,
-        Func<AttributionRecord, string>? buildOutboxPayloadJson,
-        CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Atomically upgrades a stored <c>none</c> attribution, optionally consumes its claim code,
-    /// and writes its outbox webhook deliveries inside the same transaction.
-    /// </summary>
-    /// <remarks>No default implementation, for the reason given on <see cref="TryCreateAttributionAtomicAsync"/>.</remarks>
     Task<AttributionCommitResult> TryUpgradeNoneAttributionAtomicAsync(
         AttributionRecord replacement,
         ClaimCodeRecord? claimCode,
@@ -174,16 +180,6 @@ public interface IAttributionStore
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The record, or <see langword="null"/> when no such code was issued for this tenant.</returns>
     Task<ClaimCodeRecord?> FindClaimCodeAsync(byte[] codeHash, CancellationToken cancellationToken);
-
-    /// <summary>Marks a claim code as spent, unless it already is.</summary>
-    /// <param name="claimCodeId">The code row.</param>
-    /// <param name="consumedAt">The instant of redemption.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>
-    /// <see langword="true"/> when this call changed the row from unspent to spent;
-    /// <see langword="false"/> when it was already spent (a concurrent redemption won).
-    /// </returns>
-    Task<bool> ConsumeClaimCodeAsync(Guid claimCodeId, DateTimeOffset consumedAt, CancellationToken cancellationToken);
 
     /// <summary>Stores a newly issued claim code.</summary>
     /// <param name="record">The code row, carrying only the hash of the code.</param>
