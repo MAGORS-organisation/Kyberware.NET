@@ -85,7 +85,7 @@ k6_status=0
 
 # 5. What k6 cannot see, read once after the run so the scrape is not part of the measurement.
 metrics=$(curl -fsS "http://127.0.0.1:$edge_port/metrics" || true)
-hit_rate=n/a dropped=n/a
+hit_rate=n/a dropped=n/a discarded=n/a
 if [ -n "$metrics" ]; then
   # Over lookups of links that exist: kyberware_cache_hit_ratio also counts the profile's deliberate 5 %
   # of never-existing slugs, each a database lookup, so it cannot reach 95 % by construction. In the
@@ -95,6 +95,8 @@ if [ -n "$metrics" ]; then
     END { if (total) printf "%.1f %%", 100 * hit / total; else printf "n/a" }' <<<"$metrics")
   # The counter has no series until the first drop, so its absence from a working scrape means 0.
   dropped=$(awk '$1 ~ /^kyberware_click_events_dropped_total([{]|$)/ { sum += $2 } END { printf "%d", sum }' <<<"$metrics")
+  # A batch that PostgreSQL did not take in time is discarded whole and is not part of the counter above.
+  discarded=$(awk '$1 ~ /^kyberware_event_batch_failures_total[{]/ && $1 ~ /stream="click"/ { sum += $2 } END { printf "%d", sum }' <<<"$metrics")
 fi
 
 cpu=$(awk -F': ' '/^model name/ { print $2; exit }' /proc/cpuinfo 2>/dev/null || true)
@@ -117,6 +119,7 @@ fi
   echo "- Requests sent: $requests; arrivals k6 could not start on time (generator, not the edge): $skipped"
   echo "- Cache hit rate over existing links (L1 + L2, target ≥ 95 %): $hit_rate"
   echo "- Dropped click events (target 0): $dropped"
+  echo "- Click event batches discarded after a failed write (target 0; up to 5 000 events each): $discarded"
 } >"$out/report.md"
 cat "$out/report.md"
 
