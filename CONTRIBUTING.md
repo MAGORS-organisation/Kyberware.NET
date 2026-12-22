@@ -86,6 +86,11 @@ release workflow runs it again on the tag:
 - the README: the chart version and the status line at its top; the install snippets of
   `docs/cli.md`; and a dated section of `CHANGELOG.md` with its link.
 
+After a release, `develop` moves to the next pre-release plus `-dev`, for example `1.0.0-a2-dev`. Change
+only the files that say what the source tree builds: `Directory.Build.props`, `ARG VERSION` in the two
+Dockerfiles, the web SDK, the Android SDK and `Kyberware.swift`. The other files keep the last release,
+because a user can download only a release. The check compares both groups and refuses a `-dev` tag.
+
 Versions follow the phpBB-style scheme defined in [CHANGELOG.md](CHANGELOG.md#versioning):
 `X.Y.Z-aN` → `X.Y.Z-bN` → `X.Y.Z-RCN` → `X.Y.Z`, with `N` from `1` to `9` per stage (`a` and `b`
 lowercase, `RC` in capitals without a dot; in-progress builds use `-dev` and are never released).

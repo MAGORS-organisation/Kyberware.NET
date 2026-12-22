@@ -12,9 +12,10 @@
     <Copyright>Copyright (c) Kyberware</Copyright>
     <!-- The release in progress. A release passes its tag through -p:Version, which wins over both;
          a build from source reports VersionPrefix-VersionSuffix. release.yml checks that the two match
-         the tag: VersionSuffix is the pre-release part (a1), and a plain release has none. -->
+         the tag: VersionSuffix is the pre-release part (a1), and a plain release has none. Between
+         two releases it is the next pre-release plus -dev, which is never released. -->
     <VersionPrefix>1.0.0</VersionPrefix>
-    <VersionSuffix>a1</VersionSuffix>
+    <VersionSuffix>a2-dev</VersionSuffix>
     <NeutralLanguage>en</NeutralLanguage>
   </PropertyGroup>
 
