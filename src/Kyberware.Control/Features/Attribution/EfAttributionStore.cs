@@ -11,6 +11,7 @@ using Kyberware.Persistence;
 using Kyberware.Persistence.Repositories;
 
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace Kyberware.Control.Features.Attribution;
@@ -20,10 +21,11 @@ namespace Kyberware.Control.Features.Attribution;
 /// link store for the one lookup that happens per reported open.
 /// </summary>
 /// <remarks>
-/// The two integrity rules live in <see cref="AttributionRepository"/>, which owns the transaction
-/// and the unique index violations that back them up. This class does not re-implement them; it
-/// exists so the use cases can be exercised without a database and so that the link and claim code
-/// reads sit behind the same seam as the writes.
+/// The two integrity rules live in <see cref="AttributionRepository"/>, with the unique index
+/// violations that back them up. This class does not re-implement them. It owns the transaction that
+/// ties a decision to the claim code it was presented with, and it exists so the use cases can be
+/// exercised without a database and so that the link and claim code reads sit behind the same seam
+/// as the writes.
 /// </remarks>
 public sealed partial class EfAttributionStore : IAttributionStore
 {
@@ -140,130 +142,9 @@ public sealed partial class EfAttributionStore : IAttributionStore
         _attributions.FindByInstallAsync(installRowId, cancellationToken);
 
     /// <inheritdoc />
-    public Task<AttributionWriteResult> TryCreateAttributionAsync(AttributionRecord record, CancellationToken cancellationToken) =>
-        _attributions.TryCreateAsync(record, cancellationToken);
-
-    /// <inheritdoc />
-    public async Task<AttributionWriteResult> TryUpgradeNoneAttributionAsync(
-        AttributionRecord replacement,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(replacement);
-
-        if (!_db.Database.IsRelational())
-        {
-            return await UpgradeNoneCoreAsync(replacement, useTransaction: false, cancellationToken);
-        }
-
-        Microsoft.EntityFrameworkCore.Storage.IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
-
-        return await strategy.ExecuteAsync(
-            token => UpgradeNoneCoreAsync(replacement, useTransaction: true, token),
-            cancellationToken);
-    }
-
-    private async Task<AttributionWriteResult> UpgradeNoneCoreAsync(
-        AttributionRecord replacement,
-        bool useTransaction,
-        CancellationToken cancellationToken)
-    {
-        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = useTransaction
-            ? await _db.Database.BeginTransactionAsync(cancellationToken)
-            : null;
-
-        try
-        {
-            AttributionRecord? stored = await _db.Attributions
-                .FirstOrDefaultAsync(a => a.InstallId == replacement.InstallId, cancellationToken);
-
-            if (stored is null || !string.Equals(stored.MatchType, MatchTypeNames.None, StringComparison.Ordinal))
-            {
-                if (transaction is not null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-
-                return new AttributionWriteResult(
-                    stored is null ? AttributionOutcome.ClickAlreadyClaimed : AttributionOutcome.AlreadyAttributed,
-                    stored);
-            }
-
-            if (replacement.ClickId is { Length: > 0 } clickId)
-            {
-                bool claimed = await _db.Attributions
-                    .AnyAsync(a => a.ClickId == clickId && a.InstallId != replacement.InstallId, cancellationToken);
-
-                if (claimed)
-                {
-                    if (transaction is not null)
-                    {
-                        await transaction.RollbackAsync(cancellationToken);
-                    }
-
-                    return new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null);
-                }
-            }
-
-            stored.ClickId = replacement.ClickId;
-            stored.LinkId = replacement.LinkId;
-            stored.MatchType = replacement.MatchType;
-            stored.Confidence = replacement.Confidence;
-            stored.MatchedAt = replacement.MatchedAt;
-            stored.WindowSeconds = replacement.WindowSeconds;
-            stored.Evidence = replacement.Evidence;
-
-            try
-            {
-                _ = await _db.SaveChangesAsync(cancellationToken);
-
-                if (transaction is not null)
-                {
-                    await transaction.CommitAsync(cancellationToken);
-                }
-
-                return new AttributionWriteResult(AttributionOutcome.Created, stored);
-            }
-            catch (DbUpdateException exception) when (IsClickUniqueViolation(exception))
-            {
-                _db.Entry(stored).State = EntityState.Detached;
-
-                if (transaction is not null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-
-                return new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null);
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                _db.Entry(stored).State = EntityState.Detached;
-
-                if (transaction is not null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-
-                AttributionRecord? current = await _db.Attributions
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(a => a.InstallId == replacement.InstallId, cancellationToken);
-
-                return new AttributionWriteResult(
-                    current is null ? AttributionOutcome.ClickAlreadyClaimed : AttributionOutcome.AlreadyAttributed,
-                    current);
-            }
-        }
-        finally
-        {
-            if (transaction is not null)
-            {
-                await transaction.DisposeAsync();
-            }
-        }
-    }
-
-    /// <inheritdoc />
-    public async Task<AttributionCommitResult> TryCreateAttributionAtomicAsync(
+    public Task<AttributionCommitResult> TryCreateAttributionAtomicAsync(
         AttributionRecord record,
+        AttributionRecord? refusal,
         ClaimCodeRecord? claimCode,
         string eventType,
         DateTimeOffset now,
@@ -272,19 +153,16 @@ public sealed partial class EfAttributionStore : IAttributionStore
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        if (!_db.Database.IsRelational())
-        {
-            return await CreateAtomicCoreAsync(record, claimCode, eventType, now, buildOutboxPayloadJson, useTransaction: false, cancellationToken);
-        }
-
-        Microsoft.EntityFrameworkCore.Storage.IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
-        return await strategy.ExecuteAsync(
-            token => CreateAtomicCoreAsync(record, claimCode, eventType, now, buildOutboxPayloadJson, useTransaction: true, token),
+        return DecideAsync(
+            token => _attributions.TryCreateAsync(record, Announce(eventType, buildOutboxPayloadJson), token),
+            refusal,
+            claimCode,
+            now,
             cancellationToken);
     }
 
     /// <inheritdoc />
-    public async Task<AttributionCommitResult> TryUpgradeNoneAttributionAtomicAsync(
+    public Task<AttributionCommitResult> TryUpgradeNoneAttributionAtomicAsync(
         AttributionRecord replacement,
         ClaimCodeRecord? claimCode,
         string eventType,
@@ -294,386 +172,94 @@ public sealed partial class EfAttributionStore : IAttributionStore
     {
         ArgumentNullException.ThrowIfNull(replacement);
 
-        if (!_db.Database.IsRelational())
-        {
-            return await UpgradeAtomicCoreAsync(replacement, claimCode, eventType, now, buildOutboxPayloadJson, useTransaction: false, cancellationToken);
-        }
-
-        Microsoft.EntityFrameworkCore.Storage.IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
-        return await strategy.ExecuteAsync(
-            token => UpgradeAtomicCoreAsync(replacement, claimCode, eventType, now, buildOutboxPayloadJson, useTransaction: true, token),
+        return DecideAsync(
+            token => _attributions.TryReplaceNoneAsync(replacement, Announce(eventType, buildOutboxPayloadJson), token),
+            refusal: null,
+            claimCode,
+            now,
             cancellationToken);
     }
 
-    private async Task<AttributionCommitResult> CreateAtomicCoreAsync(
-        AttributionRecord record,
+    /// <summary>
+    /// Makes one attribution decision and spends the claim code it was presented with, in one
+    /// transaction.
+    /// </summary>
+    /// <param name="write">Writes the attribution inside the transaction.</param>
+    /// <param name="refusal">The decision to store when the click is already claimed, if any.</param>
+    /// <param name="claimCode">The presented claim code, if any.</param>
+    /// <param name="now">The instant of the decision.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>What happened to the attribution and to the claim code.</returns>
+    private async Task<AttributionCommitResult> DecideAsync(
+        Func<CancellationToken, Task<AttributionWriteResult>> write,
+        AttributionRecord? refusal,
         ClaimCodeRecord? claimCode,
-        string eventType,
         DateTimeOffset now,
-        Func<AttributionRecord, string>? buildOutboxPayloadJson,
-        bool useTransaction,
         CancellationToken cancellationToken)
     {
-        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = useTransaction
-            ? await _db.Database.BeginTransactionAsync(cancellationToken)
-            : null;
+        IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
 
-        bool consumeClaimAfterRollback = false;
-        try
-        {
-            AttributionRecord? forInstall = await _db.Attributions
-                .FirstOrDefaultAsync(a => a.InstallId == record.InstallId, cancellationToken);
-
-            if (forInstall is not null)
+        return await strategy.ExecuteAsync(
+            async token =>
             {
-                if (transaction is not null)
+                // The strategy replays the whole delegate after a transient failure. An attempt has to
+                // start from the database, not from the rows the failed one left in the change tracker.
+                _db.ChangeTracker.Clear();
+
+                await using IDbContextTransaction transaction = await _db.Database.BeginTransactionAsync(token);
+
+                bool spent = claimCode is not null && await SpendClaimCodeAsync(claimCode.Id, now, token);
+
+                // A code that somebody else spent after it was inspected buys nothing.
+                AttributionWriteResult result = claimCode is null || spent
+                    ? await write(token)
+                    : new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null);
+
+                if (result.Outcome == AttributionOutcome.ClickAlreadyClaimed && refusal is not null)
                 {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
+                    AttributionWriteResult refused = await _attributions.TryCreateAsync(refusal, announce: null, token);
 
-                consumeClaimAfterRollback = claimCode is not null;
-                return new AttributionCommitResult(
-                    new AttributionWriteResult(AttributionOutcome.AlreadyAttributed, forInstall),
-                    OutboxPersisted: false,
-                    ClaimCodeConsumed: false);
-            }
-
-            if (record.ClickId is { Length: > 0 } clickId)
-            {
-                bool claimed = await _db.Attributions
-                    .AnyAsync(a => a.ClickId == clickId, cancellationToken);
-
-                if (claimed)
-                {
-                    if (transaction is not null)
+                    // Another call for the same installation decided first, and its decision stands.
+                    if (refused.Outcome == AttributionOutcome.AlreadyAttributed)
                     {
-                        await transaction.RollbackAsync(cancellationToken);
+                        result = refused;
                     }
-
-                    consumeClaimAfterRollback = claimCode is not null;
-                    return new AttributionCommitResult(
-                        new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null),
-                        OutboxPersisted: false,
-                        ClaimCodeConsumed: false);
-                }
-            }
-
-            if (record.Id == Guid.Empty)
-            {
-                record.Id = Guid.CreateVersion7(now);
-            }
-
-            bool claimConsumed = false;
-            if (claimCode is not null)
-            {
-                claimConsumed = await ConsumeClaimCodeInScopeAsync(claimCode.Id, now, useTransaction, cancellationToken);
-                if (!claimConsumed)
-                {
-                    if (transaction is not null)
-                    {
-                        await transaction.RollbackAsync(cancellationToken);
-                    }
-
-                    return new AttributionCommitResult(
-                        new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null),
-                        OutboxPersisted: false,
-                        ClaimCodeConsumed: true);
-                }
-            }
-
-            _ = _db.Attributions.Add(record);
-
-            bool outboxPersisted = false;
-            if (buildOutboxPayloadJson is not null)
-            {
-                string payloadJson = buildOutboxPayloadJson(record);
-                List<WebhookDelivery> deliveries = await WebhookRepository.PrepareDeliveriesAsync(
-                    _db,
-                    record.TenantId,
-                    eventType,
-                    payloadJson,
-                    now,
-                    cancellationToken);
-
-                if (deliveries.Count > 0)
-                {
-                    _db.WebhookDeliveries.AddRange(deliveries);
                 }
 
-                outboxPersisted = true;
-            }
+                // Every outcome commits, because the code is spent even when it bought nothing: left
+                // outstanding it could only still be guessed. A failure on the way here leaves the
+                // code, the decision and the event as they were.
+                await transaction.CommitAsync(token);
 
-            try
-            {
-                _ = await _db.SaveChangesAsync(cancellationToken);
-                if (transaction is not null)
-                {
-                    await transaction.CommitAsync(cancellationToken);
-                }
-
-                return new AttributionCommitResult(
-                    new AttributionWriteResult(AttributionOutcome.Created, record),
-                    outboxPersisted,
-                    claimConsumed);
-            }
-            catch (DbUpdateException exception) when (IsClickUniqueViolation(exception))
-            {
-                DetachPending(record);
-                if (transaction is not null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-
-                consumeClaimAfterRollback = claimCode is not null;
-                return new AttributionCommitResult(
-                    new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null),
-                    OutboxPersisted: false,
-                    ClaimCodeConsumed: false);
-            }
-            catch (DbUpdateException exception) when (IsInstallUniqueViolation(exception))
-            {
-                DetachPending(record);
-                if (transaction is not null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-
-                AttributionRecord existing = await _db.Attributions
-                    .AsNoTracking()
-                    .FirstAsync(a => a.InstallId == record.InstallId, cancellationToken);
-
-                consumeClaimAfterRollback = claimCode is not null;
-                return new AttributionCommitResult(
-                    new AttributionWriteResult(AttributionOutcome.AlreadyAttributed, existing),
-                    OutboxPersisted: false,
-                    ClaimCodeConsumed: false);
-            }
-        }
-        finally
-        {
-            if (transaction is not null)
-            {
-                await transaction.DisposeAsync();
-            }
-
-            if (consumeClaimAfterRollback && claimCode is not null)
-            {
-                _ = await ConsumeClaimCodeAsync(claimCode.Id, now, cancellationToken);
-            }
-        }
+                return new AttributionCommitResult(result, spent);
+            },
+            cancellationToken);
     }
 
-    private async Task<AttributionCommitResult> UpgradeAtomicCoreAsync(
-        AttributionRecord replacement,
-        ClaimCodeRecord? claimCode,
+    private static Func<AttributionRecord, OutboxEvent>? Announce(
         string eventType,
-        DateTimeOffset now,
-        Func<AttributionRecord, string>? buildOutboxPayloadJson,
-        bool useTransaction,
-        CancellationToken cancellationToken)
+        Func<AttributionRecord, string>? buildOutboxPayloadJson) =>
+        buildOutboxPayloadJson is null
+            ? null
+            : stored => new OutboxEvent(eventType, buildOutboxPayloadJson(stored));
+
+    /// <summary>Marks a claim code as spent, unless it already is.</summary>
+    /// <param name="claimCodeId">The code row.</param>
+    /// <param name="consumedAt">The instant of redemption.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="false"/> when a concurrent redemption spent the code first.</returns>
+    /// <remarks>
+    /// Private on purpose. Spending a code is part of the decision it was presented for, so it is
+    /// reachable only from <see cref="DecideAsync"/>, inside its transaction.
+    /// </remarks>
+    private async Task<bool> SpendClaimCodeAsync(Guid claimCodeId, DateTimeOffset consumedAt, CancellationToken cancellationToken)
     {
-        Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction? transaction = useTransaction
-            ? await _db.Database.BeginTransactionAsync(cancellationToken)
-            : null;
+        int changed = await _db.ClaimCodes
+            .Where(c => c.Id == claimCodeId && c.ConsumedAt == null)
+            .ExecuteUpdateAsync(c => c.SetProperty(x => x.ConsumedAt, consumedAt), cancellationToken);
 
-        bool consumeClaimAfterRollback = false;
-        try
-        {
-            AttributionRecord? stored = await _db.Attributions
-                .FirstOrDefaultAsync(a => a.InstallId == replacement.InstallId, cancellationToken);
-
-            if (stored is null || !string.Equals(stored.MatchType, MatchTypeNames.None, StringComparison.Ordinal))
-            {
-                if (transaction is not null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-
-                consumeClaimAfterRollback = claimCode is not null && stored is not null;
-                return new AttributionCommitResult(
-                    new AttributionWriteResult(
-                        stored is null ? AttributionOutcome.ClickAlreadyClaimed : AttributionOutcome.AlreadyAttributed,
-                        stored),
-                    OutboxPersisted: false,
-                    ClaimCodeConsumed: false);
-            }
-
-            if (replacement.ClickId is { Length: > 0 } clickId)
-            {
-                bool claimed = await _db.Attributions
-                    .AnyAsync(a => a.ClickId == clickId && a.InstallId != replacement.InstallId, cancellationToken);
-
-                if (claimed)
-                {
-                    if (transaction is not null)
-                    {
-                        await transaction.RollbackAsync(cancellationToken);
-                    }
-
-                    consumeClaimAfterRollback = claimCode is not null;
-                    return new AttributionCommitResult(
-                        new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null),
-                        OutboxPersisted: false,
-                        ClaimCodeConsumed: false);
-                }
-            }
-
-            bool claimConsumed = false;
-            if (claimCode is not null)
-            {
-                claimConsumed = await ConsumeClaimCodeInScopeAsync(claimCode.Id, now, useTransaction, cancellationToken);
-                if (!claimConsumed)
-                {
-                    if (transaction is not null)
-                    {
-                        await transaction.RollbackAsync(cancellationToken);
-                    }
-
-                    return new AttributionCommitResult(
-                        new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null),
-                        OutboxPersisted: false,
-                        ClaimCodeConsumed: true);
-                }
-            }
-
-            stored.ClickId = replacement.ClickId;
-            stored.LinkId = replacement.LinkId;
-            stored.MatchType = replacement.MatchType;
-            stored.Confidence = replacement.Confidence;
-            stored.MatchedAt = replacement.MatchedAt;
-            stored.WindowSeconds = replacement.WindowSeconds;
-            stored.Evidence = replacement.Evidence;
-
-            bool outboxPersisted = false;
-            if (buildOutboxPayloadJson is not null)
-            {
-                string payloadJson = buildOutboxPayloadJson(stored);
-                List<WebhookDelivery> deliveries = await WebhookRepository.PrepareDeliveriesAsync(
-                    _db,
-                    stored.TenantId,
-                    eventType,
-                    payloadJson,
-                    now,
-                    cancellationToken);
-
-                if (deliveries.Count > 0)
-                {
-                    _db.WebhookDeliveries.AddRange(deliveries);
-                }
-
-                outboxPersisted = true;
-            }
-
-            try
-            {
-                _ = await _db.SaveChangesAsync(cancellationToken);
-                if (transaction is not null)
-                {
-                    await transaction.CommitAsync(cancellationToken);
-                }
-
-                return new AttributionCommitResult(
-                    new AttributionWriteResult(AttributionOutcome.Created, stored),
-                    outboxPersisted,
-                    claimConsumed);
-            }
-            catch (DbUpdateException exception) when (IsClickUniqueViolation(exception))
-            {
-                _db.Entry(stored).State = EntityState.Detached;
-                DetachPendingDeliveries();
-                if (transaction is not null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-
-                consumeClaimAfterRollback = claimCode is not null;
-                return new AttributionCommitResult(
-                    new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null),
-                    OutboxPersisted: false,
-                    ClaimCodeConsumed: false);
-            }
-            catch (DbUpdateConcurrencyException)
-            {
-                _db.Entry(stored).State = EntityState.Detached;
-                DetachPendingDeliveries();
-                if (transaction is not null)
-                {
-                    await transaction.RollbackAsync(cancellationToken);
-                }
-
-                AttributionRecord? current = await _db.Attributions
-                    .AsNoTracking()
-                    .FirstOrDefaultAsync(a => a.InstallId == replacement.InstallId, cancellationToken);
-
-                consumeClaimAfterRollback = claimCode is not null;
-                return new AttributionCommitResult(
-                    new AttributionWriteResult(
-                        current is null ? AttributionOutcome.ClickAlreadyClaimed : AttributionOutcome.AlreadyAttributed,
-                        current),
-                    OutboxPersisted: false,
-                    ClaimCodeConsumed: false);
-            }
-        }
-        finally
-        {
-            if (transaction is not null)
-            {
-                await transaction.DisposeAsync();
-            }
-
-            if (consumeClaimAfterRollback && claimCode is not null)
-            {
-                _ = await ConsumeClaimCodeAsync(claimCode.Id, now, cancellationToken);
-            }
-        }
+        return changed == 1;
     }
-
-    private async Task<bool> ConsumeClaimCodeInScopeAsync(
-        Guid claimCodeId,
-        DateTimeOffset consumedAt,
-        bool isRelational,
-        CancellationToken cancellationToken)
-    {
-        if (isRelational)
-        {
-            return await ConsumeClaimCodeAsync(claimCodeId, consumedAt, cancellationToken);
-        }
-
-        ClaimCodeRecord? row = await _db.ClaimCodes
-            .FirstOrDefaultAsync(c => c.Id == claimCodeId && c.ConsumedAt == null, cancellationToken);
-
-        if (row is null)
-        {
-            return false;
-        }
-
-        row.ConsumedAt = consumedAt;
-        return true;
-    }
-
-    private void DetachPending(AttributionRecord record)
-    {
-        _db.Entry(record).State = EntityState.Detached;
-        DetachPendingDeliveries();
-    }
-
-    private void DetachPendingDeliveries()
-    {
-        foreach (Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry<WebhookDelivery> entry in _db.ChangeTracker.Entries<WebhookDelivery>().Where(e => e.State == EntityState.Added).ToList())
-        {
-            entry.State = EntityState.Detached;
-        }
-    }
-
-    private static bool IsClickUniqueViolation(DbUpdateException exception) =>
-        exception.InnerException is Npgsql.PostgresException postgres
-        && string.Equals(postgres.SqlState, "23505", StringComparison.Ordinal)
-        && string.Equals(postgres.ConstraintName, "uq_attributions_click", StringComparison.Ordinal);
-
-    private static bool IsInstallUniqueViolation(DbUpdateException exception) =>
-        exception.InnerException is Npgsql.PostgresException postgres
-        && string.Equals(postgres.SqlState, "23505", StringComparison.Ordinal)
-        && string.Equals(postgres.ConstraintName, "uq_attributions_install", StringComparison.Ordinal);
 
     /// <inheritdoc />
     public async Task<ClaimCodeRecord?> FindClaimCodeAsync(byte[] codeHash, CancellationToken cancellationToken)
@@ -683,16 +269,6 @@ public sealed partial class EfAttributionStore : IAttributionStore
         return await _db.ClaimCodes
             .AsNoTracking()
             .FirstOrDefaultAsync(c => c.CodeHash == codeHash, cancellationToken);
-    }
-
-    /// <inheritdoc />
-    public async Task<bool> ConsumeClaimCodeAsync(Guid claimCodeId, DateTimeOffset consumedAt, CancellationToken cancellationToken)
-    {
-        int changed = await _db.ClaimCodes
-            .Where(c => c.Id == claimCodeId && c.ConsumedAt == null)
-            .ExecuteUpdateAsync(c => c.SetProperty(x => x.ConsumedAt, consumedAt), cancellationToken);
-
-        return changed == 1;
     }
 
     /// <inheritdoc />

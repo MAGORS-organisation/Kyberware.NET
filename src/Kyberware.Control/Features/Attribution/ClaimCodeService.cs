@@ -159,8 +159,8 @@ public sealed class ClaimCodeService
     /// </summary>
     /// <param name="presentedCode">The code as typed by the user. Untrusted.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The outcome. Consuming the code is a separate step, so the caller only spends it
-    /// once it knows what the attribution write did.</returns>
+    /// <returns>The outcome. The code is not spent here: <see cref="IAttributionStore"/> spends it in
+    /// the transaction of the decision it is presented for.</returns>
     /// <remarks>
     /// The lookup is by keyed hash, and the deciding comparison is still
     /// <see cref="ClaimCodeGenerator.Verify"/>, which is constant time. The database equality that
@@ -209,27 +209,5 @@ public sealed class ClaimCodeService
         }
 
         return new ClaimCodeRedemption(ClaimCodeStatus.Valid, record);
-    }
-
-    /// <summary>Spends a code so it can never be redeemed again — if nobody spent it first.</summary>
-    /// <param name="record">The code row returned by <see cref="InspectAsync"/>.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>
-    /// <see langword="true"/> when this call spent the code; <see langword="false"/> when a concurrent
-    /// redemption already had, in which case the caller must not use it.
-    /// </returns>
-    /// <remarks>
-    /// The code is spent whether or not the attribution it points at can be written afterwards. If
-    /// another installation already claimed that click, the code has nothing left to buy, and leaving
-    /// it outstanding would only widen the window in which it can be guessed.
-    /// </remarks>
-    public async Task<bool> TryConsumeAsync(ClaimCodeRecord record, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(record);
-
-        bool spent = await _store.ConsumeClaimCodeAsync(record.Id, _timeProvider.GetUtcNow(), cancellationToken);
-        _metrics.ClaimCode(spent ? "redeemed" : "consumed");
-
-        return spent;
     }
 }
