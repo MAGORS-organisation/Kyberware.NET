@@ -54,6 +54,9 @@ The build treats warnings as errors, and the integration tests need Docker.
     a runner can: `CLI package (windows)`, `CLI package (linux)` and `CLI package (macos)`. Locally:
     `python .github/scripts/cli-package.py package --rid <your rid> --smoke always`, for example with
     `win-x64`, `linux-x64` or `osx-arm64` (Python 3.12 and the .NET SDK 11).
+  - The two macOS checks, `CLI tests (macos-latest)` and `CLI package (macos)`, run only when the pull
+    request can affect the CLI. If it cannot, GitHub shows them as skipped, and they count as passed.
+    `.github/scripts/cli-affected.py` decides this.
   - The release build restores against a lock file derived from `src/Kyberware.Cli/packages.lock.json`
     at build time, so a package update needs no second lock file.
   - Two builds give byte-identical archives with the same .NET SDK, the same runtime pack and the same

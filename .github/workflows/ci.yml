@@ -6,8 +6,8 @@
 #   →  Kyberware.Cli.Tests  →  TRX summaries  →  merged Cobertura  →  coverage gate  →  TestResults artefact
 #
 # The kyberware CLI has platform-specific code (Windows Credential Manager and access control lists,
-# macOS Keychain, Unix file modes, the Linux Secret Service), so its tests also run in the
-# cli-platforms job on Windows and macOS; the build-test job covers Linux.
+# macOS Keychain, Unix file modes, the Linux Secret Service), so its tests also run on Windows and macOS
+# (cli-tests-windows, cli-tests-macos); the build-test job covers Linux.
 #
 # The CLI's release archives are built here as release.yml builds them, with .github/scripts/cli-package.py on
 # the same hosts, so a packaging break shows on the pull request and not on a tag:
@@ -15,6 +15,12 @@
 #   CLI package (linux)    the single-file analyzer check, then linux-x64 (started) and linux-arm64 on ubuntu-latest
 #   CLI package (macos)    starts the two macOS programs from the windows job on macos-latest (osx-x64 under
 #                          Rosetta when the runner has it)
+#
+# On a pull request, the two macOS jobs run only when a change can affect the CLI (cli-affected). GitHub cancels a
+# job that finds no free Mac within 15 minutes, and both are required checks, so running them for nothing blocks
+# pull requests that have nothing to do with the CLI. A skipped job passes a required check. Every push and every
+# release runs both.
+#
 # Version files agree: every file that pins the release (.github/scripts/version-files.sh) pins the one
 # Directory.Build.props names, so a tag of that version passes release.yml's check of the same files. Between
 # two releases Directory.Build.props names the next one plus -dev; the files that say what to download then pin
@@ -192,16 +198,67 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-  cli-platforms:
+  cli-affected:
+    name: CLI affected
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      affected: ${{ steps.decide.outputs.affected }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The checked-out commit merges the pull request into its base; the second level holds its parents.
+          fetch-depth: 2
+
+      - name: Test the decision itself
+        run: python3 .github/scripts/test_cli_affected.py
+
+      - name: Compare the pull request with its base
+        id: decide
+        # Two steps on purpose: when the comparison fails, nothing is decided, and the macOS jobs run.
+        run: |
+          git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          python3 .github/scripts/cli-affected.py < "$RUNNER_TEMP/changed" | tee -a "$GITHUB_OUTPUT"
+
+  cli-tests-windows:
     # The CLI's Windows-only and macOS-only code (credential stores, access control lists) and its
     # Unix file-mode tests only run on those systems; the build-test job above covers Linux.
-    name: CLI tests (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: CLI tests (windows-latest)
+    runs-on: windows-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET 11
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+          cache: true
+          cache-dependency-path: "**/packages.lock.json"
+
+      - name: Restore (locked mode, solution level)
+        run: dotnet restore Kyberware.sln --locked-mode
+
+      - name: Kyberware.Cli.Tests
+        run: dotnet run --project tests/Kyberware.Cli.Tests --configuration Release --no-restore
+
+  cli-tests-macos:
+    # A job of its own and not a matrix with Windows: GitHub evaluates the condition before the matrix, so a skipped
+    # matrix job would never report the required check "CLI tests (macos-latest)".
+    name: CLI tests (macos-latest)
+    needs: cli-affected
+    # Only a clear "false" skips the job. It runs when cli-affected fails, and on a push, where that job does not run.
+    if: ${{ !cancelled() && needs.cli-affected.outputs.affected != 'false' }}
+    runs-on: macos-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -308,7 +365,9 @@ jobs:
   cli-package-macos:
     # The macOS programs are built on Windows (cli-package); this job unpacks and starts them on a Mac.
     name: CLI package (macos)
-    needs: cli-package
+    needs: [cli-affected, cli-package]
+    # As for cli-tests-macos. Without the archives there is nothing to start, and cli-package has failed already.
+    if: ${{ !cancelled() && needs.cli-package.result == 'success' && needs.cli-affected.outputs.affected != 'false' }}
     runs-on: macos-latest
     timeout-minutes: 20
 
