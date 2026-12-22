@@ -11,7 +11,8 @@ namespace Kyberware.Persistence.Fast.Telemetry;
 /// <c>kyberware.click_events.dropped</c> as <c>kyberware_click_events_dropped_total</c>, which is the metric
 /// an alert watches. That alert is the point: dropping click events is a deliberate trade
 /// under load, but a silent one would mean campaign numbers quietly going wrong with nothing
-/// to notice it.
+/// to notice it. So the counter covers every way a running process loses an event, and its
+/// <c>reason</c> tag, one of <see cref="ClickEventLossReasons"/>, says which.
 /// </para>
 /// <para>
 /// <see cref="MeterName"/> is public so the telemetry module can add this meter to the OpenTelemetry
@@ -48,7 +49,8 @@ public sealed class FastPersistenceMetrics : IDisposable
         _clickEventsDropped = _meter.CreateCounter<long>(
             "kyberware.click_events.dropped",
             unit: "{event}",
-            description: "Click events discarded because the bounded channel was full. Any non-zero rate is an alert.");
+            description: "Click events lost before they were stored, by reason: channel_full, write_failed or " +
+                "stopping. Any non-zero rate is an alert.");
 
         _clickEventsWritten = _meter.CreateCounter<long>(
             "kyberware.click_events.written",
@@ -73,8 +75,11 @@ public sealed class FastPersistenceMetrics : IDisposable
                 "through to L1 and PostgreSQL. Not reported when no L2 is configured.");
     }
 
-    /// <summary>Counts one click event dropped by the bounded channel.</summary>
-    public void ClickEventDropped() => _clickEventsDropped.Add(1);
+    /// <summary>Counts click events that were lost.</summary>
+    /// <param name="reason">Why, one of <see cref="ClickEventLossReasons"/>.</param>
+    /// <param name="count">Number of events.</param>
+    public void ClickEventsDropped(string reason, int count) =>
+        _clickEventsDropped.Add(count, new KeyValuePair<string, object?>("reason", reason));
 
     /// <summary>Counts a batch of click events written to storage.</summary>
     /// <param name="count">Number of rows in the batch.</param>

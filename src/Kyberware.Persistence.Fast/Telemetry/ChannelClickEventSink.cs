@@ -23,7 +23,8 @@ namespace Kyberware.Persistence.Fast.Telemetry;
 /// Drops are counted twice on purpose: <see cref="DroppedCount"/> is a process-lifetime total that
 /// health endpoints and tests can read synchronously, and the metric behind
 /// <c>kyberware_click_events_dropped_total</c> is what the alert fires on. Dropping is a signal, not
-/// silence.
+/// silence. The metric also covers the events that <see cref="ClickEventBatchWriter"/> loses with a
+/// batch it cannot write; <see cref="DroppedCount"/> is only about this sink.
 /// </para>
 /// </remarks>
 public sealed class ChannelClickEventSink : IClickEventSink
@@ -82,7 +83,15 @@ public sealed class ChannelClickEventSink : IClickEventSink
 
         t_dropped = false;
 
-        bool accepted = _channel.Writer.TryWrite(clickEvent) && !t_dropped;
+        if (!_channel.Writer.TryWrite(clickEvent))
+        {
+            // Closed rather than full: the host is stopping. The callback below does not run for this
+            // event, so nothing else would count it.
+            CountDropped(ClickEventLossReasons.Stopping);
+            return false;
+        }
+
+        bool accepted = !t_dropped;
 
         t_dropped = false;
         return accepted;
@@ -102,7 +111,12 @@ public sealed class ChannelClickEventSink : IClickEventSink
         _ = dropped;
 
         t_dropped = true;
+        CountDropped(ClickEventLossReasons.ChannelFull);
+    }
+
+    private void CountDropped(string reason)
+    {
         _ = Interlocked.Increment(ref _droppedCount);
-        _metrics.ClickEventDropped();
+        _metrics.ClickEventsDropped(reason, 1);
     }
 }

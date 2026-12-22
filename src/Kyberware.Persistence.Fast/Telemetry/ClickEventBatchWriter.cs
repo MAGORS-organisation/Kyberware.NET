@@ -25,6 +25,11 @@ namespace Kyberware.Persistence.Fast.Telemetry;
 /// outbox, not this loop's job.
 /// </para>
 /// <para>
+/// The loop also logs what the sink had to drop. The sink itself only counts: it drops on the request
+/// path, under overload on every request, and a line for each would bury the log exactly when an
+/// operator needs it.
+/// </para>
+/// <para>
 /// No wall clock is read anywhere: the flush deadline comes from the injected
 /// <see cref="TimeProvider"/>, which is also what makes the timing testable.
 /// </para>
@@ -32,6 +37,9 @@ namespace Kyberware.Persistence.Fast.Telemetry;
 public sealed partial class ClickEventBatchWriter : BackgroundService
 {
     private const string StreamName = "click";
+
+    /// <summary>Least time between two lines about dropped events while the channel stays full.</summary>
+    private static readonly TimeSpan DropReportInterval = TimeSpan.FromSeconds(10);
 
     private readonly ChannelClickEventSink _sink;
     private readonly IClickEventWriter _writer;
@@ -41,6 +49,9 @@ public sealed partial class ClickEventBatchWriter : BackgroundService
     private readonly int _batchSize;
     private readonly TimeSpan _flushInterval;
     private readonly TimeSpan _writeTimeout;
+
+    private long _reportedDrops;
+    private long _dropsReportedAt;
 
     /// <summary>
     /// Creates the background writer.
@@ -115,6 +126,8 @@ public sealed partial class ClickEventBatchWriter : BackgroundService
                 buffer.Clear();
             }
 
+            ReportDrops(caughtUp: reader.Count == 0);
+
             if (!channelOpen)
             {
                 return;
@@ -122,6 +135,7 @@ public sealed partial class ClickEventBatchWriter : BackgroundService
         }
 
         await DrainRemainingAsync(reader, buffer);
+        ReportDrops(caughtUp: true);
     }
 
     /// <summary>
@@ -211,14 +225,42 @@ public sealed partial class ClickEventBatchWriter : BackgroundService
 #pragma warning disable CA1031 // Do not catch general exception types
         // The drain loop is the last line of defence for the response path: whatever a driver, a
         // network stack or a serializer throws here, the loop has to survive it and keep draining.
-        // The failure is never swallowed — it is logged with its exception and counted on
-        // kyberware_event_batch_failures, which is what makes it visible.
+        // The failure is never swallowed — it is logged with its exception and counted, the batch on
+        // kyberware_event_batch_failures and its events on kyberware_click_events_dropped, which is what
+        // makes it visible.
         catch (Exception ex)
 #pragma warning restore CA1031
         {
             LogBatchFailed(_logger, buffer.Count, ex);
             _metrics.BatchWriteFailed(StreamName);
+            _metrics.ClickEventsDropped(ClickEventLossReasons.WriteFailed, buffer.Count);
         }
+    }
+
+    /// <summary>Logs the events the sink dropped since the last line about them.</summary>
+    /// <param name="caughtUp">
+    /// Whether the loop has nothing left to write. The burst is over then, so its total is logged at
+    /// once: the last line always carries the full number.
+    /// </param>
+    private void ReportDrops(bool caughtUp)
+    {
+        long dropped = _sink.DroppedCount;
+
+        if (dropped == _reportedDrops)
+        {
+            return;
+        }
+
+        long now = _timeProvider.GetTimestamp();
+
+        if (!caughtUp && _reportedDrops > 0 && _timeProvider.GetElapsedTime(_dropsReportedAt, now) < DropReportInterval)
+        {
+            return;
+        }
+
+        LogDropped(_logger, dropped - _reportedDrops, dropped);
+        _reportedDrops = dropped;
+        _dropsReportedAt = now;
     }
 
     [LoggerMessage(
@@ -226,4 +268,10 @@ public sealed partial class ClickEventBatchWriter : BackgroundService
         Level = LogLevel.Error,
         Message = "Discarded a batch of {RowCount} click events that could not be written.")]
     private static partial void LogBatchFailed(ILogger logger, int rowCount, Exception exception);
+
+    [LoggerMessage(
+        EventId = 4202,
+        Level = LogLevel.Warning,
+        Message = "Dropped {Dropped} click events because the writer could not keep up, {Total} since the process started. The redirects were still served.")]
+    private static partial void LogDropped(ILogger logger, long dropped, long total);
 }
