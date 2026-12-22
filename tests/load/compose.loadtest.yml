@@ -36,3 +36,11 @@ services:
       Kyberware__Edge__BotDetection__ReverseDnsVerify: "false"
       # Read once after the run for the cache hit rate and dropped click events (see the script).
       Kyberware__Telemetry__ExposePrometheusMetrics: "true"
+
+  # Only the edge and the control plane are reached from the host. Without the host ports that
+  # docker-compose.dev.yml publishes, the stack also starts on a machine with a PostgreSQL or Valkey of its own.
+  postgres:
+    ports: !reset []
+
+  valkey:
+    ports: !reset []
