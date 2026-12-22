@@ -15,8 +15,8 @@ public interface IClickEventSink
 {
     /// <summary>Offers an event to the channel.</summary>
     /// <param name="clickEvent">The event to write.</param>
-    /// <returns><see langword="false"/> when the channel was full and the event was dropped. The
-    /// caller must continue serving the request regardless of the result.</returns>
+    /// <returns><see langword="false"/> when the event was dropped, because the channel was full or
+    /// the host is stopping. The caller must continue serving the request regardless of the result.</returns>
     bool TryWrite(ClickEvent clickEvent);
 
     /// <summary>Number of events dropped since the process started. Exported as a metric: a

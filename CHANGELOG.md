@@ -24,6 +24,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Changed
 
+- **Edge node (`kyberware-edge`), lost click events:**
+  - The `kyberware_click_events_dropped_total` metric also counts the events of a batch that
+    PostgreSQL did not accept (up to 5,000 events), and the events that arrive while the edge node
+    stops. Before, it counted only the events for which the channel had no room. The new label
+    `reason` is `channel_full`, `write_failed`, or `stopping`. Alert rules that use the metric name
+    continue to work.
+  - The edge node does not write a log line for each dropped click event (event 1005) anymore. While
+    the channel is full, it writes at most one line per 10 seconds (event 4202). When the channel is
+    empty again, one more line gives the total.
+
 ### Fixed
 
 - **Control plane (`kyberware-control`), attribution (`POST /v1/resolve`, `POST /v1/events`):**

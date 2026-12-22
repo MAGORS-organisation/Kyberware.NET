@@ -95,7 +95,8 @@ if [ -n "$metrics" ]; then
     END { if (total) printf "%.1f %%", 100 * hit / total; else printf "n/a" }' <<<"$metrics")
   # The counter has no series until the first drop, so its absence from a working scrape means 0.
   dropped=$(awk '$1 ~ /^kyberware_click_events_dropped_total([{]|$)/ { sum += $2 } END { printf "%d", sum }' <<<"$metrics")
-  # A batch that PostgreSQL did not take in time is discarded whole and is not part of the counter above.
+  # A batch that PostgreSQL did not take in time is discarded whole. The counter above includes its events
+  # (reason="write_failed").
   discarded=$(awk '$1 ~ /^kyberware_event_batch_failures_total[{]/ && $1 ~ /stream="click"/ { sum += $2 } END { printf "%d", sum }' <<<"$metrics")
 fi
 
@@ -119,7 +120,7 @@ fi
   echo "- Requests sent: $requests; arrivals k6 could not start on time (generator, not the edge): $skipped"
   echo "- Cache hit rate over existing links (L1 + L2, target ≥ 95 %): $hit_rate"
   echo "- Dropped click events (target 0): $dropped"
-  echo "- Click event batches discarded after a failed write (target 0; up to 5 000 events each): $discarded"
+  echo "- Click event batches discarded after a failed write (target 0; their events are part of the number above): $discarded"
 } >"$out/report.md"
 cat "$out/report.md"
 
