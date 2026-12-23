@@ -413,39 +413,70 @@ public sealed class LinkRepository
         await _db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>Whether a link of the tenant in scope has an abuse report nobody has decided yet.</summary>
+    /// <summary>
+    /// Deletes a link of the tenant in scope, with its revisions, unless it has an abuse report that is not
+    /// closed.
+    /// </summary>
     /// <param name="id">The link identifier.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="true"/> while a report is new, triaged or confirmed.</returns>
+    /// <returns>What happened to the link.</returns>
     /// <remarks>
-    /// <c>abuse_reports</c> references <c>links</c> with a cascading delete, so deleting such a link
-    /// would delete the notice with it, before anybody has looked at it.
-    /// </remarks>
-    public Task<bool> HasUndecidedAbuseReportsAsync(long id, CancellationToken cancellationToken) =>
-        _db.AbuseReports
-            .AsNoTracking()
-            .AnyAsync(r => r.LinkId == id && r.Status != "rejected" && r.Status != "resolved", cancellationToken);
-
-    /// <summary>Deletes a link of the tenant in scope, with its revisions.</summary>
-    /// <param name="id">The link identifier.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="true"/> when a row was removed.</returns>
-    /// <remarks>
+    /// <para>
     /// Deleting is for a link the tenant created by mistake. A link withdrawn for abuse is
     /// quarantined instead, never deleted, so that it keeps answering 410 with an explanation and
     /// the forensic trail survives.
+    /// </para>
+    /// <para>
+    /// <c>abuse_reports</c> references <c>links</c> with a cascading delete, so deleting a reported link
+    /// would delete the notice with it, before anybody has looked at it. The check therefore has to
+    /// hold until the link is gone: storing a report takes a key share lock on its link, and the lock
+    /// taken here waits for a report that is under way and holds back the next one.
+    /// </para>
     /// </remarks>
-    public async Task<bool> RemoveAsync(long id, CancellationToken cancellationToken)
-    {
-        Link? link = await _db.Links.FirstOrDefaultAsync(l => l.Id == id, cancellationToken);
-        if (link is null)
-        {
-            return false;
-        }
+    public Task<LinkRemoval> RemoveAsync(long id, CancellationToken cancellationToken) =>
+        _db.InTransactionAsync(
+            async token =>
+            {
+                Link? link = await _db.Links
+                    .FromSql($"SELECT * FROM links WHERE tenant_id = {_db.TenantFilterValue} AND id = {id} FOR UPDATE")
+                    .FirstOrDefaultAsync(token);
 
-        _db.Links.Remove(link);
-        await _db.SaveChangesAsync(cancellationToken);
-        return true;
+                if (link is null)
+                {
+                    return LinkRemoval.NotFound;
+                }
+
+                if (await HasOpenAbuseReportAsync(id, token))
+                {
+                    return LinkRemoval.Reported;
+                }
+
+                _db.Links.Remove(link);
+                await _db.SaveChangesAsync(token);
+
+                return LinkRemoval.Removed;
+            },
+            cancellationToken);
+
+    /// <summary>
+    /// Whether a link has an abuse report that is not closed, for the rest of the transaction.
+    /// </summary>
+    /// <param name="linkId">The link, locked by the caller.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> while a report is new, triaged or confirmed.</returns>
+    /// <remarks>
+    /// A closed report can be decided again, so its row is locked as well, and a decision under way is
+    /// waited for. The statuses are compared here and not in the query: PostgreSQL may apply a
+    /// condition before it takes the lock, and would then pass over a report by the status it had.
+    /// </remarks>
+    private async Task<bool> HasOpenAbuseReportAsync(long linkId, CancellationToken cancellationToken)
+    {
+        List<string> statuses = await _db.AbuseReports
+            .FromSql($"SELECT * FROM abuse_reports WHERE link_id = {linkId} FOR SHARE")
+            .Select(r => r.Status)
+            .ToListAsync(cancellationToken);
+
+        return statuses.Exists(static status => status is not ("rejected" or "resolved"));
     }
 
     /// <summary>Reads the revisions of a link, newest first.</summary>

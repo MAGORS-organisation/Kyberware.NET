@@ -79,57 +79,73 @@ public sealed class ApiKeyRepository
         return key;
     }
 
-    /// <summary>Gets an active (non-revoked) API key of the tenant in scope.</summary>
-    /// <param name="id">The key identifier.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The key, or <see langword="null"/> when missing or already revoked.</returns>
-    public Task<ApiKey?> GetAsync(Guid id, CancellationToken cancellationToken) =>
-        _db.ApiKeys.AsNoTracking().FirstOrDefaultAsync(k => k.Id == id, cancellationToken);
-
-    /// <summary>
-    /// Counts active, unexpired <paramref name="ownerRole"/> keys in the tenant excluding <paramref name="excludedId"/>.
-    /// </summary>
-    /// <param name="excludedId">Key being evaluated for revocation.</param>
-    /// <param name="ownerRole">Role name considered an owner key.</param>
-    /// <param name="now">Current instant used to ignore expired keys.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Number of other active, unexpired owner keys.</returns>
-    public Task<int> CountActiveOwnerKeysExcludingAsync(
-        Guid excludedId,
-        string ownerRole,
-        DateTimeOffset now,
-        CancellationToken cancellationToken) =>
-        _db.ApiKeys.AsNoTracking()
-            .CountAsync(
-                k => k.Id != excludedId
-                    && k.Role == ownerRole
-                    && (k.ExpiresAt == null || k.ExpiresAt > now),
-                cancellationToken);
-
     /// <summary>Revokes a key of the tenant in scope.</summary>
     /// <param name="id">The key identifier.</param>
     /// <param name="revokedAt">Instant of revocation.</param>
+    /// <param name="keyManager">
+    /// The role and the scope that let a key manage the tenant's keys, when the last active key with both
+    /// has to stay, or <see langword="null"/> when any key can go. A key without scopes has all of them.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="true"/> when a row was updated.</returns>
+    /// <returns>What happened to the key.</returns>
     /// <remarks>
+    /// <para>
     /// The row is kept so that the audit entries referring to it keep referring to something that
     /// exists; the soft delete filter is what stops it authenticating anything again.
+    /// </para>
+    /// <para>
+    /// The active keys that can manage keys are locked until the end of the transaction. Two of them that
+    /// are revoked at the same moment would otherwise each count the other as the one that stays. All
+    /// of them are locked, always in the same order, so that two revocations never hold a key the
+    /// other one waits for. The key itself is locked too, so that only one of two calls revokes it.
+    /// </para>
     /// </remarks>
-    public async Task<bool> RevokeAsync(
+    public Task<ApiKeyRevocation> RevokeAsync(
         Guid id,
         DateTimeOffset revokedAt,
-        CancellationToken cancellationToken)
-    {
-        ApiKey? key = await _db.ApiKeys.FirstOrDefaultAsync(k => k.Id == id, cancellationToken);
-        if (key is null)
-        {
-            return false;
-        }
+        (string Role, string Scope)? keyManager,
+        CancellationToken cancellationToken) =>
+        _db.InTransactionAsync(
+            async token =>
+            {
+                if (keyManager is var (role, scope))
+                {
+                    List<Guid> managers = await _db.ApiKeys
+                        .FromSql(
+                            $"""
+                             SELECT * FROM api_keys
+                             WHERE tenant_id = {_db.TenantFilterValue}
+                               AND role = {role}
+                               AND (cardinality(scopes) = 0 OR {scope} = ANY (scopes))
+                               AND revoked_at IS NULL
+                               AND (expires_at IS NULL OR expires_at > {revokedAt})
+                             ORDER BY id
+                             FOR UPDATE
+                             """)
+                        .Select(k => k.Id)
+                        .ToListAsync(token);
 
-        key.RevokedAt = revokedAt;
-        await _db.SaveChangesAsync(cancellationToken);
-        return true;
-    }
+                    if (managers is [Guid last] && last == id)
+                    {
+                        return ApiKeyRevocation.LastKeyManager;
+                    }
+                }
+
+                ApiKey? key = await _db.ApiKeys
+                    .FromSql($"SELECT * FROM api_keys WHERE tenant_id = {_db.TenantFilterValue} AND id = {id} FOR UPDATE")
+                    .FirstOrDefaultAsync(token);
+
+                if (key is null)
+                {
+                    return ApiKeyRevocation.NotFound;
+                }
+
+                key.RevokedAt = revokedAt;
+                await _db.SaveChangesAsync(token);
+
+                return ApiKeyRevocation.Revoked;
+            },
+            cancellationToken);
 
     /// <summary>
     /// Records that a key was used, without loading it.

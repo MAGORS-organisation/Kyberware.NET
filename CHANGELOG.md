@@ -56,6 +56,25 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Control plane (`kyberware-control`), webhooks:** `POST /api/v1/webhooks/deliveries/replay-dead`
   and `kyberware webhooks deliveries replay-dead` send the dead deliveries again. Before, they
   reported the deliveries as sent and wrote an audit entry, but the deliveries stayed dead.
+- **Control plane (`kyberware-control`), API keys:**
+  - An API key cannot revoke itself while no other active key can manage API keys. A key can manage
+    them when its role is `owner` and it has no scopes, or the scope `keys:write`. Before, each active
+    owner key counted, and a tenant could keep only a key that cannot issue a new one. The CLI
+    already had this rule.
+  - Two owner keys that revoke themselves at the same time cannot leave a tenant without such a key.
+    The second call now gets `409`.
+  - When two owners who sign in revoke the same key at the same time, the second one gets `404` and the
+    audit log has one entry. Before, both got `204` and the audit log had two entries.
+- **Control plane (`kyberware-control`), links:** when two calls delete the same link at the same time,
+  the second one gets `404`. Before, it could get `500`.
+- **Control plane (`kyberware-control`), abuse reports:**
+  - A report that arrives while its link is deleted does not disappear with the link anymore. The
+    link stays, and the deletion gets `409` until the report is closed. The same is true for a closed
+    report that the operator opens again at that moment.
+  - If the deletion comes first, the reporter gets the usual `202` answer, and an operator who decides
+    a report of the link at that moment gets `404`. Before, both could get `500`.
+- **Control plane (`kyberware-control`), OpenAPI document:** it lists the `409` answer of
+  `DELETE /api/v1/api-keys/{id}` and `DELETE /api/v1/links/{id}`.
 - **Control plane (`kyberware-control`), attribution (`POST /v1/resolve`, `POST /v1/events`):**
   - A claim code is spent only in the database transaction that stores the attribution decision.
     Before, when a different install already had the click, the code was spent outside that

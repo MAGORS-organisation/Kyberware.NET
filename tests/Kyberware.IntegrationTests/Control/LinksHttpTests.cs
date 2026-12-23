@@ -598,6 +598,40 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     }
 
     [RequiresDockerFact]
+    public async Task Delete_AReportedLink_Is409UntilEveryReportIsClosed()
+    {
+        // Deleting a link deletes its reports with it, so the owner of a phishing link must not be able to
+        // make the notice against it disappear.
+        Fixture fixture = await SeedAsync("links-delete-reported");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        long id = await TestSeed.LinkAsync(
+            Database, fixture.TenantId, fixture.DomainId, "reported", "https://example.com/", cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "INSERT INTO abuse_reports (link_id, tenant_id, reason, status) VALUES ($1, $2, 'spam', 'resolved'), ($1, $2, 'phishing', 'new')",
+            [id, fixture.TenantId],
+            Ct);
+
+        foreach (string undecided in new[] { "new", "triaged", "confirmed" })
+        {
+            _ = await Sql.ExecuteAsync(
+                Database.DataSource, "UPDATE abuse_reports SET status = $1 WHERE reason = 'phishing'", [undecided], Ct);
+            using HttpResponseMessage refused = await fixture.Key.DeleteAsync(client, LinkPath(id), Ct);
+            await AssertProblemAsync(refused, HttpStatusCode.Conflict, ProblemCodes.WriteConflict, "until the report is closed");
+        }
+
+        Assert.Equal(2L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM abuse_reports", cancellationToken: Ct));
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM audit_log WHERE action = 'link.deleted'", cancellationToken: Ct));
+
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE abuse_reports SET status = 'rejected' WHERE reason = 'phishing'", cancellationToken: Ct);
+        using HttpResponseMessage deleted = await fixture.Key.DeleteAsync(client, LinkPath(id), Ct);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+    }
+
+    [RequiresDockerFact]
     public async Task Create_WithTheSameIdempotencyKeyAndBody_ReplaysTheFirstAnswer()
     {
         Fixture fixture = await SeedAsync("links-idem");

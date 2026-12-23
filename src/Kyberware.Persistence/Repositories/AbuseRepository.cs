@@ -1,5 +1,7 @@
 using Kyberware.Persistence.Internal;
 
+using Npgsql;
+
 namespace Kyberware.Persistence.Repositories;
 
 /// <summary>
@@ -87,7 +89,19 @@ public sealed class AbuseRepository
         };
 
         _db.AbuseReports.Add(report);
-        await _db.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception)
+            when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        {
+            // The link was there a moment ago. The insert waited for its deletion, and now it is gone.
+            _db.Entry(report).State = EntityState.Detached;
+            return null;
+        }
+
         return report;
     }
 
@@ -175,7 +189,18 @@ public sealed class AbuseRepository
         report.ResolutionNote = resolutionNote;
         report.ResolvedAt = _timeProvider.GetUtcNow();
 
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException conflict) when (conflict.InnerException is null)
+        {
+            // The report was there a moment ago. The update waited for the deletion of its link, and now both
+            // are gone.
+            _db.Entry(report).State = EntityState.Detached;
+            return false;
+        }
+
         return true;
     }
 

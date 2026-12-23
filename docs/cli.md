@@ -745,6 +745,8 @@ kyberware keys revoke root-bootstrap
 - `keys revoke <key>` asks you to type the key's name.
 - The last owner key that can manage API keys cannot be revoked with an API key (exit 5); with single sign-on only
   with a typed confirmation in a terminal ([Output formats](#output-formats-and-scripting)).
+- Keep two owner keys without scopes, and store one of them away from daily use. Without single sign-on, the server has
+  no command that restores access after you lose the last owner key.
 
 ### `workspace` and `workspaces`
 
