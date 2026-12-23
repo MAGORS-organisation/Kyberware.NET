@@ -33,9 +33,29 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - The edge node does not write a log line for each dropped click event (event 1005) anymore. While
     the channel is full, it writes at most one line per 10 seconds (event 4202). When the channel is
     empty again, one more line gives the total.
+- **Control plane (`kyberware-control`), audit log:**
+  - A bulk import (`POST /api/v1/links/bulk`) writes a `link.created` entry for each link that it
+    creates. Before, it wrote only the `link.bulk_imported` entry for the batch, which stays.
+  - `POST /api/v1/domains/{id}/verify` writes a `domain.ownership_verified` entry when it proves the
+    ownership of a domain and activates it. Before, only `verify-ownership` wrote this entry.
+- **Control plane (`kyberware-control`), bulk import:** the time for one link does not increase with
+  the size of the batch anymore.
 
 ### Fixed
 
+- **Control plane (`kyberware-control`), audit log:**
+  - An administrative change and its audit entry are one database transaction. Before, the control
+    plane stored the change first and the entry second. An error, a closed connection, or a restart
+    between the two left a change without an entry, for example a quarantined link or a revoked key.
+    Now the control plane stores both or none.
+  - An operation with more than one step is also one transaction. The control plane stores a new
+    application together with its domains. It removes an expired claim of a domain only when the new
+    registration takes its place.
+  - A bulk import that stops early leaves an entry for each link that it created. Before, it left no
+    entry at all.
+- **Control plane (`kyberware-control`), webhooks:** `POST /api/v1/webhooks/deliveries/replay-dead`
+  and `kyberware webhooks deliveries replay-dead` send the dead deliveries again. Before, they
+  reported the deliveries as sent and wrote an audit entry, but the deliveries stayed dead.
 - **Control plane (`kyberware-control`), attribution (`POST /v1/resolve`, `POST /v1/events`):**
   - A claim code is spent only in the database transaction that stores the attribution decision.
     Before, when a different install already had the click, the code was spent outside that

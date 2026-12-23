@@ -160,7 +160,10 @@ public static class ManageDomains
 
         try
         {
-            await domains.AddAsync(domain, cancellationToken);
+            await audit.RecordAsync(
+                token => domains.AddAsync(domain, token),
+                stored => Describe(caller, AuditActions.DomainCreated, stored),
+                cancellationToken);
         }
         catch (DbUpdateException exception) when (IsUniqueViolation(exception))
         {
@@ -168,17 +171,26 @@ public static class ManageDomains
             if (requireOwnership)
             {
                 DateTimeOffset cutoff = clock.GetUtcNow().AddHours(-config.UnverifiedDomainTtlHours);
-                if (await domains.ReclaimExpiredUnverifiedAsync(host, cutoff, cancellationToken) > 0)
+                try
                 {
-                    try
-                    {
-                        await domains.AddAsync(domain, cancellationToken);
-                        reclaimed = true;
-                    }
-                    catch (DbUpdateException)
-                    {
-                        reclaimed = false;
-                    }
+                    // One transaction: the stale claim goes only if the new registration takes its place.
+                    reclaimed = await audit.RecordAsync(
+                        async token =>
+                        {
+                            if (await domains.ReclaimExpiredUnverifiedAsync(host, cutoff, token) == 0)
+                            {
+                                return false;
+                            }
+
+                            await domains.AddAsync(domain, token);
+                            return true;
+                        },
+                        done => done ? Describe(caller, AuditActions.DomainCreated, domain) : null,
+                        cancellationToken);
+                }
+                catch (DbUpdateException second) when (IsUniqueViolation(second))
+                {
+                    reclaimed = false;
                 }
             }
 
@@ -193,15 +205,6 @@ public static class ManageDomains
                     "That host is already registered on this instance. A host serves exactly one tenant.");
             }
         }
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.DomainCreated,
-            AuditActions.DomainSubject,
-            domain.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = host },
-            cancellationToken);
 
         await cache.InvalidateHostAsync(host, cancellationToken);
 
@@ -299,15 +302,9 @@ public static class ManageDomains
             domain.DefaultOg = ControlJson.WriteOgMeta(request.DefaultOg);
         }
 
-        await domains.UpdateAsync(domain, cancellationToken);
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.DomainUpdated,
-            AuditActions.DomainSubject,
-            domain.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host },
+        await audit.RecordAsync(
+            token => domains.UpdateAsync(domain, token),
+            _ => Describe(caller, AuditActions.DomainUpdated, domain),
             cancellationToken);
 
         // Consent, branding and Open Graph defaults all live in the cached domain configuration, so
@@ -350,7 +347,12 @@ public static class ManageDomains
 
         try
         {
-            if (!await domains.RemoveAsync(id, cancellationToken))
+            bool removed = await audit.RecordAsync(
+                token => domains.RemoveAsync(id, token),
+                done => done ? Describe(caller, AuditActions.DomainDeleted, domain) : null,
+                cancellationToken);
+
+            if (!removed)
             {
                 return KyberwareProblem.NotFound("There is no domain with that identifier.");
             }
@@ -367,19 +369,23 @@ public static class ManageDomains
                 + "circulation would otherwise stop resolving with no trace of why.");
         }
 
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.DomainDeleted,
-            AuditActions.DomainSubject,
-            id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host },
-            cancellationToken);
-
         await cache.InvalidateHostAsync(domain.Host, cancellationToken);
 
         return TypedResults.NoContent();
     }
+
+    /// <summary>Describes a write of a domain for the audit trail.</summary>
+    /// <param name="caller">The authenticated caller.</param>
+    /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
+    /// <param name="domain">The stored row.</param>
+    /// <returns>The entry.</returns>
+    internal static AuditLogEntry Describe(KyberwareCaller caller, string action, LinkDomain domain) =>
+        AdministrativeAudit.Entry(
+            caller,
+            action,
+            AuditActions.DomainSubject,
+            domain.Id.ToString(),
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host });
 
     /// <summary>Projects a stored domain.</summary>
     /// <param name="domain">The stored row.</param>

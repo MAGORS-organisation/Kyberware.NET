@@ -57,15 +57,9 @@ public static class VerifyDomain
         {
             domain.OwnershipVerifiedAt ??= checkedAt;
             domain.IsActive = true;
-            await domains.UpdateAsync(domain, cancellationToken);
-
-            await AdministrativeAudit.RecordAsync(
-                audit,
-                caller,
-                AuditActions.DomainOwnershipVerified,
-                AuditActions.DomainSubject,
-                domain.Id.ToString(),
-                new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host },
+            await audit.RecordAsync(
+                token => domains.UpdateAsync(domain, token),
+                _ => ManageDomains.Describe(caller, AuditActions.DomainOwnershipVerified, domain),
                 cancellationToken);
 
             await cache.InvalidateHostAsync(domain.Host, cancellationToken);
@@ -150,7 +144,13 @@ public static class VerifyDomain
         {
             domain.OwnershipVerifiedAt = clock.GetUtcNow();
             domain.IsActive = true;
-            await domains.UpdateAsync(domain, cancellationToken);
+
+            // An entry of its own. The one about the checks comes after they have run over the network,
+            // and the domain is already active then.
+            await audit.RecordAsync(
+                token => domains.UpdateAsync(domain, token),
+                _ => ManageDomains.Describe(caller, AuditActions.DomainOwnershipVerified, domain),
+                cancellationToken);
 
             // Evict any cached inactive/404 host entry on Edge before self-verification fetches /.well-known/*.
             await cache.InvalidateHostAsync(domain.Host, cancellationToken);
@@ -158,22 +158,26 @@ public static class VerifyDomain
 
         DomainVerificationRun run = await verifier.VerifyAsync(domain, cancellationToken);
 
-        foreach (DomainVerification record in run.Runs)
-        {
-            await domains.RecordVerificationAsync(record, cancellationToken);
-        }
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.DomainVerified,
-            AuditActions.DomainSubject,
-            domain.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
+        await audit.RecordAsync(
+            async token =>
             {
-                ["host"] = domain.Host,
-                ["ok"] = run.Response.Ok ? "true" : "false",
+                foreach (DomainVerification record in run.Runs)
+                {
+                    await domains.RecordVerificationAsync(record, token);
+                }
+
+                return run.Response.Ok;
             },
+            ok => AdministrativeAudit.Entry(
+                caller,
+                AuditActions.DomainVerified,
+                AuditActions.DomainSubject,
+                domain.Id.ToString(),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["host"] = domain.Host,
+                    ["ok"] = ok ? "true" : "false",
+                }),
             cancellationToken);
 
         // The edge caches the generated association files per host. A verification run is the moment

@@ -180,26 +180,19 @@ public sealed class PrivacyErasureTests
 
         public List<AuditCall> Calls { get; } = [];
 
-        public Task<AuditLogEntry> WriteAsync(
-            string action,
-            string subjectType,
-            string subjectId,
-            string actorType,
-            Guid? actorId,
-            string? metadataJson,
+        public async Task<TResult> RecordAsync<TResult>(
+            Func<CancellationToken, Task<TResult>> change,
+            Func<TResult, AuditLogEntry?> describe,
             CancellationToken cancellationToken)
         {
-            Calls.Add(new AuditCall(action, subjectType, subjectId, metadataJson));
-            return Task.FromResult(new AuditLogEntry
+            TResult result = await change(cancellationToken);
+
+            if (describe(result) is AuditLogEntry entry)
             {
-                Action = action,
-                SubjectType = subjectType,
-                SubjectId = subjectId,
-                ActorType = actorType,
-                ActorId = actorId,
-                Metadata = metadataJson ?? "{}",
-                OccurredAt = DateTimeOffset.UtcNow,
-            });
+                Calls.Add(new AuditCall(entry.Action, entry.SubjectType, entry.SubjectId, entry.Metadata));
+            }
+
+            return result;
         }
     }
 }

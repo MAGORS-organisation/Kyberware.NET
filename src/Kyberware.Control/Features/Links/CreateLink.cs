@@ -13,7 +13,6 @@ public static class CreateLink
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="writer">Validation, slug allocation and the write itself.</param>
     /// <param name="presenter">Builds the short URL and the QR URL.</param>
-    /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops any negative cache entry the edge holds for this slug.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>201 with the created link, or a problem document.</returns>
@@ -27,7 +26,6 @@ public static class CreateLink
         HttpContext http,
         LinkWriteService writer,
         LinkPresentation presenter,
-        AuditLogWriter audit,
         ILinkCacheInvalidator cache,
         CancellationToken cancellationToken)
     {
@@ -35,7 +33,6 @@ public static class CreateLink
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(presenter);
-        ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
@@ -49,20 +46,6 @@ public static class CreateLink
 
         Link link = outcome.Link!;
         string host = outcome.Host!;
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.LinkCreated,
-            AuditActions.LinkSubject,
-            link.Id.ToString(CultureInfo.InvariantCulture),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["slug"] = link.Slug,
-                ["host"] = host,
-                ["domain_id"] = link.DomainId.ToString(),
-            },
-            cancellationToken);
 
         await cache.InvalidateLinkAsync(host, link.Slug, cancellationToken);
 

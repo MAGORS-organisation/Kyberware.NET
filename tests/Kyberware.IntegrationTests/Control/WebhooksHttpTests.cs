@@ -538,6 +538,37 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
     }
 
     [RequiresDockerFact]
+    public async Task ReplayDead_QueuesTheDeadDeliveriesOfActiveSubscriptionsAgain_AndNoOthers()
+    {
+        Fixture fixture = await SeedAsync("webhooks-replay-dead");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid active = await CreateSubscriptionAsync(fixture, client, Destination, "link.created");
+        Guid inactive = await CreateSubscriptionAsync(fixture, client, Destination, "link.created");
+        Guid dead = await SeedDeliveryAsync(fixture, active, "dead");
+        Guid delivered = await SeedDeliveryAsync(fixture, active, "delivered");
+        Guid unreachable = await SeedDeliveryAsync(fixture, inactive, "dead");
+        using HttpResponseMessage deactivated = await fixture.Key.DeleteAsync(client, "/api/v1/webhooks/" + inactive.ToString(), Ct);
+        Assert.Equal(HttpStatusCode.NoContent, deactivated.StatusCode);
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(client, "/api/v1/webhooks/deliveries/replay-dead", "{}", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument replayed = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(1, replayed.RootElement.GetProperty("replayed_count").GetInt32());
+        Assert.Equal(dead, Assert.Single(replayed.RootElement.GetProperty("delivery_ids").EnumerateArray()).GetGuid());
+
+        // The answer is only worth something if the dispatcher finds the delivery due.
+        Assert.Equal("pending|0|due", await DeliveryAsync(dead));
+        Assert.Equal("delivered|8|not due", await DeliveryAsync(delivered));
+        Assert.Equal("dead|8|not due", await DeliveryAsync(unreachable));
+
+        // Nothing is left for a second call.
+        using HttpResponseMessage again = await fixture.Key.PostRawAsync(client, "/api/v1/webhooks/deliveries/replay-dead", "{}", Ct);
+        using JsonDocument nothing = JsonDocument.Parse(await again.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(0, nothing.RootElement.GetProperty("replayed_count").GetInt32());
+    }
+
+    [RequiresDockerFact]
     public async Task Delete_DeactivatesTheSubscription_AndAnotherTenantsIs404()
     {
         Fixture fixture = await SeedAsync("webhooks-delete");
@@ -597,6 +628,28 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
                 delivery.GetProperty("payload").GetString()!)),
         ];
     }
+
+    private Task<Guid> SeedDeliveryAsync(Fixture fixture, Guid subscriptionId, string status) =>
+        Sql.ScalarAsync<Guid>(
+            Database.DataSource,
+            """
+            INSERT INTO webhook_deliveries (tenant_id, subscription_id, event_type, status, attempt)
+            VALUES ($1, $2, 'link.created', $3, 8)
+            RETURNING id
+            """,
+            [fixture.TenantId, subscriptionId, status],
+            Ct);
+
+    private Task<string?> DeliveryAsync(Guid id) =>
+        Sql.ScalarAsync<string>(
+            Database.DataSource,
+            """
+            SELECT status || '|' || attempt || '|' || CASE WHEN next_attempt_at <= now() THEN 'due' ELSE 'not due' END
+            FROM webhook_deliveries
+            WHERE id = $1
+            """,
+            [id],
+            Ct);
 
     private static void AssertAnnounces(string body, string eventType, string linkId, Guid domainId, string version)
     {

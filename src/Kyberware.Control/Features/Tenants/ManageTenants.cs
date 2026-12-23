@@ -217,27 +217,26 @@ public static class ManageTenants
                 + "trail refers to them.");
         }
 
-        Tenant tenant = await tenants.CreateAsync(
-            new Tenant
-            {
-                Slug = slug,
-                Name = name,
-                Status = TenantStatuses.Active,
-                ConsentMode = consentMode,
-            },
-            cancellationToken);
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.TenantCreated,
-            AuditActions.TenantSubject,
-            tenant.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["slug"] = tenant.Slug,
-                ["consent_mode"] = tenant.ConsentMode,
-            },
+        Tenant tenant = await audit.RecordAsync(
+            token => tenants.CreateAsync(
+                new Tenant
+                {
+                    Slug = slug,
+                    Name = name,
+                    Status = TenantStatuses.Active,
+                    ConsentMode = consentMode,
+                },
+                token),
+            stored => AdministrativeAudit.Entry(
+                caller,
+                AuditActions.TenantCreated,
+                AuditActions.TenantSubject,
+                stored.Id.ToString(),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["slug"] = stored.Slug,
+                    ["consent_mode"] = stored.ConsentMode,
+                }),
             cancellationToken);
 
         return TypedResults.Created(
@@ -339,21 +338,9 @@ public static class ManageTenants
             return OperatorTenantIsProtected("suspended");
         }
 
-        Tenant? tenant = await administration.UpdateAsync(
-            id,
-            name,
-            consentMode,
-            status,
-            cancellationToken);
-
-        if (tenant is null)
-        {
-            return KyberwareProblem.NotFound("There is no tenant with that identifier.");
-        }
-
         Dictionary<string, string> metadata = new(StringComparer.Ordinal)
         {
-            ["slug"] = tenant.Slug,
+            ["slug"] = existing.Slug,
         };
 
         if (consentMode is not null)
@@ -368,14 +355,22 @@ public static class ManageTenants
             metadata["status_to"] = status;
         }
 
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.TenantUpdated,
-            AuditActions.TenantSubject,
-            tenant.Id.ToString(),
-            metadata,
+        Tenant? tenant = await audit.RecordAsync(
+            token => administration.UpdateAsync(id, name, consentMode, status, token),
+            stored => stored is null
+                ? null
+                : AdministrativeAudit.Entry(
+                    caller,
+                    AuditActions.TenantUpdated,
+                    AuditActions.TenantSubject,
+                    stored.Id.ToString(),
+                    metadata),
             cancellationToken);
+
+        if (tenant is null)
+        {
+            return KyberwareProblem.NotFound("There is no tenant with that identifier.");
+        }
 
         if (consentMode is not null || status is not null)
         {
@@ -436,19 +431,17 @@ public static class ManageTenants
             return OperatorTenantIsProtected("deleted");
         }
 
-        if (!await tenants.SoftDeleteAsync(id, cancellationToken))
+        bool deleted = await audit.RecordAsync(
+            token => tenants.SoftDeleteAsync(id, token),
+            done => done
+                ? AdministrativeAudit.Entry(caller, AuditActions.TenantDeleted, AuditActions.TenantSubject, id.ToString())
+                : null,
+            cancellationToken);
+
+        if (!deleted)
         {
             return KyberwareProblem.NotFound("There is no tenant with that identifier.");
         }
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.TenantDeleted,
-            AuditActions.TenantSubject,
-            id.ToString(),
-            metadata: null,
-            cancellationToken);
 
         await cache.InvalidateTenantAsync(id, cancellationToken);
 

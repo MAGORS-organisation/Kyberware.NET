@@ -1,11 +1,9 @@
 using System.Security.Cryptography;
-using System.Text.Json;
 
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
-using Kyberware.Domain.Serialization;
 using Kyberware.Persistence.Repositories;
 
 using Microsoft.AspNetCore.Http;
@@ -115,37 +113,32 @@ public static class CreateWebhook
         byte[] secret = WebhookSecretProtector.NewSecret();
         DateTimeOffset now = timeProvider.GetUtcNow();
 
-        WebhookSubscription subscription = await webhooks.AddSubscriptionAsync(
-            new WebhookSubscription
-            {
-                Id = Guid.CreateVersion7(now),
-                TenantId = caller.TenantId,
-                Url = request.Url.Trim(),
-                SecretEncrypted = secrets.Protect(secret),
-                EventTypes = eventTypes,
-                IsActive = request.IsActive ?? true,
-                CreatedAt = now,
-            },
-            cancellationToken);
-
-        RequestActor actor = RequestActor.FromPrincipal(context.User);
+        WebhookSubscription subscription = new()
+        {
+            Id = Guid.CreateVersion7(now),
+            TenantId = caller.TenantId,
+            Url = request.Url.Trim(),
+            SecretEncrypted = secrets.Protect(secret),
+            EventTypes = eventTypes,
+            IsActive = request.IsActive ?? true,
+            CreatedAt = now,
+        };
 
         // The audit entry names the destination host and the event types, never the secret and
         // never an end user identifier.
-        Dictionary<string, string> metadata = new(StringComparer.Ordinal)
-        {
-            ["url_host"] = HostOf(subscription.Url),
-            ["event_types"] = string.Join(",", eventTypes),
-            ["is_active"] = subscription.IsActive ? "true" : "false",
-        };
-
-        _ = await audit.WriteAsync(
-            AuditAction,
-            "webhook",
-            subscription.Id.ToString(),
-            actor.ActorType,
-            actor.ActorId,
-            JsonSerializer.Serialize(metadata, KyberwareDomainJsonContext.Default.DictionaryStringString),
+        _ = await audit.RecordAsync(
+            token => webhooks.AddSubscriptionAsync(subscription, token),
+            stored => AdministrativeAudit.Entry(
+                RequestActor.FromPrincipal(context.User),
+                AuditAction,
+                AuditActions.WebhookSubject,
+                stored.Id.ToString(),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["url_host"] = HostOf(stored.Url),
+                    ["event_types"] = string.Join(",", eventTypes),
+                    ["is_active"] = stored.IsActive ? "true" : "false",
+                }),
             cancellationToken);
 
         string? kid = null;

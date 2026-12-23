@@ -209,23 +209,22 @@ public static class ManageApiKeys
             ExpiresAt = request.ExpiresAt,
         };
 
-        await keys.AddAsync(key, cancellationToken);
-
         // The entry records the prefix, never the secret. The prefix is what an operator recognises
         // in a listing and what appears in logs; the secret exists only in the response body of this
         // one call.
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.ApiKeyCreated,
-            AuditActions.ApiKeySubject,
-            key.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["prefix"] = credential.Prefix,
-                ["role"] = role,
-                ["scopes"] = string.Join(',', scopes),
-            },
+        await audit.RecordAsync(
+            token => keys.AddAsync(key, token),
+            stored => AdministrativeAudit.Entry(
+                caller,
+                AuditActions.ApiKeyCreated,
+                AuditActions.ApiKeySubject,
+                stored.Id.ToString(),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["prefix"] = credential.Prefix,
+                    ["role"] = role,
+                    ["scopes"] = string.Join(',', scopes),
+                }),
             cancellationToken);
 
         return TypedResults.Created(
@@ -289,21 +288,19 @@ public static class ManageApiKeys
                 "Create another active owner API key before revoking this one.");
         }
 
-        if (!await keys.RevokeAsync(id, now, cancellationToken))
+        bool revoked = await audit.RecordAsync(
+            token => keys.RevokeAsync(id, now, token),
+            done => done
+                ? AdministrativeAudit.Entry(caller, AuditActions.ApiKeyRevoked, AuditActions.ApiKeySubject, id.ToString())
+                : null,
+            cancellationToken);
+
+        if (!revoked)
         {
             return KyberwareProblem.NotFound("There is no key with that identifier.");
         }
 
         await credentialCache.InvalidateKeyAsync(id, cancellationToken);
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.ApiKeyRevoked,
-            AuditActions.ApiKeySubject,
-            id.ToString(),
-            metadata: null,
-            cancellationToken);
 
         return TypedResults.NoContent();
     }

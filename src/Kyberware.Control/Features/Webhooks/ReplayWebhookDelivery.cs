@@ -40,7 +40,12 @@ public static class ReplayWebhookDelivery
 
         KyberwareCaller caller = context.RequireKyberwareCaller();
 
-        WebhookSingleReplayResult result = await store.ReplayDeliveryAsync(deliveryId, cancellationToken);
+        WebhookSingleReplayResult result = await audit.RecordAsync(
+            token => store.ReplayDeliveryAsync(deliveryId, token),
+            replay => replay.Status == WebhookReplayStatus.Replayed
+                ? Describe(caller, deliveryId.ToString(), "single", replay.DeliveryId is null ? 0 : 1)
+                : null,
+            cancellationToken);
 
         switch (result.Status)
         {
@@ -59,21 +64,6 @@ public static class ReplayWebhookDelivery
         }
 
         IReadOnlyList<Guid> ids = result.DeliveryId is { } id ? [id] : [];
-
-        Dictionary<string, string> metadata = new(StringComparer.Ordinal)
-        {
-            ["mode"] = "single",
-            ["replayed_count"] = ids.Count.ToString(CultureInfo.InvariantCulture),
-        };
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.WebhookDeliveryReplayed,
-            AuditActions.WebhookSubject,
-            deliveryId.ToString(),
-            metadata,
-            cancellationToken);
 
         WebhookDeliveryReplayResponse response = new()
         {
@@ -112,30 +102,16 @@ public static class ReplayWebhookDelivery
         int maximum = Math.Clamp(options.CurrentValue.MaxDeliveryPageSize, 1, 500);
         int take = Math.Clamp(limit ?? maximum, 1, maximum);
 
-        WebhookBatchReplayResult result = await store.ReplayDeadDeliveriesAsync(
-            subscriptionId,
-            take,
+        WebhookBatchReplayResult result = await audit.RecordAsync(
+            token => store.ReplayDeadDeliveriesAsync(subscriptionId, take, token),
+            replay => replay.DeliveryIds.Count > 0
+                ? Describe(
+                    caller,
+                    subscriptionId?.ToString() ?? caller.TenantId.ToString(),
+                    "dead_batch",
+                    replay.DeliveryIds.Count)
+                : null,
             cancellationToken);
-
-        if (result.DeliveryIds.Count > 0)
-        {
-            Dictionary<string, string> metadata = new(StringComparer.Ordinal)
-            {
-                ["mode"] = "dead_batch",
-                ["replayed_count"] = result.DeliveryIds.Count.ToString(CultureInfo.InvariantCulture),
-            };
-
-            string subjectId = subscriptionId?.ToString() ?? caller.TenantId.ToString();
-
-            await AdministrativeAudit.RecordAsync(
-                audit,
-                caller,
-                AuditActions.WebhookDeliveryReplayed,
-                AuditActions.WebhookSubject,
-                subjectId,
-                metadata,
-                cancellationToken);
-        }
 
         WebhookDeliveryReplayResponse response = new()
         {
@@ -145,4 +121,22 @@ public static class ReplayWebhookDelivery
 
         return TypedResults.Json(response, WebhookJsonContext.Default.WebhookDeliveryReplayResponse);
     }
+
+    /// <summary>Describes a replay for the audit trail.</summary>
+    /// <param name="caller">The authenticated caller.</param>
+    /// <param name="subjectId">What was replayed: a delivery, a subscription or the whole tenant.</param>
+    /// <param name="mode">How the deliveries were chosen.</param>
+    /// <param name="count">How many deliveries were queued again.</param>
+    /// <returns>The entry.</returns>
+    private static AuditLogEntry Describe(KyberwareCaller caller, string subjectId, string mode, int count) =>
+        AdministrativeAudit.Entry(
+            caller,
+            AuditActions.WebhookDeliveryReplayed,
+            AuditActions.WebhookSubject,
+            subjectId,
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["mode"] = mode,
+                ["replayed_count"] = count.ToString(CultureInfo.InvariantCulture),
+            });
 }

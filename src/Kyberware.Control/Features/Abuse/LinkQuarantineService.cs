@@ -1,11 +1,9 @@
 using System.Globalization;
-using System.Text.Json;
 
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Features.Webhooks;
 using Kyberware.Domain.Entities;
 using Kyberware.Domain.Ports;
-using Kyberware.Domain.Serialization;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
@@ -99,17 +97,21 @@ public sealed class LinkQuarantineService
         ArgumentNullException.ThrowIfNull(link);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
-        bool changed = await _reports.QuarantineLinkAsync(
-            link.LinkId,
-            Announcement(WebhookEventTypes.LinkQuarantined, reason),
+        bool changed = await RecordAsync(
+            link,
+            QuarantineAction,
+            reason,
+            actor,
+            token => _reports.QuarantineLinkAsync(
+                link.LinkId,
+                Announcement(WebhookEventTypes.LinkQuarantined, reason),
+                token),
             cancellationToken);
 
         if (!changed)
         {
             return false;
         }
-
-        await AuditAsync(link, QuarantineAction, reason, actor, cancellationToken);
 
         if (_cacheInvalidator is not null)
         {
@@ -147,17 +149,21 @@ public sealed class LinkQuarantineService
         ArgumentNullException.ThrowIfNull(link);
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
 
-        bool changed = await _reports.ReleaseLinkAsync(
-            link.LinkId,
-            Announcement(WebhookEventTypes.LinkReleased, reason),
+        bool changed = await RecordAsync(
+            link,
+            ReleaseAction,
+            reason,
+            actor,
+            token => _reports.ReleaseLinkAsync(
+                link.LinkId,
+                Announcement(WebhookEventTypes.LinkReleased, reason),
+                token),
             cancellationToken);
 
         if (!changed)
         {
             return false;
         }
-
-        await AuditAsync(link, ReleaseAction, reason, actor, cancellationToken);
 
         if (_cacheInvalidator is not null)
         {
@@ -212,37 +218,43 @@ public sealed class LinkQuarantineService
         };
     }
 
-    /// <summary>Writes the audit entry inside the owning tenant's scope.</summary>
-    /// <param name="link">The link that was acted on.</param>
+    /// <summary>
+    /// Changes the state of a link and records it in the trail of the tenant that owns the link, in one
+    /// transaction.
+    /// </summary>
+    /// <param name="link">The link that is acted on.</param>
     /// <param name="action">Audit action name.</param>
     /// <param name="reason">The stated reason.</param>
     /// <param name="actor">Who decided.</param>
+    /// <param name="change">Changes the state, and says whether there was anything to change.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A task that completes when the entry is written.</returns>
-    private async Task AuditAsync(
+    /// <returns><see langword="true"/> when this call changed the state.</returns>
+    private async Task<bool> RecordAsync(
         LocatedLink link,
         string action,
         string reason,
         RequestActor actor,
+        Func<CancellationToken, Task<bool>> change,
         CancellationToken cancellationToken)
     {
         string linkId = link.LinkId.ToString(CultureInfo.InvariantCulture);
 
         using (_tenantContext.BeginScope(link.TenantId))
         {
-            Dictionary<string, string> metadata = new(StringComparer.Ordinal)
-            {
-                ["reason"] = reason,
-                ["link_id"] = linkId,
-            };
-
-            await _audit.WriteAsync(
-                action,
-                "link",
-                linkId,
-                actor.ActorType,
-                actor.ActorId,
-                JsonSerializer.Serialize(metadata, KyberwareDomainJsonContext.Default.DictionaryStringString),
+            return await _audit.RecordAsync(
+                change,
+                done => done
+                    ? AdministrativeAudit.Entry(
+                        actor,
+                        action,
+                        AuditActions.LinkSubject,
+                        linkId,
+                        new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["reason"] = reason,
+                            ["link_id"] = linkId,
+                        })
+                    : null,
                 cancellationToken);
         }
     }

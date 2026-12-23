@@ -169,9 +169,18 @@ public static class ManageApps
             AppClipBundleId = Trim(request.AppClipBundleId),
         };
 
+        IReadOnlyList<Guid> attached;
+
         try
         {
-            await apps.AddAsync(app, cancellationToken);
+            attached = await audit.RecordAsync(
+                async token =>
+                {
+                    await apps.AddAsync(app, token);
+                    return await pairings.ReplaceAsync(app.Id, request.DomainIds, token);
+                },
+                _ => Describe(caller, AuditActions.AppCreated, app),
+                cancellationToken);
         }
         catch (DbUpdateException exception)
             when (exception.InnerException is PostgresException { SqlState: UniqueViolation })
@@ -184,22 +193,6 @@ public static class ManageApps
                 "An application with this platform and bundle identifier already exists in this "
                 + "tenant. Update that registration instead of adding a second one.");
         }
-
-        IReadOnlyList<Guid> attached =
-            await pairings.ReplaceAsync(app.Id, request.DomainIds, cancellationToken);
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.AppCreated,
-            AuditActions.AppSubject,
-            app.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["platform"] = app.Platform,
-                ["bundle_id"] = app.BundleId,
-            },
-            cancellationToken);
 
         await InvalidatePairedHostsAsync(pairings, cache, attached, cancellationToken);
 
@@ -287,29 +280,21 @@ public static class ManageApps
             ? app.AppClipBundleId
             : Trim(request.AppClipBundleId);
 
-        await apps.UpdateAsync(app, cancellationToken);
-
-        // Read before the replacement: a host the application is being detached from has to drop its
-        // cached association file too, or it keeps advertising the app until the entry expires.
-        IReadOnlyList<Guid> previouslyAttached = request.DomainIds is null
-            ? []
-            : await pairings.ForAppAsync(app.Id, cancellationToken);
-
-        IReadOnlyList<Guid> attached = request.DomainIds is null
-            ? await pairings.ForAppAsync(app.Id, cancellationToken)
-            : await pairings.ReplaceAsync(app.Id, request.DomainIds, cancellationToken);
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.AppUpdated,
-            AuditActions.AppSubject,
-            app.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
+        (IReadOnlyList<Guid> previouslyAttached, IReadOnlyList<Guid> attached) = await audit.RecordAsync(
+            async token =>
             {
-                ["platform"] = app.Platform,
-                ["bundle_id"] = app.BundleId,
+                await apps.UpdateAsync(app, token);
+
+                // Read before the replacement: a host the application is being detached from has to
+                // drop its cached association file too, or it keeps advertising the app until the
+                // entry expires.
+                IReadOnlyList<Guid> before = await pairings.ForAppAsync(app.Id, token);
+
+                return (before, request.DomainIds is null
+                    ? before
+                    : await pairings.ReplaceAsync(app.Id, request.DomainIds, token));
             },
+            _ => Describe(caller, AuditActions.AppUpdated, app),
             cancellationToken);
 
         await InvalidatePairedHostsAsync(
@@ -352,26 +337,41 @@ public static class ManageApps
 
         IReadOnlyList<Guid> attached = await pairings.ForAppAsync(id, cancellationToken);
 
-        if (!await apps.RemoveAsync(id, cancellationToken))
+        bool removed = await audit.RecordAsync(
+            token => apps.RemoveAsync(id, token),
+            done => done
+                ? AdministrativeAudit.Entry(caller, AuditActions.AppDeleted, AuditActions.AppSubject, id.ToString())
+                : null,
+            cancellationToken);
+
+        if (!removed)
         {
             return KyberwareProblem.NotFound("There is no application with that identifier.");
         }
 
         await credentialCache.InvalidateAppAsync(id, cancellationToken);
 
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.AppDeleted,
-            AuditActions.AppSubject,
-            id.ToString(),
-            metadata: null,
-            cancellationToken);
-
         await InvalidatePairedHostsAsync(pairings, cache, attached, cancellationToken);
 
         return TypedResults.NoContent();
     }
+
+    /// <summary>Describes a write of an application for the audit trail.</summary>
+    /// <param name="caller">The authenticated caller.</param>
+    /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
+    /// <param name="app">The stored row.</param>
+    /// <returns>The entry.</returns>
+    private static AuditLogEntry Describe(KyberwareCaller caller, string action, AppEntity app) =>
+        AdministrativeAudit.Entry(
+            caller,
+            action,
+            AuditActions.AppSubject,
+            app.Id.ToString(),
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["platform"] = app.Platform,
+                ["bundle_id"] = app.BundleId,
+            });
 
     /// <summary>Projects a stored application.</summary>
     /// <param name="app">The stored row.</param>
