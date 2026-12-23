@@ -124,16 +124,8 @@
       },
       "Pipelines.Sockets.Unofficial": {
         "type": "Transitive",
-        "resolved": "2.2.8",
-        "contentHash": "zG2FApP5zxSx6OcdJQLbZDk2AVlN2BNQD6MorwIfV6gVj0RRxWPEp2LXAxqDGZqeNV1Zp0BNPcNaey/GXmTdvQ=="
-      },
-      "StackExchange.Redis": {
-        "type": "Transitive",
-        "resolved": "2.7.27",
-        "contentHash": "Uqc2OQHglqj9/FfGQ6RkKFkZfHySfZlfmbCl+hc+u2I/IqunfelQ7QJi7ZhvAJxUtu80pildVX6NPLdDaUffOw==",
-        "dependencies": {
-          "Pipelines.Sockets.Unofficial": "2.2.8"
-        }
+        "resolved": "2.2.16",
+        "contentHash": "nonu9l0YrZH6krVYbskBjE7uG0VMAnvOQ9PU+RmzUsy+++vHkqzzCkHRoP877OiA3iRTxJyNDLfpcU8hrJ3/YQ=="
       },
       "System.Drawing.Common": {
         "type": "Transitive",
@@ -143,12 +135,17 @@
           "Microsoft.Win32.SystemEvents": "8.0.0"
         }
       },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "10.0.2",
+        "contentHash": "AKJknIFi9O3+rGExxTry188JPvUoZAPcCtS2qdqyFhIzsxQ1Ap94BeGDG0VzVEHakhmRxmJtVih6TsHoghIt/g=="
+      },
       "kyberware.crypto": {
         "type": "Project",
         "dependencies": {
           "BouncyCastle.Cryptography": "[2.7.0, )",
           "Konscious.Security.Cryptography.Argon2": "[1.3.1, )",
-          "Kyberware.Domain": "[1.0.0-a1, )"
+          "Kyberware.Domain": "[1.0.0-a2-dev, )"
         }
       },
       "kyberware.domain": {
@@ -157,7 +154,7 @@
       "kyberware.persistence.fast": {
         "type": "Project",
         "dependencies": {
-          "Kyberware.Domain": "[1.0.0-a1, )",
+          "Kyberware.Domain": "[1.0.0-a2-dev, )",
           "Microsoft.Extensions.Caching.Hybrid": "[11.1.0, )",
           "Microsoft.Extensions.Caching.StackExchangeRedis": "[11.0.1, )",
           "Npgsql": "[11.0.0, )"
@@ -183,6 +180,16 @@
         "requested": "[11.0.0, )",
         "resolved": "11.0.0",
         "contentHash": "ozQ8GJcEAiW6XSKz2RUpdJDvM4l380BdHx/MRB7QJHL2cTH/0js7f/cisCaYMrZvVUj4/HIW80UjXxI+ikQQzQ=="
+      },
+      "StackExchange.Redis": {
+        "type": "CentralTransitive",
+        "requested": "[2.13.26, )",
+        "resolved": "2.13.26",
+        "contentHash": "HzyGxW5EaFLgQlLJInErrVtBk6nLXPVtzYTheiDWH4scwTh3pYI7jub0GFXrMOMT9KstR02bJw3VRpOct8qw/g==",
+        "dependencies": {
+          "Pipelines.Sockets.Unofficial": "2.2.16",
+          "System.IO.Hashing": "10.0.2"
+        }
       }
     },
     "net11.0/linux-arm64": {

@@ -159,20 +159,7 @@ public static class FastPersistenceServiceCollectionExtensions
 
         if (cacheConnectionString is not null)
         {
-            services.TryAddSingleton<IConnectionMultiplexer>(_ =>
-            {
-                ConfigurationOptions redisOptions = ConfigurationOptions.Parse(cacheConnectionString);
-                redisOptions.AbortOnConnectFail = false;
-                return ConnectionMultiplexer.Connect(redisOptions);
-            });
-
-            // Valkey speaks the Redis protocol, so the StackExchange.Redis backed IDistributedCache is
-            // the L2 implementation; HybridCache picks it up simply by it being registered.
-            services.AddStackExchangeRedisCache(redis =>
-            {
-                redis.Configuration = cacheConnectionString;
-                redis.InstanceName = "kyberware:";
-            });
+            services.AddKyberwareValkey(cacheConnectionString);
 
             // HybridCache hides a dead L2 from the request path on purpose, so the only thing that
             // can report the shared cache as down is a probe on a clock.
@@ -183,6 +170,43 @@ public static class FastPersistenceServiceCollectionExtensions
 
         services.TryAddSingleton<ILinkCacheInvalidator, LinkCacheInvalidator>();
         services.TryAddSingleton<ValkeyRateLimitStore>();
+    }
+
+    /// <summary>
+    /// Registers the connections to Valkey: the shared one, and the one of the second cache level.
+    /// </summary>
+    /// <param name="services">The service collection.</param>
+    /// <param name="connectionString">The value of <c>ConnectionStrings:Valkey</c>.</param>
+    /// <returns>The same collection, for chaining.</returns>
+    public static IServiceCollection AddKyberwareValkey(this IServiceCollection services, string connectionString)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+
+        services.TryAddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(ValkeyOptions(connectionString)));
+
+        // Valkey speaks the Redis protocol, so the StackExchange.Redis backed IDistributedCache is the L2
+        // implementation; HybridCache picks it up simply by it being registered.
+        services.AddStackExchangeRedisCache(redis =>
+        {
+            redis.ConfigurationOptions = ValkeyOptions(connectionString);
+            redis.InstanceName = "kyberware:";
+        });
+
+        return services;
+    }
+
+    private static ConfigurationOptions ValkeyOptions(string connectionString)
+    {
+        ConfigurationOptions options = ConfigurationOptions.Parse(connectionString);
+        options.AbortOnConnectFail = false;
+
+        // The largest reply is a cache entry, and HybridCache stores none above 1 MiB. The client itself would
+        // accept 2 GiB, and an array of small elements takes about 30 times its size in memory, so a compromised
+        // server could fill the memory of the process.
+        options.MaxReplySize = 2 * 1024 * 1024;
+
+        return options;
     }
 
     /// <summary>

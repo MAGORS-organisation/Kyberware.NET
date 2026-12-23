@@ -21,8 +21,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
-using StackExchange.Redis;
-
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
@@ -222,22 +220,8 @@ public static class ControlCoreServiceCollectionExtensions
 
         if (!string.IsNullOrWhiteSpace(valkey))
         {
-            services.TryAddSingleton<IConnectionMultiplexer>(_ =>
-            {
-                ConfigurationOptions redisOptions = ConfigurationOptions.Parse(valkey);
-                redisOptions.AbortOnConnectFail = false;
-                return ConnectionMultiplexer.Connect(redisOptions);
-            });
-
-            // Valkey speaks the Redis protocol, so the StackExchange.Redis backed IDistributedCache
-            // is the shared level; HybridCache picks it up simply by it being registered. Without a
-            // connection string the cache is in-process only.
-            services.AddStackExchangeRedisCache(redis =>
-            {
-                redis.Configuration = valkey;
-                redis.InstanceName = "kyberware:";
-            });
-
+            // Without a connection string the cache is in-process only.
+            services.AddKyberwareValkey(valkey);
             services.AddKyberwareValkeyTokenReplayGuard();
         }
 
