@@ -58,7 +58,8 @@ The build treats warnings as errors, and the integration tests need Docker.
     request can affect the CLI. If it cannot, GitHub shows them as skipped, and they count as passed.
     `.github/scripts/cli-affected.py` decides this.
     GitHub cancels a check that finds no free Mac within 15 minutes, and
-    `.github/workflows/rerun-unassigned.yml` then restarts it, for up to six hours.
+    `.github/workflows/rerun-unassigned.yml` then restarts it, for up to six hours. It does the same for
+    the macOS jobs of a release.
   - The release build restores against a lock file derived from `src/Kyberware.Cli/packages.lock.json`
     at build time, so a package update needs no second lock file.
   - Two builds give byte-identical archives with the same .NET SDK, the same runtime pack and the same
@@ -81,20 +82,24 @@ A release branch bumps every version file to the same version at once, and the c
 release workflow runs it again on the tag:
 
 - `Directory.Build.props` (`VersionPrefix`, `VersionSuffix`);
-- the image tag defaults of `deploy/docker-compose.yml`, and `KYBERWARE_VERSION` in
-  `deploy/.env.example`;
+- `deploy/docker-compose.yml` (the image tag defaults, the release in its header), and
+  `KYBERWARE_VERSION` in `deploy/.env.example`;
 - `ARG VERSION` in `deploy/docker/Dockerfile.edge` and `deploy/docker/Dockerfile.control`;
 - `deploy/helm/kyberware/Chart.yaml` (`version`, `appVersion`) and the image tags of
   `deploy/helm/kyberware/values-production.yaml`;
 - the web SDK: `package.json`, the root version in `package-lock.json`, `src/index.ts` and its README;
 - the Android SDK: `gradle.properties` and its README; the iOS SDK: `Kyberware.swift` and its README;
-- the README: the chart version and the status line at its top; the install snippets of
-  `docs/cli.md`; and a dated section of `CHANGELOG.md` with its link.
+- the README: the notice at its top, the chart version and the `cli-package.py` example;
+- `SECURITY.md` (the current pre-release), `docs/clickhouse-sync.md` (the prerequisites) and the
+  install snippets of `docs/cli.md`;
+- `CHANGELOG.md`: a dated section with its link, and the `[Unreleased]` link, which starts from the
+  release.
 
 After a release, `develop` moves to the next pre-release plus `-dev`, for example `1.0.0-a2-dev`. Change
 only the files that say what the source tree builds: `Directory.Build.props`, `ARG VERSION` in the two
 Dockerfiles, the web SDK, the Android SDK and `Kyberware.swift`. The other files keep the last release,
-because a user can download only a release. The check compares both groups and refuses a `-dev` tag.
+because a user can download only a release. The check compares both groups. It refuses a `-dev` tag, and
+a version that does not follow the scheme below.
 
 Versions follow the phpBB-style scheme defined in [CHANGELOG.md](CHANGELOG.md#versioning):
 `X.Y.Z-aN` → `X.Y.Z-bN` → `X.Y.Z-RCN` → `X.Y.Z`, with `N` from `1` to `9` per stage (`a` and `b`

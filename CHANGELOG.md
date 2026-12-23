@@ -22,20 +22,32 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Added
 
+- **Documentation:**
+  - `README.md` has a procedure to upgrade a Helm installation. An old image tag in your values file
+    keeps the pods on the old release: set the tag to the new release, or to an empty string.
+  - `README.md` names the settings that make the metrics available. `/metrics` is off by default.
+  - `sdk/android/README.md` says that an app needs Kotlin 2.4 or later. Android Gradle plugin 9.0 to
+    9.5 uses Kotlin 2.2.10 by default, so an app with such a plugin must set a newer version.
+
 ### Changed
 
 - **Edge node (`kyberware-edge`), lost click events:**
   - The `kyberware_click_events_dropped_total` metric also counts the events of a batch that
     PostgreSQL did not accept (up to 5,000 events), and the events that arrive while the edge node
     stops. Before, it counted only the events for which the channel had no room. The new label
-    `reason` is `channel_full`, `write_failed`, or `stopping`. Alert rules that use the metric name
-    continue to work.
+    `reason` is `channel_full`, `write_failed`, or `stopping`. An alert rule for any loss (`> 0`)
+    continues to work. A rule that combines this metric with another metric, or compares it with a
+    number greater than zero, must first add up the reasons, for example with
+    `sum without (reason) (...)`.
   - The edge node does not write a log line for each dropped click event (event 1005) anymore. While
     the channel is full, it writes at most one line per 10 seconds (event 4202). When the channel is
-    empty again, one more line gives the total.
+    empty again, one more line gives the total. Change a log alert on event 1005 to event 4202. The
+    log category is now `Kyberware.Persistence.Fast.Telemetry.ClickEventBatchWriter`.
 - **Control plane (`kyberware-control`), audit log:**
   - A bulk import (`POST /api/v1/links/bulk`) writes a `link.created` entry for each link that it
     creates. Before, it wrote only the `link.bulk_imported` entry for the batch, which stays.
+    Kyberware does not delete audit entries, so a large bulk import makes the audit log and the
+    tenant export larger.
   - `POST /api/v1/domains/{id}/verify` writes a `domain.ownership_verified` entry when it proves the
     ownership of a domain and activates it. Before, only `verify-ownership` wrote this entry.
 - **Control plane (`kyberware-control`), bulk import:** the time for one link does not increase with
@@ -47,15 +59,22 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - An administrative change and its audit entry are one database transaction. Before, the control
     plane stored the change first and the entry second. An error, a closed connection, or a restart
     between the two left a change without an entry, for example a quarantined link or a revoked key.
-    Now the control plane stores both or none.
+    Now the control plane stores both or none. If it cannot store the entry, it refuses the change,
+    and the caller gets an error. This is also true for a quarantine and for the revocation of a key.
   - An operation with more than one step is also one transaction. The control plane stores a new
-    application together with its domains. It removes an expired claim of a domain only when the new
-    registration takes its place.
+    application together with its domains. It takes the host of an expired claim only when the new
+    registration gets it.
+    There are two exceptions. A bulk import is one transaction for each link.
+    `POST /api/v1/domains/{id}/verify` uses two transactions when it activates the domain: one for the
+    activation, and then one for the results of the checks.
   - A bulk import that stops early leaves an entry for each link that it created. Before, it left no
     entry at all.
 - **Control plane (`kyberware-control`), webhooks:** `POST /api/v1/webhooks/deliveries/replay-dead`
   and `kyberware webhooks deliveries replay-dead` send the dead deliveries again. Before, they
-  reported the deliveries as sent and wrote an audit entry, but the deliveries stayed dead.
+  reported the deliveries as sent and wrote an audit entry, but the deliveries stayed dead. The
+  deliveries that `1.0.0-a1` reported as sent are still dead, so run the command again after the
+  upgrade. By default, one run of the CLI client sends up to 10,000 deliveries. If you have a large
+  backlog, set a smaller number with `--limit`.
 - **Control plane (`kyberware-control`), API keys:**
   - An API key cannot revoke itself while no other active key can manage API keys. A key can manage
     them when its role is `owner` and it has no scopes, or the scope `keys:write`. Before, each active
@@ -63,8 +82,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     already had this rule.
   - Two owner keys that revoke themselves at the same time cannot leave a tenant without such a key.
     The second call now gets `409`.
-  - When two owners who sign in revoke the same key at the same time, the second one gets `404` and the
-    audit log has one entry. Before, both got `204` and the audit log had two entries.
+  - When two calls revoke the same key at the same time, the second one gets `404` and the audit log
+    has one entry. Before, both got `204` and the audit log had two entries.
 - **Control plane (`kyberware-control`), links:** when two calls delete the same link at the same time,
   the second one gets `404`. Before, it could get `500`.
 - **Control plane (`kyberware-control`), abuse reports:**
@@ -74,7 +93,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - If the deletion comes first, the reporter gets the usual `202` answer, and an operator who decides
     a report of the link at that moment gets `404`. Before, both could get `500`.
 - **Control plane (`kyberware-control`), OpenAPI document:** it lists the `409` answer of
-  `DELETE /api/v1/api-keys/{id}` and `DELETE /api/v1/links/{id}`.
+  `DELETE /api/v1/api-keys/{id}` and `DELETE /api/v1/links/{id}`. The copy in the repository also
+  lists `play_signing_fingerprints` for a new application. The API already accepted this field.
 - **Control plane (`kyberware-control`), attribution (`POST /v1/resolve`, `POST /v1/events`):**
   - A claim code is spent only in the database transaction that stores the attribution decision.
     Before, when a different install already had the click, the code was spent outside that
@@ -87,8 +107,17 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     both. A second call with the same claim code now gets the stored match, not `none`.
   - The `kyberware.attribution.claim_code` metric counts each redeemed code with the outcome
     `redeemed`. Before, it did not count these codes.
+- **CBOM:** it names `Kyberware:Crypto:IpSaltRotationHours` as the setting for the rotation of the IP
+  hash salt, and 60 minutes as the lifetime of a claim code from `POST /v1/claim-codes`. Before, it
+  named a key that no service reads, and 15 minutes.
 
 ### Removed
+
+- **Configuration (`appsettings.json`):** keys in `Kyberware:Privacy` that had no effect, because the
+  service did not read them. These are `IpSaltRotationHours` and `IpStorage` of the control plane, and
+  `IpSaltRotationHours` and `ConsentMode` of the edge node. To change the rotation of the IP hash
+  salt, set `Kyberware:Crypto:IpSaltRotationHours` of the edge node. This version changes no other
+  configuration key and no database schema.
 
 ### Security
 

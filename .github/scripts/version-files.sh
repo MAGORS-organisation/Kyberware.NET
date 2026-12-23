@@ -10,10 +10,14 @@
 #   <in-progress> between two releases, the version the sources carry: 1.0.0-a2-dev after 1.0.0-a1. Without
 #                 it, the sources carry the release.
 #
+# Both versions follow the versioning rule in the header of CHANGELOG.md. Another spelling (1.0.0-rc1, 1.0.0-a10) is
+# refused, because nobody can rename a published version.
+#
 # The files are of two kinds. The ones that say what this tree builds (Directory.Build.props, the image
 # labels, the SDK sources, the READMEs of the SDKs built from the tree) carry the in-progress version. The ones
-# that say what to download (compose, Helm, the install snippets) carry the release, because nothing is ever
-# published under a -dev version. For the same reason a -dev version is refused as <release>.
+# that say what to download (compose, Helm, the install snippets, the documents that name the release) carry the
+# release, because nothing is ever published under a -dev version. For the same reason a -dev version is refused as
+# <release>.
 #
 # release.yml runs it on a tag ("Version files pin this release"), ci.yml on every pull request and push
 # ("Version files agree", with the version of Directory.Build.props). It prints one
@@ -36,8 +40,9 @@ owner=$2
 repo=$3
 source=${4:-$release}
 for version in "$release" "$source"; do
-  if ! printf '%s' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'; then
-    echo "version-files.sh: '$version' is not MAJOR.MINOR.PATCH[-prerelease] (no build metadata)" >&2
+  if ! printf '%s' "${version%-dev}" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-(a|b|RC)[1-9])?'; then
+    echo "version-files.sh: '$version' breaks the versioning rule of CHANGELOG.md: X.Y.Z, X.Y.Z-aN, X.Y.Z-bN or" \
+      "X.Y.Z-RCN, with N from 1 to 9 and no build metadata" >&2
     exit 2
   fi
 done
@@ -132,6 +137,7 @@ if present deploy/docker-compose.yml; then
     fail deploy/docker-compose.yml "every \${KYBERWARE_VERSION:-…} default must be $release ($count of $images are)"
   fi
 fi
+pins deploy/docker-compose.yml 'release this file ships with (…)' 'release this file ships with [(]' '[^)]*' '[)]'
 line deploy/.env.example "KYBERWARE_VERSION=$release"
 line deploy/helm/kyberware/Chart.yaml "version: $release"
 line deploy/helm/kyberware/Chart.yaml "appVersion: \"$release\""
@@ -143,14 +149,15 @@ pins sdk/ios/README.md 'Version `…`' 'Version[[:space:]]+`' '[^`]*' '`'
 pins sdk/ios/README.md 'exact: "…"' 'exact:[[:space:]]*"' '[^"]*' '"'
 
 # ---- documentation -------------------------------------------------------------------------------------------------
-pins README.md 'charts/kyberware --version …' 'charts/kyberware[[:space:]]+--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''
-if present README.md; then
-  while IFS= read -r status; do
-    if [[ $status != *"\`$release\`"* ]]; then
-      fail README.md "the status line must name \`$release\`: '$status'"
-    fi
-  done < <(sed 's/\r$//' README.md | grep -E '^> \*\*Status:' || true)
+if [[ $release == *-* ]]; then
+  # A stable release has neither text. The notice is at the top: "> **NOTICE — Alpha Release (`1.0.0-a1`):**".
+  pins README.md 'NOTICE — … Release (`…`)' '^> [*][*]NOTICE [^:`]*Release[^:`]*[(]`' '[^`]*' '`[)]'
+  pins SECURITY.md 'pre-release phase (`…`)' 'pre-release phase [(]`' '[^`]*' '`[)]'
 fi
+pins README.md 'charts/kyberware --version …' 'charts/kyberware[[:space:]]+--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''
+pins README.md 'cli-package.py package … --version …' \
+  'cli-package[.]py[[:space:]]+package[[:space:]][^`]*--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''
+pins docs/clickhouse-sync.md 'Kyberware deployment (`…`)' 'Kyberware deployment [(]`' '[^`]*' '`[)]'
 line docs/cli.md "version=$release"
 line docs/cli.md "\$version = '$release'"
 for file in docs/cli.md README.md; do
@@ -163,6 +170,7 @@ if present CHANGELOG.md; then
     fail CHANGELOG.md "no dated section '## [$release] - YYYY-MM-DD'"
   fi
 fi
+line CHANGELOG.md "[Unreleased]: https://github.com/$repo/compare/v$release...HEAD"
 line CHANGELOG.md "[$release]: https://github.com/$repo/releases/tag/v$release"
 
 # ==== What this tree builds: the in-progress version, or the release ================================================

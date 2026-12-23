@@ -159,7 +159,7 @@ Kyberware stores link snapshots across three tiers to minimize latency and survi
 - **Snapshot Keys:** The edge node caches each short link under `lnk:{host}:{slug}`, domain branding under `dom:{host}`, and association files for 15 minutes. Entries carry `tenant:{id}` and host tags for targeted invalidation.
 - **Negative Cache:** Unknown slugs cache as misses for 15 seconds. Networks (`/24` IPv4 or `/48` IPv6) that exceed their miss budget receive HTTP `429` and then `404` responses for 15 minutes.
 - **Cache Invalidation:** When you update a short link or a custom domain, the control plane writes the change to PostgreSQL. Then it removes the affected Valkey keys and publishes an invalidation event on `kyberware:cache:invalidation`. Edge nodes subscribe to this channel and evict their L1 entries.
-- **Asynchronous Click Writes:** Edge nodes queue click events in RAM (up to 100,000 events, non-blocking `DropWrite`). They write the events to daily PostgreSQL partitions with binary `COPY`. An edge node writes a batch when it holds 5,000 rows or after 250 ms, whichever comes first. The metric `kyberware_click_events_dropped_total` counts the click events that the edge node loses. Its label `reason` is `channel_full`, `write_failed`, or `stopping`. If the process stops abnormally, it loses the events in RAM, and the metric does not count them.
+- **Asynchronous Click Writes:** Edge nodes queue click events in RAM (up to 100,000 events, non-blocking `DropWrite`). They write the events to daily PostgreSQL partitions with binary `COPY`. An edge node writes a batch when it holds 5,000 rows or after 250 ms, whichever comes first. The metric `kyberware_click_events_dropped_total` counts the click events that the edge node loses. Its label `reason` is `channel_full`, `write_failed`, or `stopping`. If the process stops abnormally, it loses the events in RAM, and the metric does not count them. See [Metrics](#metrics).
 
 ### Resilience During Outages
 
@@ -311,7 +311,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 
 **Target audience:** System Administrators
 
-The procedures in this section apply to the Docker Compose installation (Option A). For a Helm installation, back up your external PostgreSQL server with your own tools.
+The procedures in this section apply to the Docker Compose installation (Option A), except [Upgrade a Helm Installation](#upgrade-a-helm-installation) and [Metrics](#metrics). For a Helm installation, back up your external PostgreSQL server with your own tools.
 
 ### Data That Kyberware Keeps
 
@@ -356,6 +356,39 @@ The procedures in this section apply to the Docker Compose installation (Option 
 3. Run `docker compose pull`.
 4. Run `docker compose up -d`. The `migrate` service applies the database migrations before `kyberware-control` and `kyberware-edge` start.
 5. **Verification:** Run `docker compose ps -a`. The `migrate` service must show `Exited (0)`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+
+### Upgrade a Helm Installation
+
+> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade.
+
+1. Back up your external PostgreSQL server with your own tools.
+
+   > **CAUTION — Old Images:** An image tag in a values file has priority over the version of the chart. With an old tag, `helm upgrade` ends without an error, but the pods stay on the old release.
+2. In every values file that has them, set `image.edge.tag` and `image.control.tag` to the new release, or to an empty string (`""`). An empty tag selects the app version of the chart. `values-production.yaml` pins both tags.
+
+   > **WARNING — Key Loss:** If you change `master_secret` or `edge_secret`, the new derived values do not agree with the values from before (see the Key Loss warning in Option A). Use the two values that you copied to secure storage at the installation.
+3. Set the shell variables `master_secret` and `edge_secret` to these two values. If your values file sets `secrets.existingSecret`, omit this step and the two `--set` options of the next step.
+4. Run `helm upgrade` in the namespace of the installation. Repeat every values file and every `--set` option of the installation, except `secrets.bootstrapOwnerKey`. Helm does not keep a value that you do not repeat. Set `--version` to the new release:
+   ```sh
+   helm upgrade kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a1 \
+     -f my-values.yaml \
+     --set secrets.masterSecret="$master_secret" \
+     --set secrets.edgeSecret="$edge_secret" \
+     --wait
+   ```
+   The migration job applies the database migrations before the new pods start. With `--wait`, the command ends when the new pods are ready. The chart can then warn that `secrets.bootstrapOwnerKey` is empty. Ignore this warning: the control plane uses this key only while the database has no tenant.
+5. **Verification:** Run `kubectl get pods --output=custom-columns="NAME:.metadata.name,IMAGE:.spec.containers[*].image"` in the same namespace. The image tag of each `edge` and `control` pod must be the new release. A pod that still stops can show the old release for up to one minute. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+
+### Metrics
+
+Both services have metrics, but they do not publish them by default. Select one output:
+
+| Output | Docker Compose | Helm |
+| :--- | :--- | :--- |
+| OpenTelemetry collector | Set `KYBERWARE_OTLP_ENDPOINT` in `.env`. | Set `config.telemetry.otlpEndpoint`, and add the collector to `networkPolicy.edge.extraEgress`. |
+| Prometheus (`GET /metrics`) | Set `Kyberware__Telemetry__ExposePrometheusMetrics` to `true` in the `environment` of both services. | Install the Prometheus Operator. Set `serviceMonitor.enabled` to `true`, and set `secrets.metricsScrapeToken` to a random value. With `secrets.existingSecret`, put this value in that Secret instead, under the key `metrics-scrape-token`. If Prometheus is not in the namespace `monitoring`, also set `networkPolicy.monitoring.namespaceSelector`. |
+
+> **CAUTION — Open Metrics:** With Docker Compose, everybody in the Docker network can read `/metrics`. To prevent this, also set `Kyberware__Telemetry__PrometheusScrapeToken`. Caddy does not forward `/metrics`, so Prometheus must be in this network.
 
 ### Troubleshooting
 
@@ -420,7 +453,7 @@ The procedures in this section apply to the Docker Compose installation (Option 
 
 ## Known Limitations
 
-- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.0, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0`.
+- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0`.
 - **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
 - **SDK Registry Distribution:** The project does not publish the SDKs to npm or Maven Central yet. CocoaPods trunk is read-only, so the project does not use it. Build the Web and Android packages from `sdk/`. Add `KyberwareSDK` through SwiftPM from this repository.
 - **Tenant Self-Service:** A change of the tenant name or the consent mode requires an instance operator key. The API has no `PATCH /api/v1/tenants/me` endpoint yet (see [docs/cli.md](docs/cli.md#instance-operator)).

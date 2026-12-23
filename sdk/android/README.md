@@ -7,7 +7,11 @@ It does three things:
 - reports App Link opens;
 - batches events.
 
-MIT-licensed. Version `1.0.0-a2-dev`, an alpha. Requires Android 7.0 (API 24) or later.
+MIT-licensed. Version `1.0.0-a2-dev`, an alpha. Requires Android 7.0 (API 24) or later, and Kotlin 2.4
+or later in your app. Android Gradle plugin 9.0 to 9.5 uses Kotlin 2.2.10 by default. With these
+versions, use a newer Kotlin version: raise the version of the Kotlin plugin that your app already
+applies (for example the Compose plugin), or add `org.jetbrains.kotlin:kotlin-gradle-plugin` to the
+`buildscript` classpath of the top-level build file.
 
 ## Install
 
@@ -15,7 +19,7 @@ The library is not on Maven Central yet. Build it from this repository and publi
 Maven repository. You need:
 - JDK 17;
 - the Android SDK (`ANDROID_HOME`);
-- Gradle 9.9.2, the version `gradle/wrapper/gradle-wrapper.properties` names. The repository ships no
+- Gradle 9.9.4, the version `gradle/wrapper/gradle-wrapper.properties` names. The repository ships no
   `gradlew`.
 
 ```sh
