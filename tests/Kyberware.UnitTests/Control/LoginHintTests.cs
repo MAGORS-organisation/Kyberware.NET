@@ -282,6 +282,38 @@ public sealed class LoginHintTests : IDisposable
     }
 
     [Fact]
+    public async Task PostLoginHints_DeclinesStorage_WhenTheClickedLinkIsGoneAndATenantDomainIsStricter()
+    {
+        // The click is stored, but its link has been quarantined or deleted since, so it is not found.
+        _store.AddDomainConsentOverride(TenantA, ConsentMode.AggregateOnly);
+        string clickId = _clickIds.New(Now.AddMinutes(-1));
+        _clicks.Add(new ClickRecord
+        {
+            Id = Guid.NewGuid(),
+            OccurredAt = Now.AddMinutes(-1),
+            TenantId = TenantA,
+            LinkId = 404,
+            ClickId = clickId,
+        });
+        using var limiters = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions()));
+
+        (int statusCode, LoginHintResponseDto? response) = await InvokeRecordLoginHintAsync(
+            new LoginHintRequestDto
+            {
+                LoginKey = "eu-user",
+                ClickId = clickId,
+                Consent = new ConsentDto { Analytics = true, Attribution = true, Ts = Now },
+            },
+            CallerA,
+            limiters);
+
+        Assert.Equal(StatusCodes.Status202Accepted, statusCode);
+        Assert.NotNull(response);
+        Assert.False(response.Accepted);
+        Assert.Empty(_hints.Recorded);
+    }
+
+    [Fact]
     public async Task PostLoginHints_StoresHint_WhenClickIsNotStoredYetAndNoTenantDomainIsStricter()
     {
         // Another tenant's stricter domain must not change the answer for this tenant.

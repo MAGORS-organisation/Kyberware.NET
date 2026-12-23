@@ -305,6 +305,91 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM domain_verifications WHERE domain_id = $1", [theirs], Ct));
     }
 
+    [RequiresDockerFact]
+    public async Task Create_TakesTheHostOfAStaleClaim_AndLeavesTheDomainAndItsLinks()
+    {
+        // Anybody can claim a host before its owner does. The claim runs out when nobody proves the ownership,
+        // and one link on it must not keep the owner out. But a claim can also be a domain that served before the
+        // operator asked for a proof, so the takeover deletes nothing.
+        Fixture fixture = await SeedAsync("domains-takeover", requireOwnership: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid squatter = await TestSeed.TenantAsync(Database, "domains-takeover-squatter", cancellationToken: Ct);
+        string host = TestSeed.UniqueHost("domains-takeover-claimed");
+        Guid claim = await TestSeed.DomainAsync(Database, squatter, host, isActive: false, cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE domains SET created_at = now() - interval '2 days' WHERE id = $1", [claim], Ct);
+        long reported = await TestSeed.LinkAsync(Database, squatter, claim, "one", "https://example.com/", cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(
+            Database, squatter, claim, "two", "https://example.com/", quarantinedAt: DateTimeOffset.UtcNow, cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "INSERT INTO abuse_reports (link_id, tenant_id, reason) VALUES ($1, $2, 'phishing')",
+            [reported, squatter],
+            Ct);
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal(
+            fixture.TenantId,
+            await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
+        Assert.EndsWith(
+            ".invalid",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT host::text FROM domains WHERE id = $1 AND NOT is_active AND NOT is_default", [claim], Ct),
+            StringComparison.Ordinal);
+        Assert.Equal(
+            2L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE domain_id = $1", [claim], Ct));
+        Assert.Equal(
+            1L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM abuse_reports WHERE tenant_id = $1", [squatter], Ct));
+        Assert.Equal(
+            [$"domain.updated system {claim} {host}"],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                "SELECT concat_ws(' ', action, actor_type, subject_id, metadata->>'host') FROM audit_log WHERE tenant_id = $1",
+                [squatter],
+                Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_OfAHostThatTheTenantItselfClaimed_IsRefusedAlsoWhenTheClaimIsStale()
+    {
+        // A script that registers its domains on each run must not lose anything after a day.
+        Fixture fixture = await SeedAsync("domains-own-claim", requireOwnership: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string host = TestSeed.UniqueHost("domains-own-claimed");
+        Guid claim = await TestSeed.DomainAsync(Database, fixture.TenantId, host, isActive: false, cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE domains SET created_at = now() - interval '2 days' WHERE id = $1", [claim], Ct);
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(
+            claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_LeavesAFreshClaimAlone()
+    {
+        Fixture fixture = await SeedAsync("domains-fresh", requireOwnership: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid first = await TestSeed.TenantAsync(Database, "domains-fresh-first", cancellationToken: Ct);
+        string host = TestSeed.UniqueHost("domains-fresh-claimed");
+        Guid claim = await TestSeed.DomainAsync(Database, first, host, isActive: false, cancellationToken: Ct);
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal(
+            claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
+    }
+
     private static JsonElement FindCheck(JsonElement checks, string kind)
     {
         foreach (JsonElement check in checks.EnumerateArray())
@@ -318,12 +403,13 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         throw new Xunit.Sdk.XunitException("no verification check of kind " + kind);
     }
 
-    private async Task<Fixture> SeedAsync(string name)
+    private async Task<Fixture> SeedAsync(string name, bool requireOwnership = false)
     {
         string host = TestSeed.UniqueHost(name);
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
-        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl();
+        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(settings =>
+            settings["Kyberware:Control:RequireDomainOwnershipVerification"] = requireOwnership ? "true" : "false");
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);
         return new Fixture(controlHost, key, tenantId, domainId, host);
     }

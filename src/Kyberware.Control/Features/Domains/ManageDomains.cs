@@ -17,7 +17,8 @@ namespace Kyberware.Control.Features.Domains;
 /// A domain cannot be renamed. Every short URL already in circulation names the host, so a rename
 /// would break all of them at once, and the association files on the old host would keep claiming an
 /// application that no longer serves it. Moving to a new host is register-and-retire, which is also
-/// the only sequence in which both hosts stay correct throughout.
+/// the only sequence in which both hosts stay correct throughout. The one exception is an expired claim
+/// that loses its host to another tenant.
 /// </remarks>
 public static class ManageDomains
 {
@@ -90,6 +91,7 @@ public static class ManageDomains
     /// <param name="cache">Drops any cached configuration the edge holds for the host.</param>
     /// <param name="ownership">DNS TXT challenge generator.</param>
     /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="tenantContext">Enters the trail of the tenant whose claim expired.</param>
     /// <param name="clock">Time provider.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>201 with the domain, or a problem document.</returns>
@@ -102,6 +104,7 @@ public static class ManageDomains
         ILinkCacheInvalidator cache,
         DomainOwnershipVerifier ownership,
         IOptions<KyberwareControlOptions> controlOptions,
+        ITenantContext tenantContext,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -113,6 +116,7 @@ public static class ManageDomains
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(ownership);
         ArgumentNullException.ThrowIfNull(controlOptions);
+        ArgumentNullException.ThrowIfNull(tenantContext);
         ArgumentNullException.ThrowIfNull(clock);
 
         KyberwareControlOptions config = controlOptions.Value;
@@ -173,15 +177,16 @@ public static class ManageDomains
                 DateTimeOffset cutoff = clock.GetUtcNow().AddHours(-config.UnverifiedDomainTtlHours);
                 try
                 {
-                    // One transaction: the stale claim goes only if the new registration takes its place.
+                    // One transaction: the stale claim loses the host only if the new registration gets it.
                     reclaimed = await audit.RecordAsync(
                         async token =>
                         {
-                            if (await domains.ReclaimExpiredUnverifiedAsync(host, cutoff, token) == 0)
+                            if (await domains.TakeHostOfExpiredClaimAsync(host, cutoff, token) is not { } former)
                             {
                                 return false;
                             }
 
+                            await RecordLostHostAsync(former, host, tenantContext, audit, token);
                             await domains.AddAsync(domain, token);
                             return true;
                         },
@@ -386,6 +391,36 @@ public static class ManageDomains
             AuditActions.DomainSubject,
             domain.Id.ToString(),
             new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host });
+
+    /// <summary>
+    /// Tells the tenant whose claim expired, in its own trail, why its domain has another host now. The entry does
+    /// not say who has the host.
+    /// </summary>
+    private static async Task RecordLostHostAsync(
+        LinkDomain former,
+        string host,
+        ITenantContext tenantContext,
+        AuditLogWriter audit,
+        CancellationToken cancellationToken)
+    {
+        using (tenantContext.BeginScope(former.TenantId))
+        {
+            _ = await audit.RecordAsync(
+                _ => Task.FromResult(former),
+                lost => AdministrativeAudit.Entry(
+                    RequestActor.System,
+                    AuditActions.DomainUpdated,
+                    AuditActions.DomainSubject,
+                    lost.Id.ToString(),
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["host"] = host,
+                        ["new_host"] = lost.Host,
+                        ["reason"] = "claim_expired",
+                    }),
+                cancellationToken);
+        }
+    }
 
     /// <summary>Projects a stored domain.</summary>
     /// <param name="domain">The stored row.</param>
