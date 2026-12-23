@@ -39,6 +39,11 @@
    - Used by: `WebhookDispatcher` (`"kyberware-webhooks"`, also enforces HTTPS unless `AllowPrivateDestinations=true`) and `DomainVerificationService` (`"kyberware-well-known"`).
    - Not used by: OIDC JwtBearer backchannel (`RequireHttpsMetadata=true` by default), `UrlHausReputationProvider` (`"kyberware-urlhaus"`), and `GeoIpUpdateWorker` (`"kyberware-geoip"`) — operator-configured endpoints.
    - **Open Graph previews:** `OgPreviewResult.cs` renders HTML purely from stored `LinkSnapshot` + `DomainRuntimeConfig`; no outbound HTTP request is made.
+6. **Audit log:** an administrative operation and its `audit_log` entry are one database transaction. `IAuditLogWriter.RecordAsync(change, describe)` is the only method that writes an entry: `AuditLogWriter` runs the change, adds the entry that `describe` returns, and commits both. After an error, the change, its outbox rows, and the entry stay unwritten.
+   - **One transaction:** `KyberwareTransactionExtensions.InTransactionAsync` opens the transaction, or joins the one that is open. `LinkRepository.UpdateAsync`, `AbuseRepository.QuarantineLinkAsync`/`ReleaseLinkAsync`, `PrivacyErasureStore.EraseInstallAsync`, and the attribution transaction (item 4) use it.
+   - **Repeat after a transient error:** the execution strategy runs the whole change again, with an empty change tracker. Thus a change loads its rows itself, and the caller drops caches and records metrics only after the commit.
+   - **Bulk import:** `LinkWriteService` writes `link.created` in the transaction of each link. `link.bulk_imported` is the summary of the batch and commits with the stored result of its idempotency key.
+   - **No end-user data:** the entry has no column for an end-user identifier, and `AuditLogWriter` refuses metadata with such a key.
 
 ## 4. Authentication and authorization
 

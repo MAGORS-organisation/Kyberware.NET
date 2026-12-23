@@ -1,7 +1,4 @@
-using System.Text.Json;
-
 using Kyberware.Control.Features.Shared;
-using Kyberware.Domain.Serialization;
 using Kyberware.Persistence.Repositories;
 
 using Microsoft.AspNetCore.Http;
@@ -50,29 +47,20 @@ public static class DeleteWebhook
         ArgumentNullException.ThrowIfNull(webhooks);
         ArgumentNullException.ThrowIfNull(audit);
 
-        bool deactivated = await webhooks.DeactivateSubscriptionAsync(subscriptionId, cancellationToken);
-
-        if (!deactivated)
-        {
-            return KyberwareProblemResults.NotFound("No such webhook subscription.");
-        }
-
-        RequestActor actor = RequestActor.FromPrincipal(context.User);
-
-        Dictionary<string, string> metadata = new(StringComparer.Ordinal)
-        {
-            ["result"] = "deactivated",
-        };
-
-        _ = await audit.WriteAsync(
-            AuditAction,
-            "webhook",
-            subscriptionId.ToString(),
-            actor.ActorType,
-            actor.ActorId,
-            JsonSerializer.Serialize(metadata, KyberwareDomainJsonContext.Default.DictionaryStringString),
+        bool deactivated = await audit.RecordAsync(
+            token => webhooks.DeactivateSubscriptionAsync(subscriptionId, token),
+            done => done
+                ? AdministrativeAudit.Entry(
+                    RequestActor.FromPrincipal(context.User),
+                    AuditAction,
+                    AuditActions.WebhookSubject,
+                    subscriptionId.ToString(),
+                    new Dictionary<string, string>(StringComparer.Ordinal) { ["result"] = "deactivated" })
+                : null,
             cancellationToken);
 
-        return TypedResults.NoContent();
+        return deactivated
+            ? TypedResults.NoContent()
+            : KyberwareProblemResults.NotFound("No such webhook subscription.");
     }
 }

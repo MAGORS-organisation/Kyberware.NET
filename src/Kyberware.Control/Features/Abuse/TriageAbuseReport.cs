@@ -1,10 +1,8 @@
 using System.Globalization;
 using System.Security.Claims;
-using System.Text.Json;
 
 using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Contracts;
-using Kyberware.Domain.Serialization;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
@@ -104,40 +102,34 @@ public static class TriageAbuseReport
                 });
         }
 
-        bool updated = await reports.ResolveReportAsync(
-            reportId,
-            status,
-            trimmedNote,
-            cancellationToken);
+        bool updated = false;
+
+        // The decision belongs in the trail of the tenant whose link was reported.
+        if (await locator.FindReportTenantAsync(reportId, cancellationToken) is Guid owner)
+        {
+            using (tenantContext.BeginScope(owner))
+            {
+                updated = await audit.RecordAsync(
+                    token => reports.ResolveReportAsync(reportId, status, trimmedNote, token),
+                    done => done
+                        ? AdministrativeAudit.Entry(
+                            RequestActor.FromPrincipal(user),
+                            "abuse_report.decided",
+                            "abuse_report",
+                            reportId.ToString("D", CultureInfo.InvariantCulture),
+                            new Dictionary<string, string>(StringComparer.Ordinal)
+                            {
+                                ["status"] = status,
+                                ["note"] = trimmedNote,
+                            })
+                        : null,
+                    cancellationToken);
+            }
+        }
 
         if (!updated)
         {
             return KyberwareProblemResults.NotFound("There is no abuse report with that identifier.");
-        }
-
-        RequestActor actor = RequestActor.FromPrincipal(user);
-
-        Guid? tenantId = await locator.FindReportTenantAsync(reportId, cancellationToken);
-
-        if (tenantId is Guid owner)
-        {
-            using (tenantContext.BeginScope(owner))
-            {
-                Dictionary<string, string> metadata = new(StringComparer.Ordinal)
-                {
-                    ["status"] = status,
-                    ["note"] = trimmedNote,
-                };
-
-                await audit.WriteAsync(
-                    "abuse_report.decided",
-                    "abuse_report",
-                    reportId.ToString("D", CultureInfo.InvariantCulture),
-                    actor.ActorType,
-                    actor.ActorId,
-                    JsonSerializer.Serialize(metadata, KyberwareDomainJsonContext.Default.DictionaryStringString),
-                    cancellationToken);
-            }
         }
 
         if (logger.IsEnabled(LogLevel.Information))

@@ -11,7 +11,6 @@ using Kyberware.Persistence;
 using Kyberware.Persistence.Repositories;
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace Kyberware.Control.Features.Attribution;
@@ -197,17 +196,9 @@ public sealed partial class EfAttributionStore : IAttributionStore
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
-        IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
-
-        return await strategy.ExecuteAsync(
+        return await _db.InTransactionAsync(
             async token =>
             {
-                // The strategy replays the whole delegate after a transient failure. An attempt has to
-                // start from the database, not from the rows the failed one left in the change tracker.
-                _db.ChangeTracker.Clear();
-
-                await using IDbContextTransaction transaction = await _db.Database.BeginTransactionAsync(token);
-
                 bool spent = claimCode is not null && await SpendClaimCodeAsync(claimCode.Id, now, token);
 
                 // A code that somebody else spent after it was inspected buys nothing.
@@ -229,8 +220,6 @@ public sealed partial class EfAttributionStore : IAttributionStore
                 // Every outcome commits, because the code is spent even when it bought nothing: left
                 // outstanding it could only still be guessed. A failure on the way here leaves the
                 // code, the decision and the event as they were.
-                await transaction.CommitAsync(token);
-
                 return new AttributionCommitResult(result, spent);
             },
             cancellationToken);

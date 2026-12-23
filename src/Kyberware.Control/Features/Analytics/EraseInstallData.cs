@@ -55,25 +55,19 @@ public static class EraseInstallData
 
         KyberwareCaller caller = context.RequireKyberwareCaller();
 
-        InstallErasureResult result = await store.EraseInstallAsync(
-            caller.TenantId,
-            normalized,
-            cancellationToken);
-
-        Dictionary<string, string> metadata = new(StringComparer.Ordinal)
-        {
-            ["erased_installs"] = result.ErasedInstalls.ToString(CultureInfo.InvariantCulture),
-            ["erased_attributions"] = result.ErasedAttributions.ToString(CultureInfo.InvariantCulture),
-            ["erased_sdk_events"] = result.ErasedSdkEvents.ToString(CultureInfo.InvariantCulture),
-        };
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.PrivacyInstallErased,
-            AuditActions.PrivacySubject,
-            caller.TenantId.ToString(),
-            metadata,
+        InstallErasureResult result = await audit.RecordAsync(
+            token => store.EraseInstallAsync(caller.TenantId, normalized, token),
+            erased => AdministrativeAudit.Entry(
+                caller,
+                AuditActions.PrivacyInstallErased,
+                AuditActions.PrivacySubject,
+                caller.TenantId.ToString(),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["erased_installs"] = erased.ErasedInstalls.ToString(CultureInfo.InvariantCulture),
+                    ["erased_attributions"] = erased.ErasedAttributions.ToString(CultureInfo.InvariantCulture),
+                    ["erased_sdk_events"] = erased.ErasedSdkEvents.ToString(CultureInfo.InvariantCulture),
+                }),
             cancellationToken);
 
         InstallErasureResponse response = new()

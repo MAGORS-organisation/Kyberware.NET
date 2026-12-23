@@ -436,32 +436,6 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
     }
 
     [RequiresDockerFact]
-    public async Task AuditLogWriter_RoundTripsAnEntryAndItsJsonbMetadata()
-    {
-        Guid tenantId = await TestSeed.TenantAsync(Database, "audit-rt", cancellationToken: Ct);
-
-        await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
-        AuditLogWriter audit = scope.Resolve<AuditLogWriter>();
-
-        AuditLogEntry entry = await audit.WriteAsync(
-            "link.created",
-            "link",
-            "7000000000000001",
-            "api_key",
-            actorId: null,
-            """{"slug":"summer"}""",
-            Ct);
-
-        Assert.NotEqual(Guid.Empty, entry.Id);
-
-        IReadOnlyList<AuditLogEntry> read = await audit.ReadAsync("link", "7000000000000001", 10, Ct);
-
-        Assert.Single(read);
-        Assert.Equal("link.created", read[0].Action);
-        Assert.Equal("""{"slug": "summer"}""", read[0].Metadata);
-    }
-
-    [RequiresDockerFact]
     public async Task SlugSequenceAllocator_HandsOutStrictlyIncreasingValuesAcrossBlocks()
     {
         Guid tenantId = await TestSeed.TenantAsync(Database, "slug-seq", cancellationToken: Ct);
