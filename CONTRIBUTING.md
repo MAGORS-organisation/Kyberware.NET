@@ -57,6 +57,8 @@ The build treats warnings as errors, and the integration tests need Docker.
   - The two macOS checks, `CLI tests (macos-latest)` and `CLI package (macos)`, run only when the pull
     request can affect the CLI. If it cannot, GitHub shows them as skipped, and they count as passed.
     `.github/scripts/cli-affected.py` decides this.
+    GitHub cancels a check that finds no free Mac within 15 minutes, and
+    `.github/workflows/rerun-unassigned.yml` then restarts it, for up to six hours.
   - The release build restores against a lock file derived from `src/Kyberware.Cli/packages.lock.json`
     at build time, so a package update needs no second lock file.
   - Two builds give byte-identical archives with the same .NET SDK, the same runtime pack and the same
