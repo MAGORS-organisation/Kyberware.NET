@@ -619,6 +619,13 @@
               "$ref": "#/components/schemas/ProblemDetails"
             }
           }
+        },
+        "409": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
         }
       }
     },
@@ -1794,6 +1801,13 @@
           }
         },
         "404": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "409": {
           "content": {
             "application/problem\u002Bjson": {
               "$ref": "#/components/schemas/ProblemDetails"
@@ -3741,6 +3755,17 @@
           "type": [
             "string"
           ]
+        },
+        "play_signing_fingerprints": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string"
+            ]
+          }
         },
         "store_id": {
           "type": [

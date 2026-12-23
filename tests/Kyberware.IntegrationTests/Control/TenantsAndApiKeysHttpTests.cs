@@ -253,6 +253,73 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
     }
 
     [RequiresDockerFact]
+    public async Task ApiKeys_TheLastKeyThatCanManageKeys_CannotRevokeItself()
+    {
+        Fixture fixture = await SeedAsync("keys-last-manager", asOperator: false);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string own = "/api/v1/api-keys/" + await KeyIdAsync("integration-tests");
+
+        // None of these can issue a key for the tenant: one has expired, one is limited to other scopes, one
+        // has a weaker role, and one belongs to somebody else.
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            INSERT INTO api_keys (tenant_id, name, prefix, hash, role, scopes, expires_at)
+            VALUES ($1, 'expired', 'expired0', '\x00', 'owner', '{}', now() - interval '1 minute'),
+                   ($1, 'limited', 'limited0', '\x00', 'owner', '{links:read,links:write}', NULL),
+                   ($1, 'admin', 'admin000', '\x00', 'admin', '{}', NULL),
+                   ($2, 'foreign', 'foreign0', '\x00', 'owner', '{}', NULL)
+            """,
+            [fixture.TenantId, await TestSeed.TenantAsync(Database, "keys-last-manager-other", cancellationToken: Ct)],
+            Ct);
+
+        using (HttpResponseMessage refused = await fixture.Key.DeleteAsync(client, own, Ct))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(ProblemCodes.WriteConflict, problem.RootElement.GetProperty("type").GetString());
+            Assert.Contains("keys:write", problem.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM audit_log WHERE action = 'api_key.revoked'", cancellationToken: Ct));
+
+        // Any other key can go, and one that does not exist is still not there.
+        foreach (string name in new[] { "expired", "limited" })
+        {
+            using HttpResponseMessage revoked =
+                await fixture.Key.DeleteAsync(client, "/api/v1/api-keys/" + await KeyIdAsync(name), Ct);
+            Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+        }
+
+        using (HttpResponseMessage unknown = await fixture.Key.DeleteAsync(client, "/api/v1/api-keys/" + Guid.NewGuid().ToString(), Ct))
+        {
+            Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+        }
+
+        // An owner key with the one scope it takes is a successor.
+        _ = await LimitedOwnerKeyAsync(fixture, client);
+        using HttpResponseMessage succeeded = await fixture.Key.DeleteAsync(client, own, Ct);
+        Assert.Equal(HttpStatusCode.NoContent, succeeded.StatusCode);
+    }
+
+    [RequiresDockerFact]
+    public async Task ApiKeys_ALeakedOwnerKey_CanBeRevokedByAnyKeyThatCanManageKeys()
+    {
+        // The rule for the last key protects the key that makes the call and no other. The most powerful key
+        // of a tenant must not become the one that cannot be revoked when it leaks.
+        Fixture fixture = await SeedAsync("keys-leaked", asOperator: false);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        ControlCredentials limited = await LimitedOwnerKeyAsync(fixture, client);
+
+        using HttpResponseMessage revoked =
+            await limited.DeleteAsync(client, "/api/v1/api-keys/" + await KeyIdAsync("integration-tests"), Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+    }
+
+    [RequiresDockerFact]
     public async Task ApiKeys_ARevokedKeyStopsAuthenticating()
     {
         Fixture fixture = await SeedAsync("keys-revoked", asOperator: false);
@@ -398,6 +465,20 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
         Assert.Equal(JsonValueKind.Array, document.RootElement.GetProperty("keys").ValueKind);
     }
+
+    /// <summary>Issues an owner key through the API whose only scope is <c>keys:write</c>.</summary>
+    private static async Task<ControlCredentials> LimitedOwnerKeyAsync(Fixture fixture, HttpClient client)
+    {
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, "/api/v1/api-keys", """{"name": "rotation", "role": "owner", "scopes": ["keys:write"]}""", Ct);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using JsonDocument issued = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+
+        return ControlCredentials.FromToken(issued.RootElement.GetProperty("secret").GetString()!, fixture.TenantId);
+    }
+
+    private Task<string?> KeyIdAsync(string name) =>
+        Sql.ScalarAsync<string>(Database.DataSource, "SELECT id::text FROM api_keys WHERE name = $1", [name], Ct);
 
     private static JsonElement FindKey(JsonElement items, Guid id)
     {

@@ -56,11 +56,13 @@ public static class ApiKeyEndpointExtensions
             .WithSummary("Revokes a key.")
             .WithDescription(
                 "The row is kept so that audit entries referring to it keep referring to something "
-                + "that exists; it simply stops authenticating.")
+                + "that exists; it simply stops authenticating. A key cannot revoke itself while no other "
+                + "active key can manage API keys.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         return app;
     }

@@ -140,7 +140,7 @@ public static class UpdateLink
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the edge's cached copy of the link.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>204, or 404 when there is no such link.</returns>
+    /// <returns>204, 404 when there is no such link, or 409 while it has an open abuse report.</returns>
     public static async Task<IResult> DeleteAsync(
         string id,
         HttpContext http,
@@ -170,27 +170,27 @@ public static class UpdateLink
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
 
-        if (await links.HasUndecidedAbuseReportsAsync(linkId, cancellationToken))
+        LinkDomain? domain = await domains.GetAsync(link.DomainId, cancellationToken);
+
+        LinkRemoval outcome = await audit.RecordAsync(
+            token => links.RemoveAsync(linkId, token),
+            result => result == LinkRemoval.Removed ? Describe(caller, AuditActions.LinkDeleted, link) : null,
+            cancellationToken);
+
+        if (outcome == LinkRemoval.NotFound)
+        {
+            return KyberwareProblem.NotFound("There is no link with that identifier.");
+        }
+
+        if (outcome == LinkRemoval.Reported)
         {
             // Deleting the link deletes its reports with it (the foreign key cascades). A reported
             // link therefore stays until the report has been decided, or the owner of a phishing
             // link could make the notice against it disappear by deleting the link first.
             return KyberwareProblem.Conflict(
                 ProblemCodes.WriteConflict,
-                "The link has an abuse report that has not been decided.",
+                "The link has an abuse report that is not closed.",
                 "A reported link cannot be deleted until the report is closed. Deactivate the link if it should stop resolving now.");
-        }
-
-        LinkDomain? domain = await domains.GetAsync(link.DomainId, cancellationToken);
-
-        bool removed = await audit.RecordAsync(
-            token => links.RemoveAsync(linkId, token),
-            done => done ? Describe(caller, AuditActions.LinkDeleted, link) : null,
-            cancellationToken);
-
-        if (!removed)
-        {
-            return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
 
         if (domain is not null)
