@@ -1,0 +1,81 @@
+# =============================================================================
+# Re-run unassigned jobs — restarts CI when GitHub had no machine for a job.
+#
+# GitHub cancels a job that finds no free hosted runner within 15 minutes. This happens to the macOS jobs of
+# ci.yml, and they are required checks: the pull request, and auto-merge with it, would wait until somebody
+# restarts them.
+#
+#   rerun  Runs after every attempt of CI that failed and lets .github/scripts/rerun-unassigned.py decide. The
+#          restarted attempt ends up here again, until a machine takes the job or the script gives up.
+#   test   Runs the tests of the script on a pull request that changes it.
+#
+# On workflow_run, GitHub takes this file and the checkout from the default branch, never from the pull request
+# whose CI has ended. Keep it so: the rerun job may restart runs, so it must not touch code or artefacts of a
+# pull request.
+# =============================================================================
+name: Re-run unassigned jobs
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  pull_request:
+    paths:
+      - ".github/workflows/rerun-unassigned.yml"
+      - ".github/scripts/rerun-unassigned.py"
+      - ".github/scripts/test_rerun_unassigned.py"
+
+permissions:
+  contents: read
+
+jobs:
+  rerun:
+    name: Re-run unassigned jobs
+    # A run without a machine ends as "failure". One that a person or a newer push cancelled ends as "cancelled".
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      pull-requests: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the decision itself
+        run: python3 .github/scripts/test_rerun_unassigned.py
+
+      - name: Restart the jobs that got no machine
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        # Nothing starts this job a second time for the same attempt, so a request that GitHub does not answer must not
+        # end the search for a machine. A repeat does no harm: the script leaves a run alone that is restarted already.
+        run: |
+          for pause in 15 60 0; do
+            python3 .github/scripts/rerun-unassigned.py \
+              --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --attempt "$ATTEMPT" && exit 0
+            sleep "$pause"
+          done
+          exit 1
+
+  test:
+    name: Test the re-run script
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Unit tests
+        run: python3 .github/scripts/test_rerun_unassigned.py
