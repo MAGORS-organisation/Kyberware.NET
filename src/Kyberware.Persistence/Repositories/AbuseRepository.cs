@@ -1,5 +1,7 @@
 using Kyberware.Persistence.Internal;
 
+using Npgsql;
+
 namespace Kyberware.Persistence.Repositories;
 
 /// <summary>
@@ -87,7 +89,19 @@ public sealed class AbuseRepository
         };
 
         _db.AbuseReports.Add(report);
-        await _db.SaveChangesAsync(cancellationToken);
+
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException exception)
+            when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        {
+            // The link was there a moment ago. The insert waited for its deletion, and now it is gone.
+            _db.Entry(report).State = EntityState.Detached;
+            return null;
+        }
+
         return report;
     }
 
@@ -175,7 +189,18 @@ public sealed class AbuseRepository
         report.ResolutionNote = resolutionNote;
         report.ResolvedAt = _timeProvider.GetUtcNow();
 
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException conflict) when (conflict.InnerException is null)
+        {
+            // The report was there a moment ago. The update waited for the deletion of its link, and now both
+            // are gone.
+            _db.Entry(report).State = EntityState.Detached;
+            return false;
+        }
+
         return true;
     }
 
@@ -228,6 +253,9 @@ public sealed class AbuseRepository
     /// edit rather than lose to it, so a version conflict here is retried on a fresh read; three
     /// attempts is far beyond what two racing writes need. The announcing event is written in the
     /// transaction of the versioned edit, so the state change and its outbox rows commit together.
+    /// A deadlock reaches EF Core as the same exception, but with the database error inside. It is
+    /// not retried here, where a part of the edit may already be written, but by the execution
+    /// strategy, which repeats the whole transaction.
     /// </remarks>
     private async Task<bool> ChangeLinkStateAsync(
         long linkId,
@@ -239,40 +267,44 @@ public sealed class AbuseRepository
     {
         const int attempts = 3;
 
-        for (int attempt = 1; ; attempt++)
-        {
-            Link? link = await _db.Links
-                .AcrossTenants()
-                .IncludeSoftDeleted()
-                .FirstOrDefaultAsync(l => l.Id == linkId, cancellationToken);
-
-            if (link is null || !applies(link))
+        return await _db.InTransactionAsync(
+            async token =>
             {
-                return false;
-            }
+                for (int attempt = 1; ; attempt++)
+                {
+                    Link? link = await _db.Links
+                        .AcrossTenants()
+                        .IncludeSoftDeleted()
+                        .FirstOrDefaultAsync(l => l.Id == linkId, token);
 
-            int readVersion = link.Version;
-            change(link);
-            link.Version = readVersion + 1;
-            DateTimeOffset now = _timeProvider.GetUtcNow();
-            LinkVersion revision = LinkRevisions.Create(link, changedBy: null, changeNote, now);
-            List<WebhookDelivery> deliveries = announce is null
-                ? []
-                : await PrepareDeliveriesAsync(link, announce(link), now, cancellationToken);
+                    if (link is null || !applies(link))
+                    {
+                        return false;
+                    }
 
-            try
-            {
-                await _links.WriteVersionedAsync(link, readVersion, revision, deliveries, cancellationToken);
-                return true;
-            }
-            catch (DbUpdateConcurrencyException) when (attempt < attempts)
-            {
-                // Somebody else wrote the row between the read and the write. Forget what this
-                // attempt staged and decide again from what is now in the database.
-                _db.Entry(revision).State = EntityState.Detached;
-                _db.Entry(link).State = EntityState.Detached;
-            }
-        }
+                    int readVersion = link.Version;
+                    change(link);
+                    link.Version = readVersion + 1;
+                    DateTimeOffset now = _timeProvider.GetUtcNow();
+                    LinkVersion revision = LinkRevisions.Create(link, changedBy: null, changeNote, now);
+                    List<WebhookDelivery> deliveries = announce is null
+                        ? []
+                        : await PrepareDeliveriesAsync(link, announce(link), now, token);
+
+                    try
+                    {
+                        await _links.WriteVersionedAsync(link, readVersion, revision, deliveries, token);
+                        return true;
+                    }
+                    catch (DbUpdateConcurrencyException conflict) when (attempt < attempts && conflict.InnerException is null)
+                    {
+                        // Somebody else wrote the row between the read and the write. Forget what this
+                        // attempt staged and decide again from what is now in the database.
+                        _db.Entry(link).State = EntityState.Detached;
+                    }
+                }
+            },
+            cancellationToken);
     }
 
     /// <summary>Returns a quarantined link to service after a successful appeal.</summary>

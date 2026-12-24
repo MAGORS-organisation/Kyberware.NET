@@ -27,7 +27,9 @@ public static class AuditActions
     /// <summary>A link was deleted outright.</summary>
     public const string LinkDeleted = "link.deleted";
 
-    /// <summary>A batch of links was imported.</summary>
+    /// <summary>
+    /// A batch of links was imported. Every link in it also has a <see cref="LinkCreated"/> entry.
+    /// </summary>
     public const string LinkBulkImported = "link.bulk_imported";
 
     /// <summary>A link template was created.</summary>
@@ -119,7 +121,7 @@ public static class AuditActions
 }
 
 /// <summary>
-/// Writes one audit entry per administrative operation.
+/// Describes administrative operations for the audit trail.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -137,11 +139,14 @@ public static class AuditActions
 /// metadata that carries a forbidden key. Two checks for one invariant is not redundancy: this one
 /// keeps the call sites honest, that one keeps the table honest.
 /// </para>
+/// <para>
+/// Nothing here writes. The entry goes to <see cref="IAuditLogWriter.RecordAsync"/> with the change it
+/// describes, and the two are one database transaction.
+/// </para>
 /// </remarks>
 internal static class AdministrativeAudit
 {
-    /// <summary>Records an administrative operation for the calling operator.</summary>
-    /// <param name="audit">The audit trail writer.</param>
+    /// <summary>Describes an operation of the calling operator.</summary>
     /// <param name="caller">The authenticated caller.</param>
     /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
     /// <param name="subjectType">Kind of object acted upon.</param>
@@ -150,29 +155,40 @@ internal static class AdministrativeAudit
     /// Configuration detail of the change, such as which fields were replaced. Never anything
     /// derived from an end user.
     /// </param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A task that completes when the entry has been written.</returns>
-    internal static async Task RecordAsync(
-        IAuditLogWriter audit,
+    /// <returns>The entry, for <see cref="IAuditLogWriter.RecordAsync"/>.</returns>
+    internal static AuditLogEntry Entry(
         KyberwareCaller caller,
         string action,
         string subjectType,
         string subjectId,
-        IReadOnlyDictionary<string, string>? metadata,
-        CancellationToken cancellationToken)
+        IReadOnlyDictionary<string, string>? metadata = null)
     {
-        ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(caller);
 
-        await audit.WriteAsync(
-            action,
-            subjectType,
-            subjectId,
-            caller.ActorType,
-            caller.ActorId,
-            Render(metadata),
-            cancellationToken);
+        return Entry(new RequestActor(caller.ActorType, caller.ActorId), action, subjectType, subjectId, metadata);
     }
+
+    /// <summary>Describes an operation of an operator, or of the engine itself.</summary>
+    /// <param name="actor">Who acted.</param>
+    /// <param name="action">What was done.</param>
+    /// <param name="subjectType">Kind of object acted upon.</param>
+    /// <param name="subjectId">Identifier of that object, as text.</param>
+    /// <param name="metadata">Configuration detail of the change, never anything derived from an end user.</param>
+    /// <returns>The entry, for <see cref="IAuditLogWriter.RecordAsync"/>.</returns>
+    internal static AuditLogEntry Entry(
+        RequestActor actor,
+        string action,
+        string subjectType,
+        string subjectId,
+        IReadOnlyDictionary<string, string>? metadata = null) => new()
+        {
+            ActorId = actor.ActorId,
+            ActorType = actor.ActorType,
+            Action = action,
+            SubjectType = subjectType,
+            SubjectId = subjectId,
+            Metadata = Render(metadata),
+        };
 
     /// <summary>Renders the metadata document.</summary>
     /// <param name="metadata">The entries, or <see langword="null"/>.</param>

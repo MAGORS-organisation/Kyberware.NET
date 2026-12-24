@@ -250,8 +250,9 @@ public sealed class LinkResolver
 
         ConsentSignal? signal = ConsentSignalReader.Read(context.Request, now);
 
+        // Without a link there is no tenant, and nobody whose consent mode allows data about the visitor.
         ConsentDecision consent = ConsentGate.Evaluate(
-            link?.TenantConsentMode ?? ConsentMode.AggregateOnly,
+            link?.TenantConsentMode ?? ConsentMode.Off,
             link?.DomainConsentMode,
             signal);
 
@@ -1134,10 +1135,9 @@ public sealed class LinkResolver
                 },
         };
 
-        if (!_sink.TryWrite(clickEvent))
-        {
-            EdgeLog.ClickEventDropped(_logger, _sink.DroppedCount);
-        }
+        // A dropped event changes nothing here. The sink counts it, and the writer behind the sink logs
+        // it: a line per request would come exactly when the instance is already overloaded.
+        _ = _sink.TryWrite(clickEvent);
     }
 
     /// <summary>

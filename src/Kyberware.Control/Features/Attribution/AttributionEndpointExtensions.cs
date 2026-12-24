@@ -971,9 +971,14 @@ public static class AttributionEndpointExtensions
                         return Kyberware.Control.Infrastructure.KyberwareProblem.NotFound("Click not found.");
                     }
 
+                    // A quarantined or deleted link is not found. The strictest domain of the tenant decides then,
+                    // as for a click that is not stored yet.
                     AttributedLink? clickedLink = await store.FindLinkAsync(click.LinkId, cancellationToken);
-                    if (clickedLink is not null
-                        && !ConsentGate.Evaluate(tenantMode, clickedLink.DomainConsentMode, signal).AllowClickIdLinking)
+                    ConsentMode? clickedDomain = clickedLink is null
+                        ? await store.GetStrictestDomainConsentModeAsync(caller.TenantId, cancellationToken)
+                        : clickedLink.DomainConsentMode;
+
+                    if (!ConsentGate.Evaluate(tenantMode, clickedDomain, signal).AllowClickIdLinking)
                     {
                         return TypedResults.Json(
                             new LoginHintResponseDto { Accepted = false, ExpiresAt = now },

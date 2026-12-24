@@ -74,15 +74,6 @@ public static partial class EdgeLog
         Message = "Network prefix {NetworkPrefix} exhausted its 404 budget and is shadow banned for {Minutes} minutes.")]
     public static partial void ShadowBanned(ILogger logger, string networkPrefix, int minutes);
 
-    /// <summary>Logs that a click event could not be queued and was dropped.</summary>
-    /// <param name="logger">The logger.</param>
-    /// <param name="dropped">Total events dropped by this process so far.</param>
-    [LoggerMessage(
-        EventId = 1005,
-        Level = LogLevel.Warning,
-        Message = "Click event dropped because the bounded channel is full; {Dropped} dropped so far. The redirect was still served.")]
-    public static partial void ClickEventDropped(ILogger logger, long dropped);
-
     /// <summary>Logs a successful load of the geographic database.</summary>
     /// <param name="logger">The logger.</param>
     /// <param name="path">Database file path.</param>

@@ -419,6 +419,133 @@ public sealed class ResolveInstallTests : IDisposable
         Assert.Null(install.RawReferrer);
     }
 
+    /// <summary>
+    /// A browser keeps its <c>install_id</c>, so the web SDK presents clicks from after the first contact. This is
+    /// why the time of a click is not compared with the first open.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_AReturningVisitorOfTheWebSdk_IsCreditedToTheLaterClick()
+    {
+        _ = await ResolveAsync(Request(installId: "browser"));
+        DateTimeOffset clickedAt = Now.AddDays(3);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt));
+        _clock.Now = clickedAt.AddSeconds(2);
+
+        ResolveOutcome outcome = await ResolveAsync(Request(installId: "browser", referrer: Referrer(clickId)));
+
+        Assert.True(outcome.Response!.Matched);
+        Assert.Equal(clickId, Assert.Single(_store.Attributions).ClickId);
+    }
+
+    /// <summary>
+    /// A quarantined link is hidden, a deleted one is gone, and a claim code can name a click that is not stored.
+    /// The strictest domain of the tenant decides then.
+    /// </summary>
+    [Theory]
+    [InlineData("referrer")]
+    [InlineData("claim code")]
+    public async Task Resolve_WhenTheClickedLinkIsNotFound_TheStrictestDomainDecides(string evidence)
+    {
+        _store.AddDomainConsentOverride(Tenant, ConsentMode.AggregateOnly);
+        DateTimeOffset clickedAt = Now.AddMinutes(-4);
+        string clickId = _clickIds.New(clickedAt);
+        string? code = null;
+
+        if (evidence == "referrer")
+        {
+            _clicks.Add(Click(clickId, clickedAt));
+        }
+        else
+        {
+            code = AddClaimCode(clickId);
+        }
+
+        ResolveOutcome outcome = await ResolveAsync(
+            code is null ? Request(referrer: Referrer(clickId)) : Request(claimCode: code));
+
+        Assert.False(outcome.Response!.Matched);
+        Assert.Null(Assert.Single(_store.Attributions).ClickId);
+        Assert.Null(Assert.Single(_store.Installs).RawReferrer);
+        Assert.Empty(_store.OutboxEvents);
+        Assert.Empty(_store.ConsumedClaimCodes);
+    }
+
+    /// <summary>
+    /// The server of a customer can ask for a claim code with the click alone, and it can also name a wrong link. The
+    /// stored click knows its link.
+    /// </summary>
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData(null, ConsentMode.AggregateOnly, false)]
+    [InlineData(88L, null, true)]
+    [InlineData(88L, ConsentMode.AggregateOnly, false)]
+    public async Task Resolve_ClaimCode_FollowsTheLinkAndTheDomainOfItsClick(
+        long? namedLink,
+        ConsentMode? clickedDomain,
+        bool matches)
+    {
+        _store.AddDomainConsentOverride(Tenant, ConsentMode.AggregateOnly);
+        AddLink(77, clickedDomain);
+        AddLink(88, clickedDomain is null ? ConsentMode.AggregateOnly : null);
+        DateTimeOffset clickedAt = Now.AddMinutes(-4);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt));
+
+        ResolveOutcome outcome = await ResolveAsync(Request(claimCode: AddClaimCode(clickId, namedLink)));
+
+        Assert.Equal(matches, outcome.Response!.Matched);
+        AttributionRecord stored = Assert.Single(_store.Attributions);
+        Assert.Equal(matches ? 77 : null, stored.LinkId);
+        Assert.Equal(matches ? clickId : null, stored.ClickId);
+
+        void AddLink(long id, ConsentMode? domain) => _store.AddLink(new AttributedLink(
+            id,
+            Tenant,
+            "/summer",
+            "summer-2026",
+            "Summer sale",
+            ReadOnlyDictionary<string, string>.Empty,
+            DomainConsentMode: domain));
+    }
+
+    [Fact]
+    public async Task Resolve_ClaimCodeForAClickOfAnotherTenant_IsNotCredited()
+    {
+        DateTimeOffset clickedAt = Now.AddMinutes(-4);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt) with { TenantId = Guid.NewGuid() });
+
+        ResolveOutcome outcome = await ResolveAsync(Request(claimCode: AddClaimCode(clickId)));
+
+        Assert.False(outcome.Response!.Matched);
+        Assert.Null(Assert.Single(_store.Attributions).ClickId);
+        Assert.Empty(_store.ConsumedClaimCodes);
+    }
+
+    /// <summary>
+    /// A referrer without a match can still name a click, and nobody knows the domain of that click. A routing rule
+    /// can put the click identifier under any key.
+    /// </summary>
+    [Theory]
+    [InlineData("dl_cid", false)]
+    [InlineData("dl_cid", true)]
+    [InlineData("aff_sub", true)]
+    public async Task Resolve_ReferrerWithoutAMatch_IsKeptOnlyWhenNoDomainIsStricter(string key, bool stricterDomain)
+    {
+        if (stricterDomain)
+        {
+            _store.AddDomainConsentOverride(Tenant, ConsentMode.AggregateOnly);
+        }
+
+        string referrer = Referrer(_clickIds.New(Now.AddMinutes(-4))).Replace("dl_cid", key, StringComparison.Ordinal);
+
+        ResolveOutcome outcome = await ResolveAsync(Request(referrer: referrer));
+
+        Assert.False(outcome.Response!.Matched);
+        Assert.Equal(stricterDomain ? null : referrer, Assert.Single(_store.Installs).RawReferrer);
+    }
+
     [Fact]
     public async Task Resolve_WhenInstallReferrerMatchesWithConsent_KeepsTheReferrer()
     {
@@ -689,7 +816,7 @@ public sealed class ResolveInstallTests : IDisposable
         {
             TenantId = Tenant,
             CodeHash = credential.Hash,
-            ClickId = "claimed-click",
+            ClickId = _clickIds.New(Now.AddMinutes(-10)),
             LinkId = 77,
             CreatedAt = Now.AddMinutes(-10),
             ExpiresAt = Now.AddMinutes(50),
@@ -704,6 +831,9 @@ public sealed class ResolveInstallTests : IDisposable
         Assert.True(outcome.Response!.Matched);
         Assert.Equal(MatchTypeNames.ClaimCode, outcome.Response.MatchType);
         Assert.Equal(1.00m, outcome.Response.Confidence);
+
+        // The click is not stored, so the link in the request for the code is the only one.
+        Assert.Equal("77", outcome.Response.Link?.Id);
         Assert.Single(_store.ConsumedClaimCodes);
     }
 
@@ -832,6 +962,22 @@ public sealed class ResolveInstallTests : IDisposable
 
     private static string Referrer(string clickId) =>
         "utm_source=google-play&utm_medium=cpc&" + InstallReferrerParser.ClickIdKey + "=" + clickId;
+
+    private string AddClaimCode(string clickId, long? linkId = null)
+    {
+        ClaimCodeCredential credential = _claimCodeGenerator.Create();
+        _store.AddClaimCode(new ClaimCodeRecord
+        {
+            TenantId = Tenant,
+            CodeHash = credential.Hash,
+            ClickId = clickId,
+            LinkId = linkId,
+            ExpiresAt = Now.AddMinutes(30),
+            CreatedAt = Now,
+        });
+
+        return credential.Code;
+    }
 
     private static ClickRecord Click(string clickId, DateTimeOffset occurredAt, string deeplinkPath = "/summer") => new()
     {

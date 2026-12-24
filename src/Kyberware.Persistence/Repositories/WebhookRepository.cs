@@ -366,8 +366,9 @@ public sealed class WebhookRepository : IWebhookReplayStore
         int boundedLimit = Math.Clamp(limit, 1, 500);
         DateTimeOffset now = _timeProvider.GetUtcNow();
 
+        // No AsNoTracking here. It would hold for the whole query this becomes a part of, and the
+        // deliveries would be reported as replayed without ever being saved.
         IQueryable<Guid> activeSubscriptions = _db.WebhookSubscriptions
-            .AsNoTracking()
             .Where(s => s.IsActive)
             .Select(s => s.Id);
 

@@ -3,13 +3,14 @@ using System.Diagnostics;
 namespace Kyberware.IntegrationTests.Infrastructure;
 
 /// <summary>
-/// Waits for an effect that a background loop produces.
+/// Waits for an effect that has no completion of its own to await.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Used for exactly one thing: the click stream. A resolve returns before its click event is
+/// Mostly the click stream. A resolve returns before its click event is
 /// written, on purpose — the response must never wait on telemetry — so a test that
-/// asserts on the row has to wait for the batch writer's flush interval to elapse.
+/// asserts on the row has to wait for the batch writer's flush interval to elapse. The other uses are
+/// a cache entry that expires and a request that starts to wait for a lock.
 /// </para>
 /// <para>
 /// This is not a forbidden wall-clock dependency. Nothing under test

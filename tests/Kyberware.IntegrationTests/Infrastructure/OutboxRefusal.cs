@@ -13,50 +13,22 @@ namespace Kyberware.IntegrationTests.Infrastructure;
 /// announces after the commit leaves the state changed and the tenant uninformed. The trigger
 /// matches one subscription only, so tests that share the database are not affected.
 /// </remarks>
-public sealed class OutboxRefusal : IAsyncDisposable
+public static class OutboxRefusal
 {
-    private readonly NpgsqlDataSource _dataSource;
-    private readonly string _name;
-
-    private OutboxRefusal(NpgsqlDataSource dataSource, string name)
-    {
-        _dataSource = dataSource;
-        _name = name;
-    }
-
     /// <summary>Starts refusing the outbox rows of a subscription.</summary>
     /// <param name="dataSource">The test database.</param>
     /// <param name="subscriptionId">The subscription whose rows are refused.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A handle that stops the refusal when disposed.</returns>
-    public static async Task<OutboxRefusal> BeginAsync(
+    public static Task<WriteFault> BeginAsync(
         NpgsqlDataSource dataSource,
         Guid subscriptionId,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(dataSource);
+        CancellationToken cancellationToken) =>
+        WriteFault.RefuseInsertsAsync(dataSource, "webhook_deliveries", RowsOf(subscriptionId), cancellationToken);
 
-        string name = "kyb_test_refuse_" + subscriptionId.ToString("N", CultureInfo.InvariantCulture);
-
-        _ = await Sql.ExecuteAsync(
-            dataSource,
-            "CREATE FUNCTION " + name + "() RETURNS trigger LANGUAGE plpgsql AS "
-                + "$fn$ BEGIN RAISE EXCEPTION 'outbox row refused by the test'; END $fn$",
-            cancellationToken: cancellationToken);
-
-        _ = await Sql.ExecuteAsync(
-            dataSource,
-            "CREATE TRIGGER " + name + " BEFORE INSERT ON webhook_deliveries FOR EACH ROW WHEN (NEW.subscription_id = '"
-                + subscriptionId.ToString("D", CultureInfo.InvariantCulture) + "'::uuid) EXECUTE FUNCTION " + name + "()",
-            cancellationToken: cancellationToken);
-
-        return new OutboxRefusal(dataSource, name);
-    }
-
-    /// <inheritdoc />
-    public async ValueTask DisposeAsync()
-    {
-        _ = await Sql.ExecuteAsync(_dataSource, "DROP TRIGGER IF EXISTS " + _name + " ON webhook_deliveries");
-        _ = await Sql.ExecuteAsync(_dataSource, "DROP FUNCTION IF EXISTS " + _name + "()");
-    }
+    /// <summary>The trigger condition that matches the outbox rows of one subscription.</summary>
+    /// <param name="subscriptionId">The subscription.</param>
+    /// <returns>A condition on <c>NEW</c> for <see cref="WriteFault"/>.</returns>
+    public static string RowsOf(Guid subscriptionId) =>
+        "NEW.subscription_id = '" + subscriptionId.ToString("D", CultureInfo.InvariantCulture) + "'::uuid";
 }

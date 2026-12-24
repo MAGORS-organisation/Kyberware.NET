@@ -2,41 +2,67 @@
 # =============================================================================
 # Version files: every file that pins the release must pin the same one.
 #
-#   bash .github/scripts/version-files.sh <release> <owner> <owner/repo>
+#   bash .github/scripts/version-files.sh <release> <owner> <owner/repo> [<in-progress>]
 #
 #   <release>     the release without build metadata: 1.0.0-a1, 1.0.0-b1, 1.0.0-RC1, 1.0.0
 #   <owner>       the lower-cased owner of the GHCR images (magors-organisation)
 #   <owner/repo>  the repository the CHANGELOG links to (MAGORS-organisation/Kyberware.NET)
+#   <in-progress> between two releases, the version the sources carry: 1.0.0-a2-dev after 1.0.0-a1. Without
+#                 it, the sources carry the release.
+#
+# Both versions follow the versioning rule in the header of CHANGELOG.md. Another spelling (1.0.0-rc1, 1.0.0-a10) is
+# refused, because nobody can rename a published version.
+#
+# The files are of two kinds. The ones that say what this tree builds (Directory.Build.props, the image
+# labels, the SDK sources, the READMEs of the SDKs built from the tree) carry the in-progress version. The ones
+# that say what to download (compose, Helm, the install snippets, the documents that name the release) carry the
+# release, because nothing is ever published under a -dev version. For the same reason a -dev version is refused as
+# <release>.
 #
 # release.yml runs it on a tag ("Version files pin this release"), ci.yml on every pull request and push
-# ("Version files agree", with the release of Directory.Build.props). It prints one
+# ("Version files agree", with the version of Directory.Build.props). It prints one
 # `::error file=<file>::<text>` line per failed rule and exits 1 when any rule failed, 2 on a usage error.
 #
 # Rule kinds: a fixed line (`grep -xF` after a trailing CR is removed), and pins: every occurrence of a form
-# (extracted with `grep -oE`) carries exactly the release, compared as a string, and the form occurs at least once.
+# (extracted with `grep -oE`) carries exactly the expected version, compared as a string, and the form occurs at
+# least once.
 # JSON is read with `node -p` (Node.js is on the GitHub runners; jq and python3 are not everywhere).
 # =============================================================================
 set -uo pipefail
 export LC_ALL=C
 
-if [ "$#" -ne 3 ]; then
-  echo "usage: bash .github/scripts/version-files.sh <release> <owner> <owner/repo>" >&2
+if [ "$#" -ne 3 ] && [ "$#" -ne 4 ]; then
+  echo "usage: bash .github/scripts/version-files.sh <release> <owner> <owner/repo> [<in-progress>]" >&2
   exit 2
 fi
 release=$1
 owner=$2
 repo=$3
-if ! printf '%s' "$release" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?'; then
-  echo "version-files.sh: '$release' is not MAJOR.MINOR.PATCH[-prerelease] (no build metadata)" >&2
+source=${4:-$release}
+for version in "$release" "$source"; do
+  if ! printf '%s' "${version%-dev}" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-(a|b|RC)[1-9])?'; then
+    echo "version-files.sh: '$version' breaks the versioning rule of CHANGELOG.md: X.Y.Z, X.Y.Z-aN, X.Y.Z-bN or" \
+      "X.Y.Z-RCN, with N from 1 to 9 and no build metadata" >&2
+    exit 2
+  fi
+done
+if [[ $release == *-dev ]]; then
+  echo "version-files.sh: '$release' is an in-progress version, which is never released" >&2
+  exit 2
+fi
+if [ "$#" -eq 4 ] && [[ $source != *-dev ]]; then
+  echo "version-files.sh: the in-progress version '$source' must end in -dev" >&2
   exit 2
 fi
 
 cd "$(dirname "$0")/../.." || exit 1
 
-core="${release%%-*}"
-pre="${release#"$core"}"
+core="${source%%-*}"
+pre="${source#"$core"}"
 pre="${pre#-}"
 failed=0
+# The version the rules below compare with: $source for what this tree builds, $release for what to download.
+expected=$release
 
 fail() {
   echo "::error file=$1::$2"
@@ -47,7 +73,7 @@ missing=" "
 present() {
   if [ -f "$1" ]; then return 0; fi
   if [[ $missing != *" $1 "* ]]; then
-    fail "$1" "$1 is missing; it must pin $release"
+    fail "$1" "$1 is missing; it must pin $expected"
     missing="$missing$1 "
   fi
   return 1
@@ -63,35 +89,37 @@ line() {
 }
 
 # pins <file> <label> <prefix> <value> <suffix> [optional]: every match of prefix+value+suffix (extended regular
-# expressions; prefix and value without groups) carries the release as its value. Without "optional" the form must
+# expressions; prefix and value without groups) carries $expected as its value. Without "optional" the form must
 # occur at least once.
 pins() {
   local file=$1 label=$2 prefix=$3 value=$4 suffix=$5 optional=${6:-} found=0 wrong="" occurrence
   present "$file" || return 0
   while IFS= read -r occurrence; do
     found=$((found + 1))
-    if [[ $occurrence =~ ^${prefix#^}(${value})${suffix}$ ]] && [ "${BASH_REMATCH[1]}" = "$release" ]; then
+    if [[ $occurrence =~ ^${prefix#^}(${value})${suffix}$ ]] && [ "${BASH_REMATCH[1]}" = "$expected" ]; then
       continue
     fi
     wrong="${wrong}${wrong:+, }'${occurrence}'"
   done < <(sed 's/\r$//' "$file" | grep -oE -- "${prefix}${value}${suffix}" || true)
   if [ -n "$wrong" ]; then
-    fail "$file" "$label must be $release: $wrong"
+    fail "$file" "$label must be $expected: $wrong"
   elif [ "$found" -eq 0 ] && [ "$optional" != "optional" ]; then
-    fail "$file" "no $label found; it must pin $release"
+    fail "$file" "no $label found; it must pin $expected"
   fi
 }
 
-# json <file> <JavaScript expression of the parsed file `j`> <label>: the expression is the release.
+# json <file> <JavaScript expression of the parsed file `j`> <label>: the expression is $expected.
 json() {
   local file=$1 expression=$2 label=$3 actual
   present "$file" || return 0
   if ! actual=$(node -p "const j = require('./$file'); String($expression)" 2>&1); then
     fail "$file" "cannot read $label: $actual"
-  elif [ "$actual" != "$release" ]; then
-    fail "$file" "$label must be $release, not $actual"
+  elif [ "$actual" != "$expected" ]; then
+    fail "$file" "$label must be $expected, not $actual"
   fi
 }
+
+# ==== What to download: the release ================================================================================
 
 # ---- images and compose (the checks release.yml made before this script) ------------------------------------------
 for file in deploy/docker-compose.yml deploy/helm/kyberware/values.yaml; do
@@ -109,9 +137,46 @@ if present deploy/docker-compose.yml; then
     fail deploy/docker-compose.yml "every \${KYBERWARE_VERSION:-…} default must be $release ($count of $images are)"
   fi
 fi
+pins deploy/docker-compose.yml 'release this file ships with (…)' 'release this file ships with [(]' '[^)]*' '[)]'
 line deploy/.env.example "KYBERWARE_VERSION=$release"
 line deploy/helm/kyberware/Chart.yaml "version: $release"
 line deploy/helm/kyberware/Chart.yaml "appVersion: \"$release\""
+
+pins deploy/helm/kyberware/values-production.yaml 'tag: "…"' 'tag:[[:space:]]*"' '[^"]*' '"'
+
+# ---- the iOS SDK, which Swift Package Manager fetches by its tag ---------------------------------------------------
+pins sdk/ios/README.md 'Version `…`' 'Version[[:space:]]+`' '[^`]*' '`'
+pins sdk/ios/README.md 'exact: "…"' 'exact:[[:space:]]*"' '[^"]*' '"'
+
+# ---- documentation -------------------------------------------------------------------------------------------------
+if [[ $release == *-* ]]; then
+  # A stable release has neither text. The notice is at the top: "> **NOTICE — Alpha Release (`1.0.0-a1`):**".
+  pins README.md 'NOTICE — … Release (`…`)' '^> [*][*]NOTICE [^:`]*Release[^:`]*[(]`' '[^`]*' '`[)]'
+  pins SECURITY.md 'pre-release phase (`…`)' 'pre-release phase [(]`' '[^`]*' '`[)]'
+fi
+pins README.md 'charts/kyberware --version …' 'charts/kyberware[[:space:]]+--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''
+pins docs/clickhouse-sync.md 'Kyberware deployment (`…`)' 'Kyberware deployment [(]`' '[^`]*' '`[)]'
+line docs/cli.md "version=$release"
+line docs/cli.md "\$version = '$release'"
+for file in docs/cli.md README.md; do
+  # Literal versions only: one that starts with a digit (`$version` and `<version>` are not literal).
+  pins "$file" 'kyberware-cli-<version>-' 'kyberware-cli-' '[0-9][0-9A-Za-z.+-]*' '-(windows|linux|macos)-' optional
+  pins "$file" '/releases/download/v<version>/' '/releases/download/v' '[0-9][0-9A-Za-z.+-]*' '/' optional
+done
+if present CHANGELOG.md; then
+  if ! grep -qE "^## \[${release//./[.]}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$" CHANGELOG.md; then
+    fail CHANGELOG.md "no dated section '## [$release] - YYYY-MM-DD'"
+  fi
+fi
+line CHANGELOG.md "[Unreleased]: https://github.com/$repo/compare/v$release...HEAD"
+line CHANGELOG.md "[$release]: https://github.com/$repo/releases/tag/v$release"
+
+# ==== What this tree builds: the in-progress version, or the release ================================================
+expected=$source
+
+if [ "${source%-dev}" = "$release" ] && [ "$source" != "$release" ]; then
+  fail Directory.Build.props "$release is already released; the in-progress version must name the next one, not $source"
+fi
 
 # ---- Directory.Build.props: VersionPrefix the core, VersionSuffix the pre-release part, none for a plain release ----
 if present Directory.Build.props; then
@@ -133,48 +198,27 @@ fi
 for file in deploy/docker/Dockerfile.edge deploy/docker/Dockerfile.control; do
   pins "$file" "ARG VERSION=" '^[[:space:]]*ARG[[:space:]]+VERSION=' '[^[:space:]]*' ''
 done
-pins deploy/helm/kyberware/values-production.yaml 'tag: "…"' 'tag:[[:space:]]*"' '[^"]*' '"'
 
 # ---- SDKs ----------------------------------------------------------------------------------------------------------
 json sdk/web/package.json 'j.version' 'version'
 json sdk/web/package-lock.json 'j.version' 'version'
 json sdk/web/package-lock.json "j.packages['']?.version" 'packages[""].version'
-line sdk/web/src/index.ts "export const VERSION = '$release';"
-line sdk/android/gradle.properties "kyberware.sdk.version=$release"
+line sdk/web/src/index.ts "export const VERSION = '$source';"
+line sdk/android/gradle.properties "kyberware.sdk.version=$source"
 pins sdk/ios/Sources/KyberwareSDK/Kyberware.swift 'public static let version = "…"' \
   'public[[:space:]]+static[[:space:]]+let[[:space:]]+version[[:space:]]*=[[:space:]]*"' '[^"]*' '"'
-for file in sdk/web/README.md sdk/android/README.md sdk/ios/README.md; do
+for file in sdk/web/README.md sdk/android/README.md; do
   pins "$file" 'Version `…`' 'Version[[:space:]]+`' '[^`]*' '`'
 done
 pins sdk/web/README.md 'kyberware-web-….tgz' 'kyberware-web-' '[0-9A-Za-z.+-]*' '[.]tgz'
 pins sdk/android/README.md '-Pkyberware.sdk.version=…' '-Pkyberware[.]sdk[.]version=' '[0-9A-Za-z.+-]*' ''
 pins sdk/android/README.md 'net.kyberware:kyberware-sdk:…' 'net[.]kyberware:kyberware-sdk:' '[0-9A-Za-z.+-]*' ''
-pins sdk/ios/README.md 'exact: "…"' 'exact:[[:space:]]*"' '[^"]*' '"'
-
-# ---- documentation -------------------------------------------------------------------------------------------------
-pins README.md 'charts/kyberware --version …' 'charts/kyberware[[:space:]]+--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''
-if present README.md; then
-  while IFS= read -r status; do
-    if [[ $status != *"\`$release\`"* ]]; then
-      fail README.md "the status line must name \`$release\`: '$status'"
-    fi
-  done < <(sed 's/\r$//' README.md | grep -E '^> \*\*Status:' || true)
-fi
-line docs/cli.md "version=$release"
-line docs/cli.md "\$version = '$release'"
-for file in docs/cli.md README.md; do
-  # Literal versions only: one that starts with a digit (`$version` and `<version>` are not literal).
-  pins "$file" 'kyberware-cli-<version>-' 'kyberware-cli-' '[0-9][0-9A-Za-z.+-]*' '-(windows|linux|macos)-' optional
-  pins "$file" '/releases/download/v<version>/' '/releases/download/v' '[0-9][0-9A-Za-z.+-]*' '/' optional
-done
-if present CHANGELOG.md; then
-  if ! grep -qE "^## \[${release//./[.]}\] - [0-9]{4}-[0-9]{2}-[0-9]{2}[[:space:]]*$" CHANGELOG.md; then
-    fail CHANGELOG.md "no dated section '## [$release] - YYYY-MM-DD'"
-  fi
-fi
-line CHANGELOG.md "[$release]: https://github.com/$repo/releases/tag/v$release"
 
 if [ "$failed" -eq 0 ]; then
-  echo "Version files pin $release."
+  if [ "$source" = "$release" ]; then
+    echo "Version files pin $release."
+  else
+    echo "Version files pin $release; the sources are at $source."
+  fi
 fi
 exit "$failed"

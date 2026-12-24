@@ -111,6 +111,10 @@ public sealed record LinkWriteOutcome(
 /// redirect target never comes from the request being served: by the time the edge reads a target,
 /// an operator has stored it and the safety pipeline has passed it.
 /// </para>
+/// <para>
+/// The audit entry is written here as well, with the row it is about and in the same transaction.
+/// Validation stays outside of that transaction, because it reaches out to other services.
+/// </para>
 /// </remarks>
 public sealed class LinkWriteService
 {
@@ -139,6 +143,7 @@ public sealed class LinkWriteService
     private readonly IUrlSafetyChecker _safety;
     private readonly SnowflakeIdGenerator _ids;
     private readonly LinkTemplateStore _templates;
+    private readonly AuditLogWriter _audit;
     private readonly TimeProvider _timeProvider;
 
     /// <summary>Creates the service.</summary>
@@ -149,6 +154,7 @@ public sealed class LinkWriteService
     /// <param name="safety">The target URL safety pipeline.</param>
     /// <param name="ids">Mints the time-ordered link identifier before the insert.</param>
     /// <param name="templates">Campaign templates, which prefill a new link.</param>
+    /// <param name="audit">The administrative audit trail.</param>
     /// <param name="timeProvider">Clock, for the instant a webhook event reports.</param>
     public LinkWriteService(
         LinkRepository links,
@@ -158,6 +164,7 @@ public sealed class LinkWriteService
         IUrlSafetyChecker safety,
         SnowflakeIdGenerator ids,
         LinkTemplateStore templates,
+        AuditLogWriter audit,
         TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(links);
@@ -167,6 +174,7 @@ public sealed class LinkWriteService
         ArgumentNullException.ThrowIfNull(safety);
         ArgumentNullException.ThrowIfNull(ids);
         ArgumentNullException.ThrowIfNull(templates);
+        ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         _links = links;
@@ -176,10 +184,11 @@ public sealed class LinkWriteService
         _safety = safety;
         _ids = ids;
         _templates = templates;
+        _audit = audit;
         _timeProvider = timeProvider;
     }
 
-    /// <summary>Creates one link.</summary>
+    /// <summary>Creates one link and records it in the audit trail.</summary>
     /// <param name="request">The link to create.</param>
     /// <param name="caller">The authenticated operator, recorded on the first revision.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -313,10 +322,23 @@ public sealed class LinkWriteService
 
         try
         {
-            await _links.AddAsync(
-                link,
-                caller.ActorId,
-                stored => Announce(WebhookEventTypes.LinkCreated, stored),
+            await _audit.RecordAsync(
+                token => _links.AddAsync(
+                    link,
+                    caller.ActorId,
+                    stored => Announce(WebhookEventTypes.LinkCreated, stored),
+                    token),
+                stored => AdministrativeAudit.Entry(
+                    caller,
+                    AuditActions.LinkCreated,
+                    AuditActions.LinkSubject,
+                    stored.Id.ToString(CultureInfo.InvariantCulture),
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["slug"] = stored.Slug,
+                        ["host"] = domain.Host,
+                        ["domain_id"] = stored.DomainId.ToString(),
+                    }),
                 cancellationToken);
         }
         catch (DbUpdateException exception) when (IsUniqueViolation(exception))
@@ -335,10 +357,13 @@ public sealed class LinkWriteService
         return LinkWriteOutcome.Success(link, domain.Host);
     }
 
-    /// <summary>Applies a partial change to a link and appends its revision.</summary>
+    /// <summary>
+    /// Applies a partial change to a link, appends its revision and records it in the audit trail.
+    /// </summary>
     /// <param name="id">The link identifier.</param>
     /// <param name="request">The fields to change.</param>
     /// <param name="caller">The authenticated operator.</param>
+    /// <param name="describe">Describes the change for the audit trail, from the link as stored.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The stored link, or why it could not be stored.</returns>
     /// <remarks>
@@ -350,10 +375,12 @@ public sealed class LinkWriteService
         long id,
         UpdateLinkRequest request,
         KyberwareCaller caller,
+        Func<Link, AuditLogEntry> describe,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(caller);
+        ArgumentNullException.ThrowIfNull(describe);
 
         Link? link = await _links.GetAsync(id, includeQuarantined: false, cancellationToken);
 
@@ -485,14 +512,25 @@ public sealed class LinkWriteService
         link.StartsAt = request.StartsAt ?? link.StartsAt;
         link.ExpiresAt = request.ExpiresAt ?? link.ExpiresAt;
         link.ExpiredUrl = request.ExpiredUrl is null ? link.ExpiredUrl : Trim(request.ExpiredUrl);
+        int readVersion = link.Version;
 
         try
         {
-            await _links.UpdateAsync(
-                link,
-                caller.ActorId,
-                request.ChangeNote,
-                stored => Announce(WebhookEventTypes.LinkUpdated, stored),
+            await _audit.RecordAsync(
+                token =>
+                {
+                    // The repository counts the version up on this instance. A replay has to be guarded
+                    // by the version that was read, not by the one a failed attempt left behind.
+                    link.Version = readVersion;
+
+                    return _links.UpdateAsync(
+                        link,
+                        caller.ActorId,
+                        request.ChangeNote,
+                        stored => Announce(WebhookEventTypes.LinkUpdated, stored),
+                        token);
+                },
+                _ => describe(link),
                 cancellationToken);
         }
         catch (DbUpdateConcurrencyException)

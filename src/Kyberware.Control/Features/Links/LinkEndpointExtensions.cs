@@ -151,9 +151,11 @@ public static class LinkEndpointExtensions
             .WithIdempotency()
             .WithName("DeleteLink")
             .WithSummary("Removes a link created by mistake.")
+            .WithDescription("A link with an abuse report stays until every report is rejected or resolved.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         links.MapGet("/{id}/versions", ListLinks.GetVersionsAsync)
             .RequireAuthorization(KyberwarePolicies.LinksRead)

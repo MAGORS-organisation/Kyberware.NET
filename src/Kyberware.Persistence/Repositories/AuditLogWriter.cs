@@ -51,50 +51,46 @@ public sealed class AuditLogWriter : IAuditLogWriter
         _timeProvider = timeProvider;
     }
 
-    /// <summary>
-    /// Records an administrative operation.
-    /// </summary>
-    /// <param name="action">What was done, for example <c>link.created</c>.</param>
-    /// <param name="subjectType">Kind of object acted upon, for example <c>link</c>.</param>
-    /// <param name="subjectId">Identifier of that object, as text.</param>
-    /// <param name="actorType">Kind of actor: <c>user</c>, <c>api_key</c> or <c>system</c>.</param>
-    /// <param name="actorId">The operator, or <see langword="null"/> for the system itself.</param>
-    /// <param name="metadataJson">Details of the change as a JSON object, or <see langword="null"/>.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The written entry.</returns>
-    /// <exception cref="ArgumentException">The metadata is not a JSON object, or carries a key that
-    /// would identify an end user.</exception>
-    public async Task<AuditLogEntry> WriteAsync(
-        string action,
-        string subjectType,
-        string subjectId,
-        string actorType,
-        Guid? actorId,
-        string? metadataJson,
+    /// <inheritdoc />
+    /// <exception cref="ArgumentException">
+    /// The entry is incomplete, its metadata is not a JSON object, or the metadata carries a key that
+    /// would identify an end user. The change is undone.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// The context already holds changes that are not saved. An attempt starts with an empty change
+    /// tracker, so they would be dropped while the entry says that they were made.
+    /// </exception>
+    public Task<TResult> RecordAsync<TResult>(
+        Func<CancellationToken, Task<TResult>> change,
+        Func<TResult, AuditLogEntry?> describe,
         CancellationToken cancellationToken)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(action);
-        ArgumentException.ThrowIfNullOrWhiteSpace(subjectType);
-        ArgumentException.ThrowIfNullOrWhiteSpace(subjectId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(actorType);
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(describe);
 
-        string metadata = metadataJson ?? "{}";
-        ValidateMetadata(metadata, nameof(metadataJson));
-
-        AuditLogEntry entry = new()
+        if (_db.Database.CurrentTransaction is null && _db.ChangeTracker.HasChanges())
         {
-            ActorId = actorId,
-            ActorType = actorType,
-            Action = action,
-            SubjectType = subjectType,
-            SubjectId = subjectId,
-            Metadata = metadata,
-            OccurredAt = _timeProvider.GetUtcNow(),
-        };
+            throw new InvalidOperationException(
+                "The context holds changes made before the recorded change. Make them inside it.");
+        }
 
-        _db.AuditLog.Add(entry);
-        await _db.SaveChangesAsync(cancellationToken);
-        return entry;
+        return _db.InTransactionAsync(
+            async token =>
+            {
+                TResult result = await change(token);
+
+                if (describe(result) is AuditLogEntry entry)
+                {
+                    Validate(entry);
+                    entry.OccurredAt = _timeProvider.GetUtcNow();
+
+                    _db.AuditLog.Add(entry);
+                    await _db.SaveChangesAsync(token);
+                }
+
+                return result;
+            },
+            cancellationToken);
     }
 
     /// <summary>Reads the audit trail of the tenant in scope, newest first.</summary>
@@ -130,27 +126,32 @@ public sealed class AuditLogWriter : IAuditLogWriter
     }
 
     /// <summary>
-    /// Refuses metadata that is not a JSON object or that carries an end user identifier.
+    /// Refuses an entry that is incomplete, and metadata that is not a JSON object or that carries an end
+    /// user identifier.
     /// </summary>
-    /// <param name="metadataJson">The candidate document.</param>
-    /// <param name="parameterName">Name of the offending parameter, for the exception.</param>
-    /// <exception cref="ArgumentException">The document is unusable.</exception>
+    /// <param name="entry">The entry about to be written.</param>
+    /// <exception cref="ArgumentException">The entry is unusable.</exception>
     /// <remarks>
     /// The invariant — that the audit trail never contains data about an end user — is
     /// worth nothing if it depends on every caller remembering it. This is the enforcement, checked
     /// on the way in, where the caller still knows what it was trying to write.
     /// </remarks>
-    private static void ValidateMetadata(string metadataJson, string parameterName)
+    private static void Validate(AuditLogEntry entry)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(entry.Action);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entry.SubjectType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entry.SubjectId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entry.ActorType);
+
         JsonDocument document;
         try
         {
-            document = JsonDocument.Parse(metadataJson);
+            document = JsonDocument.Parse(entry.Metadata);
         }
         catch (JsonException exception)
         {
             throw new ArgumentException(
-                "Audit metadata must be a JSON document.", parameterName, exception);
+                "Audit metadata must be a JSON document.", nameof(entry), exception);
         }
 
         using (document)
@@ -158,7 +159,7 @@ public sealed class AuditLogWriter : IAuditLogWriter
             if (document.RootElement.ValueKind != JsonValueKind.Object)
             {
                 throw new ArgumentException(
-                    "Audit metadata must be a JSON object.", parameterName);
+                    "Audit metadata must be a JSON object.", nameof(entry));
             }
 
             foreach (JsonProperty property in document.RootElement.EnumerateObject())
@@ -173,7 +174,7 @@ public sealed class AuditLogWriter : IAuditLogWriter
                                 $"Audit metadata must not carry '{property.Name}': the audit trail " +
                                 $"is immutable and therefore may never contain data about an end " +
                                 $"user."),
-                            parameterName);
+                            nameof(entry));
                     }
                 }
             }

@@ -298,15 +298,9 @@ public static class LinkTemplates
         }
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
-        Campaign campaign = await templates.CreateAsync(name, ToDocument(request), cancellationToken);
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.TemplateCreated,
-            AuditActions.TemplateSubject,
-            campaign.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["name"] = name },
+        Campaign campaign = await audit.RecordAsync(
+            token => templates.CreateAsync(name, ToDocument(request), token),
+            stored => Describe(caller, AuditActions.TemplateCreated, stored),
             cancellationToken);
 
         return TypedResults.Created(
@@ -347,24 +341,14 @@ public static class LinkTemplates
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
-        Campaign? campaign =
-            await templates.UpdateAsync(id, name, ToDocument(request), cancellationToken);
-
-        if (campaign is null)
-        {
-            return KyberwareProblem.NotFound("There is no template with that identifier.");
-        }
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.TemplateUpdated,
-            AuditActions.TemplateSubject,
-            campaign.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["name"] = name },
+        Campaign? campaign = await audit.RecordAsync(
+            token => templates.UpdateAsync(id, name, ToDocument(request), token),
+            stored => stored is null ? null : Describe(caller, AuditActions.TemplateUpdated, stored),
             cancellationToken);
 
-        return TypedResults.Ok(Project(campaign));
+        return campaign is null
+            ? KyberwareProblem.NotFound("There is no template with that identifier.")
+            : TypedResults.Ok(Project(campaign));
     }
 
     /// <summary>Removes a template.</summary>
@@ -392,22 +376,30 @@ public static class LinkTemplates
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
-        if (!await templates.RemoveAsync(id, cancellationToken))
-        {
-            return KyberwareProblem.NotFound("There is no template with that identifier.");
-        }
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.TemplateDeleted,
-            AuditActions.TemplateSubject,
-            id.ToString(),
-            metadata: null,
+        bool removed = await audit.RecordAsync(
+            token => templates.RemoveAsync(id, token),
+            done => done
+                ? AdministrativeAudit.Entry(caller, AuditActions.TemplateDeleted, AuditActions.TemplateSubject, id.ToString())
+                : null,
             cancellationToken);
 
-        return TypedResults.NoContent();
+        return removed
+            ? TypedResults.NoContent()
+            : KyberwareProblem.NotFound("There is no template with that identifier.");
     }
+
+    /// <summary>Describes a write of a template for the audit trail.</summary>
+    /// <param name="caller">The authenticated caller.</param>
+    /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
+    /// <param name="campaign">The stored row.</param>
+    /// <returns>The entry.</returns>
+    private static AuditLogEntry Describe(KyberwareCaller caller, string action, Campaign campaign) =>
+        AdministrativeAudit.Entry(
+            caller,
+            action,
+            AuditActions.TemplateSubject,
+            campaign.Id.ToString(),
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["name"] = campaign.Name });
 
     /// <summary>Projects a campaign row as a template.</summary>
     /// <param name="campaign">The stored row.</param>

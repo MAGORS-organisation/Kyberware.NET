@@ -294,6 +294,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
                 WindowSeconds = 3600,
                 Evidence = """{"strategy":"install_referrer"}""",
             },
+            announce: null,
             Ct);
 
         Assert.Equal(AttributionOutcome.Created, write.Outcome);
@@ -432,32 +433,6 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         Assert.Single(read);
         Assert.Equal(["link.created", "attribution.created"], read[0].EventTypes);
         Assert.Equal([7, 7, 7], read[0].SecretEncrypted);
-    }
-
-    [RequiresDockerFact]
-    public async Task AuditLogWriter_RoundTripsAnEntryAndItsJsonbMetadata()
-    {
-        Guid tenantId = await TestSeed.TenantAsync(Database, "audit-rt", cancellationToken: Ct);
-
-        await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
-        AuditLogWriter audit = scope.Resolve<AuditLogWriter>();
-
-        AuditLogEntry entry = await audit.WriteAsync(
-            "link.created",
-            "link",
-            "7000000000000001",
-            "api_key",
-            actorId: null,
-            """{"slug":"summer"}""",
-            Ct);
-
-        Assert.NotEqual(Guid.Empty, entry.Id);
-
-        IReadOnlyList<AuditLogEntry> read = await audit.ReadAsync("link", "7000000000000001", 10, Ct);
-
-        Assert.Single(read);
-        Assert.Equal("link.created", read[0].Action);
-        Assert.Equal("""{"slug": "summer"}""", read[0].Metadata);
     }
 
     [RequiresDockerFact]

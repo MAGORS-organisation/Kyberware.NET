@@ -150,55 +150,38 @@ internal sealed class FakeAttributionStore : IAttributionStore
     public Task<AttributionRecord?> FindAttributionByInstallAsync(Guid installRowId, CancellationToken cancellationToken) =>
         Task.FromResult(_attributions.Find(record => record.InstallId == installRowId));
 
-    public Task<AttributionWriteResult> TryCreateAttributionAsync(
-        AttributionRecord record,
-        CancellationToken cancellationToken)
+    private AttributionWriteResult Create(AttributionRecord record)
     {
-        ArgumentNullException.ThrowIfNull(record);
-
         AttributionRecord? forInstall = _attributions.Find(existing => existing.InstallId == record.InstallId);
 
         if (forInstall is not null)
         {
-            return Task.FromResult(new AttributionWriteResult(AttributionOutcome.AlreadyAttributed, forInstall));
+            return new AttributionWriteResult(AttributionOutcome.AlreadyAttributed, forInstall);
         }
 
-        if (record.ClickId is { Length: > 0 } clickId &&
-            _attributions.Exists(existing => string.Equals(existing.ClickId, clickId, StringComparison.Ordinal)))
+        if (IsClaimed(record.ClickId))
         {
-            return Task.FromResult(new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null));
+            return new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null);
         }
 
         record.Id = Guid.NewGuid();
         _attributions.Add(record);
 
-        return Task.FromResult(new AttributionWriteResult(AttributionOutcome.Created, record));
+        return new AttributionWriteResult(AttributionOutcome.Created, record);
     }
 
-    public Task<AttributionWriteResult> TryUpgradeNoneAttributionAsync(
-        AttributionRecord replacement,
-        CancellationToken cancellationToken)
+    private AttributionWriteResult ReplaceNone(AttributionRecord replacement)
     {
-        ArgumentNullException.ThrowIfNull(replacement);
-
         AttributionRecord? stored = _attributions.Find(existing => existing.InstallId == replacement.InstallId);
 
-        if (stored is null)
+        if (stored is not null && !string.Equals(stored.MatchType, "none", StringComparison.Ordinal))
         {
-            return TryCreateAttributionAsync(replacement, cancellationToken);
+            return new AttributionWriteResult(AttributionOutcome.AlreadyAttributed, stored);
         }
 
-        if (!string.Equals(stored.MatchType, "none", StringComparison.Ordinal))
+        if (stored is null || IsClaimed(replacement.ClickId))
         {
-            return Task.FromResult(new AttributionWriteResult(AttributionOutcome.AlreadyAttributed, stored));
-        }
-
-        if (replacement.ClickId is { Length: > 0 } clickId &&
-            _attributions.Exists(existing =>
-                existing.Id != stored.Id &&
-                string.Equals(existing.ClickId, clickId, StringComparison.Ordinal)))
-        {
-            return Task.FromResult(new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, stored));
+            return new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null);
         }
 
         stored.ClickId = replacement.ClickId;
@@ -209,66 +192,95 @@ internal sealed class FakeAttributionStore : IAttributionStore
         stored.WindowSeconds = replacement.WindowSeconds;
         stored.Evidence = replacement.Evidence;
 
-        return Task.FromResult(new AttributionWriteResult(AttributionOutcome.Created, stored));
+        return new AttributionWriteResult(AttributionOutcome.Created, stored);
     }
 
+    private bool IsClaimed(string? clickId) =>
+        !string.IsNullOrEmpty(clickId)
+        && _attributions.Exists(existing => string.Equals(existing.ClickId, clickId, StringComparison.Ordinal));
+
     /// <summary>
-    /// Writes the attribution and, when it is created, its outbox event in one step, as
-    /// <c>EfAttributionStore</c> does inside one transaction. The claim code is left to the caller.
+    /// Spends the claim code and writes the attribution, its outbox event or the refusal in one step,
+    /// as <c>EfAttributionStore</c> does inside one transaction.
     /// </summary>
-    public async Task<AttributionCommitResult> TryCreateAttributionAtomicAsync(
+    public Task<AttributionCommitResult> TryCreateAttributionAtomicAsync(
         AttributionRecord record,
+        AttributionRecord? refusal,
         ClaimCodeRecord? claimCode,
         string eventType,
         DateTimeOffset now,
         Func<AttributionRecord, string>? buildOutboxPayloadJson,
-        CancellationToken cancellationToken) =>
-        WithOutbox(await TryCreateAttributionAsync(record, cancellationToken), eventType, buildOutboxPayloadJson);
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+
+        return Task.FromResult(Decide(() => Create(record), refusal, claimCode, eventType, now, buildOutboxPayloadJson));
+    }
 
     /// <summary>The upgrade counterpart of <see cref="TryCreateAttributionAtomicAsync"/>.</summary>
-    public async Task<AttributionCommitResult> TryUpgradeNoneAttributionAtomicAsync(
+    public Task<AttributionCommitResult> TryUpgradeNoneAttributionAtomicAsync(
         AttributionRecord replacement,
         ClaimCodeRecord? claimCode,
         string eventType,
         DateTimeOffset now,
         Func<AttributionRecord, string>? buildOutboxPayloadJson,
-        CancellationToken cancellationToken) =>
-        WithOutbox(await TryUpgradeNoneAttributionAsync(replacement, cancellationToken), eventType, buildOutboxPayloadJson);
-
-    private AttributionCommitResult WithOutbox(
-        AttributionWriteResult write,
-        string eventType,
-        Func<AttributionRecord, string>? buildOutboxPayloadJson)
+        CancellationToken cancellationToken)
     {
-        bool persisted = false;
+        ArgumentNullException.ThrowIfNull(replacement);
 
-        if (write.Outcome == AttributionOutcome.Created && write.Record is { } created && buildOutboxPayloadJson is not null)
-        {
-            OutboxEvents.Add((created.TenantId, eventType, buildOutboxPayloadJson(created)));
-            persisted = true;
-        }
-
-        return new AttributionCommitResult(write, persisted, ClaimCodeConsumed: false);
+        return Task.FromResult(Decide(() => ReplaceNone(replacement), refusal: null, claimCode, eventType, now, buildOutboxPayloadJson));
     }
 
-    public Task<ClaimCodeRecord?> FindClaimCodeAsync(byte[] codeHash, CancellationToken cancellationToken) =>
-        Task.FromResult(_claimCodes.Find(record => record.CodeHash.AsSpan().SequenceEqual(codeHash)));
+    private AttributionCommitResult Decide(
+        Func<AttributionWriteResult> write,
+        AttributionRecord? refusal,
+        ClaimCodeRecord? claimCode,
+        string eventType,
+        DateTimeOffset now,
+        Func<AttributionRecord, string>? buildOutboxPayloadJson)
+    {
+        bool spent = claimCode is not null && Spend(claimCode.Id, now);
 
-    public Task<bool> ConsumeClaimCodeAsync(Guid claimCodeId, DateTimeOffset consumedAt, CancellationToken cancellationToken)
+        AttributionWriteResult result = claimCode is null || spent
+            ? write()
+            : new AttributionWriteResult(AttributionOutcome.ClickAlreadyClaimed, Record: null);
+
+        if (result.Outcome == AttributionOutcome.ClickAlreadyClaimed && refusal is not null)
+        {
+            AttributionWriteResult refused = Create(refusal);
+
+            if (refused.Outcome == AttributionOutcome.AlreadyAttributed)
+            {
+                result = refused;
+            }
+        }
+
+        if (result.Outcome == AttributionOutcome.Created && result.Record is { } created && buildOutboxPayloadJson is not null)
+        {
+            OutboxEvents.Add((created.TenantId, eventType, buildOutboxPayloadJson(created)));
+        }
+
+        return new AttributionCommitResult(result, spent);
+    }
+
+    /// <summary>Mirrors the conditional UPDATE: only an unspent row changes.</summary>
+    private bool Spend(Guid claimCodeId, DateTimeOffset consumedAt)
     {
         ClaimCodeRecord? record = _claimCodes.Find(candidate => candidate.Id == claimCodeId);
 
-        // Mirrors the conditional UPDATE: only an unspent row changes.
         if (record is null || record.ConsumedAt is not null)
         {
-            return Task.FromResult(false);
+            return false;
         }
 
         ConsumedClaimCodes.Add(claimCodeId);
         record.ConsumedAt = consumedAt;
 
-        return Task.FromResult(true);
+        return true;
     }
+
+    public Task<ClaimCodeRecord?> FindClaimCodeAsync(byte[] codeHash, CancellationToken cancellationToken) =>
+        Task.FromResult(_claimCodes.Find(record => record.CodeHash.AsSpan().SequenceEqual(codeHash)));
 
     public Task<ClaimCodeRecord> AddClaimCodeAsync(ClaimCodeRecord record, CancellationToken cancellationToken)
     {

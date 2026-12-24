@@ -266,21 +266,22 @@ public static class BulkCreateLinks
             await cache.InvalidateHostAsync(host, cleanup.Token);
         }
 
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.LinkBulkImported,
-            AuditActions.LinkSubject,
-            "batch",
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["created"] = created.ToString(CultureInfo.InvariantCulture),
-                ["failed"] = failed.ToString(CultureInfo.InvariantCulture),
-                ["hosts"] = hosts.Count.ToString(CultureInfo.InvariantCulture),
-            },
+        // Every created link already has an entry of its own, stored with it. This one is about the
+        // batch, whose state change is the answer that a repeat of its idempotency key gets.
+        await audit.RecordAsync(
+            token => reservation.CompleteAsync(idempotency, created, failed, token),
+            _ => AdministrativeAudit.Entry(
+                caller,
+                AuditActions.LinkBulkImported,
+                AuditActions.LinkSubject,
+                "batch",
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["created"] = created.ToString(CultureInfo.InvariantCulture),
+                    ["failed"] = failed.ToString(CultureInfo.InvariantCulture),
+                    ["hosts"] = hosts.Count.ToString(CultureInfo.InvariantCulture),
+                }),
             cleanup.Token);
-
-        await reservation.CompleteAsync(idempotency, created, failed, cleanup.Token);
         await http.Response.Body.FlushAsync(cancellationToken);
 
         return Results.Empty;
@@ -458,8 +459,8 @@ public static class BulkCreateLinks
         /// <param name="created">How many links were created.</param>
         /// <param name="failed">How many rows failed.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
-        /// <returns>A task that completes when the summary has been stored.</returns>
-        internal async Task CompleteAsync(
+        /// <returns>The number of rows written: none without an idempotency key.</returns>
+        internal async Task<int> CompleteAsync(
             IdempotencyStore store,
             int created,
             int failed,
@@ -467,14 +468,14 @@ public static class BulkCreateLinks
         {
             if (Key is null)
             {
-                return;
+                return 0;
             }
 
             string summary = string.Create(
                 CultureInfo.InvariantCulture,
                 $"{{\"created\":{created},\"failed\":{failed}}}");
 
-            await store.CompleteAsync(
+            return await store.CompleteAsync(
                 Key,
                 Endpoint,
                 StatusCodes.Status200OK,

@@ -120,6 +120,72 @@ public sealed class LoginHintTests : IDisposable
         Assert.Equal("newsletter", outcome.Response.Params["utm_source"]);
     }
 
+    /// <summary>
+    /// The click is often not stored yet when the hint comes, and the URL of the hint then names the link. The stored
+    /// click can belong to another link, or to another tenant.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false, true)]
+    [InlineData(ConsentMode.AggregateOnly, false, false)]
+    [InlineData(null, true, false)]
+    public async Task TryLoginAsync_FollowsTheStoredClickAndNotTheUrlOfTheHint(
+        ConsentMode? clickedDomain,
+        bool clickOfAnotherTenant,
+        bool matches)
+    {
+        AddLink(77, "/clicked", clickedDomain);
+        AddLink(88, "/named", matches ? ConsentMode.AggregateOnly : null);
+        DateTimeOffset clickedAt = Now.AddMinutes(-5);
+        string clickId = _clickIds.New(clickedAt);
+        await _hints.RecordAsync(
+            new ClickLoginHint
+            {
+                Id = Guid.NewGuid(),
+                TenantId = TenantA,
+                LoginKeyHash = _loginKeys.Hash("buyer-77"),
+                ClickId = clickId,
+                LinkId = 88,
+                DeeplinkPath = "/named",
+                OccurredAt = clickedAt,
+                ExpiresAt = Now.AddHours(24),
+            },
+            CancellationToken.None);
+        _clicks.Add(new ClickRecord
+        {
+            Id = Guid.NewGuid(),
+            OccurredAt = clickedAt,
+            TenantId = clickOfAnotherTenant ? TenantB : TenantA,
+            LinkId = 77,
+            ClickId = clickId,
+        });
+
+        ResolveOutcome outcome = await CreateEngine(_clicks, _hints).ExecuteAsync(
+            new ResolveRequestDto
+            {
+                InstallId = "inst-stored-click-01",
+                Platform = "ios",
+                LoginKey = "buyer-77",
+                Consent = new ConsentDto { Analytics = true, Attribution = true, Ts = Now },
+            },
+            CallerA,
+            IPAddress.Parse("203.0.113.13"),
+            CancellationToken.None);
+
+        Assert.Equal(matches, outcome.Response!.Matched);
+        Assert.Equal(matches ? "77" : null, outcome.Response.Link?.Id);
+        Assert.Equal(matches ? "/clicked" : null, outcome.Response.Link?.DeeplinkPath);
+        Assert.Equal(matches ? clickId : null, Assert.Single(_store.Attributions).ClickId);
+
+        void AddLink(long id, string path, ConsentMode? domain) => _store.AddLink(new AttributedLink(
+            id,
+            TenantA,
+            path,
+            Campaign: null,
+            Title: null,
+            ReadOnlyDictionary<string, string>.Empty,
+            DomainConsentMode: domain));
+    }
+
     [Fact]
     public async Task TryLoginAsync_DoesNotScanClickStreamCandidates_WhenNoHintExists()
     {
@@ -263,6 +329,38 @@ public sealed class LoginHintTests : IDisposable
         // unknown. One domain of the tenant forbids the linkage, so the hint must not be stored.
         _store.AddDomainConsentOverride(TenantA, ConsentMode.AggregateOnly);
         string clickId = _clickIds.New(Now.AddMinutes(-1));
+        using var limiters = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions()));
+
+        (int statusCode, LoginHintResponseDto? response) = await InvokeRecordLoginHintAsync(
+            new LoginHintRequestDto
+            {
+                LoginKey = "eu-user",
+                ClickId = clickId,
+                Consent = new ConsentDto { Analytics = true, Attribution = true, Ts = Now },
+            },
+            CallerA,
+            limiters);
+
+        Assert.Equal(StatusCodes.Status202Accepted, statusCode);
+        Assert.NotNull(response);
+        Assert.False(response.Accepted);
+        Assert.Empty(_hints.Recorded);
+    }
+
+    [Fact]
+    public async Task PostLoginHints_DeclinesStorage_WhenTheClickedLinkIsGoneAndATenantDomainIsStricter()
+    {
+        // The click is stored, but its link has been quarantined or deleted since, so it is not found.
+        _store.AddDomainConsentOverride(TenantA, ConsentMode.AggregateOnly);
+        string clickId = _clickIds.New(Now.AddMinutes(-1));
+        _clicks.Add(new ClickRecord
+        {
+            Id = Guid.NewGuid(),
+            OccurredAt = Now.AddMinutes(-1),
+            TenantId = TenantA,
+            LinkId = 404,
+            ClickId = clickId,
+        });
         using var limiters = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions()));
 
         (int statusCode, LoginHintResponseDto? response) = await InvokeRecordLoginHintAsync(

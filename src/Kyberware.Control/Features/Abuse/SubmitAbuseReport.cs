@@ -1,10 +1,8 @@
 using System.Globalization;
-using System.Text.Json;
 
 using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
-using Kyberware.Domain.Serialization;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
@@ -139,12 +137,33 @@ public static class SubmitAbuseReport
 
         byte[]? reporterHash = hasher.Hash(request.ReporterEmail);
 
-        AbuseReport? stored = await reports.CreateReportAsync(
-            located.LinkId,
-            reason,
-            request.Details,
-            reporterHash,
-            cancellationToken);
+        AbuseReport? stored;
+
+        // The entry belongs in the trail of the tenant whose link was reported.
+        using (tenantContext.BeginScope(located.TenantId))
+        {
+            stored = await audit.RecordAsync(
+                token => reports.CreateReportAsync(
+                    located.LinkId,
+                    reason,
+                    request.Details,
+                    reporterHash,
+                    token),
+                report => report is null
+                    ? null
+                    : AdministrativeAudit.Entry(
+                        RequestActor.System,
+                        "abuse_report.received",
+                        "abuse_report",
+                        report.Id.ToString(),
+                        new Dictionary<string, string>(StringComparer.Ordinal)
+                        {
+                            ["reason"] = reason,
+                            ["link_id"] = report.LinkId.ToString(CultureInfo.InvariantCulture),
+                            ["has_reporter_contact"] = reporterHash is null ? "false" : "true",
+                        }),
+                cancellationToken);
+        }
 
         if (stored is null)
         {
@@ -158,25 +177,6 @@ public static class SubmitAbuseReport
                 Status = AbuseReasonNames.StatusNew,
                 CreatedAt = now,
             });
-        }
-
-        using (tenantContext.BeginScope(located.TenantId))
-        {
-            Dictionary<string, string> metadata = new(StringComparer.Ordinal)
-            {
-                ["reason"] = reason,
-                ["link_id"] = stored.LinkId.ToString(CultureInfo.InvariantCulture),
-                ["has_reporter_contact"] = reporterHash is null ? "false" : "true",
-            };
-
-            await audit.WriteAsync(
-                "abuse_report.received",
-                "abuse_report",
-                stored.Id.ToString(),
-                "system",
-                actorId: null,
-                JsonSerializer.Serialize(metadata, KyberwareDomainJsonContext.Default.DictionaryStringString),
-                cancellationToken);
         }
 
         metrics.ReportAccepted(reason, matched: true);

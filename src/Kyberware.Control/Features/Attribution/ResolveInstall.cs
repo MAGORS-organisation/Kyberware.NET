@@ -63,8 +63,8 @@ public sealed record ResolveOutcome(ResolveResponseDto? Response, ClaimCodeStatu
 ///     <description>
 ///     <b>One click, one install.</b> The second installation to present the same click identifier
 ///     is told <c>none</c>. That is enforced by the partial unique index on
-///     <c>attributions(click_id)</c> plus the transaction in
-///     <see cref="AttributionRepository"/> — not by a check in this class, which could lose a race.
+///     <c>attributions(click_id)</c>, whose verdict <see cref="AttributionRepository"/> translates —
+///     not by a check in this class, which could lose a race.
 ///     </description>
 ///   </item>
 /// </list>
@@ -254,27 +254,40 @@ public sealed partial class ResolveInstall
             return new ResolveOutcome(Response: null, claimCodeError);
         }
 
-        // Enforce per-domain consent override once the matched link's domain is known.
-        if (outcome.Result.Matched && outcome.Result.LinkId is long matchedLinkId)
+        // The domain of the clicked link can be stricter than the tenant. When the link is not found, because it is
+        // quarantined or deleted or because nothing names it, the strictest domain of the tenant decides.
+        if (outcome.Result.Matched)
         {
-            AttributedLink? matchedLink = await _store.FindLinkAsync(matchedLinkId, cancellationToken);
-            if (matchedLink?.DomainConsentMode is { } domainOverride)
+            AttributedLink? matchedLink = outcome.Result.LinkId is long matchedLinkId
+                ? await _store.FindLinkAsync(matchedLinkId, cancellationToken)
+                : null;
+            ConsentMode? domainOverride = matchedLink is null
+                ? await _store.GetStrictestDomainConsentModeAsync(caller.TenantId, cancellationToken)
+                : matchedLink.DomainConsentMode;
+            ConsentDecision domainConsent = ConsentGate.Evaluate(tenantMode, domainOverride, signal);
+
+            if (!domainConsent.AllowClickIdLinking)
             {
-                ConsentDecision domainConsent = ConsentGate.Evaluate(tenantMode, domainOverride, signal);
-                if (!domainConsent.AllowClickIdLinking)
-                {
-                    decision = domainConsent;
-                    outcome = new StrategyOutcome(
-                        AttributionResult.NoMatch(AttributionReasons.ConsentMissing),
-                        MatchedClickId: null,
-                        WindowSeconds: ConsentRetryWindowSeconds(),
-                        ClaimCode: null,
-                        ClaimCodeError: null);
-                }
+                decision = domainConsent;
+                outcome = new StrategyOutcome(
+                    AttributionResult.NoMatch(AttributionReasons.ConsentMissing),
+                    MatchedClickId: null,
+                    WindowSeconds: ConsentRetryWindowSeconds(),
+                    ClaimCode: null,
+                    ClaimCodeError: null);
             }
         }
 
-        await KeepReferrerAsync(install, decision.AllowClickIdLinking ? consentedReferrer : null, cancellationToken);
+        // The domain of the click in the referrer is known only when the referrer is the match. Any other referrer
+        // can name a click too, because a routing rule can put the click identifier under any key.
+        bool keepReferrer = decision.AllowClickIdLinking;
+        if (keepReferrer && consentedReferrer is not null && outcome.Result.MatchType != MatchType.InstallReferrer)
+        {
+            ConsentMode? strictest = await _store.GetStrictestDomainConsentModeAsync(caller.TenantId, cancellationToken);
+            keepReferrer = ConsentGate.Evaluate(tenantMode, strictest, signal).AllowClickIdLinking;
+        }
+
+        await KeepReferrerAsync(install, keepReferrer ? consentedReferrer : null, cancellationToken);
 
         AttributionResult result = Enrich(outcome.Result, decision);
 
@@ -471,7 +484,7 @@ public sealed partial class ResolveInstall
                 DateTimeOffset occurredAt = hint.OccurredAt;
                 string? deeplinkPath = hint.DeeplinkPath;
 
-                if (linkId is null && _clickIds.TryDecode(hint.ClickId, out DateTimeOffset clickAt, out _))
+                if (_clickIds.TryDecode(hint.ClickId, out DateTimeOffset clickAt, out _))
                 {
                     ClickRecord? click = await _clicks.FindByClickIdAsync(
                         hint.ClickId,
@@ -479,11 +492,20 @@ public sealed partial class ResolveInstall
                         clickAt.AddMinutes(1),
                         cancellationToken);
 
-                    if (click is not null && click.TenantId == caller.TenantId)
+                    if (click is not null && click.TenantId != caller.TenantId)
                     {
+                        return Refused(strategy, AttributionReasons.ForeignTenant);
+                    }
+
+                    // The click is often not stored yet when the hint comes, and the URL of the hint can name another
+                    // link. The stored click knows its link, and the path of the hint belongs to the link of the hint.
+                    if (click is not null)
+                    {
+                        deeplinkPath = !string.IsNullOrWhiteSpace(click.DeeplinkPath) ? click.DeeplinkPath
+                            : click.LinkId == (hint.LinkId ?? click.LinkId) ? hint.DeeplinkPath
+                            : null;
                         linkId = click.LinkId;
                         occurredAt = click.OccurredAt;
-                        deeplinkPath ??= click.DeeplinkPath;
                     }
                 }
 
@@ -555,12 +577,14 @@ public sealed partial class ResolveInstall
             return Refused(strategy, AttributionReasons.ForeignTenant);
         }
 
-        // Claim codes are consumed inside the attribution commit transaction (or after commit on
-        // non-transactional test fakes), so a transient database error never burns a valid code.
-        // The partial unique index on attributions(click_id) guarantees at most one winner.
+        // Inspected here, spent by the store in the transaction of the decision, so a database error
+        // never burns a valid code. The partial unique index on attributions(click_id) guarantees at
+        // most one winner.
         AttributionEvidence evidence = new AttributionEvidence(strategy)
             .With(AttributionEvidence.ClickOccurredAtKey, record.CreatedAt)
             .With(AttributionEvidence.WindowSecondsKey, (long)_options.ClaimCode.Ttl.TotalSeconds);
+
+        long? linkId = record.LinkId;
 
         // Preserve any per-rule deeplink_path override recorded on the click event (ClaimCodeRecord
         // itself has no deeplink_path column).
@@ -574,11 +598,21 @@ public sealed partial class ResolveInstall
                 clickAt + half,
                 cancellationToken);
 
-            if (click is not null
-                && click.TenantId == caller.TenantId
-                && !string.IsNullOrWhiteSpace(click.DeeplinkPath))
+            if (click is not null && click.TenantId != caller.TenantId)
             {
-                _ = evidence.With(ClickExtraKeys.DeeplinkPath, click.DeeplinkPath);
+                return Refused(strategy, AttributionReasons.ForeignTenant);
+            }
+
+            if (click is not null)
+            {
+                // The stored click knows its link. The server of a customer can leave the link out or name a wrong one.
+                // The domain of the click would then not decide about the consent.
+                linkId = click.LinkId;
+
+                if (!string.IsNullOrWhiteSpace(click.DeeplinkPath))
+                {
+                    _ = evidence.With(ClickExtraKeys.DeeplinkPath, click.DeeplinkPath);
+                }
             }
         }
 
@@ -588,7 +622,7 @@ public sealed partial class ResolveInstall
             MatchType = MatchType.ClaimCode,
             Confidence = DeterministicConfidence,
             ClickId = record.ClickId,
-            LinkId = record.LinkId,
+            LinkId = linkId,
             Evidence = evidence.ToDictionary(),
         };
 
@@ -737,23 +771,18 @@ public sealed partial class ResolveInstall
                 upgraded => BuildAttributionPayloadJson(upgraded, install, caller),
                 cancellationToken);
 
+            CountRedemption(outcome, upgradeCommit);
+
             AttributionWriteResult upgrade = upgradeCommit.Write;
 
             if (upgrade.Outcome != AttributionOutcome.Created || upgrade.Record is null)
             {
-                if (!upgradeCommit.ClaimCodeConsumed
-                    && upgrade.Outcome is AttributionOutcome.ClickAlreadyClaimed or AttributionOutcome.AlreadyAttributed
-                    && outcome.ClaimCode is { } lostUpgradeCode)
-                {
-                    _ = await _claimCodes.TryConsumeAsync(lostUpgradeCode, cancellationToken);
-                }
+                // The click or the code is gone. When the same call, sent twice, is what took it, the
+                // installation has its match by now, so the answer is read again and not assumed.
+                AttributionRecord? current = upgrade.Record
+                    ?? await _store.FindAttributionByInstallAsync(install.Id, cancellationToken);
 
-                return await RespondAsync(upgrade.Record ?? stored, cancellationToken);
-            }
-
-            if (!upgradeCommit.ClaimCodeConsumed && outcome.ClaimCode is { } upgradedCode)
-            {
-                _ = await _claimCodes.TryConsumeAsync(upgradedCode, cancellationToken);
+                return await RespondAsync(current ?? stored, cancellationToken);
             }
 
             // attribution.created was written to the outbox inside the upgrade transaction.
@@ -764,48 +793,35 @@ public sealed partial class ResolveInstall
 
         AttributionCommitResult createCommit = await _store.TryCreateAttributionAtomicAsync(
             record,
+            result.Matched ? LostClaim(record) : null,
             result.Matched ? outcome.ClaimCode : null,
             WebhookEvents.AttributionCreated,
             now,
             result.Matched ? created => BuildAttributionPayloadJson(created, install, caller) : null,
             cancellationToken);
 
+        CountRedemption(outcome, createCommit);
+
         AttributionWriteResult write = createCommit.Write;
 
         switch (write.Outcome)
         {
             case AttributionOutcome.Created when write.Record is not null:
-                if (!createCommit.ClaimCodeConsumed && outcome.ClaimCode is { } redeemedCode)
-                {
-                    _ = await _claimCodes.TryConsumeAsync(redeemedCode, cancellationToken);
-                }
-
                 // A match wrote attribution.created to the outbox inside the create transaction.
                 _metrics.Decision(write.Record.MatchType, write.Record.Confidence);
 
                 return await RespondAsync(write.Record, cancellationToken);
 
             case AttributionOutcome.AlreadyAttributed when write.Record is not null:
-                if (!createCommit.ClaimCodeConsumed && outcome.ClaimCode is { } dupCode)
-                {
-                    _ = await _claimCodes.TryConsumeAsync(dupCode, cancellationToken);
-                }
-
                 // Another call for the same installation won the race. Its answer is the answer.
                 return await RespondAsync(write.Record, cancellationToken);
 
             case AttributionOutcome.ClickAlreadyClaimed:
-                // Spend the claim code even when another install already claimed the click so a
-                // dead code cannot stay open for guessing.
-                if (!createCommit.ClaimCodeConsumed && outcome.ClaimCode is { } lostCode)
-                {
-                    _ = await _claimCodes.TryConsumeAsync(lostCode, cancellationToken);
-                }
-
                 // One click is worth one install, and the first one wins. The loser is told
-                // "none" and the refusal is recorded with the click identifier it wanted, in the
-                // evidence document rather than in the indexed column.
-                return await RecordLostClaimAsync(record, install, caller, now, cancellationToken);
+                // "none", and the store recorded the refusal in the create transaction.
+                _metrics.Decision(MatchTypeNames.None, 0m);
+
+                return NoMatchResponse();
 
             case AttributionOutcome.Created:
             case AttributionOutcome.AlreadyAttributed:
@@ -817,13 +833,23 @@ public sealed partial class ResolveInstall
         }
     }
 
-    /// <summary>Records the "none" that a losing double claim earns.</summary>
-    private async Task<ResolveResponseDto> RecordLostClaimAsync(
-        AttributionRecord attempted,
-        Install install,
-        SdkCaller caller,
-        DateTimeOffset now,
-        CancellationToken cancellationToken)
+    /// <summary>
+    /// Counts the claim code a decision was made from: redeemed when the decision spent it, consumed
+    /// when a concurrent redemption had spent it first.
+    /// </summary>
+    private void CountRedemption(StrategyOutcome outcome, AttributionCommitResult commit)
+    {
+        if (outcome.ClaimCode is not null)
+        {
+            _metrics.ClaimCode(commit.ClaimCodeConsumed ? "redeemed" : "consumed");
+        }
+    }
+
+    /// <summary>
+    /// Builds the "none" that a losing double claim earns. It names the click identifier it wanted in
+    /// the evidence document rather than in the indexed column.
+    /// </summary>
+    private static AttributionRecord LostClaim(AttributionRecord attempted)
     {
         var evidence = new AttributionEvidence()
             .With(AttributionEvidence.ReasonKey, AttributionReasons.ClickAlreadyClaimed)
@@ -834,31 +860,20 @@ public sealed partial class ResolveInstall
             evidence.With("refused_click_id", refused);
         }
 
-        var none = new AttributionRecord
+        return new AttributionRecord
         {
-            TenantId = caller.TenantId,
-            InstallId = install.Id,
+            TenantId = attempted.TenantId,
+            InstallId = attempted.InstallId,
 
             // Null, and it has to be: the partial unique index on attributions(click_id) is what
-            // just refused this row, so recording the identifier here would refuse it again.
+            // refused the attempted row, so recording the identifier here would refuse it again.
             ClickId = null,
             LinkId = null,
             MatchType = MatchTypeNames.None,
             Confidence = 0m,
-            MatchedAt = now,
+            MatchedAt = attempted.MatchedAt,
             Evidence = AttributionEvidence.ToJson(evidence.ToDictionary()),
         };
-
-        AttributionWriteResult write = await _store.TryCreateAttributionAsync(none, cancellationToken);
-
-        if (write is { Outcome: AttributionOutcome.AlreadyAttributed, Record: not null })
-        {
-            return await RespondAsync(write.Record, cancellationToken);
-        }
-
-        _metrics.Decision(MatchTypeNames.None, 0m);
-
-        return NoMatchResponse();
     }
 
     private static string BuildAttributionPayloadJson(

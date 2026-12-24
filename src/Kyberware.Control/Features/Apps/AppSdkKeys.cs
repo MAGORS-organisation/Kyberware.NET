@@ -115,23 +115,25 @@ public static class AppSdkKeys
             IsActive = true,
         };
 
-        db.SdkKeys.Add(key);
-        await db.SaveChangesAsync(cancellationToken);
-
         // The audit entry records the non-secret prefix, never the key. A trail that carried the
         // credential would turn every operator with read access to it into a holder of every key ever
         // issued.
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.SdkKeyCreated,
-            AuditActions.SdkKeySubject,
-            key.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
+        await audit.RecordAsync(
+            async cancellation =>
             {
-                ["app_id"] = id.ToString(),
-                ["prefix"] = prefix,
+                db.SdkKeys.Add(key);
+                return await db.SaveChangesAsync(cancellation);
             },
+            _ => AdministrativeAudit.Entry(
+                caller,
+                AuditActions.SdkKeyCreated,
+                AuditActions.SdkKeySubject,
+                key.Id.ToString(),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["app_id"] = id.ToString(),
+                    ["prefix"] = prefix,
+                }),
             cancellationToken);
 
         return TypedResults.Created(
@@ -184,31 +186,40 @@ public static class AppSdkKeys
             return KyberwareProblem.NotFound("There is no application with that identifier.");
         }
 
-        SdkKey? key = await db.SdkKeys
-            .FirstOrDefaultAsync(k => k.Id == keyId && k.AppId == id, cancellationToken);
+        SdkKey? revoked = await audit.RecordAsync(
+            async cancellation =>
+            {
+                SdkKey? key = await db.SdkKeys
+                    .FirstOrDefaultAsync(k => k.Id == keyId && k.AppId == id, cancellation);
 
-        if (key is null)
+                if (key is not null)
+                {
+                    key.IsActive = false;
+                    await db.SaveChangesAsync(cancellation);
+                }
+
+                return key;
+            },
+            key => key is null
+                ? null
+                : AdministrativeAudit.Entry(
+                    caller,
+                    AuditActions.SdkKeyRevoked,
+                    AuditActions.SdkKeySubject,
+                    key.Id.ToString(),
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["app_id"] = id.ToString(),
+                        ["prefix"] = key.KeyPrefix,
+                    }),
+            cancellationToken);
+
+        if (revoked is null)
         {
             return KyberwareProblem.NotFound("There is no key with that identifier.");
         }
 
-        key.IsActive = false;
-        await db.SaveChangesAsync(cancellationToken);
-
-        await credentialCache.InvalidateKeyAsync(key.Id, cancellationToken);
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.SdkKeyRevoked,
-            AuditActions.SdkKeySubject,
-            key.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["app_id"] = id.ToString(),
-                ["prefix"] = key.KeyPrefix,
-            },
-            cancellationToken);
+        await credentialCache.InvalidateKeyAsync(revoked.Id, cancellationToken);
 
         return TypedResults.NoContent();
     }

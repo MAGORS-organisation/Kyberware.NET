@@ -50,26 +50,17 @@ public static class VerifyDomain
         }
 
         DateTimeOffset checkedAt = clock.GetUtcNow();
-        bool matched = await ownership.VerifyAsync(domain, cancellationToken);
-        string txtHost = DomainOwnershipVerifier.GetTxtHost(domain.Host);
+        bool matched = await ownership.VerifyAsync(domain, cancellationToken)
+            && await StoreProofAsync(domain, checkedAt, caller, domains, audit, cache, cancellationToken);
 
-        if (matched)
+        // The domain can have lost its host while DNS was asked. The answer is about the domain as it is now.
+        domain = await domains.GetAsync(id, cancellationToken);
+        if (domain is null)
         {
-            domain.OwnershipVerifiedAt ??= checkedAt;
-            domain.IsActive = true;
-            await domains.UpdateAsync(domain, cancellationToken);
-
-            await AdministrativeAudit.RecordAsync(
-                audit,
-                caller,
-                AuditActions.DomainOwnershipVerified,
-                AuditActions.DomainSubject,
-                domain.Id.ToString(),
-                new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host },
-                cancellationToken);
-
-            await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+            return KyberwareProblem.NotFound("There is no domain with that identifier.");
         }
+
+        string txtHost = DomainOwnershipVerifier.GetTxtHost(domain.Host);
 
         VerificationCheckResult check = matched
             ? new VerificationCheckResult
@@ -148,41 +139,120 @@ public static class VerifyDomain
             && domain.OwnershipVerifiedAt is null
             && await ownership.VerifyAsync(domain, cancellationToken))
         {
-            domain.OwnershipVerifiedAt = clock.GetUtcNow();
-            domain.IsActive = true;
-            await domains.UpdateAsync(domain, cancellationToken);
-
-            // Evict any cached inactive/404 host entry on Edge before self-verification fetches /.well-known/*.
-            await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+            // An entry of its own. The one about the checks comes after they have run over the network,
+            // and the domain is already active then.
+            _ = await StoreProofAsync(domain, clock.GetUtcNow(), caller, domains, audit, cache, cancellationToken);
         }
 
-        DomainVerificationRun run = await verifier.VerifyAsync(domain, cancellationToken);
-
-        foreach (DomainVerification record in run.Runs)
+        // DNS and the checks take time, and the domain can lose its host meanwhile. The checks then run again, for the
+        // host that it has now. That one ends with .invalid and stays.
+        while (await domains.GetAsync(id, cancellationToken) is { } current)
         {
-            await domains.RecordVerificationAsync(record, cancellationToken);
+            DomainVerificationRun run = await verifier.VerifyAsync(current, cancellationToken);
+
+            if (!await StoreRunAsync(current, run, caller, domains, audit, cancellationToken))
+            {
+                continue;
+            }
+
+            // The edge caches the generated association files per host. A verification run is the moment
+            // the operator expects the engine's own files to be regenerated, so the cached copies go
+            // (they must be invalidated within fifteen minutes, and immediately is within fifteen minutes).
+            await cache.InvalidateHostAsync(current.Host, cancellationToken);
+
+            return TypedResults.Ok(run.Response);
         }
 
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.DomainVerified,
-            AuditActions.DomainSubject,
-            domain.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["host"] = domain.Host,
-                ["ok"] = run.Response.Ok ? "true" : "false",
-            },
+        return KyberwareProblem.NotFound("There is no domain with that identifier.");
+    }
+
+    /// <summary>
+    /// Stores the proof of ownership and activates the domain, unless it lost the host while DNS was asked.
+    /// </summary>
+    /// <returns><see langword="true"/> when the domain is active now.</returns>
+    private static async Task<bool> StoreProofAsync(
+        LinkDomain domain,
+        DateTimeOffset provenAt,
+        KyberwareCaller caller,
+        DomainRepository domains,
+        AuditLogWriter audit,
+        ILinkCacheInvalidator cache,
+        CancellationToken cancellationToken)
+    {
+        LinkDomain? proven = await audit.RecordAsync(
+            token => domains.ChangeAsync(
+                domain.Id,
+                stored =>
+                {
+                    if (!HasHostOf(stored, domain))
+                    {
+                        return false;
+                    }
+
+                    stored.OwnershipVerifiedAt ??= provenAt;
+                    stored.IsActive = true;
+
+                    return true;
+                },
+                token),
+            stored => stored is null
+                ? null
+                : ManageDomains.Describe(caller, AuditActions.DomainOwnershipVerified, stored),
             cancellationToken);
 
-        // The edge caches the generated association files per host. A verification run is the moment
-        // the operator expects the engine's own files to be regenerated, so the cached copies go
-        // (they must be invalidated within fifteen minutes, and immediately is within fifteen minutes).
-        await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+        if (proven is null)
+        {
+            return false;
+        }
 
-        return TypedResults.Ok(run.Response);
+        // The edge can hold the host as inactive or unknown, and the checks of the association files ask the edge.
+        await cache.InvalidateHostAsync(proven.Host, cancellationToken);
+
+        return true;
     }
+
+    /// <summary>
+    /// Stores the results of the checks, unless the domain lost the host that was checked, or was deleted.
+    /// </summary>
+    /// <returns><see langword="true"/> when the results are stored.</returns>
+    private static Task<bool> StoreRunAsync(
+        LinkDomain domain,
+        DomainVerificationRun run,
+        KyberwareCaller caller,
+        DomainRepository domains,
+        AuditLogWriter audit,
+        CancellationToken cancellationToken) =>
+        audit.RecordAsync(
+            async token =>
+            {
+                if (await domains.ChangeAsync(domain.Id, stored => HasHostOf(stored, domain), token) is null)
+                {
+                    return false;
+                }
+
+                foreach (DomainVerification record in run.Runs)
+                {
+                    await domains.RecordVerificationAsync(record, token);
+                }
+
+                return true;
+            },
+            stored => stored
+                ? AdministrativeAudit.Entry(
+                    caller,
+                    AuditActions.DomainVerified,
+                    AuditActions.DomainSubject,
+                    domain.Id.ToString(),
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["host"] = domain.Host,
+                        ["ok"] = run.Response.Ok ? "true" : "false",
+                    })
+                : null,
+            cancellationToken);
+
+    private static bool HasHostOf(LinkDomain stored, LinkDomain checkedDomain) =>
+        string.Equals(stored.Host, checkedDomain.Host, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Reads the recent verification runs of a domain.</summary>
     /// <param name="id">The domain identifier.</param>

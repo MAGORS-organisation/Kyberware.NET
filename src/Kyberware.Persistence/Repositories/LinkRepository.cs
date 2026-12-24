@@ -3,7 +3,6 @@ using Kyberware.Domain.Links;
 using Kyberware.Domain.Primitives;
 using Kyberware.Persistence.Internal;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Kyberware.Persistence.Repositories;
 
@@ -316,26 +315,33 @@ public sealed class LinkRepository
 
         link.Slug = normalized;
         int readVersion = link.Version;
-        link.Version = readVersion + 1;
 
-        // Reads are untracked, so the instance handed in is usually a stranger to the change
-        // tracker and Update attaches it. When the same unit of work also created or loaded this
-        // link, a second instance with the same key cannot be attached; the values are copied onto
-        // the tracked one instead, and it is the tracked instance the revision is taken from.
-        Link tracked = _db.Links.Local.FirstOrDefault(candidate => candidate.Id == link.Id) ?? link;
+        return await _db.InTransactionAsync(
+            async token =>
+            {
+                link.Version = readVersion + 1;
 
-        if (!ReferenceEquals(tracked, link))
-        {
-            _db.Entry(tracked).CurrentValues.SetValues(link);
-        }
+                // Reads are untracked, so the instance handed in is usually a stranger to the change
+                // tracker and Update attaches it. When the transaction also created or loaded this
+                // link, a second instance with the same key cannot be attached; the values are copied
+                // onto the tracked one instead, and it is the tracked instance the revision is taken
+                // from.
+                Link tracked = _db.Links.Local.FirstOrDefault(candidate => candidate.Id == link.Id) ?? link;
 
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-        LinkVersion revision = LinkRevisions.Create(tracked, changedBy, changeNote, now);
-        List<WebhookDelivery> deliveries = await PrepareAnnouncementAsync(tracked, announce, now, cancellationToken);
+                if (!ReferenceEquals(tracked, link))
+                {
+                    _db.Entry(tracked).CurrentValues.SetValues(link);
+                }
 
-        await WriteVersionedAsync(tracked, readVersion, revision, deliveries, cancellationToken);
+                DateTimeOffset now = _timeProvider.GetUtcNow();
+                LinkVersion revision = LinkRevisions.Create(tracked, changedBy, changeNote, now);
+                List<WebhookDelivery> deliveries = await PrepareAnnouncementAsync(tracked, announce, now, token);
 
-        return tracked.Version;
+                await WriteVersionedAsync(tracked, readVersion, revision, deliveries, token);
+
+                return tracked.Version;
+            },
+            cancellationToken);
     }
 
     /// <summary>
@@ -370,41 +376,8 @@ public sealed class LinkRepository
     }
 
     /// <summary>
-    /// Writes a changed link and its history row: the row first, guarded by the version it was
-    /// read at, then the history row, in one transaction.
-    /// </summary>
-    /// <param name="link">The link, carrying the new values and the new version.</param>
-    /// <param name="readVersion">The version the caller read; the UPDATE is conditional on it.</param>
-    /// <param name="revision">The history row for the new version.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <exception cref="DbUpdateConcurrencyException">
-    /// The row no longer carries <paramref name="readVersion"/>: another edit or a quarantine
-    /// landed in between, and this write would have reversed it.
-    /// </exception>
-    /// <remarks>
-    /// <para>
-    /// Two saves rather than one. Staged together, EF Core batches the history INSERT ahead of the
-    /// UPDATE, and a stale write then trips the unique index on (link_id, version) before the
-    /// version check ever runs - the right refusal for the wrong reason. Saved in this order a
-    /// stale write is a <see cref="DbUpdateConcurrencyException"/> and nothing else.
-    /// </para>
-    /// <para>
-    /// The transaction runs through the retrying execution strategy, which may replay the whole
-    /// delegate after a transient failure. Every attempt therefore re-marks the row as a full
-    /// update guarded by <paramref name="readVersion"/> and the history row as a pending insert,
-    /// whatever an earlier attempt left in the change tracker.
-    /// </para>
-    /// </remarks>
-    internal Task WriteVersionedAsync(
-        Link link,
-        int readVersion,
-        LinkVersion revision,
-        CancellationToken cancellationToken) =>
-        WriteVersionedAsync(link, readVersion, revision, deliveries: [], cancellationToken);
-
-    /// <summary>
-    /// Writes a changed link, its history row and the outbox rows that announce the change, in one
-    /// transaction.
+    /// Writes a changed link, its history row and the outbox rows that announce the change, inside the
+    /// transaction of the caller.
     /// </summary>
     /// <param name="link">The link, carrying the new values and the new version.</param>
     /// <param name="readVersion">The version the caller read; the UPDATE is conditional on it.</param>
@@ -412,11 +385,14 @@ public sealed class LinkRepository
     /// <param name="deliveries">Webhook deliveries written with the history row, possibly none.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <exception cref="DbUpdateConcurrencyException">
-    /// The row no longer carries <paramref name="readVersion"/>; nothing was written.
+    /// The row no longer carries <paramref name="readVersion"/>: another edit or a quarantine
+    /// landed in between, and this write would have reversed it. Nothing was written.
     /// </exception>
     /// <remarks>
-    /// The deliveries are re-marked as pending inserts on every attempt, like the history row, so a
-    /// replayed transaction writes each of them exactly once.
+    /// Two saves rather than one. Staged together, EF Core batches the history INSERT ahead of the
+    /// UPDATE, and a stale write then trips the unique index on (link_id, version) before the
+    /// version check ever runs - the right refusal for the wrong reason. Saved in this order a
+    /// stale write is a <see cref="DbUpdateConcurrencyException"/> and nothing else.
     /// </remarks>
     internal async Task WriteVersionedAsync(
         Link link,
@@ -427,65 +403,80 @@ public sealed class LinkRepository
     {
         ArgumentNullException.ThrowIfNull(deliveries);
 
-        IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
+        EntityEntry<Link> row = _db.Entry(link);
+        row.State = EntityState.Modified;
+        row.Property(l => l.Version).OriginalValue = readVersion;
+        await _db.SaveChangesAsync(cancellationToken);
 
-        await strategy.ExecuteAsync(
-            async token =>
-            {
-                await using IDbContextTransaction transaction = await _db.Database.BeginTransactionAsync(token);
-
-                EntityEntry<Link> row = _db.Entry(link);
-                row.State = EntityState.Modified;
-                row.Property(l => l.Version).OriginalValue = readVersion;
-                await _db.SaveChangesAsync(token);
-
-                _db.Entry(revision).State = EntityState.Added;
-
-                foreach (WebhookDelivery delivery in deliveries)
-                {
-                    _db.Entry(delivery).State = EntityState.Added;
-                }
-
-                await _db.SaveChangesAsync(token);
-
-                await transaction.CommitAsync(token);
-            },
-            cancellationToken);
+        _db.LinkVersions.Add(revision);
+        _db.WebhookDeliveries.AddRange(deliveries);
+        await _db.SaveChangesAsync(cancellationToken);
     }
 
-    /// <summary>Whether a link of the tenant in scope has an abuse report nobody has decided yet.</summary>
+    /// <summary>
+    /// Deletes a link of the tenant in scope, with its revisions, unless it has an abuse report that is not
+    /// closed.
+    /// </summary>
     /// <param name="id">The link identifier.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="true"/> while a report is new, triaged or confirmed.</returns>
+    /// <returns>What happened to the link.</returns>
     /// <remarks>
-    /// <c>abuse_reports</c> references <c>links</c> with a cascading delete, so deleting such a link
-    /// would delete the notice with it, before anybody has looked at it.
-    /// </remarks>
-    public Task<bool> HasUndecidedAbuseReportsAsync(long id, CancellationToken cancellationToken) =>
-        _db.AbuseReports
-            .AsNoTracking()
-            .AnyAsync(r => r.LinkId == id && r.Status != "rejected" && r.Status != "resolved", cancellationToken);
-
-    /// <summary>Deletes a link of the tenant in scope, with its revisions.</summary>
-    /// <param name="id">The link identifier.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="true"/> when a row was removed.</returns>
-    /// <remarks>
+    /// <para>
     /// Deleting is for a link the tenant created by mistake. A link withdrawn for abuse is
     /// quarantined instead, never deleted, so that it keeps answering 410 with an explanation and
     /// the forensic trail survives.
+    /// </para>
+    /// <para>
+    /// <c>abuse_reports</c> references <c>links</c> with a cascading delete, so deleting a reported link
+    /// would delete the notice with it, before anybody has looked at it. The check therefore has to
+    /// hold until the link is gone: storing a report takes a key share lock on its link, and the lock
+    /// taken here waits for a report that is under way and holds back the next one.
+    /// </para>
     /// </remarks>
-    public async Task<bool> RemoveAsync(long id, CancellationToken cancellationToken)
-    {
-        Link? link = await _db.Links.FirstOrDefaultAsync(l => l.Id == id, cancellationToken);
-        if (link is null)
-        {
-            return false;
-        }
+    public Task<LinkRemoval> RemoveAsync(long id, CancellationToken cancellationToken) =>
+        _db.InTransactionAsync(
+            async token =>
+            {
+                Link? link = await _db.Links
+                    .FromSql($"SELECT * FROM links WHERE tenant_id = {_db.TenantFilterValue} AND id = {id} FOR UPDATE")
+                    .FirstOrDefaultAsync(token);
 
-        _db.Links.Remove(link);
-        await _db.SaveChangesAsync(cancellationToken);
-        return true;
+                if (link is null)
+                {
+                    return LinkRemoval.NotFound;
+                }
+
+                if (await HasOpenAbuseReportAsync(id, token))
+                {
+                    return LinkRemoval.Reported;
+                }
+
+                _db.Links.Remove(link);
+                await _db.SaveChangesAsync(token);
+
+                return LinkRemoval.Removed;
+            },
+            cancellationToken);
+
+    /// <summary>
+    /// Whether a link has an abuse report that is not closed, for the rest of the transaction.
+    /// </summary>
+    /// <param name="linkId">The link, locked by the caller.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> while a report is new, triaged or confirmed.</returns>
+    /// <remarks>
+    /// A closed report can be decided again, so its row is locked as well, and a decision under way is
+    /// waited for. The statuses are compared here and not in the query: PostgreSQL may apply a
+    /// condition before it takes the lock, and would then pass over a report by the status it had.
+    /// </remarks>
+    private async Task<bool> HasOpenAbuseReportAsync(long linkId, CancellationToken cancellationToken)
+    {
+        List<string> statuses = await _db.AbuseReports
+            .FromSql($"SELECT * FROM abuse_reports WHERE link_id = {linkId} FOR SHARE")
+            .Select(r => r.Status)
+            .ToListAsync(cancellationToken);
+
+        return statuses.Exists(static status => status is not ("rejected" or "resolved"));
     }
 
     /// <summary>Reads the revisions of a link, newest first.</summary>

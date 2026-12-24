@@ -222,10 +222,9 @@ INVENTORY: list[dict] = [
      "uses": ["alg:hmac-sha-256", "alg:hkdf-sha-256"]},
     {"id": "K3", "ref": "inv:k3-claim-code", "name": "Claim code",
      "assetType": "related-crypto-material", "material": "token",
-     "lifetime": "60 minutes by default for codes the iOS interstitial shows "
-                 "(Kyberware:Edge:ClaimCode:TtlMinutes, 5-1440); 15 minutes in the shipped "
-                 "configuration for POST /v1/claim-codes (Kyberware:Attribution:ClaimCode:TtlMinutes, "
-                 "code default 60, 1-1440)", "pqRisk": "none",
+     "lifetime": "60 minutes by default, for codes the iOS interstitial shows "
+                 "(Kyberware:Edge:ClaimCode:TtlMinutes, 5-1440) and for POST /v1/claim-codes "
+                 "(Kyberware:Attribution:ClaimCode:TtlMinutes, 1-1440)", "pqRisk": "none",
      "uses": ["alg:csprng"]},
     {"id": "K4", "ref": "inv:k4-webhook-signature", "name": "Webhook signature (v1 HMAC + v2 Ed25519)",
      "assetType": "related-crypto-material", "material": "signature", "lifetime": "minutes",
@@ -245,7 +244,7 @@ INVENTORY: list[dict] = [
      "pqRisk": "none", "uses": ["alg:aes-256-gcm"]},
     {"id": "K9", "ref": "inv:k9-ip-hash-salt", "name": "IP hash salt (daily rotation)",
      "assetType": "related-crypto-material", "material": "salt",
-     "lifetime": "24 h (Kyberware:Privacy:IpSaltRotationHours)", "pqRisk": "none",
+     "lifetime": "24 h (Kyberware:Crypto:IpSaltRotationHours)", "pqRisk": "none",
      "uses": ["alg:hmac-sha-256", "alg:hkdf-sha-256"]},
     {"id": "K-slug", "ref": "inv:slug-permutation", "name": "Slug permutation key",
      "assetType": "related-crypto-material", "material": "secret-key",

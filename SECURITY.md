@@ -5,7 +5,7 @@ Keep this file in sync with `docs/arch.md`.
 
 ## 1. Supported versions & reporting a vulnerability
 
-Kyberware is in its pre-release phase (`1.0.0-a1`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
+Kyberware is in its pre-release phase (`1.0.0-a2`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
 
 **Do not open a public issue, pull request or discussion for a security problem.**
 
@@ -37,7 +37,7 @@ Out of scope:
 
 ### Verifying releases
 
-The release workflow signs everything it publishes with Sigstore (keyless, through GitHub Actions). Verify with `cosign` 3.0 or later:
+The release workflow signs the container images, the Helm chart and the attached files named below with Sigstore (keyless, through GitHub Actions). The attached files `kyberware-edge.txt` and `kyberware-control.txt` have no signature: they only name the digests of the signed images. Verify with `cosign` 3.0 or later:
 
 - **Container images and the Helm chart** in GHCR:
   `cosign verify ghcr.io/magors-organisation/kyberware-edge:<version>` or
@@ -72,14 +72,14 @@ The operator controls the hosts, the environment variables, `KYBERWARE_MASTER_SE
 
 A violation of an invariant is a vulnerability. *(Known current implementation gaps are documented transparently in `docs/arch.md` §3.)*
 
-1. **Tenant isolation:** every control plane query filters by `tenant_id`. The tenant comes from the verified API key or OIDC scope, never from a client value.
+1. **Tenant isolation:** every control plane query filters by `tenant_id`, except the queries across tenants that `docs/arch.md` §4 names. The tenant comes from the verified API key or OIDC scope, never from a client value.
 2. **SDK key scope:** an SDK key gives write access to the SDK ingestion routes (`/v1/resolve`, `/v1/resolve-link`, `/v1/events`, `/v1/login-hints`) only — never `/api/v1/*` or `POST /v1/claim-codes`.
-3. **Consent mode:** `aggregate_only` and `off` store no individual visitor signals and block click-to-install matching.
+3. **Consent mode:** `aggregate_only` and `off` block click-to-install matching. In `off`, a click event has no data about the visitor. In `aggregate_only`, it has the hash of the IP address and general data, for example the browser and the country. In both modes, it never has the IP address or its network prefix. `docs/arch.md` §3 lists the data of each consent mode, and the SDK data that the consent mode does not limit.
 4. **SSRF:** an HTTP client that fetches an external URL uses `PublicEndpointGuard` to block loopback, link-local (`169.254.0.0/16`), and private RFC 1918 / special IPv4 and IPv6 addresses on the resolved address of every request and redirect.
-5. **Outbox:** domain events and webhooks go into the outbox in the same database transaction as the state change.
+5. **Outbox and audit log:** domain events and webhooks go into the outbox, and audit entries go into the audit log, in the same database transaction as the state change.
 6. **ClickHouse:** ClickHouse is read-only. It never replaces a PostgreSQL write path.
 7. **Edge availability:** an analytics write never blocks a redirect.
-8. **Attribution integrity:** attribution rejects install referrer timestamps of clicks after the install.
+8. **Attribution integrity:** attribution refuses an install referrer with a changed click identifier, with a click of another tenant, or with a click that is older than `MaxReferrerAgeDays`. One click counts for one installation at most.
 9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only.
 
 ## 4. Secrets

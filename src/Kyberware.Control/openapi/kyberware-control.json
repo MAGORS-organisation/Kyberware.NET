@@ -712,6 +712,7 @@
           "Links"
         ],
         "summary": "Removes a link created by mistake.",
+        "description": "A link with an abuse report stays until every report is rejected or resolved.",
         "operationId": "DeleteLink",
         "parameters": [
           {
@@ -740,6 +741,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1850,7 +1861,7 @@
           "Applications"
         ],
         "summary": "Issues a key for one application.",
-        "description": "The secret appears in this response and nowhere else. The key authenticates only the two SDK ingestion routes and can never write configuration, which is what makes it safe to ship inside an application binary.",
+        "description": "The secret appears in this response and nowhere else. The key authenticates only the four SDK ingestion routes and can never write configuration, which is what makes it safe to ship inside an application binary.",
         "operationId": "CreateSdkKey",
         "parameters": [
           {
@@ -2469,7 +2480,7 @@
           "API keys"
         ],
         "summary": "Revokes a key.",
-        "description": "The row is kept so that audit entries referring to it keep referring to something that exists;\r\nthe soft-delete filter is what stops it authenticating anything again.",
+        "description": "The row is kept so that audit entries referring to it keep referring to something that exists; it\r\nsimply stops authenticating. A key cannot revoke itself while no other active key can manage API\r\nkeys.",
         "operationId": "RevokeApiKey",
         "parameters": [
           {
@@ -2509,6 +2520,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4798,6 +4819,16 @@
               "type": "string"
             },
             "description": "SHA-256 signing certificate fingerprints. On Android these must come from Play\r\n            Console App signing, not from the local upload keystore."
+          },
+          "play_signing_fingerprints": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional Google Play App Signing SHA-256 certificate fingerprints published alongside\r\n            IReadOnlyList&lt;string&gt; CreateAppRequest.CertFingerprints in `assetlinks.json`."
           },
           "store_id": {
             "type": [
@@ -7748,7 +7779,7 @@
       },
       "SdkKey": {
         "type": "apiKey",
-        "description": "A key embedded in a customer application. It authenticates the two SDK ingestion routes and nothing else, and must be assumed extractable from the application binary.",
+        "description": "A publishable key embedded in a customer application, presented as `Authorization: Bearer <sdkKey>` or in the `X-Kyberware-Sdk-Key` header. It authenticates only the four SDK ingestion routes (`/v1/resolve`, `/v1/resolve-link`, `/v1/events`, `/v1/login-hints`) and must be assumed extractable from the application binary.",
         "name": "X-Kyberware-Sdk-Key",
         "in": "header"
       }

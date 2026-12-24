@@ -23,7 +23,6 @@ public static class UpdateLink
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="writer">Validation and the write itself.</param>
     /// <param name="presenter">Builds the short URL and the QR URL.</param>
-    /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the edge's cached copy of the link.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the updated link, or a problem document.</returns>
@@ -33,7 +32,6 @@ public static class UpdateLink
         HttpContext http,
         LinkWriteService writer,
         LinkPresentation presenter,
-        AuditLogWriter audit,
         ILinkCacheInvalidator cache,
         CancellationToken cancellationToken)
     {
@@ -41,7 +39,6 @@ public static class UpdateLink
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(presenter);
-        ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
 
         if (!LinkRoute.TryParseId(id, out long linkId))
@@ -51,7 +48,22 @@ public static class UpdateLink
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
-        LinkWriteOutcome outcome = await writer.UpdateAsync(linkId, request, caller, cancellationToken);
+        LinkWriteOutcome outcome = await writer.UpdateAsync(
+            linkId,
+            request,
+            caller,
+            stored => AdministrativeAudit.Entry(
+                caller,
+                AuditActions.LinkUpdated,
+                AuditActions.LinkSubject,
+                stored.Id.ToString(CultureInfo.InvariantCulture),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["slug"] = stored.Slug,
+                    ["version"] = stored.Version.ToString(CultureInfo.InvariantCulture),
+                    ["fields"] = ChangedFields(request),
+                }),
+            cancellationToken);
 
         if (!outcome.Succeeded)
         {
@@ -60,20 +72,6 @@ public static class UpdateLink
 
         Link link = outcome.Link!;
         string host = outcome.Host!;
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.LinkUpdated,
-            AuditActions.LinkSubject,
-            link.Id.ToString(CultureInfo.InvariantCulture),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["slug"] = link.Slug,
-                ["version"] = link.Version.ToString(CultureInfo.InvariantCulture),
-                ["fields"] = ChangedFields(request),
-            },
-            cancellationToken);
 
         await cache.InvalidateLinkAsync(host, link.Slug, cancellationToken);
 
@@ -85,7 +83,6 @@ public static class UpdateLink
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="writer">Validation and the write itself.</param>
     /// <param name="presenter">Builds the short URL and the QR URL.</param>
-    /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the edge's cached copy of the link.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the archived link, or a problem document.</returns>
@@ -94,14 +91,12 @@ public static class UpdateLink
         HttpContext http,
         LinkWriteService writer,
         LinkPresentation presenter,
-        AuditLogWriter audit,
         ILinkCacheInvalidator cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(presenter);
-        ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
 
         if (!LinkRoute.TryParseId(id, out long linkId))
@@ -117,7 +112,12 @@ public static class UpdateLink
             ChangeNote = "Archived through the control plane.",
         };
 
-        LinkWriteOutcome outcome = await writer.UpdateAsync(linkId, request, caller, cancellationToken);
+        LinkWriteOutcome outcome = await writer.UpdateAsync(
+            linkId,
+            request,
+            caller,
+            stored => Describe(caller, AuditActions.LinkArchived, stored),
+            cancellationToken);
 
         if (!outcome.Succeeded)
         {
@@ -126,15 +126,6 @@ public static class UpdateLink
 
         Link link = outcome.Link!;
         string host = outcome.Host!;
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.LinkArchived,
-            AuditActions.LinkSubject,
-            link.Id.ToString(CultureInfo.InvariantCulture),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["slug"] = link.Slug },
-            cancellationToken);
 
         await cache.InvalidateLinkAsync(host, link.Slug, cancellationToken);
 
@@ -149,7 +140,7 @@ public static class UpdateLink
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the edge's cached copy of the link.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>204, or 404 when there is no such link.</returns>
+    /// <returns>204, 404 when there is no such link, or 409 while it has an open abuse report.</returns>
     public static async Task<IResult> DeleteAsync(
         string id,
         HttpContext http,
@@ -179,32 +170,28 @@ public static class UpdateLink
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
 
-        if (await links.HasUndecidedAbuseReportsAsync(linkId, cancellationToken))
+        LinkDomain? domain = await domains.GetAsync(link.DomainId, cancellationToken);
+
+        LinkRemoval outcome = await audit.RecordAsync(
+            token => links.RemoveAsync(linkId, token),
+            result => result == LinkRemoval.Removed ? Describe(caller, AuditActions.LinkDeleted, link) : null,
+            cancellationToken);
+
+        if (outcome == LinkRemoval.NotFound)
+        {
+            return KyberwareProblem.NotFound("There is no link with that identifier.");
+        }
+
+        if (outcome == LinkRemoval.Reported)
         {
             // Deleting the link deletes its reports with it (the foreign key cascades). A reported
             // link therefore stays until the report has been decided, or the owner of a phishing
             // link could make the notice against it disappear by deleting the link first.
             return KyberwareProblem.Conflict(
                 ProblemCodes.WriteConflict,
-                "The link has an abuse report that has not been decided.",
+                "The link has an abuse report that is not closed.",
                 "A reported link cannot be deleted until the report is closed. Deactivate the link if it should stop resolving now.");
         }
-
-        LinkDomain? domain = await domains.GetAsync(link.DomainId, cancellationToken);
-
-        if (!await links.RemoveAsync(linkId, cancellationToken))
-        {
-            return KyberwareProblem.NotFound("There is no link with that identifier.");
-        }
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.LinkDeleted,
-            AuditActions.LinkSubject,
-            linkId.ToString(CultureInfo.InvariantCulture),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["slug"] = link.Slug },
-            cancellationToken);
 
         if (domain is not null)
         {
@@ -213,6 +200,19 @@ public static class UpdateLink
 
         return TypedResults.NoContent();
     }
+
+    /// <summary>Describes a change to a link for the audit trail, by its slug alone.</summary>
+    /// <param name="caller">The authenticated caller.</param>
+    /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
+    /// <param name="link">The link.</param>
+    /// <returns>The entry.</returns>
+    private static AuditLogEntry Describe(KyberwareCaller caller, string action, Link link) =>
+        AdministrativeAudit.Entry(
+            caller,
+            action,
+            AuditActions.LinkSubject,
+            link.Id.ToString(CultureInfo.InvariantCulture),
+            new Dictionary<string, string>(StringComparer.Ordinal) { ["slug"] = link.Slug });
 
     /// <summary>
     /// Lists which fields the change touched, for the audit entry.

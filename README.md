@@ -6,7 +6,7 @@ Kyberware runs short links on your own domain. It routes each visitor to a mobil
 
 Kyberware serves teams that want full ownership of their routing infrastructure and visitor data. It replaces discontinued services, such as Firebase Dynamic Links. It does not send click data to third-party vendors.
 
-> **NOTICE — Alpha Release (`1.0.0-a1`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API, configuration, and behavior can change before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
+> **NOTICE — Alpha Release (`1.0.0-a2`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API, configuration, and behavior can change before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
 
 ---
 
@@ -159,7 +159,7 @@ Kyberware stores link snapshots across three tiers to minimize latency and survi
 - **Snapshot Keys:** The edge node caches each short link under `lnk:{host}:{slug}`, domain branding under `dom:{host}`, and association files for 15 minutes. Entries carry `tenant:{id}` and host tags for targeted invalidation.
 - **Negative Cache:** Unknown slugs cache as misses for 15 seconds. Networks (`/24` IPv4 or `/48` IPv6) that exceed their miss budget receive HTTP `429` and then `404` responses for 15 minutes.
 - **Cache Invalidation:** When you update a short link or a custom domain, the control plane writes the change to PostgreSQL. Then it removes the affected Valkey keys and publishes an invalidation event on `kyberware:cache:invalidation`. Edge nodes subscribe to this channel and evict their L1 entries.
-- **Asynchronous Click Writes:** Edge nodes queue click events in RAM (up to 100,000 events, non-blocking `DropWrite`). They write the events to daily PostgreSQL partitions with binary `COPY`. An edge node writes a batch when it holds 5,000 rows or after 250 ms, whichever comes first.
+- **Asynchronous Click Writes:** Edge nodes queue click events in RAM (up to 100,000 events, non-blocking `DropWrite`). They write the events to daily PostgreSQL partitions with binary `COPY`. An edge node writes a batch when it holds 5,000 rows or after 250 ms, whichever comes first. The metric `kyberware_click_events_dropped_total` counts the click events that the edge node loses. Its label `reason` is `channel_full`, `write_failed`, or `stopping`. If the process stops abnormally, it loses the events in RAM, and the metric does not count them. See [Metrics](#metrics).
 
 ### Resilience During Outages
 
@@ -296,13 +296,13 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 3. Install the chart:
    > **CAUTION — Commas in `--set`:** `helm --set` splits a value at each comma. Put Valkey connection strings with commas in `my-values.yaml`, not in `--set`.
    ```sh
-   helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a1 \
+   helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a2 \
      -f my-values.yaml \
      --set secrets.masterSecret="$master_secret" \
      --set secrets.edgeSecret="$edge_secret" \
      --set secrets.bootstrapOwnerKey="$owner_key"
    ```
-   To read the secrets from an existing Kubernetes Secret in production, add `-f deploy/helm/kyberware/values-production.yaml`.
+   To read the secrets from an existing Kubernetes Secret in production, first replace the values marked `CHANGE ME` in `deploy/helm/kyberware/values-production.yaml`. Then add `-f deploy/helm/kyberware/values-production.yaml` before `-f my-values.yaml`, because the last file has priority.
 4. **Verification:** Run `kubectl get pods`. The migration job must show `Completed`. The `edge` and `control` pods must show `Running` and `Ready`.
 
 ---
@@ -311,7 +311,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 
 **Target audience:** System Administrators
 
-The procedures in this section apply to the Docker Compose installation (Option A). For a Helm installation, back up your external PostgreSQL server with your own tools.
+The procedures in this section apply to the Docker Compose installation (Option A), except [Upgrade a Helm Installation](#upgrade-a-helm-installation) and [Metrics](#metrics). For a Helm installation, back up your external PostgreSQL server with your own tools.
 
 ### Data That Kyberware Keeps
 
@@ -356,6 +356,39 @@ The procedures in this section apply to the Docker Compose installation (Option 
 3. Run `docker compose pull`.
 4. Run `docker compose up -d`. The `migrate` service applies the database migrations before `kyberware-control` and `kyberware-edge` start.
 5. **Verification:** Run `docker compose ps -a`. The `migrate` service must show `Exited (0)`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+
+### Upgrade a Helm Installation
+
+> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade.
+
+1. Back up your external PostgreSQL server with your own tools.
+
+   > **CAUTION — Old Images:** An image tag in a values file has priority over the version of the chart. With an old tag, `helm upgrade` ends without an error, but the pods stay on the old release.
+2. In every values file that has them, set `image.edge.tag` and `image.control.tag` to the new release, or to an empty string (`""`). An empty tag selects the app version of the chart. `values-production.yaml` pins both tags.
+
+   > **WARNING — Key Loss:** If you change `master_secret` or `edge_secret`, the new derived values do not agree with the values from before (see the Key Loss warning in Option A). Use the two values that you copied to secure storage at the installation.
+3. Set the shell variables `master_secret` and `edge_secret` to these two values. If your values file sets `secrets.existingSecret`, omit this step and the two `--set` options of the next step.
+4. Run `helm upgrade` in the namespace of the installation. Repeat every values file and every `--set` option of the installation, except `secrets.bootstrapOwnerKey`. Helm does not keep a value that you do not repeat. Set `--version` to the new release:
+   ```sh
+   helm upgrade kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a2 \
+     -f my-values.yaml \
+     --set secrets.masterSecret="$master_secret" \
+     --set secrets.edgeSecret="$edge_secret" \
+     --wait --timeout 20m
+   ```
+   The migration job applies the database migrations before the new pods start. With `--wait`, the command ends when the new pods are ready, or with an error when one operation takes longer than `--timeout`. The chart can then warn that `secrets.bootstrapOwnerKey` is empty. Ignore this warning: the control plane uses this key only while the database has no tenant.
+5. **Verification:** Run `kubectl get pods --output=custom-columns="NAME:.metadata.name,IMAGE:.spec.containers[*].image"` in the same namespace. The image tag of each `edge` and `control` pod must be the new release. A pod that still stops can show the old release for up to one minute. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+
+### Metrics
+
+Both services have metrics, but they do not publish them by default. Select one output:
+
+| Output | Docker Compose | Helm |
+| :--- | :--- | :--- |
+| OpenTelemetry collector | Set `KYBERWARE_OTLP_ENDPOINT` in `.env`. | Set `config.telemetry.otlpEndpoint`, and add the collector to `networkPolicy.edge.extraEgress`. |
+| Prometheus (`GET /metrics`) | Set `Kyberware__Telemetry__ExposePrometheusMetrics` to `true` in the `environment` of both services. | Install the Prometheus Operator. Set `serviceMonitor.enabled` to `true`, and set `secrets.metricsScrapeToken` to a random value. With `secrets.existingSecret`, put this value in that Secret instead, under the key `metrics-scrape-token`. If your Prometheus selects ServiceMonitors by a label, also set `serviceMonitor.labels`. For kube-prometheus-stack, this is `release: <name of its Helm release>` by default. If Prometheus is not in the namespace `monitoring`, also set `networkPolicy.monitoring.namespaceSelector`. |
+
+> **CAUTION — Open Metrics:** With Docker Compose, everybody in the Docker network can read `/metrics`. To prevent this, also set `Kyberware__Telemetry__PrometheusScrapeToken`. Caddy does not forward `/metrics`, so Prometheus must be in this network.
 
 ### Troubleshooting
 
@@ -408,11 +441,11 @@ The procedures in this section apply to the Docker Compose installation (Option 
 ## Privacy and Data Lifecycle
 
 - **Tenant Consent Modes:**
-  - `off`: Stores no per-click data.
-  - `aggregate_only` (default): Counts clicks and installs, but does not connect them.
+  - `off`: Counts clicks, but stores no data about the visitor. A click event has, for example, the time, the short link, and the channel.
+  - `aggregate_only` (default): Counts clicks and installs, but does not connect them. A click event also has a click identifier, the hash of the IP address, the browser, the operating system, and the device class. It has the country, the region, the language, and the host of the referrer too. For the full list, see [docs/arch.md](docs/arch.md#3-main-data-flows).
   - `full`: Matches clicks to installs only when the visitor grants attribution consent on the interstitial or via the `dl_consent` query parameter.
 - **IP Address Storage:** `KYBERWARE_IP_STORAGE` restricts client IP derivation (`none`, `hash_only` [default, daily rotated salt], `prefix`, or `full`). By default, Kyberware does not store raw IP addresses.
-- **SDK Consent Enforcement:** Without analytics consent, SDKs drop all behavioural events except first-party `link_open` measurements. Without attribution consent, `/v1/resolve` returns no match and sends no device signals.
+- **SDK Consent Enforcement:** Without analytics consent, the SDKs drop all behavioural events except first-party `link_open` measurements. This is the default, and an iOS or Android app can switch it off. Without attribution consent, `/v1/resolve` makes no new match, and the SDKs send no device signals. `/v1/resolve` still returns a match that is already stored, for example the `direct_open` of a `link_open`. The control plane stores the events that an app sends in each consent mode.
 - **Data Erasure:** `kyberware privacy erase <install-id>` (`DELETE /api/v1/privacy/installs/{installId}`) deletes the `installs`, `attributions`, and `sdk_events` rows of that `install_id` in PostgreSQL. It also replaces `install_id` with `[erased]` in the stored `webhook_deliveries` payloads. The erasure does not reach copies outside PostgreSQL: payloads that external webhook endpoints received, and data that you copied to ClickHouse.
 - **Data Export:** `kyberware export` (`GET /api/v1/exports/tenant`) downloads a ZIP archive with the tenant configuration, attribution records, abuse reports, and audit logs.
 
@@ -420,17 +453,17 @@ The procedures in this section apply to the Docker Compose installation (Option 
 
 ## Known Limitations
 
-- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.0, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0`.
+- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0`.
 - **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
 - **SDK Registry Distribution:** The project does not publish the SDKs to npm or Maven Central yet. CocoaPods trunk is read-only, so the project does not use it. Build the Web and Android packages from `sdk/`. Add `KyberwareSDK` through SwiftPM from this repository.
 - **Tenant Self-Service:** A change of the tenant name or the consent mode requires an instance operator key. The API has no `PATCH /api/v1/tenants/me` endpoint yet (see [docs/cli.md](docs/cli.md#instance-operator)).
 - **GeoIP Database:** Country routing rules and geographic breakdowns require a MaxMind GeoLite2 or GeoIP2 database from the operator (`KYBERWARE_GEOIP_PATH`).
 - **ClickHouse Provider:** The ClickHouse provider is experimental and strictly read-only. Kyberware does not register `ClickHouseEventSink` for writes. Kyberware writes click events and SDK events to PostgreSQL. The operator manages the replication to ClickHouse (see [docs/clickhouse-sync.md](docs/clickhouse-sync.md)).
-- **Database Outages:** During a PostgreSQL outage, edge nodes resolve cached short links only until the L1 (30 s) and L2 (10 min) entries expire. Edge nodes drop the click events of the outage.
+- **Database Outages:** During a PostgreSQL outage, edge nodes resolve cached short links only until the L1 (30 s) and L2 (10 min) entries expire. Edge nodes drop the click events of the outage. The metric `kyberware_click_events_dropped_total` counts them.
 - **SDK Rate Limits:** `/v1/resolve` defaults to 600 requests/min and `/v1/events` defaults to 6,000 requests/min per `install_id` and caller network (`/24` or `/48`). Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs.
 - **Single-Domain TLS/Ingress:** Docker Compose (`Caddyfile`) and Helm (`ingress.host`) configure automatic TLS and routing for one primary custom domain. Additional custom domains need manual Caddy or Ingress rules until version `1.1`.
 - **Firebase Dynamic Links Migration:** Kyberware has no dedicated bulk importer for Firebase Dynamic Links yet. To migrate `app_or_store` routing rules, use the CSV link import with a link template.
-- **Initial Consent Mode Variable:** `KYBERWARE_CONSENT_MODE` applies only when the control plane creates the first tenant at the first start. To change the consent mode of an existing tenant, run `kyberware workspace edit --consent-mode full`.
+- **Default Consent Mode Variable:** `KYBERWARE_CONSENT_MODE` is only a default. The control plane gives it to the first tenant at the first start. Each later tenant without a consent mode of its own gets it too. The variable does not change an existing tenant. To change your own tenant, run `kyberware workspace edit --consent-mode full`. To change a different tenant, run `kyberware workspaces edit <workspace> --consent-mode full`.
 - **Deferred Deep Links and `store_only`:** Use `app_or_store` routing rules for deferred deep links. A `store_only` rule always redirects to the store. It does not show the zero-JS consent prompt or an iOS claim code.
 - **Local Development Caveats:** `kyberware domains verify localhost` fails because `localhost` is an internal name. With the local HTTP Compose stack, `kyberware links qr <link>` requires `--edge-url http://localhost:8080`.
 - **Valkey-Optional Helm Mode:** Without Valkey, the replay protection of `POST /_dl/consent` uses per-pod memory (`InMemoryTokenReplayGuard`). Cache invalidations do not reach the other pods.
@@ -458,7 +491,7 @@ dotnet run --project tests/Kyberware.IntegrationTests -c Release
 **Verification:** Each test command ends with exit code `0`, and its summary shows `Failed: 0`.
 
 - **Run the CLI client from source:** `dotnet run --project src/Kyberware.Cli -- --help`
-- **Package the single-file CLI archive:** `python .github/scripts/cli-package.py package --rid win-x64 --version 1.0.0-a1 --out artifacts/cli --smoke always`
+- **Package the single-file CLI archive:** `python .github/scripts/cli-package.py package --rid win-x64 --out artifacts/cli --smoke always`
 
 ---
 

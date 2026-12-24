@@ -40,7 +40,7 @@ import UIKit
 /// locks, exactly as in ``EventQueue``.
 public final class Kyberware: Sendable {
     /// SDK version, reported in the `User-Agent` header.
-    public static let version = "1.0.0-a1"
+    public static let version = "1.0.0-a2"
 
     private static let registry = Locked<Kyberware?>(nil)
 

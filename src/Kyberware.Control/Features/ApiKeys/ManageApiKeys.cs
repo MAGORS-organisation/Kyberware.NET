@@ -209,23 +209,22 @@ public static class ManageApiKeys
             ExpiresAt = request.ExpiresAt,
         };
 
-        await keys.AddAsync(key, cancellationToken);
-
         // The entry records the prefix, never the secret. The prefix is what an operator recognises
         // in a listing and what appears in logs; the secret exists only in the response body of this
         // one call.
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.ApiKeyCreated,
-            AuditActions.ApiKeySubject,
-            key.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
-            {
-                ["prefix"] = credential.Prefix,
-                ["role"] = role,
-                ["scopes"] = string.Join(',', scopes),
-            },
+        await audit.RecordAsync(
+            token => keys.AddAsync(key, token),
+            stored => AdministrativeAudit.Entry(
+                caller,
+                AuditActions.ApiKeyCreated,
+                AuditActions.ApiKeySubject,
+                stored.Id.ToString(),
+                new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["prefix"] = credential.Prefix,
+                    ["role"] = role,
+                    ["scopes"] = string.Join(',', scopes),
+                }),
             cancellationToken);
 
         return TypedResults.Created(
@@ -249,10 +248,11 @@ public static class ManageApiKeys
     /// <param name="credentialCache">Drops any cached verification entry for the revoked key.</param>
     /// <param name="timeProvider">Clock used to stamp the revocation.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>204, or 404.</returns>
+    /// <returns>204, 404, or 409 for the last active key that can manage API keys.</returns>
     /// <remarks>
-    /// The row is kept so that audit entries referring to it keep referring to something that exists;
-    /// the soft-delete filter is what stops it authenticating anything again.
+    /// The row is kept so that audit entries referring to it keep referring to something that exists; it
+    /// simply stops authenticating. A key cannot revoke itself while no other active key can manage API
+    /// keys.
     /// </remarks>
     public static async Task<IResult> RevokeAsync(
         Guid id,
@@ -272,38 +272,36 @@ public static class ManageApiKeys
         KyberwareCaller caller = http.RequireKyberwareCaller();
         DateTimeOffset now = timeProvider.GetUtcNow();
 
-        ApiKey? existing = await keys.GetAsync(id, cancellationToken);
-        if (existing is null)
+        // Without single sign-on there is no way back in once no key can issue the next one. The role and the
+        // scope are what the KeysWrite policy asks for. The caller has just fulfilled it, so the rule stops a key
+        // from revoking itself, and a different, leaked key only when the caller's own key was revoked or expired
+        // in the meantime. An owner who signs in can always issue another key, so for them any key can go.
+        (string Role, string Scope)? keyManager =
+            string.Equals(caller.ActorType, KyberwareCaller.ApiKeyActor, StringComparison.Ordinal)
+                ? (KyberwareRoles.Owner, KyberwareScopes.KeysWrite)
+                : null;
+
+        ApiKeyRevocation outcome = await audit.RecordAsync(
+            token => keys.RevokeAsync(id, now, keyManager, token),
+            result => result == ApiKeyRevocation.Revoked
+                ? AdministrativeAudit.Entry(caller, AuditActions.ApiKeyRevoked, AuditActions.ApiKeySubject, id.ToString())
+                : null,
+            cancellationToken);
+
+        if (outcome == ApiKeyRevocation.NotFound)
         {
             return KyberwareProblem.NotFound("There is no key with that identifier.");
         }
 
-        if (string.Equals(caller.ActorType, KyberwareCaller.ApiKeyActor, StringComparison.Ordinal)
-            && string.Equals(existing.Role, KyberwareRoles.Owner, StringComparison.Ordinal)
-            && (existing.ExpiresAt is null || existing.ExpiresAt > now)
-            && await keys.CountActiveOwnerKeysExcludingAsync(id, KyberwareRoles.Owner, now, cancellationToken) == 0)
+        if (outcome == ApiKeyRevocation.LastKeyManager)
         {
             return KyberwareProblem.Conflict(
                 ProblemCodes.WriteConflict,
-                "Cannot revoke the last active owner API key.",
-                "Create another active owner API key before revoking this one.");
-        }
-
-        if (!await keys.RevokeAsync(id, now, cancellationToken))
-        {
-            return KyberwareProblem.NotFound("There is no key with that identifier.");
+                "Cannot revoke the last active key that can manage API keys.",
+                "Create another owner key first, without scopes or with the scope keys:write.");
         }
 
         await credentialCache.InvalidateKeyAsync(id, cancellationToken);
-
-        await AdministrativeAudit.RecordAsync(
-            audit,
-            caller,
-            AuditActions.ApiKeyRevoked,
-            AuditActions.ApiKeySubject,
-            id.ToString(),
-            metadata: null,
-            cancellationToken);
 
         return TypedResults.NoContent();
     }

@@ -38,7 +38,7 @@ Every release attaches one archive per system:
 archive and its Sigstore bundle:
 
 ```sh
-version=1.0.0-a1
+version=1.0.0-a2
 os=linux
 arch=x64
 archive="kyberware-cli-$version-$os-$arch.tar.gz"
@@ -81,7 +81,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 `%LOCALAPPDATA%\Programs\Kyberware`, a folder that stays the same across upgrades:
 
 ```powershell
-$version = '1.0.0-a1'
+$version = '1.0.0-a2'
 $arch = 'x64'
 $archive = "kyberware-cli-$version-windows-$arch.zip"
 $base = "https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v$version"
@@ -121,8 +121,8 @@ Download the new release and replace the program; `Expand-Archive -Force` and `i
 configuration and the stored credentials stay. The CLI does not check for updates.
 
 Install the Kyberware CLI release that matches the server's version. The API does not report the server's version:
-read it from the image tag (`KYBERWARE_VERSION` in `deploy/.env` with Compose), from the chart's app version
-(`helm list`), or ask the operator.
+read it from the image tag (`KYBERWARE_VERSION` in `deploy/.env` with Compose, the image of the pods with Helm), or
+ask the operator.
 
 ### Uninstall
 
@@ -644,6 +644,17 @@ kyberware domains history go.example.com
   checks the record every 30 seconds until it is found, for at most `--timeout` (default 10 minutes).
 - A domain's `--consent-mode` can only tighten the workspace's.
 - `domains remove <domain>` removes a domain that has no links and asks you to type its host.
+- If `domains add` says that the domain is already registered and you own the host, call `POST /api/v1/domains` with an
+  API key of your own workspace. On a server that asks for the DNS TXT record, the `detail` of the `409` answer names
+  the record for your workspace. Publish it, run `domains add` again, and then run `domains verify`. A key of another
+  workspace, for example the key of the server operator, gives a different record.
+- On a server that asks for the DNS TXT record, a domain can lose its host while it is switched off and its ownership
+  was never verified. A workspace that published its own record for the host can take it at any time, but not while a
+  link that visitors used is in quarantine and its clicks are stored (30 days by default). When the domain has no links
+  and no apps, any workspace can take the host from 24 hours after the registration of the domain (the default of the
+  server). To keep the host, run `domains verify`.
+- A domain that lost its host has a host that ends with `.invalid`, and it can never be verified. Its links stay, but
+  they do not open. Create them again on another domain, then delete them here and remove the domain.
 
 ### `apps` and `apps sdk-keys`
 
@@ -745,6 +756,8 @@ kyberware keys revoke root-bootstrap
 - `keys revoke <key>` asks you to type the key's name.
 - The last owner key that can manage API keys cannot be revoked with an API key (exit 5); with single sign-on only
   with a typed confirmation in a terminal ([Output formats](#output-formats-and-scripting)).
+- Keep two owner keys without scopes, and store one of them away from daily use. Without single sign-on, the server has
+  no command that restores access after you lose the last owner key.
 
 ### `workspace` and `workspaces`
 

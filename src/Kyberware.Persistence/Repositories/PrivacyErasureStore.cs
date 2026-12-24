@@ -1,7 +1,6 @@
 using Kyberware.Domain.Ports;
 
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Kyberware.Persistence.Repositories;
 
@@ -35,83 +34,56 @@ public sealed class PrivacyErasureStore : IPrivacyErasureStore
             throw new ArgumentException("A tenant identifier is required.", nameof(tenantId));
         }
 
-        if (!_db.Database.IsRelational())
-        {
-            return await ExecuteCoreAsync(tenantId, installId, useTransaction: false, cancellationToken);
-        }
-
-        IExecutionStrategy strategy = _db.Database.CreateExecutionStrategy();
-
-        return await strategy.ExecuteAsync(
-            token => ExecuteCoreAsync(tenantId, installId, useTransaction: true, token),
-            cancellationToken);
+        return _db.Database.IsRelational()
+            ? await _db.InTransactionAsync(token => ExecuteCoreAsync(tenantId, installId, token), cancellationToken)
+            : await ExecuteCoreAsync(tenantId, installId, cancellationToken);
     }
 
     private async Task<InstallErasureResult> ExecuteCoreAsync(
         Guid tenantId,
         string installId,
-        bool useTransaction,
         CancellationToken cancellationToken)
     {
-        IDbContextTransaction? transaction = useTransaction
-            ? await _db.Database.BeginTransactionAsync(cancellationToken)
-            : null;
+        List<Guid> installRowIds = await _db.Installs
+            .AsNoTracking()
+            .Where(i => i.TenantId == tenantId && i.InstallId == installId)
+            .Select(i => i.Id)
+            .ToListAsync(cancellationToken);
 
-        try
+        int erasedAttributions = 0;
+        int erasedInstalls = 0;
+
+        if (installRowIds.Count > 0)
         {
-            List<Guid> installRowIds = await _db.Installs
-                .AsNoTracking()
-                .Where(i => i.TenantId == tenantId && i.InstallId == installId)
-                .Select(i => i.Id)
-                .ToListAsync(cancellationToken);
+            erasedAttributions = await _db.Attributions
+                .Where(a => a.TenantId == tenantId && installRowIds.Contains(a.InstallId))
+                .ExecuteDeleteAsync(cancellationToken);
 
-            int erasedAttributions = 0;
-            int erasedInstalls = 0;
-
-            if (installRowIds.Count > 0)
-            {
-                erasedAttributions = await _db.Attributions
-                    .Where(a => a.TenantId == tenantId && installRowIds.Contains(a.InstallId))
-                    .ExecuteDeleteAsync(cancellationToken);
-
-                erasedInstalls = await _db.Installs
-                    .Where(i => i.TenantId == tenantId && installRowIds.Contains(i.Id))
-                    .ExecuteDeleteAsync(cancellationToken);
-            }
-
-            int erasedSdkEvents = _db.Database.IsRelational()
-                ? await _db.Database.ExecuteSqlAsync(
-                    $"DELETE FROM sdk_events WHERE tenant_id = {tenantId} AND install_id = {installId}",
-                    cancellationToken)
-                : 0;
-
-            if (_db.Database.IsRelational())
-            {
-                // Scrub install_id from queued/historical webhook delivery payloads while keeping
-                // delivery metadata intact for operational auditing.
-                _ = await _db.Database.ExecuteSqlAsync(
-                    $$"""
-                    UPDATE webhook_deliveries
-                    SET payload = jsonb_set(payload, '{data,install_id}', '"[erased]"'::jsonb, false)
-                    WHERE tenant_id = {{tenantId}}
-                      AND payload->'data'->>'install_id' = {{installId}}
-                    """,
-                    cancellationToken);
-            }
-
-            if (transaction is not null)
-            {
-                await transaction.CommitAsync(cancellationToken);
-            }
-
-            return new InstallErasureResult(erasedInstalls, erasedAttributions, erasedSdkEvents);
+            erasedInstalls = await _db.Installs
+                .Where(i => i.TenantId == tenantId && installRowIds.Contains(i.Id))
+                .ExecuteDeleteAsync(cancellationToken);
         }
-        finally
+
+        int erasedSdkEvents = _db.Database.IsRelational()
+            ? await _db.Database.ExecuteSqlAsync(
+                $"DELETE FROM sdk_events WHERE tenant_id = {tenantId} AND install_id = {installId}",
+                cancellationToken)
+            : 0;
+
+        if (_db.Database.IsRelational())
         {
-            if (transaction is not null)
-            {
-                await transaction.DisposeAsync();
-            }
+            // Scrub install_id from queued/historical webhook delivery payloads while keeping
+            // delivery metadata intact for operational auditing.
+            _ = await _db.Database.ExecuteSqlAsync(
+                $$"""
+                UPDATE webhook_deliveries
+                SET payload = jsonb_set(payload, '{data,install_id}', '"[erased]"'::jsonb, false)
+                WHERE tenant_id = {{tenantId}}
+                  AND payload->'data'->>'install_id' = {{installId}}
+                """,
+                cancellationToken);
         }
+
+        return new InstallErasureResult(erasedInstalls, erasedAttributions, erasedSdkEvents);
     }
 }
