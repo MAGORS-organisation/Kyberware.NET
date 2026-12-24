@@ -158,6 +158,7 @@ public sealed class ClickEventLossTests : IDisposable
         ChannelClickEventSink sink = Sink(capacity: 4);
         Offer(sink, 10);
 
+        TaskCompletionSource offered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using ManualResetEventSlim hostIsStopping = new();
         ScriptedWriter destination = new(batch =>
         {
@@ -165,13 +166,14 @@ public sealed class ClickEventLossTests : IDisposable
 
             if (batch == 1)
             {
+                offered.SetResult();
                 Assert.True(hostIsStopping.Wait(TimeSpan.FromSeconds(30), CancellationToken.None));
             }
         });
 
         using ClickEventBatchWriter writer = Writer(sink, destination);
         await writer.StartAsync(Ct);
-        await destination.FirstBatch.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        await offered.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
 
         // The channel closes while a batch is being written, and requests that are still running offer
         // ten more events to it. No time passes, so only the end of the loop can report them.
