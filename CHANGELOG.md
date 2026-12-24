@@ -95,10 +95,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Control plane (`kyberware-control`), domains**, only with
   `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`:
   - The owner of a host can take it from a domain of another tenant. This domain must be switched off,
-    its DNS ownership was never verified, and it has no quarantined link. Publish the DNS TXT record
-    that the `409` answer of `POST /api/v1/domains` names, and register the host again. Before, the
-    call got `409` in the first 24 hours after the registration of the other domain. After that, it
-    got `500` when the other domain had a link, so one link kept the owner of the host out.
+    and its DNS ownership was never verified. Publish the DNS TXT record that the `409` answer of
+    `POST /api/v1/domains` names, and register the host again. Before, the call got `409` in the first
+    24 hours after the registration of the other domain. After that, it got `500` when the other domain
+    had a link, so one link kept the owner of the host out.
   - Without this record, a tenant can still register the host of such a domain, from 24 hours after the
     registration of this domain. Now the domain must also have no links and no applications.
   - The other tenant keeps its domain and the links. The domain gets a new host that ends with

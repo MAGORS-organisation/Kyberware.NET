@@ -322,7 +322,8 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
     [InlineData("a link", 2, "switched off", false, HttpStatusCode.Conflict)]
     [InlineData("a link", 0, "switched off", true, HttpStatusCode.Created)]
     [InlineData("a link", 2, "active", true, HttpStatusCode.Conflict)]
-    [InlineData("a quarantined link", 2, "switched off", true, HttpStatusCode.Conflict)]
+    [InlineData("a quarantined link", 2, "switched off", false, HttpStatusCode.Conflict)]
+    [InlineData("a quarantined link", 0, "switched off", true, HttpStatusCode.Created)]
     [InlineData("an app", 2, "switched off", false, HttpStatusCode.Conflict)]
     public async Task Create_OfAHostOfAnotherTenant_NeedsTheDnsRecordOrAnOldEmptyClaim(
         string content,

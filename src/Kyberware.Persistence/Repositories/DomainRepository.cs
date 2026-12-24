@@ -146,8 +146,8 @@ public sealed class DomainRepository
     /// served before the operator asked for a proof. Its tenant can have switched it off only for a while.
     /// </para>
     /// <para>
-    /// A domain with a quarantined link keeps its host. A second tenant could otherwise make the same short URL again,
-    /// and the decision of the operator would have no effect.
+    /// With the DNS record, no content of the domain holds the host back, also not a quarantined link. Anybody could
+    /// otherwise lock the owner out with a bad link on a claim. The quarantine stays with the link of the other domain.
     /// </para>
     /// <para>
     /// The other tenant keeps its domain and the links. The new host never resolves (RFC 2606), thus it cannot stay
@@ -185,7 +185,6 @@ public sealed class DomainRepository
                     || former.TenantId == tenantId
                     || former.IsActive
                     || former.OwnershipVerifiedAt is not null
-                    || await HasQuarantinedLinkAsync(former.Id, token)
                     || (!proven && (former.CreatedAt >= registeredBefore || await IsInUseAsync(former.Id, token))))
                 {
                     return null;
@@ -205,16 +204,9 @@ public sealed class DomainRepository
             cancellationToken);
     }
 
-    /// <summary>Whether a domain of any tenant has a link in quarantine.</summary>
-    private Task<bool> HasQuarantinedLinkAsync(Guid domainId, CancellationToken cancellationToken) =>
-        _db.Links
-            .AcrossTenants()
-            .IncludeSoftDeleted()
-            .AnyAsync(l => l.DomainId == domainId && l.QuarantinedAt != null, cancellationToken);
-
-    /// <summary>Whether a domain of any tenant has a link or an application.</summary>
+    /// <summary>Whether a domain of any tenant has a link, also a quarantined one, or an application.</summary>
     private async Task<bool> IsInUseAsync(Guid domainId, CancellationToken cancellationToken) =>
-        await _db.Links.AcrossTenants().AnyAsync(l => l.DomainId == domainId, cancellationToken)
+        await _db.Links.AcrossTenants().IncludeSoftDeleted().AnyAsync(l => l.DomainId == domainId, cancellationToken)
         || await _db.AppDomains.AnyAsync(a => a.DomainId == domainId, cancellationToken);
 
     /// <summary>

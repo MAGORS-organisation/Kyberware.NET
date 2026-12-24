@@ -213,9 +213,8 @@ public static class ManageDomains
                 if (requireOwnership && await domains.FindByHostAsync(host, cancellationToken) is null)
                 {
                     detail += proven
-                        ? " The DNS TXT record of the host names your tenant, but the other domain keeps the host: it is "
-                            + "active, its ownership was verified, or it has a quarantined link. Ask the operator of this "
-                            + "instance."
+                        ? " The DNS TXT record of the host names your tenant, but the other domain keeps the host, because "
+                            + "it is active or its ownership was verified. Ask the operator of this instance."
                         : $" If you own the host, publish a DNS TXT record at {DomainOwnershipVerifier.GetTxtHost(host)} "
                             + $"with value '{ownership.GetExpectedTxtValue(caller.TenantId, host)}' and register the host "
                             + "again. DNS changes can take minutes, sometimes hours, and a check made before the record "
