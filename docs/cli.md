@@ -38,7 +38,7 @@ Every release attaches one archive per system:
 archive and its Sigstore bundle:
 
 ```sh
-version=1.0.0-a1
+version=1.0.0-a2
 os=linux
 arch=x64
 archive="kyberware-cli-$version-$os-$arch.tar.gz"
@@ -81,7 +81,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 `%LOCALAPPDATA%\Programs\Kyberware`, a folder that stays the same across upgrades:
 
 ```powershell
-$version = '1.0.0-a1'
+$version = '1.0.0-a2'
 $arch = 'x64'
 $archive = "kyberware-cli-$version-windows-$arch.zip"
 $base = "https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v$version"
@@ -650,9 +650,9 @@ kyberware domains history go.example.com
   workspace, for example the key of the server operator, gives a different record.
 - On a server that asks for the DNS TXT record, a domain can lose its host while it is switched off and its ownership
   was never verified. A workspace that published its own record for the host can take it at any time, but not while a
-  link that visitors used is in quarantine. When the domain has no links and no apps, any workspace can take the host
-  from 24 hours after the registration of the domain (the default of the server). To keep the host, run
-  `domains verify`.
+  link that visitors used is in quarantine and its clicks are stored (30 days by default). When the domain has no links
+  and no apps, any workspace can take the host from 24 hours after the registration of the domain (the default of the
+  server). To keep the host, run `domains verify`.
 - A domain that lost its host has a host that ends with `.invalid`, and it can never be verified. Its links stay, but
   they do not open. Create them again on another domain, then delete them here and remove the domain.
 
