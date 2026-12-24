@@ -69,7 +69,7 @@ export { BANNER_STRINGS } from './smart-banner.js';
 export { generateInstallId } from './install-id.js';
 
 /** SDK version. Kept equal to `package.json` by a test. */
-export const VERSION = '1.0.0-a2';
+export const VERSION = '1.0.0-a3-dev';
 
 const RESOLVE_CACHE_KEY = 'resolve';
 const PLATFORMS: readonly DevicePlatform[] = ['ios', 'android', 'desktop', 'other'];
