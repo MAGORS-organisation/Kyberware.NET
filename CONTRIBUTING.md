@@ -89,7 +89,7 @@ release workflow runs it again on the tag:
   `deploy/helm/kyberware/values-production.yaml`;
 - the web SDK: `package.json`, the root version in `package-lock.json`, `src/index.ts` and its README;
 - the Android SDK: `gradle.properties` and its README; the iOS SDK: `Kyberware.swift` and its README;
-- the README: the notice at its top, the chart version and the `cli-package.py` example;
+- the README: the notice at its top and the chart version;
 - `SECURITY.md` (the current pre-release), `docs/clickhouse-sync.md` (the prerequisites) and the
   install snippets of `docs/cli.md`;
 - `CHANGELOG.md`: a dated section with its link, and the `[Unreleased]` link, which starts from the

@@ -250,8 +250,9 @@ public sealed class LinkResolver
 
         ConsentSignal? signal = ConsentSignalReader.Read(context.Request, now);
 
+        // Without a link there is no tenant, and nobody whose consent mode allows data about the visitor.
         ConsentDecision consent = ConsentGate.Evaluate(
-            link?.TenantConsentMode ?? ConsentMode.AggregateOnly,
+            link?.TenantConsentMode ?? ConsentMode.Off,
             link?.DomainConsentMode,
             signal);
 

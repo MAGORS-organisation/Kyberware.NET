@@ -2,7 +2,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text.Json;
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Domains;
 using Kyberware.Domain.Contracts;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -26,6 +29,8 @@ namespace Kyberware.IntegrationTests.Control;
 public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructure)
     : KyberwareIntegrationTest(infrastructure)
 {
+    private readonly PublishedTxtRecords _dns = new();
+
     [RequiresDockerFact]
     public async Task Create_NormalisesTheHost_AndAnswers201WithAPendingDomain()
     {
@@ -305,22 +310,228 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM domain_verifications WHERE domain_id = $1", [theirs], Ct));
     }
 
-    [RequiresDockerFact]
-    public async Task Create_TakesTheHostOfAStaleClaim_AndLeavesTheDomainAndItsLinks()
+    /// <summary>
+    /// Anybody can claim a host before its owner does. A domain that is switched off can also have served before the
+    /// operator asked for a proof. The DNS record decides between the two, and without it only an empty claim runs out.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("nothing", 2, "switched off", false, HttpStatusCode.Created)]
+    [InlineData("nothing", 0, "switched off", false, HttpStatusCode.Conflict)]
+    [InlineData("nothing", 2, "verified and switched off", false, HttpStatusCode.Conflict)]
+    [InlineData("nothing", 2, "verified and switched off", true, HttpStatusCode.Conflict)]
+    [InlineData("a link", 2, "switched off", false, HttpStatusCode.Conflict)]
+    [InlineData("a link", 0, "switched off", true, HttpStatusCode.Created)]
+    [InlineData("a link", 2, "active", true, HttpStatusCode.Conflict)]
+    [InlineData("a quarantined link", 2, "switched off", false, HttpStatusCode.Conflict)]
+    [InlineData("a quarantined link", 0, "switched off", true, HttpStatusCode.Created)]
+    [InlineData("a used quarantined link", 2, "switched off", true, HttpStatusCode.Conflict)]
+    [InlineData("an app", 2, "switched off", false, HttpStatusCode.Conflict)]
+    public async Task Create_OfAHostOfAnotherTenant_NeedsTheDnsRecordOrAnOldEmptyClaim(
+        string content,
+        int ageInDays,
+        string state,
+        bool proven,
+        HttpStatusCode answer)
     {
-        // Anybody can claim a host before its owner does. The claim runs out when nobody proves the ownership,
-        // and one link on it must not keep the owner out. But a claim can also be a domain that served before the
-        // operator asked for a proof, so the takeover deletes nothing.
+        Fixture fixture = await SeedAsync("domains-claimed", requireOwnership: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid other = await TestSeed.TenantAsync(Database, "domains-claimed-other", cancellationToken: Ct);
+        string host = TestSeed.UniqueHost("domains-claimed-host");
+        Guid claim = await TestSeed.DomainAsync(Database, other, host, isActive: state == "active", cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            UPDATE domains
+            SET created_at = now() - make_interval(days => $2), ownership_verified_at = CASE WHEN $3 THEN now() END
+            WHERE id = $1
+            """,
+            [claim, ageInDays, state == "verified and switched off"],
+            Ct);
+
+        if (content == "an app")
+        {
+            _ = await TestSeed.AppAsync(Database, other, claim, "android", "com.example.claimed", cancellationToken: Ct);
+        }
+        else if (content != "nothing")
+        {
+            long link = await TestSeed.LinkAsync(
+                Database,
+                other,
+                claim,
+                "claimed",
+                "https://example.com/",
+                quarantinedAt: content.EndsWith("quarantined link", StringComparison.Ordinal) ? DateTimeOffset.UtcNow : null,
+                cancellationToken: Ct);
+
+            // Only the edge node stores clicks, and only while the domain is active.
+            if (content == "a used quarantined link")
+            {
+                await TestSeed.ClickEventAsync(
+                    Database, other, link, "used-link", DateTimeOffset.UtcNow.AddHours(-1), cancellationToken: Ct);
+            }
+        }
+
+        if (proven)
+        {
+            _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        }
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
+
+        Assert.Equal(answer, response.StatusCode);
+        Assert.Equal(
+            answer == HttpStatusCode.Created ? fixture.TenantId : other,
+            await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
+
+        if (answer == HttpStatusCode.Created)
+        {
+            Assert.Equal(
+                [$"domain.updated {claim} {host} {(proven ? "proven_by_other_tenant" : "claim_expired")} true"],
+                await Sql.StringsAsync(
+                    Database.DataSource,
+                    """
+                    SELECT concat_ws(' ', a.action, a.subject_id, a.metadata->>'host', a.metadata->>'reason',
+                                     (d.host = (a.metadata->>'new_host')::citext)::text)
+                    FROM audit_log a
+                    JOIN domains d ON d.id::text = a.subject_id
+                    WHERE a.tenant_id = $1
+                    """,
+                    [other],
+                    Ct));
+
+            return;
+        }
+
+        // An owner whose record is already there must not be told to publish it.
+        using JsonDocument problem = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(Ct), default, Ct);
+        string detail = problem.RootElement.GetProperty("detail").GetString()!;
+        string record = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        Assert.Equal(!proven, detail.Contains(record, StringComparison.Ordinal));
+        Assert.Equal(!proven, detail.Contains("_kyberware-verify." + host, StringComparison.Ordinal));
+        Assert.Equal(proven, detail.Contains("operator", StringComparison.Ordinal));
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_WhenTheOperatorAsksForNoProof_NeverTakesAHost()
+    {
+        Fixture fixture = await SeedAsync("domains-no-proof");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid other = await TestSeed.TenantAsync(Database, "domains-no-proof-other", cancellationToken: Ct);
+        string host = TestSeed.UniqueHost("domains-no-proof-host");
+        Guid claim = await TestSeed.DomainAsync(Database, other, host, isActive: false, cancellationToken: Ct);
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE domains SET created_at = now() - interval '2 days' WHERE id = $1", [claim], Ct);
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.DoesNotContain("DNS", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(
+            claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
+    }
+
+    /// <summary>A verification waits for DNS, and the domain can change in the meantime.</summary>
+    [RequiresDockerTheory]
+    [InlineData("verify-ownership")]
+    [InlineData("verify")]
+    public async Task Verify_WhileTheDomainChanges_KeepsBothChanges(string route)
+    {
+        Fixture fixture = await SeedAsync("domains-verify-change", requireOwnership: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string path = "/api/v1/domains/" + fixture.DomainId.ToString();
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, fixture.DomainHost);
+        _dns.DuringLookup = async () =>
+        {
+            using HttpResponseMessage tightened = await fixture.Key.PatchRawAsync(
+                client, path, """{"consent_mode_override": "off", "is_active": false}""", Ct);
+            Assert.Equal(HttpStatusCode.OK, tightened.StatusCode);
+        };
+
+        using HttpResponseMessage response = await fixture.Key.SendRawAsync(
+            client, HttpMethod.Post, path + "/" + route, null, null, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "off true true",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource,
+                "SELECT concat_ws(' ', consent_mode_override, is_active::text, (ownership_verified_at IS NOT NULL)::text) FROM domains WHERE id = $1",
+                [fixture.DomainId],
+                Ct));
+    }
+
+    [RequiresDockerTheory]
+    [InlineData("verify-ownership")]
+    [InlineData("verify")]
+    public async Task Verify_OfADomainThatIsDeletedInTheMeantime_Is404(string route)
+    {
+        Fixture fixture = await SeedAsync("domains-verify-deleted", requireOwnership: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        _dns.DuringLookup = () =>
+            Sql.ExecuteAsync(Database.DataSource, "DELETE FROM domains WHERE id = $1", [fixture.DomainId], Ct);
+
+        using HttpResponseMessage response = await fixture.Key.SendRawAsync(
+            client, HttpMethod.Post, "/api/v1/domains/" + fixture.DomainId.ToString() + "/" + route, null, null, Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [RequiresDockerTheory]
+    [InlineData("verify-ownership", true)]
+    [InlineData("verify", true)]
+    [InlineData("verify", false)]
+    public async Task Verify_WhileAnotherTenantTakesTheHost_ReportsAFailedCheck(string route, bool proven)
+    {
+        Fixture fixture = await SeedAsync("domains-verify-lost", requireOwnership: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid other = await TestSeed.TenantAsync(Database, "domains-verify-lost-other", cancellationToken: Ct);
+
+        if (proven)
+        {
+            _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, fixture.DomainHost);
+        }
+
+        _dns.DuringLookup = async () =>
+        {
+            _ = await Sql.ExecuteAsync(
+                Database.DataSource,
+                "UPDATE domains SET host = 'lost.invalid', is_active = false WHERE id = $1",
+                [fixture.DomainId],
+                Ct);
+            _ = await TestSeed.DomainAsync(Database, other, fixture.DomainHost, isActive: false, cancellationToken: Ct);
+        };
+
+        using HttpResponseMessage response = await fixture.Key.SendRawAsync(
+            client, HttpMethod.Post, "/api/v1/domains/" + fixture.DomainId.ToString() + "/" + route, null, null, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument report = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(Ct), default, Ct);
+        Assert.False(report.RootElement.GetProperty("ok").GetBoolean());
+        Assert.Equal("lost.invalid", report.RootElement.GetProperty("host").GetString());
+        Assert.Equal(
+            "lost.invalid false true",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource,
+                "SELECT concat_ws(' ', host, is_active::text, (ownership_verified_at IS NULL)::text) FROM domains WHERE id = $1",
+                [fixture.DomainId],
+                Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_ByTheProvenOwnerOfTheHost_LeavesTheOtherDomainAndItsLinks()
+    {
+        // The domain can have served before the operator asked for a proof, so the takeover deletes nothing.
         Fixture fixture = await SeedAsync("domains-takeover", requireOwnership: true);
         using HttpClient client = fixture.Host.CreateDirectClient();
         Guid squatter = await TestSeed.TenantAsync(Database, "domains-takeover-squatter", cancellationToken: Ct);
         string host = TestSeed.UniqueHost("domains-takeover-claimed");
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
         Guid claim = await TestSeed.DomainAsync(Database, squatter, host, isActive: false, cancellationToken: Ct);
-        _ = await Sql.ExecuteAsync(
-            Database.DataSource, "UPDATE domains SET created_at = now() - interval '2 days' WHERE id = $1", [claim], Ct);
         long reported = await TestSeed.LinkAsync(Database, squatter, claim, "one", "https://example.com/", cancellationToken: Ct);
-        _ = await TestSeed.LinkAsync(
-            Database, squatter, claim, "two", "https://example.com/", quarantinedAt: DateTimeOffset.UtcNow, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Database, squatter, claim, "two", "https://example.com/", cancellationToken: Ct);
         _ = await Sql.ExecuteAsync(
             Database.DataSource,
             "INSERT INTO abuse_reports (link_id, tenant_id, reason) VALUES ($1, $2, 'phishing')",
@@ -346,10 +557,14 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
             await Sql.ScalarAsync<long>(
                 Database.DataSource, "SELECT count(*) FROM abuse_reports WHERE tenant_id = $1", [squatter], Ct));
         Assert.Equal(
-            [$"domain.updated system {claim} {host}"],
+            [$"domain.updated system {claim} {host} proven_by_other_tenant"],
             await Sql.StringsAsync(
                 Database.DataSource,
-                "SELECT concat_ws(' ', action, actor_type, subject_id, metadata->>'host') FROM audit_log WHERE tenant_id = $1",
+                """
+                SELECT concat_ws(' ', action, actor_type, subject_id, metadata->>'host', metadata->>'reason')
+                FROM audit_log
+                WHERE tenant_id = $1
+                """,
                 [squatter],
                 Ct));
     }
@@ -362,6 +577,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         using HttpClient client = fixture.Host.CreateDirectClient();
         string host = TestSeed.UniqueHost("domains-own-claimed");
         Guid claim = await TestSeed.DomainAsync(Database, fixture.TenantId, host, isActive: false, cancellationToken: Ct);
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
         _ = await Sql.ExecuteAsync(
             Database.DataSource, "UPDATE domains SET created_at = now() - interval '2 days' WHERE id = $1", [claim], Ct);
 
@@ -369,23 +585,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
             client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal(
-            claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
-    }
-
-    [RequiresDockerFact]
-    public async Task Create_LeavesAFreshClaimAlone()
-    {
-        Fixture fixture = await SeedAsync("domains-fresh", requireOwnership: true);
-        using HttpClient client = fixture.Host.CreateDirectClient();
-        Guid first = await TestSeed.TenantAsync(Database, "domains-fresh-first", cancellationToken: Ct);
-        string host = TestSeed.UniqueHost("domains-fresh-claimed");
-        Guid claim = await TestSeed.DomainAsync(Database, first, host, isActive: false, cancellationToken: Ct);
-
-        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
-            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
-
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.DoesNotContain("TXT", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
         Assert.Equal(
             claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
     }
@@ -408,8 +608,9 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         string host = TestSeed.UniqueHost(name);
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
-        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(settings =>
-            settings["Kyberware:Control:RequireDomainOwnershipVerification"] = requireOwnership ? "true" : "false");
+        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(
+            settings => settings["Kyberware:Control:RequireDomainOwnershipVerification"] = requireOwnership ? "true" : "false",
+            replaceServices: services => services.AddSingleton<IDnsTxtResolver>(_dns));
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);
         return new Fixture(controlHost, key, tenantId, domainId, host);
     }

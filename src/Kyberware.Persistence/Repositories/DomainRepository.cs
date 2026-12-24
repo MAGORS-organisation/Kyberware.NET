@@ -82,16 +82,36 @@ public sealed class DomainRepository
         return domain;
     }
 
-    /// <summary>Saves changes made to a tracked domain.</summary>
-    /// <param name="domain">The domain to update.</param>
+    /// <summary>Changes a domain of the tenant in scope, as it is stored at this moment.</summary>
+    /// <param name="id">The domain identifier.</param>
+    /// <param name="change">Changes the domain, or returns <see langword="false"/> to leave it as it is.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The number of rows written.</returns>
-    public async Task<int> UpdateAsync(LinkDomain domain, CancellationToken cancellationToken)
+    /// <returns>The changed domain, or <see langword="null"/> when nothing was changed.</returns>
+    /// <remarks>
+    /// The caller read the domain some time ago, and a verification asks DNS in the meantime. To store that copy would
+    /// undo what others changed since then, for example a tightened consent mode.
+    /// </remarks>
+    public Task<LinkDomain?> ChangeAsync(Guid id, Func<LinkDomain, bool> change, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(domain);
+        ArgumentNullException.ThrowIfNull(change);
 
-        _db.Domains.Update(domain);
-        return await _db.SaveChangesAsync(cancellationToken);
+        return _db.InTransactionAsync(
+            async token =>
+            {
+                LinkDomain? domain = await _db.Domains
+                    .FromSql($"SELECT * FROM domains WHERE tenant_id = {_db.TenantFilterValue} AND id = {id} FOR UPDATE")
+                    .FirstOrDefaultAsync(token);
+
+                if (domain is null || !change(domain))
+                {
+                    return null;
+                }
+
+                await _db.SaveChangesAsync(token);
+
+                return domain;
+            },
+            cancellationToken);
     }
 
     /// <summary>Removes a domain of the tenant in scope.</summary>
@@ -112,21 +132,33 @@ public sealed class DomainRepository
     }
 
     /// <summary>
-    /// Takes <paramref name="host"/> from an inactive, unverified claim of another tenant that pre-dates
-    /// <paramref name="createdBefore"/>, so that the owner of the host is not locked out.
+    /// Takes <paramref name="host"/> from a domain of another tenant, so that the owner of the host is not locked out.
+    /// The domain must be switched off, and its ownership was never verified.
     /// </summary>
     /// <param name="host">Normalized domain host.</param>
-    /// <param name="createdBefore">Cutoff timestamp for stale claims.</param>
+    /// <param name="proven">Whether the DNS record of the host names the tenant in scope.</param>
+    /// <param name="registeredBefore">Without the DNS record, the domain must be older than this.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The domain that lost the host, or <see langword="null"/> when there is no such claim.</returns>
+    /// <returns>The domain that lost the host, or <see langword="null"/> when no domain did.</returns>
     /// <remarks>
-    /// The other tenant keeps its domain and the links, because the domain can have served before the operator
-    /// asked for a proof. Its new host never resolves (RFC 2606), thus it cannot stay the default for new links. The
-    /// host is random, so nobody can register it first and block the takeover.
+    /// <para>
+    /// Without the DNS record, only an empty claim loses its host. A domain with a link or an application can have
+    /// served before the operator asked for a proof. Its tenant can have switched it off only for a while.
+    /// </para>
+    /// <para>
+    /// With the DNS record, one thing holds the host back: a quarantined link that visitors used. A second tenant could
+    /// otherwise make the same short URL again, and the decision of the operator would have no effect. A bad link on a
+    /// claim that never served does not count, or anybody could lock the owner out with it.
+    /// </para>
+    /// <para>
+    /// The other tenant keeps its domain and the links. The new host never resolves (RFC 2606), thus it cannot stay
+    /// the default for new links. It is random, so nobody can register it first and block the takeover.
+    /// </para>
     /// </remarks>
-    public async Task<LinkDomain?> TakeHostOfExpiredClaimAsync(
+    public async Task<LinkDomain?> TakeHostOfUnverifiedDomainAsync(
         string host,
-        DateTimeOffset createdBefore,
+        bool proven,
+        DateTimeOffset registeredBefore,
         CancellationToken cancellationToken)
     {
         if (!HostNormalizer.TryNormalize(host, out string normalized))
@@ -135,26 +167,65 @@ public sealed class DomainRepository
         }
 
         Guid tenantId = _db.TenantFilterValue;
-        string substitute = $"{Guid.NewGuid()}.invalid";
 
         using CrossTenantScope scope = _db.BeginCrossTenantScope(
-            "taking the host of an expired unverified custom domain claim so legitimate owners are not permanently locked out");
+            "taking the host of another tenant's unverified domain so that the owner of the host is not locked out");
 
-        int changed = await _db.Domains
-            .AcrossTenants()
-            .Where(d => d.Host == normalized
-                && d.TenantId != tenantId
-                && !d.IsActive
-                && d.OwnershipVerifiedAt == null
-                && d.CreatedAt < createdBefore)
-            .ExecuteUpdateAsync(
-                d => d.SetProperty(x => x.Host, substitute).SetProperty(x => x.IsDefault, false),
-                cancellationToken);
+        return await _db.InTransactionAsync(
+            async token =>
+            {
+                // The lock waits for a proof or a new link that is being stored, and holds back the next one. The state
+                // is compared here and not in the query, because PostgreSQL can do that before it has the lock.
+                LinkDomain? former = await _db.Domains
+                    .FromSql($"SELECT * FROM domains WHERE host = {normalized}::citext FOR UPDATE")
+                    .AcrossTenants()
+                    .AsNoTracking()
+                    .SingleOrDefaultAsync(token);
 
-        return changed == 0
-            ? null
-            : await _db.Domains.AcrossTenants().AsNoTracking().SingleAsync(d => d.Host == substitute, cancellationToken);
+                if (former is null
+                    || former.TenantId == tenantId
+                    || former.IsActive
+                    || former.OwnershipVerifiedAt is not null
+                    || await HasUsedQuarantinedLinkAsync(former.Id, token)
+                    || (!proven && (former.CreatedAt >= registeredBefore || await IsInUseAsync(former.Id, token))))
+                {
+                    return null;
+                }
+
+                former.Host = $"{Guid.NewGuid()}.invalid";
+                former.IsDefault = false;
+                _ = await _db.Domains
+                    .AcrossTenants()
+                    .Where(d => d.Id == former.Id)
+                    .ExecuteUpdateAsync(
+                        d => d.SetProperty(x => x.Host, former.Host).SetProperty(x => x.IsDefault, false),
+                        token);
+
+                return former;
+            },
+            cancellationToken);
     }
+
+    /// <summary>Whether visitors used a link of the domain that is in quarantine now.</summary>
+    /// <remarks>Only the edge node stores clicks, and it finds a link only while the domain is active.</remarks>
+    private Task<bool> HasUsedQuarantinedLinkAsync(Guid domainId, CancellationToken cancellationToken) =>
+        _db.Database
+            .SqlQuery<bool>(
+                $"""
+                 SELECT EXISTS (
+                     SELECT 1
+                     FROM links l
+                     WHERE l.domain_id = {domainId}
+                       AND l.quarantined_at IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM click_events c WHERE c.link_id = l.id)
+                 ) AS "Value"
+                 """)
+            .SingleAsync(cancellationToken);
+
+    /// <summary>Whether a domain of any tenant has a link, also a quarantined one, or an application.</summary>
+    private async Task<bool> IsInUseAsync(Guid domainId, CancellationToken cancellationToken) =>
+        await _db.Links.AcrossTenants().IncludeSoftDeleted().AnyAsync(l => l.DomainId == domainId, cancellationToken)
+        || await _db.AppDomains.AnyAsync(a => a.DomainId == domainId, cancellationToken);
 
     /// <summary>
     /// Appends a verification run and updates the summary columns of the domain.

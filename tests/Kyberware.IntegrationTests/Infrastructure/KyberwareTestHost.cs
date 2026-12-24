@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
 namespace Kyberware.IntegrationTests.Infrastructure;
@@ -18,25 +20,30 @@ namespace Kyberware.IntegrationTests.Infrastructure;
 /// and any public type of that assembly answers the question.
 /// </para>
 /// <para>
-/// Nothing is substituted. The composition root runs exactly as it does in production — the same
-/// eleven module registrations for the control plane, the same five for the edge — and the only
-/// thing the test controls is configuration. A test that replaced <c>ILinkStore</c> with a fake
-/// would stop being an integration test somewhere around the first assertion.
+/// The composition root runs exactly as it does in production, with the same module registrations, and a
+/// test controls the configuration. A test that replaced <c>ILinkStore</c> with a fake would stop being an
+/// integration test somewhere around the first assertion. A test replaces a service only when the test network cannot offer it, as
+/// <see cref="PublishedTxtRecords"/>, or when it has to see the call.
 /// </para>
 /// </remarks>
 public class KyberwareTestHost<TEntryPoint> : WebApplicationFactory<TEntryPoint>
     where TEntryPoint : class
 {
     private readonly IReadOnlyDictionary<string, string?> _settings;
+    private readonly Action<IServiceCollection>? _replaceServices;
 
     /// <summary>Creates the host.</summary>
     /// <param name="settings">Configuration, which entirely replaces the shipped files.</param>
+    /// <param name="replaceServices">Replaces services, for example the DNS.</param>
     /// <exception cref="ArgumentNullException"><paramref name="settings"/> is <see langword="null"/>.</exception>
-    public KyberwareTestHost(IReadOnlyDictionary<string, string?> settings)
+    public KyberwareTestHost(
+        IReadOnlyDictionary<string, string?> settings,
+        Action<IServiceCollection>? replaceServices = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
 
         _settings = settings;
+        _replaceServices = replaceServices;
     }
 
     /// <summary>
@@ -71,6 +78,11 @@ public class KyberwareTestHost<TEntryPoint> : WebApplicationFactory<TEntryPoint>
         foreach ((string key, string? value) in _settings)
         {
             builder.UseSetting(key, value);
+        }
+
+        if (_replaceServices is not null)
+        {
+            builder.ConfigureTestServices(_replaceServices);
         }
     }
 }

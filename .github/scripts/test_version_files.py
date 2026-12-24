@@ -51,7 +51,6 @@ RELEASE_FILES = {
     "README.md": (
         "> **NOTICE \u2014 Alpha Release (`{version}`):** An early preview.\n"
         "helm install oci://ghcr.io/example-owner/charts/kyberware --version {version}\n"
-        "`python .github/scripts/cli-package.py package --rid win-x64 --version {version} --out artifacts/cli`\n"
     ),
     "SECURITY.md": "Kyberware is in its pre-release phase (`{version}`).\n",
     "docs/cli.md": "version={version}\n$version = '{version}'\n",

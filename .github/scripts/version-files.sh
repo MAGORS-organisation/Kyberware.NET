@@ -155,8 +155,6 @@ if [[ $release == *-* ]]; then
   pins SECURITY.md 'pre-release phase (`…`)' 'pre-release phase [(]`' '[^`]*' '`[)]'
 fi
 pins README.md 'charts/kyberware --version …' 'charts/kyberware[[:space:]]+--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''
-pins README.md 'cli-package.py package … --version …' \
-  'cli-package[.]py[[:space:]]+package[[:space:]][^`]*--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''
 pins docs/clickhouse-sync.md 'Kyberware deployment (`…`)' 'Kyberware deployment [(]`' '[^`]*' '`[)]'
 line docs/cli.md "version=$release"
 line docs/cli.md "\$version = '$release'"

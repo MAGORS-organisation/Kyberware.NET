@@ -6,6 +6,7 @@ using System.Text;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.ApiKeys;
+using Kyberware.Control.Features.Domains;
 using Kyberware.Control.Identity;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
@@ -34,6 +35,8 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
 {
     /// <summary>Stops an administrative call after its change, when it stores the audit entry.</summary>
     private const string HoldBackAuditEntries = "LOCK TABLE audit_log IN SHARE ROW EXCLUSIVE MODE";
+
+    private readonly PublishedTxtRecords _dns = new();
 
     [RequiresDockerFact]
     public async Task TwoOwnerKeysThatRevokeThemselves_LeaveOneOfThem()
@@ -183,11 +186,20 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     [RequiresDockerTheory]
     [InlineData(
         "INSERT INTO links (id, tenant_id, domain_id, slug, target_url) VALUES (1, $1, $2, 'late', 'https://example.com/')",
+        false,
+        HttpStatusCode.Conflict)]
+    [InlineData(
+        "INSERT INTO links (id, tenant_id, domain_id, slug, target_url) VALUES (1, $1, $2, 'late', 'https://example.com/')",
+        true,
         HttpStatusCode.Created)]
     [InlineData(
         "UPDATE domains SET is_active = true, ownership_verified_at = now() WHERE tenant_id = $1 AND id = $2",
+        true,
         HttpStatusCode.Conflict)]
-    public async Task AStaleClaimThatChangesWhileItIsTakenOver_LosesItsHostOnlyWhileItIsStale(string change, HttpStatusCode answer)
+    public async Task AClaimThatChangesWhileItsHostIsTaken_IsJudgedByItsLastState(
+        string change,
+        bool proven,
+        HttpStatusCode answer)
     {
         Fixture fixture = await SeedAsync("race-takeover");
         using HttpClient client = fixture.Host.CreateDirectClient();
@@ -197,8 +209,13 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         _ = await Sql.ExecuteAsync(
             Database.DataSource, "UPDATE domains SET created_at = now() - interval '2 days' WHERE id = $1", [claim], Ct);
 
-        // The lock holds up only the change of the host. The registration that comes before it would already wait for
-        // an update of the claim, and the takeover would then begin after the race.
+        if (proven)
+        {
+            _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        }
+
+        // The lock holds up only the takeover. The registration that comes before it would already wait for an update
+        // of the claim, and the takeover would then begin after the race.
         HttpStatusCode[] answers = await BehindAsync(
             "SELECT 1 FROM domains WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE",
             change,
@@ -209,6 +226,31 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         Assert.Equal(
             answer == HttpStatusCode.Created ? fixture.TenantId : squatter,
             await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task ADomainThatIsVerifiedWhileItIsChanged_KeepsBothChanges()
+    {
+        Fixture fixture = await SeedAsync("race-verified");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid domain = await TestSeed.DomainAsync(
+            Database, fixture.TenantId, TestSeed.UniqueHost("race-verified-late"), isActive: false, cancellationToken: Ct);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            "SELECT 1 FROM domains WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+            "UPDATE domains SET is_active = true, ownership_verified_at = now() WHERE tenant_id = $1 AND id = $2",
+            [fixture.TenantId, domain],
+            () => fixture.Key.PatchRawAsync(
+                client, "/api/v1/domains/" + domain.ToString(), """{"consent_mode_override": "off"}""", Ct));
+
+        Assert.Equal([HttpStatusCode.OK], answers);
+        Assert.Equal(
+            "off true true",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource,
+                "SELECT concat_ws(' ', consent_mode_override, is_active::text, (ownership_verified_at IS NOT NULL)::text) FROM domains WHERE id = $1",
+                [domain],
+                Ct));
     }
 
     /// <summary>
@@ -338,11 +380,13 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
         long linkId = await TestSeed.LinkAsync(Database, tenantId, domainId, "raced", "https://example.com/", cancellationToken: Ct);
-        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(settings =>
-        {
-            settings["Kyberware:Control:InstanceTenantId"] = tenantId.ToString();
-            settings["Kyberware:Control:RequireDomainOwnershipVerification"] = "true";
-        });
+        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(
+            settings =>
+            {
+                settings["Kyberware:Control:InstanceTenantId"] = tenantId.ToString();
+                settings["Kyberware:Control:RequireDomainOwnershipVerification"] = "true";
+            },
+            replaceServices: services => services.AddSingleton<IDnsTxtResolver>(_dns));
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);
 
         return new Fixture(controlHost, key, tenantId, linkId, host);

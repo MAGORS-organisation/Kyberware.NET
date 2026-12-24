@@ -484,7 +484,7 @@ public sealed partial class ResolveInstall
                 DateTimeOffset occurredAt = hint.OccurredAt;
                 string? deeplinkPath = hint.DeeplinkPath;
 
-                if (linkId is null && _clickIds.TryDecode(hint.ClickId, out DateTimeOffset clickAt, out _))
+                if (_clickIds.TryDecode(hint.ClickId, out DateTimeOffset clickAt, out _))
                 {
                     ClickRecord? click = await _clicks.FindByClickIdAsync(
                         hint.ClickId,
@@ -492,11 +492,20 @@ public sealed partial class ResolveInstall
                         clickAt.AddMinutes(1),
                         cancellationToken);
 
-                    if (click is not null && click.TenantId == caller.TenantId)
+                    if (click is not null && click.TenantId != caller.TenantId)
                     {
+                        return Refused(strategy, AttributionReasons.ForeignTenant);
+                    }
+
+                    // The click is often not stored yet when the hint comes, and the URL of the hint can name another
+                    // link. The stored click knows its link, and the path of the hint belongs to the link of the hint.
+                    if (click is not null)
+                    {
+                        deeplinkPath = !string.IsNullOrWhiteSpace(click.DeeplinkPath) ? click.DeeplinkPath
+                            : click.LinkId == (hint.LinkId ?? click.LinkId) ? hint.DeeplinkPath
+                            : null;
                         linkId = click.LinkId;
                         occurredAt = click.OccurredAt;
-                        deeplinkPath ??= click.DeeplinkPath;
                     }
                 }
 
@@ -596,8 +605,9 @@ public sealed partial class ResolveInstall
 
             if (click is not null)
             {
-                // POST /v1/claim-codes does not require the link.
-                linkId ??= click.LinkId;
+                // The stored click knows its link. The server of a customer can leave the link out or name a wrong one.
+                // The domain of the click would then not decide about the consent.
+                linkId = click.LinkId;
 
                 if (!string.IsNullOrWhiteSpace(click.DeeplinkPath))
                 {

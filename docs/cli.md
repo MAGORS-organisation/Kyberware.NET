@@ -644,9 +644,17 @@ kyberware domains history go.example.com
   checks the record every 30 seconds until it is found, for at most `--timeout` (default 10 minutes).
 - A domain's `--consent-mode` can only tighten the workspace's.
 - `domains remove <domain>` removes a domain that has no links and asks you to type its host.
-- A host that ends with `.invalid` means that another workspace registered the host of this domain, because nobody
-  proved its ownership in time. This domain can never be verified. Its links stay, but they do not open. Create them
-  again on another domain, then delete them here and remove the domain.
+- If `domains add` says that the domain is already registered and you own the host, call `POST /api/v1/domains` with an
+  API key of your own workspace. On a server that asks for the DNS TXT record, the `detail` of the `409` answer names
+  the record for your workspace. Publish it, run `domains add` again, and then run `domains verify`. A key of another
+  workspace, for example the key of the server operator, gives a different record.
+- On a server that asks for the DNS TXT record, a domain can lose its host while it is switched off and its ownership
+  was never verified. A workspace that published its own record for the host can take it at any time, but not while a
+  link that visitors used is in quarantine. When the domain has no links and no apps, any workspace can take the host
+  from 24 hours after the registration of the domain (the default of the server). To keep the host, run
+  `domains verify`.
+- A domain that lost its host has a host that ends with `.invalid`, and it can never be verified. Its links stay, but
+  they do not open. Create them again on another domain, then delete them here and remove the domain.
 
 ### `apps` and `apps sdk-keys`
 

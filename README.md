@@ -374,9 +374,9 @@ The procedures in this section apply to the Docker Compose installation (Option 
      -f my-values.yaml \
      --set secrets.masterSecret="$master_secret" \
      --set secrets.edgeSecret="$edge_secret" \
-     --wait
+     --wait --timeout 20m
    ```
-   The migration job applies the database migrations before the new pods start. With `--wait`, the command ends when the new pods are ready. The chart can then warn that `secrets.bootstrapOwnerKey` is empty. Ignore this warning: the control plane uses this key only while the database has no tenant.
+   The migration job applies the database migrations before the new pods start. With `--wait`, the command ends when the new pods are ready, or with an error when one operation takes longer than `--timeout`. The chart can then warn that `secrets.bootstrapOwnerKey` is empty. Ignore this warning: the control plane uses this key only while the database has no tenant.
 5. **Verification:** Run `kubectl get pods --output=custom-columns="NAME:.metadata.name,IMAGE:.spec.containers[*].image"` in the same namespace. The image tag of each `edge` and `control` pod must be the new release. A pod that still stops can show the old release for up to one minute. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
 
 ### Metrics
@@ -386,7 +386,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 | Output | Docker Compose | Helm |
 | :--- | :--- | :--- |
 | OpenTelemetry collector | Set `KYBERWARE_OTLP_ENDPOINT` in `.env`. | Set `config.telemetry.otlpEndpoint`, and add the collector to `networkPolicy.edge.extraEgress`. |
-| Prometheus (`GET /metrics`) | Set `Kyberware__Telemetry__ExposePrometheusMetrics` to `true` in the `environment` of both services. | Install the Prometheus Operator. Set `serviceMonitor.enabled` to `true`, and set `secrets.metricsScrapeToken` to a random value. With `secrets.existingSecret`, put this value in that Secret instead, under the key `metrics-scrape-token`. If Prometheus is not in the namespace `monitoring`, also set `networkPolicy.monitoring.namespaceSelector`. |
+| Prometheus (`GET /metrics`) | Set `Kyberware__Telemetry__ExposePrometheusMetrics` to `true` in the `environment` of both services. | Install the Prometheus Operator. Set `serviceMonitor.enabled` to `true`, and set `secrets.metricsScrapeToken` to a random value. With `secrets.existingSecret`, put this value in that Secret instead, under the key `metrics-scrape-token`. If your Prometheus selects ServiceMonitors by a label, also set `serviceMonitor.labels`. For kube-prometheus-stack, this is `release: <name of its Helm release>` by default. If Prometheus is not in the namespace `monitoring`, also set `networkPolicy.monitoring.namespaceSelector`. |
 
 > **CAUTION — Open Metrics:** With Docker Compose, everybody in the Docker network can read `/metrics`. To prevent this, also set `Kyberware__Telemetry__PrometheusScrapeToken`. Caddy does not forward `/metrics`, so Prometheus must be in this network.
 
@@ -441,11 +441,11 @@ Both services have metrics, but they do not publish them by default. Select one 
 ## Privacy and Data Lifecycle
 
 - **Tenant Consent Modes:**
-  - `off`: Stores no per-click data.
-  - `aggregate_only` (default): Counts clicks and installs, but does not connect them.
+  - `off`: Counts clicks, but stores no data about the visitor. A click event has, for example, the time, the short link, and the channel.
+  - `aggregate_only` (default): Counts clicks and installs, but does not connect them. A click event also has a click identifier, the hash of the IP address, the browser, the operating system, and the device class. It has the country, the region, the language, and the host of the referrer too. For the full list, see [docs/arch.md](docs/arch.md#3-main-data-flows).
   - `full`: Matches clicks to installs only when the visitor grants attribution consent on the interstitial or via the `dl_consent` query parameter.
 - **IP Address Storage:** `KYBERWARE_IP_STORAGE` restricts client IP derivation (`none`, `hash_only` [default, daily rotated salt], `prefix`, or `full`). By default, Kyberware does not store raw IP addresses.
-- **SDK Consent Enforcement:** Without analytics consent, SDKs drop all behavioural events except first-party `link_open` measurements. Without attribution consent, `/v1/resolve` returns no match and sends no device signals.
+- **SDK Consent Enforcement:** Without analytics consent, the SDKs drop all behavioural events except first-party `link_open` measurements. This is the default, and an iOS or Android app can switch it off. Without attribution consent, `/v1/resolve` makes no new match, and the SDKs send no device signals. `/v1/resolve` still returns a match that is already stored, for example the `direct_open` of a `link_open`. The control plane stores the events that an app sends in each consent mode.
 - **Data Erasure:** `kyberware privacy erase <install-id>` (`DELETE /api/v1/privacy/installs/{installId}`) deletes the `installs`, `attributions`, and `sdk_events` rows of that `install_id` in PostgreSQL. It also replaces `install_id` with `[erased]` in the stored `webhook_deliveries` payloads. The erasure does not reach copies outside PostgreSQL: payloads that external webhook endpoints received, and data that you copied to ClickHouse.
 - **Data Export:** `kyberware export` (`GET /api/v1/exports/tenant`) downloads a ZIP archive with the tenant configuration, attribution records, abuse reports, and audit logs.
 
@@ -463,7 +463,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 - **SDK Rate Limits:** `/v1/resolve` defaults to 600 requests/min and `/v1/events` defaults to 6,000 requests/min per `install_id` and caller network (`/24` or `/48`). Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs.
 - **Single-Domain TLS/Ingress:** Docker Compose (`Caddyfile`) and Helm (`ingress.host`) configure automatic TLS and routing for one primary custom domain. Additional custom domains need manual Caddy or Ingress rules until version `1.1`.
 - **Firebase Dynamic Links Migration:** Kyberware has no dedicated bulk importer for Firebase Dynamic Links yet. To migrate `app_or_store` routing rules, use the CSV link import with a link template.
-- **Initial Consent Mode Variable:** `KYBERWARE_CONSENT_MODE` applies only when the control plane creates the first tenant at the first start. To change the consent mode of an existing tenant, run `kyberware workspace edit --consent-mode full`.
+- **Default Consent Mode Variable:** `KYBERWARE_CONSENT_MODE` is only a default. The control plane gives it to the first tenant at the first start. Each later tenant without a consent mode of its own gets it too. The variable does not change an existing tenant. To change your own tenant, run `kyberware workspace edit --consent-mode full`. To change a different tenant, run `kyberware workspaces edit <workspace> --consent-mode full`.
 - **Deferred Deep Links and `store_only`:** Use `app_or_store` routing rules for deferred deep links. A `store_only` rule always redirects to the store. It does not show the zero-JS consent prompt or an iOS claim code.
 - **Local Development Caveats:** `kyberware domains verify localhost` fails because `localhost` is an internal name. With the local HTTP Compose stack, `kyberware links qr <link>` requires `--edge-url http://localhost:8080`.
 - **Valkey-Optional Helm Mode:** Without Valkey, the replay protection of `POST /_dl/consent` uses per-pod memory (`InMemoryTokenReplayGuard`). Cache invalidations do not reach the other pods.
@@ -491,7 +491,7 @@ dotnet run --project tests/Kyberware.IntegrationTests -c Release
 **Verification:** Each test command ends with exit code `0`, and its summary shows `Failed: 0`.
 
 - **Run the CLI client from source:** `dotnet run --project src/Kyberware.Cli -- --help`
-- **Package the single-file CLI archive:** `python .github/scripts/cli-package.py package --rid win-x64 --version 1.0.0-a1 --out artifacts/cli --smoke always`
+- **Package the single-file CLI archive:** `python .github/scripts/cli-package.py package --rid win-x64 --out artifacts/cli --smoke always`
 
 ---
 
