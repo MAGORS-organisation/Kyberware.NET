@@ -98,7 +98,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     and its DNS ownership was never verified. Publish the DNS TXT record that the `409` answer of
     `POST /api/v1/domains` names, and register the host again. Before, the call got `409` in the first
     24 hours after the registration of the other domain. After that, it got `500` when the other domain
-    had a link, so one link kept the owner of the host out.
+    had a link, so one link kept the owner of the host out. A domain keeps its host while a link that
+    visitors used is in quarantine: the operator decides then.
   - Without this record, a tenant can still register the host of such a domain, from 24 hours after the
     registration of this domain. Now the domain must also have no links and no applications.
   - The other tenant keeps its domain and the links. The domain gets a new host that ends with

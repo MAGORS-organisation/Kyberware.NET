@@ -146,8 +146,9 @@ public sealed class DomainRepository
     /// served before the operator asked for a proof. Its tenant can have switched it off only for a while.
     /// </para>
     /// <para>
-    /// With the DNS record, no content of the domain holds the host back, also not a quarantined link. Anybody could
-    /// otherwise lock the owner out with a bad link on a claim. The quarantine stays with the link of the other domain.
+    /// With the DNS record, one thing holds the host back: a quarantined link that visitors used. A second tenant could
+    /// otherwise make the same short URL again, and the decision of the operator would have no effect. A bad link on a
+    /// claim that never served does not count, or anybody could lock the owner out with it.
     /// </para>
     /// <para>
     /// The other tenant keeps its domain and the links. The new host never resolves (RFC 2606), thus it cannot stay
@@ -185,6 +186,7 @@ public sealed class DomainRepository
                     || former.TenantId == tenantId
                     || former.IsActive
                     || former.OwnershipVerifiedAt is not null
+                    || await HasUsedQuarantinedLinkAsync(former.Id, token)
                     || (!proven && (former.CreatedAt >= registeredBefore || await IsInUseAsync(former.Id, token))))
                 {
                     return null;
@@ -203,6 +205,22 @@ public sealed class DomainRepository
             },
             cancellationToken);
     }
+
+    /// <summary>Whether visitors used a link of the domain that is in quarantine now.</summary>
+    /// <remarks>Only the edge node stores clicks, and it finds a link only while the domain is active.</remarks>
+    private Task<bool> HasUsedQuarantinedLinkAsync(Guid domainId, CancellationToken cancellationToken) =>
+        _db.Database
+            .SqlQuery<bool>(
+                $"""
+                 SELECT EXISTS (
+                     SELECT 1
+                     FROM links l
+                     WHERE l.domain_id = {domainId}
+                       AND l.quarantined_at IS NOT NULL
+                       AND EXISTS (SELECT 1 FROM click_events c WHERE c.link_id = l.id)
+                 ) AS "Value"
+                 """)
+            .SingleAsync(cancellationToken);
 
     /// <summary>Whether a domain of any tenant has a link, also a quarantined one, or an application.</summary>
     private async Task<bool> IsInUseAsync(Guid domainId, CancellationToken cancellationToken) =>

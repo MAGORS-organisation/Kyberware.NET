@@ -324,6 +324,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
     [InlineData("a link", 2, "active", true, HttpStatusCode.Conflict)]
     [InlineData("a quarantined link", 2, "switched off", false, HttpStatusCode.Conflict)]
     [InlineData("a quarantined link", 0, "switched off", true, HttpStatusCode.Created)]
+    [InlineData("a used quarantined link", 2, "switched off", true, HttpStatusCode.Conflict)]
     [InlineData("an app", 2, "switched off", false, HttpStatusCode.Conflict)]
     public async Task Create_OfAHostOfAnotherTenant_NeedsTheDnsRecordOrAnOldEmptyClaim(
         string content,
@@ -353,14 +354,21 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         }
         else if (content != "nothing")
         {
-            _ = await TestSeed.LinkAsync(
+            long link = await TestSeed.LinkAsync(
                 Database,
                 other,
                 claim,
                 "claimed",
                 "https://example.com/",
-                quarantinedAt: content == "a quarantined link" ? DateTimeOffset.UtcNow : null,
+                quarantinedAt: content.EndsWith("quarantined link", StringComparison.Ordinal) ? DateTimeOffset.UtcNow : null,
                 cancellationToken: Ct);
+
+            // Only the edge node stores clicks, and only while the domain is active.
+            if (content == "a used quarantined link")
+            {
+                await TestSeed.ClickEventAsync(
+                    Database, other, link, "used-link", DateTimeOffset.UtcNow.AddHours(-1), cancellationToken: Ct);
+            }
         }
 
         if (proven)
