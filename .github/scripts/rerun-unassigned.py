@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Restarts the CI jobs that GitHub ended only because it had no machine for them.
+"""Restarts the jobs of CI and of a release that GitHub ended only because it had no machine for them.
 
 GitHub cancels a job that finds no free hosted runner within 15 minutes. This happens to the macOS jobs of ci.yml,
-and they are required checks, so the pull request waits until somebody restarts them. rerun-unassigned.yml runs this
-script after every attempt of CI that failed, the restarted ones included.
+and they are required checks, so the pull request waits until somebody restarts them. A release runs the same jobs and
+two more on macOS, and it stops when one of them gets no Mac. rerun-unassigned.yml runs this script after every attempt
+of CI or Release that failed, the restarted ones included.
 
 A run is restarted only when nothing else stopped it: if a job failed, or a person or a newer push cancelled it, a
 restart would hide that. And only while somebody waits for its commit: ci.yml keeps one run for each pull request,
@@ -43,9 +44,12 @@ def got_no_machine(repo: str, job: dict[str, Any]) -> bool:
 
 
 def is_awaited(repo: str, run: dict[str, Any]) -> bool:
-    """Tells whether the commit of the run is still the tip of its branch, or the head of an open pull request."""
+    """Tells whether the commit of the run is still that of its branch or tag, or the head of an open pull request."""
+    # Only a push is compared with a ref of the repository, because a push needs write access. The author of a pull
+    # request chooses the name of its branch.
     if run["event"] == "push":
-        return api(f"repos/{repo}/branches/{run['head_branch']}")["commit"]["sha"] == run["head_sha"]
+        # A run for a tag has the name of the tag in head_branch. This request accepts the name of a branch or a tag.
+        return api(f"repos/{repo}/commits/{run['head_branch']}")["sha"] == run["head_sha"]
     owner = run["head_repository"]["owner"]
     if owner is None:
         # The account has been removed, and its pull requests are closed.
@@ -57,7 +61,7 @@ def is_awaited(repo: str, run: dict[str, Any]) -> bool:
 
 
 def main(arguments: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Restarts the CI jobs that GitHub ended because it had no machine for them.")
+    parser = argparse.ArgumentParser(description="Restarts the jobs that GitHub ended for lack of a machine.")
     parser.add_argument("--repo", required=True, help="owner/name")
     parser.add_argument("--run-id", type=int, required=True)
     parser.add_argument("--attempt", type=int, help="the attempt that has ended (default: the last one)")

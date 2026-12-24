@@ -121,8 +121,8 @@ Download the new release and replace the program; `Expand-Archive -Force` and `i
 configuration and the stored credentials stay. The CLI does not check for updates.
 
 Install the Kyberware CLI release that matches the server's version. The API does not report the server's version:
-read it from the image tag (`KYBERWARE_VERSION` in `deploy/.env` with Compose), from the chart's app version
-(`helm list`), or ask the operator.
+read it from the image tag (`KYBERWARE_VERSION` in `deploy/.env` with Compose, the image of the pods with Helm), or
+ask the operator.
 
 ### Uninstall
 

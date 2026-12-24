@@ -45,7 +45,7 @@ class FakeGitHub:
         self.jobs: list[dict[str, Any]] = []
         self.notes: dict[int, list[str]] = {}
         self.open_pulls = {"contributor:feature/x": "c1"}
-        self.branches = {"develop": "c1"}
+        self.refs = {"develop": "c1", "v1.0.0-a2": "c1"}
         self.writes: list[str] = []
         self.add("Build, analyze, test", "success", [], runner=1)
 
@@ -70,8 +70,8 @@ class FakeGitHub:
             return [{"message": note} for note in self.notes[int(resource.split("/")[1])]]
         if resource == "pulls" and fields["state"] == "open":
             return [{"head": {"sha": sha}} for head, sha in self.open_pulls.items() if head == fields["head"]]
-        if resource.startswith("branches/"):
-            return {"commit": {"sha": self.branches[resource.removeprefix("branches/")]}}
+        if resource.startswith("commits/"):
+            return {"sha": self.refs[resource.removeprefix("commits/")]}
         raise AssertionError(f"unexpected call: {path} {options}")
 
 
@@ -158,12 +158,14 @@ class RestartTests(unittest.TestCase):
         github.run["head_repository"]["owner"] = None
         self.assert_left_alone(github)
 
-    def test_only_a_push_is_compared_with_a_branch_of_the_repository(self) -> None:
+    def test_only_a_push_is_compared_with_a_ref_of_the_repository(self) -> None:
         # The author of a pull request chooses the name of its branch, and can bring a workflow with another event.
-        github = FakeGitHub(event="push")
-        github.add("CLI package (macos)", "cancelled", NO_MACHINE)
-        github.run["event"] = "pull_request_review"
-        self.assert_left_alone(github)
+        for ref in ("develop", "v1.0.0-a2"):
+            with self.subTest(ref=ref):
+                github = FakeGitHub(event="push")
+                github.add("CLI package (macos)", "cancelled", NO_MACHINE)
+                github.run.update({"event": "pull_request_review", "head_branch": ref})
+                self.assert_left_alone(github)
 
     def test_a_push_counts_while_it_is_the_tip_of_its_branch(self) -> None:
         github = FakeGitHub(event="push")
@@ -171,7 +173,19 @@ class RestartTests(unittest.TestCase):
         self.assert_restarted(github)
 
         github.writes.clear()
-        github.branches["develop"] = "c2"
+        github.refs["develop"] = "c2"
+        self.assert_left_alone(github)
+
+    def test_a_release_counts_while_its_tag_names_the_commit(self) -> None:
+        # A release runs on a tag, and GitHub gives the name of the tag as the head branch of the run.
+        github = FakeGitHub(event="push")
+        github.run["head_branch"] = "v1.0.0-a2"
+        github.add("CLI smoke osx-arm64", "cancelled", NO_MACHINE)
+        github.add("Helm chart", "skipped", [])
+        self.assert_restarted(github)
+
+        github.writes.clear()
+        github.refs["v1.0.0-a2"] = "c2"
         self.assert_left_alone(github)
 
     def test_an_attempt_that_somebody_already_restarted_is_left_alone(self) -> None:

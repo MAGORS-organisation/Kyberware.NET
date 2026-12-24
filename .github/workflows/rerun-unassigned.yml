@@ -1,23 +1,24 @@
 # =============================================================================
-# Re-run unassigned jobs — restarts CI when GitHub had no machine for a job.
+# Re-run unassigned jobs — restarts CI or a release when GitHub had no machine for a job.
 #
 # GitHub cancels a job that finds no free hosted runner within 15 minutes. This happens to the macOS jobs of
 # ci.yml, and they are required checks: the pull request, and auto-merge with it, would wait until somebody
-# restarts them.
+# restarts them. A release (release.yml) runs the same jobs and two more on macOS, and it stops when one of them
+# gets no Mac.
 #
-#   rerun  Runs after every attempt of CI that failed and lets .github/scripts/rerun-unassigned.py decide. The
-#          restarted attempt ends up here again, until a machine takes the job or the script gives up.
+#   rerun  Runs after every attempt of CI or Release that failed and lets .github/scripts/rerun-unassigned.py
+#          decide. The restarted attempt ends up here again, until a machine takes the job or the script gives up.
 #   test   Runs the tests of the script on a pull request that changes it.
 #
-# On workflow_run, GitHub takes this file and the checkout from the default branch, never from the pull request
-# whose CI has ended. Keep it so: the rerun job may restart runs, so it must not touch code or artefacts of a
-# pull request.
+# On workflow_run, GitHub takes this file and the checkout from the default branch, never from the pull request or
+# the tag whose run has ended. Keep it so: the rerun job may restart runs, so it must not touch code or artefacts of
+# a pull request.
 # =============================================================================
 name: Re-run unassigned jobs
 
 on:
   workflow_run:
-    workflows: [CI]
+    workflows: [CI, Release]
     types: [completed]
   pull_request:
     paths:

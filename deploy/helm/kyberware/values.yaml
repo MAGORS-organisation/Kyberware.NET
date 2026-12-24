@@ -241,14 +241,14 @@ externalClickHouse:
 
 
 # -----------------------------------------------------------------------------
-# Configuration shared by both services (Kyberware:Privacy, Kyberware:Telemetry)
+# Configuration of both services (Kyberware:Privacy, Kyberware:Telemetry)
 # -----------------------------------------------------------------------------
 
 config:
   privacy:
-    # Tenant default consent mode: off | aggregate_only | full
+    # Tenant default consent mode, control plane only: off | aggregate_only | full
     consentMode: aggregate_only
-    # Deployment ceiling on what may be derived from a client address: none | hash_only | prefix | full
+    # Deployment ceiling on what may be derived from a client address, edge only: none | hash_only | prefix | full
     ipStorage: hash_only
   telemetry:
     # OTLP endpoint for traces/metrics, e.g. http://otel-collector.observability:4317. Empty

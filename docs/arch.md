@@ -44,6 +44,7 @@
    - **Repeat after a transient error:** the execution strategy runs the whole change again, with an empty change tracker. Thus a change loads its rows itself, and the caller drops caches and records metrics only after the commit.
    - **Checks before a change:** two rules that depend on other rows are part of the change and lock these rows first. `ApiKeyRepository.RevokeAsync` locks the active keys that fulfil the `KeysWrite` policy (role `owner`, and no scopes or the scope `keys:write`), thus the last one cannot revoke itself. The caller fulfils the policy when its request is authenticated, so the rule stops the revocation of a different, leaked key only if the key of the caller was revoked or expired in the meantime. `LinkRepository.RemoveAsync` locks the link and its abuse reports, thus a link with an open report stays.
    - **Bulk import:** `LinkWriteService` writes `link.created` in the transaction of each link. `link.bulk_imported` is the summary of the batch and commits with the stored result of its idempotency key.
+   - **Domain verification:** `POST /api/v1/domains/{id}/verify` (`VerifyDomain.HandleAsync`) uses two transactions when it activates the domain. The first one stores the activation with `domain.ownership_verified`. Then the checks run over the network, and the second one stores their results with `domain.verified`.
    - **No end-user data:** the entry has no column for an end-user identifier, and `AuditLogWriter` refuses metadata with such a key.
 
 ## 4. Authentication and authorization
