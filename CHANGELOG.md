@@ -92,6 +92,21 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     report that the operator opens again at that moment.
   - If the deletion comes first, the reporter gets the usual `202` answer, and an operator who decides
     a report of the link at that moment gets `404`. Before, both could get `500`.
+- **Control plane (`kyberware-control`), domains**, only with
+  `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`:
+  - A tenant can register the host of an expired, unverified claim of another tenant also when this
+    claim has links. Before, the call got `500`, and one link was enough to keep the owner of the host
+    out.
+  - The other tenant keeps its domain and the links. The domain gets a new host that ends with
+    `.invalid`, it is not the default domain anymore, and the audit log of this tenant says why. Before,
+    the claim was deleted.
+  - A tenant that registers a host of its own again gets `409`, also after its claim expired. Before,
+    the control plane then deleted the domain and created a new one.
+- **Control plane (`kyberware-control`), claim codes:**
+  - A claim code that your server requests without `link_id` gives the link of its click. Before, the
+    match had no link, and the consent mode of the domain was not checked.
+  - A claim code for a click of another tenant does not count. Before, it matched, and the other tenant
+    lost the attribution of this click.
 - **Control plane (`kyberware-control`), OpenAPI document:** it lists the `409` answer of
   `DELETE /api/v1/api-keys/{id}` and `DELETE /api/v1/links/{id}`. The copy in the repository also
   lists `play_signing_fingerprints` for a new application. The API already accepted this field.
@@ -121,10 +136,27 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Security
 
+- **Control plane (`kyberware-control`), consent (`POST /v1/resolve`, `POST /v1/login-hints`):** when the
+  clicked link is quarantined, deleted or not known, the strictest consent mode among the domains of the
+  tenant applies, also to an install referrer without a match. Before, this was so only for a login hint
+  whose click is not stored yet. In the other cases only the consent mode of the tenant applied, and a
+  click identifier could be stored although the domain of the click forbids it.
+- **Edge node (`kyberware-edge`) and control plane (`kyberware-control`):** updated StackExchange.Redis
+  from 2.7.27 to 2.13.26, which corrects
+  [GHSA-xwcw-j975-4rq6](https://github.com/seredis/StackExchange.Redis/security/advisories/GHSA-xwcw-j975-4rq6),
+  and limited a reply of Valkey to 2 MiB. Before, a compromised Valkey server, or an attacker between
+  the two, could fill the memory of a node with one reply.
+- **Control plane (`kyberware-control`):** updated Snappier from 1.3.1 to 1.3.3, which corrects three
+  [advisories](https://github.com/brantburnett/Snappier/security/advisories) about decompression. The
+  control plane only writes Parquet files, so it did not use the affected code.
 - **CLI (`kyberware`):** updated YamlDotNet from 18.1.1 to 18.1.2, which corrects
   [GHSA-r5w3-c3gf-w53h](https://github.com/advisories/GHSA-r5w3-c3gf-w53h) (stack exhaustion in
   `YamlStream.Load`). The CLI does not call the affected code: it reads routing rules with the
   low-level parser only.
+- **Documentation (`SECURITY.md`):** the rule about attribution integrity now says what attribution
+  checks. Before, it promised that a click after the install does not count, but no version checked
+  this. For the web SDK such a click is a normal case, because a browser keeps its `install_id`.
+  `docs/arch.md` describes the limit.
 
 ## [1.0.0-a1] - 2026-12-19
 

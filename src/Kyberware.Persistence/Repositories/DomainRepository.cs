@@ -112,33 +112,48 @@ public sealed class DomainRepository
     }
 
     /// <summary>
-    /// Removes stale, unverified inactive domain claims for <paramref name="host"/> whose
-    /// registration pre-dates <paramref name="createdBefore"/> so legitimate owners are not locked out.
+    /// Takes <paramref name="host"/> from an inactive, unverified claim of another tenant that pre-dates
+    /// <paramref name="createdBefore"/>, so that the owner of the host is not locked out.
     /// </summary>
     /// <param name="host">Normalized domain host.</param>
     /// <param name="createdBefore">Cutoff timestamp for stale claims.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>Number of reclaimed rows.</returns>
-    public async Task<int> ReclaimExpiredUnverifiedAsync(
+    /// <returns>The domain that lost the host, or <see langword="null"/> when there is no such claim.</returns>
+    /// <remarks>
+    /// The other tenant keeps its domain and the links, because the domain can have served before the operator
+    /// asked for a proof. Its new host never resolves (RFC 2606), thus it cannot stay the default for new links. The
+    /// host is random, so nobody can register it first and block the takeover.
+    /// </remarks>
+    public async Task<LinkDomain?> TakeHostOfExpiredClaimAsync(
         string host,
         DateTimeOffset createdBefore,
         CancellationToken cancellationToken)
     {
         if (!HostNormalizer.TryNormalize(host, out string normalized))
         {
-            return 0;
+            return null;
         }
 
-        using CrossTenantScope scope = _db.BeginCrossTenantScope(
-            "reclaiming an expired unverified custom domain claim so legitimate owners are not permanently locked out");
+        Guid tenantId = _db.TenantFilterValue;
+        string substitute = $"{Guid.NewGuid()}.invalid";
 
-        return await _db.Domains
+        using CrossTenantScope scope = _db.BeginCrossTenantScope(
+            "taking the host of an expired unverified custom domain claim so legitimate owners are not permanently locked out");
+
+        int changed = await _db.Domains
             .AcrossTenants()
             .Where(d => d.Host == normalized
+                && d.TenantId != tenantId
                 && !d.IsActive
                 && d.OwnershipVerifiedAt == null
                 && d.CreatedAt < createdBefore)
-            .ExecuteDeleteAsync(cancellationToken);
+            .ExecuteUpdateAsync(
+                d => d.SetProperty(x => x.Host, substitute).SetProperty(x => x.IsDefault, false),
+                cancellationToken);
+
+        return changed == 0
+            ? null
+            : await _db.Domains.AcrossTenants().AsNoTracking().SingleAsync(d => d.Host == substitute, cancellationToken);
     }
 
     /// <summary>

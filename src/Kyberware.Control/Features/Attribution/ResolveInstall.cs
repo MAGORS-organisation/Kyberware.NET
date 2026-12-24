@@ -254,27 +254,40 @@ public sealed partial class ResolveInstall
             return new ResolveOutcome(Response: null, claimCodeError);
         }
 
-        // Enforce per-domain consent override once the matched link's domain is known.
-        if (outcome.Result.Matched && outcome.Result.LinkId is long matchedLinkId)
+        // The domain of the clicked link can be stricter than the tenant. When the link is not found, because it is
+        // quarantined or deleted or because nothing names it, the strictest domain of the tenant decides.
+        if (outcome.Result.Matched)
         {
-            AttributedLink? matchedLink = await _store.FindLinkAsync(matchedLinkId, cancellationToken);
-            if (matchedLink?.DomainConsentMode is { } domainOverride)
+            AttributedLink? matchedLink = outcome.Result.LinkId is long matchedLinkId
+                ? await _store.FindLinkAsync(matchedLinkId, cancellationToken)
+                : null;
+            ConsentMode? domainOverride = matchedLink is null
+                ? await _store.GetStrictestDomainConsentModeAsync(caller.TenantId, cancellationToken)
+                : matchedLink.DomainConsentMode;
+            ConsentDecision domainConsent = ConsentGate.Evaluate(tenantMode, domainOverride, signal);
+
+            if (!domainConsent.AllowClickIdLinking)
             {
-                ConsentDecision domainConsent = ConsentGate.Evaluate(tenantMode, domainOverride, signal);
-                if (!domainConsent.AllowClickIdLinking)
-                {
-                    decision = domainConsent;
-                    outcome = new StrategyOutcome(
-                        AttributionResult.NoMatch(AttributionReasons.ConsentMissing),
-                        MatchedClickId: null,
-                        WindowSeconds: ConsentRetryWindowSeconds(),
-                        ClaimCode: null,
-                        ClaimCodeError: null);
-                }
+                decision = domainConsent;
+                outcome = new StrategyOutcome(
+                    AttributionResult.NoMatch(AttributionReasons.ConsentMissing),
+                    MatchedClickId: null,
+                    WindowSeconds: ConsentRetryWindowSeconds(),
+                    ClaimCode: null,
+                    ClaimCodeError: null);
             }
         }
 
-        await KeepReferrerAsync(install, decision.AllowClickIdLinking ? consentedReferrer : null, cancellationToken);
+        // The domain of the click in the referrer is known only when the referrer is the match. Any other referrer
+        // can name a click too, because a routing rule can put the click identifier under any key.
+        bool keepReferrer = decision.AllowClickIdLinking;
+        if (keepReferrer && consentedReferrer is not null && outcome.Result.MatchType != MatchType.InstallReferrer)
+        {
+            ConsentMode? strictest = await _store.GetStrictestDomainConsentModeAsync(caller.TenantId, cancellationToken);
+            keepReferrer = ConsentGate.Evaluate(tenantMode, strictest, signal).AllowClickIdLinking;
+        }
+
+        await KeepReferrerAsync(install, keepReferrer ? consentedReferrer : null, cancellationToken);
 
         AttributionResult result = Enrich(outcome.Result, decision);
 
@@ -562,6 +575,8 @@ public sealed partial class ResolveInstall
             .With(AttributionEvidence.ClickOccurredAtKey, record.CreatedAt)
             .With(AttributionEvidence.WindowSecondsKey, (long)_options.ClaimCode.Ttl.TotalSeconds);
 
+        long? linkId = record.LinkId;
+
         // Preserve any per-rule deeplink_path override recorded on the click event (ClaimCodeRecord
         // itself has no deeplink_path column).
         if (record.ClickId is { Length: > 0 } claimClickId
@@ -574,11 +589,20 @@ public sealed partial class ResolveInstall
                 clickAt + half,
                 cancellationToken);
 
-            if (click is not null
-                && click.TenantId == caller.TenantId
-                && !string.IsNullOrWhiteSpace(click.DeeplinkPath))
+            if (click is not null && click.TenantId != caller.TenantId)
             {
-                _ = evidence.With(ClickExtraKeys.DeeplinkPath, click.DeeplinkPath);
+                return Refused(strategy, AttributionReasons.ForeignTenant);
+            }
+
+            if (click is not null)
+            {
+                // POST /v1/claim-codes does not require the link.
+                linkId ??= click.LinkId;
+
+                if (!string.IsNullOrWhiteSpace(click.DeeplinkPath))
+                {
+                    _ = evidence.With(ClickExtraKeys.DeeplinkPath, click.DeeplinkPath);
+                }
             }
         }
 
@@ -588,7 +612,7 @@ public sealed partial class ResolveInstall
             MatchType = MatchType.ClaimCode,
             Confidence = DeterministicConfidence,
             ClickId = record.ClickId,
-            LinkId = record.LinkId,
+            LinkId = linkId,
             Evidence = evidence.ToDictionary(),
         };
 
