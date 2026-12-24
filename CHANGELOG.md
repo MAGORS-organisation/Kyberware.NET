@@ -62,7 +62,7 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     Now the control plane stores both or none. If it cannot store the entry, it refuses the change,
     and the caller gets an error. This is also true for a quarantine and for the revocation of a key.
   - An operation with more than one step is also one transaction. The control plane stores a new
-    application together with its domains. It takes the host of an expired claim only when the new
+    application together with its domains. It takes a host from another domain only when the new
     registration gets it.
     There are two exceptions. A bulk import is one transaction for each link.
     `POST /api/v1/domains/{id}/verify` uses two transactions when it activates the domain: one for the
@@ -94,19 +94,32 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     a report of the link at that moment gets `404`. Before, both could get `500`.
 - **Control plane (`kyberware-control`), domains**, only with
   `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`:
-  - A tenant can register the host of an expired, unverified claim of another tenant also when this
-    claim has links. Before, the call got `500`, and one link was enough to keep the owner of the host
-    out.
+  - The owner of a host can take it from a domain of another tenant. This domain must be switched off,
+    its DNS ownership was never verified, and it has no quarantined link. Publish the DNS TXT record
+    that the `409` answer of `POST /api/v1/domains` names, and register the host again. Before, the
+    call got `409` in the first 24 hours after the registration of the other domain. After that, it
+    got `500` when the other domain had a link, so one link kept the owner of the host out.
+  - Without this record, a tenant can still register the host of such a domain, from 24 hours after the
+    registration of this domain. Now the domain must also have no links and no applications.
   - The other tenant keeps its domain and the links. The domain gets a new host that ends with
     `.invalid`, it is not the default domain anymore, and the audit log of this tenant says why. Before,
-    the claim was deleted.
+    the domain was deleted.
   - A tenant that registers a host of its own again gets `409`, also after its claim expired. Before,
     the control plane then deleted the domain and created a new one.
-- **Control plane (`kyberware-control`), claim codes:**
-  - A claim code that your server requests without `link_id` gives the link of its click. Before, the
-    match had no link, and the consent mode of the domain was not checked.
-  - A claim code for a click of another tenant does not count. Before, it matched, and the other tenant
-    lost the attribution of this click.
+- **Control plane (`kyberware-control`), domain changes:** a change of a domain
+  (`PATCH /api/v1/domains/{id}`) and a verification of its ownership do not undo each other anymore.
+  Before, each of them stored the whole domain as it was when the call began, and a verification waits
+  for DNS. A consent mode that somebody tightened in the meantime was lost. A successful verification
+  still switches the domain on. When the domain loses its host or is deleted during a verification,
+  the answer says so. Before, the call got `500`, or it reported the old host.
+- **Control plane (`kyberware-control`), claim codes and login hints:**
+  - A match has the link and the deep link path of the stored click. Before, a claim code had the
+    `link_id` that your server sent. A login hint had the link of its `url` when the click was not
+    stored at that moment. A claim code without `link_id` gave a match without a link, and a wrong link
+    gave a match with the wrong link. The consent mode of the clicked domain was then not checked.
+    When the click is not stored, the link of the request still counts.
+  - A claim code or a login hint for a click of another tenant does not count. Before, it could match,
+    and the other tenant lost the attribution of this click.
 - **Control plane (`kyberware-control`), OpenAPI document:** it lists the `409` answer of
   `DELETE /api/v1/api-keys/{id}` and `DELETE /api/v1/links/{id}`. The copy in the repository also
   lists `play_signing_fingerprints` for a new application. The API already accepted this field.
@@ -122,6 +135,18 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     both. A second call with the same claim code now gets the stored match, not `none`.
   - The `kyberware.attribution.claim_code` metric counts each redeemed code with the outcome
     `redeemed`. Before, it did not count these codes.
+- **Edge node (`kyberware-edge`), click events:** the click event of a short link that is not found has
+  no data about the visitor anymore, because it has no tenant. Before, it had the data of the consent
+  mode `aggregate_only`, for example the hash of the IP address and the browser.
+- **Documentation, consent mode:**
+  - `README.md` and `SECURITY.md` say which data a click event has in each consent mode. Before, they
+    said that `off` stores no per-click data and that `aggregate_only` stores no individual visitor
+    signals. In fact, `off` stores one row without data about the visitor for each click.
+    `aggregate_only` also stores a click identifier, the hash of the IP address and general data, for
+    example the browser and the country. The data of these events did not change. If your privacy
+    notice uses the old texts, correct it. `docs/arch.md` lists the data, also those of the SDKs.
+  - `README.md` says that `KYBERWARE_CONSENT_MODE` is also the default for a later tenant. Before, it
+    named only the first tenant.
 - **CBOM:** it names `Kyberware:Crypto:IpSaltRotationHours` as the setting for the rotation of the IP
   hash salt, and 60 minutes as the lifetime of a claim code from `POST /v1/claim-codes`. Before, it
   named a key that no service reads, and 15 minutes.

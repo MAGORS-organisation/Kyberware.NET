@@ -165,6 +165,33 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         }
     }
 
+    /// <summary>Without a link there is no tenant, so no consent mode allows any data about the visitor.</summary>
+    [Fact]
+    public async Task Resolve_AShortLinkThatIsNotFound_RecordsNoDataAboutTheVisitor()
+    {
+        _ = await ResolveAsync("go.example", "unknown", AndroidInstagramUserAgent);
+
+        ClickEvent recorded = Assert.Single(_sink.Events);
+        Assert.Equal(DecisionNames.NotFound, recorded.Decision);
+        Assert.Equal("off", recorded.ConsentMode);
+        Assert.Equal(string.Empty, recorded.ClickId);
+        Assert.All(
+            new[]
+            {
+                recorded.IpHash as object,
+                recorded.IpPrefix,
+                recorded.UaFamily,
+                recorded.OsFamily,
+                recorded.OsVersion,
+                recorded.DeviceClass,
+                recorded.Country,
+                recorded.Region,
+                recorded.Language,
+                recorded.ReferrerHost,
+            },
+            Assert.Null);
+    }
+
     [Fact]
     public async Task Resolve_And_PostConsent_AndroidInterstitial_UnlocksPlayStoreClickIdAndConsumesToken()
     {

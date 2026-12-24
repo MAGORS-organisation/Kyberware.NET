@@ -870,6 +870,8 @@ jobs:
           GATES: ${{ steps.cli.outputs.gates }}
         run: |
           {
+            echo "What changed, and what to do when you upgrade: [CHANGELOG.md](https://github.com/$REPO/blob/$GITHUB_REF_NAME/CHANGELOG.md)."
+            echo
             echo "## Artefacts"
             echo
             echo "| Image | Digest |"; echo "|---|---|"

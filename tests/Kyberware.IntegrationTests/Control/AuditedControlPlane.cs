@@ -5,8 +5,6 @@ using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
 using Kyberware.Domain.Ports;
 
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Control;
@@ -35,9 +33,9 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
 {
     private static readonly string[] AllEvents = ["link.created", "link.updated", "link.quarantined", "link.released"];
 
-    private readonly ConcurrentDictionary<string, string> _txtRecords = new(StringComparer.Ordinal);
+    private readonly PublishedTxtRecords _dns = new();
     private TestDatabase? _database;
-    private Host? _host;
+    private KyberwareTestHost<KyberwareControlOptions>? _host;
     private HttpClient? _client;
     private ControlCredentials? _key;
     private IReadOnlyList<string>? _tables;
@@ -78,7 +76,9 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
         settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true";
         settings["Kyberware:Webhooks:MaxSubscriptionsPerTenant"] = "1000";
 
-        _host = new Host(settings, this);
+        _host = new KyberwareTestHost<KyberwareControlOptions>(settings, services => services
+            .AddSingleton<IDnsTxtResolver>(_dns)
+            .AddSingleton<ILinkCacheInvalidator>(new InvalidationProbe(this)));
         _client = _host.CreateDirectClient();
         _key = await ControlCredentials.IssueApiKeyAsync(_host, _database, TenantId, "owner", CancellationToken.None);
     }
@@ -164,13 +164,8 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
     /// <summary>Publishes the TXT record that proves a domain is owned by a tenant.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="host">The host of the domain.</param>
-    public void PublishOwnership(Guid tenantId, string host)
-    {
-        DomainOwnershipVerifier verifier =
-            (_host ?? throw NotStarted()).Services.GetRequiredService<DomainOwnershipVerifier>();
-
-        _txtRecords[DomainOwnershipVerifier.GetTxtHost(host)] = verifier.GetExpectedTxtValue(tenantId, host);
-    }
+    public void PublishOwnership(Guid tenantId, string host) =>
+        _ = _dns.Publish((_host ?? throw NotStarted()).Services, tenantId, host);
 
     /// <summary>
     /// Fingerprints every table except the audit log, one line for each table, so that a failed
@@ -219,25 +214,6 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
 
     private static InvalidOperationException NotStarted() =>
         new("The audited control plane was never started, because there is no container runtime.");
-
-    private sealed class Host(IReadOnlyDictionary<string, string?> settings, AuditedControlPlane owner)
-        : KyberwareTestHost<KyberwareControlOptions>(settings)
-    {
-        protected override void ConfigureWebHost(IWebHostBuilder builder)
-        {
-            base.ConfigureWebHost(builder);
-
-            _ = builder.ConfigureTestServices(services => services
-                .AddSingleton<IDnsTxtResolver>(new PublishedRecords(owner._txtRecords))
-                .AddSingleton<ILinkCacheInvalidator>(new InvalidationProbe(owner)));
-        }
-    }
-
-    private sealed class PublishedRecords(ConcurrentDictionary<string, string> records) : IDnsTxtResolver
-    {
-        public Task<IReadOnlyList<string>> ResolveTxtAsync(string hostName, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<string>>(records.TryGetValue(hostName, out string? value) ? [value] : []);
-    }
 
     private sealed class InvalidationProbe(AuditedControlPlane owner) : ILinkCacheInvalidator
     {

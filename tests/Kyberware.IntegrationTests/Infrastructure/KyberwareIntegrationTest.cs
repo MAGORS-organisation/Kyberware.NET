@@ -1,6 +1,8 @@
 using Kyberware.Control.Configuration;
 using Kyberware.Edge.Configuration;
 
+using Microsoft.Extensions.DependencyInjection;
+
 namespace Kyberware.IntegrationTests.Infrastructure;
 
 /// <summary>
@@ -107,10 +109,12 @@ public abstract class KyberwareIntegrationTest : IAsyncLifetime
     /// </summary>
     /// <param name="configure">Optional adjustment of the configuration before the host is built.</param>
     /// <param name="valkey">The L2 connection string; defaults to the fixture's Valkey.</param>
+    /// <param name="replaceServices">Replaces services, for example the DNS.</param>
     /// <returns>The host, disposed with the test.</returns>
     protected KyberwareTestHost<KyberwareControlOptions> StartControl(
         Action<Dictionary<string, string?>>? configure = null,
-        string? valkey = null)
+        string? valkey = null,
+        Action<IServiceCollection>? replaceServices = null)
     {
         Dictionary<string, string?> settings = KyberwareTestSettings.Control(
             Database.ConnectionString,
@@ -118,7 +122,7 @@ public abstract class KyberwareIntegrationTest : IAsyncLifetime
 
         configure?.Invoke(settings);
 
-        KyberwareTestHost<KyberwareControlOptions> host = new(settings);
+        KyberwareTestHost<KyberwareControlOptions> host = new(settings, replaceServices);
         _disposables.Add(host);
 
         return host;

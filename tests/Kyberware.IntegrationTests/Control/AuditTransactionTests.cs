@@ -66,19 +66,13 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
 
         ["a domain is registered"] = new(AuditActions.DomainCreated, static c =>
             Post("/api/v1/domains", $$"""{"host": "{{TestSeed.UniqueHost("registered")}}"}""")),
-        ["a domain takes over a stale claim"] = new(AuditActions.DomainCreated, static async c =>
+        ["a domain takes its host from an unverified domain"] = new(AuditActions.DomainCreated, static async c =>
         {
-            string host = TestSeed.UniqueHost("stale");
+            string host = TestSeed.UniqueHost("claimed");
             (Guid squatter, _) = await c.TenantWithDomainAsync();
-            Guid claim = await c.InsertAsync(
-                """
-                INSERT INTO domains (tenant_id, host, is_active, created_at)
-                VALUES ($1, $2, false, now() - interval '1 year')
-                RETURNING id
-                """,
-                squatter,
-                host);
+            Guid claim = await TestSeed.DomainAsync(c.Database, squatter, host, isActive: false);
             _ = await TestSeed.LinkAsync(c.Database, squatter, claim, c.Unique("link"), Target);
+            c.PublishOwnership(c.TenantId, host);
 
             return await Post("/api/v1/domains", $$"""{"host": "{{host}}"}""");
         }),

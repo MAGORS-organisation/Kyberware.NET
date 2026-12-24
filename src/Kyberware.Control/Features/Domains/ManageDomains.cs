@@ -17,8 +17,8 @@ namespace Kyberware.Control.Features.Domains;
 /// A domain cannot be renamed. Every short URL already in circulation names the host, so a rename
 /// would break all of them at once, and the association files on the old host would keep claiming an
 /// application that no longer serves it. Moving to a new host is register-and-retire, which is also
-/// the only sequence in which both hosts stay correct throughout. The one exception is an expired claim
-/// that loses its host to another tenant.
+/// the only sequence in which both hosts stay correct throughout. The one exception is an unverified
+/// domain that loses its host to another tenant.
 /// </remarks>
 public static class ManageDomains
 {
@@ -91,7 +91,7 @@ public static class ManageDomains
     /// <param name="cache">Drops any cached configuration the edge holds for the host.</param>
     /// <param name="ownership">DNS TXT challenge generator.</param>
     /// <param name="controlOptions">Control-plane options.</param>
-    /// <param name="tenantContext">Enters the trail of the tenant whose claim expired.</param>
+    /// <param name="tenantContext">Enters the trail of the tenant whose domain loses the host.</param>
     /// <param name="clock">Time provider.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>201 with the domain, or a problem document.</returns>
@@ -172,21 +172,25 @@ public static class ManageDomains
         catch (DbUpdateException exception) when (IsUniqueViolation(exception))
         {
             bool reclaimed = false;
+            bool proven = false;
             if (requireOwnership)
             {
+                // Between two tenants the DNS record of the host decides. Without it, anybody could take the host of a
+                // domain that its tenant has only switched off.
+                proven = await ownership.VerifyAsync(domain, cancellationToken);
                 DateTimeOffset cutoff = clock.GetUtcNow().AddHours(-config.UnverifiedDomainTtlHours);
                 try
                 {
-                    // One transaction: the stale claim loses the host only if the new registration gets it.
+                    // One transaction: the other domain loses the host only if the new registration gets it.
                     reclaimed = await audit.RecordAsync(
                         async token =>
                         {
-                            if (await domains.TakeHostOfExpiredClaimAsync(host, cutoff, token) is not { } former)
+                            if (await domains.TakeHostOfUnverifiedDomainAsync(host, proven, cutoff, token) is not { } former)
                             {
                                 return false;
                             }
 
-                            await RecordLostHostAsync(former, host, tenantContext, audit, token);
+                            await RecordLostHostAsync(former, host, proven, tenantContext, audit, token);
                             await domains.AddAsync(domain, token);
                             return true;
                         },
@@ -204,10 +208,21 @@ public static class ManageDomains
                 // The host is taken. The answer says so without saying by whom: which tenant holds a host
                 // is not the caller's business, and a message that revealed it would be a disclosure
                 // dressed up as a validation error.
-                return KyberwareProblem.Conflict(
-                    ProblemCodes.DomainTaken,
-                    "The host is already registered.",
-                    "That host is already registered on this instance. A host serves exactly one tenant.");
+                string detail = "That host is already registered on this instance. A host serves exactly one tenant.";
+
+                if (requireOwnership && await domains.FindByHostAsync(host, cancellationToken) is null)
+                {
+                    detail += proven
+                        ? " The DNS TXT record of the host names your tenant, but the other domain keeps the host: it is "
+                            + "active, its ownership was verified, or it has a quarantined link. Ask the operator of this "
+                            + "instance."
+                        : $" If you own the host, publish a DNS TXT record at {DomainOwnershipVerifier.GetTxtHost(host)} "
+                            + $"with value '{ownership.GetExpectedTxtValue(caller.TenantId, host)}' and register the host "
+                            + "again. DNS changes can take minutes, sometimes hours, and a check made before the record "
+                            + "existed can be remembered for up to an hour.";
+                }
+
+                return KyberwareProblem.Conflict(ProblemCodes.DomainTaken, "The host is already registered.", detail);
             }
         }
 
@@ -263,6 +278,8 @@ public static class ManageDomains
             return KyberwareProblem.NotFound("There is no domain with that identifier.");
         }
 
+        string? storedOverride = null;
+
         if (request.ConsentModeOverride is not null)
         {
             Tenant? tenant = await tenants.GetAsync(caller.TenantId, cancellationToken);
@@ -281,7 +298,7 @@ public static class ManageDomains
                 return consentFailure!;
             }
 
-            domain.ConsentModeOverride = consentOverride;
+            storedOverride = consentOverride;
         }
 
         if (request.IsActive == true && requireOwnership && domain.OwnershipVerifiedAt is null)
@@ -294,23 +311,20 @@ public static class ManageDomains
                 + $"and call POST /api/v1/domains/{domain.Id}/verify-ownership before activating.");
         }
 
-        domain.IsDefault = request.IsDefault ?? domain.IsDefault;
-        domain.IsActive = request.IsActive ?? domain.IsActive;
-
-        if (request.DefaultOg is not null)
+        if (request.DefaultOg is not null && !ControlJson.TryValidateOgMeta(request.DefaultOg, out string? ogError))
         {
-            if (!ControlJson.TryValidateOgMeta(request.DefaultOg, out string? ogError))
-            {
-                return KyberwareProblem.Validation("default_og.image_url", ogError);
-            }
-
-            domain.DefaultOg = ControlJson.WriteOgMeta(request.DefaultOg);
+            return KyberwareProblem.Validation("default_og.image_url", ogError);
         }
 
-        await audit.RecordAsync(
-            token => domains.UpdateAsync(domain, token),
-            _ => Describe(caller, AuditActions.DomainUpdated, domain),
+        domain = await audit.RecordAsync(
+            token => domains.ChangeAsync(id, Apply, token),
+            changed => changed is null ? null : Describe(caller, AuditActions.DomainUpdated, changed),
             cancellationToken);
+
+        if (domain is null)
+        {
+            return KyberwareProblem.NotFound("There is no domain with that identifier.");
+        }
 
         // Consent, branding and Open Graph defaults all live in the cached domain configuration, so
         // any of them changing has to drop it — otherwise a tightened consent mode would keep being
@@ -318,6 +332,16 @@ public static class ManageDomains
         await cache.InvalidateHostAsync(domain.Host, cancellationToken);
 
         return TypedResults.Ok(Project(domain, requireOwnership ? ownership : null));
+
+        bool Apply(LinkDomain stored)
+        {
+            stored.ConsentModeOverride = request.ConsentModeOverride is null ? stored.ConsentModeOverride : storedOverride;
+            stored.IsDefault = request.IsDefault ?? stored.IsDefault;
+            stored.IsActive = request.IsActive ?? stored.IsActive;
+            stored.DefaultOg = request.DefaultOg is null ? stored.DefaultOg : ControlJson.WriteOgMeta(request.DefaultOg);
+
+            return true;
+        }
     }
 
     /// <summary>Removes a domain.</summary>
@@ -393,12 +417,13 @@ public static class ManageDomains
             new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host });
 
     /// <summary>
-    /// Tells the tenant whose claim expired, in its own trail, why its domain has another host now. The entry does
-    /// not say who has the host.
+    /// Tells the other tenant, in its own trail, why its domain has another host now. The entry does not say who has
+    /// the host.
     /// </summary>
     private static async Task RecordLostHostAsync(
         LinkDomain former,
         string host,
+        bool proven,
         ITenantContext tenantContext,
         AuditLogWriter audit,
         CancellationToken cancellationToken)
@@ -416,7 +441,7 @@ public static class ManageDomains
                     {
                         ["host"] = host,
                         ["new_host"] = lost.Host,
-                        ["reason"] = "claim_expired",
+                        ["reason"] = proven ? "proven_by_other_tenant" : "claim_expired",
                     }),
                 cancellationToken);
         }

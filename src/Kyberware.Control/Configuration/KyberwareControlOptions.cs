@@ -129,7 +129,9 @@ public sealed class KyberwareControlOptions
     public bool RequireDomainOwnershipVerification { get; set; }
 
     /// <summary>
-    /// Hours before an unverified inactive domain registration may be reclaimed by another tenant.
+    /// Hours from the registration of a domain until another tenant can register its host without a proof. This is
+    /// possible only while the domain is inactive and unverified, and has no links and no applications. A tenant
+    /// that publishes the DNS TXT record of the host does not wait.
     /// </summary>
     [Range(1, 720)]
     public int UnverifiedDomainTtlHours { get; set; } = 24;

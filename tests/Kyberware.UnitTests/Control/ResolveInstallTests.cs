@@ -458,7 +458,7 @@ public sealed class ResolveInstallTests : IDisposable
         }
         else
         {
-            code = AddClaimCodeWithoutALink(clickId);
+            code = AddClaimCode(clickId);
         }
 
         ResolveOutcome outcome = await ResolveAsync(
@@ -471,29 +471,42 @@ public sealed class ResolveInstallTests : IDisposable
         Assert.Empty(_store.ConsumedClaimCodes);
     }
 
-    /// <summary>A page of the customer can ask for a claim code with the click alone: its link is optional.</summary>
+    /// <summary>
+    /// The server of a customer can ask for a claim code with the click alone, and it can also name a wrong link. The
+    /// stored click knows its link.
+    /// </summary>
     [Theory]
-    [InlineData(null, true)]
-    [InlineData(ConsentMode.AggregateOnly, false)]
-    public async Task Resolve_ClaimCodeWithoutALink_FollowsTheDomainOfItsClick(ConsentMode? clickedDomain, bool matches)
+    [InlineData(null, null, true)]
+    [InlineData(null, ConsentMode.AggregateOnly, false)]
+    [InlineData(88L, null, true)]
+    [InlineData(88L, ConsentMode.AggregateOnly, false)]
+    public async Task Resolve_ClaimCode_FollowsTheLinkAndTheDomainOfItsClick(
+        long? namedLink,
+        ConsentMode? clickedDomain,
+        bool matches)
     {
         _store.AddDomainConsentOverride(Tenant, ConsentMode.AggregateOnly);
-        _store.AddLink(new AttributedLink(
-            77,
+        AddLink(77, clickedDomain);
+        AddLink(88, clickedDomain is null ? ConsentMode.AggregateOnly : null);
+        DateTimeOffset clickedAt = Now.AddMinutes(-4);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt));
+
+        ResolveOutcome outcome = await ResolveAsync(Request(claimCode: AddClaimCode(clickId, namedLink)));
+
+        Assert.Equal(matches, outcome.Response!.Matched);
+        AttributionRecord stored = Assert.Single(_store.Attributions);
+        Assert.Equal(matches ? 77 : null, stored.LinkId);
+        Assert.Equal(matches ? clickId : null, stored.ClickId);
+
+        void AddLink(long id, ConsentMode? domain) => _store.AddLink(new AttributedLink(
+            id,
             Tenant,
             "/summer",
             "summer-2026",
             "Summer sale",
             ReadOnlyDictionary<string, string>.Empty,
-            DomainConsentMode: clickedDomain));
-        DateTimeOffset clickedAt = Now.AddMinutes(-4);
-        string clickId = _clickIds.New(clickedAt);
-        _clicks.Add(Click(clickId, clickedAt));
-
-        ResolveOutcome outcome = await ResolveAsync(Request(claimCode: AddClaimCodeWithoutALink(clickId)));
-
-        Assert.Equal(matches, outcome.Response!.Matched);
-        Assert.Equal(matches ? 77 : null, Assert.Single(_store.Attributions).LinkId);
+            DomainConsentMode: domain));
     }
 
     [Fact]
@@ -503,7 +516,7 @@ public sealed class ResolveInstallTests : IDisposable
         string clickId = _clickIds.New(clickedAt);
         _clicks.Add(Click(clickId, clickedAt) with { TenantId = Guid.NewGuid() });
 
-        ResolveOutcome outcome = await ResolveAsync(Request(claimCode: AddClaimCodeWithoutALink(clickId)));
+        ResolveOutcome outcome = await ResolveAsync(Request(claimCode: AddClaimCode(clickId)));
 
         Assert.False(outcome.Response!.Matched);
         Assert.Null(Assert.Single(_store.Attributions).ClickId);
@@ -803,7 +816,7 @@ public sealed class ResolveInstallTests : IDisposable
         {
             TenantId = Tenant,
             CodeHash = credential.Hash,
-            ClickId = "claimed-click",
+            ClickId = _clickIds.New(Now.AddMinutes(-10)),
             LinkId = 77,
             CreatedAt = Now.AddMinutes(-10),
             ExpiresAt = Now.AddMinutes(50),
@@ -818,6 +831,9 @@ public sealed class ResolveInstallTests : IDisposable
         Assert.True(outcome.Response!.Matched);
         Assert.Equal(MatchTypeNames.ClaimCode, outcome.Response.MatchType);
         Assert.Equal(1.00m, outcome.Response.Confidence);
+
+        // The click is not stored, so the link in the request for the code is the only one.
+        Assert.Equal("77", outcome.Response.Link?.Id);
         Assert.Single(_store.ConsumedClaimCodes);
     }
 
@@ -947,7 +963,7 @@ public sealed class ResolveInstallTests : IDisposable
     private static string Referrer(string clickId) =>
         "utm_source=google-play&utm_medium=cpc&" + InstallReferrerParser.ClickIdKey + "=" + clickId;
 
-    private string AddClaimCodeWithoutALink(string clickId)
+    private string AddClaimCode(string clickId, long? linkId = null)
     {
         ClaimCodeCredential credential = _claimCodeGenerator.Create();
         _store.AddClaimCode(new ClaimCodeRecord
@@ -955,6 +971,7 @@ public sealed class ResolveInstallTests : IDisposable
             TenantId = Tenant,
             CodeHash = credential.Hash,
             ClickId = clickId,
+            LinkId = linkId,
             ExpiresAt = Now.AddMinutes(30),
             CreatedAt = Now,
         });

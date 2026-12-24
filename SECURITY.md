@@ -72,9 +72,9 @@ The operator controls the hosts, the environment variables, `KYBERWARE_MASTER_SE
 
 A violation of an invariant is a vulnerability. *(Known current implementation gaps are documented transparently in `docs/arch.md` §3.)*
 
-1. **Tenant isolation:** every control plane query filters by `tenant_id`. The tenant comes from the verified API key or OIDC scope, never from a client value.
+1. **Tenant isolation:** every control plane query filters by `tenant_id`, except the queries across tenants that `docs/arch.md` §4 names. The tenant comes from the verified API key or OIDC scope, never from a client value.
 2. **SDK key scope:** an SDK key gives write access to the SDK ingestion routes (`/v1/resolve`, `/v1/resolve-link`, `/v1/events`, `/v1/login-hints`) only — never `/api/v1/*` or `POST /v1/claim-codes`.
-3. **Consent mode:** `aggregate_only` and `off` store no individual visitor signals and block click-to-install matching.
+3. **Consent mode:** `aggregate_only` and `off` block click-to-install matching. In `off`, a click event has no data about the visitor. In `aggregate_only`, it has the hash of the IP address and general data, for example the browser and the country. In both modes, it never has the IP address or its network prefix. `docs/arch.md` §3 lists the data of each consent mode, and the SDK data that the consent mode does not limit.
 4. **SSRF:** an HTTP client that fetches an external URL uses `PublicEndpointGuard` to block loopback, link-local (`169.254.0.0/16`), and private RFC 1918 / special IPv4 and IPv6 addresses on the resolved address of every request and redirect.
 5. **Outbox and audit log:** domain events and webhooks go into the outbox, and audit entries go into the audit log, in the same database transaction as the state change.
 6. **ClickHouse:** ClickHouse is read-only. It never replaces a PostgreSQL write path.
