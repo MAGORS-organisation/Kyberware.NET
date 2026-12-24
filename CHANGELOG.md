@@ -138,7 +138,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     `redeemed`. Before, it did not count these codes.
 - **Edge node (`kyberware-edge`), click events:** the click event of a short link that is not found has
   no data about the visitor anymore, because it has no tenant. Before, it had the data of the consent
-  mode `aggregate_only`, for example the hash of the IP address and the browser.
+  mode `aggregate_only`, for example the hash of the IP address and the browser. A link that is
+  switched off, expired or not started yet can also answer `404`. Its click event did not change: it
+  follows the consent mode.
 - **Documentation, consent mode:**
   - `README.md` and `SECURITY.md` say which data a click event has in each consent mode. Before, they
     said that `off` stores no per-click data and that `aggregate_only` stores no individual visitor
