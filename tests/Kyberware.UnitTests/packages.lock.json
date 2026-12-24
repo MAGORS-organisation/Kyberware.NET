@@ -388,21 +388,8 @@
       },
       "Pipelines.Sockets.Unofficial": {
         "type": "Transitive",
-        "resolved": "2.2.8",
-        "contentHash": "zG2FApP5zxSx6OcdJQLbZDk2AVlN2BNQD6MorwIfV6gVj0RRxWPEp2LXAxqDGZqeNV1Zp0BNPcNaey/GXmTdvQ=="
-      },
-      "Snappier": {
-        "type": "Transitive",
-        "resolved": "1.3.1",
-        "contentHash": "DOdDQiO8YZ5rBtVLY+6CmR1yp9WYoJRgEEktPBrR0tEj9QO2djA/zv0O3DX0OZpEAfosbY8pytQ9tQUogwQsEA=="
-      },
-      "StackExchange.Redis": {
-        "type": "Transitive",
-        "resolved": "2.7.27",
-        "contentHash": "Uqc2OQHglqj9/FfGQ6RkKFkZfHySfZlfmbCl+hc+u2I/IqunfelQ7QJi7ZhvAJxUtu80pildVX6NPLdDaUffOw==",
-        "dependencies": {
-          "Pipelines.Sockets.Unofficial": "2.2.8"
-        }
+        "resolved": "2.2.16",
+        "contentHash": "nonu9l0YrZH6krVYbskBjE7uG0VMAnvOQ9PU+RmzUsy+++vHkqzzCkHRoP877OiA3iRTxJyNDLfpcU8hrJ3/YQ=="
       },
       "System.Diagnostics.EventLog": {
         "type": "Transitive",
@@ -425,6 +412,11 @@
           "Microsoft.IdentityModel.JsonWebTokens": "8.19.2",
           "Microsoft.IdentityModel.Tokens": "8.19.2"
         }
+      },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "10.0.2",
+        "contentHash": "AKJknIFi9O3+rGExxTry188JPvUoZAPcCtS2qdqyFhIzsxQ1Ap94BeGDG0VzVEHakhmRxmJtVih6TsHoghIt/g=="
       },
       "System.Security.AccessControl": {
         "type": "Transitive",
@@ -508,7 +500,7 @@
         "type": "Project",
         "dependencies": {
           "ClickHouse.Client": "[7.14.0, )",
-          "Kyberware.Domain": "[1.0.0-a1, )",
+          "Kyberware.Domain": "[1.0.0-a2-dev, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[11.0.1, )"
         }
       },
@@ -516,8 +508,8 @@
         "type": "Project",
         "dependencies": {
           "Dapper": "[2.1.100, )",
-          "Kyberware.Analytics.ClickHouse": "[1.0.0-a1, )",
-          "Kyberware.Domain": "[1.0.0-a1, )",
+          "Kyberware.Analytics.ClickHouse": "[1.0.0-a2-dev, )",
+          "Kyberware.Domain": "[1.0.0-a2-dev, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[11.0.1, )",
           "Microsoft.Extensions.Options.DataAnnotations": "[11.0.1, )",
           "Npgsql": "[11.0.0, )",
@@ -527,12 +519,12 @@
       "kyberware.control": {
         "type": "Project",
         "dependencies": {
-          "Kyberware.Analytics.ClickHouse": "[1.0.0-a1, )",
-          "Kyberware.Analytics.Postgres": "[1.0.0-a1, )",
-          "Kyberware.Crypto": "[1.0.0-a1, )",
-          "Kyberware.Domain": "[1.0.0-a1, )",
-          "Kyberware.Persistence": "[1.0.0-a1, )",
-          "Kyberware.Persistence.Fast": "[1.0.0-a1, )",
+          "Kyberware.Analytics.ClickHouse": "[1.0.0-a2-dev, )",
+          "Kyberware.Analytics.Postgres": "[1.0.0-a2-dev, )",
+          "Kyberware.Crypto": "[1.0.0-a2-dev, )",
+          "Kyberware.Domain": "[1.0.0-a2-dev, )",
+          "Kyberware.Persistence": "[1.0.0-a2-dev, )",
+          "Kyberware.Persistence.Fast": "[1.0.0-a2-dev, )",
           "Microsoft.AspNetCore.Authentication.JwtBearer": "[11.0.1, )",
           "Microsoft.AspNetCore.OpenApi": "[11.0.1, )",
           "Microsoft.EntityFrameworkCore": "[11.0.1, )",
@@ -551,7 +543,7 @@
         "dependencies": {
           "BouncyCastle.Cryptography": "[2.7.0, )",
           "Konscious.Security.Cryptography.Argon2": "[1.3.1, )",
-          "Kyberware.Domain": "[1.0.0-a1, )",
+          "Kyberware.Domain": "[1.0.0-a2-dev, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[11.0.1, )",
           "Microsoft.Extensions.Options.DataAnnotations": "[11.0.1, )"
         }
@@ -562,9 +554,9 @@
       "kyberware.edge": {
         "type": "Project",
         "dependencies": {
-          "Kyberware.Crypto": "[1.0.0-a1, )",
-          "Kyberware.Domain": "[1.0.0-a1, )",
-          "Kyberware.Persistence.Fast": "[1.0.0-a1, )",
+          "Kyberware.Crypto": "[1.0.0-a2-dev, )",
+          "Kyberware.Domain": "[1.0.0-a2-dev, )",
+          "Kyberware.Persistence.Fast": "[1.0.0-a2-dev, )",
           "MaxMind.GeoIP2": "[6.2.0, )",
           "Microsoft.Extensions.Caching.Hybrid": "[11.1.0, )",
           "Microsoft.Extensions.Caching.StackExchangeRedis": "[11.0.1, )",
@@ -580,7 +572,7 @@
       "kyberware.persistence": {
         "type": "Project",
         "dependencies": {
-          "Kyberware.Domain": "[1.0.0-a1, )",
+          "Kyberware.Domain": "[1.0.0-a2-dev, )",
           "Microsoft.EntityFrameworkCore": "[11.0.1, )",
           "Microsoft.EntityFrameworkCore.Relational": "[11.0.1, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[11.0.1, )",
@@ -592,7 +584,7 @@
       "kyberware.persistence.fast": {
         "type": "Project",
         "dependencies": {
-          "Kyberware.Domain": "[1.0.0-a1, )",
+          "Kyberware.Domain": "[1.0.0-a2-dev, )",
           "Microsoft.Extensions.Caching.Hybrid": "[11.1.0, )",
           "Microsoft.Extensions.Caching.StackExchangeRedis": "[11.0.1, )",
           "Npgsql": "[11.0.0, )"
@@ -811,6 +803,22 @@
         "requested": "[3.6.0, )",
         "resolved": "3.6.0",
         "contentHash": "pgxaNOG0zXCKE7JpyiIAHUkfn/azr1X8WR3dDYMacfEmQvBLoj/+TZAtp2ShiyMMXzGtpuPaRqKVvpl7wc+t5A=="
+      },
+      "Snappier": {
+        "type": "CentralTransitive",
+        "requested": "[1.3.3, )",
+        "resolved": "1.3.3",
+        "contentHash": "SRuKWfwjGf575ZYWAlamjUQ1sZXTZ8YQlMNHP5QTsdjdbHox4fAl6GBclBI892oziSUNvfN1BnJdTKfwsV6kmw=="
+      },
+      "StackExchange.Redis": {
+        "type": "CentralTransitive",
+        "requested": "[2.13.26, )",
+        "resolved": "2.13.26",
+        "contentHash": "HzyGxW5EaFLgQlLJInErrVtBk6nLXPVtzYTheiDWH4scwTh3pYI7jub0GFXrMOMT9KstR02bJw3VRpOct8qw/g==",
+        "dependencies": {
+          "Pipelines.Sockets.Unofficial": "2.2.16",
+          "System.IO.Hashing": "10.0.2"
+        }
       },
       "UAParser": {
         "type": "CentralTransitive",
