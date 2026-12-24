@@ -5,7 +5,7 @@ Keep this file in sync with `docs/arch.md`.
 
 ## 1. Supported versions & reporting a vulnerability
 
-Kyberware is in its pre-release phase (`1.0.0-a1`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
+Kyberware is in its pre-release phase (`1.0.0-a2`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
 
 **Do not open a public issue, pull request or discussion for a security problem.**
 
@@ -37,7 +37,7 @@ Out of scope:
 
 ### Verifying releases
 
-The release workflow signs everything it publishes with Sigstore (keyless, through GitHub Actions). Verify with `cosign` 3.0 or later:
+The release workflow signs the container images, the Helm chart and the attached files named below with Sigstore (keyless, through GitHub Actions). The attached files `kyberware-edge.txt` and `kyberware-control.txt` have no signature: they only name the digests of the signed images. Verify with `cosign` 3.0 or later:
 
 - **Container images and the Helm chart** in GHCR:
   `cosign verify ghcr.io/magors-organisation/kyberware-edge:<version>` or

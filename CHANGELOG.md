@@ -20,6 +20,22 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ## [Unreleased]
 
+## [1.0.0-a2] - 2026-12-24
+
+This version has no database migration. When you upgrade from `1.0.0-a1`:
+
+- With Docker Compose, set `KYBERWARE_VERSION=1.0.0-a2` in your `deploy/.env`. This file still has
+  `1.0.0-a1`, and with this value `docker compose pull` gets the old images again.
+- With Helm, set the image tags in your values files to `1.0.0-a2`, or to an empty string.
+- After the upgrade, send the dead webhook deliveries again with
+  `kyberware webhooks deliveries replay-dead`. The deliveries that `1.0.0-a1` reported as sent are
+  still dead.
+- Change a log alert on event 1005 of the edge node to event 4202. Check the alert rules that use the
+  metric `kyberware_click_events_dropped_total`, because it has a new label.
+- If your privacy notice uses the old texts about the consent modes, correct it.
+
+The entries below give the details.
+
 ### Added
 
 - **Documentation:**
@@ -99,7 +115,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     `POST /api/v1/domains` names, and register the host again. Before, the call got `409` in the first
     24 hours after the registration of the other domain. After that, it got `500` when the other domain
     had a link, so one link kept the owner of the host out. A domain keeps its host while a link that
-    visitors used is in quarantine: the operator decides then.
+    visitors used is in quarantine and its clicks are stored (30 days by default): the operator
+    decides then.
   - Without this record, a tenant can still register the host of such a domain, from 24 hours after the
     registration of this domain. Now the domain must also have no links and no applications.
   - The other tenant keeps its domain and the links. The domain gets a new host that ends with
@@ -233,5 +250,6 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Internal documentation:** `docs/arch.md`, `docs/clickhouse-sync.md`, `docs/glossary.md`, and
   `RELEASE_NOTES_TEMPLATE.md`.
 
-[Unreleased]: https://github.com/MAGORS-organisation/Kyberware.NET/compare/v1.0.0-a1...HEAD
+[Unreleased]: https://github.com/MAGORS-organisation/Kyberware.NET/compare/v1.0.0-a2...HEAD
+[1.0.0-a2]: https://github.com/MAGORS-organisation/Kyberware.NET/releases/tag/v1.0.0-a2
 [1.0.0-a1]: https://github.com/MAGORS-organisation/Kyberware.NET/releases/tag/v1.0.0-a1
