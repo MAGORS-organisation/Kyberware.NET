@@ -180,32 +180,63 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         Assert.Empty(await ReportsAsync());
     }
 
+    [RequiresDockerTheory]
+    [InlineData(
+        "INSERT INTO links (id, tenant_id, domain_id, slug, target_url) VALUES (1, $1, $2, 'late', 'https://example.com/')",
+        HttpStatusCode.Created)]
+    [InlineData(
+        "UPDATE domains SET is_active = true, ownership_verified_at = now() WHERE tenant_id = $1 AND id = $2",
+        HttpStatusCode.Conflict)]
+    public async Task AStaleClaimThatChangesWhileItIsTakenOver_LosesItsHostOnlyWhileItIsStale(string change, HttpStatusCode answer)
+    {
+        Fixture fixture = await SeedAsync("race-takeover");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid squatter = await TestSeed.TenantAsync(Database, "race-takeover-squatter", cancellationToken: Ct);
+        string host = TestSeed.UniqueHost("race-takeover-claimed");
+        Guid claim = await TestSeed.DomainAsync(Database, squatter, host, isActive: false, cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE domains SET created_at = now() - interval '2 days' WHERE id = $1", [claim], Ct);
+
+        // The lock holds up only the change of the host. The registration that comes before it would already wait for
+        // an update of the claim, and the takeover would then begin after the race.
+        HttpStatusCode[] answers = await BehindAsync(
+            "SELECT 1 FROM domains WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE",
+            change,
+            [squatter, claim],
+            () => fixture.Key.PostRawAsync(client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct));
+
+        Assert.Equal([answer], answers);
+        Assert.Equal(
+            answer == HttpStatusCode.Created ? fixture.TenantId : squatter,
+            await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
+    }
+
     /// <summary>
     /// Runs a statement in a transaction of its own, starts the calls in turn behind it, and commits the
     /// statement when all of them wait for a lock.
     /// </summary>
     /// <returns>The status of every call, in the order of the calls.</returns>
+    private Task<HttpStatusCode[]> BehindAsync(
+        string statement,
+        object[] parameters,
+        params Func<Task<HttpResponseMessage>>[] calls) =>
+        BehindAsync(statement, whileTheyWait: null, parameters, calls);
+
+    /// <summary>Does the same, and runs a second statement in the transaction while the calls wait.</summary>
     [SuppressMessage(
         "Security",
         "CA2100:Review SQL queries for security vulnerabilities",
         Justification = "The statements are the literals of this class; the values are parameters.")]
     private async Task<HttpStatusCode[]> BehindAsync(
         string statement,
+        string? whileTheyWait,
         object[] parameters,
         params Func<Task<HttpResponseMessage>>[] calls)
     {
         await using NpgsqlConnection connection = await Database.DataSource.OpenConnectionAsync(Ct);
         await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(Ct);
 
-        await using (NpgsqlCommand command = new(statement, connection, transaction))
-        {
-            foreach (object parameter in parameters)
-            {
-                _ = command.Parameters.Add(new NpgsqlParameter { Value = parameter });
-            }
-
-            _ = await command.ExecuteNonQueryAsync(Ct);
-        }
+        await ExecuteAsync(statement);
 
         List<Task<HttpResponseMessage>> started = [];
 
@@ -222,6 +253,11 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
                 TimeSpan.FromMinutes(1));
         }
 
+        if (whileTheyWait is not null)
+        {
+            await ExecuteAsync(whileTheyWait);
+        }
+
         await transaction.CommitAsync(Ct);
 
         List<HttpStatusCode> answers = [];
@@ -233,6 +269,18 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         }
 
         return [.. answers];
+
+        async Task ExecuteAsync(string sql)
+        {
+            await using NpgsqlCommand command = new(sql, connection, transaction);
+
+            foreach (object parameter in parameters)
+            {
+                _ = command.Parameters.Add(new NpgsqlParameter { Value = parameter });
+            }
+
+            _ = await command.ExecuteNonQueryAsync(Ct);
+        }
     }
 
     private Task<long> WaitingAsync() =>
@@ -290,8 +338,11 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
         long linkId = await TestSeed.LinkAsync(Database, tenantId, domainId, "raced", "https://example.com/", cancellationToken: Ct);
-        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(
-            settings => settings["Kyberware:Control:InstanceTenantId"] = tenantId.ToString());
+        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(settings =>
+        {
+            settings["Kyberware:Control:InstanceTenantId"] = tenantId.ToString();
+            settings["Kyberware:Control:RequireDomainOwnershipVerification"] = "true";
+        });
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);
 
         return new Fixture(controlHost, key, tenantId, linkId, host);

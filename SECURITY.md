@@ -79,7 +79,7 @@ A violation of an invariant is a vulnerability. *(Known current implementation g
 5. **Outbox and audit log:** domain events and webhooks go into the outbox, and audit entries go into the audit log, in the same database transaction as the state change.
 6. **ClickHouse:** ClickHouse is read-only. It never replaces a PostgreSQL write path.
 7. **Edge availability:** an analytics write never blocks a redirect.
-8. **Attribution integrity:** attribution rejects install referrer timestamps of clicks after the install.
+8. **Attribution integrity:** attribution refuses an install referrer with a changed click identifier, with a click of another tenant, or with a click that is older than `MaxReferrerAgeDays`. One click counts for one installation at most.
 9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only.
 
 ## 4. Secrets

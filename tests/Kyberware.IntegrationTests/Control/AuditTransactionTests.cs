@@ -70,7 +70,7 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         {
             string host = TestSeed.UniqueHost("stale");
             (Guid squatter, _) = await c.TenantWithDomainAsync();
-            _ = await c.InsertAsync(
+            Guid claim = await c.InsertAsync(
                 """
                 INSERT INTO domains (tenant_id, host, is_active, created_at)
                 VALUES ($1, $2, false, now() - interval '1 year')
@@ -78,6 +78,7 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
                 """,
                 squatter,
                 host);
+            _ = await TestSeed.LinkAsync(c.Database, squatter, claim, c.Unique("link"), Target);
 
             return await Post("/api/v1/domains", $$"""{"host": "{{host}}"}""");
         }),
@@ -303,7 +304,7 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
             }
 
             Task<HttpResponseMessage> quarantine = control.SendAsync(call, caller.Token);
-            await Eventually.TrueAsync(WaitingAsync, "the entry to wait for the lock", Ct);
+            await UntilWaitingAsync("the entry to wait for the lock");
 
             await caller.CancelAsync();
             _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => quarantine);
@@ -403,11 +404,15 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         }
 
         Task<HttpResponseMessage> response = control.SendAsync(call, Ct);
-        await Eventually.TrueAsync(WaitingAsync, "the call to wait for the row", Ct);
+        await UntilWaitingAsync("the call to wait for the row");
         await edit.CommitAsync(Ct);
 
         return await response;
     }
+
+    // The call can also be the first one that its host answers at all, and on a busy machine that alone takes
+    // longer than the default deadline.
+    private Task UntilWaitingAsync(string because) => Eventually.TrueAsync(WaitingAsync, because, Ct, TimeSpan.FromMinutes(1));
 
     private Task<string?> LinkStateAsync(long linkId) =>
         Sql.ScalarAsync<string>(

@@ -644,6 +644,9 @@ kyberware domains history go.example.com
   checks the record every 30 seconds until it is found, for at most `--timeout` (default 10 minutes).
 - A domain's `--consent-mode` can only tighten the workspace's.
 - `domains remove <domain>` removes a domain that has no links and asks you to type its host.
+- A host that ends with `.invalid` means that another workspace registered the host of this domain, because nobody
+  proved its ownership in time. This domain can never be verified. Its links stay, but they do not open. Create them
+  again on another domain, then delete them here and remove the domain.
 
 ### `apps` and `apps sdk-keys`
 
