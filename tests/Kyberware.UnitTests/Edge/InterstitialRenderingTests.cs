@@ -408,6 +408,191 @@ public sealed class InterstitialRenderingTests
         Assert.Contains("charset=utf-8", page.Headers.ContentType.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>The pages a person reads, in every language.</summary>
+    public static TheoryData<string, string> PagesInEveryLanguage()
+    {
+        TheoryData<string, string> rows = [];
+
+        foreach (string page in new[] { "interstitial", "consent", "claim-code", "notfound", "gone", "blocked", "throttled" })
+        {
+            foreach (PageStrings strings in PageLanguage.All)
+            {
+                rows.Add(page, strings.LanguageTag);
+            }
+        }
+
+        return rows;
+    }
+
+    [Theory]
+    [MemberData(nameof(PagesInEveryLanguage))]
+    public async Task Page_IsInTheLanguageOfTheRequestAndSaysSo(string name, string tag)
+    {
+        (IResult result, string[] texts) = PageAndTexts(name, StringsOf(tag));
+
+        RenderedPage page = await RenderedPage.RenderAsync(result, acceptLanguage: tag + "-XX," + tag + ";q=0.9");
+
+        string text = WebUtility.HtmlDecode(page.Html);
+
+        Assert.Contains("<html lang=\"" + tag + "\" dir=\"ltr\">", page.Html, StringComparison.Ordinal);
+        Assert.Equal(tag, page.Headers.ContentLanguage.ToString());
+        Assert.Equal("Accept-Language", page.Headers.Vary.ToString());
+        Assert.Equal("no-store", page.Headers.CacheControl.ToString());
+        Assert.Equal(page.Body.Length, page.Headers.ContentLength);
+
+        foreach (string expected in texts)
+        {
+            Assert.Contains(expected, text, StringComparison.Ordinal);
+        }
+
+        // The encoder writes every letter outside ASCII as a character reference, so no charset guess of
+        // a webview can damage the text.
+        Assert.True(System.Text.Ascii.IsValid(page.Body));
+
+        // Nothing of the default language is left on a translated page, except a word both languages have.
+        foreach (string english in PageAndTexts(name, PageStrings.English).Texts.Except(texts))
+        {
+            Assert.DoesNotContain(english, text, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The labels that depend on the store, on the settings of the operator, or on a limiter that reports
+    /// no wait. No page of the test above has them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PageStringsTests.Tags), MemberType = typeof(PageStringsTests))]
+    public async Task ALabelOfAStoreOrOfTheOperator_IsInTheLanguageOfTheRequest(string tag)
+    {
+        PageStrings strings = StringsOf(tag);
+
+        InterstitialOptions links = new()
+        {
+            AppealUrl = "https://operator.example/appeal",
+            SupportUrl = "https://operator.example/support",
+            PrivacyUrl = "https://operator.example/privacy",
+        };
+
+        InterstitialOptions mailbox = new() { AppealEmail = "abuse@operator.example" };
+
+        static IResult Fallback(string url, DecisionKind kind = DecisionKind.Interstitial) => InterstitialResults.Page(
+            Link(), WebDecision() with { Kind = kind }, MobileClient(), url, deeplinkUrl: null);
+
+        (IResult Page, InterstitialOptions? Options, string[] Labels)[] pages =
+        [
+            (Fallback("https://play.google.com/store/apps/details?id=app"), null, [strings.ContinueToGooglePlay]),
+            (Fallback("https://store.example/app", DecisionKind.Store), null, [strings.ContinueToStore]),
+            (Fallback("https://shop.example/summer"), null, [strings.ContinueToWebsite]),
+            (InterstitialResults.Gone(), links, [strings.GoneAppealFormLabel, strings.SupportLabel, strings.PrivacyLabel]),
+            (InterstitialResults.Gone(), mailbox, [strings.GoneAppealEmailLabel]),
+            (InterstitialResults.TooManyRequests(), null, [strings.TooManyRetryGeneric]),
+        ];
+
+        foreach ((IResult result, InterstitialOptions? options, string[] labels) in pages)
+        {
+            RenderedPage page = await RenderedPage.RenderAsync(result, tag, options);
+
+            foreach (string label in labels)
+            {
+                Assert.Contains(">" + label + "<", WebUtility.HtmlDecode(page.Html), StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Page_WithARepeatedHeader_ReadsItAsOneList()
+    {
+        RenderedPage page = await RenderedPage.RenderAsync(
+            InterstitialResults.NotFound(),
+            new Microsoft.Extensions.Primitives.StringValues(["fr", "en;q=0.5", "sk;q=0.6"]));
+
+        Assert.Equal("sk", page.Headers.ContentLanguage.ToString());
+    }
+
+    [Fact]
+    public async Task OgPreview_IsTheSameDocumentInEveryLanguage()
+    {
+        LinkSnapshot link = Link();
+
+        RenderedPage plain = await RenderedPage.RenderAsync(InterstitialResults.OgPreview(link));
+        RenderedPage slovak = await RenderedPage.RenderAsync(InterstitialResults.OgPreview(link), acceptLanguage: "sk");
+
+        // The card is shown to other people than the one whose device fetched it.
+        Assert.Equal(plain.HtmlWithoutNonces, slovak.HtmlWithoutNonces);
+        Assert.Empty(slovak.Headers.ContentLanguage.ToString());
+        Assert.Empty(slovak.Headers.Vary.ToString());
+    }
+
+    /// <summary>
+    /// The browser refuses an inline script or style whose nonce is not in the policy, and a longer text
+    /// must not change that.
+    /// </summary>
+    [Fact]
+    public async Task ATranslatedPage_KeepsThePolicyOfTheEnglishOne()
+    {
+        static IResult Page() => InterstitialResults.Page(
+            Link(), WebDecision(), IosBrowserClient(), "https://shop.example/summer", deeplinkUrl: "myapp://shop/summer");
+
+        RenderedPage english = await RenderedPage.RenderAsync(Page());
+        RenderedPage german = await RenderedPage.RenderAsync(Page(), acceptLanguage: "de");
+
+        static string Masked(RenderedPage page) =>
+            page.ContentSecurityPolicy.Replace(NonceOf(page.ContentSecurityPolicy), "X", StringComparison.Ordinal);
+
+        Assert.Equal(Masked(english), Masked(german));
+
+        // Both texts of the script are attributes, so the script itself is the same in every language.
+        Assert.Contains("data-kyberware-running=\"Wenn nichts passiert", german.Html, StringComparison.Ordinal);
+        Assert.Contains(PageScripts.AutoRedirect, german.Html, StringComparison.Ordinal);
+    }
+
+    private static PageStrings StringsOf(string tag) =>
+        PageLanguage.All.ToArray().Single(strings => strings.LanguageTag == tag);
+
+    private static (IResult Result, string[] Texts) PageAndTexts(string name, PageStrings strings)
+    {
+        static IResult Interstitial(string? claimCode = null, string? consentToken = null) => InterstitialResults.Page(
+            Link(),
+            WebDecision(),
+            IosBrowserClient(),
+            "https://apps.apple.com/app/id123",
+            deeplinkUrl: "myapp://shop/summer",
+            claimCode: claimCode,
+            consentToken: consentToken,
+            claimCodeTtlMinutes: 15);
+
+        return name switch
+        {
+            "interstitial" => (Interstitial(),
+            [
+                strings.InterstitialHeading, strings.InterstitialLede, strings.OpenInApp, strings.ContinueToAppStore,
+                strings.DestinationLabel, strings.CountdownRunning, strings.CountdownStopped, strings.StopAutoRedirect,
+            ]),
+            "consent" => (Interstitial(consentToken: "kybt.Ed25519.k1.payload.sig"),
+                [strings.ConsentPromptHeading, strings.ConsentPromptBody, strings.ConsentPromptSubmit]),
+            "claim-code" => (Interstitial(claimCode: "ACDEFG"),
+            [
+                strings.ClaimCodeHeading, strings.ClaimCodeLede, strings.ClaimCodeAccessiblePrefix + ": A C D E F G",
+                strings.ClaimCodeNoteFormat.Replace("{0}", "15", StringComparison.Ordinal),
+            ]),
+            "notfound" => (InterstitialResults.NotFound(),
+                [strings.NotFoundDocumentTitle, strings.NotFoundHeading, strings.NotFoundBody, strings.NotFoundHint]),
+            "gone" => (InterstitialResults.Gone(),
+            [
+                strings.GoneDocumentTitle, strings.GoneHeading, strings.GoneBody, strings.GoneRetention,
+                strings.GoneAppealHeading, strings.GoneAppealBody, strings.GoneAppealUnconfigured, strings.GoneLegalNote,
+            ]),
+            "blocked" => (InterstitialResults.Blocked(),
+                [strings.BlockedDocumentTitle, strings.BlockedHeading, strings.BlockedBody, strings.BlockedHint]),
+            "throttled" => (InterstitialResults.TooManyRequests(domain: null, TimeSpan.FromMinutes(15)),
+            [
+                strings.TooManyHeading, strings.TooManyBody,
+                strings.TooManyRetryAfterFormat.Replace("{0}", "900", StringComparison.Ordinal),
+            ]),
+            _ => throw new ArgumentOutOfRangeException(nameof(name)),
+        };
+    }
+
     private static IEnumerable<int> ScriptElementOffsets(string html)
     {
         int index = html.IndexOf("<script", StringComparison.Ordinal);

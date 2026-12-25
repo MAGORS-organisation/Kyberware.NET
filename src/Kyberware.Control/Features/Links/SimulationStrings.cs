@@ -1,8 +1,8 @@
 namespace Kyberware.Control.Features.Links;
 
 /// <summary>
-/// The sentences the rule simulator explains itself with. English is the only language the product
-/// ships.
+/// The sentences the rule simulator explains itself with. English is the only language of the
+/// management API.
 /// </summary>
 /// <remarks>
 /// <para>

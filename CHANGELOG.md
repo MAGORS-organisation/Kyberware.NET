@@ -32,7 +32,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- geoip -->
 
-<!-- languages -->
+- **Edge node (`kyberware-edge`), languages of the pages:** a visitor now sees the interstitial, with
+  its consent form and its one-time code, and the `404`, `410`, and `429` pages in English, Slovak,
+  Czech, or German. The `Accept-Language` header of the browser selects the language, and the default is
+  English. The English texts did not change, and there is no new setting.
+  - These pages now send the headers `Content-Language` and `Vary: Accept-Language`.
+  - The Open Graph preview, the QR code, and the JSON error answers stay in English.
+  - If a check of yours looks for an English text on a page, let it send `Accept-Language: en`.
+  - If you keep a record of the consent text that your visitors see, add the three translations. They
+    are in `src/Kyberware.Edge/Rendering/`, in the files `PageStrings.Slovak.cs`,
+    `PageStrings.Czech.cs`, and `PageStrings.German.cs`.
 
 <!-- privacy -->
 

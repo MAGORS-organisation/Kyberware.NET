@@ -1,0 +1,55 @@
+namespace Kyberware.Edge.Rendering;
+
+/// <content>The Czech texts. They address the visitor formally.</content>
+internal sealed partial record PageStrings
+{
+    /// <summary>The Czech texts.</summary>
+    internal static PageStrings Czech { get; } = new()
+    {
+        LanguageTag = "cs",
+        InterstitialDocumentTitle = "Pokračujte v aplikaci",
+        InterstitialHeading = "Pokračujte v aplikaci",
+        InterstitialLede = "Tento prohlížeč neumí otevřít aplikaci sám. Použijte tlačítko níže a aplikace se otevře na správné obrazovce.",
+        OpenInApp = "Otevřít v aplikaci",
+        ContinueToAppStore = "Pokračovat do App Store",
+        ContinueToGooglePlay = "Pokračovat na Google Play",
+        ContinueToStore = "Pokračovat do obchodu s aplikacemi",
+        ContinueToWebsite = "Pokračovat na webovou stránku",
+        DestinationLabel = "Cílová adresa",
+        CountdownRunning = "Pokud se nic nestane, stránka vás za chvíli automaticky přesměruje.",
+        CountdownStopped = "Automatické přesměrování je zastavené. Chcete-li pokračovat, použijte jedno z tlačítek výše.",
+        StopAutoRedirect = "Zastavit automatické přesměrování",
+        ClaimCodeHeading = "Váš jednorázový kód",
+        ClaimCodeLede = "Po instalaci zadejte tento kód v aplikaci. Otevře se obrazovka, na kterou vede tento odkaz.",
+        ClaimCodeNoteFormat = "Kód platí {0} minut a lze ho použít jen jednou.",
+        ClaimCodeAccessiblePrefix = "Kód",
+        ConsentPromptHeading = "Otevření odkazu po instalaci",
+        ConsentPromptBody = "Pokud před otevřením obchodu s aplikacemi povolíte propojení tohoto kliknutí s instalací, aplikace bude moci po nainstalování otevřít obrazovku, na kterou vede tento odkaz.",
+        ConsentPromptSubmit = "Povolit propojení s instalací",
+        NotFoundDocumentTitle = "Odkaz není dostupný",
+        NotFoundHeading = "Tento odkaz není dostupný",
+        NotFoundBody = "Adresa, kterou jste otevřeli, na této doméně nikam nevede.",
+        NotFoundHint = "Pokud vám odkaz někdo poslal, požádejte ho, aby vám ho poslal znovu.",
+        GoneDocumentTitle = "Odkaz byl odstraněn",
+        GoneHeading = "Tento odkaz byl odstraněn",
+        GoneBody = "Odkaz byl vyřazen z provozu po nahlášení zneužití. Na cílovou adresu už nevede a tato stránka vás záměrně nikam nepřesměruje.",
+        GoneRetention = "Odkaz i nahlášení zůstávají uložené, aby bylo možné rozhodnutí přezkoumat. Nic nebylo potichu smazáno.",
+        GoneAppealHeading = "Odvolání proti rozhodnutí",
+        GoneAppealBody = "Pokud jste tento odkaz vytvořili a jeho odstranění považujete za nesprávné, můžete požádat o přezkoumání rozhodnutí. Uveďte celou adresu odkazu, kterého se žádost týká.",
+        GoneAppealFormLabel = "Otevřít formulář pro odvolání",
+        GoneAppealEmailLabel = "Poslat odvolání e-mailem",
+        GoneAppealUnconfigured = "O přezkoumání rozhodnutí požádejte provozovatele této služby.",
+        GoneLegalNote = "Mechanismus oznamování a přijímání opatření podle článku 16 nařízení o digitálních službách.",
+        BlockedDocumentTitle = "Odkaz není dostupný",
+        BlockedHeading = "Tento odkaz zde není dostupný",
+        BlockedBody = "Vlastník odkazu omezil, kde nebo kdy ho lze otevřít, a váš požadavek tyto podmínky nesplňuje. Cílová adresa se proto nezobrazí a tato stránka vás záměrně nikam nepřesměruje.",
+        BlockedHint = "Pokud vám odkaz někdo poslal, zeptejte se ho, zda má fungovat i u vás.",
+        TooManyDocumentTitle = "Příliš mnoho požadavků",
+        TooManyHeading = "Příliš mnoho požadavků",
+        TooManyBody = "Z vaší sítě přišlo na tuto adresu během krátké doby příliš mnoho požadavků, proto je přístup dočasně omezený. Samotný odkaz je v pořádku.",
+        TooManyRetryAfterFormat = "Zkuste to znovu za {0}\u00A0s.",
+        TooManyRetryGeneric = "Zkuste to znovu za chvíli.",
+        SupportLabel = "Podpora",
+        PrivacyLabel = "Ochrana osobních údajů",
+    };
+}

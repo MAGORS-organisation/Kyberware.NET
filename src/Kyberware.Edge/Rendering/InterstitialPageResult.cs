@@ -115,9 +115,10 @@ internal sealed class InterstitialPageResult : HtmlPageResult
     }
 
     /// <inheritdoc />
-    protected override string Render(string nonce, InterstitialOptions options)
+    protected override string Render(string nonce, PageStrings strings, InterstitialOptions options)
     {
-        PageStrings strings = PageStrings.English;
+        ArgumentNullException.ThrowIfNull(strings);
+
         PageBranding branding = ResolveBranding(options, _domain);
 
         // The automatic redirect is suppressed inside an in-app webview on purpose. There the whole

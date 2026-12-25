@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 using Microsoft.Extensions.Options;
+using Microsoft.Net.Http.Headers;
 
 namespace Kyberware.Edge.Rendering;
 
@@ -46,11 +47,17 @@ internal abstract class HtmlPageResult : IResult
     /// <summary>Value of the <c>Retry-After</c> header, when the response has one.</summary>
     protected virtual TimeSpan? RetryAfter => null;
 
+    /// <summary>
+    /// Whether the page speaks to a visitor, and is therefore in the language the request asks for.
+    /// </summary>
+    protected virtual bool FollowsRequestLanguage => true;
+
     /// <summary>Renders the document.</summary>
     /// <param name="nonce">The nonce this response's inline style and script must carry.</param>
+    /// <param name="strings">The texts, in the language of the response.</param>
     /// <param name="options">The resolved page configuration.</param>
     /// <returns>The complete HTML document.</returns>
-    protected abstract string Render(string nonce, InterstitialOptions options);
+    protected abstract string Render(string nonce, PageStrings strings, InterstitialOptions options);
 
     /// <inheritdoc />
     /// <remarks>
@@ -64,8 +71,14 @@ internal abstract class HtmlPageResult : IResult
 
         InterstitialOptions options = ResolveOptions(httpContext);
 
+        // The request alone decides the language, never the link or the tenant: every reason for a 404
+        // still gives one document for one request.
+        PageStrings strings = FollowsRequestLanguage
+            ? PageLanguage.Select(httpContext.Request.Headers.AcceptLanguage.ToString())
+            : PageLanguage.Default;
+
         string nonce = CreateNonce();
-        byte[] payload = Encoding.UTF8.GetBytes(Render(nonce, options));
+        byte[] payload = Encoding.UTF8.GetBytes(Render(nonce, strings, options));
 
         HttpResponse response = httpContext.Response;
         IHeaderDictionary headers = response.Headers;
@@ -84,6 +97,16 @@ internal abstract class HtmlPageResult : IResult
         headers["Cross-Origin-Opener-Policy"] = "same-origin";
         headers["Cross-Origin-Resource-Policy"] = "same-origin";
         headers["Permissions-Policy"] = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), microphone=(), payment=(), usb=()";
+
+        if (FollowsRequestLanguage)
+        {
+            // Cache-Control above already keeps the page out of every cache; Vary says what the text
+            // depends on, so that a later change of the caching cannot forget it. Avail-Language is left
+            // out on purpose: a browser that knows it can repeat the request in another language, and the
+            // second GET of a short link would count as a second click.
+            headers.ContentLanguage = strings.LanguageTag;
+            headers.Vary = HeaderNames.AcceptLanguage;
+        }
 
         if (RetryAfter is { } retryAfter)
         {
