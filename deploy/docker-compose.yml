@@ -173,6 +173,8 @@ services:
       Kyberware__Crypto__ClickIdSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required — at least 32 characters and different from KYBERWARE_MASTER_SECRET, see .env.example}
       Kyberware__Crypto__IpHashSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
       Kyberware__Crypto__ClaimCodeSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
+      Kyberware__Crypto__KeyRotationDays: ${KYBERWARE_KEY_ROTATION_DAYS:-90}
+      Kyberware__Crypto__KeyOverlapDays: ${KYBERWARE_KEY_OVERLAP_DAYS:-7}
       # Links are rendered with this scheme; Caddy serves https even when the control plane is
       # reached over plain http on the compose network.
       Kyberware__Control__PublicScheme: https

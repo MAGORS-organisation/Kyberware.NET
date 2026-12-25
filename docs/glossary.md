@@ -54,4 +54,5 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **SDK key** | Kľúč SDK | A restricted credential embedded in client apps that grants write access only to public SDK ingestion routes (`/v1/*`). | Public key, client token |
 | **Bootstrap owner key** | Zavádzací kľúč vlastníka | An initial owner API key (`KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`) that provisions the first tenant on an empty database. | Root key, initial secret |
 | **Master secret** | Hlavný tajný kľúč | A high-entropy cryptographic key (`KYBERWARE_MASTER_SECRET`) that derives deterministic slug permutations and internal signatures. | Root secret, encryption key |
+| **Webhook signing key** | Podpisový kľúč webhookov | A key pair of the instance that signs webhook deliveries, by default with Ed25519. The control plane publishes the public key at `/.well-known/jwks.json` and replaces the pair regularly. | Webhook certificate, JWKS key |
 | **Outbox** | Odosielacia fronta | A transactional database table that stores domain events before background workers deliver them as signed webhooks. | Event queue, webhook buffer |

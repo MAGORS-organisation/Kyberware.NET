@@ -260,7 +260,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 
 > **WARNING — Data Loss Risk:** The default Compose file ships `postgres:19` and mounts the PostgreSQL 18+ data path. If you set `POSTGRES_IMAGE` to PostgreSQL 16 or 17 in Compose, you will lose all database data when you run `docker compose down`. Keep PostgreSQL 18 or newer in Compose, or connect an external PostgreSQL 16+ server.
 
-> **WARNING — Key Loss:** Kyberware derives slug permutations and the webhook and token signing keys from `KYBERWARE_MASTER_SECRET`. It derives click IDs, IP hashes, and claim-code peppers from `KYBERWARE_EDGE_SECRET`. If you lose or change a secret, the new derived values do not agree with the values from before. A database backup cannot restore a lost secret. Back up both secrets together with your PostgreSQL backups ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
+> **WARNING — Key Loss:** Kyberware derives slug permutations, the token key, and the first webhook signing key from `KYBERWARE_MASTER_SECRET`. It also encrypts the webhook secrets and the later webhook signing keys with a key from this secret. It derives click IDs, IP hashes, and claim-code peppers from `KYBERWARE_EDGE_SECRET`. If you lose or change a secret, the new derived values do not agree with the values from before. A database backup cannot restore a lost secret. Back up both secrets together with your PostgreSQL backups ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
 
 1. Open the `deploy` directory.
 2. Copy `.env.example` to `.env`.
@@ -390,6 +390,33 @@ Both services have metrics, but they do not publish them by default. Select one 
 
 > **CAUTION — Open Metrics:** With Docker Compose, everybody in the Docker network can read `/metrics`. To prevent this, also set `Kyberware__Telemetry__PrometheusScrapeToken`. Caddy does not forward `/metrics`, so Prometheus must be in this network.
 
+### Webhook Signing Keys
+
+The control plane signs each webhook delivery with an Ed25519 key (`v2` in the `Kyberware-Signature` header). A receiver checks this signature with the public key from `https://<your-domain>/.well-known/jwks.json`.
+
+- **Rotation:** The control plane replaces the key every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
+- **Receivers:** Select the key by the `kid` of the header. If your copy of the document does not have this `kid`, read the document again. Do not store one public key permanently.
+- **No rotation:** Set `Kyberware__Workers__KeyRotation__Enabled` to `false` in the `environment` of `kyberware-control`, or in `control.config.extra` of the Helm values.
+- **Your own key:** Set the variables of the table for `kyberware-control`: in its `environment`, or in `control.extraEnv` of the Helm values. With Helm, read the private key from a Secret (`valueFrom`). Your key signs from the start, and the rotation stops. To replace your key, add the new one with the index `1` and with `IsCurrent` set to `true`. Remove the old one 7 days later.
+
+| Variable | Value |
+|---|---|
+| `Kyberware__Crypto__Keys__0__Kid` | A name for the key: 1 to 64 letters, digits, `-`, or `_`. |
+| `Kyberware__Crypto__Keys__0__Algorithm` | `Ed25519` |
+| `Kyberware__Crypto__Keys__0__PrivateKey` | The output of `openssl rand -base64 32`. |
+| `Kyberware__Crypto__Keys__0__Purpose` | `webhook` |
+| `Kyberware__Crypto__Keys__0__NotBefore` | Optional: the start of the key, for example `2027-01-15T12:00:00Z`. With more than one control plane pod, use a time after the rollout. Each pod then publishes the key before a pod signs with it. |
+
+If you remove your own key, the key that Kyberware derives from `KYBERWARE_MASTER_SECRET` signs for one day. Then a new key signs, and the rotation continues.
+
+If a signing key leaks, replace it immediately:
+
+> **CAUTION — Derived Key:** The first signing key of an installation is the key that Kyberware derives from `KYBERWARE_MASTER_SECRET`. If this key leaked, do not remove your own key later. The derived key would sign again.
+
+1. Set your own key, and create `kyberware-control` again (`docker compose up -d`).
+2. End the stored keys: `docker compose exec -T postgres psql -U kyberware -d kyberware -c "UPDATE signing_keys SET is_current = false, not_after = now() WHERE purpose = 'webhook'"`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values. With Helm, run the `UPDATE` statement on your PostgreSQL server.
+3. **Verification:** After 15 minutes, open `https://<your-domain>/.well-known/jwks.json`. The document must not have the `kid` of the leaked key.
+
 ### Troubleshooting
 
 | Symptom | Cause | Remedy |
@@ -467,7 +494,8 @@ Both services have metrics, but they do not publish them by default. Select one 
 - **Deferred Deep Links and `store_only`:** Use `app_or_store` routing rules for deferred deep links. A `store_only` rule always redirects to the store. It does not show the zero-JS consent prompt or an iOS claim code.
 - **Local Development Caveats:** `kyberware domains verify localhost` fails because `localhost` is an internal name. With the local HTTP Compose stack, `kyberware links qr <link>` requires `--edge-url http://localhost:8080`.
 - **Valkey-Optional Helm Mode:** Without Valkey, the replay protection of `POST /_dl/consent` uses per-pod memory (`InMemoryTokenReplayGuard`). Cache invalidations do not reach the other pods.
-- **Automatic Key Rotation & GeoIP Refresh:** `KeyRotationDays` sets the lifetime for manual key rotation. Kyberware has no scheduled rotation worker yet. If you enable `GeoIpUpdateWorker`, mount a writable shared volume for `control` and `edge`. By default, Compose and Helm mount `/geoip` read-only on `edge`.
+- **Key Rotation:** The control plane replaces only the webhook signing key. The key of the consent token on the edge nodes changes only when you change `KYBERWARE_EDGE_SECRET`. No command replaces a key immediately (see [Webhook Signing Keys](#webhook-signing-keys)).
+- **GeoIP Refresh:** If you enable `GeoIpUpdateWorker`, mount a writable shared volume for `control` and `edge`. By default, Compose and Helm mount `/geoip` read-only on `edge`.
 - **Web Smart Banner Icon:** `data-banner` `iconUrl` must be an absolute `https://` URL. The Web SDK ignores a relative path.
 
 ---

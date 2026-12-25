@@ -80,7 +80,7 @@ A violation of an invariant is a vulnerability. *(Known current implementation g
 6. **ClickHouse:** ClickHouse is read-only. It never replaces a PostgreSQL write path.
 7. **Edge availability:** an analytics write never blocks a redirect.
 8. **Attribution integrity:** attribution refuses an install referrer with a changed click identifier, with a click of another tenant, or with a click that is older than `MaxReferrerAgeDays`. One click counts for one installation at most.
-9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only.
+9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only. It stores webhook secrets and the private halves of webhook signing keys only encrypted, with a key derived from `KYBERWARE_MASTER_SECRET`.
 
 ## 4. Secrets
 
