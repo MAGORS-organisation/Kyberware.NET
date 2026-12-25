@@ -102,6 +102,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     does not apply to the experimental ClickHouse provider.
   - Without the DNS TXT record, a tenant cannot register the host of another tenant's domain that
     visitors used, also when this domain has no links and no applications anymore.
+- **Control plane (`kyberware-control`), webhooks:** two requests at the same time cannot exceed the
+  limit of webhooks for a tenant. Before, both could succeed when one place was left.
+- **Control plane (`kyberware-control`), tenants:** when two requests create a tenant with the same
+  slug at the same time, the second one gets `409`. Before, it got `500`.
 
 <!-- platform -->
 

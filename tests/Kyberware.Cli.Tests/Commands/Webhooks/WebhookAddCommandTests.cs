@@ -645,7 +645,7 @@ public sealed class WebhookAddCommandTests
         CliHarness.ProblemResponse(
             HttpStatusCode.Conflict,
             "rate-limited",
-            "This tenant already has 20 active webhook subscriptions, which is the configured maximum.");
+            "This tenant has the configured maximum of 20 active webhook subscriptions.");
 
     private static void AssertBody(string expected, CapturedRequest request)
     {

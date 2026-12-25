@@ -78,7 +78,7 @@ public sealed class WebhookOptions
     [Range(1, 3600)]
     public int PollIntervalSeconds { get; set; } = 5;
 
-    /// <summary>Largest number of subscriptions one tenant may register.</summary>
+    /// <summary>Largest number of active subscriptions one tenant may have.</summary>
     /// <remarks>
     /// A soft quota: exceeding it blocks creating another subscription and
     /// never blocks a delivery that already exists.

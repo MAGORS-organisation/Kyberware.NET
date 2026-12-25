@@ -205,7 +205,6 @@ public static class WebhookEndpointExtensions
     private static async Task<IResult> CreateAsync(
         HttpContext context,
         Kyberware.Persistence.Repositories.WebhookRepository webhooks,
-        WebhookDeliveryStore store,
         WebhookSecretProtector secrets,
         WebhookSigningKeys keys,
         Kyberware.Persistence.Repositories.AuditLogWriter audit,
@@ -227,7 +226,6 @@ public static class WebhookEndpointExtensions
             request,
             context,
             webhooks,
-            store,
             secrets,
             keys,
             audit,
