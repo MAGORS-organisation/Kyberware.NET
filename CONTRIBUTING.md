@@ -59,7 +59,7 @@ The build treats warnings as errors, and the integration tests need Docker.
     `.github/scripts/cli-affected.py` decides this.
     GitHub cancels a check that finds no free Mac within 15 minutes, and
     `.github/workflows/rerun-unassigned.yml` then restarts it, for up to six hours. It does the same for
-    the macOS jobs of a release.
+    the macOS jobs of a release and for the iOS SDK check.
   - The release build restores against a lock file derived from `src/Kyberware.Cli/packages.lock.json`
     at build time, so a package update needs no second lock file.
   - Two builds give byte-identical archives with the same .NET SDK, the same runtime pack and the same

@@ -61,6 +61,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Control plane (`kyberware-control`), analytics:** `GET /api/v1/analytics/export` answers `400`
   when it does not know the value of `format`. Before, it sent a CSV file. The values are `csv` and
   `parquet`. Without `format`, you still get CSV. If your script sends a different value, correct it.
+- **iOS SDK:** the package is now built and tested with Xcode 26.3, because the App Store accepts only
+  apps that are built with the iOS 26 SDK or later. The library is still built with Xcode 16.4 too.
+  You do not have to change your app, but use Xcode 26 or later for your releases.
 
 ### Removed
 
