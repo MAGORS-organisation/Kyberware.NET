@@ -103,7 +103,13 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
             {
                 subscriber = _redis.GetSubscriber();
 
-                await subscriber.SubscribeAsync(channel, (_, message) => Receive(message));
+                // After an attempt that failed, the client keeps the handler, and subscribes by itself when the connection
+                // is back. One more handler for each attempt would get each message as well.
+                if (subscriber.SubscribedEndpoint(channel) is null)
+                {
+                    await subscriber.UnsubscribeAsync(channel);
+                    await subscriber.SubscribeAsync(channel, (_, message) => Receive(message));
+                }
 
                 subscribed = true;
                 attempt = 0;
@@ -136,7 +142,7 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
 
                 try
                 {
-                    await Task.Delay(delay, stoppingToken);
+                    await Task.Delay(delay, _timeProvider, stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {

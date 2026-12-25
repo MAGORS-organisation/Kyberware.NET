@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 
 using Kyberware.Edge.Resolution;
@@ -75,6 +76,26 @@ public sealed class CacheInvalidationSubscriberTests
 
         Exception? fault = await Record.ExceptionAsync(() => subscriber.ExecuteTask!);
         Assert.Null(fault);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ANodeThatStartedWithoutValkey_HasOneHandler_HoweverManyAttemptsFailed(bool clientSubscribes)
+    {
+        await using Node node = await Node.StartAsync(failedAttempts: 3);
+
+        for (int attempt = 1; attempt <= 3; attempt++)
+        {
+            await node.Clock.WaitedForAsync();
+            node.ClientSubscribes(clientSubscribes && attempt == 3);
+            node.Clock.Advance(TimeSpan.FromMinutes(1));
+        }
+
+        await node.PublishAsync([Link("shop", 1)]);
+        await node.DroppedAsync(Key(Link("shop", 1)));
+        _ = Assert.Single(node.Handlers);
+        Assert.Equal(clientSubscribes ? 3 : 4, node.Attempts);
     }
 
     [Fact]
@@ -343,20 +364,38 @@ public sealed class CacheInvalidationSubscriberTests
     /// <summary>An edge node, as far as the subscriber sees it: a cache, a log, and a Valkey whose messages the test sends.</summary>
     private sealed class Node : IAsyncDisposable
     {
-        private readonly TaskCompletionSource<Action<RedisChannel, RedisValue>> _handler =
-            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _subscribed = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         // Nothing connects to it: the subscriber only asks whether it is a replica.
         private readonly NpgsqlDataSource _postgres = NpgsqlDataSource.Create("Host=postgres.invalid");
         private readonly KyberwareReadDataSource _database;
         private readonly CacheInvalidationSubscriber _subscriber;
 
+        private volatile EndPoint? _subscribedAt;
         private int _applied;
 
-        private Node(bool replica)
+        private Node(bool replica, int failedAttempts)
         {
             ISubscriber channel = Substitute.For<ISubscriber>();
-            _ = channel.SubscribeAsync(default, Arg.Do<Action<RedisChannel, RedisValue>>(_handler.SetResult)).ReturnsForAnyArgs(Task.CompletedTask);
+            _ = channel.SubscribedEndpoint(default).ReturnsForAnyArgs(_ => _subscribedAt);
+            _ = channel.UnsubscribeAsync(default).ReturnsForAnyArgs(_ =>
+            {
+                Handlers.Clear();
+                return Task.CompletedTask;
+            });
+            _ = channel.SubscribeAsync(default, Arg.Any<Action<RedisChannel, RedisValue>>()).ReturnsForAnyArgs(call =>
+            {
+                // The real client also keeps the handler of an attempt that fails.
+                Handlers.Add(call.Arg<Action<RedisChannel, RedisValue>>());
+
+                if (++Attempts <= failedAttempts)
+                {
+                    return Task.FromException(new RedisConnectionException(ConnectionFailureType.UnableToConnect, "No connection."));
+                }
+
+                _subscribed.SetResult();
+                return Task.CompletedTask;
+            });
             IConnectionMultiplexer valkey = Substitute.For<IConnectionMultiplexer>();
             _ = valkey.GetSubscriber().Returns(channel);
 
@@ -370,20 +409,35 @@ public sealed class CacheInvalidationSubscriberTests
 
         internal ConcurrentQueue<string> Warnings { get; } = new();
 
-        internal static async Task<Node> StartAsync(bool replica = false)
+        internal List<Action<RedisChannel, RedisValue>> Handlers { get; } = [];
+
+        internal int Attempts { get; private set; }
+
+        /// <summary>The connection is back, and the client subscribes with the handler that it kept.</summary>
+        internal void ClientSubscribes(bool subscribes)
         {
-            Node node = new(replica);
+            if (subscribes)
+            {
+                _subscribedAt = new IPEndPoint(IPAddress.Loopback, 6379);
+                _subscribed.SetResult();
+            }
+        }
+
+        internal static async Task<Node> StartAsync(bool replica = false, int failedAttempts = 0)
+        {
+            Node node = new(replica, failedAttempts);
             await node._subscriber.StartAsync(Ct);
             return node;
         }
 
         internal async Task PublishAsync(IEnumerable<CacheInvalidationMessage> messages)
         {
-            Action<RedisChannel, RedisValue> handler = await _handler.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            await _subscribed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
 
             foreach (CacheInvalidationMessage message in messages)
             {
-                handler(default, JsonSerializer.Serialize(message, FastPersistenceJsonContext.Default.CacheInvalidationMessage));
+                string payload = JsonSerializer.Serialize(message, FastPersistenceJsonContext.Default.CacheInvalidationMessage);
+                Handlers.ForEach(handler => handler(default, payload));
             }
         }
 
