@@ -39,7 +39,8 @@ public sealed class SigningKeyOptions
     /// <summary>Start of the validity window, in UTC. Unbounded when omitted.</summary>
     public DateTimeOffset? NotBefore { get; set; }
 
-    /// <summary>End of the validity window, in UTC. Unbounded when omitted.</summary>
+    /// <summary>End of the validity window, in UTC. Unbounded when omitted. A webhook key signs until then,
+    /// and stays published for <see cref="CryptoOptions.KeyOverlapDays"/> more.</summary>
     public DateTimeOffset? NotAfter { get; set; }
 
     /// <summary>Whether this key signs. At most one configured key per purpose may set it; when

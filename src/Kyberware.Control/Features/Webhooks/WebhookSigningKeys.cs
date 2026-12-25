@@ -145,14 +145,16 @@ public sealed partial class WebhookSigningKeys : IJwksContributor, IDisposable
 
     /// <summary>The row of the derived key. It has no private half: the master secret gives it.</summary>
     /// <param name="notBefore">Start of its period.</param>
+    /// <param name="notAfter">End of its window, when it is known already.</param>
     /// <returns>The key as it is stored.</returns>
-    internal SigningKeyMaterial DerivedKeyFrom(DateTimeOffset notBefore) => new()
+    internal SigningKeyMaterial DerivedKeyFrom(DateTimeOffset notBefore, DateTimeOffset? notAfter = null) => new()
     {
         Kid = _derived.Kid,
         AlgorithmId = _derived.AlgorithmId,
         PublicKey = _derived.PublicKey,
         Purpose = SigningKeyPurposes.Webhook,
         NotBefore = notBefore,
+        NotAfter = notAfter,
         IsCurrent = true,
     };
 
@@ -308,7 +310,8 @@ internal sealed record WebhookKeySet(ISigner Signer, IReadOnlyList<JsonWebKey> P
     /// <summary>
     /// Builds the set from its three sources.
     /// </summary>
-    /// <param name="configured">Keys of the operator. One that can sign comes before all others.</param>
+    /// <param name="configured">Keys of the operator. One that can sign comes before all others. The end of its
+    /// window is its last signature, so it stays published for the overlap after that.</param>
     /// <param name="stored">Keys of the store.</param>
     /// <param name="derived">The key that the master secret gives.</param>
     /// <param name="overlap">How long a key stays published after its last signature.</param>
@@ -338,8 +341,22 @@ internal sealed record WebhookKeySet(ISigner Signer, IReadOnlyList<JsonWebKey> P
             SigningKeyFactory.CreateSigner(signing),
             [.. published
                 .DistinctBy(static key => key.Kid, StringComparer.Ordinal)
-                .Select(static key => SigningKeyFactory.CreateVerificationKey(key).ToJsonWebKey())
+                .Select(key => Publish(key, after: configured.Contains(key) ? overlap : TimeSpan.Zero))
                 .OfType<JsonWebKey>()]);
+    }
+
+    /// <summary>The public half of a key, as receivers get it.</summary>
+    /// <param name="key">The key.</param>
+    /// <param name="after">How long it stays published after the end of its window.</param>
+    /// <returns>The published key, or <see langword="null"/> for a symmetric one.</returns>
+    private static JsonWebKey? Publish(SigningKeyMaterial key, TimeSpan after)
+    {
+        JsonWebKey? published = SigningKeyFactory.CreateVerificationKey(key).ToJsonWebKey();
+
+        // An end in the year 9999 means "never", and there is no time after it.
+        return published?.NotAfter is { } end && end < DateTimeOffset.MaxValue - after
+            ? published with { NotAfter = end.ToUniversalTime() + after }
+            : published;
     }
 
     /// <summary>
