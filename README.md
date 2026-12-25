@@ -399,7 +399,7 @@ Each edge node looks at the file every 5 minutes. It loads a new file without a 
 - The control plane can open `443/TCP` connections to `download.maxmind.com` and to `*.r2.cloudflarestorage.com`, where MaxMind redirects each download. It does not use an HTTP proxy.
 - For Helm: a storage class with the access mode `ReadWriteMany`, for example on NFS. The user ID `1654` must be able to write to its volumes.
 
-**Kubernetes without `ReadWriteMany`:** Do not switch the refresh on. The volume claim would stay `Pending`, the new pods would not start, and `helm upgrade` would end with an error. The old pods continue. To go back, set `geoIpUpdate.enabled` to `false` and run `helm upgrade` again. Supply the file yourself instead. If the `edge` pods run on more than one node, your volume claim needs the access mode `ReadOnlyMany` or `ReadWriteMany`. If you have no such volume, mount the file with `edge.extraVolumes` and `edge.extraVolumeMounts`, for example from a directory that each node has (`hostPath`).
+**Kubernetes without `ReadWriteMany`:** Supply the file yourself, and do not switch the refresh on. If you switch it on, the volume claim stays `Pending`, the new pods do not start, and `helm upgrade` ends with an error. The old pods continue. To go back, set `geoIpUpdate.enabled` to `false` and run `helm upgrade` again. Your own volume has a similar limit: if the `edge` pods run on more than one node, its claim needs the access mode `ReadOnlyMany` or `ReadWriteMany`. If you have no such volume, mount the file with `edge.extraVolumes` and `edge.extraVolumeMounts`, for example from a directory that each node has (`hostPath`), and set `edge.config.geoIp.path`.
 
 **Docker Compose:**
 
