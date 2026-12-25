@@ -40,10 +40,11 @@ public sealed class DirectOpenDecisionTests
     [InlineData(Platform.Desktop)]
     [InlineData(Platform.Other)]
     [InlineData(Platform.Unknown)]
-    public void OpensApp_AppOrStoreOnAPlatformWithoutAStore_IsNotADirectOpen(Platform platform)
+    public void OpensApp_AppOrStoreOnAPlatformWithoutAStore_IsADirectOpenOnlyWithAlways(Platform platform)
     {
         Assert.False(OpensApp(RoutingActionKind.AppOrStore, InterstitialMode.Auto, platform));
         Assert.False(OpensApp(RoutingActionKind.AppOrStore, InterstitialMode.Never, platform));
+        Assert.True(OpensApp(RoutingActionKind.AppOrStore, InterstitialMode.Always, platform));
     }
 
     /// <summary>Evaluates one rule for the client that the endpoint builds, and asks what the endpoint asks.</summary>
