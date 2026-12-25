@@ -80,7 +80,7 @@ public static class KyberwarePersistenceServiceCollectionExtensions
             builder.UseNpgsql(connectionBuilder.ConnectionString, npgsql =>
             {
                 npgsql.MigrationsAssembly(typeof(KyberwareDbContext).Assembly.FullName);
-                npgsql.MigrationsHistoryTable(options.MigrationsHistoryTable);
+                npgsql.MigrationsHistoryTable(KyberwarePersistenceOptions.MigrationsHistoryTable);
                 npgsql.CommandTimeout(options.CommandTimeoutSeconds);
 
                 if (options.MaxRetryCount > 0)

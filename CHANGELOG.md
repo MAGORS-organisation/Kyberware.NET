@@ -59,6 +59,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `link-quarantined` when a link of your tenant is in quarantine. Before, they answered `404`,
   although `GET` shows this link. If your client expects `404` here, change it. A link of another
   tenant still gets `404`.
+- **Control plane (`kyberware-control`), configuration:** `Kyberware:Abuse:RecheckIntervalHours` sets
+  how often the control plane checks the targets of active links again. Before, it had no effect,
+  because the default of `Kyberware:Workers:UrlReputation:IntervalMinutes` had priority. The default
+  is still 24 hours. If you set `RecheckIntervalHours` before, your value applies now. A value of
+  `IntervalMinutes` above 0 still has priority.
 - **Database:** a migration adds the column `first_click_at` to the table `domains`. It does not
   rewrite the table. The `migrate` service of Docker Compose and the migration job of the Helm chart
   apply it. Let a running backup (`pg_dump`) end before you upgrade: the migration waits for it, and
@@ -81,7 +86,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- privacy -->
 
-<!-- integrity -->
+- **Configuration:** these keys had no effect and do not exist anymore:
+  `Kyberware:Telemetry:ConsoleLogging`, `Kyberware:Identity:Oidc:ClientSecret`,
+  `Kyberware:Webhooks:SignatureToleranceMinutes`, `Kyberware:Workers:DomainVerification:MaxRedirects`,
+  `Kyberware:Persistence:MigrationsHistoryTable` and
+  `Kyberware:Analytics:ClickHouse:RawRetentionDays`. If your configuration has one of them, delete it,
+  above all the client secret. To switch the console log off, set
+  `Logging__Console__LogLevel__Default` to `None`.
 
 <!-- platform -->
 

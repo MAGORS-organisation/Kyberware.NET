@@ -47,7 +47,7 @@ public sealed class KyberwareDesignTimeDbContextFactory : IDesignTimeDbContextFa
             npgsql =>
             {
                 npgsql.MigrationsAssembly(typeof(KyberwareDbContext).Assembly.FullName);
-                npgsql.MigrationsHistoryTable(new KyberwarePersistenceOptions().MigrationsHistoryTable);
+                npgsql.MigrationsHistoryTable(KyberwarePersistenceOptions.MigrationsHistoryTable);
             });
 
         // The model is built here, and building it evaluates nothing that needs a tenant: the query
