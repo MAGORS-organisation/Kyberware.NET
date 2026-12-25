@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 
 using Kyberware.Persistence.Fast.Caching;
+using Kyberware.Persistence.Fast.Data;
 
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Hosting;
@@ -16,8 +17,15 @@ namespace Kyberware.Edge.Resolution;
 /// and invalidates local L1 cache entries across edge replicas.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The messages of all tenants wait in one queue, and none may be lost without an effect. So an equal message waits
 /// only once, and when the queue is full all the same, the node drops every cached entry.
+/// </para>
+/// <para>
+/// With a PostgreSQL read replica, a visitor can come after the message but before the replica has the change. The
+/// node then puts the old values into both cache levels again, and all nodes use them until the entry expires. So the
+/// node applies each message a second time, 3 to 6 seconds later.
+/// </para>
 /// </remarks>
 public sealed class CacheInvalidationSubscriber : BackgroundService
 {
@@ -27,10 +35,17 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
     /// <summary>The shortest time from one drop of every entry to the next.</summary>
     internal static readonly TimeSpan DropAllInterval = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// The shortest time from the first application of a message to the second. It is longer than a healthy replica is
+    /// behind, which is less than a second, and it is short, because the old values can be in use until then.
+    /// </summary>
+    internal static readonly TimeSpan RepeatInterval = TimeSpan.FromSeconds(3);
+
     /// <summary>Takes the place of lost messages, because nobody knows which entries they were about.</summary>
     private static readonly CacheInvalidationMessage Everything = new("*");
 
     private readonly HybridCache _cache;
+    private readonly bool _readsReplica;
     private readonly IConnectionMultiplexer? _redis;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<CacheInvalidationSubscriber> _logger;
@@ -42,18 +57,24 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
         new BoundedChannelOptions(QueueCapacity) { SingleReader = true });
     private bool _lost;
 
+    /// <summary>The messages since the last look of <see cref="RepeatAsync"/>. Only with a read replica.</summary>
+    private HashSet<CacheInvalidationMessage> _applied = [];
+
     /// <summary>Creates the subscriber.</summary>
     public CacheInvalidationSubscriber(
         HybridCache cache,
+        KyberwareReadDataSource readDataSource,
         TimeProvider timeProvider,
         ILogger<CacheInvalidationSubscriber> logger,
         IConnectionMultiplexer? redis = null)
     {
         ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(readDataSource);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
 
         _cache = cache;
+        _readsReplica = readDataSource.IsReplica;
         _timeProvider = timeProvider;
         _logger = logger;
         _redis = redis;
@@ -67,7 +88,9 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
             return;
         }
 
-        Task consumerTask = DrainQueueAsync(stoppingToken);
+        Task consumerTask = _readsReplica
+            ? Task.WhenAll(DrainQueueAsync(stoppingToken), RepeatAsync(stoppingToken))
+            : DrainQueueAsync(stoppingToken);
 
         RedisChannel channel = RedisChannel.Literal(LinkCacheInvalidator.InvalidationChannel);
         int attempt = 0;
@@ -188,6 +211,7 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
                 if (TryTake(message))
                 {
                     await ApplyAsync(message, stoppingToken);
+                    Remember(message);
                     continue;
                 }
 
@@ -200,6 +224,7 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
 
                 EmptyQueue();
                 await ApplyAsync(Everything, stoppingToken);
+                Remember(Everything);
                 droppedAll = _timeProvider.GetTimestamp();
             }
         }
@@ -232,6 +257,63 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
 
             _waiting.Clear();
             _lost = false;
+        }
+    }
+
+    private void Remember(CacheInvalidationMessage message)
+    {
+        if (!_readsReplica)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            if (_applied.Count >= QueueCapacity)
+            {
+                _applied.Clear();
+                _ = _applied.Add(Everything);
+            }
+
+            _ = _applied.Add(message);
+        }
+    }
+
+    /// <summary>
+    /// Applies each message a second time. A task of its own, so that no new message waits for it.
+    /// </summary>
+    private async Task RepeatAsync(CancellationToken stoppingToken)
+    {
+        HashSet<CacheInvalidationMessage> due = [];
+
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(RepeatInterval, _timeProvider, stoppingToken);
+
+                HashSet<CacheInvalidationMessage> next;
+
+                lock (_gate)
+                {
+                    next = _applied;
+                    _applied = [];
+                }
+
+                // Applied once more in the last interval, so the second application of that one is enough.
+                due.ExceptWith(next);
+
+                foreach (CacheInvalidationMessage message in due)
+                {
+                    await ApplyAsync(message, stoppingToken);
+                }
+
+                due = next;
+            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // Normal shutdown.
         }
     }
 

@@ -5,11 +5,14 @@ using System.Text.Json;
 
 using Kyberware.Edge.Resolution;
 using Kyberware.Persistence.Fast.Caching;
+using Kyberware.Persistence.Fast.Data;
 
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+
+using Npgsql;
 
 using NSubstitute;
 
@@ -54,8 +57,11 @@ public sealed class CacheInvalidationSubscriberTests
 
         await using ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync(options);
         await using ServiceProvider services = new ServiceCollection().AddHybridCache().Services.BuildServiceProvider();
+        await using NpgsqlDataSource postgres = NpgsqlDataSource.Create("Host=postgres.invalid");
+        await using KyberwareReadDataSource database = new(postgres, isReplica: true);
         using CacheInvalidationSubscriber subscriber = new(
             services.GetRequiredService<HybridCache>(),
+            database,
             TimeProvider.System,
             NullLogger<CacheInvalidationSubscriber>.Instance,
             redis);
@@ -209,6 +215,104 @@ public sealed class CacheInvalidationSubscriberTests
         Assert.Contains(("*", false), events);
     }
 
+    [Fact]
+    public async Task WithAReadReplica_EachMessageIsAppliedAgain_WhenTheReplicaHadTimeForTheChange()
+    {
+        await using Node node = await Node.StartAsync(replica: true);
+
+        await node.ApplyAsync([OtherTenant]);
+        Assert.Equal(1, node.DropsOf(OtherTenantTag));
+
+        // The first look can come at once after the message, so it is too early.
+        await node.NextLookAsync();
+        Assert.Equal(1, node.DropsOf(OtherTenantTag));
+
+        await node.NextLookAsync();
+        Assert.Equal(2, node.DropsOf(OtherTenantTag));
+
+        await node.NextLookAsync();
+        await node.NextLookAsync();
+        Assert.Equal(2, node.DropsOf(OtherTenantTag));
+    }
+
+    [Fact]
+    public async Task WithoutAReadReplica_NoMessageIsAppliedAgain()
+    {
+        await using Node node = await Node.StartAsync();
+
+        await node.PublishAsync([Link("shop", 1), Link("shop", 2)]);
+        await node.DroppedAsync(Key(Link("shop", 2)));
+
+        Assert.False(node.Clock.IsWaitedFor);
+    }
+
+    [Fact]
+    public async Task AMessageThatComesAgain_IsRepeatedOnce_AfterTheLastOne()
+    {
+        await using Node node = await Node.StartAsync(replica: true);
+
+        // A tenant that repeats a change does not double the work of the node.
+        for (int interval = 1; interval <= 3; interval++)
+        {
+            await node.ApplyAsync([OtherTenant]);
+            await node.NextLookAsync();
+            Assert.Equal(interval, node.DropsOf(OtherTenantTag));
+        }
+
+        await node.NextLookAsync();
+        await node.NextLookAsync();
+        Assert.Equal(4, node.DropsOf(OtherTenantTag));
+    }
+
+    [Fact]
+    public async Task TheRepetition_DoesNotHoldTheQueue()
+    {
+        await using Node node = await Node.StartAsync(replica: true);
+        await node.ApplyAsync([OtherTenant]);
+        await node.NextLookAsync();
+
+        node.Cache.Hold();
+        node.Clock.Advance(CacheInvalidationSubscriber.RepeatInterval);
+        await UntilAsync(() => node.DropsOf(OtherTenantTag) == 2, "the repetition to start");
+
+        // It does not end, and the next change is applied all the same.
+        await node.PublishAsync([Link("shop", 1)]);
+        await node.DroppedAsync(Key(Link("shop", 1)));
+    }
+
+    [Fact]
+    public async Task MoreMessagesThanTheNodeRemembers_AreRepeatedAsADropOfEveryEntry()
+    {
+        await using Node node = await Node.StartAsync(replica: true);
+
+        // In parts, so that the queue does not overflow.
+        for (int part = 1; part <= 3; part++)
+        {
+            await node.ApplyAsync(Links("busy" + part, Capacity / 2));
+        }
+
+        int applied = node.Cache.Dropped.Count;
+        Assert.Equal(0, node.DropsOf("*"));
+
+        await node.NextLookAsync();
+        await node.NextLookAsync();
+        Assert.Equal(1, node.DropsOf("*"));
+        Assert.InRange(node.Cache.Dropped.Count - applied, 1, Capacity + 1);
+    }
+
+    [Fact]
+    public async Task Stop_WhileAMessageWaitsForItsRepetition_EndsAtOnce()
+    {
+        Node node = await Node.StartAsync(replica: true);
+        await node.ApplyAsync([OtherTenant]);
+        await node.Clock.WaitedForAsync();
+
+        await node.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        Assert.Equal(1, node.DropsOf(OtherTenantTag));
+        Assert.Empty(node.Warnings);
+    }
+
     private static async Task OverflowAsync(Node node)
     {
         await node.HoldAtAsync(Link("busy", 0));
@@ -242,16 +346,22 @@ public sealed class CacheInvalidationSubscriberTests
         private readonly TaskCompletionSource<Action<RedisChannel, RedisValue>> _handler =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        // Nothing connects to it: the subscriber only asks whether it is a replica.
+        private readonly NpgsqlDataSource _postgres = NpgsqlDataSource.Create("Host=postgres.invalid");
+        private readonly KyberwareReadDataSource _database;
         private readonly CacheInvalidationSubscriber _subscriber;
 
-        private Node()
+        private int _applied;
+
+        private Node(bool replica)
         {
             ISubscriber channel = Substitute.For<ISubscriber>();
             _ = channel.SubscribeAsync(default, Arg.Do<Action<RedisChannel, RedisValue>>(_handler.SetResult)).ReturnsForAnyArgs(Task.CompletedTask);
             IConnectionMultiplexer valkey = Substitute.For<IConnectionMultiplexer>();
             _ = valkey.GetSubscriber().Returns(channel);
 
-            _subscriber = new CacheInvalidationSubscriber(Cache, Clock, new WarningLogger(Warnings), valkey);
+            _database = new KyberwareReadDataSource(_postgres, replica);
+            _subscriber = new CacheInvalidationSubscriber(Cache, _database, Clock, new WarningLogger(Warnings), valkey);
         }
 
         internal RecordingCache Cache { get; } = new();
@@ -260,9 +370,9 @@ public sealed class CacheInvalidationSubscriberTests
 
         internal ConcurrentQueue<string> Warnings { get; } = new();
 
-        internal static async Task<Node> StartAsync()
+        internal static async Task<Node> StartAsync(bool replica = false)
         {
-            Node node = new();
+            Node node = new(replica);
             await node._subscriber.StartAsync(Ct);
             return node;
         }
@@ -277,6 +387,15 @@ public sealed class CacheInvalidationSubscriberTests
             }
         }
 
+        /// <summary>Sends messages and waits until the node is done with them, which the drop for a last one shows.</summary>
+        internal async Task ApplyAsync(IEnumerable<CacheInvalidationMessage> messages)
+        {
+            CacheInvalidationMessage last = Link("last", ++_applied);
+            await PublishAsync(messages);
+            await PublishAsync([last]);
+            await DroppedAsync(Key(last));
+        }
+
         internal int DropsOf(string what) => Cache.Dropped.Count(dropped => dropped == what);
 
         /// <summary>Stops the node in the middle of a message, so that the next ones have to wait.</summary>
@@ -287,6 +406,14 @@ public sealed class CacheInvalidationSubscriberTests
             await DroppedAsync(Key(link));
         }
 
+        /// <summary>Moves the clock to the next time at which the node looks for messages to repeat, and lets it finish.</summary>
+        internal async Task NextLookAsync()
+        {
+            await Clock.WaitedForAsync();
+            Clock.Advance(CacheInvalidationSubscriber.RepeatInterval);
+            await Clock.WaitedForAsync();
+        }
+
         internal Task DroppedAsync(string what) => UntilAsync(() => Cache.Dropped.Contains(what), what + " to be dropped");
 
         public async ValueTask DisposeAsync()
@@ -294,6 +421,8 @@ public sealed class CacheInvalidationSubscriberTests
             Cache.Release();
             await _subscriber.StopAsync(Ct);
             _subscriber.Dispose();
+            await _database.DisposeAsync();
+            await _postgres.DisposeAsync();
         }
     }
 
