@@ -120,7 +120,7 @@ public sealed class SigningKeyRotationTests(KyberwareInfrastructureFixture infra
             clock.Now = Start.AddDays(day);
         }
 
-        // The leader lock keeps this from happening. The index answers for the case that its connection broke.
+        // The leader lock keeps this from happening. The unique indexes answer for the case that its connection broke.
         await Task.WhenAll(Enumerable.Range(0, 8).Select(async pass =>
         {
             try
@@ -129,7 +129,7 @@ public sealed class SigningKeyRotationTests(KyberwareInfrastructureFixture infra
             }
             catch (PostgresException refused) when (refused.SqlState == PostgresErrorCodes.UniqueViolation)
             {
-                Assert.Equal("uq_signing_keys_current", refused.ConstraintName);
+                Assert.StartsWith("uq_signing_keys_", refused.ConstraintName, StringComparison.Ordinal);
             }
         }));
 
@@ -198,12 +198,14 @@ public sealed class SigningKeyRotationTests(KyberwareInfrastructureFixture infra
     [RequiresDockerFact]
     public async Task AfterALeak_TheStepsOfTheReadme_RemoveTheLeakedKeyFromThePublishedSet()
     {
-        MovableClock clock = new(Start);
+        // The statement takes the time from PostgreSQL, so the days of this test start now.
+        DateTimeOffset start = DateTimeOffset.UtcNow;
+        MovableClock clock = new(start);
         KyberwareTestHost<KyberwareControlOptions> before = StartControl(clock);
         _ = await Rotation(before).RunAsync(Ct);
-        clock.Now = Start.AddDays(89);
+        clock.Now = start.AddDays(89);
         _ = await Rotation(before).RunAsync(Ct);
-        clock.Now = Start.AddDays(91);
+        clock.Now = start.AddDays(91);
         string leaked = await SignerAsync(before);
 
         KyberwareTestHost<KyberwareControlOptions> after = StartControl(clock, WithOwnKey);
