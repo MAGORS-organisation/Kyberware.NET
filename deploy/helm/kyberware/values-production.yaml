@@ -74,7 +74,7 @@ edge:
       forwardLimit: 2
     geoIp:
       # A PVC you fill with the MaxMind mmdb yourself, or that geoIpUpdate below fills (never downloaded by the
-      # edge: no third-party egress).
+      # edge: no third-party egress). The edge pods run on several nodes: ReadOnlyMany or ReadWriteMany.
       existingClaim: ""   # e.g. kyberware-geoip
       path: ""            # e.g. /geoip/GeoLite2-Country.mmdb
     botDetection:
@@ -182,8 +182,9 @@ networkPolicy:
     #      - port: 4317
     #        protocol: TCP
   control:
-    # The control plane delivers webhooks to tenant URLs and reads OIDC discovery documents;
-    # restricting its egress needs explicit entries for both.
+    # The control plane delivers webhooks to tenant URLs, reads OIDC discovery documents and, with
+    # geoIpUpdate.enabled, downloads the GeoIP database; restricting its egress needs an explicit entry
+    # for each of them.
     restrictEgress: false
 
 serviceMonitor:

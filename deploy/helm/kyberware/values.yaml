@@ -371,12 +371,14 @@ edge:
       knownProxies: []
     geoIp:
       # Kyberware:Edge:GeoIp:Path — the MaxMind mmdb inside the container, e.g. /geoip/GeoLite2-Country.mmdb.
-      # A City or a Country edition. Empty = no GeoIP: country stays null, geo rules fall through to the
-      # default rule (with geoIpUpdate.enabled, empty means <mountPath>/geoip.mmdb).
+      # A City or a Country edition; rules and statistics for regions need a City edition. Empty = no GeoIP:
+      # country stays null, geo rules fall through to the default rule (with geoIpUpdate.enabled, empty means
+      # <mountPath>/geoip.mmdb).
       # The edge never downloads it: let the control plane do it (geoIpUpdate below), mount a PVC that you
-      # fill yourself (existingClaim), or use edge.extraVolumes / extraVolumeMounts. The edge looks at the
-      # file every 5 minutes and needs no restart. It holds the file in memory: a large City edition needs a
-      # larger resources.limits.memory (the size of the file, two times during a refresh).
+      # fill yourself (existingClaim; on more than one node with ReadOnlyMany or ReadWriteMany), or use
+      # edge.extraVolumes / extraVolumeMounts. The edge looks at the file every 5 minutes and needs no
+      # restart. It holds the file in memory: a large City edition needs a larger resources.limits.memory
+      # (the size of the file, two times during a refresh).
       path: ""
       existingClaim: ""
       mountPath: /geoip
@@ -539,9 +541,13 @@ control:
 # the share. ReadWriteOnce is correct only when all the pods run on one node.
 # A pod does not start until its claim is bound: with an unsuitable storage class, an update of the release keeps
 # the old pods, and the new ones stay Pending. In that case, leave the refresh off and supply the file yourself
-# (edge.config.geoIp), with your own job for new editions.
+# (edge.config.geoIp), with your own job for new editions. All edge pods must be able to mount it: on more than one
+# node, your claim needs ReadOnlyMany or ReadWriteMany. Without such a volume, use edge.extraVolumes and
+# edge.extraVolumeMounts.
 
 geoIpUpdate:
+  # With true, and with a setting that is missing or not valid, the new control pods do not start. Their log names
+  # the setting (look for Kyberware:Workers:GeoIpUpdate).
   enabled: false
   # https URL of a .tar.gz, .mmdb.gz or .mmdb file. For the City edition, write GeoLite2-City in both URLs.
   downloadUrl: https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz

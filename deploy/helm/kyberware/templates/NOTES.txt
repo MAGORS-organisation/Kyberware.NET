@@ -132,11 +132,12 @@ NOTE — GeoIP refresh: the control plane writes {{ include "kyberware.geoIp.pat
 "{{ include "kyberware.geoIp.claimName" . }}". The edge and control pods start only when this claim is bound, and uid 1654
 must be able to write to it:
      kubectl -n {{ .Release.Namespace }} get pvc {{ include "kyberware.geoIp.claimName" . }}
-     kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "kyberware.control.fullname" . }} | grep -A1 GeoIpUpdateWorker
-{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.control.restrictEgress (not .Values.networkPolicy.control.extraEgress) }}
+     kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=control \
+       --prefix --tail=-1 | grep -A2 GeoIpUpdateWorker
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.control.restrictEgress }}
 
-WARNING — networkPolicy.control.restrictEgress is on and extraEgress is empty: the control plane cannot reach
-the GeoIP source. Add an entry for it (TCP 443) to networkPolicy.control.extraEgress.
+WARNING — networkPolicy.control.restrictEgress is on: the control plane reaches the GeoIP source only when
+networkPolicy.control.extraEgress has an entry for it (TCP 443).
 {{- end }}
 {{- else if not .Values.edge.config.geoIp.path }}
 

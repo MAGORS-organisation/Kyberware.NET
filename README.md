@@ -382,11 +382,11 @@ The procedures in this section apply to the Docker Compose installation (Option 
 
 ### Supply and Refresh the GeoIP Database
 
-Country rules and the country statistics need a GeoIP database in the MaxMind format, a City or a Country edition. Kyberware does not include such a database. There are two ways to supply it:
+Country rules and the country statistics need a GeoIP database in the MaxMind format, a City or a Country edition. Rules and statistics for regions need a City edition. Kyberware does not include such a database. There are two ways to supply it:
 
 | Who supplies the file | Docker Compose | Helm |
 | :--- | :--- | :--- |
-| You | Put the file into the host directory `KYBERWARE_GEOIP_DIR`. Set `KYBERWARE_GEOIP_PATH` to `/geoip/<file name>`. | Put the file on a volume of your own. Set `edge.config.geoIp.existingClaim` and `edge.config.geoIp.path`. |
+| You | Put the file into the host directory `KYBERWARE_GEOIP_DIR`. Set `KYBERWARE_GEOIP_PATH` to `/geoip/<file name>`. | Put the file on a volume that all `edge` pods can mount. Set `edge.config.geoIp.existingClaim` and `edge.config.geoIp.path`. |
 | The control plane | It downloads the file and refreshes it every 7 days. Use the procedure below. | It downloads the file and refreshes it every 7 days. Use the procedure below. |
 
 Each edge node looks at the file every 5 minutes. It loads a new file without a restart. When the new file is not correct, it keeps the data that it has. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file.
@@ -397,7 +397,9 @@ Each edge node looks at the file every 5 minutes. It loads a new file without a 
 
 - A MaxMind account with a licence key. The [GeoLite account](https://www.maxmind.com/en/geolite2/signup) is free.
 - The control plane can open `443/TCP` connections to `download.maxmind.com` and to `*.r2.cloudflarestorage.com`, where MaxMind redirects each download. It does not use an HTTP proxy.
-- For Helm: a storage class with the access mode `ReadWriteMany`, for example on NFS. The user ID `1654` must be able to write to its volumes. A pod does not start until its volume claim is bound.
+- For Helm: a storage class with the access mode `ReadWriteMany`, for example on NFS. The user ID `1654` must be able to write to its volumes.
+
+**Kubernetes without `ReadWriteMany`:** Do not switch the refresh on. The volume claim would stay `Pending`, the new pods would not start, and `helm upgrade` would end with an error. The old pods continue. To go back, set `geoIpUpdate.enabled` to `false` and run `helm upgrade` again. Supply the file yourself instead. If the `edge` pods run on more than one node, your volume claim needs the access mode `ReadOnlyMany` or `ReadWriteMany`. If you have no such volume, mount the file with `edge.extraVolumes` and `edge.extraVolumeMounts`, for example from a directory that each node has (`hostPath`).
 
 **Docker Compose:**
 
@@ -408,8 +410,10 @@ Each edge node looks at the file every 5 minutes. It loads a new file without a 
    KYBERWARE_GEOIP_ACCOUNT_ID=<account ID>
    KYBERWARE_GEOIP_LICENSE_KEY=<licence key>
    ```
+
+   > **CAUTION — Stop of the Control Plane:** If one of these settings is missing or not valid, for example a relative path, `kyberware-control` does not start. The API, the CLI, and the SDK requests (`/v1/*`) then fail until you correct the setting. The short links of a running installation continue to work.
 2. Run `docker compose up -d`.
-3. **Verification:** After 6 minutes, run `docker compose logs kyberware-edge`. The log of each edge node must have the line `Geographic database /var/lib/kyberware/geoip/geoip.mmdb loaded`.
+3. **Verification:** After 1 minute, run `docker compose ps kyberware-control`. The status must be `healthy`. After 6 minutes, run `docker compose logs kyberware-edge`. The log of each edge node must have the line `Geographic database /var/lib/kyberware/geoip/geoip.mmdb loaded`.
 
 **Helm:**
 
@@ -452,6 +456,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 | Uncached short links and control plane routes return HTTP `503`. | PostgreSQL is not available. | Run `docker compose logs postgres`. Start PostgreSQL again with `docker compose up -d postgres`. |
 | `POST /_dl/consent` fails. | Valkey is not available, and the replay check fails closed. | Run `docker compose logs valkey`. Start Valkey again with `docker compose up -d valkey`. |
 | Country rules do not match, and `GET /readyz` of the edge node shows `resolve: Degraded`. | The edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Run `docker compose logs kyberware-edge` and look for `Geographic database`. If the control plane downloads the file, run `docker compose logs kyberware-control` and look for `geoip-update`. `answered 401` means a wrong account ID or licence key. `cannot write to` means a path outside the `geoip_data` volume. `permitted target` means a source with an internal address. |
+| After a change of the GeoIP refresh, `docker compose up -d` ends with an error, and `kyberware-control` restarts again and again. | A setting of the refresh is missing or not valid. | Run `docker compose logs kyberware-control` and look for `Kyberware:Workers:GeoIpUpdate`. The text after it names the setting (`DatabasePath` is `KYBERWARE_GEOIP_PATH`). Correct `deploy/.env`, then run `docker compose up -d` again. |
 | SDK requests return HTTP `429`. | The rate limits apply per `install_id` and caller network. Without forwarded headers, all clients share the network of the proxy. | Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs. |
 
 ### Decommission and Erase the Data
@@ -510,7 +515,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 - **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
 - **SDK Registry Distribution:** The project does not publish the SDKs to npm or Maven Central yet. CocoaPods trunk is read-only, so the project does not use it. Build the Web and Android packages from `sdk/`. Add `KyberwareSDK` through SwiftPM from this repository.
 - **Tenant Self-Service:** A change of the tenant name or the consent mode requires an instance operator key. The API has no `PATCH /api/v1/tenants/me` endpoint yet (see [docs/cli.md](docs/cli.md#instance-operator)).
-- **GeoIP Database:** Country routing rules and geographic breakdowns require a GeoIP database, which Kyberware does not include ([Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database)). In Kubernetes, the automatic refresh requires a volume with the access mode `ReadWriteMany`.
+- **GeoIP Database:** Country routing rules and geographic breakdowns require a GeoIP database, which Kyberware does not include ([Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database)). In Kubernetes, the automatic refresh requires a volume with the access mode `ReadWriteMany`. Without one, supply the file yourself.
 - **ClickHouse Provider:** The ClickHouse provider is experimental and strictly read-only. Kyberware does not register `ClickHouseEventSink` for writes. Kyberware writes click events and SDK events to PostgreSQL. The operator manages the replication to ClickHouse (see [docs/clickhouse-sync.md](docs/clickhouse-sync.md)).
 - **Database Outages:** During a PostgreSQL outage, edge nodes resolve cached short links only until the L1 (30 s) and L2 (10 min) entries expire. Edge nodes drop the click events of the outage. The metric `kyberware_click_events_dropped_total` counts them.
 - **SDK Rate Limits:** `/v1/resolve` defaults to 600 requests/min and `/v1/events` defaults to 6,000 requests/min per `install_id` and caller network (`/24` or `/48`). Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs.

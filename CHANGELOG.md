@@ -41,8 +41,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     a volume claim, or it uses `edge.config.geoIp.existingClaim`. The storage class must have the access mode
     `ReadWriteMany`.
   - The control plane compares the download with the SHA-256 file of the provider, limits its size and its
-    time, and replaces the file in one step. After an error, the old database stays, and the control plane
-    tries again within 6 hours.
+    time, and replaces the file in one step. It refuses a download that is not a City or a Country edition.
+    After an error, the old database stays, and the control plane tries again within 6 hours.
 - **Edge node (`kyberware-edge`), metrics:** `kyberware_geoip_build_timestamp_seconds` is the time at which
   the provider built the loaded GeoIP database. Use it for an alert on old data.
 
@@ -85,8 +85,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     not use an HTTP proxy.
   - `RunAtStartup` is now `true`, and `IntervalMinutes` is the age at which the control plane downloads the
     database again. `TimeoutSeconds` is now 600, and it limits the whole refresh.
-  - The control plane does not start when the refresh is on and its configuration is not complete. Before, it
-    wrote to the log that the worker is disabled.
+  - The control plane does not start when the refresh is on and one of its settings is missing or not valid,
+    for example a `TimeoutSeconds` above 3600. The API is then not available, and the log names the setting.
+    Before, the control plane wrote to the log that the worker is disabled, or it used the value.
 
 <!-- languages -->
 
@@ -149,8 +150,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- keys -->
 
 - **Control plane (`kyberware-control`), GeoIP refresh:** the download goes through the same guard against
-  internal addresses as a webhook, also for each redirect. The licence key goes only to the host of the
-  configured URL. The size limit also counts the content of a compressed file.
+  internal addresses as a webhook, also for each redirect. The licence key goes only to the server that the
+  configured URL names. The size limit also counts the content of a compressed file.
 
 <!-- languages -->
 
