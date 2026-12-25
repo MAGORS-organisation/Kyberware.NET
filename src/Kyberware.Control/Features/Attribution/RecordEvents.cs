@@ -510,7 +510,7 @@ public sealed partial class RecordEvents
     public int MaxRequestBytes => _options.MaxRequestBytes;
 
     [LoggerMessage(
-        EventId = 5401,
+        EventId = 5303,
         Level = LogLevel.Debug,
         Message = "A direct open reported by tenant {TenantId} was attributed to link {LinkId} with confidence 1.00.")]
     private static partial void LogDirectOpen(ILogger logger, Guid tenantId, long linkId);
