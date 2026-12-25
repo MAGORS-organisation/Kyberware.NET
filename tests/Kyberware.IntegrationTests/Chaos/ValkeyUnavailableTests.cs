@@ -139,11 +139,17 @@ public sealed class ValkeyUnavailableTests(KyberwareInfrastructureFixture infras
             + string.Join(", ", names.Order(StringComparer.Ordinal)));
     }
 
-    [RequiresDockerFact]
-    public async Task ValkeyUnreachable_AStoredChangeOfATenantIsNotAnError_AndTheLogNamesTheTenant()
+    [RequiresDockerTheory]
+    [InlineData("tenants")]
+    [InlineData("domains")]
+    public async Task ValkeyUnreachable_AStoredChangeIsNotAnError_AndTheLogNamesWhatChanged(string changed)
     {
-        Guid tenantId = await TestSeed.TenantAsync(Database, "chaos-valkey-tenant", cancellationToken: Ct);
-        _ = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("chaos-valkey-tenant"), cancellationToken: Ct);
+        string host = TestSeed.UniqueHost("chaos-valkey-change");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "chaos-valkey-change", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+        (string id, string member, Guid row, string named) = changed == "tenants"
+            ? ("me", "consent_mode", tenantId, tenantId.ToString())
+            : (domainId.ToString(), "consent_mode_override", domainId, host);
 
         WarningLog log = new();
         KyberwareTestHost<KyberwareControlOptions> control = StartControl(
@@ -152,15 +158,16 @@ public sealed class ValkeyUnavailableTests(KyberwareInfrastructureFixture infras
         ControlCredentials owner = await ControlCredentials.IssueApiKeyAsync(control, Database, tenantId, "owner", Ct);
         using HttpClient client = control.CreateDirectClient();
 
-        using HttpResponseMessage response = await owner.PatchRawAsync(client, "/api/v1/tenants/me", """{"consent_mode": "off"}""", Ct);
+        using HttpResponseMessage response = await owner.PatchRawAsync(
+            client, "/api/v1/" + changed + "/" + id, "{\"" + member + "\": \"off\"}", Ct);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal(
             "off",
-            await Sql.ScalarAsync<string>(Database.DataSource, "SELECT consent_mode FROM tenants WHERE id = $1", [tenantId], Ct));
+            await Sql.ScalarAsync<string>(Database.DataSource, "SELECT " + member + " FROM " + changed + " WHERE id = $1", [row], Ct));
 
         // The edge nodes can use the old consent mode until their entries expire. Only the operator can find that out.
-        Assert.Contains(log.Lines, line => line.Contains(tenantId.ToString(), StringComparison.Ordinal));
+        Assert.Contains(log.Lines, line => line.Contains(named, StringComparison.Ordinal));
     }
 
     /// <summary>Issues one resolve request.</summary>

@@ -31,7 +31,7 @@ public static class VerifyDomain
         DomainRepository domains,
         DomainOwnershipVerifier ownership,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -113,7 +113,7 @@ public static class VerifyDomain
         DomainOwnershipVerifier ownership,
         IOptions<KyberwareControlOptions> controlOptions,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         TimeProvider clock,
         CancellationToken cancellationToken)
     {
@@ -158,7 +158,7 @@ public static class VerifyDomain
             // The edge caches the generated association files per host. A verification run is the moment
             // the operator expects the engine's own files to be regenerated, so the cached copies go
             // (they must be invalidated within fifteen minutes, and immediately is within fifteen minutes).
-            await cache.InvalidateHostAsync(current.Host, cancellationToken);
+            await cache.DropHostAsync(current.Host);
 
             return TypedResults.Ok(run.Response);
         }
@@ -176,7 +176,7 @@ public static class VerifyDomain
         KyberwareCaller caller,
         DomainRepository domains,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         LinkDomain? proven = await audit.RecordAsync(
@@ -206,7 +206,7 @@ public static class VerifyDomain
         }
 
         // The edge can hold the host as inactive or unknown, and the checks of the association files ask the edge.
-        await cache.InvalidateHostAsync(proven.Host, cancellationToken);
+        await cache.DropHostAsync(proven.Host);
 
         return true;
     }

@@ -303,7 +303,7 @@ public static class ManageApiKeys
                 "Create another owner key first, without scopes or with the scope keys:write.");
         }
 
-        await credentialCache.InvalidateKeyAsync(id, cancellationToken);
+        await credentialCache.InvalidateKeyAsync(id, CancellationToken.None);
 
         return TypedResults.NoContent();
     }

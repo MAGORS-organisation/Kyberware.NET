@@ -163,8 +163,10 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
         Assert.Contains("TEAM123456.sk.example.app", body, StringComparison.Ordinal);
     }
 
-    [RequiresDockerFact]
-    public async Task ConsentModeOfATenant_ChangedByItsOwner_AppliesToTheNextClicks()
+    [RequiresDockerTheory]
+    [InlineData("a tenant")]
+    [InlineData("a domain")]
+    public async Task ConsentMode_ChangedByAnOwner_AppliesToTheNextClicks(string of)
     {
         // The consent mode is part of every cached snapshot. An edge node that is not told about a new one keeps
         // collecting under the old one for as long as its entries live.
@@ -189,7 +191,11 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
 
         await ClickUntilRecordedAsync("aggregate_only");
 
-        using (HttpResponseMessage changed = await owner.PatchRawAsync(client, "/api/v1/tenants/me", """{"consent_mode": "off"}""", Ct))
+        (string path, string json) = of == "a tenant"
+            ? ("/api/v1/tenants/me", """{"consent_mode": "off"}""")
+            : ("/api/v1/domains/" + domainId, """{"consent_mode_override": "off"}""");
+
+        using (HttpResponseMessage changed = await owner.PatchRawAsync(client, path, json, Ct))
         {
             Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
         }

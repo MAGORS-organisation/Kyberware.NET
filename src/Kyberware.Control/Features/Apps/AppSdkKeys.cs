@@ -219,7 +219,7 @@ public static class AppSdkKeys
             return KyberwareProblem.NotFound("There is no key with that identifier.");
         }
 
-        await credentialCache.InvalidateKeyAsync(revoked.Id, cancellationToken);
+        await credentialCache.InvalidateKeyAsync(revoked.Id, CancellationToken.None);
 
         return TypedResults.NoContent();
     }

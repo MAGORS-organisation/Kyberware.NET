@@ -32,7 +32,7 @@ public static class UpdateLink
         HttpContext http,
         LinkWriteService writer,
         LinkPresentation presenter,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -73,7 +73,7 @@ public static class UpdateLink
         Link link = outcome.Link!;
         string host = outcome.Host!;
 
-        await cache.InvalidateLinkAsync(host, link.Slug, cancellationToken);
+        await cache.DropLinkAsync(host, link.Slug);
 
         return TypedResults.Ok(presenter.Project(link, host));
     }
@@ -91,7 +91,7 @@ public static class UpdateLink
         HttpContext http,
         LinkWriteService writer,
         LinkPresentation presenter,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -127,7 +127,7 @@ public static class UpdateLink
         Link link = outcome.Link!;
         string host = outcome.Host!;
 
-        await cache.InvalidateLinkAsync(host, link.Slug, cancellationToken);
+        await cache.DropLinkAsync(host, link.Slug);
 
         return TypedResults.Ok(presenter.Project(link, host));
     }
@@ -149,7 +149,7 @@ public static class UpdateLink
         LinkRepository links,
         DomainRepository domains,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -203,7 +203,7 @@ public static class UpdateLink
 
         if (domain is not null)
         {
-            await cache.InvalidateLinkAsync(domain.Host, link.Slug, cancellationToken);
+            await cache.DropLinkAsync(domain.Host, link.Slug);
         }
 
         return TypedResults.NoContent();

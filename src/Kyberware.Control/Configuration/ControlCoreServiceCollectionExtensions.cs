@@ -228,6 +228,7 @@ public static class ControlCoreServiceCollectionExtensions
         }
 
         services.TryAddSingleton<ILinkCacheInvalidator, LinkCacheInvalidator>();
+        services.TryAddScoped<EdgeCaches>();
         services.TryAddSingleton<ValkeyRateLimitStore>();
     }
 

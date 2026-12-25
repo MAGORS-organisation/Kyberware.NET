@@ -107,7 +107,7 @@ public static class ManageApps
         AppRepository apps,
         AppDomainPairings pairings,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -194,7 +194,7 @@ public static class ManageApps
                 + "tenant. Update that registration instead of adding a second one.");
         }
 
-        await InvalidatePairedHostsAsync(pairings, cache, attached, cancellationToken);
+        await InvalidatePairedHostsAsync(pairings, cache, attached);
 
         return TypedResults.Created(
             string.Create(CultureInfo.InvariantCulture, $"/api/v1/apps/{app.Id}"),
@@ -218,7 +218,7 @@ public static class ManageApps
         AppRepository apps,
         AppDomainPairings pairings,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -297,11 +297,7 @@ public static class ManageApps
             _ => Describe(caller, AuditActions.AppUpdated, app),
             cancellationToken);
 
-        await InvalidatePairedHostsAsync(
-            pairings,
-            cache,
-            [.. attached.Union(previouslyAttached)],
-            cancellationToken);
+        await InvalidatePairedHostsAsync(pairings, cache, [.. attached.Union(previouslyAttached)]);
 
         return TypedResults.Ok(Project(app, attached, PlaySigningWarnings(app)));
     }
@@ -322,7 +318,7 @@ public static class ManageApps
         AppRepository apps,
         AppDomainPairings pairings,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         KyberwareCredentialCache credentialCache,
         CancellationToken cancellationToken)
     {
@@ -349,9 +345,9 @@ public static class ManageApps
             return KyberwareProblem.NotFound("There is no application with that identifier.");
         }
 
-        await credentialCache.InvalidateAppAsync(id, cancellationToken);
+        await credentialCache.InvalidateAppAsync(id, CancellationToken.None);
 
-        await InvalidatePairedHostsAsync(pairings, cache, attached, cancellationToken);
+        await InvalidatePairedHostsAsync(pairings, cache, attached);
 
         return TypedResults.NoContent();
     }
@@ -450,10 +446,9 @@ public static class ManageApps
     /// Drops the cached association files of every host that advertises an application.
     /// </summary>
     /// <param name="pairings">Pairing storage, used to turn identifiers into hosts.</param>
-    /// <param name="cache">The cache invalidator.</param>
+    /// <param name="cache">Drops the cached association files of the hosts.</param>
     /// <param name="domainIds">The domains involved.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A task that completes when every host has been invalidated.</returns>
+    /// <returns>A task that completes when the edge nodes have been told, or when that has failed.</returns>
     /// <remarks>
     /// Registering an application changes what <c>/.well-known/assetlinks.json</c> and the Apple
     /// association file contain for its hosts, and those documents are cached at the edge. Without
@@ -461,20 +456,20 @@ public static class ManageApps
     /// </remarks>
     private static async Task InvalidatePairedHostsAsync(
         AppDomainPairings pairings,
-        ILinkCacheInvalidator cache,
-        IReadOnlyList<Guid> domainIds,
-        CancellationToken cancellationToken)
+        EdgeCaches cache,
+        IReadOnlyList<Guid> domainIds)
     {
         if (domainIds.Count == 0)
         {
             return;
         }
 
-        IReadOnlyList<string> hosts = await pairings.HostsAsync(domainIds, cancellationToken);
+        // The change is stored by now, so a caller that hangs up must not stop this.
+        IReadOnlyList<string> hosts = await pairings.HostsAsync(domainIds, CancellationToken.None);
 
         foreach (string host in hosts)
         {
-            await cache.InvalidateHostAsync(host, cancellationToken);
+            await cache.DropHostAsync(host);
         }
     }
 
