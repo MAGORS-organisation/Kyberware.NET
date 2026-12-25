@@ -122,6 +122,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   limit of webhooks for a tenant. Before, both could succeed when one place was left.
 - **Control plane (`kyberware-control`), tenants:** when two requests create a tenant with the same
   slug at the same time, the second one gets `409`. Before, it got `500`.
+- **Documentation:**
+  - `README.md` has the correct limits of the SDK endpoints.
+  - The API reference and the message for a missing rule ID do not say anymore that a click stores the
+    rule ID, because it does not.
+  - `docs/clickhouse-sync.md` says how long raw events stay in PostgreSQL with the ClickHouse provider.
+  - `deploy/.env.example` and the `values.yaml` of the Helm chart say where to find all configuration
+    keys. Before, they said that the two `appsettings.json` files have all of them.
 
 <!-- platform -->
 

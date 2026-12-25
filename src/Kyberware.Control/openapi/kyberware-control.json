@@ -6657,7 +6657,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Stable identifier of the rule, unique within the link. It is written to the click stream as\r\nstring RoutingDecision.MatchedRuleId, so renaming it breaks historical reports."
+            "description": "Stable identifier of the rule, unique within the link. The simulator names the rule that matched by it\r\n(`matched_rule_id`), and the CLI client addresses a rule by it. A click event does not store it."
           },
           "when": {
             "oneOf": [
