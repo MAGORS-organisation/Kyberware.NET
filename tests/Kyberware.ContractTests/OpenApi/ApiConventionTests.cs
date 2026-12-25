@@ -12,8 +12,8 @@ namespace Kyberware.ContractTests.OpenApi;
 /// <remarks>
 /// A route that follows the conventions needs no change here. Each list below holds the deviations that exist today and
 /// are planned. A new deviation fails, because after the freeze it could not be corrected any more. A corrected one fails
-/// too, until it leaves the list, so that the lists and the document stay true. The freeze is possible when every list
-/// is empty.
+/// too, until it leaves the list and the document, so that both stay true. The freeze is possible when every list is
+/// empty.
 /// </remarks>
 [Collection(ControlApiTests.Name)]
 public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
@@ -85,7 +85,7 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
             PlannedParameterNames,
             ParametersNotInSnakeCase(api.Contract),
             "The API has query or path parameters that are not in snake_case",
-            "Rename them: [FromQuery(Name = \"owner_id\")] for a query parameter, {owner_id} in the route for a path parameter.");
+            "Rename them. A query parameter needs [FromQuery(Name = \"owner_id\")]. A path parameter needs {owner_id} in the route and [FromRoute(Name = \"owner_id\")] in the handler: with the new route alone, the handler reads a query parameter.");
 
     [Fact]
     public void Members_AreSnakeCase() =>
@@ -119,8 +119,8 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
         IEnumerable<string> written =
             from file in Directory.EnumerateFiles(source, "*.cs", SearchOption.AllDirectories)
             where !file.Contains(separator + "obj" + separator, StringComparison.Ordinal)
-            from Match match in LiteralProblemType().Matches(File.ReadAllText(file))
-            select match.Groups[1].Value;
+            from type in ProblemTypesIn(File.ReadAllText(file))
+            select type;
 
         AssertFollowed(
             PlannedProblemTypes,
@@ -135,7 +135,7 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
         string plan = File.ReadAllText(Path.Combine(RepositoryLayout.Root, PlanPath));
         IEnumerable<string> names =
         [
-            .. PlannedParameterNames.Select(entry => entry[(entry.LastIndexOf(' ') + 1)..]),
+            .. PlannedParameterNames.Select(NameOfParameter),
             .. PlannedMemberNames,
             .. PlannedArrays,
             .. PlannedListsWithoutPaging,
@@ -153,6 +153,45 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
              {Lines(missing)}
 
              Describe the change in section 4 of the document, and write the name in backticks. A client reads there what will change.
+             """);
+    }
+
+    [Theory]
+    [InlineData(1, nameof(PlannedParameterNames), "^[a-z]+([A-Z][a-z]*)+$")]
+    [InlineData(3, nameof(PlannedArrays), "^GET /")]
+    [InlineData(4, nameof(PlannedListsWithoutPaging), "^GET /")]
+    [InlineData(6, nameof(PlannedProblemTypes), "^[a-z]+(-[a-z]+)+$")]
+    public void ThePlan_NamesNoDeviationThatIsCorrected(int change, string list, string form)
+    {
+        string[] planned = list switch
+        {
+            nameof(PlannedParameterNames) => [.. PlannedParameterNames.Select(NameOfParameter)],
+            nameof(PlannedArrays) => PlannedArrays,
+            nameof(PlannedListsWithoutPaging) => PlannedListsWithoutPaging,
+            _ => PlannedProblemTypes,
+        };
+
+        // A type of the catalogue is not a deviation. The text can name one to explain the others.
+        string[] named =
+        [
+            .. from name in NamesInColumnNow(change)
+               where Regex.IsMatch(name, form, RegexOptions.CultureInvariant)
+               where !ProblemCodes.All.Contains(ProblemCodes.Base + name)
+               select name,
+        ];
+        string[] corrected = [.. named.Except(planned, StringComparer.Ordinal)];
+
+        Assert.True(
+            named.Length > 0 || planned.Length == 0,
+            $"Section 4 of {PlanPath} has no change {change} with the deviations of {list} in this test. A change keeps its number until it is removed.");
+        Assert.True(
+            corrected.Length == 0,
+            $"""
+             Change {change} in section 4 of {PlanPath} names these deviations, but {list} in this test does not:
+
+             {Lines(corrected)}
+
+             If the API does not have them any more, remove them from the column "Now" of this change. Remove the whole change when it names no deviation. The other changes keep their numbers.
              """);
     }
 
@@ -255,6 +294,14 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
             Lists(contract));
     }
 
+    [Theory]
+    [InlineData("ProblemCodes.Base + \"widget-gone\"")]
+    [InlineData("$\"{ProblemCodes.Base}widget-gone\"")]
+    [InlineData("string.Concat(ProblemCodes.Base, \"widget-gone\")")]
+    [InlineData("\"https://kyberware.net/problems/widget-gone\"")]
+    public void AProblemTypeWithoutAConstant_IsFound(string code) =>
+        Assert.Equal(["widget-gone"], ProblemTypesIn(code));
+
     [Fact]
     public void AFailure_NamesTheDeviation_AndSaysWhatToDo()
     {
@@ -322,6 +369,23 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
     private static string Lines(IEnumerable<string> entries) =>
         string.Join(Environment.NewLine, entries.Select(entry => "  " + entry));
 
+    /// <summary>The parameter in an entry of <see cref="PlannedParameterNames"/>.</summary>
+    private static string NameOfParameter(string entry) => entry[(entry.LastIndexOf(' ') + 1)..];
+
+    /// <summary>The names in backticks in the column "Now" of a planned change, or none when the document has no such change.</summary>
+    private static IEnumerable<string> NamesInColumnNow(int change)
+    {
+        string start = string.Create(CultureInfo.InvariantCulture, $"| {change} | ");
+        string? row = File.ReadLines(Path.Combine(RepositoryLayout.Root, PlanPath))
+            .SingleOrDefault(line => line.StartsWith(start, StringComparison.Ordinal));
+
+        return row is null ? [] : InBackticks().Matches(row.Split(" | ")[1]).Select(match => match.Groups[1].Value);
+    }
+
+    /// <summary>The problem types that a source file writes without a constant of <see cref="ProblemCodes"/>.</summary>
+    private static IEnumerable<string> ProblemTypesIn(string source) =>
+        LiteralProblemType().Matches(source).Select(match => match.Groups[1].Value);
+
     /// <summary>The query and path parameters. A header has the usual form of HTTP, for example <c>Idempotency-Key</c>.</summary>
     private static IEnumerable<string> ParametersNotInSnakeCase(JsonObject contract) =>
         from operation in Members(contract, "operations")
@@ -375,6 +439,9 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
     [GeneratedRegex("^[a-z][a-z0-9]*(_[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex SnakeCase();
 
-    [GeneratedRegex("""(?:ProblemCodes\.Base\s*\+\s*"|kyberware\.net/problems/)([a-z0-9-]+)""", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("`([^`]+)`", RegexOptions.CultureInvariant)]
+    private static partial Regex InBackticks();
+
+    [GeneratedRegex("""(?:ProblemCodes\.Base\s*[+,]\s*\$?"|ProblemCodes\.Base\}|kyberware\.net/problems/)([a-z0-9-]+)""", RegexOptions.CultureInvariant)]
     private static partial Regex LiteralProblemType();
 }
