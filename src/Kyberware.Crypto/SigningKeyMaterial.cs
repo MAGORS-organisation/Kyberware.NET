@@ -40,7 +40,7 @@ public sealed class SigningKeyMaterial
     /// <summary>End of the validity window, in UTC. Unbounded when <see langword="null"/>.</summary>
     public DateTimeOffset? NotAfter { get; init; }
 
-    /// <summary>Whether this key is the one that signs.</summary>
+    /// <summary>Whether this is the current key of its purpose. It signs from the start of its window.</summary>
     public bool IsCurrent { get; init; }
 
     /// <summary>Whether the key may be used at an instant.</summary>

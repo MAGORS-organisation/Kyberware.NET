@@ -8,9 +8,8 @@ namespace Kyberware.Crypto;
 /// </summary>
 /// <remarks>
 /// Configuration keys are the bootstrap path: they are always available synchronously, so the key
-/// ring can serve a signer before any I/O has happened. A deployment that rotates keys through the
-/// <c>signing_keys</c> table adds them on top through <see cref="ISigningKeyStore"/>; the two
-/// sources are merged, never exclusive.
+/// ring can serve a signer before any I/O has happened. A webhook key from here signs before every key
+/// that the control plane keeps in the <c>signing_keys</c> table, and stops the rotation of those keys.
 /// </remarks>
 public sealed class SigningKeyOptions
 {
@@ -40,7 +39,8 @@ public sealed class SigningKeyOptions
     /// <summary>Start of the validity window, in UTC. Unbounded when omitted.</summary>
     public DateTimeOffset? NotBefore { get; set; }
 
-    /// <summary>End of the validity window, in UTC. Unbounded when omitted.</summary>
+    /// <summary>End of the validity window, in UTC. Unbounded when omitted. A webhook key signs until then,
+    /// and stays published for <see cref="CryptoOptions.KeyOverlapDays"/> more.</summary>
     public DateTimeOffset? NotAfter { get; set; }
 
     /// <summary>Whether this key signs. At most one configured key per purpose may set it; when

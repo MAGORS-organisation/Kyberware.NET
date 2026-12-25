@@ -24,6 +24,12 @@ namespace Kyberware.Crypto;
 /// webhook receiver that fetched the key set an hour ago must still be able to check what it
 /// received a minute ago.
 /// </para>
+/// <para>
+/// Nothing in the product calls <see cref="RotateAsync"/>. The ring holds the token keys, and only the
+/// edge signs tokens: the consent token, which lives for ten minutes and which the edge checks itself.
+/// That key is derived from the edge's own secret and changes with it. The scheduled rotation of the
+/// control plane replaces the webhook keys, which are not in this ring.
+/// </para>
 /// </remarks>
 public sealed class KeyRing : IKeyRing, IDisposable
 {
@@ -159,10 +165,10 @@ public sealed class KeyRing : IKeyRing, IDisposable
                 notBefore: now,
                 notAfter: now + TimeSpan.FromDays(_options.KeyRotationDays) + overlap);
 
-            await _store.SaveAsync(replacement, ct);
-
             string outgoingKid = CurrentSigner.KeyId;
             DateTimeOffset outgoingNotAfter = now + overlap;
+
+            await _store.SaveAsync(replacement, outgoingNotAfter, ct);
 
             if (!string.Equals(outgoingKid, replacement.Kid, StringComparison.Ordinal))
             {

@@ -20,8 +20,9 @@
 #   postgres, valkey  →  migrate (one-shot EF Core migration, exits 0)  →  kyberware-control, kyberware-edge
 #   →  caddy
 #
-# Production: `docker compose up -d` in this directory reads this file alone. Local development
-# adds docker-compose.dev.yml by name (published ports, plain HTTP, Development); see its header.
+# Production: `docker compose up -d` in this directory reads this file, and docker-compose.override.yml when
+# you made one. Put your own variables there: an upgrade replaces this file. Local development adds
+# docker-compose.dev.yml by name (published ports, plain HTTP, Development); see its header.
 # =============================================================================
 
 name: kyberware
@@ -117,8 +118,9 @@ services:
       ASPNETCORE_HTTP_PORTS: "8080"
       ConnectionStrings__Postgres: *postgres-connection
       ConnectionStrings__Valkey: "valkey:6379,password=${VALKEY_PASSWORD:?VALKEY_PASSWORD is required — see .env.example}"
-      # The internet-facing edge never holds KYBERWARE_MASTER_SECRET (from which the control plane derives
-      # its signing and slug keys). It gets its own secret, from which it derives only what it needs:
+      # The internet-facing edge never holds KYBERWARE_MASTER_SECRET (from which the control plane derives its
+      # slug key and its first signing keys, and which opens the secrets and the later signing keys in the
+      # database). It gets its own secret, from which it derives only what it needs:
       # the click-identifier, IP-hash and claim-code keys. The control plane receives the same secret
       # for exactly those three purposes, so both sides agree on them.
       Kyberware__Crypto__MasterSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required — at least 32 characters and different from KYBERWARE_MASTER_SECRET, see .env.example}
@@ -173,6 +175,8 @@ services:
       Kyberware__Crypto__ClickIdSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required — at least 32 characters and different from KYBERWARE_MASTER_SECRET, see .env.example}
       Kyberware__Crypto__IpHashSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
       Kyberware__Crypto__ClaimCodeSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
+      Kyberware__Crypto__KeyRotationDays: ${KYBERWARE_KEY_ROTATION_DAYS:-90}
+      Kyberware__Crypto__KeyOverlapDays: ${KYBERWARE_KEY_OVERLAP_DAYS:-7}
       # Links are rendered with this scheme; Caddy serves https even when the control plane is
       # reached over plain http on the compose network.
       Kyberware__Control__PublicScheme: https

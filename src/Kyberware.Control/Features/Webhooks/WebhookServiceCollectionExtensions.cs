@@ -4,6 +4,7 @@ using System.Net.Http;
 using Kyberware.Control.Features.Jwks;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Features.Webhooks;
+using Kyberware.Crypto;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -63,6 +64,10 @@ public static class WebhookServiceCollectionExtensions
 
         services.TryAddSingleton<WebhookSecretProtector>();
         services.TryAddSingleton<WebhookSigningKeys>();
+        services.TryAddSingleton<WebhookKeyRotation>();
+
+        // In the table instead of the memory of one process, which is the default of AddKyberwareCrypto.
+        services.Replace(ServiceDescriptor.Singleton<ISigningKeyStore, PostgresSigningKeyStore>());
 
         // The same instance the dispatcher signs with is the instance the JWKS endpoint publishes.
         services.AddSingleton<IJwksContributor>(

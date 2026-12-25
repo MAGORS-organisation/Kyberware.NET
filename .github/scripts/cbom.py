@@ -74,7 +74,8 @@ ALGORITHMS: list[dict] = [
         "classicalSecurityLevel": 256,
         "nistQuantumSecurityLevel": 5,
         "patterns": [r"\bHKDF\b", r"HKDF-SHA-256", r"CryptoKeyDerivation"],
-        "note": "Derives every purpose-bound key from Kyberware:Crypto:MasterSecret (SigningKeyPurposes).",
+        "note": "Derives the purpose-bound keys from Kyberware:Crypto:MasterSecret (SigningKeyPurposes), except the "
+                "webhook signing keys after the first one: these are random, and a derived key encrypts them.",
     },
     {
         "ref": "alg:ed25519",
@@ -172,8 +173,8 @@ ALGORITHMS: list[dict] = [
         "classicalSecurityLevel": 256,
         "nistQuantumSecurityLevel": 5,
         "patterns": [r"AesGcm", r"AES-256-GCM"],
-        "note": "TLS record protection (K1) and encryption at rest (K8). Provided by the OS TLS stack "
-                "and the database/disk layer, not by Kyberware code; expected to be inventory-only.",
+        "note": "TLS record protection (K1) by the OS TLS stack. Encryption at rest (K8): the disk layer, and "
+                "Kyberware for the webhook secrets and the private halves of the webhook signing keys.",
     },
     {
         "ref": "alg:x25519mlkem768",
@@ -227,7 +228,10 @@ INVENTORY: list[dict] = [
                  "(Kyberware:Attribution:ClaimCode:TtlMinutes, 1-1440)", "pqRisk": "none",
      "uses": ["alg:csprng"]},
     {"id": "K4", "ref": "inv:k4-webhook-signature", "name": "Webhook signature (v1 HMAC + v2 Ed25519)",
-     "assetType": "related-crypto-material", "material": "signature", "lifetime": "minutes",
+     "assetType": "related-crypto-material", "material": "signature",
+     "lifetime": "minutes; the control plane replaces the Ed25519 key every 90 days "
+                 "(Kyberware:Crypto:KeyRotationDays) and publishes the old one for 7 days more "
+                 "(Kyberware:Crypto:KeyOverlapDays)",
      "pqRisk": "yes for Ed25519 (Shor); v3 slot reserved",
      "uses": ["alg:hmac-sha-256", "alg:ed25519", "alg:ml-dsa-65", "alg:ed25519-mldsa65-composite"]},
     {"id": "K5", "ref": "inv:k5-api-keys", "name": "API keys (256-bit random, Argon2id at rest)",
@@ -239,7 +243,8 @@ INVENTORY: list[dict] = [
     {"id": "K7", "ref": "inv:k7-release-signing", "name": "Release artefact signing (Sigstore/cosign keyless)",
      "assetType": "related-crypto-material", "material": "signature", "lifetime": "years",
      "pqRisk": "yes - highest migration priority", "uses": ["alg:ecdsa-p256-sha256"]},
-    {"id": "K8", "ref": "inv:k8-encryption-at-rest", "name": "Encryption at rest (database / disk)",
+    {"id": "K8", "ref": "inv:k8-encryption-at-rest",
+     "name": "Encryption at rest (disk, webhook secrets, webhook signing keys)",
      "assetType": "related-crypto-material", "material": "key", "lifetime": "years",
      "pqRisk": "none", "uses": ["alg:aes-256-gcm"]},
     {"id": "K9", "ref": "inv:k9-ip-hash-salt", "name": "IP hash salt (daily rotation)",

@@ -835,7 +835,9 @@ kyberware webhooks deliveries list --status failed
 kyberware webhooks deliveries replay-dead --limit 100
 ```
 
-- `webhooks add` shows the signing secret once.
+- `webhooks add` shows the signing secret once. It also names the key that signs `v2` now. The server replaces this key
+  regularly, so your endpoint must select the key by the `kid` of each delivery
+  ([Webhook Signing Keys](../README.md#webhook-signing-keys)).
 - `link.created` and `link.updated` carry `link_id`, `domain_id`, `slug` and `version`, and are sent for single
   creates, bulk imports, edits and archiving.
 - `webhooks remove <webhook>` switches a webhook off for good and asks you to type its host.

@@ -43,7 +43,25 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     "Advanced".
   - `docs/cli.md` has the procedure and the limits. Read the limits before you start.
 
-<!-- keys -->
+- **Control plane (`kyberware-control`), webhook signing keys:** the control plane replaces the key of the
+  `v2` webhook signature every 90 days. Before, `Kyberware:Crypto:KeyRotationDays` had no effect, and the
+  key never changed.
+  - The new key is in `/.well-known/jwks.json` one day before it signs. The old key stays there for 7 days
+    after its last signature.
+  - The upgrade does not change the key. The first new key signs 90 days after the upgrade.
+  - Check the endpoints that verify `v2`. They must select the key by the `kid`, and read the document
+    again when they do not know the `kid`. An endpoint with one fixed public key refuses the `v2`
+    signature after the first replacement. The `v1` signature does not change.
+  - With Docker Compose, set the two periods with `KYBERWARE_KEY_ROTATION_DAYS` and
+    `KYBERWARE_KEY_OVERLAP_DAYS`. First replace `deploy/docker-compose.yml` with the file of this release.
+    The file of `1.0.0-a2` does not give these variables to the control plane.
+  - With Helm, set `control.config.keyRotationDays` and `control.config.keyOverlapDays`. If your values set
+    `Kyberware__Crypto__KeyRotationDays` or `Kyberware__Crypto__KeyOverlapDays` in an `extra` map, remove
+    them there.
+  - To keep the key, set `Kyberware__Workers__KeyRotation__Enabled` to `false`. Do this before a new key is in
+    `/.well-known/jwks.json`. A key that is already there still replaces the old one.
+  - `README.md` says how to use a key of your own, how to go back to the rotation, and what to do when a key
+    leaks.
 
 <!-- geoip -->
 
@@ -80,7 +98,25 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **CLI client (`kyberware`), `links import --resume`:** for a link that an earlier import created, the
   new report repeats the `detail` of the earlier report. Before, it had no `detail`.
 
-<!-- keys -->
+- **Control plane (`kyberware-control`), `/.well-known/jwks.json`:** the answer is `503` when PostgreSQL does
+  not answer and the control plane did not read the keys in the last 24 hours, for example after a
+  restart. Before, this document did not need PostgreSQL.
+- **Your own webhook signing key (`Kyberware:Crypto:Keys` with the purpose `webhook`):** a service with such
+  a key does not start when the algorithm is `HS256` or `SLHDSA128s`. A receiver cannot check this
+  signature. Use `Ed25519`. The algorithms `MLDSA65` and `Ed25519+MLDSA65` also need the setting
+  `Kyberware:Crypto:HybridPqEnabled=true`.
+- **Control plane (`kyberware-control`), your own webhook signing key with a `NotAfter`:** the key signs until
+  this time, and it stays in `/.well-known/jwks.json` for 7 days more. Before, it left the document at this
+  time, and a receiver could not check the last deliveries. Two days before this time, the control plane
+  publishes a new key, which signs after yours. If your own key leaked, remove it from the configuration.
+  `NotAfter` does not remove it from the document immediately.
+- **Documentation (`README.md`), Docker Compose:** the upgrade has a new step. Replace
+  `deploy/docker-compose.yml` with the file of the new release. Put your own variables into
+  `deploy/docker-compose.override.yml`, because an upgrade does not replace this file. The backup and the
+  restore also name it.
+- **CBOM:** it names the two periods of the webhook signing key. It says that Kyberware encrypts the webhook
+  secrets and the webhook signing keys itself, and that only the first webhook signing key comes from the
+  master secret.
 
 <!-- geoip -->
 
@@ -158,7 +194,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- firebase -->
 
-<!-- keys -->
+- **Edge node (`kyberware-edge`), configuration (`appsettings.json`):** `Kyberware:Crypto:KeyRotationDays`,
+  which had no effect there.
 
 <!-- geoip -->
 
@@ -184,7 +221,15 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   the routing rule has `interstitial: never`. Before, `POST /v1/resolve-link` answered
   `matched: false`, and the app opened without the deep link.
 
-<!-- keys -->
+- **Control plane (`kyberware-control`), your own webhook signing key (`Kyberware:Crypto:Keys` with the
+  purpose `webhook`):**
+  - `/.well-known/jwks.json` has your key from the start. Before, a replica published it only after its
+    first signature, so a receiver did not find the key when it asked a replica that sends no webhooks.
+  - The `Kyberware-Alg` header names the algorithm of your key, for example `HS256+Ed25519+MLDSA65`.
+    Before, it was always `HS256+Ed25519`.
+  - The signature check in the source code (`WebhookSignature`) reads a header with up to 8,192
+    characters. Before, it refused the header of an `MLDSA65` or `Ed25519+MLDSA65` key, which has about
+    4,600 characters.
 
 <!-- geoip -->
 
