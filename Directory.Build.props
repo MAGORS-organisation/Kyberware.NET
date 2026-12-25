@@ -15,7 +15,7 @@
          the tag: VersionSuffix is the pre-release part (a1), and a plain release has none. Between
          two releases it is the next pre-release plus -dev, which is never released. -->
     <VersionPrefix>1.0.0</VersionPrefix>
-    <VersionSuffix>a2</VersionSuffix>
+    <VersionSuffix>a3</VersionSuffix>
     <NeutralLanguage>en</NeutralLanguage>
   </PropertyGroup>
 

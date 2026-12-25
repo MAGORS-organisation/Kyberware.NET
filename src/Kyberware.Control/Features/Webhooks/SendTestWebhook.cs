@@ -87,19 +87,6 @@ public static class SendTestWebhook
             payload,
             cancellationToken);
 
-        string? kid = null;
-
-        try
-        {
-            kid = (await keys.GetSignerAsync(cancellationToken)).KeyId;
-        }
-        catch (InvalidOperationException)
-        {
-            // The dispatcher has already reported this as unsendable; the response simply has no
-            // key identifier to name.
-            kid = null;
-        }
-
         TestWebhookResponse response = new()
         {
             Delivered = attempt.Succeeded,
@@ -108,7 +95,7 @@ public static class SendTestWebhook
             Error = attempt.Error,
             ElapsedMs = (int)Math.Min(attempt.Elapsed.TotalMilliseconds, int.MaxValue),
             Payload = payload,
-            SigningKeyId = kid,
+            SigningKeyId = (await keys.GetSignerAsync(cancellationToken)).KeyId,
         };
 
         return TypedResults.Json(response, WebhookJsonContext.Default.TestWebhookResponse);

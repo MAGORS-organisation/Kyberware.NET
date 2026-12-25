@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Crypto;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -95,11 +97,56 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         Assert.NotEqual(firstSlug, secondSlug);
     }
 
+    [RequiresDockerFact]
+    public async Task Create_WithAnEightCharacterSlug_IsCreated()
+    {
+        Fixture fixture = await SeedAsync("links-eight");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, "\"slug\": \"download\""),
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("download", await SlugOf(response));
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_WithoutASlug_SkipsACustomSlugWithTheSameSpelling()
+    {
+        // A custom slug can have the spelling of a slug that the generator has not given out yet. The
+        // generator must then take its next value, and not fail or take over the other link.
+        Fixture fixture = await SeedAsync("links-skip");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        ISlugGenerator slugs = fixture.Host.Services.GetRequiredService<ISlugGenerator>();
+
+        // The first link makes the control plane claim a block of the counter and takes its first value.
+        using HttpResponseMessage first = await fixture.Key.PostRawAsync(client, "/api/v1/links", Body(fixture.DomainId), Ct);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        long sequence = await Sql.ScalarAsync<long>(
+            Database.DataSource, "SELECT max(block_start) FROM slug_sequences", cancellationToken: Ct);
+        Assert.Equal(slugs.FromSequence(sequence), await SlugOf(first), ignoreCase: true);
+
+        string next = slugs.FromSequence(sequence + 1);
+        using HttpResponseMessage custom = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, "\"slug\": " + JsonSerializer.Serialize(next)),
+            Ct);
+        Assert.Equal(HttpStatusCode.Created, custom.StatusCode);
+        Assert.Equal(next, await SlugOf(custom), ignoreCase: true);
+
+        using HttpResponseMessage generated = await fixture.Key.PostRawAsync(client, "/api/v1/links", Body(fixture.DomainId), Ct);
+        Assert.Equal(HttpStatusCode.Created, generated.StatusCode);
+        Assert.Equal(slugs.FromSequence(sequence + 2), await SlugOf(generated), ignoreCase: true);
+    }
+
     [RequiresDockerTheory]
     [InlineData("api", "reserved by the engine")]
-    [InlineData("abcdefgh", "confused with a generated one")]
     [InlineData("bad slug!", "characters that are not allowed")]
-    [InlineData("ab", "confused with a generated one")]
+    [InlineData("ab", "3 to 64 characters")]
     public async Task Create_WithAnUnusableSlug_Is400SlugInvalid(string slug, string reason)
     {
         Fixture fixture = await SeedAsync("links-slug-" + slug.Length.ToString(CultureInfo.InvariantCulture));
@@ -263,6 +310,41 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
 
         JsonElement problem = await AssertProblemAsync(response, HttpStatusCode.BadRequest, ProblemCodes.ValidationFailed, null);
         Assert.True(problem.GetProperty("errors").TryGetProperty("expires_at", out _));
+    }
+
+    [RequiresDockerFact]
+    public async Task CreateAndPatch_WithTimesThatHaveAnOffset_StoreTheSameInstantsInUtc()
+    {
+        // The CLI client sends a local time with the offset of its computer. PostgreSQL takes only UTC.
+        Fixture fixture = await SeedAsync("links-offset");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, """
+                "starts_at": "2026-12-24T18:00:00+01:00",
+                "expires_at": "2026-12-31T23:59:00-05:00"
+                """),
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using JsonDocument link = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("2026-12-24T17:00:00+00:00", link.RootElement.GetProperty("starts_at").GetString());
+        Assert.Equal("2027-01-01T04:59:00+00:00", link.RootElement.GetProperty("expires_at").GetString());
+
+        string path = "/api/v1/links/" + link.RootElement.GetProperty("id").GetString();
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+            client,
+            path,
+            """{"starts_at": "2026-12-25T18:00:00+01:00", "expires_at": "2027-01-31T23:59:00-05:00"}""",
+            Ct);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+
+        using HttpResponseMessage read = await fixture.Key.GetAsync(client, path, Ct);
+        using JsonDocument stored = JsonDocument.Parse(await read.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("2026-12-25T17:00:00+00:00", stored.RootElement.GetProperty("starts_at").GetString());
+        Assert.Equal("2027-02-01T04:59:00+00:00", stored.RootElement.GetProperty("expires_at").GetString());
     }
 
     [RequiresDockerFact]

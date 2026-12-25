@@ -84,9 +84,14 @@ RUN case "$TARGETARCH" in \
       --output /app/efbundle \
       --force
 
+# The mount point of the GeoIP volume (deploy/docker-compose.yml). Docker gives an empty named volume the
+# owner of this directory, so the runtime stages copy it with the owner APP_UID. Without it, the volume
+# belongs to root and the control plane cannot write to it.
+RUN mkdir -p /app/state/geoip
+
 # ---- runtime-chiseled (opt-in: --target runtime-chiseled) ----------------------------------------
 FROM ${CHISELED_IMAGE} AS runtime-chiseled
-ARG VERSION=1.0.0-a2
+ARG VERSION=1.0.0-a3
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 LABEL org.opencontainers.image.title="kyberware-control" \
@@ -102,6 +107,7 @@ LABEL org.opencontainers.image.title="kyberware-control" \
 WORKDIR /app
 COPY --from=build --chown=$APP_UID:$APP_UID /app/publish ./
 COPY --from=build --chown=$APP_UID:$APP_UID /app/efbundle ./efbundle
+COPY --from=build --chown=$APP_UID:$APP_UID /app/state/ /var/lib/kyberware/
 # The licence travels with the binaries (AGPL-3.0-only): LICENSE and NOTICE from the build context.
 COPY --chown=$APP_UID:$APP_UID LICENSE NOTICE /app/licenses/
 ENV ASPNETCORE_HTTP_PORTS=8081 \
@@ -113,7 +119,7 @@ ENTRYPOINT ["dotnet", "Kyberware.Control.dll"]
 
 # ---- runtime (default) ---------------------------------------------------------------------------
 FROM ${RUNTIME_IMAGE} AS runtime
-ARG VERSION=1.0.0-a2
+ARG VERSION=1.0.0-a3
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 LABEL org.opencontainers.image.title="kyberware-control" \
@@ -143,6 +149,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=build --chown=$APP_UID:$APP_UID /app/publish ./
 COPY --from=build --chown=$APP_UID:$APP_UID /app/efbundle ./efbundle
+COPY --from=build --chown=$APP_UID:$APP_UID /app/state/ /var/lib/kyberware/
 # The licence travels with the binaries (AGPL-3.0-only): LICENSE and NOTICE from the build context.
 COPY --chown=$APP_UID:$APP_UID LICENSE NOTICE /app/licenses/
 

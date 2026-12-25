@@ -122,6 +122,16 @@ public sealed class CryptoOptionsValidator : IValidateOptions<CryptoOptions>
                 continue;
             }
 
+            // Nothing uses a key with another purpose, and nothing would say so.
+            if (key.Purpose is not (SigningKeyPurposes.Token or SigningKeyPurposes.Webhook
+                or SigningKeyPurposes.ClickId or SigningKeyPurposes.Slug))
+            {
+                failures.Add(
+                    "Kyberware:Crypto:Keys entry '" + key.Kid + "' has the unknown purpose '" + key.Purpose +
+                    "'. Write webhook or token, in lower case.");
+                continue;
+            }
+
             if (!SigningKeyFactory.IsSupported(key.Algorithm))
             {
                 failures.Add(
@@ -135,6 +145,17 @@ public sealed class CryptoOptionsValidator : IValidateOptions<CryptoOptions>
                 failures.Add(
                     "Kyberware:Crypto:Keys entry '" + key.Kid + "' uses the post-quantum algorithm '" + key.Algorithm +
                     "' while Kyberware:Crypto:HybridPqEnabled is false.");
+                continue;
+            }
+
+            if (string.Equals(key.Purpose, SigningKeyPurposes.Webhook, StringComparison.Ordinal)
+                && key.Algorithm is SignatureAlgorithms.Hs256 or SignatureAlgorithms.SlhDsa128s)
+            {
+                failures.Add(
+                    "Kyberware:Crypto:Keys entry '" + key.Kid + "' signs webhooks with '" + key.Algorithm +
+                    "', which a receiver cannot check: HS256 has no public key to publish, and an SLHDSA128s signature " +
+                    "is longer than the header that common web servers accept. Use Ed25519. MLDSA65 and Ed25519+MLDSA65 " +
+                    "also need Kyberware:Crypto:HybridPqEnabled = true.");
                 continue;
             }
 

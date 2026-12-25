@@ -206,7 +206,9 @@ public static class ManageApiKeys
             Hash = credential.Hash,
             Role = role,
             Scopes = scopes,
-            ExpiresAt = request.ExpiresAt,
+
+            // A request can have any offset, but the column takes only UTC.
+            ExpiresAt = request.ExpiresAt?.ToUniversalTime(),
         };
 
         // The entry records the prefix, never the secret. The prefix is what an operator recognises
@@ -301,7 +303,7 @@ public static class ManageApiKeys
                 "Create another owner key first, without scopes or with the scope keys:write.");
         }
 
-        await credentialCache.InvalidateKeyAsync(id, cancellationToken);
+        await credentialCache.InvalidateKeyAsync(id, CancellationToken.None);
 
         return TypedResults.NoContent();
     }

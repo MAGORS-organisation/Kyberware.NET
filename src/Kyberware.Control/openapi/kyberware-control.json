@@ -1,8 +1,8 @@
 {
-  "openapi": "3.2.0",
+  "openapi": "3.1.2",
   "info": {
     "title": "Kyberware — control plane",
-    "description": "Link, domain, application, tenant and credential management, plus attribution and analytics reporting. Errors are RFC 9457 problem documents whose type member is one of the stable identifiers documented at https://kyberware.net/problems/. Most writes accept an Idempotency-Key header: the same key with the same body replays the stored response, and the same key with a different body is a conflict. Requests that issue an API key or an SDK key are never replayed, because the secret is shown once and not stored: a retry is a 409 idempotency-conflict with reason one_time_secret and the issued key's issued_id. The problem type identifiers are: https://kyberware.net/problems/validation-failed, https://kyberware.net/problems/slug-taken, https://kyberware.net/problems/slug-invalid, https://kyberware.net/problems/unsafe-target, https://kyberware.net/problems/rate-limited, https://kyberware.net/problems/missing-default-rule, https://kyberware.net/problems/invalid-routing-rules, https://kyberware.net/problems/domain-not-verified, https://kyberware.net/problems/domain-taken, https://kyberware.net/problems/domain-in-use, https://kyberware.net/problems/idempotency-conflict, https://kyberware.net/problems/unauthorized, https://kyberware.net/problems/forbidden, https://kyberware.net/problems/claim-code-invalid, https://kyberware.net/problems/link-quarantined, https://kyberware.net/problems/dependency-unavailable, https://kyberware.net/problems/write-conflict, https://kyberware.net/problems/link-too-large, https://kyberware.net/problems/app-taken.",
+    "description": "Link, domain, application, tenant and credential management, plus attribution and analytics reporting. Errors are RFC 9457 problem documents. The type member of most errors is one of the stable identifiers documented at https://kyberware.net/problems/. Some errors, for example 401 and 403, have a type of RFC 9110. Most writes accept an Idempotency-Key header: the same key with the same body replays the stored response, and the same key with a different body is a conflict. Requests that issue an API key or an SDK key are never replayed, because the secret is shown once and not stored: a retry is a 409 idempotency-conflict with reason one_time_secret and the issued key's issued_id. The problem type identifiers are: https://kyberware.net/problems/validation-failed, https://kyberware.net/problems/slug-taken, https://kyberware.net/problems/slug-invalid, https://kyberware.net/problems/unsafe-target, https://kyberware.net/problems/rate-limited, https://kyberware.net/problems/missing-default-rule, https://kyberware.net/problems/invalid-routing-rules, https://kyberware.net/problems/domain-not-verified, https://kyberware.net/problems/domain-taken, https://kyberware.net/problems/domain-in-use, https://kyberware.net/problems/idempotency-conflict, https://kyberware.net/problems/unauthorized, https://kyberware.net/problems/forbidden, https://kyberware.net/problems/claim-code-invalid, https://kyberware.net/problems/link-quarantined, https://kyberware.net/problems/dependency-unavailable, https://kyberware.net/problems/write-conflict, https://kyberware.net/problems/link-too-large, https://kyberware.net/problems/app-taken.",
     "version": "v1"
   },
   "paths": {
@@ -620,7 +620,7 @@
           "Links"
         ],
         "summary": "Applies a partial change.",
-        "description": "Only the supplied fields change. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision.",
+        "description": "Only the supplied fields change. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision. A quarantined link cannot be changed: the answer is 409 with the type link-quarantined.",
         "operationId": "UpdateLink",
         "parameters": [
           {
@@ -712,7 +712,7 @@
           "Links"
         ],
         "summary": "Removes a link created by mistake.",
-        "description": "A link with an abuse report stays until every report is rejected or resolved.",
+        "description": "A link with an abuse report stays until every report is rejected or resolved. A quarantined link cannot be deleted: the answer is 409 with the type link-quarantined.",
         "operationId": "DeleteLink",
         "parameters": [
           {
@@ -768,7 +768,7 @@
           "Links"
         ],
         "summary": "Switches a link off without removing it.",
-        "description": "The slug stays reserved and the history stays readable. A link withdrawn for abuse is quarantined instead, which is a different operation with a different answer.",
+        "description": "The slug stays reserved and the history stays readable. A link withdrawn for abuse is quarantined instead, which is a different operation with a different answer. A quarantined link cannot be archived: the answer is 409 with the type link-quarantined.",
         "operationId": "ArchiveLink",
         "parameters": [
           {
@@ -804,6 +804,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1094,7 +1104,7 @@
           "Domains"
         ],
         "summary": "Registers a domain.",
-        "description": "Each subdomain needs its own association file and its own entitlement; nothing is inherited from the parent domain. A consent mode override may only tighten the tenant setting, never widen it.",
+        "description": "Each subdomain needs its own association file and its own entitlement; nothing is inherited from the parent domain. A consent mode override may only tighten the tenant setting, never widen it. When another tenant has the host and a DNS TXT record can prove that it is yours, the 409 domain-taken answer names the record in ownership_txt_host and ownership_txt_value.",
         "operationId": "CreateDomain",
         "requestBody": {
           "description": "The host to register.",
@@ -2026,6 +2036,77 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Changes the display name or the consent mode of the caller's own tenant.",
+        "description": "The role must be `owner`, and a key with scopes needs `tenants:write`. The instance operator is\r\nnot necessary. The new consent mode can be stricter or wider. It does not change the data that is\r\nalready stored, and a domain with a stricter consent mode of its own keeps it. The audit log of the\r\ntenant records the old and the new values. Only the instance operator can change the status, and nobody\r\ncan change the slug: a request with a member that is not in the schema is refused with 400, and nothing\r\nis changed.",
+        "operationId": "UpdateOwnTenant",
+        "requestBody": {
+          "description": "The members to change.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOwnTenantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/tenants": {
@@ -2083,7 +2164,7 @@
           "Tenants"
         ],
         "summary": "Provisions a tenant.",
-        "description": "The default consent mode is `aggregate_only`, the mode that needs no consent banner. A\r\nfresh tenant therefore never collects more than the legitimate interest basis supports until\r\nsomebody deliberately widens it.",
+        "description": "Without a consent mode, the tenant gets the default of the deployment\r\n(`Kyberware:Privacy:ConsentMode`), which is `aggregate_only` unless the operator sets\r\nanother.",
         "operationId": "CreateTenant",
         "requestBody": {
           "description": "The tenant to create.",
@@ -2716,7 +2797,7 @@
           "Analytics"
         ],
         "summary": "A report as a CSV or Parquet download.",
-        "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage.",
+        "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage. The report is timeseries, breakdown or attribution_quality, and the format is csv or parquet. The default is timeseries as csv; an unknown name is a validation error.",
         "operationId": "ExportAnalytics",
         "parameters": [
           {
@@ -2887,7 +2968,7 @@
           "SDK"
         ],
         "summary": "Recovers the click context of a fresh installation.",
-        "description": "Called once on the first launch after an install. Answers with the strategy that produced the match and how much to trust it; an unmatched install is a 200 with matched=false, not an error. Limited to five calls an hour per install_id, and to 600 calls a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:ResolvePerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After.",
+        "description": "Called once on the first launch after an install. Answers with the strategy that produced the match and how much to trust it; an unmatched install is a 200 with matched=false, not an error. Limited to five calls an hour per install_id, and to 600 calls a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:ResolvePerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing is read or stored, and the answer is matched=false with a non-zero expires_in.",
         "operationId": "ResolveInstall",
         "requestBody": {
           "content": {
@@ -3031,7 +3112,7 @@
           "SDK"
         ],
         "summary": "Records a batch of client events, link opens included.",
-        "description": "Batched, at most 100 events per request. The link_open event is what makes a direct open through a verified Universal or App Link measurable at all: the operating system opens the application without any request reaching the engine, so without this report the most successful campaigns are the most under-counted. A link_open whose URL resolves to one of the caller's links creates a direct_open attribution with confidence 1.00. Each event counts against two limits: a bucket per install_id (120 events, refilled at 60 a minute), and 6,000 events a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:EventsPerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After.",
+        "description": "Batched, at most 100 events per request. The link_open event is what makes a direct open through a verified Universal or App Link measurable at all: the operating system opens the application without any request reaching the engine, so without this report the most successful campaigns are the most under-counted. A link_open whose URL resolves to one of the caller's links creates a direct_open attribution with confidence 1.00. Each event counts against two limits: a bucket per install_id (120 events, refilled at 60 a minute), and 6,000 events a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:EventsPerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing is stored, and each event counts as rejected. A link_open on a link of a domain whose own consent mode is off is rejected too, also when the link is switched off or expired.",
         "operationId": "RecordSdkEvents",
         "requestBody": {
           "content": {
@@ -3102,8 +3183,8 @@
         "tags": [
           "SDK"
         ],
-        "summary": "Issues the six characters an interstitial page shows the user.",
-        "description": "The deterministic iOS attribution path. The edge has just written a click event and exchanges its identifier for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else.",
+        "summary": "Exchanges a click identifier for a claim code, for a page of your own server.",
+        "description": "For a server that shows the code on a page of its own; the edge issues the codes of its interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave the attribution consent. It is exchanged for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else. The code belongs to the link of the stored click; link_id counts only while the click is not stored. Without the consent mode full, of the tenant and of the domain of the link, the answer is a 400 with the reason consent_mode. When no link is found, the strictest consent mode among the domains of the tenant decides. The edge stores a click shortly after the redirect, normally in less than a second. If your domains have different consent modes, send link_id, or call the route again after a second.",
         "operationId": "IssueClaimCode",
         "requestBody": {
           "content": {
@@ -3138,6 +3219,26 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4037,7 +4138,7 @@
           "Webhooks"
         ],
         "summary": "Re-queues one failed or dead webhook delivery.",
-        "description": "Moves a failed or dead delivery back to pending using its originally stored and signed payload so transient downstream outages can recover without re-emitting events.",
+        "description": "Moves a failed or dead delivery back to pending with the payload as it was stored, so transient downstream outages can recover without re-emitting events. The delivery gets a new signature: with the time of the new attempt, and with the key that signs then.",
         "operationId": "ReplayWebhookDelivery",
         "parameters": [
           {
@@ -4928,7 +5029,7 @@
               "null",
               "string"
             ],
-            "description": "Custom slug. Omit to have one generated (8 base62 characters). A custom\r\n            slug must be distinguishable from the generated shape, so 3 to 7 or 9 or more characters."
+            "description": "Custom slug, 3 to 64 characters of `a-z`, `0-9`, `-` and `_`. Omit to\r\n            have one generated (8 base62 characters)."
           },
           "title": {
             "type": [
@@ -5038,14 +5139,14 @@
           },
           "name": {
             "type": "string",
-            "description": "Display name."
+            "description": "Display name: 1 to 200 characters, without control characters."
           },
           "consent_mode": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Consent mode: `off`, `aggregate_only` or `full`. Defaults to\r\n            `aggregate_only`, the mode that needs no consent banner."
+            "description": "Consent mode: `off`, `aggregate_only` or `full`. Without it, the tenant gets the\r\n            default of the deployment (`Kyberware:Privacy:ConsentMode`), which is `aggregate_only` unless the\r\n            operator sets another."
           }
         },
         "description": "Body of `POST /api/v1/tenants`."
@@ -5489,10 +5590,10 @@
               "null",
               "string"
             ],
-            "description": "Link the click belongs to, as a string because the value is a 64 bit identifier."
+            "description": "Link the click belongs to, as a string because the value is a 64 bit identifier. It\r\n    counts only while the click is not stored: a stored click knows its link."
           }
         },
-        "description": "Body of `POST /v1/claim-codes`: the interstitial page asking for the six characters it will\r\nshow the user (S3)."
+        "description": "Body of `POST /v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
       },
       "JsonElement": { },
       "JsonWebKey": {
@@ -6647,7 +6748,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Stable identifier of the rule, unique within the link. It is written to the click stream as\r\nstring RoutingDecision.MatchedRuleId, so renaming it breaks historical reports."
+            "description": "Stable identifier of the rule, unique within the link. The simulator names the rule that matched by it\r\n(`matched_rule_id`), and the CLI client addresses a rule by it. A click event does not store it."
           },
           "when": {
             "oneOf": [
@@ -7481,6 +7582,27 @@
         },
         "description": "Body of `PATCH /api/v1/links/{id}`. Every member is optional; only the supplied ones change."
       },
+      "UpdateOwnTenantRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "New display name: 1 to 200 characters, without control characters."
+          },
+          "consent_mode": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "New consent mode: `off`, `aggregate_only` or `full`."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Body of `PATCH /api/v1/tenants/me`. Every member is optional; only the supplied ones change.\r\nA member that is not here, such as `status`, is refused with 400."
+      },
       "UpdateTenantRequest": {
         "type": "object",
         "properties": {
@@ -7489,7 +7611,7 @@
               "null",
               "string"
             ],
-            "description": "New display name."
+            "description": "New display name: 1 to 200 characters, without control characters."
           },
           "consent_mode": {
             "type": [

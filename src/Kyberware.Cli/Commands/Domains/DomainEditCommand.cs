@@ -263,8 +263,9 @@ internal sealed class DomainEditCommand
     {
         string host = domain.Host;
         string question = pending
-            ? "Switch off " + host + "? Its links answer 404, it cannot be switched on again until its DNS TXT record is verified, "
-                + "and another workspace can then claim it."
+            ? "Switch off " + host + "? Its links answer 404, and it cannot be switched on again until its DNS TXT record is "
+                + "verified. Until then, another workspace can take the host with a DNS record of its own, or without one while the "
+                + "domain has no links and no apps, and no visitor used it."
             : "Switch off " + host + "? Its links answer 404 until it is switched on again.";
         return Confirmation.ConfirmAsync(context, question, "Switching off domain " + host, "deactivate", cancellationToken);
     }

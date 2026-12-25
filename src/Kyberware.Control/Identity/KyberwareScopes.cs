@@ -39,7 +39,10 @@ public static class KyberwareScopes
     /// <summary>Read tenant configuration.</summary>
     public const string TenantsRead = "tenants:read";
 
-    /// <summary>Provision, edit and deactivate tenants.</summary>
+    /// <summary>
+    /// Change the tenant of the key. In the tenant that operates the instance, also provision, edit and
+    /// deactivate other tenants.
+    /// </summary>
     public const string TenantsWrite = "tenants:write";
 
     /// <summary>List API keys, without ever seeing their secrets.</summary>

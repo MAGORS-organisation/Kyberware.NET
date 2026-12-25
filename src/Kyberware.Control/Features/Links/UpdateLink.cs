@@ -32,7 +32,7 @@ public static class UpdateLink
         HttpContext http,
         LinkWriteService writer,
         LinkPresentation presenter,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -73,7 +73,7 @@ public static class UpdateLink
         Link link = outcome.Link!;
         string host = outcome.Host!;
 
-        await cache.InvalidateLinkAsync(host, link.Slug, cancellationToken);
+        await cache.DropLinkAsync(host, link.Slug);
 
         return TypedResults.Ok(presenter.Project(link, host));
     }
@@ -91,7 +91,7 @@ public static class UpdateLink
         HttpContext http,
         LinkWriteService writer,
         LinkPresentation presenter,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -127,7 +127,7 @@ public static class UpdateLink
         Link link = outcome.Link!;
         string host = outcome.Host!;
 
-        await cache.InvalidateLinkAsync(host, link.Slug, cancellationToken);
+        await cache.DropLinkAsync(host, link.Slug);
 
         return TypedResults.Ok(presenter.Project(link, host));
     }
@@ -140,14 +140,16 @@ public static class UpdateLink
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the edge's cached copy of the link.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>204, 404 when there is no such link, or 409 while it has an open abuse report.</returns>
+    /// <returns>
+    /// 204, 404 when there is no such link, or 409 while it is quarantined or has an open abuse report.
+    /// </returns>
     public static async Task<IResult> DeleteAsync(
         string id,
         HttpContext http,
         LinkRepository links,
         DomainRepository domains,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -163,7 +165,7 @@ public static class UpdateLink
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
-        Link? link = await links.GetAsync(linkId, includeQuarantined: false, cancellationToken);
+        Link? link = await links.GetAsync(linkId, includeQuarantined: true, cancellationToken);
 
         if (link is null)
         {
@@ -182,6 +184,12 @@ public static class UpdateLink
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
 
+        if (outcome == LinkRemoval.Quarantined)
+        {
+            return LinkWriteProblem.ToResult(
+                LinkWriteOutcome.Failure(LinkWriteError.Quarantined, LinkWriteProblem.QuarantinedDetail));
+        }
+
         if (outcome == LinkRemoval.Reported)
         {
             // Deleting the link deletes its reports with it (the foreign key cascades). A reported
@@ -195,7 +203,7 @@ public static class UpdateLink
 
         if (domain is not null)
         {
-            await cache.InvalidateLinkAsync(domain.Host, link.Slug, cancellationToken);
+            await cache.DropLinkAsync(domain.Host, link.Slug);
         }
 
         return TypedResults.NoContent();

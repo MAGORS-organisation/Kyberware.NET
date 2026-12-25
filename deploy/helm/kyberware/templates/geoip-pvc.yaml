@@ -1,0 +1,26 @@
+{{- /*
+The volume of the GeoIP database, rendered only for the refresh (geoIpUpdate.enabled) and only when
+edge.config.geoIp.existingClaim does not name a claim of your own. The control plane writes to it, the edge
+pods mount it read-only. `helm uninstall` deletes it: the database can be downloaded again.
+*/ -}}
+{{- if and .Values.geoIpUpdate.enabled (not .Values.edge.config.geoIp.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "kyberware.geoIp.claimName" . }}
+  labels:
+    {{- include "kyberware.labels" . | nindent 4 }}
+  {{- with .Values.commonAnnotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  accessModes:
+    {{- toYaml .Values.geoIpUpdate.persistence.accessModes | nindent 4 }}
+  {{- with .Values.geoIpUpdate.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.geoIpUpdate.persistence.size | quote }}
+{{- end }}

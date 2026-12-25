@@ -98,6 +98,18 @@ public sealed class OpenApiContractBaselineTests
     }
 
     [Fact]
+    public void CommittedCopy_NamesTheVersionThatIsServed()
+    {
+        // The generator of the copy takes the version from its own options, in Kyberware.Control.csproj.
+        string copy = File.ReadAllText(
+            Path.Combine(RepositoryLayout.Root, "src", "Kyberware.Control", "openapi", "kyberware-control.json"));
+
+        Assert.Equal(
+            _api.Document["openapi"]?.GetValue<string>(),
+            OpenApiContract.Parse(copy)["openapi"]?.GetValue<string>());
+    }
+
+    [Fact]
     public void PublishedDocument_DeclaresBothCredentialSchemes()
     {
         // The SDK key and the control-plane key are different credentials reaching

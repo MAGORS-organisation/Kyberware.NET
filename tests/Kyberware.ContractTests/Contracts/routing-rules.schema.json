@@ -20,7 +20,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 64,
-          "description": "Stable identifier of the rule. It is written to the click stream, so a report can say which rule decided a click."
+          "description": "Stable identifier of the rule, unique within the link. The simulator names the rule that matched by it."
         },
         "when": { "$ref": "#/$defs/condition" },
         "then": { "$ref": "#/$defs/action" }

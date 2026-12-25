@@ -72,7 +72,7 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Install kubeconform (pinned, checksum verified)
         run: |
@@ -219,6 +219,53 @@ jobs:
               { echo "::error::$f: the scrape token is optional under the ServiceMonitor"; exit 1; }
           done
 
+      - name: Render the GeoIP refresh profile
+        # The control plane writes the volume and the edge must not be able to; both have to use the same file;
+        # and the licence key belongs into the Secret and nowhere else.
+        run: |
+          set -euo pipefail
+          refresh=(kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION"
+            --set ingress.host="$RENDER_HOST"
+            --set secrets.masterSecret="$RENDER_MASTER_SECRET"
+            --set secrets.edgeSecret="$RENDER_EDGE_SECRET"
+            --set externalPostgres.connectionString='Host=pg-primary.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require'
+            --set geoIpUpdate.enabled=true
+            --set geoIpUpdate.accountId=123456)
+          if helm template "${refresh[@]}" > /dev/null 2>&1; then
+            echo "::error::geoIpUpdate.accountId rendered without secrets.geoIpLicenseKey"; exit 1
+          fi
+          refresh+=(--set secrets.geoIpLicenseKey=render-only-licence-key)
+          if helm template "${refresh[@]}" --set edge.config.geoIp.path=/elsewhere/geoip.mmdb > /dev/null 2>&1; then
+            echo "::error::a GeoIP file outside of the volume rendered"; exit 1
+          fi
+          helm template "${refresh[@]}" > rendered/geoip.yaml
+          helm template "${refresh[@]}" --set edge.config.geoIp.existingClaim=my-geoip > rendered/geoip-existing-claim.yaml
+          test "$(grep -c '^kind: PersistentVolumeClaim$' rendered/geoip.yaml)" -eq 1
+          if grep -q '^kind: PersistentVolumeClaim$' rendered/geoip-existing-claim.yaml rendered/external.yaml; then
+            echo "::error::a claim is rendered although it is not needed"; exit 1
+          fi
+          test "$(grep -c 'claimName: kyberware-geoip$' rendered/geoip.yaml)" -eq 2
+          test "$(grep -c 'claimName: my-geoip$' rendered/geoip-existing-claim.yaml)" -eq 2
+          for key in Kyberware__Edge__GeoIp__Path Kyberware__Workers__GeoIpUpdate__DatabasePath; do
+            grep -q "^  ${key}: \"/geoip/geoip.mmdb\"$" rendered/geoip.yaml || { echo "::error::${key} does not name the file on the volume"; exit 1; }
+          done
+          grep -q '^  Kyberware__Workers__GeoIpUpdate__AccountId: "123456"$' rendered/geoip.yaml
+          for f in rendered/geoip.yaml rendered/geoip-existing-claim.yaml; do
+            awk '
+              BEGIN { RS = "\n---" }
+              /\nkind: Deployment\n/ {
+                count++
+                edge = ($0 ~ /\n  name: kyberware-edge\n/)
+                read_only = ($0 ~ /- name: geoip\n +mountPath: \/geoip\n +readOnly: true/)
+                if (edge != read_only || $0 !~ /- name: geoip\n +mountPath: \/geoip\n/) bad = 1
+              }
+              END { exit (bad || count != 2) }' "$f" || { echo "::error::$f: the edge can write to the GeoIP volume, or a pod does not mount it"; exit 1; }
+            awk '
+              BEGIN { RS = "\n---" }
+              $0 !~ /(^|\n)kind: Secret(\n|$)/ && index($0, "render-only-licence-key") { bad = 1 }
+              END { exit bad }' "$f" || { echo "::error::$f renders the licence key outside a Secret"; exit 1; }
+          done
+
       - name: Validate manifests (kubeconform)
         run: |
           set -euo pipefail
@@ -255,6 +302,8 @@ jobs:
       RELEASE: kyberware
       VALUES_FILE: .github/helm/values-kind.yaml
       STORES_FILE: .github/helm/stores.yaml
+      GEOIP_VALUES_FILE: .github/helm/values-geoip.yaml
+      GEOIP_SOURCE_FILE: .github/helm/geoip-source.yaml
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -264,7 +313,7 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Install kind (pinned, checksum verified)
         run: |
@@ -482,6 +531,50 @@ jobs:
             --timeout 8m
           helm history "$RELEASE"
           kubectl wait --for=condition=complete "job/${RELEASE}-migrate" --timeout=120s
+
+      - name: The GeoIP database reaches the edge
+        # Rendering cannot tell whether uid 1654 may write to the claim, with a read-only root file system, and
+        # whether the edge finds the file and loads it without a restart. The source is a file server in the
+        # cluster, so the step needs no licence key.
+        run: |
+          set -euo pipefail
+          master_secret="$(kubectl get secret "$RELEASE" -o jsonpath='{.data.master-secret}' | base64 -d)"
+          edge_secret="$(kubectl get secret "$RELEASE" -o jsonpath='{.data.edge-secret}' | base64 -d)"
+          echo "::add-mask::$master_secret"
+          echo "::add-mask::$edge_secret"
+          kubectl apply -f "$GEOIP_SOURCE_FILE"
+          kubectl rollout status deploy/kyberware-geoip-source --timeout=120s
+          helm upgrade "$RELEASE" "$CHART_DIR" \
+            --values "$VALUES_FILE" \
+            --values "$GEOIP_VALUES_FILE" \
+            --set "secrets.masterSecret=$master_secret" \
+            --set "secrets.edgeSecret=$edge_secret" \
+            --wait \
+            --timeout 8m
+          kubectl get pvc
+          loaded=""
+          for _ in $(seq 1 36); do
+            if kubectl logs "deploy/${RELEASE}-edge" | grep -F 'Geographic database /geoip/geoip.mmdb loaded (GeoLite2-Country'; then
+              loaded=yes; break
+            fi
+            sleep 5
+          done
+          if [ -z "$loaded" ]; then
+            kubectl logs "deploy/${RELEASE}-control" | grep -A3 GeoIpUpdateWorker || true
+            echo "::error::the edge did not load the GeoIP database within three minutes"; exit 1
+          fi
+          kubectl port-forward "svc/${RELEASE}-edge" 18083:80 >/dev/null 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:18083/healthz && break
+            sleep 2
+          done
+          report="$(curl -fsS http://127.0.0.1:18083/readyz)"
+          echo "$report"
+          case "$report" in
+            *"resolve: Healthy"*) ;;
+            *) echo "::error::the resolve path is not healthy with the GeoIP database"; exit 1 ;;
+          esac
+          test "$(kubectl get pods -l app.kubernetes.io/component=edge -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')" = "0"
 
       - name: What the cluster looked like
         if: ${{ failure() }}

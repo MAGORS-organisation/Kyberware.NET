@@ -14,6 +14,7 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **Control plane** | Riadiaca rovina | A backend service (`kyberware-control`) that manages configuration, API keys, SDK event ingestion, background workers, and attribution matching. | Admin server, management backend |
 | **Edge node** | Hraničný uzol | A stateless backend service (`kyberware-edge`) that resolves short links, serves association files, and redirects visitors with minimal latency. | Redirect server, worker node |
 | **Tenant** | Nájomca | An isolated organizational workspace inside Kyberware that owns its domains, mobile apps, short links, and analytics data. | Organization, workspace, account |
+| **Instance operator** | Prevádzkovateľ inštancie | The owners of the tenant that administers the whole instance. They manage all tenants and decide abuse reports. | Superuser, root admin |
 | **CLI client** | Príkazový klient | A standalone cross-platform executable (`kyberware`) that sends administrative commands to the control plane over HTTPS. | Console tool, admin script |
 | **MCP server** | Server MCP | A Model Context Protocol interface that exposes Kyberware management and analytical tools to AI agents. | AI plugin, agent bridge |
 
@@ -42,7 +43,7 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **Install referrer** | Odkazovač inštalácie | A signed metadata string from Google Play that deterministically identifies the click that initiated an Android app install. | Play referrer, store token |
 | **Login hint** | Prihlasovacia nápoveda | A temporary identifier recorded by the web SDK before user registration that matches a web click to a subsequent app sign-in. | Auth hint, user match key |
 | **Probabilistic match** | Pravdepodobnostné párovanie | A heuristic attribution method that connects a click to an install through shared device signals when deterministic tokens are absent. | Fingerprinting, heuristic match |
-| **Consent mode** | Režim súhlasu | A tenant privacy setting (`off`, `aggregate_only`, or `full`) that controls whether Kyberware stores visitor signals for individual install matching. | Privacy level, GDPR mode |
+| **Consent mode** | Režim súhlasu | A tenant privacy setting (`off`, `aggregate_only`, or `full`) that controls which data about visitors and app installations Kyberware stores, and whether it matches a click to an installation. | Privacy level, GDPR mode |
 
 ---
 
@@ -54,4 +55,5 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **SDK key** | Kľúč SDK | A restricted credential embedded in client apps that grants write access only to public SDK ingestion routes (`/v1/*`). | Public key, client token |
 | **Bootstrap owner key** | Zavádzací kľúč vlastníka | An initial owner API key (`KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`) that provisions the first tenant on an empty database. | Root key, initial secret |
 | **Master secret** | Hlavný tajný kľúč | A high-entropy cryptographic key (`KYBERWARE_MASTER_SECRET`) that derives deterministic slug permutations and internal signatures. | Root secret, encryption key |
+| **Webhook signing key** | Podpisový kľúč webhookov | A key pair of the instance that signs webhook deliveries, by default with Ed25519. The control plane publishes the public key at `/.well-known/jwks.json` and replaces the pair regularly. | Webhook certificate, JWKS key |
 | **Outbox** | Odosielacia fronta | A transactional database table that stores domain events before background workers deliver them as signed webhooks. | Event queue, webhook buffer |

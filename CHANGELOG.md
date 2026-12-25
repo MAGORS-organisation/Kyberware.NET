@@ -20,6 +20,542 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ## [Unreleased]
 
+## [1.0.0-a3] - 2026-12-26
+
+This version has one database migration. Do these steps when you upgrade from `1.0.0-a2`. If you upgrade
+from `1.0.0-a1`, also read the steps of `1.0.0-a2`. `README.md` has the complete procedures:
+[Upgrade](README.md#upgrade), [Upgrade a Helm Installation](README.md#upgrade-a-helm-installation), and
+[Go Back to the Previous Release](README.md#go-back-to-the-previous-release).
+
+**Before the upgrade:**
+
+- **Backup:** back up the database and the secrets, as `README.md` describes.
+- **Consent mode `off`:** after the upgrade, the control plane stores no data of the SDKs for a tenant
+  in this mode. If you need the installs or the events, first set `off` on each domain of the tenant,
+  and then `aggregate_only` on the tenant. Data that the control plane does not store is lost. See
+  "consent mode `off`" in the section Changed.
+- **Instance for other organisations:** after the upgrade, each owner of a tenant can change its consent
+  mode, also to a wider one. If this decision must stay with you, first change the keys and the roles of
+  the owners. Read "Consent mode" in the section Changed before you revoke a key: with wrong scopes, nobody
+  can issue new keys anymore.
+- **Your own signing key (`Kyberware:Crypto:Keys`):** check its values. A service does not start anymore
+  when it cannot read one of them, when a variable has no index of the key, when the purpose is unknown, or
+  when a key for webhooks has the algorithm `HS256` or `SLHDSA128s`. In a Compose file, write a time in
+  quotation marks. See "Your own signing keys" in the section Changed.
+- **Privacy notice:** from the upgrade on, visitors see the consent text in the language of their browser:
+  English, Slovak, Czech or German. No setting prevents this. Compare the texts
+  (`src/Kyberware.Edge/Rendering/PageStrings.*.cs`) with your privacy notice. If the notice uses the old texts
+  about the consent modes, correct it.
+- **Your own settings of the GeoIP refresh (`Kyberware:Workers:GeoIpUpdate`):** if you set these keys by
+  hand, change them. When the refresh is on and a setting is not valid, the control plane does not
+  start.
+- **Memory of the edge nodes:** if you use a City edition of the GeoIP database, check the limit
+  (`KYBERWARE_EDGE_MEMORY` or `edge.resources.limits.memory`). An edge node holds the file in memory
+  now, and two times its size for 5 minutes after a new file.
+- **Your API clients:** check the ones that change, archive or delete short links, that create or change
+  tenants, that call `POST /v1/claim-codes`, or that export analytics. These calls have new answers (`409`
+  and `400`).
+- **`Kyberware:Abuse:RecheckIntervalHours`:** if you set this key, check its value, because it has an
+  effect now.
+- **Downloads:** verify the files of a release with `cosign` 3.1.6 or later, and use Docker Engine
+  29.8.2 or later if you can. See the section Security.
+
+**During the upgrade:**
+
+- **Docker Compose:** move your own changes of `deploy/docker-compose.yml`, for example variables in the
+  `environment` of a service, to `deploy/docker-compose.override.yml`. Also move the content of each
+  other Compose file of your own, for example `docker-compose.clickhouse.yml`. With an external
+  PostgreSQL server, set `ConnectionStrings__Postgres` in `docker-compose.override.yml` for
+  `kyberware-edge`, `kyberware-control` and `migrate`. Then replace `deploy/docker-compose.yml` with the
+  file of this release, and set `KYBERWARE_VERSION=1.0.0-a3` in your `deploy/.env`. A variable that you
+  do not move is lost. For example, without your `Kyberware__Privacy__Retention__RawDays`, the control
+  plane deletes the raw events that are older than 30 days.
+- **Helm:** set the image tags in your values files to `1.0.0-a3`, or to an empty string. Remove
+  `Kyberware__Crypto__KeyRotationDays` and `Kyberware__Crypto__KeyOverlapDays` from your `extra` maps.
+  Do not use `--reuse-values`, because the chart has new values.
+- **Database:** before the migration starts, let a running backup (`pg_dump`) end, and close each other
+  transaction that is open on the table `domains`. With Docker Compose, the short links do not answer
+  until the migration ends. If it ends with an error, end the backup or the transaction, and run
+  `docker compose up -d` again.
+
+**After the upgrade:**
+
+- **Webhooks:** check the endpoints that verify the `v2` signature. They must select the key by the
+  `kid`, because the control plane now replaces the key. The first new key signs 90 days after the
+  upgrade.
+- **Web SDK and CLI client:** update the Web SDK on your website, and install the CLI client `1.0.0-a3`.
+- **Alerts:** check the ones that use the log events 1010, 1011, 1012 and 1014 of the edge node, or the
+  metrics `kyberware.attribution.rejected` and `kyberware.attribution.claim_code`. The events have new
+  texts, and the metrics have new outcomes.
+- **Cache in front of the edge nodes:** if this cache keeps redirects and you set
+  `Kyberware:Edge:Interstitial:Enabled=false`, clear it.
+- **ClickHouse provider:** if you use the daily job in PostgreSQL, give this job the days to keep. See
+  "Documentation" in the section Fixed.
+- **Removed configuration keys:** delete the keys that the section Removed names, above all
+  `Kyberware:Identity:Oidc:ClientSecret`.
+
+The entries below give the details.
+
+### Added
+
+- **Control plane (`kyberware-control`), tenants:** `PATCH /api/v1/tenants/me` changes the display
+  name and the consent mode of your own tenant. You do not need the instance operator for this. The
+  role must be `owner`, and a key with scopes needs `tenants:write`. The audit log of the tenant has
+  the old and the new values. Only the operator can change the status, and nobody can change the
+  slug. The route refuses a request with a field that it does not know.
+- **Control plane (`kyberware-control`), domains:** when another tenant has a host and a DNS TXT record
+  can prove that the host is yours, the `409` answer of `POST /api/v1/domains` names this record in
+  `ownership_txt_host` and `ownership_txt_value`. Before, the record was only in the text of `detail`. The
+  control plane asks for the record only with `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`, which
+  is not the default.
+- **Control plane (`kyberware-control`), webhook signing keys:** the control plane replaces the key of the
+  `v2` webhook signature every 90 days. Before, `Kyberware:Crypto:KeyRotationDays` had no effect, and the
+  key never changed.
+  - The new key is in `/.well-known/jwks.json` one day before it signs. The old key stays there for 7 days
+    after its last signature.
+  - The upgrade does not change the key. The first new key signs 90 days after the upgrade.
+  - Check the endpoints that verify `v2`. They must select the key by the `kid`, and read the document
+    again when they do not know the `kid`. An endpoint with one fixed public key refuses the `v2`
+    signature after the first replacement. The `v1` signature does not change.
+  - With Docker Compose, set the two periods with `KYBERWARE_KEY_ROTATION_DAYS` and
+    `KYBERWARE_KEY_OVERLAP_DAYS`. First move your own changes of `deploy/docker-compose.yml` to
+    `deploy/docker-compose.override.yml`. Then replace `deploy/docker-compose.yml` with the file of this
+    release. The file of `1.0.0-a2` does not give these variables to the control plane.
+  - With Helm, set `control.config.keyRotationDays` and `control.config.keyOverlapDays`. If your values set
+    `Kyberware__Crypto__KeyRotationDays` or `Kyberware__Crypto__KeyOverlapDays` in an `extra` map, remove
+    them there.
+  - To keep the key, set `Kyberware__Workers__KeyRotation__Enabled` to `false`. Do this before a new key is in
+    `/.well-known/jwks.json`. A key that is already there still replaces the old one.
+  - `README.md` says how to use a key of your own, how to go back to the rotation, and what to do when a key
+    leaks.
+- **GeoIP database, automatic refresh:** the control plane can download the GeoIP database and refresh it
+  every 7 days. The edge nodes load the new file without a restart. This is off by default, and you need a
+  MaxMind account with a licence key. `README.md` has the procedure.
+  - Docker Compose: the refresh needs the `deploy/docker-compose.yml` of this release (see the steps for
+    the upgrade). The new volume `geoip_data` is writable for `kyberware-control` and read-only for
+    `kyberware-edge`. Set `KYBERWARE_GEOIP_PATH`, `KYBERWARE_GEOIP_UPDATE_ENABLED`,
+    `KYBERWARE_GEOIP_ACCOUNT_ID` and `KYBERWARE_GEOIP_LICENSE_KEY`. A file of your own in the host
+    directory `KYBERWARE_GEOIP_DIR` works as before.
+  - Helm: set `geoIpUpdate.enabled`, `geoIpUpdate.accountId` and `secrets.geoIpLicenseKey`. The chart creates
+    a volume claim, or it uses `edge.config.geoIp.existingClaim`. The storage class must have the access mode
+    `ReadWriteMany`.
+  - The control plane compares the download with the SHA-256 file of the provider, limits its size and its
+    time, and replaces the file in one step. It refuses a download that is not a City or a Country edition.
+    After an error, the old database stays, and the control plane tries again within 6 hours.
+- **Edge node (`kyberware-edge`), metrics:** `kyberware_geoip_build_timestamp_seconds` is the time at which
+  the provider built the loaded GeoIP database. Use it for an alert on old data.
+- **Edge node (`kyberware-edge`), languages of the pages:** a visitor now sees the interstitial, with
+  its consent form and its claim code, and the `404`, `410`, and `429` pages in English, Slovak, Czech,
+  or German. The `Accept-Language` header of the browser selects the language, and the default is
+  English. The English texts did not change, and there is no new setting.
+  - These pages now send the headers `Content-Language` and `Vary: Accept-Language`.
+  - The words that Kyberware adds to an Open Graph preview or a QR code stay in English, and so do the
+    JSON error answers. An Open Graph preview still shows your title and your description without a
+    change.
+  - If a check of yours looks for an English text on a page, let it send `Accept-Language: en`.
+  - The translations of the consent text do not use the word "attribution". They say that the click is
+    connected with the installation. Compare them with your privacy notice. If you keep a record of the
+    consent text that your visitors see, add the three translations. They are in
+    `src/Kyberware.Edge/Rendering/`, in the files `PageStrings.Slovak.cs`, `PageStrings.Czech.cs`, and
+    `PageStrings.German.cs`.
+- **CLI client (`kyberware`), move from Firebase Dynamic Links:**
+  `kyberware links import <file> --from firebase` creates your links from the export of Google Takeout.
+  - Upgrade the control plane to this version before you import. An older control plane refuses some
+    slugs, and it gives an installed app no deep link when the link has a forced redirect.
+  - It takes over the slug, the deep link, the fallback links, the social texts, and the UTM and iTunes
+    Connect parameters. It makes the routing rules for iOS and Android. `--dry-run` checks the file and
+    creates no link.
+  - The report has the old and the new address of each link, and it names the values that Kyberware
+    cannot take over.
+  - After an interrupted import, `--resume` looks for the links whose result is unknown. It sends only
+    the links that do not exist.
+  - An archived link is switched off. `--activate-archived` switches it on.
+  - Google ends Firebase Dynamic Links on January 11, 2027. Export your links before that date. In Google
+    Takeout, the links that an app or the REST API made are in the export only when you select them under
+    "Advanced".
+  - `docs/cli.md` has the procedure and the limits. Read the limits before you start.
+- **Documentation:** [docs/api-stability.md](docs/api-stability.md) says which interfaces become
+  stable with `1.0.0-b1`, how they can change after it, and which breaking changes are planned before
+  it. If you use the API, the webhooks, or the configuration keys, read the list now.
+
+### Changed
+
+- **Consent mode:** an owner of a tenant can now change the consent mode of the tenant, also to a wider
+  one, for example `full`. Before, only the instance operator could do this.
+  - Each owner who signs in, and each owner key without scopes or with the scope `tenants:write`, gets
+    this right with the upgrade. A match still needs the consent of the visitor, and
+    `KYBERWARE_IP_STORAGE` still limits what the edge node can store about an IP address.
+  - If you operate an instance for other organisations and this decision must stay with you, do this
+    before the upgrade. First, an owner of each tenant creates new keys and revokes the old owner keys,
+    because the role and the scopes of a key cannot change. A new key has the role `admin`, or the role
+    `owner` with the scopes that it needs, but without `tenants:write`. Then give the people of these
+    tenants the role `admin` at your identity provider.
+  - An `admin` cannot manage API keys and webhooks, export the tenant, or erase the data of an
+    installation. For this work, keep two owner keys of each tenant with each scope except `tenants:write`.
+    A key can issue only keys with its own scopes. Thus an owner key with only `keys:read` and `keys:write`
+    cannot issue a key for short links, and nobody can do this after the other owner keys are revoked.
+- **Control plane (`kyberware-control`), consent mode `off`:** `POST /v1/resolve` and `POST /v1/events`
+  store no data of the SDKs in this mode anymore: no installation, no event, no `direct_open`
+  attribution, and no `attribution.created` webhook. Before, they stored these data in each consent mode.
+  - If you use `off` and need the installs or the events, do this before the upgrade. First, an `admin` or
+    an `owner` of the tenant runs `kyberware domains edit <domain> --consent-mode off` for each domain. Then
+    the instance operator runs `kyberware workspaces edit <workspace> --consent-mode aggregate_only`. A
+    click event then still has no data about the visitor, and the control plane refuses only the
+    `link_open` events. Give each new domain the consent mode `off` too, because a domain without a consent
+    mode of its own has the one of the tenant.
+  - An SDK of an earlier version continues to work. `/v1/resolve` answers without a match, `/v1/events`
+    answers `202` and counts each event as rejected, and `/v1/resolve-link` still gives the correct screen.
+  - When only a domain has the consent mode `off`, the control plane refuses the `link_open` events of its
+    short links. It stores the other events.
+  - The data from before stay. The retention worker deletes the events after 30 days by default, and
+    `kyberware privacy erase` deletes an installation.
+  - If you change from `off` to a different mode after the upgrade, the statistics count each installation
+    that is not stored yet as a new install at its first request.
+  - The metric `kyberware.attribution.rejected` counts each call of these two routes in the mode `off` with
+    the new outcome `consent_off`. If you have an alert on this metric, check it.
+- **Control plane (`kyberware-control`), claim codes:** `POST /v1/claim-codes` answers `400` when the
+  consent mode of the tenant, or of the domain of the link, is not `full`. A tenant in the default mode
+  `aggregate_only` gets this answer for each call. Before, the answer was a code that nobody could redeem.
+  The section Security has the details.
+- **Control plane (`kyberware-control`), SDK events:** a batch without an event that the control plane
+  accepts does not create an installation anymore.
+- **Web SDK (`@kyberware/web`):** without attribution consent, `resolve()` sends no request and creates no
+  installation ID. It answers at once without a match, so call it again after the visitor agrees. Before,
+  each page load that called it sent a new temporary installation ID, and the control plane stored each
+  of them as an install. A claim code and a login key of the call were sent too, but the control plane
+  did not use them. Update the SDK on your site. The install numbers of a website can then be smaller,
+  because they were too high. The rows from before stay.
+- **Control plane (`kyberware-control`), tenants:**
+  - A `tenant.updated` audit entry also has the old and the new display name, and it has only the values
+    that the request really changed. A request that changes nothing does not write an entry anymore.
+  - A display name with control characters gets `400`, for a new tenant and for a change. Before, the
+    control plane stored it, or answered `500` when the name had the character U+0000.
+  - The answer to an unusable change names each unusable field, not only the first one. It is `400`, and
+    not `404` anymore, also when the tenant does not exist.
+- **Control plane (`kyberware-control`), links:**
+  - `PATCH /api/v1/links/{id}`, `POST /api/v1/links/{id}/archive` and `DELETE /api/v1/links/{id}` answer
+    `409` with the type `link-quarantined` when a link of your tenant is in quarantine. Before, they
+    answered `404`, although `GET` shows this link. If your client expects `404` here, change it. A link
+    of another tenant still gets `404`.
+  - A custom slug can have exactly 8 letters and digits, for example `download`. Before, the control
+    plane refused it. The dry run of `kyberware links import` has the same rule.
+- **Control plane (`kyberware-control`), analytics:** `GET /api/v1/analytics/export` answers `400`
+  when it does not know the value of `format`. Before, it sent a CSV file. The values are `csv` and
+  `parquet`. Without `format`, you still get CSV. If your script sends a different value, correct it.
+- **Control plane (`kyberware-control`), `/.well-known/jwks.json`:** the answer is `503` when PostgreSQL does
+  not answer and the control plane did not read the keys in the last 24 hours, for example after a
+  restart. Before, this document did not need PostgreSQL.
+- **Your own signing keys (`Kyberware:Crypto:Keys`):**
+  - The control plane and the edge node do not start when they cannot read a value of a key, for example
+    a `NotAfter` that is not a time. The log names the key, the setting and its value. Before, the
+    service ignored the whole key and wrote nothing to the log, and the key that it replaced could sign
+    again. Check these values before the upgrade:
+    - In a Compose file, write `NotBefore` and `NotAfter` in quotation marks
+      (`NAME: "2027-01-15T12:00:00Z"`). Without them, Docker Compose changes the time, and the service cannot
+      read it. In a list (`- NAME=2027-01-15T12:00:00Z`), do not write them, because they become a part of
+      the value.
+    - `IsCurrent` is `true` or `false`. An empty value is not permitted.
+    - `Purpose` is `webhook` or `token`, in lower case. Before, a service ignored a key with another purpose.
+    - Each variable needs the index of the key, for example `Kyberware__Crypto__Keys__0__Kid`. All keys as
+      JSON in one variable, also an empty list (`[]`), are not permitted.
+  - With a key for webhooks (purpose `webhook`), a service does not start when the algorithm is `HS256`
+    or `SLHDSA128s`. A receiver cannot check this signature. Use `Ed25519`. The algorithms `MLDSA65` and
+    `Ed25519+MLDSA65` also need the setting `Kyberware:Crypto:HybridPqEnabled=true`.
+  - A key for webhooks with a `NotAfter` signs until this time, and it stays in `/.well-known/jwks.json`
+    for 7 days more. Before, it left the document at this time, and a receiver could not check the last
+    deliveries. Two days before this time, the control plane publishes a new key, which signs after
+    yours. If your own key leaked, remove it from the configuration. `NotAfter` does not remove it from
+    the document immediately.
+- **Edge node (`kyberware-edge`), GeoIP database:**
+  - The edge node holds the file in memory. Before, it mapped the file. The memory use increases by the size
+    of the file, and by two times the size for 5 minutes after a new file. For a large City edition, increase
+    `KYBERWARE_EDGE_MEMORY` or `edge.resources.limits.memory`.
+  - It looks at the file every 5 minutes (`Kyberware:Edge:GeoIp:RefreshMinutes`). Before, this was 60
+    minutes.
+  - It refuses an edition that is not a City or a Country edition, for example ASN or Enterprise, and writes
+    an error to the log. Before, it reported such a file as available, but no visitor had a country.
+  - Without `KYBERWARE_GEOIP_PATH`, it does not write a warning every hour anymore. A file that is missing or
+    broken gives one line, not one for each look.
+  - The log events 1010, 1011, 1012 and 1014 have new texts. If you have a log alert on the text of one of
+    them, change it to the number of the event.
+  - The local stack (`docker-compose.dev.yml`) also uses `KYBERWARE_GEOIP_PATH`. Before, the `Development`
+    environment ignored it.
+- **Control plane (`kyberware-control`), `Kyberware:Workers:GeoIpUpdate`:** if you set these keys by hand,
+  change them. No deployment file had them before.
+  - `LicenseKey` needs the new key `AccountId`. The control plane sends the two as HTTP Basic authentication,
+    and not in the URL anymore. Use the new URLs of MaxMind, for example
+    `https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz`.
+  - A source in your own network, or a source with `http`, needs `AllowPrivateSource=true`. The download does
+    not use an HTTP proxy.
+  - `RunAtStartup` is now `true`, and `IntervalMinutes` is the age at which the control plane downloads the
+    database again. `TimeoutSeconds` is now 600, and it limits the whole refresh.
+  - The control plane does not start when the refresh is on and one of its settings is missing or not valid,
+    for example a `TimeoutSeconds` above 3600. The API is then not available, and the log names the setting.
+    Before, the control plane wrote to the log that the worker is disabled, or it used the value.
+- **Control plane (`kyberware-control`), configuration:** `Kyberware:Abuse:RecheckIntervalHours` sets
+  how often the control plane checks the targets of active links again. Before, it had no effect,
+  because the default of `Kyberware:Workers:UrlReputation:IntervalMinutes` had priority. The default
+  is still 24 hours. If you set `RecheckIntervalHours` before, your value applies now. A value of
+  `IntervalMinutes` above 0 still has priority.
+- **CLI client (`kyberware`):**
+  - `workspace edit` works with an owner key of the workspace. Before, only the instance operator could
+    use it. The server must also have this version: an older server refuses the command with exit 4.
+  - `domains add` and `setup` show the DNS TXT record that proves your ownership when another workspace
+    has the host and the server asks for this record. With `--json`, the hint of the error names the
+    record.
+  - When a link is quarantined while a command changes, archives, or deletes it, the command ends with
+    exit code `5` and says who can release the link. Before, it ended with exit code `3` and said that
+    the link was not found.
+  - `links import --resume`: for a link that an earlier import created, the new report repeats the
+    `detail` of the earlier report. Before, it had no `detail`.
+- **iOS SDK:** the package is now built and tested with Xcode 26.3, because the App Store accepts only
+  apps that are built with the iOS 26 SDK or later. The library is still built with Xcode 16.4 too.
+  You do not have to change your app, but use Xcode 26 or later for your releases.
+- **Database:** a migration adds the column `first_click_at` to the table `domains`. It does not
+  rewrite the table. The `migrate` service of Docker Compose and the migration job of the Helm chart
+  apply it. `1.0.0-a2` can also run with the new database.
+  - Let a running backup (`pg_dump`) end before you upgrade. The migration waits for it for up to 10
+    minutes. With Docker Compose, the edge node and the control plane are stopped during this time.
+  - Also end each other transaction that is open on the table `domains`, for example in `psql`. The
+    migration waits only 4 seconds for it, because short links that are not in a cache wait behind the
+    migration. Then it ends with an error. With Docker Compose, the edge node and the control plane
+    stay stopped until you run `docker compose up -d` again. The migration job of the Helm chart tries
+    again.
+  - With the bundled PostgreSQL of the Helm chart (`postgresql.enabled=true`), the migration job runs
+    after the new pods start. Until it ends, the control plane answers `500` to calls that read domains
+    or links. Short links are not affected.
+  - `README.md` says how to go back to `1.0.0-a2`. Let a running backup end first: the `migrate` service
+    of `1.0.0-a2` waits only 30 seconds for it, and then the short links do not answer. After you go
+    back, the control plane stores the data of the SDKs again for a tenant in the consent mode `off`.
+    Without a key of your own, the first webhook signing key signs again, also when it was replaced. If
+    this key leaked, set a key of your own first. The edge node does not see a GeoIP database that the
+    control plane downloaded.
+- **Documentation (`README.md`), upgrade with Docker Compose:**
+  - The upgrade has new steps. Replace `deploy/docker-compose.yml` with the file of the new release. Put
+    your own variables into `deploy/docker-compose.override.yml`, because an upgrade does not replace
+    this file. The backup and the restore also name it.
+  - If you use the ClickHouse provider, move the content of your `docker-compose.clickhouse.yml` to this
+    file too. `docker compose up -d` does not read `docker-compose.clickhouse.yml`, and the control
+    plane does not start without the connection string.
+  - The verification at the end of the upgrade also finds a version that you did not change, and a
+    management API that does not work.
+- **CBOM:** it names the two periods of the webhook signing key. It says that Kyberware encrypts the webhook
+  secrets and the webhook signing keys itself, and that only the first webhook signing key comes from the
+  master secret.
+
+### Removed
+
+- **Configuration:**
+  - These keys had no effect and do not exist anymore: `Kyberware:Telemetry:ConsoleLogging`,
+    `Kyberware:Identity:Oidc:ClientSecret`, `Kyberware:Webhooks:SignatureToleranceMinutes`,
+    `Kyberware:Workers:DomainVerification:MaxRedirects`, `Kyberware:Persistence:MigrationsHistoryTable`
+    and `Kyberware:Analytics:ClickHouse:RawRetentionDays`. If your configuration has one of them, delete
+    it, above all the client secret. To switch the console log off, set
+    `Logging__Console__LogLevel__Default` to `None`.
+  - The `appsettings.json` file of the edge node does not have `Kyberware:Crypto:KeyRotationDays`
+    anymore, because the key had no effect there.
+
+### Fixed
+
+- **Control plane (`kyberware-control`), changes that are stored:** this is about each change of a
+  tenant, a domain, a short link or an application, and about the quarantine of a short link.
+  - A change takes effect also when the caller closes the connection after the change is stored. Before,
+    the edge nodes could use the old value for up to 10 minutes, for example the old consent mode, or a
+    short link that is in quarantine now. They could use old association files for up to 15 minutes, and
+    the keys of a suspended or deleted tenant could work for up to one minute more.
+  - In this case, a retry with the same `Idempotency-Key` gets the complete answer. Before, this answer
+    could be empty, or the control plane made the change again. A creation could then get `409` or make a
+    second short link, and a deletion could get `404`.
+  - When Valkey does not answer, a change that is stored does not get `500` anymore. The control plane
+    logs a warning that names the host, the short link or the tenant. The edge nodes can use the old
+    value until their cached entries expire.
+  - If you put a short link in quarantine again, or release it again, the control plane tells the edge
+    nodes again. Do this when the log has this warning.
+  - A bulk import (`POST /api/v1/links/bulk`) is completed also when Valkey does not answer. Before, the
+    answer broke off at the end, and a retry with the same `Idempotency-Key` got `409` for 24 hours.
+- **Control plane (`kyberware-control`), tenants:**
+  - When two changes of one tenant arrive at the same time, each entry of the audit log has the value
+    that it replaced. Before, both entries could have the same old value.
+  - When two requests create a tenant with the same slug at the same time, the second one gets `409`.
+    Before, it got `500`.
+- **Control plane (`kyberware-control`), shutdown:** the control plane also stops without an error when Valkey
+  does not answer. Before, its process could end with an exception.
+- **Control plane (`kyberware-control`), domains**, only with
+  `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`. The database now keeps the hour of the first
+  counted click of each domain:
+  - A domain that visitors used keeps its host while one of its links is in quarantine, also after the
+    clicks are deleted (30 days by default). Before, the owner of the host could take it then and make
+    the same short link again.
+  - Without the DNS TXT record, a tenant cannot register the host of another tenant's domain that has a
+    counted click, also when this domain has no links and no applications anymore.
+  - The control plane counts a click up to about 75 minutes later, and only if its link still exists. A
+    domain without links and applications can thus still lose its host when its links were deleted
+    before that, or before the upgrade. With the experimental ClickHouse provider, no click is counted:
+    a link in quarantine holds the host only while its clicks are stored, and the second rule does not
+    apply. To keep the host in all cases, prove its ownership with `kyberware domains verify`.
+- **Control plane (`kyberware-control`), webhooks:** two requests at the same time cannot exceed the
+  limit of webhooks for a tenant. Before, both could succeed when one place was left.
+- **Control plane (`kyberware-control`), your own webhook signing key (`Kyberware:Crypto:Keys` with the
+  purpose `webhook`):**
+  - `/.well-known/jwks.json` has your key from the start. Before, a replica published it only after its
+    first signature, so a receiver did not find the key when it asked a replica that sends no webhooks.
+  - The `Kyberware-Alg` header names the algorithm of your key, for example `HS256+Ed25519+MLDSA65`.
+    Before, it was always `HS256+Ed25519`.
+  - The signature check in the source code (`WebhookSignature`) reads a header with up to 8,192
+    characters. Before, it refused the header of an `MLDSA65` or `Ed25519+MLDSA65` key, which has about
+    4,600 characters.
+  - `/.well-known/jwks.json` has `not_before` and `not_after` in UTC, also when you write them with an
+    offset. Before, they had your offset. This is also true for a key with the purpose `token`.
+- **Control plane (`kyberware-control`), direct opens:** an installed app gets its deep link also when
+  the routing rule has `interstitial: never`. Before, `POST /v1/resolve-link` answered
+  `matched: false`, and the app opened without the deep link.
+- **Control plane (`kyberware-control`), times with an offset:** `starts_at` and `expires_at` of a short
+  link, and `expires_at` of an API key, can have an offset, for example `2026-12-24T18:00:00+01:00`. The
+  control plane stores the time in UTC. Before, the answer was `500`, and an import of many short links
+  stopped at the first such row. This also repairs the options `--starts-at` and `--expires-at` of the CLI
+  client on a computer whose time zone is not UTC. You do not need a new CLI client.
+- **Control plane (`kyberware-control`), analytics:** when the rollups run for the first time later than
+  7 days after the first click or SDK event, they now count all stored events, one week every 5 minutes.
+  This is so after a change from the ClickHouse provider to PostgreSQL. Before, they counted only the
+  last 7 days, and the reports lost the older clicks and conversions when the control plane deleted the
+  events.
+- **Control plane (`kyberware-control`), GeoIP refresh:**
+  - The first download starts with the control plane. Before, it started after 7 days, and each restart began
+    these 7 days again.
+  - A source that stops in the middle of the download does not hold the refresh for ever. Before, the time
+    limit ended when the answer began.
+- **Control plane (`kyberware-control`), log events:** the event for a direct open (level `Debug`) has
+  the number 5303. Before, it had the number 5401, as the warning that the rate limits cannot use
+  Valkey.
+- **Edge node (`kyberware-edge`), Valkey that is stopped or does not answer:**
+  - A visitor does not wait for a stopped Valkey anymore. Before, a short link that was not in the memory of
+    the edge node took about 12 seconds, and a page up to 24 seconds. Now the edge node reads it from
+    PostgreSQL at once.
+  - When Valkey hangs, a visitor waits for about one second at most, and only until the edge node gives up the
+    connection. Before, each visitor waited for 5 to 24 seconds, also for a short link in the memory of the
+    edge node, and some visitors got `500`.
+  - The edge node waits for one answer of the shared cache for 0.2 seconds at most, and for 0.5 seconds for the
+    rate limits, the consent form and the messages about changes. A larger `asyncTimeout` or `syncTimeout` in
+    `ConnectionStrings__Valkey` does not change this. If an answer of your Valkey takes longer than 0.2 seconds,
+    the edge node does not use the shared cache. Above 0.5 seconds, the consent form answers `503`, and a change
+    applies only when the cached entry expires.
+  - An edge node that starts while Valkey hangs is ready after 5 to 8 seconds. Before, it took 17 seconds.
+- **Edge node (`kyberware-edge`), changes that did not reach an edge node:**
+  - When one tenant changed thousands of domains, or repeated such a change, an edge node could lose the changes
+    of other tenants, and the log did not say so. The old values, for example the old consent mode, stayed in
+    use for up to 10 minutes. Now a repeated change does not take a second place in the queue. When more than
+    4,096 different changes wait, the edge node drops all its cached entries, at most once in 5 seconds, and
+    writes a warning.
+  - With a PostgreSQL read replica (`ConnectionStrings__PostgresRead`), a visitor who came before the replica had
+    a change brought the old values back into the cache, for all edge nodes and for up to 10 minutes, also after
+    a quarantine or a stricter consent mode. Now the edge node drops the entries a second time, 3 to 6 seconds
+    later. When the replica is more than 3 seconds behind, the old values can still stay for up to 10 minutes,
+    so monitor its delay.
+  - A change in the first seconds after a restart of Valkey, or during another interruption of its connection, did not
+    reach the edge nodes, and no log line said so. For example, a short link in quarantine still opened its target
+    for up to 30 seconds. Now an edge node drops all its cached entries when it receives messages again, and writes a
+    warning. The control plane does not drop a message anymore while its connection is not back: it waits, and it
+    logs a warning (event 5902) when the message cannot go out.
+  - An edge node that started without Valkey handled each change several times when Valkey was back. Now it
+    handles each change once.
+- **Control plane (`kyberware-control`), Valkey that hangs:** a request does not get `500` anymore when the control
+  plane gives up a connection to Valkey that does not answer. The rate limits then use the counters of the
+  replica, and login hints come from PostgreSQL.
+- **Edge node (`kyberware-edge`), crash during a change of the GeoIP database:** the edge node does not stop
+  anymore when you overwrite the database file in place, for example with `cp`. In `1.0.0-a2`, a visitor who
+  came while you copied the file ended the process of the edge node. After the copy, the country of a visitor
+  could be wrong for up to 60 minutes. You do not need to change anything.
+- **Edge node (`kyberware-edge`), redirect in place of the interstitial**, only with
+  `Kyberware:Edge:Interstitial:Enabled=false`: this redirect now has the header
+  `Cache-Control: no-store`, like every other redirect of a short link. Before, a cache in front of the
+  edge node could keep the answer to one visitor and give it to others, with the click identifier and
+  the app store of the first visitor. If your cache keeps redirects, clear it after the upgrade.
+- **CLI client (`kyberware`), texts:**
+  - The text of the consent mode `off` says that Kyberware counts clicks without data about the visitor
+    and stores nothing from your apps. The text of `aggregate_only` names the hash of the IP address. If
+    your privacy notice uses the old texts, correct it.
+  - The help of `--consent-mode` in the commands `workspace` and `workspaces` says that the consent mode
+    also decides what the server stores about app installs.
+  - The note about a domain that is not verified, and the question of `domains edit --deactivate`, say when
+    another workspace can take the host.
+  - `privacy erase` says that the stored webhook deliveries do not have the install id anymore. Before,
+    it said the opposite.
+- **Web SDK (`@kyberware/web`):**
+  - When a page starts without attribution consent, the SDK deletes the installation ID and the answer of
+    `resolve()` that an earlier page stored. Before, a page that did not call `resolve()` could leave them
+    in the browser, for example when the visitor withdrew the consent in a different tab.
+  - When a visitor withdraws the attribution consent and gives it again while `resolve()` runs, the SDK
+    does not keep the answer. Before, it stored the answer in `sessionStorage`, together with the
+    installation ID that the withdrawal had deleted.
+- **Database migration:** it waits for a running backup (`pg_dump`) for up to 10 minutes. Before, it
+  ended with an error after 30 seconds, also without a new migration, and Docker Compose then did not
+  start the new edge node and the new control plane.
+- **Control plane (`kyberware-control`), OpenAPI document:**
+  - The copy in the repository names OpenAPI version 3.1, as the document that the control plane serves.
+    Before, the copy named version 3.2.
+  - The document and `README.md` say that some errors, for example `401` and `403`, have a type of
+    RFC 9110. Before, they said that each type is under `https://kyberware.net/problems/`. If your client
+    selects errors by their type, check it.
+  - It lists the `404` and the `413` answer of `POST /v1/claim-codes`, and it says that a server of
+    yours calls this route. Before, it said that the edge node calls it.
+  - It says that a tenant that is created without a consent mode gets the default of the deployment
+    (`KYBERWARE_CONSENT_MODE`). Before, it always named `aggregate_only`.
+  - It says that a webhook delivery that you send again (`POST /api/v1/webhooks/deliveries/{id}/replay`)
+    gets a new signature. Before, it said that the delivery keeps its first signature.
+- **Documentation:**
+  - `sdk/web/README.md` says what the Web SDK keeps in the browser and what it sends. Before, it said that
+    the installation ID is always in `localStorage`, and it did not name the answer of `resolve()` in
+    `sessionStorage`.
+  - The guides of the iOS and Android SDKs say that the SDK creates an installation ID at its start,
+    without consent, and that it reports a `link_open` also after a refusal. They tell you how to start
+    the SDK only after the user agrees.
+  - `README.md` says that in `aggregate_only` the control plane stores which installation opened which
+    short link, when a short link opens an installed app. If your privacy notice uses the old text, correct
+    it. `README.md` also says that the Web SDK drops a `link_open` too when the analytics consent is
+    missing.
+  - `README.md`, `docs/cli.md` and `docs/arch.md` say that the erasure of an installation leaves claim
+    codes, login hints and click events, because they have no `install_id`, and when they are deleted.
+  - The guides of the SDKs say that a match needs a domain of the link without a stricter consent mode.
+  - `README.md` has the correct limits of the SDK endpoints.
+  - The API reference and the message for a missing rule ID do not say anymore that a click stores the
+    rule ID, because it does not.
+  - `docs/clickhouse-sync.md` says how long raw events stay in PostgreSQL with the ClickHouse provider.
+    The daily job in the old version kept them for 180 days: its number `30` is the number of days for
+    which the job makes partitions in advance. If you use this job, give the days to keep as the second
+    number, for example `kyberware_click_events_maintain(7, 30)` and
+    `kyberware_sdk_events_maintain(7, 30)`. The job then deletes the older raw events.
+  - `deploy/.env.example`, the `values.yaml` of the Helm chart and the `appsettings.json` of the edge node
+    say where to find all configuration keys. Before, they said that the two `appsettings.json` files
+    have all of them.
+  - `README.md` names a limit that the earlier versions have too: the rate limits for short links, QR
+    codes and the management API permit more requests than the configuration says.
+  - `docs/arch.md` names more known gaps of the SDK routes. The limit of `POST /v1/resolve-link` does
+    not stop a caller that sends a new `install_id` in each call. The consent mode `off` of a domain
+    does not stop the `link_open` events of this domain while the domain is switched off.
+
+### Security
+
+- **Control plane (`kyberware-control`), consent (`POST /v1/claim-codes`):** the control plane checks the
+  consent mode of the tenant and of the domain of the clicked link before it issues a claim code.
+  - When this mode is not `full`, the answer is `400` with the reason `consent_mode`. Before, the control
+    plane stored the click identifier and issued a code in each mode, but nobody could redeem a code
+    outside the mode `full`. If your server calls this route, do not show a code after this answer.
+  - If the link is not known or not found, the strictest consent mode among the domains of the tenant
+    applies. The edge node stores a click shortly after the redirect, normally in less than a second. If
+    your domains have different consent modes, send `link_id`, or call the route again after a second.
+  - The code has the link of the stored click, also when your server sends a different link. For a click of
+    another tenant, the answer is `404`.
+  - The metric `kyberware.attribution.claim_code` counts each refused call with the new outcome
+    `consent_mode`.
+- **Control plane (`kyberware-control`), GeoIP refresh:** the download goes through the same guard against
+  internal addresses as a webhook, also for each redirect. The licence key goes only to the server that the
+  configured URL names. The size limit also counts the content of a compressed file.
+- **Verification of downloads:** use `cosign` 3.1.6 or later. Versions 3.0 to 3.1.2, and version 2 up to
+  2.6.4, can report "Verified OK" for a file that somebody replaced together with its signature bundle
+  (GHSA-fx35-mq7g-6g98). If you verified a download of an earlier release with such a version, verify it again.
+- **Docker Engine:** use 29.8.2 or later if you can. It fixes CVE-2026-92543: a forged DNS answer can switch off
+  the TLS check when Docker downloads an image.
+
 ## [1.0.0-a2] - 2026-12-24
 
 This version has no database migration. When you upgrade from `1.0.0-a1`:
@@ -250,6 +786,7 @@ The entries below give the details.
 - **Internal documentation:** `docs/arch.md`, `docs/clickhouse-sync.md`, `docs/glossary.md`, and
   `RELEASE_NOTES_TEMPLATE.md`.
 
-[Unreleased]: https://github.com/MAGORS-organisation/Kyberware.NET/compare/v1.0.0-a2...HEAD
+[Unreleased]: https://github.com/MAGORS-organisation/Kyberware.NET/compare/v1.0.0-a3...HEAD
+[1.0.0-a3]: https://github.com/MAGORS-organisation/Kyberware.NET/releases/tag/v1.0.0-a3
 [1.0.0-a2]: https://github.com/MAGORS-organisation/Kyberware.NET/releases/tag/v1.0.0-a2
 [1.0.0-a1]: https://github.com/MAGORS-organisation/Kyberware.NET/releases/tag/v1.0.0-a1

@@ -22,7 +22,7 @@ namespace Kyberware.ContractTests.Infrastructure;
 /// </para>
 /// <para>
 /// The background workers are switched off. They are leader-elected against a PostgreSQL advisory
-/// lock, and a contract test run should not spend its first ten seconds watching six workers fail to
+/// lock, and a contract test run should not spend its first ten seconds watching each of them fail to
 /// take a lock on a database that is not there.
 /// </para>
 /// <para>
@@ -51,7 +51,6 @@ public sealed class ControlApiFactory : WebApplicationFactory<KyberwareControlOp
 
             ["Kyberware:Workers:Enabled"] = "false",
             ["Kyberware:Bootstrap:Enabled"] = "false",
-            ["Kyberware:Telemetry:Otlp:Enabled"] = "false",
 
             // The host's own start-up narration is not evidence of anything a contract test asserts,
             // and at the default level it buries the assertion message that is.

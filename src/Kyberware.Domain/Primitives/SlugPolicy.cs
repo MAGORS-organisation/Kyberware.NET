@@ -4,10 +4,15 @@ namespace Kyberware.Domain.Primitives;
 
 /// <summary>
 /// Rules for the path segment that identifies a link. A generated slug is exactly
-/// <see cref="GeneratedLength"/> base62 characters; a custom slug must be
-/// distinguishable from that shape, so it is either shorter or longer, never exactly as long.
+/// <see cref="GeneratedLength"/> base62 characters. A custom slug has <see cref="MinCustomLength"/> to
+/// <see cref="MaxLength"/> characters.
 /// </summary>
 /// <remarks>
+/// <para>
+/// A custom slug can have the shape of a generated one, as <c>download</c> does. The two cannot take the
+/// same address: before the control plane uses a generated slug, it looks the slug up, and it takes the
+/// next one when a link of the domain already has it.
+/// </para>
 /// <para>
 /// <see cref="TryNormalize"/> is the homoglyph defence. Characters outside
 /// <c>[a-z0-9_-]</c> are <em>rejected</em>, never folded: a Cyrillic <c>а</c> (U+0430) must not
@@ -77,8 +82,8 @@ public static class SlugPolicy
     /// <param name="slug">The normalised slug, or <see cref="string.Empty"/> on rejection.</param>
     /// <returns>
     /// <see langword="false"/> when the value is empty, longer than <see cref="MaxLength"/>, or
-    /// contains any character outside <c>[a-z0-9_-]</c> after normalisation. Length rules that
-    /// separate custom from generated slugs are not applied here; see <see cref="IsValidCustom"/>.
+    /// contains any character outside <c>[a-z0-9_-]</c> after normalisation. The shortest length of
+    /// a custom slug is not applied here; see <see cref="IsValidCustom"/>.
     /// </returns>
     public static bool TryNormalize(string? raw, out string slug)
     {
@@ -131,9 +136,8 @@ public static class SlugPolicy
     /// <param name="slug">The slug, normally the output of <see cref="TryNormalize"/>.</param>
     /// <returns>
     /// <see langword="true"/> when the slug is between <see cref="MinCustomLength"/> and
-    /// <see cref="MaxLength"/> characters, uses only <c>[a-z0-9_-]</c>, is not
-    /// <see cref="IsReserved">reserved</see> and does not
-    /// <see cref="LooksGenerated">look generated</see>.
+    /// <see cref="MaxLength"/> characters, uses only <c>[a-z0-9_-]</c> and is not
+    /// <see cref="IsReserved">reserved</see>.
     /// </returns>
     public static bool IsValidCustom(string slug)
     {
@@ -150,7 +154,7 @@ public static class SlugPolicy
             }
         }
 
-        return !IsReserved(slug) && !LooksGenerated(slug);
+        return !IsReserved(slug);
     }
 
     /// <summary>
@@ -174,30 +178,6 @@ public static class SlugPolicy
         }
 
         return false;
-    }
-
-    /// <summary>
-    /// Tells whether a slug has the shape produced by the keyed permutation: exactly
-    /// <see cref="GeneratedLength"/> characters, all of them base62.
-    /// </summary>
-    /// <param name="slug">The slug to test.</param>
-    /// <returns><see langword="true"/> when the slug is indistinguishable from a generated one.</returns>
-    public static bool LooksGenerated(string slug)
-    {
-        if (slug is null || slug.Length != GeneratedLength)
-        {
-            return false;
-        }
-
-        foreach (char c in slug)
-        {
-            if (!char.IsAsciiLetterOrDigit(c))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /// <summary>Characters permitted in a normalised slug: <c>[a-z0-9_-]</c>.</summary>

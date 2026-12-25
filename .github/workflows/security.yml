@@ -185,6 +185,7 @@ jobs:
         # packages.lock.json (NuGet), package-lock.json (npm); Swift/Gradle have no lock files yet.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret
@@ -198,6 +199,7 @@ jobs:
         if: ${{ always() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret
@@ -221,6 +223,7 @@ jobs:
         # compose file intentionally publishes 80/443, both of which Trivy flags.
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: config
           scan-ref: deploy
           severity: CRITICAL,HIGH
@@ -270,6 +273,7 @@ jobs:
       - name: Scan image (hard gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: image
           image-ref: kyberware-${{ matrix.image }}:scan
           vuln-type: os,library
@@ -282,6 +286,7 @@ jobs:
         if: ${{ always() }}
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: image
           image-ref: kyberware-${{ matrix.image }}:scan
           vuln-type: os,library
@@ -367,6 +372,9 @@ jobs:
       - name: Start the stack (postgres, valkey, migrate, control, edge, caddy)
         run: |
           docker compose $COMPOSE_FILES up -d --no-build --wait --wait-timeout 300
+          # Docker gives the empty GeoIP volume the owner of the directory in the image. Without this directory, the
+          # volume belongs to root and the control plane cannot refresh the database.
+          docker compose $COMPOSE_FILES exec -T kyberware-control test -w /var/lib/kyberware/geoip
           curl -fsS http://127.0.0.1:8080/healthz && echo " edge healthy"
           curl -fsS http://127.0.0.1:8081/healthz && echo " control healthy"
           curl -fsS http://127.0.0.1:8081/readyz  && echo " control ready (DB reachable)"

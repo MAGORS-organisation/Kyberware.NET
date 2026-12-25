@@ -1,6 +1,3 @@
-using Kyberware.Domain.Privacy;
-using Kyberware.Persistence.Internal;
-
 namespace Kyberware.Persistence.Repositories;
 
 /// <summary>
@@ -132,25 +129,37 @@ public sealed class TenantRepository : ITenantLookup
         return tenant;
     }
 
-    /// <summary>Changes the consent mode of the tenant in scope.</summary>
-    /// <param name="id">The tenant identifier.</param>
-    /// <param name="mode">The new mode.</param>
+    /// <summary>Changes the tenant in scope, as it is stored at this moment.</summary>
+    /// <param name="change">Changes the tenant. It runs again when the transaction is repeated.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="true"/> when a row was updated.</returns>
-    public async Task<bool> SetConsentModeAsync(
-        Guid id,
-        ConsentMode mode,
-        CancellationToken cancellationToken)
+    /// <returns>The changed tenant, or <see langword="null"/> when it is deleted.</returns>
+    /// <remarks>
+    /// The row stays locked until the end of the transaction, so a second change waits and then finds the values that
+    /// it really replaces. New links and keys of the tenant refer to this row and do not wait: a
+    /// <c>FOR NO KEY UPDATE</c> lock lets them pass.
+    /// </remarks>
+    public Task<Tenant?> ChangeOwnAsync(Action<Tenant> change, CancellationToken cancellationToken)
     {
-        Tenant? tenant = await _db.Tenants.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
-        if (tenant is null)
-        {
-            return false;
-        }
+        ArgumentNullException.ThrowIfNull(change);
 
-        tenant.ConsentMode = ConsentModeText.From(mode);
-        await _db.SaveChangesAsync(cancellationToken);
-        return true;
+        return _db.InTransactionAsync(
+            async token =>
+            {
+                Tenant? tenant = await _db.Tenants
+                    .FromSql($"SELECT * FROM tenants WHERE id = {_db.TenantFilterValue} FOR NO KEY UPDATE")
+                    .FirstOrDefaultAsync(token);
+
+                if (tenant is null)
+                {
+                    return null;
+                }
+
+                change(tenant);
+                await _db.SaveChangesAsync(token);
+
+                return tenant;
+            },
+            cancellationToken);
     }
 
     /// <summary>Marks a tenant deleted without removing its rows.</summary>

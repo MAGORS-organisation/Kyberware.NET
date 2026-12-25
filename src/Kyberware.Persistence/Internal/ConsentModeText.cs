@@ -3,7 +3,7 @@ using Kyberware.Domain.Privacy;
 namespace Kyberware.Persistence.Internal;
 
 /// <summary>
-/// Converts between the stored text of a consent mode and <see cref="ConsentMode"/>.
+/// Reads the stored text of a consent mode as a <see cref="ConsentMode"/>.
 /// </summary>
 /// <remarks>
 /// Consent modes are stored as text rather than as an integer, so that the value is legible in the
@@ -13,24 +13,11 @@ namespace Kyberware.Persistence.Internal;
 /// </remarks>
 internal static class ConsentModeText
 {
-    /// <summary>Stored text for <see cref="ConsentMode.Off"/>.</summary>
-    internal const string Off = "off";
-
     /// <summary>Stored text for <see cref="ConsentMode.AggregateOnly"/>.</summary>
     internal const string AggregateOnly = "aggregate_only";
 
     /// <summary>Stored text for <see cref="ConsentMode.Full"/>.</summary>
     internal const string Full = "full";
-
-    /// <summary>Renders a consent mode as the text stored in the database.</summary>
-    /// <param name="mode">The mode.</param>
-    /// <returns>The stored text.</returns>
-    internal static string From(ConsentMode mode) => mode switch
-    {
-        ConsentMode.Full => Full,
-        ConsentMode.AggregateOnly => AggregateOnly,
-        _ => Off,
-    };
 
     /// <summary>Reads a stored consent mode, defaulting to <see cref="ConsentMode.Off"/>.</summary>
     /// <param name="text">The stored text.</param>

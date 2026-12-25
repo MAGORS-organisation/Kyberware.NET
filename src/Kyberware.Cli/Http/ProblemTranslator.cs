@@ -80,6 +80,14 @@ internal static class ProblemTranslator
     internal const string AppTakenHint =
         "Change the existing app with `kyberware apps edit <app>` instead of adding a second one.";
 
+    /// <summary>
+    /// The hint of <see cref="ProblemCodes.LinkQuarantined"/>. <see cref="Links.LinkGuards"/> shows it too, when a
+    /// command reads the link and finds the quarantine itself.
+    /// </summary>
+    internal const string LinkQuarantinedHint =
+        "A link is quarantined after an abuse report or a failed safety check, and only the instance operator can release it; "
+        + "`kyberware abuse reports` shows the reports against your links.";
+
     /// <summary>Hint for a 403 answer.</summary>
     private const string ForbiddenHint =
         "Use a key with the role and scope this needs. `kyberware whoami` shows the key in use.";
@@ -262,8 +270,8 @@ internal static class ProblemTranslator
                     DomainNotVerifiedHint,
                     false);
 
-            // The server's detail is a fixed sentence that restates this one in server words ("instance",
-            // "tenant"); it never names the host or who holds it.
+            // The server's detail restates this sentence in server words ("instance", "tenant"). It can also name the
+            // DNS record that proves the ownership; a command shows that record from the extensions (TakenHost).
             case ProblemCodes.DomainTaken:
                 return Explain("That domain is already registered on this Kyberware server.",
                     "Use a different host name. If the domain is yours, ask the server operator.",
@@ -287,10 +295,11 @@ internal static class ProblemTranslator
             case ProblemCodes.ClaimCodeInvalid:
                 return ExplainClaimCode(problem);
 
+            // The server's detail is a fixed text that says the same as this sentence and the hint.
             case ProblemCodes.LinkQuarantined:
-                return Explain("The link is quarantined because of an abuse report.",
-                    "The link stays unavailable until an administrator decides the abuse report.",
-                    true);
+                return Explain("The link is quarantined, so it cannot be changed.",
+                    LinkQuarantinedHint,
+                    false);
 
             case ProblemCodes.DependencyUnavailable:
                 return Explain("A service the Kyberware server depends on is unavailable. " + TryAgain(retryAfter, "Try again shortly."),

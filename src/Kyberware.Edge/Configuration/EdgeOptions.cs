@@ -91,11 +91,11 @@ public sealed class BotDetectionOptions
 /// </summary>
 /// <remarks>
 /// <para>
-/// The control plane's <c>Kyberware:Attribution:ClaimCode</c> governs redemption and the codes an SDK
-/// asks for through <c>POST /v1/claim-codes</c>; this section governs the codes the edge prints on the
-/// page. The two processes do not share configuration, so the edge has its own pair of keys. When the
-/// control plane has claim codes switched off, every code is unredeemable and <see cref="Enabled"/>
-/// belongs off too.
+/// The control plane's <c>Kyberware:Attribution:ClaimCode</c> governs redemption and the codes a server
+/// of the tenant asks for through <c>POST /v1/claim-codes</c>; this section governs the codes the edge
+/// prints on the page. The two processes do not share configuration, so the edge has its own pair of
+/// keys. When the control plane has claim codes switched off, every code is unredeemable and
+/// <see cref="Enabled"/> belongs off too.
 /// </para>
 /// <para>
 /// <c>Kyberware:Edge:Interstitial:ShowClaimCode</c> and <c>Kyberware:Edge:Interstitial:Enabled</c> are
@@ -134,9 +134,9 @@ public sealed class EdgeClaimCodeOptions
 /// </summary>
 /// <remarks>
 /// The rule is absolute: the resolve path makes no outbound third-party call, geographic lookup
-/// included. The database is therefore a local file opened in memory-mapped mode, and
+/// included. The database is therefore a local file that is read into memory, and
 /// <see cref="AutoUpdate"/> means "notice that the file on disk was replaced", not "download it".
-/// Refreshing the file itself belongs to the deployment — a sidecar, a cron job or a mounted volume.
+/// The control plane downloads it (<c>Kyberware:Workers:GeoIpUpdate</c>), or the operator does.
 /// </remarks>
 public sealed class GeoIpOptions
 {
@@ -149,9 +149,10 @@ public sealed class GeoIpOptions
     public string Provider { get; set; } = "MaxMindMmap";
 
     /// <summary>
-    /// Path to the GeoLite2 or GeoIP2 database file. A missing or unreadable file is not an error:
-    /// country becomes <see langword="null"/>, geo-dependent rules fall through to the default rule
-    /// and a metric is raised instead.
+    /// Path to the GeoLite2 or GeoIP2 database file, a City or a Country edition. Empty means that the
+    /// deployment has no database. A missing or unreadable file is not an error: country becomes
+    /// <see langword="null"/>, geo-dependent rules fall through to the default rule and a metric is
+    /// raised instead.
     /// </summary>
     public string? Path { get; set; }
 
@@ -160,7 +161,7 @@ public sealed class GeoIpOptions
 
     /// <summary>How often the background job looks at the file.</summary>
     [Range(1, 1_440)]
-    public int RefreshMinutes { get; set; } = 60;
+    public int RefreshMinutes { get; set; } = 5;
 }
 
 /// <summary>

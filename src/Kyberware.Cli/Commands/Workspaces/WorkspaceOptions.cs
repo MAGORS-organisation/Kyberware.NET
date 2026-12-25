@@ -25,13 +25,13 @@ internal sealed class WorkspaceOptions
 
     /// <summary>The help text of <c>--consent-mode</c> on the edit commands.</summary>
     public const string EditConsentModeDescription =
-        "What the links of the workspace may collect about their visitors: off, aggregate_only or full. Matching installs to clicks"
-        + " (deferred deep linking) needs full.";
+        "What the server stores about visitors and app installs: off, aggregate_only or full. Matching installs to clicks (deferred deep"
+        + " linking) needs full.";
 
     /// <summary>The help text of <c>--consent-mode</c> on <c>workspaces create</c>.</summary>
     public const string CreateConsentModeDescription =
-        "What the links of the workspace may collect about their visitors: off, aggregate_only or full. Default: the server's setting,"
-        + " aggregate_only unless the server sets another.";
+        "What the server stores about visitors and app installs: off, aggregate_only or full. Default: the server's setting, aggregate_only"
+        + " unless the server sets another.";
 
     /// <summary>Creates the options of one command.</summary>
     /// <param name="create"><see langword="true"/> for <c>workspaces create</c>, whose help names the defaults.</param>

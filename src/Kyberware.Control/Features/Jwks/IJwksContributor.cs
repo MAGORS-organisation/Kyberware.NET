@@ -27,10 +27,11 @@ public interface IJwksContributor
     /// The keys this module wants published, at the instant given.
     /// </summary>
     /// <param name="asOf">The instant the key set is being built for.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>
     /// Every key that is still inside its validity window, retired ones included. A key that has
     /// stopped signing must stay published until it stops being accepted, or rotation would break
     /// verification of a payload sent a second before the rotation.
     /// </returns>
-    IReadOnlyList<JsonWebKey> GetKeys(DateTimeOffset asOf);
+    ValueTask<IReadOnlyList<JsonWebKey>> GetKeysAsync(DateTimeOffset asOf, CancellationToken cancellationToken);
 }

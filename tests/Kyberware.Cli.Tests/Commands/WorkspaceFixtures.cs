@@ -303,6 +303,32 @@ internal static class WorkspaceFixtures
     /// <summary>The answer of <c>GET /api/v1/domains</c>.</summary>
     public static string Domains(params JsonObject[] domains) => LinkFixtures.Domains(domains);
 
+    /// <summary>
+    /// The 409 of <c>POST /api/v1/domains</c> for a host of another workspace, with the DNS record that proves the
+    /// ownership of <see cref="Host"/> for the caller.
+    /// </summary>
+    public static HttpResponseMessage TakenHostResponse(
+        string type = "domain-taken",
+        string txtHost = TxtHost,
+        string? txtValue = TxtValue)
+    {
+        JsonObject problem = new()
+        {
+            ["type"] = ProblemCodes.Base + type,
+            ["title"] = "The host is already registered.",
+            ["status"] = 409,
+            ["detail"] = "If you own the host, publish a DNS TXT record at " + txtHost + " with value '" + txtValue + "'.",
+            ["ownership_txt_host"] = txtHost,
+            ["trace_id"] = "00-trace",
+        };
+        if (txtValue is not null)
+        {
+            problem["ownership_txt_value"] = txtValue;
+        }
+
+        return CliHarness.JsonResponse(HttpStatusCode.Conflict, problem.ToJsonString(), "application/problem+json");
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Verification
     // ---------------------------------------------------------------------------------------------

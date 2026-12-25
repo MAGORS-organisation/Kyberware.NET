@@ -13,15 +13,16 @@
 # has a default below. KYBERWARE_BOOTSTRAP_INITIAL_API_KEY is not enforced but is needed on the first
 # start: without it the stack runs healthy, provisions nothing and nobody can sign in.
 #
-# Images: KYBERWARE_VERSION defaults to the exact release this file ships with (1.0.0-a2) and is bumped with
+# Images: KYBERWARE_VERSION defaults to the exact release this file ships with (1.0.0-a3) and is bumped with
 # every release, so a plain `docker compose pull` never moves to a newer version on its own.
 #
 # Start-up order (all enforced with depends_on conditions):
 #   postgres, valkey  →  migrate (one-shot EF Core migration, exits 0)  →  kyberware-control, kyberware-edge
 #   →  caddy
 #
-# Production: `docker compose up -d` in this directory reads this file alone. Local development
-# adds docker-compose.dev.yml by name (published ports, plain HTTP, Development); see its header.
+# Production: `docker compose up -d` in this directory reads this file, and docker-compose.override.yml when
+# you made one. Put your own variables there: an upgrade replaces this file. Local development adds
+# docker-compose.dev.yml by name (published ports, plain HTTP, Development); see its header.
 # =============================================================================
 
 name: kyberware
@@ -52,6 +53,8 @@ x-control-build: &control-build
   dockerfile: deploy/docker/Dockerfile.control
 
 # Both services connect with the same role; Npgsql "Application Name" tells pg_stat_activity apart.
+# For an external PostgreSQL server, leave this as it is. Set ConnectionStrings__Postgres for kyberware-edge,
+# kyberware-control and migrate in docker-compose.override.yml: a shared part (x-…) has no effect in that file.
 x-postgres-connection: &postgres-connection
   "Host=postgres;Port=5432;Database=${POSTGRES_DB:-kyberware};Username=${POSTGRES_USER:-kyberware};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}"
 
@@ -100,7 +103,7 @@ services:
 
   kyberware-edge:
     <<: *dotnet-service
-    image: ${KYBERWARE_EDGE_IMAGE:-ghcr.io/magors-organisation/kyberware-edge:${KYBERWARE_VERSION:-1.0.0-a2}}
+    image: ${KYBERWARE_EDGE_IMAGE:-ghcr.io/magors-organisation/kyberware-edge:${KYBERWARE_VERSION:-1.0.0-a3}}
     build:
       context: ..
       dockerfile: deploy/docker/Dockerfile.edge
@@ -117,8 +120,9 @@ services:
       ASPNETCORE_HTTP_PORTS: "8080"
       ConnectionStrings__Postgres: *postgres-connection
       ConnectionStrings__Valkey: "valkey:6379,password=${VALKEY_PASSWORD:?VALKEY_PASSWORD is required — see .env.example}"
-      # The internet-facing edge never holds KYBERWARE_MASTER_SECRET (from which the control plane derives
-      # its signing and slug keys). It gets its own secret, from which it derives only what it needs:
+      # The internet-facing edge never holds KYBERWARE_MASTER_SECRET (from which the control plane derives its
+      # slug key and its first signing keys, and which opens the secrets and the later signing keys in the
+      # database). It gets its own secret, from which it derives only what it needs:
       # the click-identifier, IP-hash and claim-code keys. The control plane receives the same secret
       # for exactly those three purposes, so both sides agree on them.
       Kyberware__Crypto__MasterSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required — at least 32 characters and different from KYBERWARE_MASTER_SECRET, see .env.example}
@@ -136,8 +140,11 @@ services:
       Kyberware__Privacy__IpStorage: ${KYBERWARE_IP_STORAGE:-hash_only}
       Kyberware__Telemetry__OtlpEndpoint: ${KYBERWARE_OTLP_ENDPOINT:-}
     volumes:
-      # MaxMind mmdb, read-only, supplied by the operator. Never downloaded from here.
+      # A GeoIP database that you supply yourself: a host directory, read-only. kyberware-control does not see it.
       - ${KYBERWARE_GEOIP_DIR:-./geoip}:/geoip:ro
+      # The GeoIP database that kyberware-control downloads (KYBERWARE_GEOIP_UPDATE_ENABLED). Read-only here: the
+      # edge looks at the file every five minutes and loads a new one without a restart.
+      - geoip_data:/var/lib/kyberware/geoip:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -154,7 +161,7 @@ services:
 
   kyberware-control:
     <<: *dotnet-service
-    image: ${KYBERWARE_CONTROL_IMAGE:-ghcr.io/magors-organisation/kyberware-control:${KYBERWARE_VERSION:-1.0.0-a2}}
+    image: ${KYBERWARE_CONTROL_IMAGE:-ghcr.io/magors-organisation/kyberware-control:${KYBERWARE_VERSION:-1.0.0-a3}}
     build: *control-build
     deploy:
       resources:
@@ -173,6 +180,8 @@ services:
       Kyberware__Crypto__ClickIdSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required — at least 32 characters and different from KYBERWARE_MASTER_SECRET, see .env.example}
       Kyberware__Crypto__IpHashSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
       Kyberware__Crypto__ClaimCodeSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
+      Kyberware__Crypto__KeyRotationDays: ${KYBERWARE_KEY_ROTATION_DAYS:-90}
+      Kyberware__Crypto__KeyOverlapDays: ${KYBERWARE_KEY_OVERLAP_DAYS:-7}
       # Links are rendered with this scheme; Caddy serves https even when the control plane is
       # reached over plain http on the compose network.
       Kyberware__Control__PublicScheme: https
@@ -198,7 +207,20 @@ services:
       Kyberware__Persistence__Fast__MinPoolSize: "2"
       Kyberware__Analytics__Provider: ${KYBERWARE_ANALYTICS_PROVIDER:-postgres}
       Kyberware__Privacy__ConsentMode: ${KYBERWARE_CONSENT_MODE:-aggregate_only}
+      # Refresh of the GeoIP database, off by default (see .env.example). It writes the file that the edge reads.
+      Kyberware__Workers__GeoIpUpdate__Enabled: ${KYBERWARE_GEOIP_UPDATE_ENABLED:-false}
+      Kyberware__Workers__GeoIpUpdate__DatabasePath: ${KYBERWARE_GEOIP_PATH:-}
+      Kyberware__Workers__GeoIpUpdate__DownloadUrl: "${KYBERWARE_GEOIP_DOWNLOAD_URL:-https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz}"
+      # "-" and not ":-": an empty value stays empty, which means that the source has no checksum file.
+      Kyberware__Workers__GeoIpUpdate__ChecksumUrl: "${KYBERWARE_GEOIP_CHECKSUM_URL-https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz.sha256}"
+      Kyberware__Workers__GeoIpUpdate__AccountId: ${KYBERWARE_GEOIP_ACCOUNT_ID:-}
+      Kyberware__Workers__GeoIpUpdate__LicenseKey: ${KYBERWARE_GEOIP_LICENSE_KEY:-}
+      Kyberware__Workers__GeoIpUpdate__AllowPrivateSource: ${KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE:-false}
       Kyberware__Telemetry__OtlpEndpoint: ${KYBERWARE_OTLP_ENDPOINT:-}
+    volumes:
+      # Besides /tmp, the only place this container can write to. The image has the directory with the owner
+      # uid 1654, and Docker gives an empty named volume the owner of the directory in the image.
+      - geoip_data:/var/lib/kyberware/geoip
     depends_on:
       postgres:
         condition: service_healthy
@@ -220,7 +242,7 @@ services:
   # environment. Re-runs are idempotent (already-applied migrations are skipped).
   migrate:
     <<: *dotnet-service
-    image: ${KYBERWARE_CONTROL_IMAGE:-ghcr.io/magors-organisation/kyberware-control:${KYBERWARE_VERSION:-1.0.0-a2}}
+    image: ${KYBERWARE_CONTROL_IMAGE:-ghcr.io/magors-organisation/kyberware-control:${KYBERWARE_VERSION:-1.0.0-a3}}
     build: *control-build
     restart: "no"
     entrypoint: ["/app/efbundle"]
@@ -334,3 +356,4 @@ volumes:
   postgres_data:
   caddy_data:
   caddy_config:
+  geoip_data:           # a downloaded database: no backup is necessary

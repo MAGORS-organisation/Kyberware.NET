@@ -528,6 +528,32 @@ public sealed class LoginHintTests : IDisposable
         Assert.Equal("/vip", result.DeeplinkPath);
     }
 
+    [Theory]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(TaskCanceledException))]
+    [SuppressMessage("Reliability", "CA2012", Justification = "NSubstitute mock return setup.")]
+    public async Task DapperLoginHintStore_AsksTheDatabase_WhenTheClientGivesUpTheConnectionToValkey(Type failure)
+    {
+        IDatabase redisDb = Substitute.For<IDatabase>();
+        redisDb.HashGetAsync(Arg.Any<RedisKey>(), Arg.Any<RedisValue[]>(), Arg.Any<CommandFlags>())
+            .Returns(Task.FromException<RedisValue[]>((Exception)Activator.CreateInstance(failure)!));
+
+        IConnectionMultiplexer redis = Substitute.For<IConnectionMultiplexer>();
+        redis.IsConnected.Returns(true);
+        redis.GetDatabase(Arg.Any<int>(), Arg.Any<object?>()).Returns(redisDb);
+
+        await using NpgsqlDataSource unreachableDb = new NpgsqlDataSourceBuilder("Host=127.0.0.1;Port=1;Database=unused").Build();
+        var store = new DapperLoginHintStore(unreachableDb, new FastPersistenceOptions(), redis);
+
+        // Nothing listens on this port, so the exception of the database shows that the store went on.
+        await Assert.ThrowsAsync<NpgsqlException>(async () => await store.FindLatestAsync(
+            TenantA,
+            _loginKeys.Hash("cached-user"),
+            Now.AddHours(-24),
+            Now,
+            CancellationToken.None));
+    }
+
     private ResolveInstall CreateEngine(IClickLookup clickLookup, ILoginHintStore? hintStore)
     {
         var opt = Options.Create(_options);

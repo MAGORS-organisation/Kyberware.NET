@@ -38,7 +38,7 @@ Every release attaches one archive per system:
 archive and its Sigstore bundle:
 
 ```sh
-version=1.0.0-a2
+version=1.0.0-a3
 os=linux
 arch=x64
 archive="kyberware-cli-$version-$os-$arch.tar.gz"
@@ -81,7 +81,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 `%LOCALAPPDATA%\Programs\Kyberware`, a folder that stays the same across upgrades:
 
 ```powershell
-$version = '1.0.0-a2'
+$version = '1.0.0-a3'
 $arch = 'x64'
 $archive = "kyberware-cli-$version-windows-$arch.zip"
 $base = "https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v$version"
@@ -193,7 +193,7 @@ if ($line -and $line.Split(' ')[0] -eq $hash) { 'The checksum matches.' } else {
 
 `Get-FileHash` prints upper-case hex and the list has lower case; `-eq` ignores case, so they compare correctly.
 
-**Signature.** Verifying needs **cosign 3.0 or later**
+**Signature.** Verifying needs **cosign 3.1.6 or later**
 ([install](https://docs.sigstore.dev/cosign/system_config/installation/)): the release signs with cosign 3, whose
 bundle format older versions do not read by default.
 
@@ -520,8 +520,8 @@ A short id is the last 8 hexadecimal digits of an id.
 ### Instance operator
 
 Some commands act on the whole server, not on one workspace: `abuse queue`, `abuse decide`, `abuse quarantine`,
-`abuse release`, every `workspaces` command, and `workspace edit`. Only the instance operator may run them. The
-server decides who that is in this order:
+`abuse release`, and every `workspaces` command. Only the instance operator may run them. The server decides who that
+is in this order:
 
 1. the owners of the workspace that `KYBERWARE_INSTANCE_TENANT_ID` names (Helm `control.config.instanceTenantId`);
 2. otherwise the owners of the bootstrap workspace `default`, the one the bootstrap key belongs to, while
@@ -625,7 +625,160 @@ kyberware links import links.csv --dry-run --report import.ndjson
   puts before formula characters ([Output formats](#output-formats-and-scripting)). A cell, or a part after a `;` or
   a line break, that really begins with `'` followed by `=`, `+`, `-`, `@`, a tab or a carriage return (also after
   one `"`) loses that `'`.
+- `links import --from firebase` reads an export of Firebase Dynamic Links, and `--activate-archived` switches its
+  archived links on: [Move from Firebase Dynamic Links](#move-from-firebase-dynamic-links).
 - `links qr` never writes the image to a terminal; `--force` replaces an existing file.
+
+### Move from Firebase Dynamic Links
+
+Google ends Firebase Dynamic Links on January 11, 2027. After this date, each Dynamic Link answers 404, also on a custom
+domain. `kyberware links import <file> --from firebase` makes your links again from the export of Google Takeout.
+
+- **A custom domain** keeps its addresses. You point its DNS record to Kyberware after the import.
+- **A `page.link` domain** belongs to Google, and you cannot keep it. Its links get new addresses on a domain of your
+  own.
+
+You need:
+
+- a Google Account that owns the Firebase project;
+- the control plane and the CLI in version `1.0.0-a3` or later. An older control plane refuses a slug of exactly 8
+  letters or digits. For a link with a forced redirect, it gives an installed app no deep link;
+- an API key with the role `admin` or `owner`. If the key has scopes, it needs `links:read`, `links:write`,
+  `domains:read`, `domains:write`, `apps:read` and `apps:write`.
+
+For steps 4 and 5 alone, an API key with the role `editor` and the scopes `links:write` and `domains:read` is enough.
+Without `apps:read`, the command cannot check your apps. Without `links:read`, it cannot find the links of an
+interrupted import.
+
+**Limits.** Read them before you start:
+
+- **Path before the slug:** `https://links.example.com/share/abcd` becomes `https://links.example.com/abcd`. Redirect
+  the old address in your reverse proxy. An installed app that opens the old address gets no deep link.
+- **Upper and lower case:** Kyberware ignores the case of a slug. When two links differ only in case, the command
+  refuses both rows. Keep one of them in the file.
+- **Deferred deep links** need the consent mode `full` ([workspace](#workspace-and-workspaces)) and the consent of the
+  visitor. The default consent mode is `aggregate_only`, and no link then has a deferred deep link. An installed app
+  gets its deep link in each consent mode.
+- **Fallback links:** on a platform with a fallback link (`ifl` or `afl`), a phone without the app opens the fallback
+  page and not the store. Thus there is no deferred deep link on this platform. The same is true for an iOS app whose
+  address in the App Store Kyberware does not know. A desktop fallback link (`ofl`) has no effect on phones.
+- **Forced redirects:** when a link with a forced redirect goes to the App Store, an iPhone opens the App Store directly.
+  The visitor sees no claim code, except in an in-app browser.
+- **Android:** a visitor without the app sees the interstitial before Google Play.
+- **Dry run:** it cannot see that a slug is in use, that a host has no DNS record, or that the data of a link is too
+  large (about 2.7 kB). The import then reports the row as `failed`, creates the other links and exits with 5.
+
+**Fields.** The import puts the fields of the export into these places:
+
+| Field of the export | In Kyberware |
+|---|---|
+| Short link | The slug: the last part of the path, in lower case. |
+| Deep link (`link`) | The target URL. For a link with an app, also the deep link path. |
+| Desktop fallback link (`ofl`) | The target URL, in place of the deep link. |
+| iOS bundle ID (`ibi`), Android package name (`apn`) | The routing rules `app-ios` and `app-android`. |
+| iOS app store ID (`isi`), iTunes connect `at`, `ct`, `mt`, `pt` | The App Store address in `app-ios`. A link with an iOS fallback link does not use it. |
+| iOS fallback link (`ifl`), Android fallback link (`afl`) | The web page for a phone without the app, in place of the store. |
+| Enable forced redirect? (`efr`) | `interstitial: never` in `app-ios`, when this rule goes to the App Store. |
+| iOS custom scheme (`ius`) | Not in the link. The command compares it with the custom scheme of the registered app. Without a registered app, the report names it as not imported. |
+| Social title, description, image link (`st`, `sd`, `si`) | The Open Graph metadata. |
+| UTM source, medium, campaign, term, content | The UTM parameters. |
+| Link name, Creation timestamp | The title, and a part of the description. |
+| Archived? | An archived link is switched off. `--activate-archived` switches it on. |
+| iOS iPad fallback link (`ipfl`), iOS iPad bundle ID (`ipbi`) | Not imported, unless the value for the iPhone is the same. |
+| iOS and Android minimum version (`imv`, `amv`) | Not imported, unless the value is `0`. |
+
+**Procedure:**
+
+> **WARNING — Data Loss:** On January 11, 2027, Google marks the data of your links for deletion. Export all links
+> before this date.
+
+1. **Export the links** as [Google's guide](https://firebase.google.com/support/guides/export-dynamic-links) describes.
+   In Google Takeout, select the links of your apps and of the REST API under "Advanced". Without this selection, the
+   export has only the links from the Firebase console. The export can take a day. Unpack the archive that you get from
+   Google. It has one CSV file for each domain.
+2. **Add the domain** that will serve the links:
+
+   > **WARNING — Links Offline:** `domains add` tells you to point the domain to Kyberware. If the domain serves your
+   > Dynamic Links now, do not change this DNS record before step 8. Until the import, Kyberware answers 404 for each
+   > link.
+
+   ```sh
+   kyberware domains add go.example.com
+   ```
+
+   If the command shows a DNS TXT record, publish this record now. It does not change where the domain points. Then run
+   `kyberware domains verify go.example.com`. The ownership check must pass. The other checks can fail until the domain
+   points to Kyberware.
+3. **Register your apps** and pair them with the domain:
+
+   ```sh
+   kyberware apps add ios com.example.shop --team-id ABCDE12345 --store-id 123456789 --custom-scheme shop --domain go.example.com
+   kyberware apps add android com.example.shop --fingerprint <sha256> --domain go.example.com
+   ```
+
+   If you need deferred deep links, set the consent mode too: `kyberware workspace edit --consent-mode full`. This
+   command needs the role `owner` ([workspace](#workspace-and-workspaces)).
+4. **Check each file.** This command creates no link:
+
+   ```sh
+   kyberware links import links.csv --from firebase --domain go.example.com --dry-run --report check.ndjson
+   ```
+
+   `--domain` names the domain that serves the links in Kyberware. You can omit it when your workspace has the domain of
+   the file. Read the warnings. They name the values that Kyberware does not import, unknown columns, and apps that are
+   not registered. If rows are `invalid`, the command lists them and exits with 5. Correct them before step 5.
+5. **Import each file** and keep its report:
+
+   ```sh
+   kyberware links import links.csv --from firebase --domain go.example.com --tag firebase --report import.ndjson
+   ```
+
+   Use a different report name for each file, for example `import-<domain>.ndjson`. For each link, the report has the
+   old address in `ref` and the new one in `short_url`. `detail` names the values that Kyberware did not import. The
+   report is your list of the old and the new addresses, so do not replace it with `--force`.
+6. **Test some links** for each platform:
+
+   ```sh
+   kyberware links test <slug> --preset iphone-safari
+   kyberware links test <slug> --preset android-chrome
+   kyberware links test <slug> --preset desktop
+   ```
+
+7. **Release your app** with a Kyberware SDK. An app version with only the Firebase SDK cannot read the new links.
+   Create an SDK key for each app:
+
+   ```sh
+   kyberware apps sdk-keys create ios:com.example.shop
+   kyberware apps sdk-keys create android:com.example.shop
+   ```
+
+   Add the SDK, the SDK key and the domain of the new links to the app. The documents of the
+   [iOS SDK](../sdk/ios/README.md) and the [Android SDK](../sdk/android/README.md) describe each step.
+8. **Change the addresses** when your users have the new app version.
+   - For a custom domain, make sure that your reverse proxy serves this domain too
+     ([README](../README.md#known-limitations), "Single-Domain TLS/Ingress"). Then point the DNS record to Kyberware,
+     and run `kyberware domains verify <domain>`. Each check must pass.
+   - For a `page.link` domain, replace each old address with the new address from the report.
+9. **Open some links** on a phone with the app and on a phone without the app. Each link must open the correct content.
+
+**After an interrupted import:** run the command that the error message names, and add `--report` with a new name. With
+`--resume`, the command looks for the links whose earlier result is `unknown`. It sends only the links that do not
+exist.
+
+**A deep link whose host has no DNS record:** Kyberware refuses the link. Write a web page into `Desktop fallback link
+(ofl)`. If the link has no app for a platform, or no store page for its app, write one into the fallback link of this
+platform too. Then run the import again with `--resume`, as for new links.
+
+**A file from a spreadsheet program:** the command needs commas between the values. In a region with a decimal comma,
+Excel writes semicolons. Save the file with a different program, for example Google Sheets or LibreOffice.
+
+**New links after the export:** your app can make Dynamic Links until January 11, 2027. Export again, and give the
+newest report to `--resume`. The command then imports only the links that this report does not have. The new report has
+the links of the earlier runs too:
+
+```sh
+kyberware links import links.csv --from firebase --domain go.example.com --tag firebase --resume import.ndjson --report import2.ndjson
+```
 
 ### `domains`
 
@@ -644,15 +797,17 @@ kyberware domains history go.example.com
   checks the record every 30 seconds until it is found, for at most `--timeout` (default 10 minutes).
 - A domain's `--consent-mode` can only tighten the workspace's.
 - `domains remove <domain>` removes a domain that has no links and asks you to type its host.
-- If `domains add` says that the domain is already registered and you own the host, call `POST /api/v1/domains` with an
-  API key of your own workspace. On a server that asks for the DNS TXT record, the `detail` of the `409` answer names
-  the record for your workspace. Publish it, run `domains add` again, and then run `domains verify`. A key of another
-  workspace, for example the key of the server operator, gives a different record.
+- When another workspace has the host, `domains add` fails with exit 5. If the server asks for the DNS TXT record and
+  does not find it, the command also shows the record that proves your ownership; with `--json`, the hint on standard
+  error names it. Publish the record, run `domains add` again, and then run `domains verify`. The record belongs to your
+  workspace: a key of another workspace, for example the key of the instance operator, gives a different one. `setup` also
+  shows the record, and asks for the host again.
 - On a server that asks for the DNS TXT record, a domain can lose its host while it is switched off and its ownership
   was never verified. A workspace that published its own record for the host can take it at any time, but not while a
-  link that visitors used is in quarantine and its clicks are stored (30 days by default). When the domain has no links
-  and no apps, any workspace can take the host from 24 hours after the registration of the domain (the default of the
-  server). To keep the host, run `domains verify`.
+  link of the domain is in quarantine and visitors used the domain. When the domain has no links, no apps and no counted
+  click, any workspace can take the host from 24 hours after the registration of the domain (the default of the server).
+  The server counts a click up to about 75 minutes later, and only if its link still exists. With the experimental
+  ClickHouse provider, it counts no clicks for this rule. To keep the host, run `domains verify`.
 - A domain that lost its host has a host that ends with `.invalid`, and it can never be verified. Its links stay, but
   they do not open. Create them again on another domain, then delete them here and remove the domain.
 
@@ -685,7 +840,9 @@ kyberware webhooks deliveries list --status failed
 kyberware webhooks deliveries replay-dead --limit 100
 ```
 
-- `webhooks add` shows the signing secret once.
+- `webhooks add` shows the signing secret once. It also names the key that signs `v2` now. The server replaces this key
+  regularly, so your endpoint must select the key by the `kid` of each delivery
+  ([Webhook Signing Keys](../README.md#webhook-signing-keys)).
 - `link.created` and `link.updated` carry `link_id`, `domain_id`, `slug` and `version`, and are sent for single
   creates, bulk imports, edits and archiving.
 - `webhooks remove <webhook>` switches a webhook off for good and asks you to type its host.
@@ -740,7 +897,9 @@ kyberware abuse quarantine 7319422148110589953 --reason "Phishing page reported 
 
 - Every workspace reads the reports against its own links with `abuse reports`. `abuse queue`, `abuse decide`,
   `abuse quarantine` and `abuse release` are for the [instance operator](#instance-operator) only.
-- `abuse quarantine <link-id>` and `abuse release <link-id>` ask first.
+- `abuse quarantine <link-id>` and `abuse release <link-id>` ask first. When Valkey does not answer, they succeed, but
+  the short link can keep its old state for up to 10 minutes. The log of the control plane then has a warning that names
+  the short link (event 5902). When Valkey works again, run the same command again.
 
 ### `keys`
 
@@ -766,15 +925,27 @@ server.
 
 ```sh
 kyberware workspace show
+kyberware workspace edit --name "Acme Group"
 kyberware workspace edit --consent-mode full
 kyberware workspaces create acme --name "Acme Inc." --consent-mode aggregate_only
 kyberware workspaces edit acme --suspend
 ```
 
-- `workspace edit` and every `workspaces` command are for the [instance operator](#instance-operator) only. The API
-  has no update of one's own workspace yet, so the server lets only the instance operator change a workspace's name
-  or consent mode.
+- `workspace edit` changes the name and the consent mode of your own workspace. It needs the owner role, and an API key
+  with scopes needs `tenants:read` and `tenants:write`. The server must have version `1.0.0-a3` or later: an older
+  server refuses the change with exit 4, also for an owner key.
+- Every `workspaces` command is for the [instance operator](#instance-operator) only. Only the operator can suspend a
+  workspace, make it active again, or delete it.
+- Each owner of a workspace can also make its consent mode wider, and no setting of the server prevents this. If you
+  operate a server for other organisations and this decision must stay with you, first create two owner keys of each
+  workspace with each scope except `tenants:write` (`--role owner --scope links:read,links:write,domains:read,domains:write,apps:read,apps:write,tenants:read,keys:read,keys:write,analytics:read`).
+  They are for the work that needs an owner, for example API keys, webhooks, and the export. A key can issue only keys
+  with its own scopes. Thus these keys cannot issue a key with `tenants:write`. With fewer scopes, nobody could issue a
+  key for short links later. Then revoke the other owner keys, and give the people of the workspace the role `admin` at
+  the identity provider.
 - Deferred deep linking needs the consent mode `full`.
+- In the consent mode `off`, the server stores no installs and no events of your apps, so `stats` counts none. A change
+  to `off` does not delete the data from before.
 - A workspace slug cannot be changed and is never used again. `workspaces delete <workspace>` asks you to type the
   slug; `workspaces edit <workspace> --suspend` asks first.
 
@@ -791,7 +962,9 @@ kyberware privacy erase 3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13
   and the SDK events stored in PostgreSQL for one `install_id`, and replace `payload->'data'->>'install_id'` with
   `"[erased]"` in stored `webhook_deliveries` payloads (`kyberware webhooks deliveries list --all --payload`). The
   `click_id` field, copies already delivered to external webhook endpoints, and (with the ClickHouse analytics provider)
-  SDK events mirrored to ClickHouse remain outside PostgreSQL erasure.
+  SDK events mirrored to ClickHouse remain outside PostgreSQL erasure. Claim codes, login hints and click events have no
+  `install_id`, so the erasure leaves them too. By default, the server deletes a claim code and a login hint within
+  three days, and a click event after 30 days.
   `kyberware export` (the API's `GET /api/v1/exports/tenant`) downloads a ZIP of the workspace's records: the
   workspace, domains, apps, campaigns, links, webhooks, API keys, installs, attributions, abuse reports and the audit
   log. It leaves out click events, SDK events, webhook deliveries and the domain check history;

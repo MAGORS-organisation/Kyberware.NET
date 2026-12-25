@@ -47,6 +47,9 @@ public sealed class WebhookSecretProtector
     /// <summary>HKDF label of the key that wraps subscription secrets.</summary>
     private const string KeyLabel = "kyberware:webhook:secret:v1";
 
+    /// <summary>HKDF label of the key that wraps the private halves of the stored signing keys.</summary>
+    internal const string SigningKeyLabel = "kyberware:webhook:signing-key:v1";
+
     private static readonly byte[] Salt = "kyberware:webhook:hkdf:v1"u8.ToArray();
 
     private readonly byte[] _key;
@@ -57,6 +60,15 @@ public sealed class WebhookSecretProtector
     /// <param name="crypto">Crypto options, read for the master secret.</param>
     /// <exception cref="ArgumentNullException"><paramref name="crypto"/> is <see langword="null"/>.</exception>
     public WebhookSecretProtector(IOptions<CryptoOptions> crypto)
+        : this(crypto, KeyLabel)
+    {
+    }
+
+    /// <summary>Creates a protector for another kind of secret, with a key of its own.</summary>
+    /// <param name="crypto">Crypto options, read for the master secret.</param>
+    /// <param name="keyLabel">HKDF label of the wrapping key. Part of the on-disk contract.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="crypto"/> is <see langword="null"/>.</exception>
+    internal WebhookSecretProtector(IOptions<CryptoOptions> crypto, string keyLabel)
     {
         ArgumentNullException.ThrowIfNull(crypto);
 
@@ -69,7 +81,7 @@ public sealed class WebhookSecretProtector
                 ikm,
                 32,
                 Salt,
-                Encoding.UTF8.GetBytes(KeyLabel));
+                Encoding.UTF8.GetBytes(keyLabel));
         }
         finally
         {

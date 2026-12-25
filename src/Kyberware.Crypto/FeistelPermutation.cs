@@ -18,8 +18,8 @@ namespace Kyberware.Crypto;
 /// </para>
 /// <para>
 /// Every round is invertible given the key, so the whole network is a bijection for any round
-/// count and any width — that is what makes a generated slug collision free by construction
-/// instead of by retrying against a unique index.
+/// count and any width — that is why two sequence values never give the same slug. The caller still
+/// looks each generated slug up, for the reasons that <see cref="ISlugGenerator"/> names.
 /// </para>
 /// <para>
 /// The round function is HMAC-SHA-256 over the round index and the half being fed in. Instances

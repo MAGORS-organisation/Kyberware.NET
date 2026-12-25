@@ -3,6 +3,11 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 using Kyberware.Control.Features.Webhooks;
+using Kyberware.Crypto;
+using Kyberware.Domain.Crypto;
+
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Kyberware.ContractTests.Webhooks;
 
@@ -93,9 +98,18 @@ public sealed class WebhookSignatureGrammarTests
     }
 
     [Fact]
-    public void AlgorithmHeader_NamesBothSlots()
+    public async Task AlgorithmHeader_NamesBothSlots()
     {
-        Assert.Equal("HS256+Ed25519", WebhookSignature.AlgorithmValue);
+        using WebhookSigningKeys keys = new(
+            new ConfigurationSigningKeyStore(Options.Create(new CryptoOptions()), NullLogger<ConfigurationSigningKeyStore>.Instance),
+            Options.Create(new CryptoOptions { MasterSecret = "kyberware-contract-tests-master-secret-0000000000000000" }),
+            TimeProvider.System,
+            NullLogger<WebhookSigningKeys>.Instance);
+
+        ISigner signer = await keys.GetSignerAsync(TestContext.Current.CancellationToken);
+
+        // What a receiver of a default installation sees. It must not change when a key is replaced.
+        Assert.Equal("HS256+Ed25519", WebhookSignature.AlgorithmsOf(signer));
         Assert.Equal("Kyberware-Signature", WebhookSignature.SignatureHeader);
         Assert.Equal("Kyberware-Alg", WebhookSignature.AlgorithmHeader);
     }

@@ -69,9 +69,16 @@ export { BANNER_STRINGS } from './smart-banner.js';
 export { generateInstallId } from './install-id.js';
 
 /** SDK version. Kept equal to `package.json` by a test. */
-export const VERSION = '1.0.0-a2';
+export const VERSION = '1.0.0-a3';
 
 const RESOLVE_CACHE_KEY = 'resolve';
+
+/**
+ * How long the answer without attribution consent stays valid, in seconds: 30 days, the default of
+ * the engine for this case. It is not final, because the visitor can still give the consent.
+ */
+const CONSENT_RETRY_SECONDS = 2592000;
+
 const PLATFORMS: readonly DevicePlatform[] = ['ios', 'android', 'desktop', 'other'];
 
 interface ResolveCacheEntry {
@@ -118,7 +125,7 @@ function validateConfig(config: KyberwareConfig): void {
   }
 }
 
-/** Create an SDK client. Nothing leaves the browser until consent says it may. */
+/** Create an SDK client. It sends no request to the engine before consent allows it. */
 export function createKyberware(config: KyberwareConfig): KyberwareClient {
   validateConfig(config);
 
@@ -159,46 +166,27 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   let banner: SmartBannerHandle | null = null;
   let destroyed = false;
 
-  // The cached answer carries the install id, so without attribution consent it stays in
-  // memory for the page view, like the id itself, and never reaches sessionStorage.
-  let memoryEntry: ResolveCacheEntry | null = null;
-  let attributionGranted = consent.get().attribution;
-
-  const loadEntry = (): ResolveCacheEntry | null =>
-    consent.canPersistInstallId() ? readJson<ResolveCacheEntry>(session, RESOLVE_CACHE_KEY) : memoryEntry;
-
-  const storeEntry = (entry: ResolveCacheEntry | null): void => {
-    if (entry !== null && consent.canPersistInstallId()) {
-      writeJson(session, RESOLVE_CACHE_KEY, entry);
-      memoryEntry = null;
-    } else {
-      session.remove(RESOLVE_CACHE_KEY);
-      memoryEntry = entry;
-    }
+  const forget = (): void => {
+    installId.clear();
+    session.remove(RESOLVE_CACHE_KEY);
   };
 
   const unsubscribe = consent.onChange((state) => {
     installId.reconcile();
     if (!state.analytics) queue.clear();
-    if (!state.attribution) {
-      installId.clear();
-      storeEntry(null);
-    } else if (!attributionGranted) {
-      // An unmatched answer given before attribution consent (`consent_missing`, non-final
-      // `expires_in`) is stale now: drop it so the next resolve asks again, as the iOS and
-      // Android SDKs do. A final or matched answer moves to sessionStorage with the id.
-      const entry = memoryEntry;
-      storeEntry(entry !== null && (entry.result.matched || entry.result.expiresIn === 0) ? entry : null);
-    }
-    attributionGranted = state.attribution;
+    if (!state.attribution) forget();
   });
 
+  // An earlier page can have stored both, and no change of the consent reports it here: the site
+  // passes the decision of its own consent tool, or a second tab still had the old decision.
+  if (!consent.canPersistInstallId()) forget();
+
   const readCache = (id: string): ResolveResult | null => {
-    const entry = loadEntry();
+    const entry = readJson<ResolveCacheEntry>(session, RESOLVE_CACHE_KEY);
     if (entry?.install_id !== id) return null;
     const { expiresIn } = entry.result;
     if (expiresIn > 0 && entry.stored_at + expiresIn * 1000 <= Date.now()) {
-      storeEntry(null);
+      session.remove(RESOLVE_CACHE_KEY);
       return null;
     }
     // A newer SDK on the same origin may have stored a match type this version does not know.
@@ -209,6 +197,11 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
 
   async function resolve(options: ResolveOptions = {}): Promise<ResolveResult> {
     if (isDestroyed()) throw new KyberwareError('config', 'client has been destroyed');
+    // Without attribution consent the engine matches nothing, and it does not know the temporary id
+    // of this page view. So the answer is known here, and nothing leaves the browser.
+    if (!consent.canPersistInstallId()) {
+      return { matched: false, matchType: 'none', confidence: 0, params: {}, expiresIn: CONSENT_RETRY_SECONDS };
+    }
     const id = installId.get();
     if (options.force !== true) {
       const cached = readCache(id);
@@ -219,16 +212,12 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
       if (cached !== null && !(evidence && !isDeterministic(cached))) return cached;
     }
 
-    const attribution = consent.canReadLinkParams();
     const search = (globalThis as { location?: { search?: string } }).location?.search;
-    const referrer = attribution
-      ? (options.referrer ??
-        (config.readUrlParams !== false && typeof search === 'string'
-          ? referrerFromSearch(search)
-          : undefined))
-      : undefined;
+    const referrer =
+      options.referrer ??
+      (config.readUrlParams !== false && typeof search === 'string' ? referrerFromSearch(search) : undefined);
 
-    // Consent false: no `signals` member at all — not an empty object.
+    // Without the opt-in: no `signals` member at all — not an empty object.
     const signals = consent.canSendDeviceSignals(config.probabilisticSignals === true) ? collectSignals() : undefined;
 
     const body = buildResolveRequest({
@@ -246,7 +235,12 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     const result = parseResolveResponse(await api.resolve(body), (raw) =>
       logger.warn(`unknown match_type '${raw}' from the engine, treated as none; update the SDK`),
     );
-    if (!isDestroyed()) storeEntry({ install_id: id, stored_at: Date.now(), result });
+    // The visitor can withdraw the consent while the request runs. That deletes the id, and the answer
+    // for a deleted id is not kept, also when the visitor agrees again in the meantime.
+    if (!isDestroyed() && installId.peek() === id) {
+      const entry: ResolveCacheEntry = { install_id: id, stored_at: Date.now(), result };
+      writeJson(session, RESOLVE_CACHE_KEY, entry);
+    }
     logger.debug('resolved', result.matchType, result.confidence);
     return result;
   }

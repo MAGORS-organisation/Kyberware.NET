@@ -9,10 +9,13 @@ using Kyberware.Edge.Resolution;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
+
+using StackExchange.Redis;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -64,6 +67,7 @@ public static class EdgeCoreServiceCollectionExtensions
         services.TryAddSingleton<IRoutingEngine, RoutingEngine>();
         services.TryAddSingleton<LinkResolver>();
         services.AddHostedService<CacheInvalidationSubscriber>();
+        LimitValkeyWaits(services);
 
         services.AddHealthChecks()
             .AddCheck<ResolvePipelineHealthCheck>(
@@ -134,16 +138,18 @@ public static class EdgeCoreServiceCollectionExtensions
     /// </summary>
     /// <remarks>
     /// The geographic provider is chosen once, here, from configuration rather than per request. A
-    /// deployment that ships no GeoLite2 file gets <see cref="NullGeoIpResolver"/> and the background
+    /// deployment that names no database file gets <see cref="NullGeoIpResolver"/> and the background
     /// refresher is not started at all, so the difference between "no database configured" and "a
-    /// database that is being watched" costs nothing at run time.
+    /// database that is being watched" costs nothing at run time and writes nothing to the log.
     /// </remarks>
     private static void AddClientPipeline(IServiceCollection services, IConfiguration configuration)
     {
         string provider = configuration[$"{GeoIpOptions.SectionName}:{nameof(GeoIpOptions.Provider)}"]
             ?? MaxMindGeoIpResolver.ProviderName;
+        string? path = configuration[$"{GeoIpOptions.SectionName}:{nameof(GeoIpOptions.Path)}"];
 
-        if (string.Equals(provider.Trim(), MaxMindGeoIpResolver.ProviderName, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(provider.Trim(), MaxMindGeoIpResolver.ProviderName, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(path))
         {
             services.TryAddSingleton<MaxMindGeoIpResolver>();
             services.TryAddSingleton<IGeoIpResolver>(static sp => sp.GetRequiredService<MaxMindGeoIpResolver>());
@@ -157,6 +163,52 @@ public static class EdgeCoreServiceCollectionExtensions
         services.TryAddSingleton<IBotVerifier, BotVerifier>();
         services.TryAddSingleton<IClientClassifier, ClientClassifier>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IHostedService, ClientClassifierWarmup>());
+    }
+
+    /// <summary>
+    /// Limits the time that a visitor waits for a Valkey that is down or does not answer.
+    /// </summary>
+    /// <remarks>
+    /// The client waits 5 s for each command. A redirect sends three, one after the other: the shadow ban on the shared
+    /// connection, then a read and a write of the second cache level. A page sends two more. With these limits, that is
+    /// about one second, and only until the client gives up the connection. The control plane keeps the values of the
+    /// client, because its commands tell the edge nodes about a change and must arrive.
+    /// </remarks>
+    private static void LimitValkeyWaits(IServiceCollection services)
+    {
+        services.PostConfigure<RedisCacheOptions>(static cache =>
+        {
+            // A read from PostgreSQL takes less time than this.
+            Limit(cache.ConfigurationOptions, milliseconds: 200);
+
+            // The first requests of a new process wait for the first attempt to connect.
+            cache.ConfigurationOptions?.ConnectTimeout = Math.Min(cache.ConfigurationOptions.ConnectTimeout, 1000);
+        });
+
+        // More, because without this connection there is no consent form and no message about a change: Valkey can be
+        // on a different continent, and then one answer takes up to 300 ms.
+        services.PostConfigure<RedisCacheOptions>(
+            FastPersistenceServiceCollectionExtensions.SharedValkeyConnection,
+            static shared => Limit(shared.ConfigurationOptions, milliseconds: 500));
+
+        static void Limit(ConfigurationOptions? valkey, int milliseconds)
+        {
+            if (valkey is null)
+            {
+                return;
+            }
+
+            // Without a connection, a command fails at once. The default keeps it in a queue until its time is over.
+            valkey.BacklogPolicy = BacklogPolicy.FailFast;
+            valkey.SyncTimeout = Math.Min(valkey.SyncTimeout, milliseconds);
+            valkey.AsyncTimeout = Math.Min(valkey.AsyncTimeout, milliseconds);
+
+            // The client looks for commands that are too late only at each heartbeat, by default once per second.
+            valkey.HeartbeatInterval = TimeSpan.FromMilliseconds(50);
+
+            // More attempts would only hold the start: the client also connects later, in the background.
+            valkey.ConnectRetry = 1;
+        }
     }
 
     /// <summary>

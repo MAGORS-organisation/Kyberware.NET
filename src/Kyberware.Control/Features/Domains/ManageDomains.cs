@@ -101,7 +101,7 @@ public static class ManageDomains
         DomainRepository domains,
         TenantRepository tenants,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         DomainOwnershipVerifier ownership,
         IOptions<KyberwareControlOptions> controlOptions,
         ITenantContext tenantContext,
@@ -209,24 +209,40 @@ public static class ManageDomains
                 // is not the caller's business, and a message that revealed it would be a disclosure
                 // dressed up as a validation error.
                 string detail = "That host is already registered on this instance. A host serves exactly one tenant.";
+                Dictionary<string, object?>? record = null;
 
                 if (requireOwnership && await domains.FindByHostAsync(host, cancellationToken) is null)
                 {
                     detail += proven
                         ? " The DNS TXT record of the host names your tenant, but the other domain keeps the host: it is "
-                            + "active, its ownership was verified, or a link that visitors used is in quarantine. Ask the "
-                            + "operator of this instance."
+                            + "active, its ownership was verified, or visitors used it and one of its links is in "
+                            + "quarantine. Ask the operator of this instance."
                         : $" If you own the host, publish a DNS TXT record at {DomainOwnershipVerifier.GetTxtHost(host)} "
                             + $"with value '{ownership.GetExpectedTxtValue(caller.TenantId, host)}' and register the host "
                             + "again. DNS changes can take minutes, sometimes hours, and a check made before the record "
                             + "existed can be remembered for up to an hour.";
+
+                    // The same record for clients, which must not have to read the sentence. A domain has these members too.
+                    if (!proven)
+                    {
+                        record = new Dictionary<string, object?>(StringComparer.Ordinal)
+                        {
+                            ["ownership_txt_host"] = DomainOwnershipVerifier.GetTxtHost(host),
+                            ["ownership_txt_value"] = ownership.GetExpectedTxtValue(caller.TenantId, host),
+                        };
+                    }
                 }
 
-                return KyberwareProblem.Conflict(ProblemCodes.DomainTaken, "The host is already registered.", detail);
+                return KyberwareProblem.Create(
+                    StatusCodes.Status409Conflict,
+                    ProblemCodes.DomainTaken,
+                    "The host is already registered.",
+                    detail,
+                    record);
             }
         }
 
-        await cache.InvalidateHostAsync(host, cancellationToken);
+        await cache.DropHostAsync(host);
 
         return TypedResults.Created(
             string.Create(CultureInfo.InvariantCulture, $"/api/v1/domains/{domain.Id}"),
@@ -252,7 +268,7 @@ public static class ManageDomains
         DomainRepository domains,
         TenantRepository tenants,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         DomainOwnershipVerifier ownership,
         IOptions<KyberwareControlOptions> controlOptions,
         CancellationToken cancellationToken)
@@ -329,7 +345,7 @@ public static class ManageDomains
         // Consent, branding and Open Graph defaults all live in the cached domain configuration, so
         // any of them changing has to drop it — otherwise a tightened consent mode would keep being
         // ignored for as long as the entry lives.
-        await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+        await cache.DropHostAsync(domain.Host);
 
         return TypedResults.Ok(Project(domain, requireOwnership ? ownership : null));
 
@@ -357,7 +373,7 @@ public static class ManageDomains
         HttpContext http,
         DomainRepository domains,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -398,7 +414,7 @@ public static class ManageDomains
                 + "circulation would otherwise stop resolving with no trace of why.");
         }
 
-        await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+        await cache.DropHostAsync(domain.Host);
 
         return TypedResults.NoContent();
     }

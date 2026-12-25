@@ -39,6 +39,7 @@ public sealed class EdgeMetrics : IDisposable, IHybridCacheReadObserver
     private long _factoryRuns;
     private long _distributedReads;
     private long _geoIpAvailable;
+    private long _geoIpBuilt;
 
     /// <summary>Creates the instruments.</summary>
     /// <param name="meterFactory">
@@ -96,6 +97,13 @@ public sealed class EdgeMetrics : IDisposable, IHybridCacheReadObserver
             () => new Measurement<long>(Interlocked.Read(ref _geoIpAvailable)),
             unit: "1",
             description: "1 when the geographic database is loaded, 0 when it is missing or corrupt and country is null.");
+
+        // The unit is part of the name, so that the name is the same through every exporter.
+        _ = _meter.CreateObservableGauge(
+            "kyberware.geoip.build_timestamp_seconds",
+            ObserveGeoIpBuilt,
+            unit: "s",
+            description: "Unix time at which the loaded geographic database was built. No value while none is loaded.");
     }
 
     /// <summary>Records one completed resolve.</summary>
@@ -155,6 +163,10 @@ public sealed class EdgeMetrics : IDisposable, IHybridCacheReadObserver
     /// <param name="available"><see langword="true"/> when lookups can succeed.</param>
     public void SetGeoIpAvailable(bool available) => Interlocked.Exchange(ref _geoIpAvailable, available ? 1 : 0);
 
+    /// <summary>Publishes when the loaded geographic database was built, so that an old one can raise an alert.</summary>
+    /// <param name="built">Build time from the metadata of the database.</param>
+    public void SetGeoIpBuilt(DateTimeOffset built) => Interlocked.Exchange(ref _geoIpBuilt, built.ToUnixTimeSeconds());
+
     /// <inheritdoc />
     public void Dispose() => _meter.Dispose();
 
@@ -167,6 +179,13 @@ public sealed class EdgeMetrics : IDisposable, IHybridCacheReadObserver
         Platform.Other => "other",
         _ => "unknown",
     };
+
+    private IEnumerable<Measurement<long>> ObserveGeoIpBuilt()
+    {
+        long built = Interlocked.Read(ref _geoIpBuilt);
+
+        return built == 0 ? [] : [new Measurement<long>(built)];
+    }
 
     private IEnumerable<Measurement<double>> ObserveCacheHitRatio()
     {

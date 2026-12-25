@@ -26,7 +26,7 @@ namespace Kyberware.Domain.Privacy;
 /// </remarks>
 public static class ConsentGate
 {
-    /// <summary>The tenant runs in <see cref="ConsentMode.Off"/>, so nothing may be stored.</summary>
+    /// <summary>The tenant runs in <see cref="ConsentMode.Off"/>, so no identifier may be stored.</summary>
     public const string ReasonTenantOff = "tenant_off";
 
     /// <summary>The link domain tightened the mode below what the tenant allows.</summary>

@@ -233,6 +233,17 @@ internal static partial class AccessDenied
     public static CliException ReadWorkspace(Exception? cause) =>
         For(new AccessRequirement("read the workspace", "a key with the tenants:read scope", AccessRequirement.Viewer), cause);
 
+    /// <summary>The key may not change the name or the consent mode of its own workspace.</summary>
+    /// <param name="cause">The refusal, usually a <see cref="Http.KyberwareApiException"/>, or <see langword="null"/>.</param>
+    /// <returns>The failure, with exit code <see cref="ExitCodes.Unauthorized"/>.</returns>
+    public static CliException ChangeWorkspace(Exception? cause) =>
+        For(
+            new AccessRequirement(
+                "change the workspace",
+                "an owner key with the tenants:read and tenants:write scopes",
+                AccessRequirement.Owner),
+            cause);
+
     /// <summary>The key may not export the workspace.</summary>
     /// <param name="cause">The refusal, usually a <see cref="Http.KyberwareApiException"/>, or <see langword="null"/>.</param>
     /// <returns>The failure, with exit code <see cref="ExitCodes.Unauthorized"/>.</returns>

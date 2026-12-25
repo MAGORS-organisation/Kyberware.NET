@@ -1915,6 +1915,13 @@
               "$ref": "#/components/schemas/ProblemDetails"
             }
           }
+        },
+        "409": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
         }
       }
     },
@@ -2269,6 +2276,55 @@
           }
         },
         "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "404": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
+    "PATCH /api/v1/tenants/me": {
+      "operationId": "UpdateOwnTenant",
+      "parameters": {},
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "$ref": "#/components/schemas/UpdateOwnTenantRequest"
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "$ref": "#/components/schemas/TenantResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "403": {
           "content": {
             "application/problem\u002Bjson": {
               "$ref": "#/components/schemas/ProblemDetails"
@@ -2792,6 +2848,20 @@
           }
         },
         "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "404": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "413": {
           "content": {
             "application/problem\u002Bjson": {
               "$ref": "#/components/schemas/ProblemDetails"
@@ -6469,6 +6539,26 @@
               "string"
             ]
           }
+        }
+      }
+    },
+    "UpdateOwnTenantRequest": {
+      "type": [
+        "object"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "consent_mode": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "name": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       }
     },

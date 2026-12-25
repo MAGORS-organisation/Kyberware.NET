@@ -15,13 +15,13 @@ namespace Kyberware.Cli.Commands.Domains;
 /// </remarks>
 internal sealed class DomainOptions
 {
-    /// <summary>The consent mode that collects nothing.</summary>
+    /// <summary>The consent mode that counts clicks without data about the visitor.</summary>
     public const string Off = "off";
 
-    /// <summary>The consent mode that collects aggregates only.</summary>
+    /// <summary>The consent mode that stores general data of a click, but matches no install to it.</summary>
     public const string AggregateOnly = "aggregate_only";
 
-    /// <summary>The consent mode that collects everything the workspace allows.</summary>
+    /// <summary>The consent mode that also matches installs to clicks, for visitors who consent.</summary>
     public const string Full = "full";
 
     /// <summary>The <c>edit</c> value that removes the override, so the domain follows the workspace again.</summary>

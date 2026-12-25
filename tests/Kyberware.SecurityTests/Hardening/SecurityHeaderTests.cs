@@ -202,7 +202,33 @@ public sealed class SecurityHeaderTests
         Assert.DoesNotContain("unsafe-inline", Single(response, "Content-Security-Policy"), StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<HttpResponseMessage> GetAsync(string path, string? userAgent, string address)
+    [Fact]
+    public async Task AQrCode_DoesNotFollowTheLanguageOfTheRequest()
+    {
+        // Shared caches keep this image for a day, so an answer in the language of the first caller would
+        // go to everybody else. The same bytes give the same entity tag.
+        using HttpResponseMessage plain = await GetAsync("/" + RedirectSlug + "/qr", userAgent: null, "198.18.30.8");
+        using HttpResponseMessage slovak = await GetAsync("/" + RedirectSlug + "/qr", userAgent: null, "198.18.30.8", "sk");
+
+        Assert.Equal(HttpStatusCode.OK, slovak.StatusCode);
+        Assert.StartsWith("public", Single(slovak, "Cache-Control"), StringComparison.Ordinal);
+        Assert.NotEmpty(Single(slovak, "ETag"));
+        Assert.Equal(Single(plain, "ETag"), Single(slovak, "ETag"));
+        Assert.Empty(Single(slovak, "Content-Language"));
+        Assert.Empty(Single(slovak, "Vary"));
+
+        // The accessible name of the image is the one text in it.
+        Assert.Contains(
+            ">QR code for https://" + FakeDomainConfigStore.KnownHost + "/" + RedirectSlug + "</title>",
+            await slovak.Content.ReadAsStringAsync(TestContext.Current.CancellationToken),
+            StringComparison.Ordinal);
+    }
+
+    private async Task<HttpResponseMessage> GetAsync(
+        string path,
+        string? userAgent,
+        string address,
+        string? acceptLanguage = null)
     {
         using HttpClient client = _edge.Factory.CreateClientFrom(address);
         using HttpRequestMessage request = new(HttpMethod.Get, new Uri(path, UriKind.Relative));
@@ -210,6 +236,11 @@ public sealed class SecurityHeaderTests
         if (userAgent is not null)
         {
             request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+        }
+
+        if (acceptLanguage is not null)
+        {
+            request.Headers.TryAddWithoutValidation("Accept-Language", acceptLanguage);
         }
 
         return await client.SendAsync(request, TestContext.Current.CancellationToken);

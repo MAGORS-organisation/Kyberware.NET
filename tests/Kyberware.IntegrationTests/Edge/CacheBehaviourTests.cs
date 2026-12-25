@@ -3,11 +3,15 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 
+using Kyberware.Control.Configuration;
 using Kyberware.Domain.Ports;
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.WellKnown;
+using Kyberware.Persistence.Fast.Caching;
 
 using Microsoft.Extensions.DependencyInjection;
+
+using StackExchange.Redis;
 
 namespace Kyberware.IntegrationTests.Edge;
 
@@ -159,6 +163,103 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
         Assert.Contains("TEAM123456.sk.example.app", body, StringComparison.Ordinal);
     }
 
+    [RequiresDockerTheory]
+    [InlineData("a tenant")]
+    [InlineData("a domain")]
+    public async Task ConsentMode_ChangedByAnOwner_AppliesToTheNextClicks(string of)
+    {
+        // The consent mode is part of every cached snapshot. An edge node that is not told about a new one keeps
+        // collecting under the old one for as long as its entries live.
+        string host = TestSeed.UniqueHost("cache-consent");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "cache-consent", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+        long linkId = await TestSeed.LinkAsync(Database, tenantId, domainId, "quiet", "https://example.test/", cancellationToken: Ct);
+
+        KyberwareTestHost<EdgeOptions> edge = StartEdge();
+        using HttpClient visitor = edge.CreateDirectClient();
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        ControlCredentials owner = await ControlCredentials.IssueApiKeyAsync(control, Database, tenantId, "owner", Ct);
+        using HttpClient client = control.CreateDirectClient();
+
+        await ListensForChangesAsync(edge);
+
+        await ClickUntilRecordedAsync("aggregate_only");
+
+        (string path, string json) = of == "a tenant"
+            ? ("/api/v1/tenants/me", """{"consent_mode": "off"}""")
+            : ("/api/v1/domains/" + domainId, """{"consent_mode_override": "off"}""");
+
+        using (HttpResponseMessage changed = await owner.PatchRawAsync(client, path, json, Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        }
+
+        // The deadline is a third of the 30 s for which the node would serve the old snapshot without the message.
+        await ClickUntilRecordedAsync("off");
+
+        Task ClickUntilRecordedAsync(string mode) => Eventually.TrueAsync(
+            async () =>
+            {
+                using HttpResponseMessage click = await GetAsync(visitor, host, "quiet");
+
+                return await Sql.ScalarAsync<bool>(
+                    Database.DataSource,
+                    "SELECT EXISTS (SELECT 1 FROM click_events WHERE link_id = $1 AND consent_mode = $2)",
+                    [linkId, mode],
+                    Ct);
+            },
+            "a click event with the consent mode " + mode,
+            Ct);
+    }
+
+    [RequiresDockerFact]
+    public async Task Change_ThatTheReadReplicaGetsLate_ReachesTheVisitorsAFewSecondsLater()
+    {
+        // A database of its own stands for the replica, and it gets the changes when the test says so. A visitor who
+        // comes before that puts the old value into both cache levels again, after the node dropped it.
+        TestDatabase replica = await Infrastructure.CreateDatabaseAsync(Ct);
+        DisposeWithTest(replica);
+
+        string host = TestSeed.UniqueHost("cache-replica");
+        Guid tenantId = await TestSeed.TenantAsync(replica, "cache-replica", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(replica, tenantId, host, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(replica, tenantId, domainId, "one-link", "https://example.test/before", cancellationToken: Ct);
+
+        string otherHost = TestSeed.UniqueHost("cache-replica");
+        Guid otherTenantId = await TestSeed.TenantAsync(replica, "cache-replica-2", cancellationToken: Ct);
+        Guid otherDomainId = await TestSeed.DomainAsync(replica, otherTenantId, otherHost, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(replica, otherTenantId, otherDomainId, "all-links", "https://example.test/before", cancellationToken: Ct);
+
+        KyberwareTestHost<EdgeOptions> edge = StartEdge(settings => settings["ConnectionStrings:PostgresRead"] = replica.ConnectionString);
+        using HttpClient client = edge.CreateDirectClient();
+        await ListensForChangesAsync(edge);
+
+        ILinkCacheInvalidator invalidator = edge.Services.GetRequiredService<ILinkCacheInvalidator>();
+        await invalidator.InvalidateLinkAsync(host, "one-link", Ct);
+        await invalidator.InvalidateTenantAsync(otherTenantId, Ct);
+
+        // Long enough for the node to apply the messages, and too short for the second time.
+        await Task.Delay(TimeSpan.FromMilliseconds(500), Ct);
+        Assert.Equal("https://example.test/before", await TargetAsync(host, "one-link"));
+        Assert.Equal("https://example.test/before", await TargetAsync(otherHost, "all-links"));
+
+        _ = await Sql.ExecuteAsync(replica.DataSource, "UPDATE links SET target_url = 'https://example.test/after'", [], Ct);
+
+        // The deadline is a third of the 30 s for which the node would keep the old value in its memory.
+        await Eventually.TrueAsync(
+            async () => await TargetAsync(host, "one-link") == "https://example.test/after"
+                && await TargetAsync(otherHost, "all-links") == "https://example.test/after",
+            "the new targets of both links",
+            Ct);
+
+        async Task<string?> TargetAsync(string linkHost, string slug)
+        {
+            using HttpResponseMessage response = await GetAsync(client, linkHost, slug);
+
+            return response.Headers.Location?.ToString();
+        }
+    }
+
     [RequiresDockerFact]
     public async Task CachedSnapshot_SurvivesARestartOfTheEdgeBecauseTheSharedLevelHoldsIt()
     {
@@ -192,6 +293,18 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
         using HttpResponseMessage fromL2 = await GetAsync(secondClient, host, "shared");
 
         Assert.Equal("https://example.test/shared", fromL2.Headers.Location?.ToString());
+    }
+
+    /// <summary>Waits for the subscription, which the node makes in the background after its start.</summary>
+    private static Task ListensForChangesAsync(KyberwareTestHost<EdgeOptions> edge)
+    {
+        ISubscriber subscriber = edge.Services.GetRequiredService<IConnectionMultiplexer>().GetSubscriber();
+
+        return Eventually.TrueAsync(
+            () => Task.FromResult(
+                subscriber.SubscribedEndpoint(RedisChannel.Literal(LinkCacheInvalidator.InvalidationChannel)) is not null),
+            "the edge node to listen for changes",
+            Ct);
     }
 
     /// <summary>The association file's address on a host.</summary>

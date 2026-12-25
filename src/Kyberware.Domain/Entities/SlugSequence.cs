@@ -6,10 +6,9 @@ namespace Kyberware.Domain.Entities;
 /// <remarks>
 /// <para>
 /// Slugs come from a 47 bit counter pushed through a keyed Feistel permutation, which makes the
-/// mapping a bijection: every counter value produces exactly one slug, so a collision is
-/// structurally impossible and creating a link never needs a retry loop. What remains is handing
-/// out counter values, and doing that one row at a time would put a database round trip on every
-/// link creation.
+/// mapping a bijection: every counter value produces exactly one slug, and no two values produce the
+/// same one. What remains is handing out counter values, and doing that one row at a time would add a
+/// database round trip to every link creation.
 /// </para>
 /// <para>
 /// This entity is the hi/lo block allocator that avoids it: a process claims a range once and then

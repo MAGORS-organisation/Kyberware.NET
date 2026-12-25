@@ -163,8 +163,9 @@ public static class WebhookEndpointExtensions
             .WithName("ReplayWebhookDelivery")
             .WithSummary("Re-queues one failed or dead webhook delivery.")
             .WithDescription(
-                "Moves a failed or dead delivery back to pending using its originally stored and "
-                + "signed payload so transient downstream outages can recover without re-emitting events.")
+                "Moves a failed or dead delivery back to pending with the payload as it was stored, so "
+                + "transient downstream outages can recover without re-emitting events. The delivery gets a new "
+                + "signature: with the time of the new attempt, and with the key that signs then.")
             .Produces<WebhookDeliveryReplayResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
@@ -205,7 +206,6 @@ public static class WebhookEndpointExtensions
     private static async Task<IResult> CreateAsync(
         HttpContext context,
         Kyberware.Persistence.Repositories.WebhookRepository webhooks,
-        WebhookDeliveryStore store,
         WebhookSecretProtector secrets,
         WebhookSigningKeys keys,
         Kyberware.Persistence.Repositories.AuditLogWriter audit,
@@ -227,7 +227,6 @@ public static class WebhookEndpointExtensions
             request,
             context,
             webhooks,
-            store,
             secrets,
             keys,
             audit,

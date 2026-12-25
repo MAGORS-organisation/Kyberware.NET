@@ -1,3 +1,4 @@
+using Kyberware.Cli.Http;
 using Kyberware.Domain.Contracts;
 
 namespace Kyberware.Cli.Links;
@@ -6,8 +7,8 @@ namespace Kyberware.Cli.Links;
 internal static class LinkGuards
 {
     /// <summary>
-    /// Stops a write to a quarantined link, which the server answers with 404 for <c>PATCH</c>,
-    /// archive and <c>DELETE</c>.
+    /// Stops a write to a quarantined link, which the server answers with 409 <c>link-quarantined</c> for
+    /// <c>PATCH</c>, archive and <c>DELETE</c>.
     /// </summary>
     /// <param name="link">The link as resolved.</param>
     /// <exception cref="CliException">
@@ -24,8 +25,7 @@ internal static class LinkGuards
             throw new CliException(
                 "Link " + LinkDisplay.ShortLink(link) + " is quarantined, so it cannot be changed.",
                 ExitCodes.InvalidData,
-                "A link is quarantined after an abuse report or a failed safety check, and only the instance operator can "
-                    + "release it; `kyberware abuse reports` shows the reports against your links.");
+                ProblemTranslator.LinkQuarantinedHint);
         }
     }
 }

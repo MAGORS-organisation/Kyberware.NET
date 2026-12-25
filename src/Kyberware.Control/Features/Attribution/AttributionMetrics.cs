@@ -24,6 +24,9 @@ public sealed class AttributionMetrics : IDisposable
     /// <summary>Meter name to register with the OpenTelemetry metrics provider.</summary>
     public const string MeterName = "Kyberware.Control.Attribution";
 
+    /// <summary>Outcome of an SDK call that stored nothing, because the consent mode is <c>off</c>.</summary>
+    internal const string ConsentOffOutcome = "consent_off";
+
     private const string MatchTypeTag = "match_type";
     private const string StrategyTag = "strategy";
     private const string OutcomeTag = "outcome";
@@ -57,12 +60,13 @@ public sealed class AttributionMetrics : IDisposable
         _rejected = _meter.CreateCounter<long>(
             "kyberware.attribution.rejected",
             unit: "{attempt}",
-            description: "Attribution attempts refused before a decision: rate limited, unauthenticated, or a tampered click identifier.");
+            description: "Attribution attempts refused before a decision: rate limited, unauthenticated, a tampered click "
+                + "identifier, or the consent mode off.");
 
         _claimCodes = _meter.CreateCounter<long>(
             "kyberware.attribution.claim_code",
             unit: "{code}",
-            description: "Claim codes by outcome: issued, redeemed, expired, unknown or already consumed.");
+            description: "Claim codes by outcome: issued, refused by the consent mode, redeemed, expired, unknown or already consumed.");
     }
 
     /// <summary>Records one attribution decision.</summary>
@@ -92,7 +96,7 @@ public sealed class AttributionMetrics : IDisposable
             new KeyValuePair<string, object?>(StrategyTag, strategy));
 
     /// <summary>Counts one claim code outcome.</summary>
-    /// <param name="outcome">One of <c>issued</c>, <c>redeemed</c>, <c>expired</c>,
+    /// <param name="outcome">One of <c>issued</c>, <c>consent_mode</c>, <c>redeemed</c>, <c>expired</c>,
     /// <c>consumed</c> or <c>unknown</c>.</param>
     public void ClaimCode(string outcome) =>
         _claimCodes.Add(1, new KeyValuePair<string, object?>(OutcomeTag, outcome));

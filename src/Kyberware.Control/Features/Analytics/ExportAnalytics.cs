@@ -47,7 +47,7 @@ public static class ExportAnalytics
     /// Handles an export.
     /// </summary>
     /// <param name="report">Which report, from <see cref="Reports"/>.</param>
-    /// <param name="format">Which format: <c>csv</c> or <c>parquet</c>.</param>
+    /// <param name="format">Which format, from <see cref="AnalyticsExportFormats.All"/>. Blank means CSV.</param>
     /// <param name="dimension">Dimension to group by, for the breakdown report.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
@@ -92,7 +92,21 @@ public static class ExportAnalytics
                 });
         }
 
-        string normalizedFormat = AnalyticsExportFormats.Normalize(format);
+        if (!AnalyticsExportFormats.TryResolve(format, out string? normalizedFormat))
+        {
+            return KyberwareProblemResults.ValidationFailed(
+                "The requested file format is not one this endpoint can write.",
+                new Dictionary<string, string[]>(StringComparer.Ordinal)
+                {
+                    ["format"] =
+                    [
+                        string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"Supported formats: {string.Join(", ", AnalyticsExportFormats.All)}."),
+                    ],
+                });
+        }
+
         IAnalyticsExporter? exporter = null;
 
         foreach (IAnalyticsExporter candidate in exporters)

@@ -73,13 +73,14 @@ public sealed class KyberwareControlOptions
     /// enough on its own. Naming the operator tenant here is the multi-tenant answer;
     /// <see cref="AllowTenantSelfService"/> is the single-organisation one. With neither set, the
     /// tenant found under <c>Kyberware:Bootstrap:DefaultTenantSlug</c> is the operator while
-    /// <c>Kyberware:Bootstrap:Enabled</c> is on; otherwise the tenant routes deny every caller.
+    /// <c>Kyberware:Bootstrap:Enabled</c> is on; otherwise the routes for other tenants deny every caller.
     /// </remarks>
     public Guid? InstanceTenantId { get; set; }
 
     /// <summary>
     /// Whether any owner may manage tenants. Off by default; only sensible on a deployment that
-    /// serves one organisation.
+    /// serves one organisation. An owner does not need it to change the name and the consent mode of its own
+    /// tenant.
     /// </summary>
     public bool AllowTenantSelfService { get; set; }
 
@@ -130,8 +131,8 @@ public sealed class KyberwareControlOptions
 
     /// <summary>
     /// Hours from the registration of a domain until another tenant can register its host without a proof. This is
-    /// possible only while the domain is inactive and unverified, and has no links and no applications. A tenant
-    /// that publishes the DNS TXT record of the host does not wait.
+    /// possible only while the domain is inactive and unverified, and has no links, no applications and no counted
+    /// click. A tenant that publishes the DNS TXT record of the host does not wait.
     /// </summary>
     [Range(1, 720)]
     public int UnverifiedDomainTtlHours { get; set; } = 24;

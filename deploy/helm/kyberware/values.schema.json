@@ -178,9 +178,10 @@
             "valkeyConnectionString": { "$ref": "#/definitions/nonEmptyString" },
             "clickHouseConnectionString": { "$ref": "#/definitions/nonEmptyString" },
             "metricsScrapeToken": { "$ref": "#/definitions/nonEmptyString" },
-            "bootstrapOwnerKey": { "$ref": "#/definitions/nonEmptyString" }
+            "bootstrapOwnerKey": { "$ref": "#/definitions/nonEmptyString" },
+            "geoIpLicenseKey": { "$ref": "#/definitions/nonEmptyString" }
           },
-          "required": ["masterSecret", "edgeSecret", "postgresConnectionString", "postgresReadConnectionString", "valkeyConnectionString", "clickHouseConnectionString", "metricsScrapeToken", "bootstrapOwnerKey"],
+          "required": ["masterSecret", "edgeSecret", "postgresConnectionString", "postgresReadConnectionString", "valkeyConnectionString", "clickHouseConnectionString", "metricsScrapeToken", "bootstrapOwnerKey", "geoIpLicenseKey"],
           "additionalProperties": false
         },
         "masterSecret": {
@@ -202,6 +203,10 @@
           "description": "The first owner API key (Kyberware:Bootstrap:InitialApiKey), used once on an empty database: the key name ('kyberware' unless Kyberware:Crypto:ApiKeyPrefix says otherwise), '_', 8 characters from A-Z a-z 0-9, '_', 43 more. Empty when existingSecret holds it or provisioning is not wanted.",
           "type": "string",
           "pattern": "^$|^[A-Za-z0-9]+_[A-Za-z0-9]{8}_[A-Za-z0-9]{43}$"
+        },
+        "geoIpLicenseKey": {
+          "description": "Licence key of the GeoIP source (Kyberware:Workers:GeoIpUpdate:LicenseKey), for geoIpUpdate.accountId. Empty when existingSecret holds it or the source needs no sign-in.",
+          "type": "string"
         }
       },
       "additionalProperties": false
@@ -381,6 +386,8 @@
             "instanceTenantId": { "type": "string" },
             "allowTenantSelfService": { "type": "boolean" },
             "requireDomainOwnershipVerification": { "type": "boolean" },
+            "keyRotationDays": { "type": "integer", "minimum": 1, "maximum": 3650 },
+            "keyOverlapDays": { "type": "integer", "minimum": 1, "maximum": 365 },
             "oidc": {
               "type": "object",
               "properties": {
@@ -410,6 +417,31 @@
           "additionalProperties": false
         }
       }
+    },
+    "geoIpUpdate": {
+      "description": "The control plane downloads the GeoIP database to a volume that the edge pods mount read-only.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "downloadUrl": { "type": "string", "pattern": "^$|^https?://" },
+        "checksumUrl": { "type": "string", "pattern": "^$|^https?://" },
+        "accountId": { "type": ["string", "integer"] },
+        "allowPrivateSource": { "type": "boolean" },
+        "persistence": {
+          "type": "object",
+          "properties": {
+            "storageClassName": { "type": "string" },
+            "accessModes": {
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "enum": ["ReadWriteMany", "ReadWriteOnce"] }
+            },
+            "size": { "$ref": "#/definitions/quantity" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     },
     "migrate": {
       "type": "object",

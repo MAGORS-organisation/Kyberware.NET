@@ -14,9 +14,9 @@
 # Pin the images to a release — never `latest` in production.
 image:
   edge:
-    tag: "1.0.0-a2"     # CHANGE ME: the release you validated (a runtime-chiseled build if you publish one)
+    tag: "1.0.0-a3"     # CHANGE ME: the release you validated (a runtime-chiseled build if you publish one)
   control:
-    tag: "1.0.0-a2"     # CHANGE ME
+    tag: "1.0.0-a3"     # CHANGE ME
 
 # A Secret you manage (External Secrets Operator, sealed-secrets, SOPS, kubectl) carrying:
 #   master-secret                    Kyberware:Crypto:MasterSecret, control plane only (openssl rand -base64 48)
@@ -26,6 +26,7 @@ image:
 #   valkey-connection-string         node-0:6379,node-1:6379,node-2:6379,ssl=true,password=...
 #   bootstrap-owner-key              the first owner API key, "kyberware_" + 8 + "_" + 43 characters from
 #                                    A-Z a-z 0-9, read once on an empty database (see values.yaml)
+#   geoip-license-key                the MaxMind licence key, only with geoIpUpdate.accountId
 secrets:
   existingSecret: kyberware-secrets   # CHANGE ME
 
@@ -72,7 +73,8 @@ edge:
       # One hop = the ingress controller. +1 for each CDN/WAF/L7 balancer in front that appends.
       forwardLimit: 2
     geoIp:
-      # A PVC you fill with the MaxMind mmdb yourself (never downloaded by the edge: no third-party egress).
+      # A PVC you fill with the MaxMind mmdb yourself, or that geoIpUpdate below fills (never downloaded by the
+      # edge: no third-party egress). The edge pods run on several nodes: ReadOnlyMany or ReadWriteMany.
       existingClaim: ""   # e.g. kyberware-geoip
       path: ""            # e.g. /geoip/GeoLite2-Country.mmdb
     botDetection:
@@ -117,6 +119,11 @@ control:
       maxPoolSize: 32
       fastMaxPoolSize: 16
       fastMinPoolSize: 2
+
+geoIpUpdate:
+  # The control plane downloads the GeoIP database. Needs a storage class with ReadWriteMany (values.yaml).
+  enabled: false
+  accountId: ""           # CHANGE ME when enabled, with geoip-license-key in the Secret above
 
 migrate:
   enabled: true
@@ -175,8 +182,9 @@ networkPolicy:
     #      - port: 4317
     #        protocol: TCP
   control:
-    # The control plane delivers webhooks to tenant URLs and reads OIDC discovery documents;
-    # restricting its egress needs explicit entries for both.
+    # The control plane delivers webhooks to tenant URLs, reads OIDC discovery documents and, with
+    # geoIpUpdate.enabled, downloads the GeoIP database; restricting its egress needs an explicit entry
+    # for each of them.
     restrictEgress: false
 
 serviceMonitor:

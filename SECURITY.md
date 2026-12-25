@@ -5,7 +5,7 @@ Keep this file in sync with `docs/arch.md`.
 
 ## 1. Supported versions & reporting a vulnerability
 
-Kyberware is in its pre-release phase (`1.0.0-a2`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
+Kyberware is in its pre-release phase (`1.0.0-a3`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
 
 **Do not open a public issue, pull request or discussion for a security problem.**
 
@@ -37,7 +37,7 @@ Out of scope:
 
 ### Verifying releases
 
-The release workflow signs the container images, the Helm chart and the attached files named below with Sigstore (keyless, through GitHub Actions). The attached files `kyberware-edge.txt` and `kyberware-control.txt` have no signature: they only name the digests of the signed images. Verify with `cosign` 3.0 or later:
+The release workflow signs the container images, the Helm chart and the attached files named below with Sigstore (keyless, through GitHub Actions). The attached files `kyberware-edge.txt` and `kyberware-control.txt` have no signature: they only name the digests of the signed images. Verify with `cosign` 3.1.6 or later (3.0 to 3.1.2, and version 2 up to 2.6.4, can accept a replaced file, GHSA-fx35-mq7g-6g98):
 
 - **Container images and the Helm chart** in GHCR:
   `cosign verify ghcr.io/magors-organisation/kyberware-edge:<version>` or
@@ -62,8 +62,8 @@ Treat these inputs as untrusted:
 
 - Every request to an edge node (`kyberware-edge`). Visitors are anonymous.
 - Every request with an SDK key (`kybsdk_*`). Client apps contain the SDK key, so any person can extract it.
-- Every value that a tenant controls: short link targets, custom domains, app metadata, webhook URLs, Open Graph metadata. This also applies when Kyberware shows the value to another party or gives it to an AI agent through a future MCP server.
-- Every response from an external URL (webhook receivers, domain verification endpoints).
+- Every value that a tenant controls: its display name, short link targets, custom domains, app metadata, webhook URLs, Open Graph metadata. This also applies when Kyberware shows the value to another party or gives it to an AI agent through a future MCP server.
+- Every response from an external URL (webhook receivers, domain verification endpoints, the source of the GeoIP database and its redirects).
 
 An API key (`kyberware_*`) gives access only to its own tenant and its own scopes.
 The operator controls the hosts, the environment variables, `KYBERWARE_MASTER_SECRET`, `KYBERWARE_EDGE_SECRET`, and the OIDC/GeoIP/URLhaus endpoints.
@@ -74,13 +74,13 @@ A violation of an invariant is a vulnerability. *(Known current implementation g
 
 1. **Tenant isolation:** every control plane query filters by `tenant_id`, except the queries across tenants that `docs/arch.md` §4 names. The tenant comes from the verified API key or OIDC scope, never from a client value.
 2. **SDK key scope:** an SDK key gives write access to the SDK ingestion routes (`/v1/resolve`, `/v1/resolve-link`, `/v1/events`, `/v1/login-hints`) only — never `/api/v1/*` or `POST /v1/claim-codes`.
-3. **Consent mode:** `aggregate_only` and `off` block click-to-install matching. In `off`, a click event has no data about the visitor. In `aggregate_only`, it has the hash of the IP address and general data, for example the browser and the country. In both modes, it never has the IP address or its network prefix. `docs/arch.md` §3 lists the data of each consent mode, and the SDK data that the consent mode does not limit.
-4. **SSRF:** an HTTP client that fetches an external URL uses `PublicEndpointGuard` to block loopback, link-local (`169.254.0.0/16`), and private RFC 1918 / special IPv4 and IPv6 addresses on the resolved address of every request and redirect.
+3. **Consent mode:** `aggregate_only` and `off` block click-to-install matching. In `off`, a click event has no data about the visitor, and the control plane stores no data of the SDKs: no installation, no event, and no attribution. In `aggregate_only`, a click event has the hash of the IP address and general data, for example the browser and the country. In both modes, it never has the IP address or its network prefix. A domain can make the mode of its tenant stricter. The stricter mode then applies to the clicks on its links, and to each new `link_open` event, login hint, claim code, and match that names one of its links. `docs/arch.md` §3 lists the data of each consent mode.
+4. **SSRF:** an HTTP client that fetches an external URL uses `PublicEndpointGuard` to block loopback, link-local (`169.254.0.0/16`), and private RFC 1918 / special IPv4 and IPv6 addresses on the resolved address of every request and redirect. The operator can switch this check off for webhooks and for the source of the GeoIP database (`docs/arch.md` §3).
 5. **Outbox and audit log:** domain events and webhooks go into the outbox, and audit entries go into the audit log, in the same database transaction as the state change.
 6. **ClickHouse:** ClickHouse is read-only. It never replaces a PostgreSQL write path.
 7. **Edge availability:** an analytics write never blocks a redirect.
 8. **Attribution integrity:** attribution refuses an install referrer with a changed click identifier, with a click of another tenant, or with a click that is older than `MaxReferrerAgeDays`. One click counts for one installation at most.
-9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only.
+9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only. It stores webhook secrets and the private halves of webhook signing keys only encrypted, with a key derived from `KYBERWARE_MASTER_SECRET`.
 
 ## 4. Secrets
 

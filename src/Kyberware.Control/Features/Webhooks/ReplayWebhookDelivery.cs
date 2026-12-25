@@ -13,7 +13,7 @@ namespace Kyberware.Control.Features.Webhooks;
 /// <summary>
 /// <c>POST /api/v1/webhooks/deliveries/{id}/replay</c> and
 /// <c>POST /api/v1/webhooks/deliveries/replay-dead</c> — re-queues failed or dead webhook
-/// deliveries for immediate retry without regenerating their signed payload.
+/// deliveries for immediate retry with the payload as it was stored.
 /// </summary>
 public static class ReplayWebhookDelivery
 {

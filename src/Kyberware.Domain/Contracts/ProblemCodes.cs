@@ -37,10 +37,13 @@ public static class ProblemCodes
     /// <summary>The routing rule set is otherwise invalid. Carries an <c>errors</c> extension.</summary>
     public const string InvalidRoutingRules = Base + "invalid-routing-rules";
 
-    /// <summary>The domain exists but has not passed AASA/assetlinks verification.</summary>
+    /// <summary>The domain cannot be switched on before its DNS TXT record proves its ownership.</summary>
     public const string DomainNotVerified = Base + "domain-not-verified";
 
-    /// <summary>The host is already registered, possibly by another tenant.</summary>
+    /// <summary>
+    /// The host is already registered, possibly by another tenant. When a DNS TXT record can prove that it belongs
+    /// to the caller, the extensions <c>ownership_txt_host</c> and <c>ownership_txt_value</c> name the record.
+    /// </summary>
     public const string DomainTaken = Base + "domain-taken";
 
     /// <summary>
@@ -65,7 +68,10 @@ public static class ProblemCodes
     /// <summary>The claim code is unknown, already consumed or past its TTL.</summary>
     public const string ClaimCodeInvalid = Base + "claim-code-invalid";
 
-    /// <summary>The link is quarantined following an abuse report.</summary>
+    /// <summary>
+    /// The link is quarantined after an abuse report or a failed safety check. Its tenant can read it, but not
+    /// change, archive or delete it, until an operator releases it.
+    /// </summary>
     public const string LinkQuarantined = Base + "link-quarantined";
 
     /// <summary>A dependency the request needs is unavailable; the caller may retry.</summary>

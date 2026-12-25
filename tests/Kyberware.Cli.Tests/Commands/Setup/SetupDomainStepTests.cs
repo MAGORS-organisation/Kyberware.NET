@@ -53,6 +53,35 @@ public sealed class SetupDomainStepTests
     }
 
     [Fact]
+    public async Task A_taken_host_shows_its_record_and_asks_again()
+    {
+        using SetupWorkspace workspace = await StartAsync();
+        int posts = 0;
+        workspace.Cli.AnswerWith(HttpMethod.Post, WorkspaceFixtures.DomainsPath, _ =>
+        {
+            posts++;
+            return posts == 1 ? WorkspaceFixtures.TakenHostResponse() : workspace.CreateDomain();
+        });
+        workspace.Answer("Go.Example.com", "go.example.com");
+        workspace.Confirm(false, false, false);
+
+        int exit = await workspace.RunAsync();
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([DomainQuestion, DomainQuestion], workspace.Questions.Take(2));
+        Assert.Equal([.. Intro, .. RecordBlock, DomainAdded], workspace.Cli.StdoutLines[..9]);
+        Assert.Equal(
+            [
+                "✗ That domain is already registered on this Kyberware server.",
+                "  If you own go.example.com, publish the DNS record above at your DNS provider, then enter the host again, or run"
+                    + " `kyberware setup` later. DNS changes can take minutes, sometimes hours, and a check made before the record existed"
+                    + " can be remembered for up to an hour. If you do not own it, use a different host name.",
+            ],
+            workspace.Cli.StderrLines);
+        workspace.AssertKeys();
+    }
+
+    [Fact]
     public async Task A_key_typed_as_the_host_is_never_echoed()
     {
         using SetupWorkspace workspace = await StartAsync();

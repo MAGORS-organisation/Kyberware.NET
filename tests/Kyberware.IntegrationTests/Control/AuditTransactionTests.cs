@@ -114,6 +114,13 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
             Post("/api/v1/tenants", $$"""{"slug": "{{c.Unique("customer")}}", "name": "Customer"}""")),
         ["a tenant is changed"] = new(AuditActions.TenantUpdated, static async c =>
             await Patch("/api/v1/tenants/", (await c.TenantWithDomainAsync()).TenantId, """{"consent_mode": "off", "status": "suspended"}""")),
+        ["a tenant changes itself"] = new(AuditActions.TenantUpdated, static async c =>
+        {
+            string? mode = await Sql.ScalarAsync<string>(c.Database.DataSource, "SELECT consent_mode FROM tenants WHERE id = $1", [c.TenantId]);
+
+            return await Patch(
+                "/api/v1/tenants/", "me", $$"""{"name": "{{c.Unique("renamed")}}", "consent_mode": "{{(mode == "off" ? "full" : "off")}}"}""");
+        }),
         ["a tenant is deactivated"] = new(AuditActions.TenantDeleted, static async c =>
             await Delete("/api/v1/tenants/", (await c.TenantWithDomainAsync()).TenantId)),
 
@@ -308,6 +315,201 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         Assert.Equal(before, await control.StateAsync());
     }
 
+    /// <summary>
+    /// A caller that hangs up cannot know that the change is stored. The caches must be told all the same, or they keep the
+    /// old consent mode, or a link that is in quarantine now, until their entries expire. And the caller that asks again with
+    /// its key gets the whole answer.
+    /// </summary>
+    /// <param name="name">The operation. One that makes two changes is not here: a caller can stop it between them.</param>
+    /// <param name="keepsItsAnswer">Whether the route takes an <c>Idempotency-Key</c>.</param>
+    [RequiresDockerTheory]
+    [InlineData("an application is registered", true)]
+    [InlineData("an application is changed", true)]
+    [InlineData("an application is removed", true)]
+    [InlineData("a domain is registered", true)]
+    [InlineData("a domain takes its host from an unverified domain", true)]
+    [InlineData("a domain is changed", true)]
+    [InlineData("a domain is removed", true)]
+    [InlineData("the ownership of a domain is proven", false)]
+    [InlineData("a domain is checked", false)]
+    [InlineData("a link is created", true)]
+    [InlineData("a link is changed", true)]
+    [InlineData("a link is archived", true)]
+    [InlineData("a link is deleted", true)]
+    [InlineData("a link is quarantined", false)]
+    [InlineData("a link is released", false)]
+    [InlineData("a tenant is changed", true)]
+    [InlineData("a tenant changes itself", true)]
+    [InlineData("a tenant is deactivated", true)]
+    public async Task ACallerThatHangsUpAfterTheChangeIsStored_DoesNotKeepItFromTheCaches(string name, bool keepsItsAnswer)
+    {
+        control.Invalidations.Clear();
+        using HttpResponseMessage undisturbed = await control.SendAsync(await Operations[name].Prepare(control), Ct);
+        string whole = await undisturbed.Content.ReadAsStringAsync(Ct);
+        Assert.True(undisturbed.IsSuccessStatusCode, whole);
+        int told = control.Invalidations.Count;
+        Assert.NotEqual(0, told);
+
+        ManagementCall call = await Operations[name].Prepare(control) with { IdempotencyKey = Guid.NewGuid().ToString() };
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        control.Invalidations.Clear();
+        control.DuringInvalidation.Enqueue(caller.CancelAsync);
+
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => control.SendAsync(call, caller.Token));
+
+        await Eventually.TrueAsync(
+            () => Task.FromResult(control.Invalidations.Count == told),
+            "the caches to be told about the whole change",
+            Ct,
+            TimeSpan.FromMinutes(1));
+
+        if (!keepsItsAnswer)
+        {
+            return;
+        }
+
+        HttpStatusCode status = default;
+        string answer = string.Empty;
+        await Eventually.TrueAsync(
+            async () =>
+            {
+                using HttpResponseMessage repeated = await control.SendAsync(call, Ct);
+                status = repeated.StatusCode;
+                answer = await repeated.Content.ReadAsStringAsync(Ct);
+
+                return status != HttpStatusCode.Conflict;
+            },
+            "the first attempt to end",
+            Ct,
+            TimeSpan.FromMinutes(1));
+
+        Assert.Equal(undisturbed.StatusCode, status);
+        Assert.Equal(told, control.Invalidations.Count);
+        Assert.Equal(whole.Length == 0, answer.Length == 0);
+
+        if (call.Json is not null)
+        {
+            using JsonDocument wanted = JsonDocument.Parse(call.Json);
+            using JsonDocument stored = JsonDocument.Parse(answer);
+            Assert.All(wanted.RootElement.EnumerateObject(), member => Assert.True(
+                JsonElement.DeepEquals(member.Value, stored.RootElement.GetProperty(member.Name)), member.Name));
+        }
+    }
+
+    /// <summary>
+    /// The first call can have failed to reach the caches. The same values once more must tell them again, although they
+    /// change nothing.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("a link is quarantined")]
+    [InlineData("a link is released")]
+    [InlineData("a tenant is changed")]
+    [InlineData("a tenant changes itself")]
+    public async Task AChangeToTheStoredValues_TellsTheCachesAgain_AndIsNotRecorded(string name)
+    {
+        Operation operation = Operations[name];
+        ManagementCall call = await operation.Prepare(control);
+        control.Invalidations.Clear();
+        using HttpResponseMessage first = await control.SendAsync(call, Ct);
+        Assert.True(first.IsSuccessStatusCode, await first.Content.ReadAsStringAsync(Ct));
+        int told = control.Invalidations.Count;
+        Assert.True(told > 1, "The caches are told about the tenant, and about its link or each of its hosts.");
+
+        long entries = await control.EntriesAsync(operation.Action);
+        control.Invalidations.Clear();
+
+        using HttpResponseMessage second = await control.SendAsync(call, Ct);
+
+        Assert.Equal(first.StatusCode, second.StatusCode);
+        Assert.Equal(told, control.Invalidations.Count);
+        Assert.Equal(entries, await control.EntriesAsync(operation.Action));
+    }
+
+    /// <summary>An error in the answer would deny a change that is stored.</summary>
+    [RequiresDockerTheory]
+    [InlineData("an application is changed")]
+    [InlineData("a domain is registered")]
+    [InlineData("a domain is changed")]
+    [InlineData("a domain is removed")]
+    [InlineData("the ownership of a domain is proven")]
+    [InlineData("a domain is checked")]
+    [InlineData("a link is created")]
+    [InlineData("a link is changed")]
+    [InlineData("a link is archived")]
+    [InlineData("a link is deleted")]
+    [InlineData("a link is quarantined")]
+    [InlineData("a link is released")]
+    [InlineData("a tenant is changed")]
+    [InlineData("a tenant changes itself")]
+    [InlineData("a tenant is deactivated")]
+    public async Task ACacheThatFails_DoesNotMakeAStoredChangeFail_AndTheOthersAreTold(string name)
+    {
+        control.Invalidations.Clear();
+        using HttpResponseMessage undisturbed = await control.SendAsync(await Operations[name].Prepare(control), Ct);
+        Assert.True(undisturbed.IsSuccessStatusCode, await undisturbed.Content.ReadAsStringAsync(Ct));
+        int told = control.Invalidations.Count;
+
+        ManagementCall call = await Operations[name].Prepare(control);
+        control.Invalidations.Clear();
+        control.DuringInvalidation.Enqueue(NoAnswer);
+
+        using HttpResponseMessage response = await control.SendAsync(call, Ct);
+
+        Assert.Empty(control.DuringInvalidation);
+        Assert.Equal(undisturbed.StatusCode, response.StatusCode);
+        Assert.Equal(told - 1, control.Invalidations.Count);
+    }
+
+    /// <summary>A Valkey that is gone takes seconds to fail each call, and a tenant can have thousands of hosts.</summary>
+    /// <param name="calls">The calls for the tenant and its hosts in their order, <c>x</c> for one that fails.</param>
+    /// <param name="made">How many of them are made.</param>
+    [RequiresDockerTheory]
+    [InlineData("x.x.x.", 6)]
+    [InlineData("xxxxxx", 3)]
+    public async Task CachesThatDoNotAnswer_AreNotAskedForEachHost(string calls, int made)
+    {
+        (Guid customer, _) = await control.TenantWithDomainAsync();
+
+        for (int hosts = 1; hosts < calls.Length - 1; hosts++)
+        {
+            _ = await TestSeed.DomainAsync(control.Database, customer, TestSeed.UniqueHost("told"));
+        }
+
+        control.Invalidations.Clear();
+
+        foreach (char call in calls)
+        {
+            control.DuringInvalidation.Enqueue(call == 'x' ? NoAnswer : static () => Task.CompletedTask);
+        }
+
+        using HttpResponseMessage response = await control.SendAsync(
+            await Patch("/api/v1/tenants/", customer, """{"consent_mode": "off"}"""), Ct);
+        int notMade = control.DuringInvalidation.Count;
+        control.DuringInvalidation.Clear();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(made, calls.Length - notMade);
+    }
+
+    /// <summary>It can take a while to tell the caches about every host. The keys of the tenant must not work in the meantime.</summary>
+    [RequiresDockerTheory]
+    [InlineData("a tenant is changed")]
+    [InlineData("a tenant is deactivated")]
+    public async Task ATenantThatIsSuspendedOrDeleted_IsLockedOutBeforeTheCachesAreTold(string name)
+    {
+        ManagementCall call = await Operations[name].Prepare(control);
+        ControlCredentials key = await control.IssueKeyAsync(Guid.Parse(call.Path.Split('/')[^1]));
+        Assert.Equal(HttpStatusCode.OK, await control.ReadOwnTenantAsync(key));
+
+        HttpStatusCode meanwhile = default;
+        control.DuringInvalidation.Enqueue(async () => meanwhile = await control.ReadOwnTenantAsync(key));
+
+        using HttpResponseMessage response = await control.SendAsync(call, Ct);
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.Unauthorized, meanwhile);
+    }
+
     [RequiresDockerFact]
     public async Task AQuarantine_IsRecordedInTheTrailOfTheTenantThatOwnsTheLink()
     {
@@ -343,6 +545,22 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         Assert.Equal(batches + 1, await control.EntriesAsync(AuditActions.LinkBulkImported));
     }
 
+    /// <summary>The links are stored. An error now would break the answer off and leave the key of the caller in progress.</summary>
+    [RequiresDockerFact]
+    public async Task ABulkImport_IsCompleted_WhenACacheFails()
+    {
+        string slug = control.Unique("bulk");
+        long batches = await control.EntriesAsync(AuditActions.LinkBulkImported);
+        control.DuringInvalidation.Enqueue(NoAnswer);
+
+        using HttpResponseMessage response = await ImportAsync(BulkRow(slug));
+        string line = await response.Content.ReadAsStringAsync(Ct);
+
+        Assert.True(IsCreated(line), line);
+        Assert.Empty(control.DuringInvalidation);
+        Assert.Equal(batches + 1, await control.EntriesAsync(AuditActions.LinkBulkImported));
+    }
+
     [RequiresDockerFact]
     public async Task ABulkRowWhoseEntryIsRefused_IsNotCreated_AndTheRowsBeforeItAreRecorded()
     {
@@ -372,6 +590,8 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
     }
 
     private static string EntriesOf(string action) => "NEW.action = '" + action + "'";
+
+    private static Task NoAnswer() => Task.FromException(new TimeoutException("Valkey does not answer."));
 
     private Task<WriteFault> RefuseEntriesAsync(string action) =>
         WriteFault.RefuseInsertsAsync(control.Database.DataSource, "audit_log", EntriesOf(action), Ct);

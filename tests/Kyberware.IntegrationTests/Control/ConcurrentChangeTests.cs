@@ -8,6 +8,7 @@ using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.ApiKeys;
 using Kyberware.Control.Features.Domains;
 using Kyberware.Control.Identity;
+using Kyberware.Domain.Contracts;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
@@ -84,6 +85,68 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         Assert.Equal(1L, await EntriesAsync("api_key.revoked"));
     }
 
+    /// <summary>
+    /// The entry of a change is the only trace of the consent mode that applied before. An entry with a wrong old value
+    /// would hide a consent mode that applied for a while.
+    /// </summary>
+    /// <param name="first">Who tightens the consent mode.</param>
+    /// <param name="second">Who widens it, before the first change is committed.</param>
+    [RequiresDockerTheory]
+    [InlineData("the tenant", "the operator")]
+    [InlineData("the operator", "the tenant")]
+    [InlineData("the operator", "the operator")]
+    public async Task TwoChangesOfTheConsentMode_EachRecordTheValueTheyReplaced(string first, string second)
+    {
+        Fixture fixture = await SeedAsync("race-consent");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => ChangeAsync(first, "off"),
+            () => ChangeAsync(second, "full"));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], answers);
+
+        // In alphabetical order: the two values make a chain, and the clock of a test machine can step back.
+        Assert.Equal(
+            ["aggregate_only to off", "off to full"],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                """
+                SELECT concat_ws(' to ', metadata->>'consent_mode_from', metadata->>'consent_mode_to')
+                FROM audit_log
+                WHERE action = 'tenant.updated'
+                ORDER BY 1
+                """,
+                cancellationToken: Ct));
+
+        // The tenant is the operator of this host, so both routes change the same row.
+        Task<HttpResponseMessage> ChangeAsync(string who, string mode) => fixture.Key.PatchRawAsync(
+            client,
+            "/api/v1/tenants/" + (who == "the tenant" ? "me" : fixture.TenantId.ToString()),
+            $$"""{"consent_mode": "{{mode}}"}""",
+            Ct);
+    }
+
+    [RequiresDockerFact]
+    public async Task ATenantThatIsBeingChanged_StillGetsNewLinks()
+    {
+        // Every new link refers to the row of its tenant. With a stronger lock on this row the insert would wait for the
+        // change, which waits for this transaction. The timeout then ends the insert, before PostgreSQL finds the
+        // deadlock and ends the change instead.
+        Fixture fixture = await SeedAsync("race-new-link");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            "SET LOCAL lock_timeout = '300ms'; " + HoldBackAuditEntries,
+            "INSERT INTO links (id, tenant_id, domain_id, slug, target_url) SELECT 1, tenant_id, id, 'late', 'https://example.com/' FROM domains",
+            [],
+            () => fixture.Key.PatchRawAsync(client, "/api/v1/tenants/me", """{"name": "Renamed"}""", Ct));
+
+        Assert.Equal([HttpStatusCode.OK], answers);
+    }
+
     [RequiresDockerFact]
     public async Task ALinkThatIsDeletedTwice_IsDeletedAndRecordedOnce()
     {
@@ -98,6 +161,24 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
 
         Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.NotFound], answers);
         Assert.Equal(1L, await EntriesAsync("link.deleted"));
+    }
+
+    [RequiresDockerFact]
+    public async Task ALinkQuarantinedWhileItIsDeleted_Stays()
+    {
+        Fixture fixture = await SeedAsync("race-quarantined");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            "UPDATE links SET quarantined_at = now() WHERE tenant_id = $1 AND id = $2",
+            [fixture.TenantId, fixture.LinkId],
+            () => DeleteLinkAsync(fixture, client));
+
+        Assert.Equal([HttpStatusCode.Conflict], answers);
+        Assert.Equal(
+            1L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE id = $1", [fixture.LinkId], Ct));
+        Assert.Equal(0L, await EntriesAsync("link.deleted"));
     }
 
     [RequiresDockerFact]
@@ -253,6 +334,68 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
                 Ct));
     }
 
+    [RequiresDockerFact]
+    public async Task TwoWebhooksRegisteredAtTheSameMoment_KeepTheLimit()
+    {
+        Fixture fixture = await SeedAsync(
+            "race-webhooks",
+            settings =>
+            {
+                settings["Kyberware:Webhooks:MaxSubscriptionsPerTenant"] = "1";
+
+                // The race needs no destination that DNS knows.
+                settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true";
+            });
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            RegisterAsync,
+            RegisterAsync);
+
+        Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], answers);
+        Assert.Equal(
+            1L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM webhook_subscriptions WHERE is_active", cancellationToken: Ct));
+        Assert.Equal(1L, await EntriesAsync("webhook.created"));
+
+        Task<HttpResponseMessage> RegisterAsync() =>
+            fixture.Key.PostRawAsync(
+                client,
+                "/api/v1/webhooks",
+                """{"url": "http://127.0.0.1/hooks", "event_types": ["link.quarantined"]}""",
+                Ct);
+    }
+
+    [RequiresDockerFact]
+    public async Task TwoTenantsWithOneSlugAtTheSameMoment_TheSecondIsRefused()
+    {
+        Fixture fixture = await SeedAsync("race-slugs");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string refusal = string.Empty;
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            ProvisionAsync,
+            async () =>
+            {
+                HttpResponseMessage response = await ProvisionAsync();
+                refusal = await response.Content.ReadAsStringAsync(Ct);
+
+                return response;
+            });
+
+        Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], answers);
+        Assert.Contains(ProblemCodes.Base + "tenant-slug-taken", refusal, StringComparison.Ordinal);
+        Assert.Equal(1L, await EntriesAsync("tenant.created"));
+
+        Task<HttpResponseMessage> ProvisionAsync() =>
+            fixture.Key.PostRawAsync(client, "/api/v1/tenants", """{"slug": "raced-slug", "name": "Raced"}""", Ct);
+    }
+
     /// <summary>
     /// Runs a statement in a transaction of its own, starts the calls in turn behind it, and commits the
     /// statement when all of them wait for a lock.
@@ -374,7 +517,7 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         return new HttpResponseMessage((HttpStatusCode)Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode!.Value);
     }
 
-    private async Task<Fixture> SeedAsync(string name)
+    private async Task<Fixture> SeedAsync(string name, Action<Dictionary<string, string?>>? configure = null)
     {
         string host = TestSeed.UniqueHost(name);
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
@@ -385,6 +528,7 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
             {
                 settings["Kyberware:Control:InstanceTenantId"] = tenantId.ToString();
                 settings["Kyberware:Control:RequireDomainOwnershipVerification"] = "true";
+                configure?.Invoke(settings);
             },
             replaceServices: services => services.AddSingleton<IDnsTxtResolver>(_dns));
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);

@@ -10,7 +10,7 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record UpdateTenantRequest
 {
-    /// <summary>New display name.</summary>
+    /// <summary>New display name: 1 to 200 characters, without control characters.</summary>
     public string? Name { get; init; }
 
     /// <summary>

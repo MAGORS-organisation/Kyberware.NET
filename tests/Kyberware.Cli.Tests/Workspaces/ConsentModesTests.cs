@@ -36,8 +36,8 @@ public sealed class ConsentModesTests
     }
 
     [Theory]
-    [InlineData("off", "click counts only; nothing about visitors is stored")]
-    [InlineData("aggregate_only", "counts by country, device and OS; no install is matched to a click")]
+    [InlineData("off", "clicks are counted without data about the visitor; nothing from your apps is stored")]
+    [InlineData("aggregate_only", "clicks are stored with country, device and a hash of the IP address; no install is matched to a click")]
     [InlineData("full", "installs are matched to clicks for visitors who consent (deferred deep linking)")]
     [InlineData("Full", "installs are matched to clicks for visitors who consent (deferred deep linking)")]
     public void Each_mode_has_its_meaning(string mode, string meaning)
@@ -52,8 +52,10 @@ public sealed class ConsentModesTests
     }
 
     [Theory]
-    [InlineData("off", "off · click counts only; nothing about visitors is stored")]
-    [InlineData("aggregate_only", "aggregate_only · counts by country, device and OS; no install is matched to a click")]
+    [InlineData("off", "off · clicks are counted without data about the visitor; nothing from your apps is stored")]
+    [InlineData(
+        "aggregate_only",
+        "aggregate_only · clicks are stored with country, device and a hash of the IP address; no install is matched to a click")]
     [InlineData("full", "full · installs are matched to clicks for visitors who consent (deferred deep linking)")]
     [InlineData("strict", "strict")]
     [InlineData("str‮ict", "str�ict")]

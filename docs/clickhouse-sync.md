@@ -3,7 +3,7 @@
 **Target audience:** System Administrators and Data Engineers
 
 **Prerequisites:**
-- A running Kyberware deployment (`1.0.0-a2`) with PostgreSQL 16 or newer (`postgres:19` by default).
+- A running Kyberware deployment (`1.0.0-a3`) with PostgreSQL 16 or newer (`postgres:19` by default).
 - ClickHouse Server 24.3 or newer reachable from `kyberware-control` over HTTP (`8123/TCP`).
 - Network connectivity from ClickHouse (or your CDC worker) to PostgreSQL (`5432/TCP`).
 
@@ -261,12 +261,12 @@ For deployments above roughly 50 million events per month — or when you retain
 
 ## 3. Point `kyberware-control` to ClickHouse
 
-> **WARNING — PostgreSQL Partition Maintenance Stops Automatically:** When you set `Kyberware:Analytics:Provider` to `clickhouse`, `kyberware-control` switches `IRetentionService` to `ProviderManagedRetentionService` and stops running its built-in PostgreSQL partition creation and pruning loop. Because `kyberware-edge` and `kyberware-control` still write raw `click_events` and `sdk_events` to PostgreSQL, you **must** either use the shipped `Dockerfile.postgres` image with `pg_partman` active or schedule a daily PostgreSQL job running `SELECT kyberware_click_events_maintain(30); SELECT kyberware_sdk_events_maintain(30);` so future daily partitions exist.
+> **WARNING — PostgreSQL Partition Maintenance Stops Automatically:** When you set `Kyberware:Analytics:Provider` to `clickhouse`, `kyberware-control` switches `IRetentionService` to `ProviderManagedRetentionService` and stops running its built-in PostgreSQL partition creation and pruning loop. Because `kyberware-edge` and `kyberware-control` still write raw `click_events` and `sdk_events` to PostgreSQL, you **must** either use the shipped `Dockerfile.postgres` image with `pg_partman` active or schedule a daily PostgreSQL job running `SELECT kyberware_click_events_maintain(7, 30); SELECT kyberware_sdk_events_maintain(7, 30);` so future daily partitions exist. The first number is the number of days for which the job makes partitions in advance. The second number is the number of days that raw events stay in PostgreSQL: the job drops older partitions. Without a second number, raw events stay for 180 days, and `pg_partman` also keeps them for 180 days. `Kyberware:Privacy:Retention:RawDays` does not apply to PostgreSQL with this provider.
 
 ### Docker Compose
 
 1. Set `KYBERWARE_ANALYTICS_PROVIDER=clickhouse` in `deploy/.env`.
-2. Add `ConnectionStrings__ClickHouse` to `kyberware-control` (for example in a dedicated `docker-compose.clickhouse.yml` passed with `-f`):
+2. Add `ConnectionStrings__ClickHouse` to `kyberware-control` in `deploy/docker-compose.override.yml`. If you do not have this file, make it. Docker Compose reads it with each command that has no `-f` option:
    ```yaml
    services:
      kyberware-control:
@@ -274,7 +274,8 @@ For deployments above roughly 50 million events per month — or when you retain
          Kyberware__Analytics__Provider: clickhouse
          ConnectionStrings__ClickHouse: "Host=clickhouse.example.internal;Port=8123;Database=kyberware_analytics;Username=kyberware_reader;Password=REPLACE_ME"
    ```
-3. Recreate `kyberware-control`: `docker compose -f docker-compose.yml -f docker-compose.clickhouse.yml up -d kyberware-control`.
+3. If you have a `docker-compose.clickhouse.yml` from an earlier version of this guide, move its content to `docker-compose.override.yml`. Without this content, the control plane does not start.
+4. Recreate `kyberware-control`: `docker compose up -d kyberware-control`.
 
 ### Kubernetes (Helm)
 

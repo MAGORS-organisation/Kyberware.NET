@@ -34,6 +34,7 @@ public sealed class AppRulesTests
 
         CliException exception = Assert.Throws<CliException>(() => AppRules.StoreUrl(app));
 
+        Assert.Null(AppRules.TryStoreUrl(app));
         Assert.Equal(ExitCodes.InvalidData, exception.ExitCode);
         Assert.Equal("The iOS app com.example.shop has no store URL, so a rule cannot send visitors to the App Store.", exception.Message);
         Assert.Equal("Set its store URL with `kyberware apps edit 3f2b8c1e-0000-4000-8000-0000000000a1 --store-url <url>`.", exception.Hint);

@@ -7,7 +7,7 @@ It does three things:
 - reports App Link opens;
 - batches events.
 
-MIT-licensed. Version `1.0.0-a2`, an alpha. Requires Android 7.0 (API 24) or later, and Kotlin 2.4
+MIT-licensed. Version `1.0.0-a3`, an alpha. Requires Android 7.0 (API 24) or later, and Kotlin 2.4
 or later in your app. Android Gradle plugin 9.0 to 9.5 uses Kotlin 2.2.10 by default. With these
 versions, use a newer Kotlin version: raise the version of the Kotlin plugin that your app already
 applies (for example the Compose plugin), or add `org.jetbrains.kotlin:kotlin-gradle-plugin` to the
@@ -24,7 +24,7 @@ Maven repository. You need:
 
 ```sh
 cd sdk/android
-gradle :kyberware-sdk:publishToMavenLocal -Pkyberware.sdk.version=1.0.0-a2
+gradle :kyberware-sdk:publishToMavenLocal -Pkyberware.sdk.version=1.0.0-a3
 ```
 
 Then add it to your app:
@@ -34,7 +34,7 @@ Then add it to your app:
 dependencyResolutionManagement { repositories { mavenLocal(); google(); mavenCentral() } }
 
 // app/build.gradle.kts
-dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-a2") }
+dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-a3") }
 ```
 
 ## Use
@@ -73,7 +73,7 @@ lifecycleScope.launch {
 ```
 
 A match needs two things:
-- the tenant in consent mode `full`;
+- the tenant in consent mode `full`, and no stricter consent mode on the domain of the link;
 - the user's attribution consent on the click (the interstitial asks for it) and in the app.
 
 Otherwise `resolve()` answers without a match.
@@ -104,9 +104,23 @@ paths.
 - **Events:** every event other than `link_open` is dropped at `track` time until analytics consent
   is given (`KyberwareConsent`). This is the default; `requireAnalyticsConsentForEvents(false)` turns
   it off.
-- **App Link opens:** a `link_open` is reported whatever the consent state, as a first-party
-  measurement of your own link. The server records it as a direct open.
-- **Attribution:** a resolve without attribution consent is answered without a match.
+- **App Link opens:** a `link_open` is reported whatever the consent state, also after a refusal, as a
+  first-party measurement of your own link. The server records it as a direct open, unless the consent
+  mode of the tenant or of the domain of the link is `off`.
+- **Installation ID:** `initialize` creates a random installation ID and keeps it in the private storage
+  of the app, whatever the consent state. The SDK sends this ID with its requests.
+- **Attribution:** a resolve without attribution consent is answered without a match. It still sends the
+  installation ID, the platform, the versions of the app and of Android, the consent decision, and a claim
+  code or a login key that you pass.
+- **Nothing before consent:** if you need the consent of the user for the installation ID or for
+  `link_open`, call `initialize` only after the user agrees, and not at all after a refusal. Until then,
+  the SDK stores nothing and sends nothing, `Kyberware.isInitialized` is `false`, and the other calls
+  throw. An App Link that started the app before is then reported when you pass its intent to
+  `handleIntent`.
+- **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
+  installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
+  the app sends, except the installation ID in its rate limits, for one hour at most by default. In the
+  other modes, it stores the installation ID, the platform, the app version and the events.
 - **Device signals:** they are attached only when `probabilisticSignals(true)` is set and attribution
   consent was given.
 - **Install referrer:** read through Google Play's Install Referrer library.

@@ -19,6 +19,12 @@ public sealed class KyberwarePersistenceOptions
     public const string ConnectionStringName = "Postgres";
 
     /// <summary>
+    /// Table EF Core records applied migrations in. Not a setting: the migration bundle reads no configuration of
+    /// this section, so a service with another name would look at a table that nobody writes.
+    /// </summary>
+    public const string MigrationsHistoryTable = "__kyberware_migrations_history";
+
+    /// <summary>
     /// Timeout for a single command, in seconds. Control-plane work only; the resolve path does not
     /// use this context.
     /// </summary>
@@ -62,11 +68,6 @@ public sealed class KyberwarePersistenceOptions
     /// </summary>
     [Range(5, 3600)]
     public int WebhookLeaseSeconds { get; set; } = 60;
-
-    /// <summary>Table EF Core records applied migrations in.</summary>
-    [Required]
-    [StringLength(63, MinimumLength = 1)]
-    public string MigrationsHistoryTable { get; set; } = "__kyberware_migrations_history";
 
     /// <summary>
     /// Upper bound of the control-plane EF Core Npgsql connection pool. Explicit so total

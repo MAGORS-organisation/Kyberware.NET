@@ -4,6 +4,8 @@ using Kyberware.Control.Identity;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
+using StackExchange.Redis;
+
 using Xunit;
 
 namespace Kyberware.UnitTests.Control;
@@ -100,6 +102,37 @@ public sealed class CredentialCacheTests
 
         subscriber.ApplyMessage("app:" + appId.ToString("D"));
         Assert.False(cache.TryGet("sdk", "k2", out string? _));
+    }
+
+    /// <summary>Without Valkey, a replica hears about a revocation late. That must not turn its shutdown into an error.</summary>
+    [Fact]
+    public async Task SubscriberStop_WhileSubscribingToAnUnreachableValkey_DoesNotFault()
+    {
+        ConfigurationOptions options = new()
+        {
+            AbortOnConnectFail = false,
+            ConnectTimeout = 100,
+            ConnectRetry = 0,
+
+            // The subscription waits this long for a connection before it fails.
+            SyncTimeout = 1000,
+            AsyncTimeout = 1000,
+        };
+        options.EndPoints.Add("127.0.0.1", 1);
+
+        using KyberwareCredentialCache cache = CreateCache(new ControlTestClock(Now));
+        await using ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync(options);
+        using CredentialCacheInvalidationSubscriber subscriber = new(
+            cache,
+            NullLogger<CredentialCacheInvalidationSubscriber>.Instance,
+            redis);
+
+        // The stop comes while the subscription still waits, so it fails only after the stopping token is cancelled.
+        await subscriber.StartAsync(TestContext.Current.CancellationToken);
+        await Task.Delay(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken);
+        await subscriber.StopAsync(TestContext.Current.CancellationToken);
+
+        Assert.Null(await Record.ExceptionAsync(() => subscriber.ExecuteTask!));
     }
 
     private static KyberwareCredentialCache CreateCache(TimeProvider clock) => new(

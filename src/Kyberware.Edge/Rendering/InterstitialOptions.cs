@@ -8,8 +8,9 @@ namespace Kyberware.Edge.Rendering;
 /// </summary>
 /// <remarks>
 /// The section is named after the interstitial because that is the page the operator thinks about, but
-/// the branding, the language default and the appeal contact belong to all of them: a 410 page that
-/// does not look like the link the user just clicked is worse than useless.
+/// the branding and the appeal contact belong to all of them: a 410 page that does not look like the
+/// link the user just clicked is worse than useless. The language is not configured: a page for a
+/// visitor follows the <c>Accept-Language</c> header of its request, and the crawler preview is English.
 /// </remarks>
 public sealed class InterstitialOptions
 {

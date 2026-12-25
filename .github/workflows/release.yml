@@ -392,7 +392,7 @@ jobs:
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
-          version: v4.3.2
+          version: v4.3.3
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -497,6 +497,8 @@ jobs:
         run: |
           docker compose $COMPOSE_FILES pull --quiet
           docker compose $COMPOSE_FILES up -d --no-build --wait --wait-timeout 300
+          # As in security.yml: the control plane must be able to write to the GeoIP volume.
+          docker compose $COMPOSE_FILES exec -T kyberware-control test -w /var/lib/kyberware/geoip
           curl -fsS http://127.0.0.1:8080/healthz && echo " edge healthy"
           curl -fsS http://127.0.0.1:8081/healthz && echo " control healthy"
           curl -fsS http://127.0.0.1:8081/readyz  && echo " control ready"
@@ -506,6 +508,7 @@ jobs:
       - name: Trivy — kyberware-edge as released (hard gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: image
           image-ref: ${{ env.KYBERWARE_EDGE_IMAGE }}
           vuln-type: os,library
@@ -517,6 +520,7 @@ jobs:
       - name: Trivy — kyberware-control as released (hard gate)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
+          version: v0.77.0
           scan-type: image
           image-ref: ${{ env.KYBERWARE_CONTROL_IMAGE }}
           vuln-type: os,library
@@ -882,7 +886,7 @@ jobs:
             echo "Attached: the Kyberware CLI for six platforms with a SHA-256 checksum list, CycloneDX SBOMs (.NET, web SDK), the CBOM, the chart, and a \`.sigstore.json\` bundle for each."
             if [ "$PRERELEASE" = "true" ]; then
               echo
-              echo "Pre-release: \`deploy/docker-compose.yml\` and \`deploy/.env.example\` pin this pre-release (\`KYBERWARE_VERSION=${VERSION%%+*}\`), so a new installation gets these images. To upgrade, first set \`KYBERWARE_VERSION=${VERSION%%+*}\` in your \`deploy/.env\`: this file still has the old version."
+              echo "Pre-release: \`deploy/docker-compose.yml\` and \`deploy/.env.example\` pin this pre-release (\`KYBERWARE_VERSION=${VERSION%%+*}\`), so a new installation gets these images. To upgrade, first make a backup, and move your own changes of \`deploy/docker-compose.yml\` to \`deploy/docker-compose.override.yml\`. Then replace \`deploy/docker-compose.yml\` with the file of this release, and set \`KYBERWARE_VERSION=${VERSION%%+*}\` in your \`deploy/.env\`: both files still have the old version. The complete procedure: [README.md](https://github.com/$REPO/blob/$GITHUB_REF_NAME/README.md#upgrade)."
             fi
             echo
           } > notes.md
@@ -900,7 +904,7 @@ jobs:
 
           Each archive holds one self-contained program, `kyberware` (`kyberware.exe` on Windows), with LICENSE, NOTICE and THIRD-PARTY-NOTICES.txt. It bundles the .NET runtime @RUNTIME@, so no .NET installation is needed. `kyberware-cli-@V@-sha256sums.txt` lists the SHA-256 checksums. Install, sign-in and verification: [docs/cli.md](https://github.com/@REPO@/blob/@TAG@/docs/cli.md#install).
 
-          Linux and macOS (example: Linux x64); verifying needs cosign 3.0 or later:
+          Linux and macOS (example: Linux x64); verifying needs cosign 3.1.6 or later:
 
           ```sh
           curl -fsSLO https://github.com/@REPO@/releases/download/@TAG@/kyberware-cli-@V@-linux-x64.tar.gz

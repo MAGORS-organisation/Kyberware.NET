@@ -21,6 +21,7 @@ public sealed class AccessDeniedTokenTests
         { "create links", nameof(AccessDenied.CreateLinks), "the editor, admin or owner role" },
         { "read webhooks or their deliveries", nameof(AccessDenied.ReadWebhooks), "the admin or owner role" },
         { "add, remove, test or replay webhooks", nameof(AccessDenied.ChangeWebhooks), "the owner role" },
+        { "change the workspace", nameof(AccessDenied.ChangeWorkspace), "the owner role" },
         { "export the workspace", nameof(AccessDenied.ExportWorkspace), "the owner role" },
         { "erase install data", nameof(AccessDenied.EraseInstallData), "the owner role" },
     };

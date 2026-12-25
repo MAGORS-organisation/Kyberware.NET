@@ -73,7 +73,10 @@ public static class FuzzTargets
         _ = SlugPolicy.TryNormalize(candidate, out _);
     }
 
-    /// <summary>Fuzzes the user-agent classifier (the key space is attacker controlled).</summary>
+    /// <summary>
+    /// Fuzzes the user-agent classifier and the selection of the page language (the key space is attacker
+    /// controlled).
+    /// </summary>
     /// <param name="data">Raw bytes from the fuzzer.</param>
     /// <remarks>
     /// The classifier runs compiled regular expressions over a header any client chooses, which is a
@@ -100,6 +103,7 @@ public static class FuzzTargets
         };
 
         _ = Classifier.Classify(request);
+        _ = PageLanguage.Select(candidate);
     }
 
     /// <summary>Fuzzes the <c>routing_rules</c> deserializer and its validator.</summary>

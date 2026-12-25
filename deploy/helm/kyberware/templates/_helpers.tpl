@@ -12,6 +12,7 @@ Config    kyberware.env — ONE environment entry from an ASP.NET Core configura
             {{ include "kyberware.env" (dict "key" "Kyberware:Edge:Cache:L1Seconds" "value" 30) }}
           renders   Kyberware__Edge__Cache__L1Seconds: "30"   (colon → double underscore).
           kyberware.envMap — the same for a whole map (config.extra & co.)
+GeoIP     kyberware.geoIp.path, kyberware.geoIp.claimName — one file on one volume for edge and control
 Network   kyberware.networkPolicy.peers, .postgresPeers, .valkeyPeers, .clickHousePeers
 =============================================================================
 */}}
@@ -233,6 +234,9 @@ pre-install,pre-upgrade
 {{- with .Values.secrets.bootstrapOwnerKey }}
 {{ $.Values.secrets.keys.bootstrapOwnerKey }}: {{ . | quote }}
 {{- end }}
+{{- if and .Values.geoIpUpdate.enabled .Values.geoIpUpdate.accountId }}
+{{ .Values.secrets.keys.geoIpLicenseKey }}: {{ required "secrets.geoIpLicenseKey is required with geoIpUpdate.accountId unless secrets.existingSecret is set" .Values.secrets.geoIpLicenseKey | quote }}
+{{- end }}
 {{- end -}}
 
 {{/*
@@ -291,6 +295,39 @@ meaningful). Integral floats print without an exponent (YAML numbers arrive as f
 {{- define "kyberware.sharedEnv" -}}
 {{- include "kyberware.env" (dict "key" "Kyberware:Telemetry:OtlpEndpoint" "value" .Values.config.telemetry.otlpEndpoint) -}}
 {{- include "kyberware.envMap" (dict "map" .Values.config.extra) -}}
+{{- end -}}
+
+{{/* ---- GeoIP database ---------------------------------------------------------------------- */}}
+
+{{/*
+kyberware.geoIp.path — the database file, the same one for both services: the edge reads it and, with
+geoIpUpdate.enabled, the control plane writes it. The refresh always has a file, so an empty path gets a
+default there; without the refresh, empty means "no GeoIP".
+*/}}
+{{- define "kyberware.geoIp.path" -}}
+{{- $geoIp := .Values.edge.config.geoIp -}}
+{{- if .Values.geoIpUpdate.enabled -}}
+{{- $directory := printf "%s/" (trimSuffix "/" $geoIp.mountPath) -}}
+{{- $path := default (printf "%sgeoip.mmdb" $directory) $geoIp.path -}}
+{{- if or (not (hasPrefix $directory $path)) (hasSuffix "/" $path) -}}
+{{- fail "edge.config.geoIp.path must be a file below edge.config.geoIp.mountPath when geoIpUpdate.enabled=true" -}}
+{{- end -}}
+{{- $path -}}
+{{- else -}}
+{{- $geoIp.path -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+kyberware.geoIp.claimName — the claim with this file: the operator's own, or the one geoip-pvc.yaml renders
+for the refresh. Renders nothing when there is no such volume.
+*/}}
+{{- define "kyberware.geoIp.claimName" -}}
+{{- if .Values.edge.config.geoIp.existingClaim -}}
+{{- .Values.edge.config.geoIp.existingClaim -}}
+{{- else if .Values.geoIpUpdate.enabled -}}
+{{- printf "%s-geoip" (include "kyberware.fullname" .) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
 {{- end -}}
 
 {{/* ---- network policy peers ---------------------------------------------------------------- */}}

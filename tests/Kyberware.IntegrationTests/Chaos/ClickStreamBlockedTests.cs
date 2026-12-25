@@ -91,7 +91,11 @@ public sealed class ClickStreamBlockedTests(KyberwareInfrastructureFixture infra
         Assert.True(lost.Of("channel_full") > 0);
 
         // Not one line per lost click, which is what buries a log when it is needed most.
-        Assert.InRange(log.AboutDroppedClicks.Count, 1, 3);
+        Assert.InRange(
+            log.Lines.Count(line => line.Contains("dropped", StringComparison.OrdinalIgnoreCase)
+                                    && line.Contains("click event", StringComparison.OrdinalIgnoreCase)),
+            1,
+            3);
     }
 
     private Task<long> StoredAsync(long linkId) =>
@@ -133,39 +137,5 @@ public sealed class ClickStreamBlockedTests(KyberwareInfrastructureFixture infra
         internal long Of(string reason) => _byReason.GetValueOrDefault(reason);
 
         public void Dispose() => _listener.Dispose();
-    }
-
-    /// <summary>Keeps the warnings of the host.</summary>
-    private sealed class WarningLog : ILoggerProvider, ILogger
-    {
-        private readonly ConcurrentQueue<string> _warnings = new();
-
-        internal IReadOnlyList<string> AboutDroppedClicks =>
-            [.. _warnings.Where(line => line.Contains("dropped", StringComparison.OrdinalIgnoreCase)
-                                        && line.Contains("click event", StringComparison.OrdinalIgnoreCase))];
-
-        public ILogger CreateLogger(string categoryName) => this;
-
-        public IDisposable? BeginScope<TState>(TState state)
-            where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
-
-        public void Log<TState>(
-            LogLevel logLevel,
-            EventId eventId,
-            TState state,
-            Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(logLevel))
-            {
-                _warnings.Enqueue(formatter(state, exception));
-            }
-        }
-
-        public void Dispose()
-        {
-        }
     }
 }

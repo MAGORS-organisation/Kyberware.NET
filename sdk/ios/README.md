@@ -6,7 +6,10 @@ It does three things:
 - reports Universal Link opens;
 - batches events.
 
-MIT-licensed. Version `1.0.0-a2`, an alpha. iOS 15 or later, Swift 6.
+MIT-licensed. Version `1.0.0-a3`, an alpha. iOS 15 or later, Swift 6.
+
+Xcode 16.4 or later builds the package. The App Store accepts only apps that are built with the iOS 26 SDK or later,
+so use Xcode 26 or later for your releases.
 
 ## Install
 
@@ -14,7 +17,7 @@ Add the package with Swift Package Manager. In Xcode use **File › Add Package 
 the repository URL, or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/MAGORS-organisation/Kyberware.NET", exact: "1.0.0-a2"),
+.package(url: "https://github.com/MAGORS-organisation/Kyberware.NET", exact: "1.0.0-a3"),
 ```
 
 Then depend on the product `KyberwareSDK`. The manifest at the repository root builds only the SDK
@@ -58,7 +61,7 @@ if !alreadyDelivered, link.isDeterministic, let path = link.link?.deeplinkPath {
 ```
 
 A match needs two things:
-- the tenant in consent mode `full`;
+- the tenant in consent mode `full`, and no stricter consent mode on the domain of the link;
 - the user's attribution consent on the click (the interstitial asks for it) and in the app.
 
 Otherwise `resolve()` answers without a match.
@@ -88,9 +91,22 @@ Apple fetches that file only over HTTPS with a publicly trusted certificate.
 
 - **Events:** every event other than `link_open` is dropped until analytics consent is given
   (`updateConsent(_:)`). This is the default; `gateEventsOnAnalyticsConsent: false` turns it off.
-- **Universal Link opens:** a `link_open` is reported whatever the consent state, as a first-party
-  measurement of your own link. The server records it as a direct open.
-- **Attribution:** a resolve without attribution consent is answered without a match.
+- **Universal Link opens:** a `link_open` is reported whatever the consent state, also after a refusal,
+  as a first-party measurement of your own link. The server records it as a direct open, unless the
+  consent mode of the tenant or of the domain of the link is `off`.
+- **Installation ID:** `configure` creates a random installation ID and keeps it in the Keychain,
+  whatever the consent state. The SDK sends this ID with its requests.
+- **Attribution:** a resolve without attribution consent is answered without a match. It still sends the
+  installation ID, the platform, the versions of the app and of iOS, the consent decision, and a claim
+  code or a login key that you pass.
+- **Nothing before consent:** if you need the consent of the user for the installation ID or for
+  `link_open`, call `configure` only after the user agrees, and not at all after a refusal. Until then,
+  the SDK stores nothing and sends nothing, and `Kyberware.shared` throws `notConfigured`. Route the
+  Universal Links yourself for that time.
+- **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
+  installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
+  the app sends, except the installation ID in its rate limits, for one hour at most by default. In the
+  other modes, it stores the installation ID, the platform, the app version and the events.
 - **Device signals:** attached only when probabilistic matching is enabled and attribution consent
   was given.
 - **Privacy manifest:** the package ships `PrivacyInfo.xcprivacy`.
@@ -107,4 +123,5 @@ cd sdk/ios
 xcodebuild build -scheme KyberwareSDK -destination 'generic/platform=iOS Simulator'
 ```
 
-The workflow also runs the tests on a simulator; see it for the exact destination.
+The workflow builds the package with Xcode 16.4 and with Xcode 26.3, and runs the tests with Xcode 26.3 on a simulator;
+see it for the exact destination.

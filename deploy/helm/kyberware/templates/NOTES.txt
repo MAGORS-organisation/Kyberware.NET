@@ -52,7 +52,7 @@ Ingress is disabled: expose the Services yourself and keep /.well-known/* free o
    sign in. Generate a key and upgrade; the control plane provisions on its next start:
 
      key="$(printf 'kyberware_%s_%s' "$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 8)" "$(LC_ALL=C tr -dc A-Za-z0-9 </dev/urandom | head -c 43)")"
-     helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} --reuse-values --set secrets.bootstrapOwnerKey="$key"
+     helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} --reset-then-reuse-values --set secrets.bootstrapOwnerKey="$key"
 {{- else if .Values.secrets.existingSecret }}
 
    Secret "{{ .Values.secrets.existingSecret }}" must carry "{{ .Values.secrets.keys.bootstrapOwnerKey }}" on the first start, or nothing
@@ -68,7 +68,8 @@ Ingress is disabled: expose the Services yourself and keep /.well-known/* free o
 
    NOTE: neither control.config.instanceTenantId nor control.config.allowTenantSelfService is
    set, so only owners of the bootstrap tenant may manage tenants (nobody, if Kyberware:Bootstrap:Enabled
-   is off or the bootstrap never provisioned that tenant).
+   is off or the bootstrap never provisioned that tenant). An owner can always change the name and the
+   consent mode of its own tenant, without either setting.
 {{- end }}
 {{- $postgresPeers := include "kyberware.networkPolicy.postgresPeers" . | trim }}
 {{- $valkeyPeers := include "kyberware.networkPolicy.valkeyPeers" . | trim }}
@@ -126,10 +127,23 @@ case, and with control.config.analytics.provider=clickhouse, schedule
 with their defaults they keep 7 days ahead and drop partitions older than 180 days.
 {{- end }}
 {{- end }}
-{{- if not .Values.edge.config.geoIp.path }}
+{{- if .Values.geoIpUpdate.enabled }}
+
+NOTE — GeoIP refresh: the control plane writes {{ include "kyberware.geoIp.path" . }} to the volume claim
+"{{ include "kyberware.geoIp.claimName" . }}". The edge and control pods start only when this claim is bound, and uid 1654
+must be able to write to it:
+     kubectl -n {{ .Release.Namespace }} get pvc {{ include "kyberware.geoIp.claimName" . }}
+     kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=control \
+       --prefix --tail=-1 | grep -A2 GeoIpUpdateWorker
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.control.restrictEgress }}
+
+WARNING — networkPolicy.control.restrictEgress is on: the control plane reaches the GeoIP source only when
+networkPolicy.control.extraEgress has an entry for it (TCP 443).
+{{- end }}
+{{- else if not .Values.edge.config.geoIp.path }}
 
 NOTE — no GeoIP database (edge.config.geoIp.path is empty): country stays null and geo rules
-fall through to their default rule.
+fall through to their default rule. geoIpUpdate.enabled lets the control plane download one.
 {{- end }}
 
 Back up Kyberware:Crypto:MasterSecret and the edge secret (secrets.edgeSecret) together with the

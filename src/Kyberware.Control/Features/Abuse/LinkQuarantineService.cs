@@ -43,7 +43,7 @@ public sealed class LinkQuarantineService
     private readonly AbuseMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<LinkQuarantineService> _logger;
-    private readonly ILinkCacheInvalidator? _cacheInvalidator;
+    private readonly EdgeCaches _caches;
 
     /// <summary>Creates the service.</summary>
     /// <param name="reports">Report and quarantine storage.</param>
@@ -52,7 +52,7 @@ public sealed class LinkQuarantineService
     /// <param name="metrics">Instruments.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="logger">Logger.</param>
-    /// <param name="cacheInvalidator">Cache invalidator seam.</param>
+    /// <param name="caches">Drops what the edge nodes hold of the link.</param>
     public LinkQuarantineService(
         AbuseRepository reports,
         AuditLogWriter audit,
@@ -60,7 +60,7 @@ public sealed class LinkQuarantineService
         AbuseMetrics metrics,
         TimeProvider timeProvider,
         ILogger<LinkQuarantineService> logger,
-        ILinkCacheInvalidator? cacheInvalidator = null)
+        EdgeCaches caches)
     {
         ArgumentNullException.ThrowIfNull(reports);
         ArgumentNullException.ThrowIfNull(audit);
@@ -68,6 +68,7 @@ public sealed class LinkQuarantineService
         ArgumentNullException.ThrowIfNull(metrics);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(caches);
 
         _reports = reports;
         _audit = audit;
@@ -75,7 +76,7 @@ public sealed class LinkQuarantineService
         _metrics = metrics;
         _timeProvider = timeProvider;
         _logger = logger;
-        _cacheInvalidator = cacheInvalidator;
+        _caches = caches;
     }
 
     /// <summary>Withdraws a link from service.</summary>
@@ -108,19 +109,11 @@ public sealed class LinkQuarantineService
                 token),
             cancellationToken);
 
+        await DropCachesAsync(link);
+
         if (!changed)
         {
             return false;
-        }
-
-        if (_cacheInvalidator is not null)
-        {
-            if (!string.IsNullOrEmpty(link.Host) && !string.IsNullOrEmpty(link.Slug))
-            {
-                await _cacheInvalidator.InvalidateLinkAsync(link.Host, link.Slug, cancellationToken);
-            }
-
-            await _cacheInvalidator.InvalidateTenantAsync(link.TenantId, cancellationToken);
         }
 
         _metrics.QuarantineDecision("quarantine", actor.ActorId is null ? "system" : "operator");
@@ -160,19 +153,11 @@ public sealed class LinkQuarantineService
                 token),
             cancellationToken);
 
+        await DropCachesAsync(link);
+
         if (!changed)
         {
             return false;
-        }
-
-        if (_cacheInvalidator is not null)
-        {
-            if (!string.IsNullOrEmpty(link.Host) && !string.IsNullOrEmpty(link.Slug))
-            {
-                await _cacheInvalidator.InvalidateLinkAsync(link.Host, link.Slug, cancellationToken);
-            }
-
-            await _cacheInvalidator.InvalidateTenantAsync(link.TenantId, cancellationToken);
         }
 
         _metrics.QuarantineDecision("release", actor.ActorId is null ? "system" : "operator");
@@ -186,6 +171,23 @@ public sealed class LinkQuarantineService
         }
 
         return true;
+    }
+
+    /// <summary>Drops what the edge nodes hold of a link.</summary>
+    /// <param name="link">The link that was acted on.</param>
+    /// <returns>A task that completes when the edge nodes have been told, or when that has failed.</returns>
+    /// <remarks>
+    /// Also when the link was in this state before. The same decision once more can reach the caches that the
+    /// first missed.
+    /// </remarks>
+    private async Task DropCachesAsync(LocatedLink link)
+    {
+        if (!string.IsNullOrEmpty(link.Host) && !string.IsNullOrEmpty(link.Slug))
+        {
+            await _caches.DropLinkAsync(link.Host, link.Slug);
+        }
+
+        await _caches.DropTenantAsync(link.TenantId);
     }
 
     /// <summary>

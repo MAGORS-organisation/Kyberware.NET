@@ -73,6 +73,30 @@ public sealed class ValkeyRateLimitStoreTests
         Assert.Equal(callsAtTrip + 1, state.Calls);
     }
 
+    [Theory]
+    [InlineData(typeof(InvalidOperationException))]
+    [InlineData(typeof(TaskCanceledException))]
+    public async Task AConnectionThatTheClientGivesUp_IsAFailureOfValkey_AndNotOfTheRequest(Type failure)
+    {
+        // The client closes a connection that does not answer, and the commands in it end with one of these. Every
+        // redirect asks whether its network is banned, so a visitor got a 500.
+        (IConnectionMultiplexer redis, MockRedisState state) = MockRedis.Create();
+        state.ExceptionToThrow = (Exception)Activator.CreateInstance(failure)!;
+        CancellationToken ct = TestContext.Current.CancellationToken;
+
+        Assert.Null(await Store().IsBannedAsync("nf:test", ct));
+        Assert.Null(await Store().GetCounterAsync("nf:test", ct));
+        Assert.Null(await Store().TryAcquireTokenBucketAsync("nf:test", 2, 2, TimeSpan.FromMinutes(1), 1, ct));
+        await Store().SetBanAsync("nf:test", TimeSpan.FromMinutes(15), ct);
+
+        ValkeyRateLimitStore store = Store();
+        _ = await store.IsBannedAsync("nf:test", ct);
+        Assert.False(store.IsAvailable);
+
+        // A new one each time, because a store that failed does not ask Valkey again for five seconds.
+        ValkeyRateLimitStore Store() => new(new CryptoTestClock(Now), NullLogger<ValkeyRateLimitStore>.Instance, redis);
+    }
+
     [Fact]
     public async Task NotFoundEnumerationGuard_SharesTokenBucketAndShadowBanAcrossReplicas()
     {
