@@ -6,8 +6,8 @@ namespace Kyberware.Cli.Links;
 internal static class LinkGuards
 {
     /// <summary>
-    /// Stops a write to a quarantined link, which the server answers with 404 for <c>PATCH</c>,
-    /// archive and <c>DELETE</c>.
+    /// Stops a write to a quarantined link, which the server answers with 409 <c>link-quarantined</c> for
+    /// <c>PATCH</c>, archive and <c>DELETE</c>.
     /// </summary>
     /// <param name="link">The link as resolved.</param>
     /// <exception cref="CliException">

@@ -102,6 +102,24 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task ALinkQuarantinedWhileItIsDeleted_Stays()
+    {
+        Fixture fixture = await SeedAsync("race-quarantined");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            "UPDATE links SET quarantined_at = now() WHERE tenant_id = $1 AND id = $2",
+            [fixture.TenantId, fixture.LinkId],
+            () => DeleteLinkAsync(fixture, client));
+
+        Assert.Equal([HttpStatusCode.Conflict], answers);
+        Assert.Equal(
+            1L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE id = $1", [fixture.LinkId], Ct));
+        Assert.Equal(0L, await EntriesAsync("link.deleted"));
+    }
+
+    [RequiresDockerFact]
     public async Task ALinkThatIsReportedWhileItIsDeleted_StaysWithItsReport()
     {
         Fixture fixture = await SeedAsync("race-report");

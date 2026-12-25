@@ -54,6 +54,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- privacy -->
 
+- **Control plane (`kyberware-control`), links:** `PATCH /api/v1/links/{id}`,
+  `POST /api/v1/links/{id}/archive` and `DELETE /api/v1/links/{id}` answer `409` with the type
+  `link-quarantined` when a link of your tenant is in quarantine. Before, they answered `404`,
+  although `GET` shows this link. If your client expects `404` here, change it. A link of another
+  tenant still gets `404`.
 - **Database:** a migration adds the column `first_click_at` to the table `domains`. It does not
   rewrite the table. The `migrate` service of Docker Compose and the migration job of the Helm chart
   apply it. Let a running backup (`pg_dump`) end before you upgrade: the migration waits for it, and
