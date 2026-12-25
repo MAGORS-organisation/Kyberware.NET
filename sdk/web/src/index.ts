@@ -166,14 +166,20 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   let banner: SmartBannerHandle | null = null;
   let destroyed = false;
 
+  const forget = (): void => {
+    installId.clear();
+    session.remove(RESOLVE_CACHE_KEY);
+  };
+
   const unsubscribe = consent.onChange((state) => {
     installId.reconcile();
     if (!state.analytics) queue.clear();
-    if (!state.attribution) {
-      installId.clear();
-      session.remove(RESOLVE_CACHE_KEY);
-    }
+    if (!state.attribution) forget();
   });
+
+  // An earlier page can have stored both, and no change of the consent reports it here: the site
+  // passes the decision of its own consent tool, or a second tab still had the old decision.
+  if (!consent.canPersistInstallId()) forget();
 
   const readCache = (id: string): ResolveResult | null => {
     const entry = readJson<ResolveCacheEntry>(session, RESOLVE_CACHE_KEY);

@@ -88,6 +88,40 @@ describe('consent gates', () => {
     expect(localStorage.getItem('kyberware.install_id')).toBeNull();
   });
 
+  it.each([
+    ['the consent tool of the site reports a refusal', { consent: { analytics: false, attribution: false } }],
+    ['no decision is known yet', {}],
+  ])('deletes the id and the answer of an earlier page at the start when %s', async (_, options) => {
+    // This site passes the decision on each page and never calls setConsent(), so no decision is stored.
+    const earlier = client({ consent: { attribution: true } });
+    await earlier.kyberware.resolve();
+    expect(Object.keys(localStorage)).toEqual(['kyberware.install_id']);
+    expect(Object.keys(sessionStorage)).toEqual(['kyberware.resolve']);
+
+    const { kyberware, calls } = client(options);
+
+    expect(kyberware.getInstallId()).toBeNull();
+    expect(localStorage).toHaveLength(0);
+    expect(sessionStorage).toHaveLength(0);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('deletes an id at the start that a second tab stored again after the withdrawal', async () => {
+    const first = client();
+    first.kyberware.setConsent({ attribution: true });
+    const second = client();
+    await second.kyberware.resolve();
+    first.kyberware.setConsent({ attribution: false });
+    // The second tab still has the old decision in memory.
+    await second.kyberware.resolve();
+    expect(localStorage.getItem('kyberware.install_id')).not.toBeNull();
+
+    client();
+
+    expect(Object.keys(localStorage)).toEqual(['kyberware.consent']);
+    expect(sessionStorage).toHaveLength(0);
+  });
+
   it('with analytics consent alone, events carry an id that lives only in this page', async () => {
     const { kyberware, calls } = client({}, () => jsonResponse(202, { accepted: 1, rejected: 0 }));
     kyberware.setConsent({ analytics: true });
