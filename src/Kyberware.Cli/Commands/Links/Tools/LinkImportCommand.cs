@@ -700,8 +700,7 @@ internal sealed class LinkImportCommand
             {
                 return string.Create(
                     CultureInfo.InvariantCulture,
-                    $"A custom slug must be {SlugPolicy.MinCustomLength} to {SlugPolicy.GeneratedLength - 1} characters, "
-                        + $"or at least {SlugPolicy.GeneratedLength + 1}, so that it cannot be confused with a generated one.");
+                    $"A custom slug must be {SlugPolicy.MinCustomLength} to {SlugPolicy.MaxLength} characters.");
             }
         }
 

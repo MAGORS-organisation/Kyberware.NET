@@ -44,7 +44,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- tenants -->
 
-<!-- firebase -->
+- **Control plane (`kyberware-control`), links:** a custom slug can have exactly 8 letters and digits,
+  for example `download`. Before, the control plane refused it. The dry run of `kyberware links import`
+  has the same rule.
 
 <!-- keys -->
 

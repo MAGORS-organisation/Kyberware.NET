@@ -4928,7 +4928,7 @@
               "null",
               "string"
             ],
-            "description": "Custom slug. Omit to have one generated (8 base62 characters). A custom\r\n            slug must be distinguishable from the generated shape, so 3 to 7 or 9 or more characters."
+            "description": "Custom slug, 3 to 64 characters of `a-z`, `0-9`, `-` and `_`. Omit to\r\n            have one generated (8 base62 characters)."
           },
           "title": {
             "type": [
