@@ -95,7 +95,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- geoip -->
 
-<!-- languages -->
+- **Edge node (`kyberware-edge`), redirect in place of the interstitial**, only with
+  `Kyberware:Edge:Interstitial:Enabled=false`: this redirect now has the header
+  `Cache-Control: no-store`, like every other redirect of a short link. Before, a cache in front of the
+  edge node could keep the answer to one visitor and give it to others, with the click identifier and
+  the app store of the first visitor. If your cache keeps redirects, clear it after the upgrade.
 
 <!-- privacy -->
 

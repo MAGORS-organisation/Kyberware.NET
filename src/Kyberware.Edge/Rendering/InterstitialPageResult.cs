@@ -109,9 +109,16 @@ internal sealed class InterstitialPageResult : HtmlPageResult
     {
         ArgumentNullException.ThrowIfNull(httpContext);
 
-        return ResolveOptions(httpContext).Enabled
-            ? base.ExecuteAsync(httpContext)
-            : Results.Redirect(_fallbackUrl, permanent: false).ExecuteAsync(httpContext);
+        if (ResolveOptions(httpContext).Enabled)
+        {
+            return base.ExecuteAsync(httpContext);
+        }
+
+        // The resolver keeps each of its redirects out of every cache, but it takes this answer for a page.
+        // The address is just as personal: the click identifier of one visitor, the store of one device.
+        httpContext.Response.Headers.CacheControl = CacheControl;
+
+        return Results.Redirect(_fallbackUrl, permanent: false).ExecuteAsync(httpContext);
     }
 
     /// <inheritdoc />
