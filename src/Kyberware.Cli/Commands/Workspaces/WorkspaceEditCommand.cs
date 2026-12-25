@@ -9,15 +9,13 @@ namespace Kyberware.Cli.Commands.Workspaces;
 
 /// <summary>
 /// <c>kyberware workspace edit</c>: changes the name or the consent mode of the workspace of the credential in
-/// use. The only route that changes a workspace is the operator's <c>PATCH /api/v1/tenants/{id}</c>, so the
-/// server allows this only to the instance operator: in a standard install the owner of the bootstrap
-/// workspace <c>default</c>.
+/// use (<c>PATCH /api/v1/tenants/me</c>). Only an owner of the workspace may do this; the instance operator is not
+/// necessary. A server before 1.0.0-a3 does not have this route and answers 403.
 /// </summary>
 /// <remarks>
 /// <para>
 /// The workspace is read first (<c>GET /api/v1/tenants/me</c>); only the members that differ from it are sent,
-/// and when none does, nothing is. The command makes no pre-check of the operator rule: a 403 on the change
-/// becomes the operator refusal.
+/// and when none does, nothing is.
 /// </para>
 /// <para>
 /// A widened consent mode is checked against the domains, whose own mode can only tighten the workspace's
@@ -28,10 +26,7 @@ internal sealed class WorkspaceEditCommand
 {
     /// <summary>The description of the command in help.</summary>
     internal const string Description =
-        "Change the name or consent mode of the workspace. The server allows this only to the instance operator.";
-
-    /// <summary>The action of the operator refusal.</summary>
-    internal const string OperatorAction = "change the workspace";
+        "Change the name or consent mode of the workspace. Only an owner may do this.";
 
     /// <summary>The message when no option was given (M7).</summary>
     internal const string NothingToChange = "Nothing to change. Name at least one option, for example --consent-mode full.";
@@ -88,7 +83,7 @@ internal sealed class WorkspaceEditCommand
             return ExitCodes.Success;
         }
 
-        TenantResponse updated = await WorkspaceOperations.UpdateAsync(api, current, changes, OperatorAction, cancellationToken);
+        TenantResponse updated = await WorkspaceOperations.UpdateOwnAsync(api, changes, cancellationToken);
         WorkspaceOperations.WriteUpdated(context, updated, changes);
 
         if (changes.ConsentMode is { } widened)

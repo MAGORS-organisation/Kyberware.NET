@@ -12,7 +12,8 @@ public sealed class WorkspaceEditTests
 
     private const string NotChecked = "Could not read the domains, so their own consent modes were not checked.";
 
-    private static readonly string AcmePath = WorkspaceJson.TenantPath(WorkspaceJson.AcmeId);
+    private const string Refusal =
+        "✗ This API key may not change the workspace: that needs an owner key with the tenants:read and tenants:write scopes.";
 
     [Fact]
     public async Task No_option_is_a_usage_error_before_any_request_or_profile()
@@ -66,9 +67,10 @@ public sealed class WorkspaceEditTests
         int exit = await cli.RunAsync("workspace", "edit", "--consent-mode", " OFF ");
 
         Assert.Equal(ExitCodes.Success, exit);
-        CapturedRequest patch = Assert.Single(cli.RequestsTo(HttpMethod.Patch, AcmePath));
+        CapturedRequest patch = Assert.Single(cli.RequestsTo(HttpMethod.Patch, WorkspaceJson.OwnPath));
         WorkspaceJson.AssertBody("""{"consent_mode":"off"}""", patch);
         WorkspaceJson.AssertFreshKey(patch);
+        Assert.DoesNotContain(cli.Requests, request => request.Uri.AbsolutePath == WorkspaceJson.TenantPath(WorkspaceJson.AcmeId));
         Assert.Equal(
             [
                 "✓ Workspace acme updated.",
@@ -95,7 +97,7 @@ public sealed class WorkspaceEditTests
         int exit = await cli.RunAsync("workspace", "edit", "--consent-mode", "FULL");
 
         Assert.Equal(ExitCodes.Success, exit);
-        WorkspaceJson.AssertBody("""{"consent_mode":"full"}""", Assert.Single(cli.RequestsTo(HttpMethod.Patch, AcmePath)));
+        WorkspaceJson.AssertBody("""{"consent_mode":"full"}""", Assert.Single(cli.RequestsTo(HttpMethod.Patch, WorkspaceJson.OwnPath)));
         Assert.Equal(
             [
                 "✓ Workspace acme updated.",
@@ -117,7 +119,7 @@ public sealed class WorkspaceEditTests
         int exit = await cli.RunAsync("workspace", "edit", "--name", "  Acme Group ", "--consent-mode", "full");
 
         Assert.Equal(ExitCodes.Success, exit);
-        WorkspaceJson.AssertBody("""{"name":"Acme Group"}""", Assert.Single(cli.RequestsTo(HttpMethod.Patch, AcmePath)));
+        WorkspaceJson.AssertBody("""{"name":"Acme Group"}""", Assert.Single(cli.RequestsTo(HttpMethod.Patch, WorkspaceJson.OwnPath)));
         Assert.Equal(["✓ Workspace acme updated.", "· Changed: name."], cli.StdoutLines);
     }
 
@@ -135,7 +137,7 @@ public sealed class WorkspaceEditTests
         Assert.Equal(ExitCodes.Success, exit);
         WorkspaceJson.AssertBody(
             """{"name":"Acme Group","consent_mode":"aggregate_only"}""",
-            Assert.Single(cli.RequestsTo(HttpMethod.Patch, AcmePath)));
+            Assert.Single(cli.RequestsTo(HttpMethod.Patch, WorkspaceJson.OwnPath)));
         Assert.Equal(
             [
                 "✓ Workspace acme updated.",
@@ -199,14 +201,14 @@ public sealed class WorkspaceEditTests
         WorkspaceJson.AnswerOwn(cli, WorkspaceJson.Acme());
         cli.AnswerSequence(
             HttpMethod.Patch,
-            AcmePath,
+            WorkspaceJson.OwnPath,
             () => WorkspaceFixtures.StatusResponse(HttpStatusCode.ServiceUnavailable),
             () => CliHarness.JsonResponse(HttpStatusCode.OK, WorkspaceJson.Acme(name: "Acme Group").ToJsonString()));
 
         int exit = await cli.RunAsync("workspace", "edit", "--name", "Acme Group");
 
         Assert.Equal(ExitCodes.Success, exit);
-        List<CapturedRequest> patches = cli.RequestsTo(HttpMethod.Patch, AcmePath);
+        List<CapturedRequest> patches = cli.RequestsTo(HttpMethod.Patch, WorkspaceJson.OwnPath);
         Assert.Equal(2, patches.Count);
         Assert.Equal(patches[0].Headers["Idempotency-Key"], patches[1].Headers["Idempotency-Key"]);
         Assert.Equal(patches[0].Body, patches[1].Body);
@@ -229,36 +231,36 @@ public sealed class WorkspaceEditTests
     }
 
     [Fact]
-    public async Task A_caller_that_is_not_the_instance_operator_is_refused_with_the_operator_text()
+    public async Task A_key_that_may_not_change_the_workspace_is_told_which_key_can()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         WorkspaceJson.AnswerOwn(cli, WorkspaceJson.Acme());
-        WorkspaceJson.Forbid(cli, HttpMethod.Patch, AcmePath);
+        WorkspaceJson.Forbid(cli, HttpMethod.Patch, WorkspaceJson.OwnPath);
 
         int exit = await cli.RunAsync("workspace", "edit", "--consent-mode", "off");
 
         Assert.Equal(ExitCodes.Unauthorized, exit);
-        Assert.Equal([WorkspaceJson.OperatorRefusal("change the workspace"), WorkspaceJson.WhoamiHint], cli.StderrLines);
+        Assert.Equal([Refusal, WorkspaceJson.WhoamiHint], cli.StderrLines);
         Assert.Equal(string.Empty, cli.Stdout);
         WorkspaceJson.AssertNoTenantWord(cli);
     }
 
     [Fact]
-    public async Task The_operator_refusal_shows_the_refused_request_with_verbose()
+    public async Task The_refusal_shows_the_refused_request_with_verbose()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         WorkspaceJson.AnswerOwn(cli, WorkspaceJson.Acme());
-        WorkspaceJson.Forbid(cli, HttpMethod.Patch, AcmePath);
+        WorkspaceJson.Forbid(cli, HttpMethod.Patch, WorkspaceJson.OwnPath);
 
         int exit = await cli.RunAsync("workspace", "edit", "--consent-mode", "off", "--verbose");
 
         Assert.Equal(ExitCodes.Unauthorized, exit);
         string[] lines = cli.StderrLines;
-        int error = Array.IndexOf(lines, WorkspaceJson.OperatorRefusal("change the workspace"));
+        int error = Array.IndexOf(lines, Refusal);
         Assert.True(error >= 0, cli.Stderr);
-        Assert.StartsWith("  The server answered PATCH " + AcmePath + " with HTTP 403", lines[error + 1], StringComparison.Ordinal);
+        Assert.StartsWith("  The server answered PATCH " + WorkspaceJson.OwnPath + " with HTTP 403", lines[error + 1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -267,12 +269,14 @@ public sealed class WorkspaceEditTests
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         WorkspaceJson.AnswerOwn(cli, WorkspaceJson.Acme());
-        WorkspaceJson.Problem(cli, HttpMethod.Patch, AcmePath, HttpStatusCode.NotFound, "not-found");
+        WorkspaceJson.Problem(cli, HttpMethod.Patch, WorkspaceJson.OwnPath, HttpStatusCode.NotFound, "not-found");
 
         int exit = await cli.RunAsync("workspace", "edit", "--name", "Acme Group");
 
         Assert.Equal(ExitCodes.NotFound, exit);
-        Assert.Equal(["✗ Workspace acme is no longer there; it may have been deleted meanwhile.", WorkspaceJson.ListHint], cli.StderrLines);
+        Assert.Equal(
+            ["✗ The server no longer has the workspace of this key.", "  Check the sign-in with `kyberware whoami`."],
+            cli.StderrLines);
     }
 
     [Fact]
@@ -284,7 +288,7 @@ public sealed class WorkspaceEditTests
         const string Message = "A display name may be at most 200 characters.";
         cli.AnswerWith(
             HttpMethod.Patch,
-            AcmePath,
+            WorkspaceJson.OwnPath,
             _ => CliHarness.ProblemResponse(
                 HttpStatusCode.BadRequest,
                 "validation-failed",
@@ -441,7 +445,7 @@ public sealed class WorkspaceEditTests
     }
 
     private static void AnswerPatch(CliHarness cli, JsonObject answer) =>
-        cli.AnswerWith(HttpMethod.Patch, AcmePath, _ => CliHarness.JsonResponse(HttpStatusCode.OK, answer.ToJsonString()));
+        cli.AnswerWith(HttpMethod.Patch, WorkspaceJson.OwnPath, _ => CliHarness.JsonResponse(HttpStatusCode.OK, answer.ToJsonString()));
 
     private static JsonObject Domain(string host, int index, string? consentMode) =>
         WorkspaceFixtures.DomainObject(

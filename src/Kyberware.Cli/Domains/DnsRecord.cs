@@ -46,23 +46,26 @@ internal sealed record DnsRecord(string Name, string Type, string Value)
     {
         ArgumentNullException.ThrowIfNull(domain);
 
-        if (DomainState.Ownership(domain) != OwnershipState.Pending)
-        {
-            return null;
-        }
+        return DomainState.Ownership(domain) == OwnershipState.Pending
+            ? Read(domain.Host, domain.OwnershipTxtHost, domain.OwnershipTxtValue)
+            : null;
+    }
 
-        string name = NamePrefix + domain.Host;
-        string? sentName = domain.OwnershipTxtHost;
-        string? value = domain.OwnershipTxtValue;
-        if (sentName is null
-            || value is null
-            || !string.Equals(sentName, name, StringComparison.OrdinalIgnoreCase)
-            || !IsKyberwareValue(value))
-        {
-            return null;
-        }
+    /// <summary>The record that the server sent for a host.</summary>
+    /// <param name="host">The host the record belongs to.</param>
+    /// <param name="sentName">The record name as sent, or <see langword="null"/>.</param>
+    /// <param name="sentValue">The record value as sent, or <see langword="null"/>.</param>
+    /// <returns>The record, or <see langword="null"/> when it is not in the Kyberware form for this host.</returns>
+    public static DnsRecord? Read(string host, string? sentName, string? sentValue)
+    {
+        ArgumentNullException.ThrowIfNull(host);
 
-        return new DnsRecord(name, TxtType, value);
+        string name = NamePrefix + host;
+        return sentValue is not null
+            && string.Equals(sentName, name, StringComparison.OrdinalIgnoreCase)
+            && IsKyberwareValue(sentValue)
+                ? new DnsRecord(name, TxtType, sentValue)
+                : null;
     }
 
     /// <summary>Whether a domain waits for a DNS record that the server did not send in the Kyberware form.</summary>

@@ -54,7 +54,8 @@ internal static class SetupDomainStep
 
     /// <summary>
     /// Asks for a host until the server adds it: a text that is not a host is refused with a warning,
-    /// a refusal of the server (for example <c>domain-taken</c>) is shown and the host asked again.
+    /// a refusal of the server (for example <c>domain-taken</c>, with the DNS record that proves the ownership when the
+    /// server names it) is shown and the host asked again.
     /// </summary>
     /// <param name="wizard">The run.</param>
     /// <param name="cancellationToken">Cancelled by Ctrl+C.</param>
@@ -64,9 +65,10 @@ internal static class SetupDomainStep
         while (true)
         {
             string answer = await wizard.Prompt.AskAsync(SetupQuestions.Domain, cancellationToken);
+            string normalized;
             try
             {
-                _ = DomainInputs.ParseHost(answer);
+                normalized = DomainInputs.ParseHost(answer);
             }
             catch (CliException ex) when (ex.ExitCode == ExitCodes.Usage)
             {
@@ -85,6 +87,17 @@ internal static class SetupDomainStep
                     consentMode: null,
                     defaultOg: null,
                     cancellationToken);
+            }
+            catch (KyberwareApiException ex) when (TakenHost.Record(ex, normalized) is { } proof)
+            {
+                wizard.Output.WriteCopyable("DNS record", proof.Rows());
+                wizard.WriteRejected(TakenHost.Refusal(
+                    ex,
+                    normalized,
+                    proof,
+                    "enter the host again, or run `kyberware setup` later",
+                    recordShown: true));
+                continue;
             }
             catch (KyberwareApiException ex) when (SetupWizard.IsRejection(ex))
             {

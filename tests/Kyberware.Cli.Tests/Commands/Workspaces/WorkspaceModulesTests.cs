@@ -17,7 +17,7 @@ public sealed class WorkspaceModulesTests
         Assert.Equal(["show", "edit"], workspace.Subcommands.Select(command => command.Name).ToArray());
         Assert.Equal("Show the workspace: its name, slug, status and consent mode.", Find(cli, "workspace", "show").Description);
         Assert.Equal(
-            "Change the name or consent mode of the workspace. The server allows this only to the instance operator.",
+            "Change the name or consent mode of the workspace. Only an owner may do this.",
             Find(cli, "workspace", "edit").Description);
     }
 

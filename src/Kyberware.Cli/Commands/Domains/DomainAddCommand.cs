@@ -18,7 +18,8 @@ namespace Kyberware.Cli.Commands.Domains;
 /// The CLI keeps one default domain: the first domain of a workspace becomes the default without
 /// <c>--default</c>, and a new default clears every other one (<see cref="DomainOperations.AddAsync"/>).
 /// A DNS ownership record that is not in the Kyberware form is never shown: the command then fails with
-/// exit code 1 after reporting the domain it added.
+/// exit code 1 after reporting the domain it added. When another workspace has the host, the command shows the record
+/// that proves the ownership, if the server names one (<see cref="TakenHost"/>).
 /// </remarks>
 internal sealed class DomainAddCommand
 {
@@ -90,21 +91,36 @@ internal sealed class DomainAddCommand
         bool makeDefault = context.Parse.GetValue(_default);
 
         // Every check before any request.
-        _ = DomainInputs.ParseHost(text);
+        string normalized = DomainInputs.ParseHost(text);
         string? consentMode = _options.ReadConsentMode(context.Parse);
         OgMeta? defaultOg = LinkOptionParsers.ApplyOg(null, _options.ReadOg(context.Parse), clear: false);
 
         ResolvedProfile profile = await context.ResolveProfileAsync(requireCredential: true, cancellationToken);
         KyberwareApiClient api = context.CreateApiClient(profile);
         DomainResolver domains = new(api, AccessDenied.ChangeDomains);
-        DomainAddition addition = await DomainOperations.AddAsync(
-            api,
-            domains,
-            text,
-            makeDefault,
-            consentMode,
-            defaultOg,
-            cancellationToken);
+        DomainAddition addition;
+        try
+        {
+            addition = await DomainOperations.AddAsync(
+                api,
+                domains,
+                text,
+                makeDefault,
+                consentMode,
+                defaultOg,
+                cancellationToken);
+        }
+        catch (KyberwareApiException ex) when (TakenHost.Record(ex, normalized) is { } proof)
+        {
+            context.Output.WriteCopyable("DNS record", proof.Rows());
+            throw TakenHost.Refusal(
+                ex,
+                normalized,
+                proof,
+                "run `kyberware domains add " + normalized + "` again",
+                recordShown: !context.IsMachineFormat);
+        }
+
         DomainResponse domain = addition.Domain;
         string host = domain.Host;
 

@@ -143,7 +143,8 @@ public sealed class DomainAddTests
                 "· It is the default domain for new links.",
                 .. RecordBlock,
                 "· Then run: `kyberware domains verify go.example.com`",
-                "· Until it is verified, another workspace can claim go.example.com after 24 hours (the server's default).",
+                "· Until it is verified, another workspace can take go.example.com: at any time with a DNS record of its own, or without one"
+                    + " after 24 hours (the server's default) while the domain has no links and no apps.",
             ],
             cli.StdoutLines);
         Assert.Equal(
@@ -250,6 +251,74 @@ public sealed class DomainAddTests
     }
 
     [Fact]
+    public async Task A_taken_host_shows_the_record_that_proves_the_ownership()
+    {
+        using CliHarness cli = await SignedInAsync(false);
+        AnswerTaken(cli, "domain-taken", WorkspaceFixtures.TxtHost, WorkspaceFixtures.TxtValue);
+
+        int exit = await cli.RunAsync("domains", "add", "https://WWW.Go.Example.com/");
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal(RecordBlock, cli.StdoutLines);
+        Assert.Equal(
+            [
+                "✗ That domain is already registered on this Kyberware server.",
+                "  If you own go.example.com, publish the DNS record above at your DNS provider, then run"
+                    + " `kyberware domains add go.example.com` again. DNS changes can take minutes, sometimes hours, and a check made before"
+                    + " the record existed can be remembered for up to an hour. If you do not own it, use a different host name.",
+            ],
+            cli.StderrLines);
+    }
+
+    [Theory]
+    [InlineData("json")]
+    [InlineData("yaml")]
+    [InlineData("csv")]
+    public async Task A_taken_host_names_the_record_in_the_hint_for_scripts(string format)
+    {
+        using CliHarness cli = await SignedInAsync(false);
+        AnswerTaken(cli, "domain-taken", WorkspaceFixtures.TxtHost, WorkspaceFixtures.TxtValue);
+
+        int exit = await cli.RunAsync("domains", "add", "go.example.com", "--output", format);
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Empty(cli.Stdout);
+        Assert.Equal(
+            [
+                "✗ That domain is already registered on this Kyberware server.",
+                "  If you own go.example.com, publish the TXT record " + WorkspaceFixtures.TxtHost + " with the value "
+                    + WorkspaceFixtures.TxtValue + " at your DNS provider, then run `kyberware domains add go.example.com` again. DNS"
+                    + " changes can take minutes, sometimes hours, and a check made before the record existed can be remembered for up to"
+                    + " an hour. If you do not own it, use a different host name.",
+            ],
+            cli.StderrLines);
+    }
+
+    /// <summary>An answer that asks for another DNS record is not relayed, and only a taken host has one at all.</summary>
+    [Theory]
+    [InlineData("domain-taken", "_acme-challenge.go.example.com", WorkspaceFixtures.TxtValue)]
+    [InlineData("domain-taken", "_kyberware-verify.links.example.org", WorkspaceFixtures.TxtValue)]
+    [InlineData("domain-taken", WorkspaceFixtures.TxtHost, WorkspaceFixtures.UntrustedTxtValue)]
+    [InlineData("domain-taken", WorkspaceFixtures.TxtHost, null)]
+    [InlineData("domain-in-use", WorkspaceFixtures.TxtHost, WorkspaceFixtures.TxtValue)]
+    public async Task A_taken_host_with_a_record_in_another_form_keeps_the_general_hint(string type, string txtHost, string? txtValue)
+    {
+        using CliHarness cli = await SignedInAsync(false);
+        AnswerTaken(cli, type, txtHost, txtValue);
+
+        int exit = await cli.RunAsync("domains", "add", "go.example.com");
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Empty(cli.Stdout);
+        Assert.DoesNotContain(txtHost, cli.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("DNS", cli.Stderr, StringComparison.Ordinal);
+        if (type == "domain-taken")
+        {
+            Assert.Equal("  Use a different host name. If the domain is yours, ask the server operator.", cli.StderrLines[^1]);
+        }
+    }
+
+    [Fact]
     public async Task A_key_that_may_not_add_domains_gets_the_change_domains_message()
     {
         using CliHarness cli = await SignedInAsync(false);
@@ -315,6 +384,13 @@ public sealed class DomainAddTests
             ],
             cli.StdoutLines);
     }
+
+    /// <summary>Answers <c>POST /api/v1/domains</c> with 409 and the DNS record of the host.</summary>
+    private static void AnswerTaken(CliHarness cli, string type, string txtHost, string? txtValue) =>
+        cli.AnswerWith(
+            HttpMethod.Post,
+            WorkspaceFixtures.DomainsPath,
+            _ => WorkspaceFixtures.TakenHostResponse(type, txtHost, txtValue));
 
     /// <summary>Answers <c>POST /api/v1/domains</c> with 201 and the domain.</summary>
     private static void AnswerCreated(CliHarness cli, JsonObject domain) =>

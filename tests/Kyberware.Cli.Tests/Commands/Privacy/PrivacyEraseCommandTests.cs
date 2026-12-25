@@ -25,8 +25,8 @@ public sealed class PrivacyEraseCommandTests
     private const string AuditInfo = "· The audit log records only these counts, never the install id.";
 
     private const string CopiesInfo =
-        "· Earlier copies are not erased: webhook deliveries that carried the install id (on this server and at your endpoints) "
-        + "and earlier exports.";
+        "· The stored webhook deliveries on this server show \"[erased]\" instead of the install id. Copies elsewhere are not "
+        + "erased: webhooks that your endpoints received, earlier exports, and SDK events copied to ClickHouse.";
 
     private const string Refusal = "✗ This API key may not erase install data: that needs an owner key with the keys:write scope.";
 

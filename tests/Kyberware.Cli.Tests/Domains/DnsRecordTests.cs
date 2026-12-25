@@ -1,6 +1,7 @@
 using System.Text.Json;
 
 using Kyberware.Cli.Domains;
+using Kyberware.Cli.Tests.Commands;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Serialization;
 
@@ -61,6 +62,24 @@ public sealed class DnsRecordTests
 
         Assert.Null(DnsRecord.For(domain));
         Assert.True(DnsRecord.IsUntrusted(domain));
+    }
+
+    /// <summary>A server cannot make the CLI show any other DNS record, also not in the answer to a refused request.</summary>
+    [Theory]
+    [InlineData(DomainTestData.TxtHost, DomainTestData.TxtValue, true)]
+    [InlineData("_KYBERWARE-VERIFY.Go.Example.COM", DomainTestData.TxtValue, true)]
+    [InlineData("_kyberware-verify.links.example.org", DomainTestData.TxtValue, false)]
+    [InlineData("_acme-challenge.go.example.com", DomainTestData.TxtValue, false)]
+    [InlineData(DomainTestData.TxtHost, "google-site-verification=Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3Jh", false)]
+    [InlineData(DomainTestData.TxtHost, "kyberware-verify=Zm9vYmFyYmF6cXV4cXV1eGNvcmdlZ3Jh\nv=spf1", false)]
+    [InlineData(null, DomainTestData.TxtValue, false)]
+    [InlineData(DomainTestData.TxtHost, null, false)]
+    [InlineData(null, null, false)]
+    public void Read_takes_a_record_only_in_the_Kyberware_form_for_this_host(string? name, string? value, bool taken)
+    {
+        DnsRecord? record = DnsRecord.Read(LinkFixtures.LinkHost, name, value);
+
+        Assert.Equal(taken ? new DnsRecord(DomainTestData.TxtHost, "TXT", DomainTestData.TxtValue) : null, record);
     }
 
     [Fact]

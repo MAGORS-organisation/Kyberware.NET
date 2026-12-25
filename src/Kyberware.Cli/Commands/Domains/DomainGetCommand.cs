@@ -51,11 +51,12 @@ internal sealed class DomainGetCommand
     /// <returns><c>Then run: `kyberware domains verify &lt;host&gt;`</c>.</returns>
     internal static string ThenVerify(string host) => "Then run: `kyberware domains verify " + host + "`";
 
-    /// <summary>The information line about another workspace claiming a domain that waits for its DNS record.</summary>
+    /// <summary>The information line about another workspace taking the host of a domain that waits for its DNS record.</summary>
     /// <param name="host">The host.</param>
     /// <returns>The line.</returns>
     internal static string ClaimNote(string host) =>
-        "Until it is verified, another workspace can claim " + host + " after 24 hours (the server's default).";
+        "Until it is verified, another workspace can take " + host + ": at any time with a DNS record of its own, or without one after"
+            + " 24 hours (the server's default) while the domain has no links and no apps.";
 
     /// <summary>Shows the domain.</summary>
     /// <param name="context">The context of the invocation.</param>
