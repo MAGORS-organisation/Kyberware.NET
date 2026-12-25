@@ -59,7 +59,7 @@ The build treats warnings as errors, and the integration tests need Docker.
     `.github/scripts/cli-affected.py` decides this.
     GitHub cancels a check that finds no free Mac within 15 minutes, and
     `.github/workflows/rerun-unassigned.yml` then restarts it, for up to six hours. It does the same for
-    the macOS jobs of a release.
+    the macOS jobs of a release and for the iOS SDK check.
   - The release build restores against a lock file derived from `src/Kyberware.Cli/packages.lock.json`
     at build time, so a package update needs no second lock file.
   - Two builds give byte-identical archives with the same .NET SDK, the same runtime pack and the same
@@ -125,6 +125,11 @@ The HTTP API is a public contract, so a deliberate change to it shows up in revi
 
 Problem `type` identifiers (`src/Kyberware.Domain/Contracts/ProblemCodes.cs`) may be added, never
 changed or removed.
+
+[docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking
+changes that are planned for `1.0.0-b1`. A new route that follows the conventions needs no entry there.
+`ApiConventionTests` fails when a new parameter, member, list or problem type does not follow them, and
+its message says what to do. If you correct a planned item, remove it from the test and from the list.
 
 ## Contributor License Agreement (CLA)
 

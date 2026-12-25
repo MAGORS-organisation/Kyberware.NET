@@ -14,8 +14,14 @@
 # Simulator even though Package.swift also lists other platforms. The Sample/ directory is not a
 # package target and is not built here.
 #
-# Runner: macos-15 ships Xcode 16.0–16.4 with 16.4 as default; 16.4 is pinned explicitly so a
-# runner-image change cannot silently move the toolchain.
+# Two Xcode versions, one after the other in one job, because GitHub often has no free Mac:
+#   16.4  builds the library. It is the oldest version that the package supports.
+#   26.3  builds and tests the package. The App Store takes only apps built with the iOS 26 SDK (since April 28,
+#         2026), and that SDK comes with Xcode 26.
+# Both are pinned, so a new runner image cannot silently move the toolchain. Of the images of GitHub, only macos-15
+# has both. It ends in November 2027. macos-26 has no Xcode 16, and it is the pool of the required checks of ci.yml.
+#
+# rerun-unassigned.yml restarts the job when GitHub has no Mac for it.
 # =============================================================================
 name: iOS SDK
 
@@ -62,6 +68,23 @@ jobs:
         uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
         with:
           xcode-version: "16.4"
+
+      - name: Build library with Xcode 16.4
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -scheme KyberwareSDK \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/derived-data-xcode-16" \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee build-xcode-16.log | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)' || true
+          grep -q 'BUILD SUCCEEDED' build-xcode-16.log
+
+      - name: Select Xcode 26.3
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: "26.3"
 
       - name: Toolchain and package manifest
         run: |
@@ -130,7 +153,7 @@ jobs:
             -derivedDataPath "$DERIVED_DATA" \
             -skipPackagePluginValidation \
             CODE_SIGNING_ALLOWED=NO \
-            | tee build-for-testing.log | grep -E 'error:|BUILD (SUCCEEDED|FAILED)' || true
+            | tee build-for-testing.log | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)' || true
           grep -q 'BUILD SUCCEEDED' build-for-testing.log
 
       - name: Test (KyberwareSDKTests)
@@ -145,6 +168,19 @@ jobs:
             -skipPackagePluginValidation \
             | tee test.log | grep -E 'Test Case|error:|failed|passed|TEST (EXECUTE )?(SUCCEEDED|FAILED)' || true
           grep -qE 'TEST (EXECUTE )?SUCCEEDED' test.log
+
+      - name: No compiler warnings in the package
+        # Only the sources and tests of the package count. A warning of Xcode itself does not fail the check.
+        # It also runs after a failed test, so one session on a Mac shows both results.
+        if: ${{ !cancelled() }}
+        run: |
+          grep -hE '/sdk/ios/(Sources|Tests)/[^:]+:[0-9]+:[0-9]+: warning:' \
+            build-xcode-16.log build.log build-for-testing.log | sort -u > warnings.log || true
+          if [ -s warnings.log ]; then
+            cat warnings.log
+            echo "::error::The compiler reports warnings in the package"
+            exit 1
+          fi
 
       - name: Upload logs and result bundle
         if: ${{ always() }}

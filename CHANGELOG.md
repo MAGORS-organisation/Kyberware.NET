@@ -66,7 +66,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- integrity -->
 
-<!-- platform -->
+- **Documentation:** [docs/api-stability.md](docs/api-stability.md) says which interfaces become
+  stable with `1.0.0-b1`, how they can change after it, and which breaking changes are planned before
+  it. If you use the API, the webhooks, or the configuration keys, read the list now.
 
 ### Changed
 
@@ -143,7 +145,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     after the new pods start. Until it ends, the control plane answers `500` to calls that read domains
     or links. Short links are not affected.
 
-<!-- platform -->
+- **Control plane (`kyberware-control`), analytics:** `GET /api/v1/analytics/export` answers `400`
+  when it does not know the value of `format`. Before, it sent a CSV file. The values are `csv` and
+  `parquet`. Without `format`, you still get CSV. If your script sends a different value, correct it.
+- **iOS SDK:** the package is now built and tested with Xcode 26.3, because the App Store accepts only
+  apps that are built with the iOS 26 SDK or later. The library is still built with Xcode 16.4 too.
+  You do not have to change your app, but use Xcode 26 or later for your releases.
 
 ### Removed
 
@@ -249,7 +256,17 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     say where to find all configuration keys. Before, they said that the two `appsettings.json` files
     have all of them.
 
-<!-- platform -->
+- **Control plane (`kyberware-control`), times with an offset:** `starts_at` and `expires_at` of a short
+  link, and `expires_at` of an API key, can have an offset, for example `2026-12-24T18:00:00+01:00`. The
+  control plane stores the time in UTC. Before, the answer was `500`, and an import of many short links
+  stopped at the first such row. This also repairs the options `--starts-at` and `--expires-at` of the CLI
+  client on a computer whose time zone is not UTC. You do not need a new CLI client.
+- **Control plane (`kyberware-control`), OpenAPI document:**
+  - The copy in the repository names OpenAPI version 3.1, as the document that the control plane serves.
+    Before, the copy named version 3.2.
+  - The document and `README.md` say that some errors, for example `401` and `403`, have a type of
+    RFC 9110. Before, they said that each type is under `https://kyberware.net/problems/`. If your client
+    selects errors by their type, check it.
 
 ### Security
 

@@ -317,8 +317,10 @@ public sealed class LinkWriteService
             CampaignId = request.CampaignId,
             Tags = NormalizeTags(tags),
             IsActive = request.IsActive,
-            StartsAt = request.StartsAt,
-            ExpiresAt = request.ExpiresAt,
+
+            // A request can have any offset, but the column takes only UTC.
+            StartsAt = request.StartsAt?.ToUniversalTime(),
+            ExpiresAt = request.ExpiresAt?.ToUniversalTime(),
             ExpiredUrl = Trim(request.ExpiredUrl),
             CreatedBy = caller.ActorId,
         };
@@ -517,8 +519,8 @@ public sealed class LinkWriteService
         link.CampaignId = request.CampaignId ?? link.CampaignId;
         link.Tags = request.Tags is null ? link.Tags : NormalizeTags(request.Tags);
         link.IsActive = request.IsActive ?? link.IsActive;
-        link.StartsAt = request.StartsAt ?? link.StartsAt;
-        link.ExpiresAt = request.ExpiresAt ?? link.ExpiresAt;
+        link.StartsAt = request.StartsAt?.ToUniversalTime() ?? link.StartsAt;
+        link.ExpiresAt = request.ExpiresAt?.ToUniversalTime() ?? link.ExpiresAt;
         link.ExpiredUrl = request.ExpiredUrl is null ? link.ExpiredUrl : Trim(request.ExpiredUrl);
         int readVersion = link.Version;
 

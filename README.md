@@ -6,7 +6,7 @@ Kyberware runs short links on your own domain. It routes each visitor to a mobil
 
 Kyberware serves teams that want full ownership of their routing infrastructure and visitor data. It replaces link services that come to an end, such as Firebase Dynamic Links (January 11, 2027). It does not send click data to third-party vendors.
 
-> **NOTICE — Alpha Release (`1.0.0-a2`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API, configuration, and behavior can change before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
+> **NOTICE — Alpha Release (`1.0.0-a2`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API and the configuration can change before `1.0.0-b1`, and the behavior before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
 
 ---
 
@@ -432,8 +432,9 @@ Both services have metrics, but they do not publish them by default. Select one 
 
 - **OpenAPI Specification:** [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json).
 - **Interactive Reference:** The control plane serves `/openapi/v1.json` and `/scalar/v1` on port `8081` in the `Development` environment. In other environments, it serves them only when `Kyberware:Control:ExposeApiDocs` is `true`. By default, the public custom domain does not expose them.
+- **Stability:** [docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking changes that are planned before the API becomes stable in `1.0.0-b1`.
 - **Authentication:** Send `Authorization: Bearer kyberware_...` with a scoped API key, or sign in through OIDC SSO in the CLI client (`kyberware login --sso`).
-- **Error Format:** The API returns all errors as RFC 9457 Problem Details with types under `https://kyberware.net/problems/`.
+- **Error Format:** The API returns errors as RFC 9457 Problem Details. Most types are under `https://kyberware.net/problems/`. Until `1.0.0-b1`, some errors, for example `401` and `403`, have a type of RFC 9110 (see change 6 in [docs/api-stability.md](docs/api-stability.md#41-management-api)).
 - **Idempotency:** Mutation routes on links, templates, domains, apps, tenants, and keys accept an `Idempotency-Key` header. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, and privacy erasure do not accept `Idempotency-Key`.
 
 ---
@@ -456,7 +457,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 
 ## Known Limitations
 
-- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0`.
+- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0-b1`. [docs/api-stability.md](docs/api-stability.md#4-planned-breaking-changes) lists the planned changes.
 - **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
 - **SDK Registry Distribution:** The project does not publish the SDKs to npm or Maven Central yet. CocoaPods trunk is read-only, so the project does not use it. Build the Web and Android packages from `sdk/`. Add `KyberwareSDK` through SwiftPM from this repository.
 - **Tenant Self-Service:** A change of the tenant name or the consent mode requires an instance operator key. The API has no `PATCH /api/v1/tenants/me` endpoint yet (see [docs/cli.md](docs/cli.md#instance-operator)).
