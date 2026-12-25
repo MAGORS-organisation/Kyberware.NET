@@ -51,7 +51,8 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
   domain; with the chart's production profile it is `ingress.controlHost`. It must be `https:`;
   plain `http:` is accepted only for loopback addresses, unless you set `allowInsecureHttp`.
 - **Matching:** a match needs the tenant in consent mode `full` and the visitor's attribution
-  consent. Otherwise `resolve()` answers without a match.
+  consent. Otherwise `resolve()` answers without a match. Without this consent, it answers at once and
+  sends no request, so call it again after the visitor agrees.
 - **Errors:** a failed call raises a `KyberwareError`. It carries `code` (`network`, `timeout`, `http`
   and so on), the HTTP `status`, the server's problem document in `problem`, `retryAfterMs`, and
   `retriable`, which says whether to try again.
@@ -76,12 +77,30 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
 
 - **Consent:** analytics and attribution consent are separate and default to `false`. A stored
   decision wins over the `consent` passed to `createKyberware`.
-- **Without consent:** an event tracked without analytics consent is dropped, and withdrawing that
-  consent also clears the queue.
+- **What leaves the browser:** before consent, the SDK sends nothing to Kyberware. `resolve()` and
+  `recordLoginHint()` send a request only with attribution consent, and `track()` only with analytics
+  consent. The smart banner loads its icon from the address in `iconUrl`, also without consent.
+- **Events without consent:** an event tracked without analytics consent is dropped, and withdrawing
+  that consent also clears the queue.
+- **Installation ID:** with attribution consent, the SDK creates a random ID and keeps it in the
+  browser. It deletes the ID when the visitor withdraws this consent. With analytics consent alone,
+  the events have a temporary ID that the SDK does not store. It changes at each page load, so the
+  statistics count each page load with events as one install.
 - **Device signals:** they are attached only when `probabilisticSignals` is enabled and attribution
   consent was given.
-- **Storage:** the SDK keeps its state (an installation ID, the consent decision and the event queue)
-  in `localStorage`, under the namespace `kyberware`.
+- **Storage:** the SDK uses no cookies. It keeps these entries in the browser. The option
+  `storageNamespace` changes the first part of their names.
+
+  | Entry | Storage | When |
+  |---|---|---|
+  | `kyberware.consent` | `localStorage` | after `setConsent()` |
+  | `kyberware.queue` | `localStorage` | with analytics consent, until the events are sent |
+  | `kyberware.install_id` | `localStorage` | with attribution consent |
+  | `kyberware.resolve` | `sessionStorage` | with attribution consent: the last answer of `resolve()` |
+  | `kyberware.banner.dismissed_until` | `localStorage` | after the visitor closes the smart banner |
+
+  At each start, the SDK also writes and deletes the entry `__kyberware_probe__`, to see if the storage
+  works. If it does not work, the SDK keeps its state in memory until the page closes.
 
 ## Develop
 

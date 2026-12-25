@@ -43,33 +43,59 @@ describe('consent gates', () => {
     expect(localStorage.length).toBe(0);
   });
 
-  it('with attribution consent false the request has no signals member, even when the operator opted in', async () => {
+  it('without attribution consent resolve() answers here: no request, no id, nothing stored', async () => {
     const { kyberware, calls } = client({ probabilisticSignals: true });
     kyberware.setConsent({ analytics: true, attribution: false });
 
+    const result = await kyberware.resolve({ claimCode: 'K7M2PX', loginKey: 'hashed-user', force: true });
+
+    // Not final: the visitor can still consent.
+    expect(result).toEqual({ matched: false, matchType: 'none', confidence: 0, params: {}, expiresIn: 2592000 });
+    expect(calls).toHaveLength(0);
+    expect(kyberware.getInstallId()).toBeNull();
+    expect(Object.keys(localStorage)).toEqual(['kyberware.consent']);
+    expect(sessionStorage).toHaveLength(0);
+  });
+
+  it('asks the engine on the first resolve() after the consent', async () => {
+    const { kyberware, calls } = client();
+    await kyberware.resolve();
+    expect(calls).toHaveLength(0);
+
+    kyberware.setConsent({ attribution: true });
     await kyberware.resolve();
 
-    const body = calls[0]!.body!;
-    expect('signals' in body).toBe(false);
-    expect(calls[0]!.rawBody).not.toContain('"signals"');
-    expect(body.consent).toMatchObject({ analytics: true, attribution: false });
-    expect(typeof (body.consent as { ts: unknown }).ts).toBe('string');
-    // The install id exists for this page view but is memory-only: nothing in storage.
-    expect(body.install_id).toMatch(UUID_V4);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.body!.consent).toMatchObject({ analytics: false, attribution: true });
+  });
+
+  it.each([
+    ['withdrawn', false],
+    ['withdrawn and given again', true],
+  ])('keeps no answer for the deleted id when the consent was %s in the meantime', async (_, givenAgain) => {
+    let answer: (response: Response) => void = () => undefined;
+    const { kyberware, calls } = client({}, () => new Promise<Response>((resolve) => (answer = resolve)) as never);
+    kyberware.setConsent({ attribution: true });
+    const running = kyberware.resolve();
+    await Promise.resolve();
+    kyberware.setConsent({ attribution: false });
+    if (givenAgain) kyberware.setConsent({ attribution: true });
+    answer(jsonResponse(200, UNMATCHED));
+    await running;
+
+    expect(calls).toHaveLength(1);
+    expect(sessionStorage).toHaveLength(0);
     expect(localStorage.getItem('kyberware.install_id')).toBeNull();
   });
 
-  it('with attribution consent false no persistent identifier is written', async () => {
-    const { kyberware } = client();
-    await kyberware.resolve();
-    expect(Object.keys(localStorage).filter((k) => k.includes('install'))).toEqual([]);
-    expect(kyberware.getInstallId()).toMatch(UUID_V4);
-  });
+  it('with analytics consent alone, events carry an id that lives only in this page', async () => {
+    const { kyberware, calls } = client({}, () => jsonResponse(202, { accepted: 1, rejected: 0 }));
+    kyberware.setConsent({ analytics: true });
+    kyberware.track({ type: 'session' });
+    await kyberware.flush();
 
-  it('omits the consent member until a decision was recorded', async () => {
-    const { calls } = client();
-    await clients[0]!.resolve();
-    expect('consent' in calls[0]!.body!).toBe(false);
+    expect(calls[0]!.body!.install_id).toMatch(UUID_V4);
+    expect(localStorage.getItem('kyberware.install_id')).toBeNull();
   });
 
   it('with attribution consent true and the opt-in, coarse signals are sent and the id persists', async () => {
@@ -150,7 +176,7 @@ describe('consent gates', () => {
     history.replaceState({}, '', '/landing?dl_cid=aB3xK9pQ&utm_source=fb&session=secret');
     const denied = client();
     await denied.kyberware.resolve();
-    expect('referrer' in denied.calls[0]!.body!).toBe(false);
+    expect(denied.calls).toHaveLength(0);
 
     sessionStorage.clear();
     const granted = client();
@@ -162,12 +188,14 @@ describe('consent gates', () => {
 
   it('passes claim code and login key through under their wire names', async () => {
     const { kyberware, calls } = client();
+    kyberware.setConsent({ attribution: true });
     await kyberware.resolve({ claimCode: 'K7M2PX', loginKey: 'hashed-user' });
     expect(calls[0]!.body).toMatchObject({ claim_code: 'K7M2PX', login_key: 'hashed-user', platform: 'android', app_version: '3.4.1' });
   });
 
   it('caches a final result per tab and re-requests only with force', async () => {
     const { kyberware, calls } = client();
+    kyberware.setConsent({ attribution: true });
     const first = await kyberware.resolve();
     const second = await kyberware.resolve();
     expect(second).toEqual(first);
