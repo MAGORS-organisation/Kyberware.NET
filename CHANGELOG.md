@@ -82,7 +82,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- tenants -->
 
-<!-- firebase -->
+- **Control plane (`kyberware-control`), direct opens:** an installed app gets its deep link also when
+  the routing rule has `interstitial: never`. Before, `POST /v1/resolve-link` answered
+  `matched: false`, and the app opened without the deep link.
 
 <!-- keys -->
 
