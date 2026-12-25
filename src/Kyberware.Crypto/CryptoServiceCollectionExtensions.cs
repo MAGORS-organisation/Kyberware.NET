@@ -45,13 +45,17 @@ public static class CryptoServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        IConfigurationSection section = configuration.GetSection(CryptoOptions.SectionName);
+
         services.AddOptions<CryptoOptions>()
-            .Bind(configuration.GetSection(CryptoOptions.SectionName))
+            .Bind(section)
             .ValidateDataAnnotations()
             .ValidateOnStart();
 
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<CryptoOptions>, CryptoOptionsValidator>());
+        services.AddSingleton<IValidateOptions<CryptoOptions>>(
+            new ConfiguredKeysValidator(section.GetSection(nameof(CryptoOptions.Keys))));
 
         services.TryAddSingleton(TimeProvider.System);
 
