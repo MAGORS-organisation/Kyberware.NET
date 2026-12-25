@@ -3,7 +3,7 @@
 **Target audience:** System Administrators and Data Engineers
 
 **Prerequisites:**
-- A running Kyberware deployment (`1.0.0-a2`) with PostgreSQL 16 or newer (`postgres:19` by default).
+- A running Kyberware deployment (`1.0.0-a3`) with PostgreSQL 16 or newer (`postgres:19` by default).
 - ClickHouse Server 24.3 or newer reachable from `kyberware-control` over HTTP (`8123/TCP`).
 - Network connectivity from ClickHouse (or your CDC worker) to PostgreSQL (`5432/TCP`).
 

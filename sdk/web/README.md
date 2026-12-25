@@ -8,19 +8,19 @@ It runs in the browser and does five things:
 - keeps the visitor's consent decision;
 - optionally shows a smart banner that opens or installs your app.
 
-MIT-licensed. Version `1.0.0-a3-dev`, an alpha.
+MIT-licensed. Version `1.0.0-a3`, an alpha.
 
 ## Install
 
 The package is not on npm yet. Build it from this repository and install the tarball; `npm pack`
-builds it and writes `kyberware-web-1.0.0-a3-dev.tgz`:
+builds it and writes `kyberware-web-1.0.0-a3.tgz`:
 
 ```sh
 cd sdk/web
 npm ci
 npm pack
 cd /path/to/your/app
-npm install /path/to/kyberware-web-1.0.0-a3-dev.tgz
+npm install /path/to/kyberware-web-1.0.0-a3.tgz
 ```
 
 The package ships an ES module, a CommonJS build and type declarations. It also ships

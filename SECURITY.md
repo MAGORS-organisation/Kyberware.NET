@@ -5,7 +5,7 @@ Keep this file in sync with `docs/arch.md`.
 
 ## 1. Supported versions & reporting a vulnerability
 
-Kyberware is in its pre-release phase (`1.0.0-a2`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
+Kyberware is in its pre-release phase (`1.0.0-a3`). Security fixes go into the newest release: the latest alpha, beta or RC until `1.0.0` ships, and the latest `1.x` after that. Older pre-releases are not patched; upgrade instead.
 
 **Do not open a public issue, pull request or discussion for a security problem.**
 

@@ -20,6 +20,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ## [Unreleased]
 
+## [1.0.0-a3] - 2026-12-26
+
 This version has one database migration. Do these steps when you upgrade from `1.0.0-a2`. If you upgrade
 from `1.0.0-a1`, also read the steps of `1.0.0-a2`. `README.md` has the complete procedures:
 [Upgrade](README.md#upgrade), [Upgrade a Helm Installation](README.md#upgrade-a-helm-installation), and
@@ -784,6 +786,7 @@ The entries below give the details.
 - **Internal documentation:** `docs/arch.md`, `docs/clickhouse-sync.md`, `docs/glossary.md`, and
   `RELEASE_NOTES_TEMPLATE.md`.
 
-[Unreleased]: https://github.com/MAGORS-organisation/Kyberware.NET/compare/v1.0.0-a2...HEAD
+[Unreleased]: https://github.com/MAGORS-organisation/Kyberware.NET/compare/v1.0.0-a3...HEAD
+[1.0.0-a3]: https://github.com/MAGORS-organisation/Kyberware.NET/releases/tag/v1.0.0-a3
 [1.0.0-a2]: https://github.com/MAGORS-organisation/Kyberware.NET/releases/tag/v1.0.0-a2
 [1.0.0-a1]: https://github.com/MAGORS-organisation/Kyberware.NET/releases/tag/v1.0.0-a1

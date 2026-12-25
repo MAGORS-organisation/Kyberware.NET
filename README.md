@@ -6,7 +6,7 @@ Kyberware runs short links on your own domain. It routes each visitor to a mobil
 
 Kyberware serves teams that want full ownership of their routing infrastructure and visitor data. It replaces link services that come to an end, such as Firebase Dynamic Links (January 11, 2027). It does not send click data to third-party vendors.
 
-> **NOTICE — Alpha Release (`1.0.0-a2`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API and the configuration can change before `1.0.0-b1`, and the behavior before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
+> **NOTICE — Alpha Release (`1.0.0-a3`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API and the configuration can change before `1.0.0-b1`, and the behavior before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
 
 ---
 
@@ -296,7 +296,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 3. Install the chart:
    > **CAUTION — Commas in `--set`:** `helm --set` splits a value at each comma. Put Valkey connection strings with commas in `my-values.yaml`, not in `--set`.
    ```sh
-   helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a2 \
+   helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a3 \
      -f my-values.yaml \
      --set secrets.masterSecret="$master_secret" \
      --set secrets.edgeSecret="$edge_secret" \
@@ -378,7 +378,7 @@ The procedures in this section apply to the Docker Compose installation (Option 
 3. Set the shell variables `master_secret` and `edge_secret` to these two values. If your values file sets `secrets.existingSecret`, omit this step and the two `--set` options of the next step.
 4. Run `helm upgrade` in the namespace of the installation. Repeat every values file and every `--set` option of the installation, except `secrets.bootstrapOwnerKey`. Helm does not keep a value that you do not repeat. Do not use `--reuse-values`: this option also keeps the defaults of the old chart, and the command then ends with an error of the values schema. Set `--version` to the new release:
    ```sh
-   helm upgrade kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a2 \
+   helm upgrade kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a3 \
      -f my-values.yaml \
      --set secrets.masterSecret="$master_secret" \
      --set secrets.edgeSecret="$edge_secret" \
