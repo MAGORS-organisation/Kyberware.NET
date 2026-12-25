@@ -91,7 +91,7 @@ RUN mkdir -p /app/state/geoip
 
 # ---- runtime-chiseled (opt-in: --target runtime-chiseled) ----------------------------------------
 FROM ${CHISELED_IMAGE} AS runtime-chiseled
-ARG VERSION=1.0.0-a3
+ARG VERSION=1.0.0-b1-dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 LABEL org.opencontainers.image.title="kyberware-control" \
@@ -119,7 +119,7 @@ ENTRYPOINT ["dotnet", "Kyberware.Control.dll"]
 
 # ---- runtime (default) ---------------------------------------------------------------------------
 FROM ${RUNTIME_IMAGE} AS runtime
-ARG VERSION=1.0.0-a3
+ARG VERSION=1.0.0-b1-dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 LABEL org.opencontainers.image.title="kyberware-control" \

@@ -7,7 +7,7 @@ It does three things:
 - reports App Link opens;
 - batches events.
 
-MIT-licensed. Version `1.0.0-a3`, an alpha. Requires Android 7.0 (API 24) or later, and Kotlin 2.4
+MIT-licensed. Version `1.0.0-b1-dev`, an alpha. Requires Android 7.0 (API 24) or later, and Kotlin 2.4
 or later in your app. Android Gradle plugin 9.0 to 9.5 uses Kotlin 2.2.10 by default. With these
 versions, use a newer Kotlin version: raise the version of the Kotlin plugin that your app already
 applies (for example the Compose plugin), or add `org.jetbrains.kotlin:kotlin-gradle-plugin` to the
@@ -24,7 +24,7 @@ Maven repository. You need:
 
 ```sh
 cd sdk/android
-gradle :kyberware-sdk:publishToMavenLocal -Pkyberware.sdk.version=1.0.0-a3
+gradle :kyberware-sdk:publishToMavenLocal -Pkyberware.sdk.version=1.0.0-b1-dev
 ```
 
 Then add it to your app:
@@ -34,7 +34,7 @@ Then add it to your app:
 dependencyResolutionManagement { repositories { mavenLocal(); google(); mavenCentral() } }
 
 // app/build.gradle.kts
-dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-a3") }
+dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-b1-dev") }
 ```
 
 ## Use

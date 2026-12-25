@@ -71,7 +71,7 @@ RUN dotnet publish src/Kyberware.Edge/Kyberware.Edge.csproj \
 
 # ---- runtime-chiseled (opt-in: --target runtime-chiseled) ----------------------------------------
 FROM ${CHISELED_IMAGE} AS runtime-chiseled
-ARG VERSION=1.0.0-a3
+ARG VERSION=1.0.0-b1-dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 LABEL org.opencontainers.image.title="kyberware-edge" \
@@ -97,7 +97,7 @@ ENTRYPOINT ["dotnet", "Kyberware.Edge.dll"]
 
 # ---- runtime (default) ---------------------------------------------------------------------------
 FROM ${RUNTIME_IMAGE} AS runtime
-ARG VERSION=1.0.0-a3
+ARG VERSION=1.0.0-b1-dev
 ARG VCS_REF=unknown
 ARG BUILD_DATE=unknown
 LABEL org.opencontainers.image.title="kyberware-edge" \
