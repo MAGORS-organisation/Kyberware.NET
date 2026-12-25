@@ -311,7 +311,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 
 **Target audience:** System Administrators
 
-The procedures in this section apply to the Docker Compose installation (Option A), except [Upgrade a Helm Installation](#upgrade-a-helm-installation) and [Metrics](#metrics). For a Helm installation, back up your external PostgreSQL server with your own tools.
+The procedures in this section apply to the Docker Compose installation (Option A), except [Upgrade a Helm Installation](#upgrade-a-helm-installation), [Metrics](#metrics), and [Webhook Signing Keys](#webhook-signing-keys). For a Helm installation, back up your external PostgreSQL server with your own tools.
 
 ### Data That Kyberware Keeps
 

@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 using Kyberware.Control.Configuration;
@@ -169,13 +170,7 @@ public sealed class SigningKeyRotationTests(KyberwareInfrastructureFixture infra
     {
         MovableClock clock = new(Start);
         KyberwareTestHost<KyberwareControlOptions> host = StartControl(clock);
-        KyberwareTestHost<KyberwareControlOptions> withOwnKey = StartControl(clock, settings =>
-        {
-            settings["Kyberware:Crypto:Keys:0:Kid"] = "own-1";
-            settings["Kyberware:Crypto:Keys:0:Algorithm"] = SignatureAlgorithms.Ed25519;
-            settings["Kyberware:Crypto:Keys:0:PrivateKey"] = Convert.ToBase64String(WebhookSigningKeys.NewKey(Start).PrivateKey);
-            settings["Kyberware:Crypto:Keys:0:Purpose"] = SigningKeyPurposes.Webhook;
-        });
+        KyberwareTestHost<KyberwareControlOptions> withOwnKey = StartControl(clock, WithOwnKey);
 
         _ = await Rotation(host).RunAsync(Ct);
         string derived = await SignerAsync(host);
@@ -197,6 +192,34 @@ public sealed class SigningKeyRotationTests(KyberwareInfrastructureFixture infra
 
         clock.Now = Start.AddDays(38).AddMinutes(10);
         Assert.Equal([next], await WebhookKeysAsync(client));
+    }
+
+    /// <summary>The steps of README.md, "If a signing key leaks", with the statement that it names.</summary>
+    [RequiresDockerFact]
+    public async Task AfterALeak_TheStepsOfTheReadme_RemoveTheLeakedKeyFromThePublishedSet()
+    {
+        MovableClock clock = new(Start);
+        KyberwareTestHost<KyberwareControlOptions> before = StartControl(clock);
+        _ = await Rotation(before).RunAsync(Ct);
+        clock.Now = Start.AddDays(89);
+        _ = await Rotation(before).RunAsync(Ct);
+        clock.Now = Start.AddDays(91);
+        string leaked = await SignerAsync(before);
+
+        KyberwareTestHost<KyberwareControlOptions> after = StartControl(clock, WithOwnKey);
+        using HttpClient client = after.CreateDirectClient();
+        _ = await Rotation(after).RunAsync(Ct);
+        Assert.Equal("own-1", await SignerAsync(after));
+        Assert.Contains(leaked, await WebhookKeysAsync(client));
+
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "UPDATE signing_keys SET is_current = false, not_after = now() WHERE purpose = 'webhook'",
+            cancellationToken: Ct);
+
+        clock.Now = clock.Now.AddMinutes(10);
+        Assert.Empty(await WebhookKeysAsync(client));
+        Assert.Equal("own-1", await SignerAsync(after));
     }
 
     [RequiresDockerFact]
@@ -246,6 +269,15 @@ public sealed class SigningKeyRotationTests(KyberwareInfrastructureFixture infra
                 Ct) == 1,
             "the key rotation worker to write the row of the derived key",
             Ct);
+    }
+
+    /// <summary>The variables that README.md names for a key of the operator.</summary>
+    private static void WithOwnKey(Dictionary<string, string?> settings)
+    {
+        settings["Kyberware:Crypto:Keys:0:Kid"] = "own-1";
+        settings["Kyberware:Crypto:Keys:0:Algorithm"] = "Ed25519";
+        settings["Kyberware:Crypto:Keys:0:PrivateKey"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        settings["Kyberware:Crypto:Keys:0:Purpose"] = "webhook";
     }
 
     private static ISigningKeyStore Store(KyberwareTestHost<KyberwareControlOptions> host) =>
