@@ -355,6 +355,13 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Null(await FirstClickAsync(quiet));
         Assert.Null(await FirstClickAsync(returned));
 
+        // The next pass reads only the last hours. It sees a later click of the domain, and not the first one.
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, fixture.Tag + "-later", hour.AddHours(-2).AddMinutes(9), cancellationToken: Ct);
+
+        _ = await rollups.RunAsync(Ct);
+
+        Assert.Equal(hour.AddHours(-5).UtcDateTime, await FirstClickAsync(fixture.DomainId));
+
         // The operator went back to that release for a while. It counted a click and did not touch the marks.
         await SeedRollupAsync(fixture, returnedLink, hour.AddDays(-20));
         _ = await Sql.ExecuteAsync(
@@ -368,6 +375,73 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(hour.AddHours(-5).UtcDateTime, await FirstClickAsync(fixture.DomainId));
         Assert.Equal(hour.AddDays(-20).UtcDateTime, await FirstClickAsync(returned));
         Assert.Null(await FirstClickAsync(quiet));
+    }
+
+    /// <summary>
+    /// The first pass can come long after the first event, for example after a change from the ClickHouse provider.
+    /// Retention trusts the watermark, so an event that no pass counted must not be behind it.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Rollups_ThatStartLate_CountEveryStoredEvent_BeforeRetentionDeletesIt()
+    {
+        Fixture fixture = await SeedAsync(
+            "analytics-late-start",
+            settings => settings["Kyberware:Privacy:Retention:RawDays"] = "30");
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "late", "https://example.com/", cancellationToken: Ct);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        DateTimeOffset today = new(now.Year, now.Month, now.Day, 0, 0, 0, TimeSpan.Zero);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, "45-days", today.AddDays(-45).AddHours(9.5), cancellationToken: Ct);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, "35-days", today.AddDays(-35).AddHours(9.5), cancellationToken: Ct);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, "3-hours", now.AddHours(-3), cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            INSERT INTO sdk_events (occurred_at, tenant_id, app_id, install_id, event_type)
+            VALUES ($1, $2, gen_random_uuid(), 'late', 'conversion')
+            """,
+            [today.AddDays(-46).AddHours(9.5).UtcDateTime, fixture.TenantId],
+            Ct);
+        IRollupService rollups = fixture.Host.Services.GetRequiredService<IRollupService>();
+        IRetentionService retention = fixture.Host.Services.GetRequiredService<IRetentionService>();
+
+        // One pass reads one window. Both old days are expired, but only the day that is counted may go.
+        RollupRunResult pass = await rollups.RunAsync(Ct);
+        _ = await retention.RunAsync(Ct);
+
+        Assert.Equal(
+            ["3-hours", "35-days"],
+            await Sql.StringsAsync(Database.DataSource, "SELECT click_id FROM click_events ORDER BY click_id", cancellationToken: Ct));
+        Assert.Equal(today.AddDays(-45).AddHours(9).UtcDateTime, await FirstClickAsync(fixture.DomainId));
+
+        for (int more = 0; pass.HourlyThrough < now.AddHours(-2) && more < 10; more++)
+        {
+            pass = await rollups.RunAsync(Ct);
+        }
+
+        _ = await retention.RunAsync(Ct);
+
+        Assert.Equal(
+            ["3-hours"],
+            await Sql.StringsAsync(Database.DataSource, "SELECT click_id FROM click_events", cancellationToken: Ct));
+        Assert.Equal(
+            "clicks 3, conversions 1",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource,
+                """
+                SELECT 'clicks ' || (SELECT sum(clicks) FROM click_rollup_hourly)
+                    || ', conversions ' || (SELECT sum(conversions) FROM install_rollup_hourly)
+                """,
+                cancellationToken: Ct));
+
+        // The reports still have the clicks whose events are gone.
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string window = string.Create(
+            CultureInfo.InvariantCulture,
+            $"from={today.AddDays(-45):yyyy-MM-dd'T'HH:mm:ss'Z'}&to={today.AddDays(-30):yyyy-MM-dd'T'HH:mm:ss'Z'}");
+        using HttpResponseMessage report = await fixture.Key.GetAsync(client, Analytics + "/clicks?grain=day&" + window, Ct);
+        Assert.Equal(HttpStatusCode.OK, report.StatusCode);
+        using JsonDocument series = JsonDocument.Parse(await report.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(2, SumOf(series.RootElement.GetProperty("points"), "clicks"));
     }
 
     [RequiresDockerFact]

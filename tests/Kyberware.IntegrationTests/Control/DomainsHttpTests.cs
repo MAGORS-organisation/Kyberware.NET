@@ -425,13 +425,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         Fixture fixture = await SeedAsync(
             "domains-old-clicks",
             requireOwnership: true,
-            settings =>
-            {
-                settings["Kyberware:Privacy:Retention:RawDays"] = "30";
-
-                // One pass of the rollups then reaches back to the click.
-                settings["Kyberware:Analytics:RollupMaxWindowHours"] = "2000";
-            });
+            settings => settings["Kyberware:Privacy:Retention:RawDays"] = "30");
         using HttpClient client = fixture.Host.CreateDirectClient();
         Guid other = await TestSeed.TenantAsync(Database, "domains-old-clicks-other", cancellationToken: Ct);
         string host = TestSeed.UniqueHost("domains-old-clicks-host");

@@ -5,7 +5,8 @@
 -- domain served the link.
 --
 -- The rollup rows are the source, not click_events: the pass that calls this has just written them, and a
--- rollup of an earlier release is still there when its click events are gone. The first mark stays.
+-- rollup of an earlier release is still there when its click events are gone. The first mark stays. A rollup
+-- row names its link, but not its domain, so the clicks of a deleted link set no mark.
 
 UPDATE domains AS d
 SET first_click_at = served.first_click_at

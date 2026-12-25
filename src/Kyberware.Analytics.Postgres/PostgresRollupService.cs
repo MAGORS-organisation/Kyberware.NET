@@ -28,7 +28,8 @@ namespace Kyberware.Analytics.Postgres;
 /// <para>
 /// The pass also marks each domain with the hour of its first click (<c>domains.first_click_at</c>). The mark and
 /// the hourly watermark commit together, and retention drops raw events only up to that watermark, so a click event
-/// never leaves before its domain has the mark.
+/// never leaves before the pass that counts it has set the mark. An event names its link, but not its domain: when
+/// the link is deleted before that pass, the click sets no mark.
 /// </para>
 /// </remarks>
 public sealed partial class PostgresRollupService : IRollupService
@@ -88,10 +89,12 @@ public sealed partial class PostgresRollupService : IRollupService
         // than one window therefore walks forward window by window until it is level, instead of
         // jumping to the newest window and marking everything behind it as covered — the covered
         // span has to stay contiguous, because a report inside it is answered from the rollup and a
-        // span that was never aggregated answers with zeros rather than with the truth.
+        // span that was never aggregated answers with zeros rather than with the truth. A job that
+        // never ran starts at the first raw event for the same reason: retention drops the events
+        // behind the watermark, also those that no pass has read.
         DateTimeOffset previousHourly = Earliest(state, ClickHourlyState, InstallHourlyState);
         DateTimeOffset hourlyFrom = previousHourly == DateTimeOffset.MinValue
-            ? hourlyTarget.AddHours(-options.RollupMaxWindowHours)
+            ? await FirstWindowStartAsync(connection, hourlyTarget.AddHours(-options.RollupMaxWindowHours), ct)
             : TruncateHour(previousHourly.AddHours(-options.RollupOverlapHours));
         DateTimeOffset hourlyThrough = Earlier(
             hourlyFrom.AddHours(options.RollupMaxWindowHours),
@@ -251,8 +254,8 @@ public sealed partial class PostgresRollupService : IRollupService
 
     /// <summary>
     /// The oldest watermark among the named rollups. A rollup that has never run has no row, and
-    /// is treated as covering nothing — the caller clamps that to the maximum window so the first
-    /// pass after installation does not try to aggregate the whole history in one transaction.
+    /// is treated as covering nothing — the caller then starts at the first raw event, and still
+    /// reads one window with each pass, not the whole history in one transaction.
     /// </summary>
     private static DateTimeOffset Earliest(
         IReadOnlyDictionary<string, DateTimeOffset> state,
@@ -273,6 +276,33 @@ public sealed partial class PostgresRollupService : IRollupService
         }
 
         return earliest == DateTimeOffset.MaxValue ? DateTimeOffset.MinValue : earliest;
+    }
+
+    /// <summary>
+    /// Where rollups that have never run start: one window before the target, or on the day of the first
+    /// raw event when that is earlier.
+    /// </summary>
+    /// <remarks>
+    /// Events are older than one window when the installation used the ClickHouse provider before, or when
+    /// the worker was switched off. The start is a whole day, because the daily rollups read whole days.
+    /// </remarks>
+    private async Task<DateTimeOffset> FirstWindowStartAsync(
+        NpgsqlConnection connection,
+        DateTimeOffset latest,
+        CancellationToken ct)
+    {
+        // The primary key of each partition begins with occurred_at: this reads one index entry of each.
+        const string Sql = """
+            SELECT least((SELECT min(occurred_at) FROM click_events),
+                         (SELECT min(occurred_at) FROM sdk_events))
+            """;
+
+        DateTime? first = await connection.ExecuteScalarAsync<DateTime?>(
+            new CommandDefinition(Sql, commandTimeout: _connections.CommandTimeoutSeconds, cancellationToken: ct));
+
+        return first is { } instant
+            ? Earlier(latest, TruncateDay(new DateTimeOffset(DateTime.SpecifyKind(instant, DateTimeKind.Utc))))
+            : latest;
     }
 
     private static async Task<IReadOnlyDictionary<string, DateTimeOffset>> ReadStateAsync(
