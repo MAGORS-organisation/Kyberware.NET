@@ -326,7 +326,12 @@ public sealed class CryptoConfigurationTests
         key.Purpose = SigningKeyPurposes.Webhook;
         options.Keys.Add(key);
 
-        Assert.Equal(accepted, Validator.Validate(null, options).Succeeded);
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        Assert.Equal(accepted, result.Succeeded);
+
+        // Two of the algorithms that the message proposes also stop the start while this setting is off.
+        Assert.All(result.Failures ?? [], f => Assert.Contains("HybridPqEnabled", f, StringComparison.Ordinal));
     }
 
     [Fact]

@@ -144,7 +144,8 @@ public sealed class CryptoOptionsValidator : IValidateOptions<CryptoOptions>
                 failures.Add(
                     "Kyberware:Crypto:Keys entry '" + key.Kid + "' signs webhooks with '" + key.Algorithm +
                     "', which a receiver cannot check: HS256 has no public key to publish, and an SLHDSA128s signature " +
-                    "is longer than the header that common web servers accept. Use Ed25519, MLDSA65 or Ed25519+MLDSA65.");
+                    "is longer than the header that common web servers accept. Use Ed25519. MLDSA65 and Ed25519+MLDSA65 " +
+                    "also need Kyberware:Crypto:HybridPqEnabled = true.");
                 continue;
             }
 
