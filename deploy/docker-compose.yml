@@ -136,8 +136,11 @@ services:
       Kyberware__Privacy__IpStorage: ${KYBERWARE_IP_STORAGE:-hash_only}
       Kyberware__Telemetry__OtlpEndpoint: ${KYBERWARE_OTLP_ENDPOINT:-}
     volumes:
-      # MaxMind mmdb, read-only, supplied by the operator. Never downloaded from here.
+      # A GeoIP database that you supply yourself: a host directory, read-only. kyberware-control does not see it.
       - ${KYBERWARE_GEOIP_DIR:-./geoip}:/geoip:ro
+      # The GeoIP database that kyberware-control downloads (KYBERWARE_GEOIP_UPDATE_ENABLED). Read-only here: the
+      # edge looks at the file every five minutes and loads a new one without a restart.
+      - geoip_data:/var/lib/kyberware/geoip:ro
     depends_on:
       postgres:
         condition: service_healthy
@@ -198,7 +201,20 @@ services:
       Kyberware__Persistence__Fast__MinPoolSize: "2"
       Kyberware__Analytics__Provider: ${KYBERWARE_ANALYTICS_PROVIDER:-postgres}
       Kyberware__Privacy__ConsentMode: ${KYBERWARE_CONSENT_MODE:-aggregate_only}
+      # Refresh of the GeoIP database, off by default (see .env.example). It writes the file that the edge reads.
+      Kyberware__Workers__GeoIpUpdate__Enabled: ${KYBERWARE_GEOIP_UPDATE_ENABLED:-false}
+      Kyberware__Workers__GeoIpUpdate__DatabasePath: ${KYBERWARE_GEOIP_PATH:-}
+      Kyberware__Workers__GeoIpUpdate__DownloadUrl: "${KYBERWARE_GEOIP_DOWNLOAD_URL:-https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz}"
+      # "-" and not ":-": an empty value stays empty, which means that the source has no checksum file.
+      Kyberware__Workers__GeoIpUpdate__ChecksumUrl: "${KYBERWARE_GEOIP_CHECKSUM_URL-https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz.sha256}"
+      Kyberware__Workers__GeoIpUpdate__AccountId: ${KYBERWARE_GEOIP_ACCOUNT_ID:-}
+      Kyberware__Workers__GeoIpUpdate__LicenseKey: ${KYBERWARE_GEOIP_LICENSE_KEY:-}
+      Kyberware__Workers__GeoIpUpdate__AllowPrivateSource: ${KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE:-false}
       Kyberware__Telemetry__OtlpEndpoint: ${KYBERWARE_OTLP_ENDPOINT:-}
+    volumes:
+      # Besides /tmp, the only place this container can write to. The image has the directory with the owner
+      # uid 1654, and Docker gives an empty named volume the owner of the directory in the image.
+      - geoip_data:/var/lib/kyberware/geoip
     depends_on:
       postgres:
         condition: service_healthy
@@ -334,3 +350,4 @@ volumes:
   postgres_data:
   caddy_data:
   caddy_config:
+  geoip_data:           # a downloaded database: no backup is necessary
