@@ -216,6 +216,12 @@ public sealed class SecurityHeaderTests
         Assert.Equal(Single(plain, "ETag"), Single(slovak, "ETag"));
         Assert.Empty(Single(slovak, "Content-Language"));
         Assert.Empty(Single(slovak, "Vary"));
+
+        // The accessible name of the image is the one text in it.
+        Assert.Contains(
+            ">QR code for https://" + FakeDomainConfigStore.KnownHost + "/" + RedirectSlug + "</title>",
+            await slovak.Content.ReadAsStringAsync(TestContext.Current.CancellationToken),
+            StringComparison.Ordinal);
     }
 
     private async Task<HttpResponseMessage> GetAsync(

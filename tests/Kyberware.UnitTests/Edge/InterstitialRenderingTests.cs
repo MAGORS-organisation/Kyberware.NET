@@ -440,6 +440,9 @@ public sealed class InterstitialRenderingTests
         Assert.Equal("no-store", page.Headers.CacheControl.ToString());
         Assert.Equal(page.Body.Length, page.Headers.ContentLength);
 
+        // A browser that knows this header can repeat the GET in another language: a second click.
+        Assert.False(page.Headers.ContainsKey("Avail-Language"));
+
         foreach (string expected in texts)
         {
             Assert.Contains(expected, text, StringComparison.Ordinal);
@@ -519,6 +522,7 @@ public sealed class InterstitialRenderingTests
 
         // The card is shown to other people than the one whose device fetched it.
         Assert.Equal(plain.HtmlWithoutNonces, slovak.HtmlWithoutNonces);
+        Assert.Contains(">Continue</a>", slovak.Html, StringComparison.Ordinal);
         Assert.Empty(slovak.Headers.ContentLanguage.ToString());
         Assert.Empty(slovak.Headers.Vary.ToString());
     }

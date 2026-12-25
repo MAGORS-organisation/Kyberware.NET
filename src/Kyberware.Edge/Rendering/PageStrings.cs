@@ -95,7 +95,10 @@ internal sealed partial record PageStrings
     /// <summary>Explanation of what granting attribution consent unlocks after app install.</summary>
     internal required string ConsentPromptBody { get; init; }
 
-    /// <summary>Submit button label for granting single-click attribution consent.</summary>
+    /// <summary>
+    /// Submit button label for granting single-click attribution consent. The visitor declares this text, so
+    /// every language names its limit: this link only.
+    /// </summary>
     internal required string ConsentPromptSubmit { get; init; }
 
     /// <summary>Title of the 404 document.</summary>
