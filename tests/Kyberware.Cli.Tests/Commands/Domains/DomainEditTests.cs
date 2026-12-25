@@ -362,8 +362,9 @@ public sealed class DomainEditTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(
             [
-                "Switch off go.example.com? Its links answer 404, it cannot be switched on again until its DNS TXT record is verified, "
-                    + "and another workspace can then claim it.",
+                "Switch off go.example.com? Its links answer 404, and it cannot be switched on again until its DNS TXT record is "
+                    + "verified. Until then, another workspace can take the host with a DNS record of its own, or without one while the "
+                    + "domain has no links and no apps.",
             ],
             cli.Prompt.Questions);
         Assert.Equal(
