@@ -456,10 +456,10 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
             root.TryGetProperty("click_id", out JsonElement clickId) ? clickId.GetString() : null);
     }
 
-    /// <summary>Issues a code the way the edge does.</summary>
+    /// <summary>Issues a code the way a server of the tenant does.</summary>
     private static async Task<string> IssueCodeAsync(Fixture fixture, string clickId)
     {
-        using HttpResponseMessage response = await fixture.EdgeKey.PostRawAsync(
+        using HttpResponseMessage response = await fixture.ServerKey.PostRawAsync(
             fixture.Client,
             "/v1/claim-codes",
             string.Create(CultureInfo.InvariantCulture, $$"""{"click_id": "{{clickId}}", "link_id": "{{fixture.LinkId}}"}"""),
@@ -552,9 +552,9 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
 
         KyberwareTestHost<KyberwareControlOptions> host = StartControl();
         ControlCredentials sdkKey = await ControlCredentials.IssueSdkKeyAsync(host, Database, tenantId, appId, Ct);
-        ControlCredentials edgeKey = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, KyberwareRoles.Viewer, Ct);
+        ControlCredentials serverKey = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, KyberwareRoles.Viewer, Ct);
 
-        return new Fixture(host, host.CreateDirectClient(), sdkKey, edgeKey, tenantId, appId, linkId, subscriptionId);
+        return new Fixture(host, host.CreateDirectClient(), sdkKey, serverKey, tenantId, appId, linkId, subscriptionId);
     }
 
     /// <summary>What the seed produced.</summary>
@@ -562,7 +562,7 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
         KyberwareTestHost<KyberwareControlOptions> Host,
         HttpClient Client,
         ControlCredentials SdkKey,
-        ControlCredentials EdgeKey,
+        ControlCredentials ServerKey,
         Guid TenantId,
         Guid AppId,
         long LinkId,

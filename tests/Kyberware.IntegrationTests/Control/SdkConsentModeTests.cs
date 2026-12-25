@@ -52,10 +52,18 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
         Assert.Equal("1 1 2 1", await RowsAsync());
     }
 
-    [RequiresDockerFact]
-    public async Task OffOnTheDomain_RefusesTheOpenOfItsLink_AndStoresTheRest()
+    /// <summary>
+    /// The operating system opens the app without asking the edge, so an open can name a link that the edge does not serve
+    /// anymore. The domain of this link still stores no data about its visitors.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("servable")]
+    [InlineData("inactive")]
+    [InlineData("expired")]
+    [InlineData("quarantined")]
+    public async Task OffOnTheDomain_RefusesTheOpenOfItsLink_AndStoresTheRest(string linkState)
     {
-        Fixture fixture = await SeedAsync("full", domainMode: "off");
+        Fixture fixture = await SeedAsync("full", domainMode: "off", linkState);
 
         JsonElement recorded = await PostAsync(fixture, "/v1/events", OpenAndSession(fixture), HttpStatusCode.Accepted);
 
@@ -67,6 +75,26 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
                 Database.DataSource,
                 "SELECT count(*) FROM sdk_events WHERE link_id IS NOT NULL OR url IS NOT NULL",
                 cancellationToken: Ct));
+    }
+
+    /// <summary>A short link opens the correct screen of an installed app in each mode: this route stores nothing.</summary>
+    [RequiresDockerTheory]
+    [InlineData("off", null)]
+    [InlineData("full", "off")]
+    [InlineData("full", null)]
+    public async Task ResolveLink_GivesTheScreenInEachMode_AndStoresNothing(string tenantMode, string? domainMode)
+    {
+        Fixture fixture = await SeedAsync(tenantMode, domainMode);
+
+        JsonElement answer = await PostAsync(
+            fixture,
+            "/v1/resolve-link",
+            $$"""{"url": "https://{{fixture.LinkHost}}/campaign", "install_id": "install-1", "platform": "ios"}""",
+            HttpStatusCode.OK);
+
+        Assert.True(answer.GetProperty("matched").GetBoolean());
+        Assert.Equal("/promo", answer.GetProperty("link").GetProperty("deeplink_path").GetString());
+        Assert.Equal("0 0 0 0", await RowsAsync());
     }
 
     [RequiresDockerTheory]
@@ -179,7 +207,7 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
         return document.RootElement.Clone();
     }
 
-    private async Task<Fixture> SeedAsync(string tenantMode, string? domainMode)
+    private async Task<Fixture> SeedAsync(string tenantMode, string? domainMode, string linkState = "servable")
     {
         string linkHost = TestSeed.UniqueHost("sdk-consent");
         Guid tenantId = await TestSeed.TenantAsync(Database, "sdk-consent", tenantMode, Ct);
@@ -187,7 +215,16 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
         Guid appId = await TestSeed.AppAsync(
             Database, tenantId, domainId, "ios", "com.example.app", teamId: "ABCDE12345", cancellationToken: Ct);
         long linkId = await TestSeed.LinkAsync(
-            Database, tenantId, domainId, "campaign", "https://example.test/campaign", cancellationToken: Ct);
+            Database,
+            tenantId,
+            domainId,
+            "campaign",
+            "https://example.test/campaign",
+            TestRules.IosAppOrStore("https://apps.apple.com/app/id1", "/promo"),
+            isActive: linkState != "inactive",
+            expiresAt: linkState == "expired" ? DateTimeOffset.UtcNow.AddDays(-1) : null,
+            quarantinedAt: linkState == "quarantined" ? DateTimeOffset.UtcNow : null,
+            cancellationToken: Ct);
         _ = await Sql.ExecuteAsync(
             Database.DataSource,
             """

@@ -39,7 +39,7 @@ public sealed class ResolveInstallTests : IDisposable
 
     private readonly FakeAttributionStore _store = new();
     private readonly FakeClickLookup _clicks = new();
-    private readonly AttributionMetrics _metrics = new(meterFactory: null);
+    private readonly ObservedAttributionMetrics _metrics = new();
     private readonly ControlTestClock _clock = new(Now);
     private readonly ClickIdCodec _clickIds = new(
         "unit-test-click-id-permutation-key!"u8.ToArray(),
@@ -472,6 +472,7 @@ public sealed class ResolveInstallTests : IDisposable
         Assert.Equal(rows, _store.OutboxEvents.Count);
         Assert.Empty(_store.LoginKeys);
         Assert.Empty(_store.ConsumedClaimCodes);
+        Assert.Equal(["kyberware.attribution.rejected:consent_off"], _metrics.Outcomes);
     }
 
     /// <summary>
@@ -976,7 +977,7 @@ public sealed class ResolveInstallTests : IDisposable
     {
         IOptions<AttributionOptions> options = Options.Create(_options);
 
-        var claimCodes = new ClaimCodeService(_store, _claimCodeGenerator, _clock, _metrics, options);
+        var claimCodes = new ClaimCodeService(_store, _claimCodeGenerator, _clock, _metrics.Instruments, options);
 
         var loginKeys = new LoginKeyHasher(Options.Create(new CryptoOptions
         {
@@ -990,7 +991,7 @@ public sealed class ResolveInstallTests : IDisposable
             claimCodes,
             loginKeys,
             new IpHasher("unit-test-ip-hash-secret-0123456789"u8.ToArray(), TimeSpan.FromHours(24)),
-            _metrics,
+            _metrics.Instruments,
             _clock,
             options,
             NullLogger<ResolveInstall>.Instance);

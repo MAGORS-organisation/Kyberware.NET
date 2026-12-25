@@ -195,18 +195,19 @@ public sealed partial class RecordEvents
                     linkLookupCache[cacheKey] = link;
                 }
 
+                // The event is about a visitor of this domain, and the domain stores no data about its visitors. The
+                // state of the link does not change that: the operating system opens the application without asking
+                // the edge, so an open of an expired link is normal.
+                if (link is not null && link.TenantId == caller.TenantId && StoresNothing(tenantMode, link.DomainConsentMode))
+                {
+                    rejected++;
+                    continue;
+                }
+
                 // A link of another tenant or one that is not servable (inactive, expired,
                 // scheduled, or quarantined) is treated exactly like a URL that is not ours.
                 if (link is not null && link.TenantId == caller.TenantId && link.IsServable)
                 {
-                    // The event names the link and the installation, and the domain of the link stores no data about
-                    // its visitors.
-                    if (StoresNothing(tenantMode, link.DomainConsentMode))
-                    {
-                        rejected++;
-                        continue;
-                    }
-
                     linkId = link.Id;
                     eventLink = reported;
 

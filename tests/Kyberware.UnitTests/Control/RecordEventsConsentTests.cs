@@ -27,7 +27,7 @@ public sealed class RecordEventsConsentTests : IDisposable
 
     private readonly FakeAttributionStore _store = new();
     private readonly CapturingEventWriter _writer = new();
-    private readonly AttributionMetrics _metrics = new(meterFactory: null);
+    private readonly ObservedAttributionMetrics _metrics = new();
 
     public void Dispose() => _metrics.Dispose();
 
@@ -41,6 +41,7 @@ public sealed class RecordEventsConsentTests : IDisposable
 
         Assert.Equal(new EventBatchOutcome(Accepted: 0, Rejected: 2, DirectOpenAttributed: false), outcome);
         AssertNothingIsStored();
+        Assert.Equal(["kyberware.attribution.rejected:consent_off"], _metrics.Outcomes);
     }
 
     [Theory]
@@ -60,11 +61,17 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Single(_store.OutboxEvents);
     }
 
-    /// <summary>The other events of the batch do not belong to the domain, so the mode of the tenant decides about them.</summary>
-    [Fact]
-    public async Task Record_AnOpenOnADomainThatIsOff_IsRefusedAndTheRestIsStored()
+    /// <summary>
+    /// The other events of the batch do not belong to the domain, so the mode of the tenant decides about them. The
+    /// operating system opens the app without asking the edge, so an open of an expired link is normal, and it does not
+    /// change the mode of the domain.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Record_AnOpenOnADomainThatIsOff_IsRefusedAndTheRestIsStored(bool servable)
     {
-        AddLink(77, "off", ConsentMode.Off);
+        AddLink(77, "off", ConsentMode.Off, servable);
 
         EventBatchOutcome outcome = await RecordAsync(Open("off"), new EventDto { Type = "session" });
 
@@ -74,6 +81,22 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Null(stored.LinkId);
         Assert.Empty(_store.Attributions);
         Assert.Empty(_store.OutboxEvents);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(ConsentMode.AggregateOnly)]
+    public async Task Record_AnOpenOfALinkThatIsNotServable_IsStoredWithoutTheLink(ConsentMode? domain)
+    {
+        AddLink(77, "expired", domain, servable: false);
+
+        EventBatchOutcome outcome = await RecordAsync(Open("expired"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 0, DirectOpenAttributed: false), outcome);
+        SdkEvent stored = Assert.Single(_writer.Events);
+        Assert.Null(stored.LinkId);
+        Assert.Null(stored.Url);
+        Assert.Empty(_store.Attributions);
     }
 
     [Theory]
@@ -101,7 +124,7 @@ public sealed class RecordEventsConsentTests : IDisposable
         new RecordEvents(
             _store,
             _writer,
-            _metrics,
+            _metrics.Instruments,
             new ControlTestClock(Now),
             Options.Create(new AttributionOptions()),
             NullLogger<RecordEvents>.Instance).ExecuteAsync(
@@ -109,7 +132,7 @@ public sealed class RecordEventsConsentTests : IDisposable
                 Caller,
                 TestContext.Current.CancellationToken);
 
-    private void AddLink(long id, string slug, ConsentMode? domain) => _store.AddLink(
+    private void AddLink(long id, string slug, ConsentMode? domain, bool servable = true) => _store.AddLink(
         new AttributedLink(
             id,
             Tenant,
@@ -117,6 +140,7 @@ public sealed class RecordEventsConsentTests : IDisposable
             Campaign: null,
             Title: null,
             ReadOnlyDictionary<string, string>.Empty,
+            IsServable: servable,
             DomainConsentMode: domain),
         host: "go.example.com",
         slug);

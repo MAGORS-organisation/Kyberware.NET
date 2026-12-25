@@ -26,7 +26,7 @@ public sealed class IssueClaimCodeTests : IDisposable
 
     private readonly FakeAttributionStore _store = new();
     private readonly FakeClickLookup _clicks = new();
-    private readonly AttributionMetrics _metrics = new(meterFactory: null);
+    private readonly ObservedAttributionMetrics _metrics = new();
     private readonly ClickIdCodec _clickIds = new(
         "unit-test-click-id-permutation-key!"u8.ToArray(),
         "unit-test-click-id-mac-key-000000!!"u8.ToArray());
@@ -115,6 +115,8 @@ public sealed class IssueClaimCodeTests : IDisposable
     {
         ClaimCodeIssueOutcome outcome = await IssueAsync(clickId, linkId);
 
+        Assert.Equal(["kyberware.attribution.claim_code:" + (issued ? "issued" : "consent_mode")], _metrics.Outcomes);
+
         if (!issued)
         {
             Assert.Equal(new ClaimCodeIssueOutcome(ClaimCodeIssueStatus.ForbiddenByConsentMode, Response: null), outcome);
@@ -136,10 +138,10 @@ public sealed class IssueClaimCodeTests : IDisposable
             _store,
             new ClaimCodeGenerator("unit-test-claim-code-secret-0123456"u8.ToArray()),
             new ControlTestClock(Now),
-            _metrics,
+            _metrics.Instruments,
             options);
 
-        return new IssueClaimCode(_store, _clickIds, _clicks, claimCodes, _metrics, options)
+        return new IssueClaimCode(_store, _clickIds, _clicks, claimCodes, _metrics.Instruments, options)
             .ExecuteAsync(Tenant, clickId, linkId, TestContext.Current.CancellationToken);
     }
 
