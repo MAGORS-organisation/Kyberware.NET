@@ -211,7 +211,7 @@ Kyberware.sln
 
 **Prerequisites:**
 
-- Docker Engine 24+ with Docker Compose v2.
+- Docker Engine 24 or later with Docker Compose v2. Use 29.8.2 or later if you can: it fixes CVE-2026-92543, which concerns the download of images.
 - The `kyberware` CLI client ([`docs/cli.md`](docs/cli.md#install)). As an alternative, install the .NET SDK 11 and run the CLI client from source (`dotnet run --project src/Kyberware.Cli --`).
 - Free TCP ports on `127.0.0.1`: `8080` (edge node), `8081` (control plane), `5432` (PostgreSQL), and `6379` (Valkey).
 - Free ports `80/TCP`, `443/TCP`, and `443/UDP` for Caddy. To use other ports, set `KYBERWARE_HTTP_PORT` and `KYBERWARE_HTTPS_PORT` in `deploy/.env`.

@@ -193,7 +193,7 @@ if ($line -and $line.Split(' ')[0] -eq $hash) { 'The checksum matches.' } else {
 
 `Get-FileHash` prints upper-case hex and the list has lower case; `-eq` ignores case, so they compare correctly.
 
-**Signature.** Verifying needs **cosign 3.0 or later**
+**Signature.** Verifying needs **cosign 3.1.6 or later**
 ([install](https://docs.sigstore.dev/cosign/system_config/installation/)): the release signs with cosign 3, whose
 bundle format older versions do not read by default.
 

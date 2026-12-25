@@ -194,7 +194,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- geoip -->
 
-<!-- languages -->
+- **Verification of downloads:** use `cosign` 3.1.6 or later. Versions 3.0 to 3.1.2 can report "Verified OK" for a
+  file that somebody replaced together with its signature bundle (GHSA-fx35-mq7g-6g98). If you verified a download
+  of an earlier release with such a version, verify it again.
 
 - **Control plane (`kyberware-control`), consent (`POST /v1/claim-codes`):** the control plane checks the
   consent mode of the tenant and of the domain of the clicked link before it issues a claim code.

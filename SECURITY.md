@@ -37,7 +37,7 @@ Out of scope:
 
 ### Verifying releases
 
-The release workflow signs the container images, the Helm chart and the attached files named below with Sigstore (keyless, through GitHub Actions). The attached files `kyberware-edge.txt` and `kyberware-control.txt` have no signature: they only name the digests of the signed images. Verify with `cosign` 3.0 or later:
+The release workflow signs the container images, the Helm chart and the attached files named below with Sigstore (keyless, through GitHub Actions). The attached files `kyberware-edge.txt` and `kyberware-control.txt` have no signature: they only name the digests of the signed images. Verify with `cosign` 3.1.6 or later (3.0 to 3.1.2 can accept a replaced file, GHSA-fx35-mq7g-6g98):
 
 - **Container images and the Helm chart** in GHCR:
   `cosign verify ghcr.io/magors-organisation/kyberware-edge:<version>` or
