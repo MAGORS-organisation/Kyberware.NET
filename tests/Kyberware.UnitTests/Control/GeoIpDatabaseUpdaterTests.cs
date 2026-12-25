@@ -22,6 +22,7 @@ namespace Kyberware.UnitTests.Control;
 /// The control plane replaces, without a human, a file that every edge node reads. These tests pin what it
 /// accepts from the source, and that a refresh which fails changes nothing.
 /// </summary>
+[Collection(EdgeGeoIpMetrics.Name)]
 public sealed class GeoIpDatabaseUpdaterTests : IDisposable
 {
     private const string DownloadUrl = "https://download.example.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz";
@@ -63,6 +64,7 @@ public sealed class GeoIpDatabaseUpdaterTests : IDisposable
         using MaxMindGeoIpResolver edge = new(
             Microsoft.Extensions.Options.Options.Create(new GeoIpOptions { Path = DatabasePath }),
             metrics,
+            TimeProvider.System,
             NullLogger<MaxMindGeoIpResolver>.Instance);
         Assert.Equal("SK", edge.Resolve(IPAddress.Parse("203.0.113.9"))?.Country);
     }

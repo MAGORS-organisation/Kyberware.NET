@@ -22,13 +22,16 @@ namespace Kyberware.UnitTests.Edge;
 /// copies a new one over it. The node must take the new data without a restart, and whatever happens to
 /// the file must never cost it the data it has, or the process.
 /// </summary>
+[Collection(EdgeGeoIpMetrics.Name)]
 public sealed class MaxMindGeoIpResolverTests : IDisposable
 {
     private static readonly DateTimeOffset Built = new(2026, 12, 22, 0, 0, 0, TimeSpan.Zero);
     private static readonly IPAddress Client = IPAddress.Parse("203.0.113.9");
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(5);
 
     private readonly string _directory = Directory.CreateTempSubdirectory("kyberware-geoip-").FullName;
     private readonly EdgeMetrics _metrics = new(meterFactory: null, new DomainVerificationFailureRegistry());
+    private readonly MovingClock _clock = new();
     private readonly RecordingLogger _log = new();
 
     private string DatabasePath => Path.Combine(_directory, "geoip.mmdb");
@@ -77,8 +80,36 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
         Assert.Equal("SK", resolver.Resolve(Client)?.Country);
         Assert.True(resolver.Reload());
         Assert.Equal("CZ", resolver.Resolve(Client)?.Country);
+
+        _clock.Advance(RefreshInterval);
         Assert.False(resolver.Reload(), "the same file is not loaded twice");
         Assert.Equal("CZ", resolver.Resolve(Client)?.Country);
+    }
+
+    [Fact]
+    public void AReplacedDatabase_IsReleasedByTheNextLook_ButNotDuringALookup()
+    {
+        Install(Country("SK"));
+        using MaxMindGeoIpResolver resolver = Create();
+
+        Install(Country("CZ"), later: 1);
+        Assert.True(resolver.Reload());
+        Assert.True(resolver.HoldsReplacedDatabase);
+
+        // The load took longer than the interval, so the next look comes at once. A lookup that started before
+        // the swap can still use the old data, and to release them now would end the process.
+        Install(Country("AT"), later: 2);
+        Assert.False(resolver.Reload());
+        Assert.True(resolver.HoldsReplacedDatabase);
+        Assert.Equal("CZ", resolver.Resolve(Client)?.Country);
+
+        _clock.Advance(RefreshInterval);
+        Assert.True(resolver.Reload(), "the look after it does the work");
+        Assert.Equal("AT", resolver.Resolve(Client)?.Country);
+
+        _clock.Advance(RefreshInterval);
+        Assert.False(resolver.Reload());
+        Assert.False(resolver.HoldsReplacedDatabase, "the memory of the old data is free after one interval");
     }
 
     [Fact]
@@ -128,6 +159,70 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
         Assert.True(resolver.IsAvailable);
         Assert.Equal("SK", resolver.Resolve(Client)?.Country);
         Assert.Single(_log.Events, 1012);
+    }
+
+    [Fact]
+    public void AFileThatTheReaderRefused_IsNotOpenedAgain_UntilItChanges()
+    {
+        Install(WithDamagedMetadata(Country("SK")));
+        using MaxMindGeoIpResolver resolver = Create();
+        Assert.Single(_log.Events, 1012);
+
+        // Nobody else can open the file now, so a second try would fail for another reason and log it.
+        using (new FileStream(DatabasePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.False(resolver.Reload());
+        }
+
+        Assert.Single(_log.Events, 1012);
+        Assert.False(resolver.IsAvailable);
+
+        Install(Country("SK"), later: 1);
+        Assert.True(resolver.Reload());
+        Assert.Equal("SK", resolver.Resolve(Client)?.Country);
+    }
+
+    [Fact]
+    public void AFileThatIsStillLocked_IsTriedAgain()
+    {
+        // The file is good. Only its owner has not released it yet, and this does not change its size or its time.
+        Install(Country("SK"));
+        FileStream owner = new(DatabasePath, FileMode.Open, FileAccess.Read, FileShare.None);
+        using MaxMindGeoIpResolver resolver = Create();
+        Assert.False(resolver.IsAvailable);
+
+        owner.Dispose();
+
+        Assert.True(resolver.Reload());
+        Assert.Equal("SK", resolver.Resolve(Client)?.Country);
+    }
+
+    [Theory]
+    [InlineData("half a database", 0)]
+    [InlineData("a database with damaged metadata", 1)]
+    public void AFileThatCannotBeUsed_DoesNotUseUpTheMemory(string file, int permittedCopies)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The test reads the mappings of the process from /proc.");
+
+        // The library never releases the copy of a file that it refuses. The size tells the copies of this file from
+        // those of the other tests, which have one page.
+        byte[] content = new byte[(file == "half a database" ? 40 : 41) * Environment.SystemPageSize];
+        byte[] database = WithDamagedMetadata(Country("SK"));
+
+        if (permittedCopies > 0)
+        {
+            database.CopyTo(content, content.Length - database.Length);
+        }
+
+        Install(content);
+        using MaxMindGeoIpResolver resolver = Create();
+
+        for (int look = 0; look < 10; look++)
+        {
+            Assert.False(resolver.Reload());
+        }
+
+        Assert.InRange(CopiesInMemory(content.Length), 0, permittedCopies);
     }
 
     [Theory]
@@ -226,6 +321,28 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
     private static byte[] Country(string code) =>
         TestGeoIpDatabase.Build("GeoLite2-Country", Built, ("203.0.113.0/24", code, null));
 
+    /// <summary>A file that looks like a database at its end, but whose metadata is not readable.</summary>
+    private static byte[] WithDamagedMetadata(byte[] database)
+    {
+        byte[] damaged = [.. database];
+        int marker = damaged.AsSpan().LastIndexOf("MaxMind.com"u8);
+
+        // The first byte says that a map follows. Now it says that a text does.
+        damaged[marker + "MaxMind.com".Length] = 0x41;
+
+        return damaged;
+    }
+
+    /// <summary>How many private copies of a file of this size the process holds.</summary>
+    private static int CopiesInMemory(long size) =>
+        File.ReadLines("/proc/self/maps").Count(line =>
+        {
+            string[] range = line.Split(' ', 2)[0].Split('-');
+
+            return line.Contains("dotnet_", StringComparison.Ordinal)
+                && Convert.ToInt64(range[1], 16) - Convert.ToInt64(range[0], 16) == size;
+        });
+
     /// <summary>Replaces the file in one step, as the control plane does.</summary>
     private void Install(byte[] content, int later = 0)
     {
@@ -236,7 +353,19 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
     }
 
     private MaxMindGeoIpResolver Create(EdgeMetrics? metrics = null) =>
-        new(Options.Create(new GeoIpOptions { Path = DatabasePath }), metrics ?? _metrics, _log);
+        new(Options.Create(new GeoIpOptions { Path = DatabasePath }), metrics ?? _metrics, _clock, _log);
+
+    /// <summary>A clock that stands still until the test moves it.</summary>
+    private sealed class MovingClock : TimeProvider
+    {
+        private long _elapsed;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _elapsed;
+
+        internal void Advance(TimeSpan time) => _elapsed += time.Ticks;
+    }
 
     private sealed class RecordingLogger : ILogger<MaxMindGeoIpResolver>
     {
