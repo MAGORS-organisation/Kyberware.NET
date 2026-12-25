@@ -101,7 +101,7 @@ public static class ManageDomains
         DomainRepository domains,
         TenantRepository tenants,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         DomainOwnershipVerifier ownership,
         IOptions<KyberwareControlOptions> controlOptions,
         ITenantContext tenantContext,
@@ -242,7 +242,7 @@ public static class ManageDomains
             }
         }
 
-        await cache.InvalidateHostAsync(host, cancellationToken);
+        await cache.DropHostAsync(host);
 
         return TypedResults.Created(
             string.Create(CultureInfo.InvariantCulture, $"/api/v1/domains/{domain.Id}"),
@@ -268,7 +268,7 @@ public static class ManageDomains
         DomainRepository domains,
         TenantRepository tenants,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         DomainOwnershipVerifier ownership,
         IOptions<KyberwareControlOptions> controlOptions,
         CancellationToken cancellationToken)
@@ -345,7 +345,7 @@ public static class ManageDomains
         // Consent, branding and Open Graph defaults all live in the cached domain configuration, so
         // any of them changing has to drop it — otherwise a tightened consent mode would keep being
         // ignored for as long as the entry lives.
-        await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+        await cache.DropHostAsync(domain.Host);
 
         return TypedResults.Ok(Project(domain, requireOwnership ? ownership : null));
 
@@ -373,7 +373,7 @@ public static class ManageDomains
         HttpContext http,
         DomainRepository domains,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -414,7 +414,7 @@ public static class ManageDomains
                 + "circulation would otherwise stop resolving with no trace of why.");
         }
 
-        await cache.InvalidateHostAsync(domain.Host, cancellationToken);
+        await cache.DropHostAsync(domain.Host);
 
         return TypedResults.NoContent();
     }

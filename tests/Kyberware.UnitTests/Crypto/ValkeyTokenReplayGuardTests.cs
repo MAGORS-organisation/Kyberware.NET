@@ -66,6 +66,13 @@ public sealed class ValkeyTokenReplayGuardTests
         state.ExceptionToThrow = new RedisServerException("READONLY You can't write against a read only replica.");
         Assert.False(await guard.TryConsumeAsync("jti-redis-err", Now.AddMinutes(5), TestContext.Current.CancellationToken));
         Assert.Equal(TokenConsumeOutcome.Unavailable, await guard.ConsumeAsync("jti-redis-err", Now.AddMinutes(5), TestContext.Current.CancellationToken));
+
+        // How the commands end when the client gives up a connection that does not answer.
+        foreach (Exception givenUp in (Exception[])[new InvalidOperationException(), new TaskCanceledException()])
+        {
+            state.ExceptionToThrow = givenUp;
+            Assert.Equal(TokenConsumeOutcome.Unavailable, await guard.ConsumeAsync("jti-given-up", Now.AddMinutes(5), TestContext.Current.CancellationToken));
+        }
     }
 
     [Fact]

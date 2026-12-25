@@ -63,7 +63,7 @@ public static class BulkCreateLinks
         LinkWriteService writer,
         LinkPresentation presenter,
         AuditLogWriter audit,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         IdempotencyStore idempotency,
         IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> jsonOptions,
         IOptions<KyberwareControlOptions> controlOptions,
@@ -248,7 +248,7 @@ public static class BulkCreateLinks
 
             foreach (string host in hosts)
             {
-                await cache.InvalidateHostAsync(host, CancellationToken.None);
+                await cache.DropHostAsync(host);
             }
 
             throw;
@@ -257,14 +257,14 @@ public static class BulkCreateLinks
         // One invalidation per host rather than one per row. A batch of ten thousand links on one
         // domain would otherwise be ten thousand cache round trips, and the only thing a create has
         // to drop is the negative entry the edge may hold for a slug nobody had asked for yet.
-        // Detach post-batch cache invalidation, audit and reservation completion from client
-        // cancellation so a late disconnect cannot strand the idempotency key in progress.
-        using CancellationTokenSource cleanup = new(TimeSpan.FromSeconds(15));
-
         foreach (string host in hosts)
         {
-            await cache.InvalidateHostAsync(host, cleanup.Token);
+            await cache.DropHostAsync(host);
         }
+
+        // Detach post-batch audit and reservation completion from client cancellation so a late
+        // disconnect cannot strand the idempotency key in progress.
+        using CancellationTokenSource cleanup = new(TimeSpan.FromSeconds(15));
 
         // Every created link already has an entry of its own, stored with it. This one is about the
         // batch, whose state change is the answer that a repeat of its idempotency key gets.

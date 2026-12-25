@@ -9,10 +9,12 @@ using Kyberware.Persistence.Fast.Telemetry;
 using Kyberware.Persistence.Fast.WellKnown;
 
 using Microsoft.Extensions.Caching.Hybrid;
+using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using StackExchange.Redis;
 
 namespace Microsoft.Extensions.DependencyInjection;
@@ -27,6 +29,12 @@ namespace Microsoft.Extensions.DependencyInjection;
 /// </remarks>
 public static class FastPersistenceServiceCollectionExtensions
 {
+    /// <summary>
+    /// Name of the <see cref="RedisCacheOptions"/> of the shared connection to Valkey. The options of the second
+    /// cache level have no name.
+    /// </summary>
+    public const string SharedValkeyConnection = "shared";
+
     /// <summary>
     /// Adds the Dapper and Npgsql hot-path data access, the batched event writers and the two-level
     /// link cache.
@@ -178,12 +186,20 @@ public static class FastPersistenceServiceCollectionExtensions
     /// <param name="services">The service collection.</param>
     /// <param name="connectionString">The value of <c>ConnectionStrings:Valkey</c>.</param>
     /// <returns>The same collection, for chaining.</returns>
+    /// <remarks>
+    /// Both take their options from the container, so that a host can decide how long it waits for Valkey: the
+    /// control plane has the patience of the client, and the edge node does not.
+    /// </remarks>
     public static IServiceCollection AddKyberwareValkey(this IServiceCollection services, string connectionString)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
-        services.TryAddSingleton<IConnectionMultiplexer>(_ => ConnectionMultiplexer.Connect(ValkeyOptions(connectionString)));
+        services.Configure<RedisCacheOptions>(
+            SharedValkeyConnection,
+            redis => redis.ConfigurationOptions = ValkeyOptions(connectionString));
+        services.TryAddSingleton<IConnectionMultiplexer>(static sp => ConnectionMultiplexer.Connect(
+            sp.GetRequiredService<IOptionsMonitor<RedisCacheOptions>>().Get(SharedValkeyConnection).ConfigurationOptions!));
 
         // Valkey speaks the Redis protocol, so the StackExchange.Redis backed IDistributedCache is the L2
         // implementation; HybridCache picks it up simply by it being registered.

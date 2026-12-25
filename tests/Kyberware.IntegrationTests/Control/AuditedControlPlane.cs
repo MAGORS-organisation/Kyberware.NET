@@ -5,6 +5,7 @@ using System.Net;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
 using Kyberware.Domain.Ports;
+using Kyberware.Persistence.Fast.Caching;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -27,8 +28,8 @@ public sealed record ManagementCall(HttpMethod Method, string Path, string? Json
 /// rows of its own, so the state of the whole database can be compared before and after a call.
 /// </para>
 /// <para>
-/// Two seams are replaced. A test network has no DNS in which to prove that a domain is owned, and the
-/// link cache is replaced by a probe that reads the database at the moment it is told about a change.
+/// Two seams are replaced. A test network has no DNS in which to prove that a domain is owned, and a probe
+/// in front of the link cache reads the database at the moment that the cache is told about a change.
 /// </para>
 /// </remarks>
 public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastructure) : IAsyncLifetime
@@ -52,7 +53,10 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
     /// <summary>A domain of the operator's tenant.</summary>
     public Guid DomainId { get; private set; }
 
-    /// <summary>What the database held each time the link cache was told about a change.</summary>
+    /// <summary>
+    /// What the database held each time the link cache was told about a change. A call that fails or is cancelled
+    /// tells nobody, so it is not here.
+    /// </summary>
     public ConcurrentQueue<IReadOnlyList<string>> Invalidations { get; } = new();
 
     /// <summary>What happens the next times the link cache is told about a change, one step for each time.</summary>
@@ -83,7 +87,8 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
 
         _host = new KyberwareTestHost<KyberwareControlOptions>(settings, services => services
             .AddSingleton<IDnsTxtResolver>(_dns)
-            .AddSingleton<ILinkCacheInvalidator>(new InvalidationProbe(this)));
+            .AddSingleton<ILinkCacheInvalidator>(provider =>
+                new InvalidationProbe(this, ActivatorUtilities.CreateInstance<LinkCacheInvalidator>(provider))));
         _client = _host.CreateDirectClient();
         _key = await IssueKeyAsync(TenantId);
     }
@@ -242,22 +247,29 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
     private static InvalidOperationException NotStarted() =>
         new("The audited control plane was never started, because there is no container runtime.");
 
-    private sealed class InvalidationProbe(AuditedControlPlane owner) : ILinkCacheInvalidator
+    /// <summary>Looks at the database, and then passes the call on with its token, so that the product decides what it does.</summary>
+    private sealed class InvalidationProbe(AuditedControlPlane owner, LinkCacheInvalidator product) : ILinkCacheInvalidator
     {
-        public ValueTask InvalidateLinkAsync(string host, string slug, CancellationToken ct) => LookAsync();
+        public ValueTask InvalidateLinkAsync(string host, string slug, CancellationToken ct) =>
+            LookAsync(() => product.InvalidateLinkAsync(host, slug, ct));
 
-        public ValueTask InvalidateHostAsync(string host, CancellationToken ct) => LookAsync();
+        public ValueTask InvalidateHostAsync(string host, CancellationToken ct) =>
+            LookAsync(() => product.InvalidateHostAsync(host, ct));
 
-        public ValueTask InvalidateTenantAsync(Guid tenantId, CancellationToken ct) => LookAsync();
+        public ValueTask InvalidateTenantAsync(Guid tenantId, CancellationToken ct) =>
+            LookAsync(() => product.InvalidateTenantAsync(tenantId, ct));
 
-        private async ValueTask LookAsync()
+        private async ValueTask LookAsync(Func<ValueTask> tell)
         {
-            owner.Invalidations.Enqueue(await owner.StateAsync());
+            IReadOnlyList<string> state = await owner.StateAsync();
 
             if (owner.DuringInvalidation.TryDequeue(out Func<Task>? happens))
             {
                 await happens();
             }
+
+            await tell();
+            owner.Invalidations.Enqueue(state);
         }
     }
 }

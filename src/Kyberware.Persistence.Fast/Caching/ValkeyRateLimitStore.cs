@@ -209,7 +209,7 @@ public sealed partial class ValkeyRateLimitStore
                 ? count
                 : 0L;
         }
-        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        catch (Exception ex)
         {
             TripBackoff(ex);
             return null;
@@ -282,7 +282,7 @@ public sealed partial class ValkeyRateLimitStore
             RedisValue value = await db.StringGetAsync(BanKeyPrefix + partitionKey).ConfigureAwait(false);
             return !value.IsNull;
         }
-        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        catch (Exception ex)
         {
             TripBackoff(ex);
             return null;
@@ -307,7 +307,7 @@ public sealed partial class ValkeyRateLimitStore
             IDatabase db = _redis!.GetDatabase();
             _ = await db.StringSetAsync(BanKeyPrefix + partitionKey, "1", duration).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        catch (Exception ex)
         {
             TripBackoff(ex);
         }
@@ -330,7 +330,7 @@ public sealed partial class ValkeyRateLimitStore
             RedisResult raw = await db.ScriptEvaluateAsync(script, [fullKey], arguments).ConfigureAwait(false);
             return ParseDecision(raw);
         }
-        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        catch (Exception ex)
         {
             TripBackoff(ex);
             return null;
@@ -363,6 +363,12 @@ public sealed partial class ValkeyRateLimitStore
         return new ValkeyRateLimitDecision(allowed, remaining, retryAfter);
     }
 
+    /// <summary>Uses the local limiters for some seconds.</summary>
+    /// <remarks>
+    /// Every exception comes here. When the client gives up a connection that does not answer, its commands end with
+    /// an <see cref="InvalidOperationException"/> or a <see cref="TaskCanceledException"/>, and no failure of Valkey
+    /// may become the failure of a request.
+    /// </remarks>
     private void TripBackoff(Exception ex)
     {
         long nextAttempt = _timeProvider.GetUtcNow().Add(FailureBackoff).UtcTicks;

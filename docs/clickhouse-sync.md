@@ -266,7 +266,7 @@ For deployments above roughly 50 million events per month — or when you retain
 ### Docker Compose
 
 1. Set `KYBERWARE_ANALYTICS_PROVIDER=clickhouse` in `deploy/.env`.
-2. Add `ConnectionStrings__ClickHouse` to `kyberware-control` (for example in a dedicated `docker-compose.clickhouse.yml` passed with `-f`):
+2. Add `ConnectionStrings__ClickHouse` to `kyberware-control` in `deploy/docker-compose.override.yml`. If you do not have this file, make it. Docker Compose reads it with each command that has no `-f` option:
    ```yaml
    services:
      kyberware-control:
@@ -274,7 +274,8 @@ For deployments above roughly 50 million events per month — or when you retain
          Kyberware__Analytics__Provider: clickhouse
          ConnectionStrings__ClickHouse: "Host=clickhouse.example.internal;Port=8123;Database=kyberware_analytics;Username=kyberware_reader;Password=REPLACE_ME"
    ```
-3. Recreate `kyberware-control`: `docker compose -f docker-compose.yml -f docker-compose.clickhouse.yml up -d kyberware-control`.
+3. If you have a `docker-compose.clickhouse.yml` from an earlier version of this guide, move its content to `docker-compose.override.yml`. Without this content, the control plane does not start.
+4. Recreate `kyberware-control`: `docker compose up -d kyberware-control`.
 
 ### Kubernetes (Helm)
 

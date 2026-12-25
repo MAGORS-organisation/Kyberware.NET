@@ -1,3 +1,5 @@
+using System.Text;
+
 using Kyberware.Crypto;
 using Kyberware.Domain.Crypto;
 
@@ -284,29 +286,78 @@ public sealed class CryptoConfigurationTests
     }
 
     [Fact]
-    public void AWebhookKeyOfTheOperator_IsReadFromTheVariablesThatTheReadmeNames()
+    public async Task AWebhookKeyOfTheOperator_IsReadFromTheVariablesThatTheReadmeNames()
     {
-        // The key with the index 0 was replaced and removed.
-        IConfiguration configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["Kyberware:Crypto:MasterSecret"] = CryptoTestKeys.MasterSecret,
-                ["Kyberware:Crypto:Keys:1:Kid"] = "own-2",
-                ["Kyberware:Crypto:Keys:1:Algorithm"] = "Ed25519",
-                ["Kyberware:Crypto:Keys:1:PrivateKey"] = Convert.ToBase64String(CryptoTestKeys.Primary),
-                ["Kyberware:Crypto:Keys:1:Purpose"] = "webhook",
-                ["Kyberware:Crypto:Keys:1:NotBefore"] = "2027-01-15T12:00:00Z",
-                ["Kyberware:Crypto:Keys:1:IsCurrent"] = "true",
-            })
-            .Build();
-
-        using ServiceProvider services = new ServiceCollection().AddKyberwareCrypto(configuration).BuildServiceProvider();
-        SigningKeyOptions key = Assert.Single(services.GetRequiredService<IOptions<CryptoOptions>>().Value.Keys);
+        CryptoOptions options = await StartAsync(OwnKey(("NotBefore", "2027-01-15T12:00:00Z"), ("IsCurrent", "true")));
+        SigningKeyOptions key = Assert.Single(options.Keys);
 
         Assert.Equal("own-2", key.Kid);
         Assert.Equal(SigningKeyPurposes.Webhook, key.Purpose);
         Assert.Equal(new DateTimeOffset(2027, 1, 15, 12, 0, 0, TimeSpan.Zero), key.NotBefore);
         Assert.True(key.IsCurrent);
+    }
+
+    /// <summary>
+    /// The configuration binder leaves a key out, without an error, when it cannot convert one of its values. The key
+    /// that the operator replaced signs again then, and nothing says so.
+    /// </summary>
+    /// <param name="setting">The setting of the key.</param>
+    /// <param name="value">Its value. Docker Compose makes the first one of a time without quotation marks.</param>
+    [Theory]
+    [InlineData("NotBefore", "2027-01-15 12:00:00 +0000 UTC")]
+    [InlineData("NotAfter", "2027-01-15 12:00:00 +0000 UTC")]
+    [InlineData("NotAfter", "2027-13-15T12:00:00Z")]
+    [InlineData("IsCurrent", "yes")]
+    [InlineData("IsCurrent", "")]
+    public async Task AConfiguredKeyWithAValueThatCannotBeRead_StopsTheStart(string setting, string value)
+    {
+        OptionsValidationException refused =
+            await Assert.ThrowsAsync<OptionsValidationException>(() => StartAsync(OwnKey((setting, value))));
+
+        Assert.Contains("'own-2'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("'Kyberware:Crypto:Keys:1:" + setting + "'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("in quotation marks", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("NotBefore", "2027-01-15T12:00:00+01:00")]
+    [InlineData("NotBefore", "")]
+    [InlineData("NotAfter", "2027-01-15T12:00:00Z")]
+    [InlineData("IsCurrent", "False")]
+    public async Task AConfiguredKeyWithReadableValues_IsAccepted(string setting, string value) =>
+        Assert.Equal("own-2", Assert.Single((await StartAsync(OwnKey((setting, value)))).Keys).Kid);
+
+    /// <summary>A key without its index, and a key or the whole list as JSON in one variable.</summary>
+    [Theory]
+    [InlineData("Kyberware__Crypto__Keys__PrivateKey", "Kyberware:Crypto:Keys:PrivateKey")]
+    [InlineData("Kyberware__Crypto__Keys__0", "Kyberware:Crypto:Keys:0")]
+    [InlineData("Kyberware__Crypto__Keys", "Kyberware:Crypto:Keys")]
+    public async Task ATextInThePlaceOfAConfiguredKey_StopsTheStart_AndStaysOutOfTheMessage(string variable, string named)
+    {
+        OptionsValidationException refused = await Assert.ThrowsAsync<OptionsValidationException>(() => StartAsync(
+            new Dictionary<string, string?>
+            {
+                ["Kyberware__Crypto__MasterSecret"] = CryptoTestKeys.MasterSecret,
+                [variable] = "a-private-key",
+            }));
+
+        Assert.Contains("'" + named + "'", refused.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("a-private-key", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{ "Keys": [] }""")]
+    [InlineData("""{ "Keys": null }""")]
+    [InlineData("""{ "Keys": "" }""")]
+    public async Task NoConfiguredKey_IsAccepted(string section)
+    {
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddJsonStream(new MemoryStream(Encoding.UTF8.GetBytes("{ \"Kyberware\": { \"Crypto\": " + section + " } }")))
+            .AddInMemoryCollection([new("Kyberware:Crypto:MasterSecret", CryptoTestKeys.MasterSecret)])
+            .Build();
+
+        Assert.Empty((await StartAsync(configuration)).Keys);
     }
 
     [Theory]
@@ -332,6 +383,24 @@ public sealed class CryptoConfigurationTests
 
         // Two of the algorithms that the message proposes also stop the start while this setting is off.
         Assert.All(result.Failures ?? [], f => Assert.Contains("HybridPqEnabled", f, StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("Webhook")]
+    [InlineData("webhooks")]
+    public void Validate_AKeyWithAnUnknownPurpose_IsRefusedAndNamesThePurpose(string purpose)
+    {
+        // Nothing would sign with this key and nothing would publish it.
+        CryptoOptions options = Valid();
+        SigningKeyOptions key = KeyOptions("own-1");
+        key.Purpose = purpose;
+        options.Keys.Add(key);
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        string failure = Assert.Single(result.Failures ?? []);
+        Assert.Contains("'own-1'", failure, StringComparison.Ordinal);
+        Assert.Contains("'" + purpose + "'", failure, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -528,5 +597,61 @@ public sealed class CryptoConfigurationTests
         };
 
         Assert.Equal(Now.AddDays(2), material.Retire(Now.AddDays(7)).NotAfter);
+    }
+
+    /// <summary>
+    /// The variables of a webhook key as <c>README.md</c> names them. The key with the index 0 was replaced and removed.
+    /// </summary>
+    private static Dictionary<string, string?> OwnKey(params (string Setting, string Value)[] more)
+    {
+        Dictionary<string, string?> variables = new(StringComparer.Ordinal)
+        {
+            ["Kyberware__Crypto__MasterSecret"] = CryptoTestKeys.MasterSecret,
+            ["Kyberware__Crypto__Keys__1__Kid"] = "own-2",
+            ["Kyberware__Crypto__Keys__1__Algorithm"] = "Ed25519",
+            ["Kyberware__Crypto__Keys__1__PrivateKey"] = Convert.ToBase64String(CryptoTestKeys.Primary),
+            ["Kyberware__Crypto__Keys__1__Purpose"] = "webhook",
+        };
+
+        foreach ((string setting, string value) in more)
+        {
+            variables["Kyberware__Crypto__Keys__1__" + setting] = value;
+        }
+
+        return variables;
+    }
+
+    /// <summary>Starts the module as a service does, with real environment variables.</summary>
+    private static async Task<CryptoOptions> StartAsync(Dictionary<string, string?> variables)
+    {
+        // The environment belongs to the whole process, and other tests run at the same time.
+        string prefix = "KYB_" + Guid.NewGuid().ToString("N") + "_";
+
+        try
+        {
+            foreach ((string name, string? value) in variables)
+            {
+                Environment.SetEnvironmentVariable(prefix + name, value);
+            }
+
+            return await StartAsync(new ConfigurationBuilder().AddEnvironmentVariables(prefix).Build());
+        }
+        finally
+        {
+            foreach (string name in variables.Keys)
+            {
+                Environment.SetEnvironmentVariable(prefix + name, null);
+            }
+        }
+    }
+
+    private static async Task<CryptoOptions> StartAsync(IConfiguration configuration)
+    {
+        await using ServiceProvider services = new ServiceCollection().AddKyberwareCrypto(configuration).BuildServiceProvider();
+
+        // The host calls this before it listens.
+        await services.GetRequiredService<IAsyncStartupValidator>().ValidateAsync(TestContext.Current.CancellationToken);
+
+        return services.GetRequiredService<IOptions<CryptoOptions>>().Value;
     }
 }

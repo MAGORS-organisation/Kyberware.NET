@@ -26,7 +26,7 @@ public static class CreateLink
         HttpContext http,
         LinkWriteService writer,
         LinkPresentation presenter,
-        ILinkCacheInvalidator cache,
+        EdgeCaches cache,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -47,7 +47,7 @@ public static class CreateLink
         Link link = outcome.Link!;
         string host = outcome.Host!;
 
-        await cache.InvalidateLinkAsync(host, link.Slug, cancellationToken);
+        await cache.DropLinkAsync(host, link.Slug);
 
         LinkResponse response = presenter.Project(link, host);
 

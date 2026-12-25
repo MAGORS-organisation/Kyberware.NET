@@ -148,6 +148,8 @@ externalPostgres:
   # ConnectionStrings:PostgresRead — the edge moves link lookups and well-known reads to this
   # replica. Empty = the edge reads the primary.
   # Point it at a read-only service (CloudNativePG `<cluster>-ro`, RDS reader endpoint, ...).
+  # Monitor its delay: when it is more than 3 s behind, an old value can stay in use for up to
+  # edge.config.cache.l2Minutes after a change.
   readConnectionString: ""
 
 # ... or bundled (evaluation only: bitnami/postgresql subchart, see Chart.yaml).
@@ -566,8 +568,8 @@ geoIpUpdate:
   # URL of the file with the SHA-256 of the download. Empty only when the source has no such file.
   checksumUrl: https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz.sha256
   # Account ID of the source (a free MaxMind account: https://www.maxmind.com/en/geolite2/signup). The key is
-  # secrets.geoIpLicenseKey. You accept the licence of the provider yourself: the GeoLite licence asks for an
-  # attribution, and for the deletion of a database within 30 days after a newer one is published.
+  # secrets.geoIpLicenseKey. You accept the licence of the provider yourself: the GeoLite licence asks you to
+  # name the source, and to delete a database within 30 days after a newer one is published.
   # Empty = the source needs no sign-in.
   accountId: ""
   # true only for a mirror in your own network (then http is permitted too). Otherwise the control plane refuses

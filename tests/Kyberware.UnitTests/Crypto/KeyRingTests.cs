@@ -2,6 +2,7 @@ using System.Text.Json;
 
 using Kyberware.Crypto;
 using Kyberware.Domain.Crypto;
+using Kyberware.Domain.Serialization;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -195,6 +196,26 @@ public sealed class KeyRingTests
         // Whatever the JWK carries, it must not be the private half.
         string encodedPrivate = Convert.ToBase64String(ed25519.PrivateKey);
         Assert.DoesNotContain(encodedPrivate, JsonSerializer.Serialize(published), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void GetJwks_AKeyWithAnOffsetInItsTimes_IsPublishedInUtc()
+    {
+        CryptoOptions options = OptionsFor();
+        options.Keys.Add(new SigningKeyOptions
+        {
+            Kid = "own-1",
+            Algorithm = SignatureAlgorithms.Ed25519,
+            PrivateKey = Convert.ToBase64String(CryptoTestKeys.Primary),
+            NotBefore = new DateTimeOffset(2026, 3, 1, 12, 0, 0, TimeSpan.FromHours(1)),
+            NotAfter = new DateTimeOffset(2026, 3, 31, 12, 0, 0, TimeSpan.FromHours(-5)),
+        });
+        using KeyRing ring = Create(options, new FakeKeyStore(), new CryptoTestClock(Now));
+
+        string document = JsonSerializer.Serialize(ring.GetJwks(), KyberwareDomainJsonContext.Default.JwksDocument);
+
+        Assert.Contains("\"not_before\":\"2026-03-01T11:00:00+00:00\"", document, StringComparison.Ordinal);
+        Assert.Contains("\"not_after\":\"2026-03-31T17:00:00+00:00\"", document, StringComparison.Ordinal);
     }
 
     // ------------------------------------------------------------------ refresh and merge

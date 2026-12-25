@@ -173,6 +173,8 @@ public sealed partial class DapperLoginHintStore : ILoginHintStore
         return found;
     }
 
+    // Both methods below catch every exception, because PostgreSQL has each hint. When the client gives up a connection
+    // to Valkey that does not answer, its commands do not end with a RedisException.
     private async ValueTask<ClickLoginHint?> TryReadCacheAsync(
         Guid tenantId,
         byte[] loginKeyHash,
@@ -216,7 +218,7 @@ public sealed partial class DapperLoginHintStore : ILoginHintStore
                 ExpiresAt = entry.ExpiresAt,
             };
         }
-        catch (Exception ex) when (ex is RedisException or TimeoutException or JsonException)
+        catch (Exception ex)
         {
             LogCacheWarning(_logger, ex);
             return null;
@@ -247,7 +249,7 @@ public sealed partial class DapperLoginHintStore : ILoginHintStore
                 keys: [CacheKey(tenantId, loginKeyHash)],
                 values: [json, ticksKey, ttlMs]).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        catch (Exception ex)
         {
             LogCacheWarning(_logger, ex);
         }

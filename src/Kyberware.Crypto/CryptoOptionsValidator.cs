@@ -122,6 +122,16 @@ public sealed class CryptoOptionsValidator : IValidateOptions<CryptoOptions>
                 continue;
             }
 
+            // Nothing uses a key with another purpose, and nothing would say so.
+            if (key.Purpose is not (SigningKeyPurposes.Token or SigningKeyPurposes.Webhook
+                or SigningKeyPurposes.ClickId or SigningKeyPurposes.Slug))
+            {
+                failures.Add(
+                    "Kyberware:Crypto:Keys entry '" + key.Kid + "' has the unknown purpose '" + key.Purpose +
+                    "'. Write webhook or token, in lower case.");
+                continue;
+            }
+
             if (!SigningKeyFactory.IsSupported(key.Algorithm))
             {
                 failures.Add(
