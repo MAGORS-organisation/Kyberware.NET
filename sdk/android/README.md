@@ -105,8 +105,8 @@ paths.
   is given (`KyberwareConsent`). This is the default; `requireAnalyticsConsentForEvents(false)` turns
   it off.
 - **App Link opens:** a `link_open` is reported whatever the consent state, also after a refusal, as a
-  first-party measurement of your own link. The server records it as a direct open, unless its consent
-  mode is `off`.
+  first-party measurement of your own link. The server records it as a direct open, unless the consent
+  mode of the tenant or of the domain of the link is `off`.
 - **Installation ID:** `initialize` creates a random installation ID and keeps it in the private storage
   of the app, whatever the consent state. The SDK sends this ID with its requests.
 - **Attribution:** a resolve without attribution consent is answered without a match. It still sends the
@@ -117,6 +117,10 @@ paths.
   the SDK stores nothing and sends nothing, `Kyberware.isInitialized` is `false`, and the other calls
   throw. An App Link that started the app before is then reported when you pass its intent to
   `handleIntent`.
+- **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
+  installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
+  the app sends. In the other modes, it stores the installation ID, the platform, the app version and the
+  events.
 - **Device signals:** they are attached only when `probabilisticSignals(true)` is set and attribution
   consent was given.
 - **Install referrer:** read through Google Play's Install Referrer library.
