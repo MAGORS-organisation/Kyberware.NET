@@ -210,6 +210,12 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
         using JsonDocument problem = JsonDocument.Parse(await unknown.Content.ReadAsStringAsync(Ct));
         Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty("report", out _));
+
+        using HttpResponseMessage otherFormat = await fixture.Key.GetAsync(client, Analytics + "/export?report=timeseries&format=xlsx", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, otherFormat.StatusCode);
+        using JsonDocument refused = JsonDocument.Parse(await otherFormat.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, refused.RootElement.GetProperty("type").GetString());
+        Assert.True(refused.RootElement.GetProperty("errors").TryGetProperty("format", out _));
     }
 
     [RequiresDockerFact]

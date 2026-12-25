@@ -1,6 +1,8 @@
 using Kyberware.Crypto;
 using Kyberware.Domain.Crypto;
 
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -247,11 +249,89 @@ public sealed class CryptoConfigurationTests
             notBefore: Now,
             notAfter: Now.AddDays(30));
 
-        await store.SaveAsync(minted, CancellationToken.None);
+        await store.SaveAsync(minted, Now.AddDays(7), CancellationToken.None);
 
         IReadOnlyList<SigningKeyMaterial> loaded = await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None);
 
         Assert.Equal(minted.Kid, Assert.Single(loaded).Kid);
+    }
+
+    [Fact]
+    public async Task ConfigurationStore_SaveASecondKey_EndsTheFirst()
+    {
+        ConfigurationSigningKeyStore store = new(
+            Options.Create(Valid()),
+            NullLogger<ConfigurationSigningKeyStore>.Instance);
+
+        SigningKeyMaterial first = SigningKeyFactory.Generate(SignatureAlgorithms.Hs256, SigningKeyPurposes.Token, Now, null);
+        SigningKeyMaterial second = SigningKeyFactory.Generate(SignatureAlgorithms.Hs256, SigningKeyPurposes.Token, Now, null);
+
+        await store.SaveAsync(first, Now.AddDays(7), CancellationToken.None);
+        await store.SaveAsync(second, Now.AddDays(7), CancellationToken.None);
+
+        IReadOnlyList<SigningKeyMaterial> loaded = await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None);
+
+        Assert.Equal(second.Kid, Assert.Single(loaded, key => key.IsCurrent).Kid);
+        Assert.Equal(Now.AddDays(7), Assert.Single(loaded, key => !key.IsCurrent).NotAfter);
+
+        // The first key signs again: one entry, without an end.
+        await store.SaveAsync(first, Now.AddDays(8), CancellationToken.None);
+        loaded = await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None);
+
+        Assert.Null(Assert.Single(loaded, key => key.IsCurrent && key.Kid == first.Kid).NotAfter);
+        Assert.Equal(Now.AddDays(8), Assert.Single(loaded, key => key.Kid == second.Kid).NotAfter);
+        Assert.Equal(2, loaded.Count);
+    }
+
+    [Fact]
+    public void AWebhookKeyOfTheOperator_IsReadFromTheVariablesThatTheReadmeNames()
+    {
+        // The key with the index 0 was replaced and removed.
+        IConfiguration configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Kyberware:Crypto:MasterSecret"] = CryptoTestKeys.MasterSecret,
+                ["Kyberware:Crypto:Keys:1:Kid"] = "own-2",
+                ["Kyberware:Crypto:Keys:1:Algorithm"] = "Ed25519",
+                ["Kyberware:Crypto:Keys:1:PrivateKey"] = Convert.ToBase64String(CryptoTestKeys.Primary),
+                ["Kyberware:Crypto:Keys:1:Purpose"] = "webhook",
+                ["Kyberware:Crypto:Keys:1:NotBefore"] = "2027-01-15T12:00:00Z",
+                ["Kyberware:Crypto:Keys:1:IsCurrent"] = "true",
+            })
+            .Build();
+
+        using ServiceProvider services = new ServiceCollection().AddKyberwareCrypto(configuration).BuildServiceProvider();
+        SigningKeyOptions key = Assert.Single(services.GetRequiredService<IOptions<CryptoOptions>>().Value.Keys);
+
+        Assert.Equal("own-2", key.Kid);
+        Assert.Equal(SigningKeyPurposes.Webhook, key.Purpose);
+        Assert.Equal(new DateTimeOffset(2027, 1, 15, 12, 0, 0, TimeSpan.Zero), key.NotBefore);
+        Assert.True(key.IsCurrent);
+    }
+
+    [Theory]
+    [InlineData(SignatureAlgorithms.Hs256, false)]
+    [InlineData(SignatureAlgorithms.SlhDsa128s, false)]
+    [InlineData(SignatureAlgorithms.Ed25519, true)]
+    [InlineData(SignatureAlgorithms.MlDsa65, true)]
+    [InlineData(SignatureAlgorithms.Ed25519MlDsa65, true)]
+    public void Validate_AWebhookKey_MustBeOneThatAReceiverCanCheck(string algorithm, bool accepted)
+    {
+        CryptoOptions options = Valid();
+        options.HybridPqEnabled = true;
+        SigningKeyOptions key = KeyOptions(
+            "own-1",
+            algorithm,
+            SigningKeyFactory.Generate(algorithm, SigningKeyPurposes.Webhook, Now, null).PrivateKey);
+        key.Purpose = SigningKeyPurposes.Webhook;
+        options.Keys.Add(key);
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        Assert.Equal(accepted, result.Succeeded);
+
+        // Two of the algorithms that the message proposes also stop the start while this setting is off.
+        Assert.All(result.Failures ?? [], f => Assert.Contains("HybridPqEnabled", f, StringComparison.Ordinal));
     }
 
     [Fact]

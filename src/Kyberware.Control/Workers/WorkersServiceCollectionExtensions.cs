@@ -32,7 +32,7 @@ namespace Microsoft.Extensions.DependencyInjection;
 public static class WorkersServiceCollectionExtensions
 {
     /// <summary>
-    /// Registers the leader election, the worker instruments and the six background workers.
+    /// Registers the leader election, the worker instruments and the seven background workers.
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="configuration">Application configuration, read for <c>Kyberware:Workers</c>.</param>
@@ -40,11 +40,12 @@ public static class WorkersServiceCollectionExtensions
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     /// <remarks>
     /// The workers depend on services other modules register — <c>IRollupService</c> and
-    /// <c>IRetentionService</c> from <c>AddKyberwareAnalytics</c>, <c>WebhookDispatcher</c> from
-    /// <c>AddKyberwareWebhooks</c>, <c>IUrlSafetyChecker</c> from <c>AddKyberwareAbuse</c>, the connection pool
-    /// from the persistence modules. They are resolved per pass out of a scope rather than injected
-    /// as constructor dependencies, so the composition order in <c>Program.cs</c> does not matter
-    /// and a worker whose module is absent fails its own pass rather than the whole startup.
+    /// <c>IRetentionService</c> from <c>AddKyberwareAnalytics</c>, <c>WebhookDispatcher</c> and
+    /// <c>WebhookKeyRotation</c> from <c>AddKyberwareWebhooks</c>, <c>IUrlSafetyChecker</c> from
+    /// <c>AddKyberwareAbuse</c>, the connection pool from the persistence modules. They are resolved per
+    /// pass out of a scope rather than injected as constructor dependencies, so the composition order in
+    /// <c>Program.cs</c> does not matter and a worker whose module is absent fails its own pass rather
+    /// than the whole startup.
     /// </remarks>
     public static IServiceCollection AddKyberwareWorkers(
         this IServiceCollection services,
@@ -105,6 +106,7 @@ public static class WorkersServiceCollectionExtensions
         services.AddHostedService<RollupWorker>();
         services.AddHostedService<RetentionWorker>();
         services.AddHostedService<WebhookDispatchWorker>();
+        services.AddHostedService<KeyRotationWorker>();
         services.AddHostedService<UrlReputationWorker>();
         services.AddHostedService<GeoIpUpdateWorker>();
 

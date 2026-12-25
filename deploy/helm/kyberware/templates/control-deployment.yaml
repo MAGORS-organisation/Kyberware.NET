@@ -1,6 +1,6 @@
 {{- /*
 kyberware-control — the control plane: API (/api, /v1) for the CLI and the SDKs, Scalar, OpenAPI,
-workers (domain verifier, roll-ups, webhook dispatcher, retention, GeoIP refresh). Two pods.
+workers (domain verifier, roll-ups, webhook dispatcher, key rotation, retention, GeoIP refresh). Two pods.
 
 Probes: liveness /healthz (process only), readiness /readyz (gates on PostgreSQL — a control pod
 that cannot reach the database would answer 503 anyway, so it leaves the Service until it can).

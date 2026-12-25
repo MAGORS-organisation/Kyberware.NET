@@ -67,6 +67,9 @@ data:
   {{- include "kyberware.env" (dict "key" "Kyberware:Control:InstanceTenantId" "value" .Values.control.config.instanceTenantId) }}
   {{- include "kyberware.env" (dict "key" "Kyberware:Control:AllowTenantSelfService" "value" .Values.control.config.allowTenantSelfService) }}
   {{- include "kyberware.env" (dict "key" "Kyberware:Control:RequireDomainOwnershipVerification" "value" .Values.control.config.requireDomainOwnershipVerification) }}
+  # ---- Kyberware:Crypto (webhook signing keys) ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Crypto:KeyRotationDays" "value" .Values.control.config.keyRotationDays) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Crypto:KeyOverlapDays" "value" .Values.control.config.keyOverlapDays) }}
   # ---- Kyberware:Control:Network — the same ingress fronts the control plane, so the same trust list
   # applies (edge.config.network). Without it every caller shares the ingress controller's address
   # in the abuse-report and failed-authentication limiters. ----

@@ -73,14 +73,14 @@ public sealed class CryptoOptions
     public bool HybridPqEnabled { get; set; }
 
     /// <summary>
-    /// Lifetime assigned to a newly generated signing key when rotating manually via
-    /// <see cref="IKeyRing.RotateAsync"/>. Automatic scheduled rotation is not enabled yet.
+    /// How long a webhook signing key signs before the control plane replaces it. The edge does not
+    /// read it: its token key is derived from the edge secret and changes only with that secret.
     /// </summary>
     [Range(1, 3650)]
     public int KeyRotationDays { get; set; } = 90;
 
     /// <summary>
-    /// How long a retired key stays acceptable for verification after it stops signing. Rotation
+    /// How long a retired key stays published and acceptable after it stops signing. Rotation
     /// must never invalidate a signature made with a key still inside its window, so this
     /// has to exceed the lifetime of the longest lived artefact the key signed.
     /// </summary>

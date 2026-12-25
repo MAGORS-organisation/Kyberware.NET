@@ -7,11 +7,8 @@ namespace Kyberware.Crypto;
 /// <remarks>
 /// <para>
 /// This project ships the configuration backed implementation and nothing else, on purpose:
-/// <c>Kyberware.Crypto</c> must not know about EF Core or Npgsql. A deployment that rotates keys in the
-/// database registers its own implementation before calling
-/// <see cref="Microsoft.Extensions.DependencyInjection.CryptoServiceCollectionExtensions.AddKyberwareCrypto"/>,
-/// and the key ring picks it up
-/// without a code change here.
+/// <c>Kyberware.Crypto</c> must not know about EF Core or Npgsql. The control plane, which rotates its
+/// webhook keys, registers a store over the <c>signing_keys</c> table instead.
 /// </para>
 /// <para>
 /// Loading is asynchronous, which is why <see cref="KeyRing"/> never depends on it to produce its
@@ -28,11 +25,17 @@ public interface ISigningKeyStore
     /// has to keep verifying until its window closes.</returns>
     ValueTask<IReadOnlyList<SigningKeyMaterial>> LoadAsync(string purpose, CancellationToken ct);
 
-    /// <summary>Stores a newly generated key and makes it the current one for its purpose.</summary>
-    /// <param name="material">The key, private half included.</param>
+    /// <summary>
+    /// Stores a key, makes it the current one of its purpose, and ends the key that was current. The store
+    /// does all of it or nothing.
+    /// </summary>
+    /// <param name="material">The key, private half included. It replaces a stored key with the same
+    /// identifier, so a key that signs again gets a new window.</param>
+    /// <param name="replacedNotAfter">Instant after which the replaced key stops being accepted. A window
+    /// that ends earlier stays as it is.</param>
     /// <param name="ct">Cancellation token.</param>
-    /// <returns>A task that completes when the key is durable.</returns>
-    ValueTask SaveAsync(SigningKeyMaterial material, CancellationToken ct);
+    /// <returns>A task that completes when the change is durable.</returns>
+    ValueTask SaveAsync(SigningKeyMaterial material, DateTimeOffset replacedNotAfter, CancellationToken ct);
 
     /// <summary>
     /// Stops a key from signing while keeping it acceptable for verification.

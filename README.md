@@ -6,7 +6,7 @@ Kyberware runs short links on your own domain. It routes each visitor to a mobil
 
 Kyberware serves teams that want full ownership of their routing infrastructure and visitor data. It replaces link services that come to an end, such as Firebase Dynamic Links (January 11, 2027). It does not send click data to third-party vendors.
 
-> **NOTICE — Alpha Release (`1.0.0-a2`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API, configuration, and behavior can change before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
+> **NOTICE — Alpha Release (`1.0.0-a2`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API and the configuration can change before `1.0.0-b1`, and the behavior before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
 
 ---
 
@@ -260,7 +260,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 
 > **WARNING — Data Loss Risk:** The default Compose file ships `postgres:19` and mounts the PostgreSQL 18+ data path. If you set `POSTGRES_IMAGE` to PostgreSQL 16 or 17 in Compose, you will lose all database data when you run `docker compose down`. Keep PostgreSQL 18 or newer in Compose, or connect an external PostgreSQL 16+ server.
 
-> **WARNING — Key Loss:** Kyberware derives slug permutations and the webhook and token signing keys from `KYBERWARE_MASTER_SECRET`. It derives click IDs, IP hashes, and claim-code peppers from `KYBERWARE_EDGE_SECRET`. If you lose or change a secret, the new derived values do not agree with the values from before. A database backup cannot restore a lost secret. Back up both secrets together with your PostgreSQL backups ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
+> **WARNING — Key Loss:** Kyberware derives slug permutations, the token key, and the first webhook signing key from `KYBERWARE_MASTER_SECRET`. It also encrypts the webhook secrets and the later webhook signing keys with a key from this secret. It derives click IDs, IP hashes, and claim-code peppers from `KYBERWARE_EDGE_SECRET`. If you lose or change a secret, the new derived values do not agree with the values from before. A database backup cannot restore a lost secret. Back up both secrets together with your PostgreSQL backups ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
 
 1. Open the `deploy` directory.
 2. Copy `.env.example` to `.env`.
@@ -311,12 +311,13 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 
 **Target audience:** System Administrators
 
-The procedures in this section apply to the Docker Compose installation (Option A), except [Upgrade a Helm Installation](#upgrade-a-helm-installation), [Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database), and [Metrics](#metrics). For a Helm installation, back up your external PostgreSQL server with your own tools.
+The procedures in this section apply to the Docker Compose installation (Option A), except [Upgrade a Helm Installation](#upgrade-a-helm-installation), [Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database), [Metrics](#metrics), and [Webhook Signing Keys](#webhook-signing-keys). For a Helm installation, back up your external PostgreSQL server with your own tools.
 
 ### Data That Kyberware Keeps
 
 - **PostgreSQL (`postgres_data` volume):** The source of truth for tenants, short links, keys, events, and the outbox. Back it up.
 - **`deploy/.env`:** The secrets and passwords of the installation. Back it up.
+- **`deploy/docker-compose.override.yml`:** Your own additions to `docker-compose.yml`, for example more variables in the `environment` of a service. Docker Compose reads both files. This file exists only if you made it. Back it up.
 - **Valkey:** Cache entries, rate-limit counters, and replay guards only. The Compose file gives Valkey no volume, so a backup is not necessary.
 - **Caddy (`caddy_data` and `caddy_config` volumes):** TLS certificates and the local certificate authority. Caddy can issue new certificates, so a backup is optional.
 - **GeoIP database (`geoip_data` volume):** The file that the control plane downloads, only when you switch the refresh on. A backup is not necessary, because the control plane downloads the file again.
@@ -327,8 +328,8 @@ The procedures in this section apply to the Docker Compose installation (Option 
 
 1. Run `docker compose exec -T postgres pg_dump -U kyberware -Fc kyberware > kyberware.dump`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values.
 
-   > **WARNING — Secret Exposure:** `deploy/.env` holds every secret of the installation. A person with a copy can forge tokens and webhook signatures. Keep each copy in encrypted storage with restricted access.
-2. Copy `kyberware.dump` and `.env` to secure storage outside the server.
+   > **WARNING — Secret Exposure:** `deploy/.env` holds the secrets of the installation, and `docker-compose.override.yml` can hold more of them. A person with a copy can forge tokens and webhook signatures. Keep each copy in encrypted storage with restricted access.
+2. Copy `kyberware.dump` and `.env` to secure storage outside the server. If you made a `docker-compose.override.yml`, copy it too.
 3. **Verification:** Run `docker compose exec -T postgres pg_restore --list < kyberware.dump`. The command must list the archive contents without an error.
 
 ### Restore the Database
@@ -337,9 +338,9 @@ The procedures in this section apply to the Docker Compose installation (Option 
 
 - A new server that meets the prerequisites of Option A.
 - The `deploy` directory of the same release. Run all commands in this directory.
-- `kyberware.dump` and `.env` from the same backup.
+- `kyberware.dump` and `.env` from the same backup, and `docker-compose.override.yml` if the backup has it.
 
-1. Copy `.env` from the backup to `deploy/.env`.
+1. Copy `.env` from the backup to `deploy/.env`. If the backup has a `docker-compose.override.yml`, copy it to `deploy` too.
 2. Start only PostgreSQL: `docker compose up -d postgres`.
 
    > **WARNING — Data Loss Risk:** With `--clean`, `pg_restore` deletes the current objects of the target database. Restore only into a new installation.
@@ -353,10 +354,12 @@ The procedures in this section apply to the Docker Compose installation (Option 
 > **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade.
 
 1. Back up the database and the secrets ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
-2. In `deploy/.env`, set `KYBERWARE_VERSION` to the new release.
-3. Run `docker compose pull`.
-4. Run `docker compose up -d`. The `migrate` service applies the database migrations before `kyberware-control` and `kyberware-edge` start.
-5. **Verification:** Run `docker compose ps -a`. The `migrate` service must show `Exited (0)`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+2. If you changed `deploy/docker-compose.yml`, move your changes to `deploy/docker-compose.override.yml`.
+3. Replace `deploy/docker-compose.yml` with the file from the Git tag of the new release (`v<release>`). An old file does not give new variables of `.env` to the services.
+4. In `deploy/.env`, set `KYBERWARE_VERSION` to the new release.
+5. Run `docker compose pull`.
+6. Run `docker compose up -d`. The `migrate` service applies the database migrations before `kyberware-control` and `kyberware-edge` start.
+7. **Verification:** Run `docker compose ps -a`. The `migrate` service must show `Exited (0)`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
 
 ### Upgrade a Helm Installation
 
@@ -442,9 +445,68 @@ Both services have metrics, but they do not publish them by default. Select one 
 | Output | Docker Compose | Helm |
 | :--- | :--- | :--- |
 | OpenTelemetry collector | Set `KYBERWARE_OTLP_ENDPOINT` in `.env`. | Set `config.telemetry.otlpEndpoint`, and add the collector to `networkPolicy.edge.extraEgress`. |
-| Prometheus (`GET /metrics`) | Set `Kyberware__Telemetry__ExposePrometheusMetrics` to `true` in the `environment` of both services. | Install the Prometheus Operator. Set `serviceMonitor.enabled` to `true`, and set `secrets.metricsScrapeToken` to a random value. With `secrets.existingSecret`, put this value in that Secret instead, under the key `metrics-scrape-token`. If your Prometheus selects ServiceMonitors by a label, also set `serviceMonitor.labels`. For kube-prometheus-stack, this is `release: <name of its Helm release>` by default. If Prometheus is not in the namespace `monitoring`, also set `networkPolicy.monitoring.namespaceSelector`. |
+| Prometheus (`GET /metrics`) | Set `Kyberware__Telemetry__ExposePrometheusMetrics` to `true` in the `environment` of both services (`docker-compose.override.yml`). | Install the Prometheus Operator. Set `serviceMonitor.enabled` to `true`, and set `secrets.metricsScrapeToken` to a random value. With `secrets.existingSecret`, put this value in that Secret instead, under the key `metrics-scrape-token`. If your Prometheus selects ServiceMonitors by a label, also set `serviceMonitor.labels`. For kube-prometheus-stack, this is `release: <name of its Helm release>` by default. If Prometheus is not in the namespace `monitoring`, also set `networkPolicy.monitoring.namespaceSelector`. |
 
 > **CAUTION — Open Metrics:** With Docker Compose, everybody in the Docker network can read `/metrics`. To prevent this, also set `Kyberware__Telemetry__PrometheusScrapeToken`. Caddy does not forward `/metrics`, so Prometheus must be in this network.
+
+### Webhook Signing Keys
+
+The control plane signs each webhook delivery with an Ed25519 key (`v2` in the `Kyberware-Signature` header). A receiver checks this signature with the public key from `https://<your-domain>/.well-known/jwks.json`.
+
+- **Rotation:** The control plane replaces the key every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
+- **Receivers:** Select the key by the `kid` of the header. If your copy of the document does not have this `kid`, read the document again. Do not store one public key permanently.
+- **No rotation:** Set `Kyberware__Workers__KeyRotation__Enabled` to `false` for `kyberware-control`: in its `environment` (`docker-compose.override.yml`), or in `control.config.extra` of the Helm values. A new key that is already in the document still replaces the old one. Thus set the variable before that.
+
+**To use your own key:** Your key signs instead of the keys of Kyberware, and the rotation stops. The old key stays in the document for 7 days. If the rotation never ran, the old key leaves the document when your key starts to sign.
+
+1. Make a private key with `openssl rand -base64 32`.
+2. With Docker Compose, set `KYBERWARE_WEBHOOK_PRIVATE_KEY` in `.env` to this private key. Then add these variables to `deploy/docker-compose.override.yml`. If you do not have this file, make it:
+   ```yaml
+   services:
+     kyberware-control:
+       environment:
+         Kyberware__Crypto__Keys__0__Kid: own-2027-01
+         Kyberware__Crypto__Keys__0__Algorithm: Ed25519
+         Kyberware__Crypto__Keys__0__PrivateKey: ${KYBERWARE_WEBHOOK_PRIVATE_KEY:?}
+         Kyberware__Crypto__Keys__0__Purpose: webhook
+   ```
+   With Helm, set the same variables in `control.extraEnv`. Read the private key from a Secret (`valueFrom`), and back up this Secret.
+3. Run `docker compose up -d` or `helm upgrade`.
+4. **Verification:** Open `https://<your-domain>/.well-known/jwks.json`. The document must have the `Kid` of your key.
+
+The `Kid` is a name of 1 to 64 letters, digits, `-`, or `_`. Give each key a new name. These variables are optional:
+
+| Variable | Value |
+|---|---|
+| `Kyberware__Crypto__Keys__0__NotBefore` | The start of the key, for example `2027-01-15T12:00:00Z`. With more than one control plane pod, use a time after the rollout. Each pod then publishes the key before a pod signs with it. |
+| `Kyberware__Crypto__Keys__0__NotAfter` | The end of the key, in the same format. The key signs until this time, and it stays in the document for 7 days more. |
+| `Kyberware__Crypto__Keys__0__IsCurrent` | `true` for the key that signs, when you have more than one key. Only one key can have this value. |
+
+**To replace your own key:**
+
+1. Add the new key with a free index (`Keys__1`), a new `Kid`, and a variable of its own in `.env`. With more than one control plane pod, also set its `NotBefore`.
+2. Set `IsCurrent` of the new key to `true`, and remove `IsCurrent` from the old key.
+3. Run `docker compose up -d` or `helm upgrade`.
+4. Seven days after the new key starts to sign, remove the old key.
+5. **Verification:** Open `https://<your-domain>/.well-known/jwks.json`. The document must have the `Kid` of the new key, but not the `Kid` of the old key.
+
+**To go back to the rotation:**
+
+> **CAUTION — Key Without an End:** If you remove your key and did not set `NotAfter` first, the key that Kyberware derives from `KYBERWARE_MASTER_SECRET` signs again, until the next replacement. This is also true when this key leaked before. With more than one control plane pod, receivers can refuse deliveries during the rollout. To prevent this, obey the steps.
+
+1. Make sure that the rotation is on.
+2. Set `NotAfter` of your key to a time at least two days later, and run `docker compose up -d` or `helm upgrade`. Before the end of your key, the control plane publishes a new key, which signs after it.
+3. Seven days after the end of your key, remove its variables.
+4. **Verification:** Open `https://<your-domain>/.well-known/jwks.json`. The document must have a `kid` that starts with `whk-`, but not the `Kid` of your key.
+
+**If a signing key leaks**, replace it immediately:
+
+1. Set your own key without `NotBefore`. If your own key leaked, replace it with a new key in this step. Do not keep the leaked key for 7 days.
+2. Run `docker compose up -d`, or `helm upgrade` with `--wait`. All control plane pods must have the new key before the next step.
+3. End the stored keys: `docker compose exec -T postgres psql -U kyberware -d kyberware -c "UPDATE signing_keys SET is_current = false, not_after = now() WHERE purpose = 'webhook'"`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values. With Helm, run the `UPDATE` statement on your PostgreSQL server.
+4. **Verification:** After 15 minutes, open `https://<your-domain>/.well-known/jwks.json`. The document must not have the `kid` of the leaked key. If it has this `kid`, do step 3 again.
+
+With more than one control plane pod, receivers can refuse deliveries during this rollout. To send them again, run `kyberware webhooks deliveries replay-dead`.
 
 ### Troubleshooting
 
@@ -465,7 +527,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 
 1. Open the `deploy` directory.
 2. Run `docker compose down -v`.
-3. Delete `deploy/.env` and each backup copy that you do not need.
+3. Delete `deploy/.env`, `deploy/docker-compose.override.yml`, and each backup copy that you do not need.
 4. Remove the DNS records that point your custom domains to the server.
 5. **Verification:** Run `docker volume ls`. The list must not show the volumes of this stack that end with `postgres_data`, `caddy_data`, `caddy_config`, or `geoip_data`.
 
@@ -490,8 +552,9 @@ Both services have metrics, but they do not publish them by default. Select one 
 
 - **OpenAPI Specification:** [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json).
 - **Interactive Reference:** The control plane serves `/openapi/v1.json` and `/scalar/v1` on port `8081` in the `Development` environment. In other environments, it serves them only when `Kyberware:Control:ExposeApiDocs` is `true`. By default, the public custom domain does not expose them.
+- **Stability:** [docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking changes that are planned before the API becomes stable in `1.0.0-b1`.
 - **Authentication:** Send `Authorization: Bearer kyberware_...` with a scoped API key, or sign in through OIDC SSO in the CLI client (`kyberware login --sso`).
-- **Error Format:** The API returns all errors as RFC 9457 Problem Details with types under `https://kyberware.net/problems/`.
+- **Error Format:** The API returns errors as RFC 9457 Problem Details. Most types are under `https://kyberware.net/problems/`. Until `1.0.0-b1`, some errors, for example `401` and `403`, have a type of RFC 9110 (see change 6 in [docs/api-stability.md](docs/api-stability.md#41-management-api)).
 - **Idempotency:** Mutation routes on links, templates, domains, apps, tenants, and keys accept an `Idempotency-Key` header. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, and privacy erasure do not accept `Idempotency-Key`.
 
 ---
@@ -514,7 +577,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 
 ## Known Limitations
 
-- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0`.
+- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0-b1`. [docs/api-stability.md](docs/api-stability.md#4-planned-breaking-changes) lists the planned changes.
 - **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
 - **SDK Registry Distribution:** The project does not publish the SDKs to npm or Maven Central yet. CocoaPods trunk is read-only, so the project does not use it. Build the Web and Android packages from `sdk/`. Add `KyberwareSDK` through SwiftPM from this repository.
 - **GeoIP Database:** Country routing rules and geographic breakdowns require a GeoIP database, which Kyberware does not include ([Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database)). In Kubernetes, the automatic refresh requires a volume with the access mode `ReadWriteMany`. Without one, supply the file yourself.
@@ -528,7 +591,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 - **Languages of the Pages:** The interstitial and the error pages have four languages: English, Slovak, Czech, and German. No setting adds a language, changes a text, or gives a short link a fixed language. The words that Kyberware adds to an Open Graph preview or a QR code are only in English, and so are the JSON error answers. An Open Graph preview shows your title and your description without a change.
 - **Local Development Caveats:** `kyberware domains verify localhost` fails because `localhost` is an internal name. With the local HTTP Compose stack, `kyberware links qr <link>` requires `--edge-url http://localhost:8080`.
 - **Valkey-Optional Helm Mode:** Without Valkey, the replay protection of `POST /_dl/consent` uses per-pod memory (`InMemoryTokenReplayGuard`). Cache invalidations do not reach the other pods.
-- **Automatic Key Rotation:** `KeyRotationDays` sets the lifetime for manual key rotation. Kyberware has no scheduled rotation worker yet.
+- **Key Rotation:** The control plane replaces only the webhook signing key. The key of the consent token on the edge nodes changes only when you change `KYBERWARE_EDGE_SECRET`. No command replaces a key immediately (see [Webhook Signing Keys](#webhook-signing-keys)).
 - **Web Smart Banner Icon:** `data-banner` `iconUrl` must be an absolute `https://` URL. The Web SDK ignores a relative path.
 - **Web SDK Without Attribution Consent:** When a visitor gives only the analytics consent, the events have a temporary `install_id` that changes at each page load. The statistics then count each page load with events as one install.
 

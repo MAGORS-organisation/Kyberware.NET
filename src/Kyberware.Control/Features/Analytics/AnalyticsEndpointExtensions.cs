@@ -132,7 +132,9 @@ public static class AnalyticsEndpointExtensions
             .WithSummary("A report as a CSV or Parquet download.")
             .WithDescription(
                 "Streams the report rather than buffering it, so a two year breakdown is a download "
-                + "and not an outage.")
+                + "and not an outage. The report is timeseries, breakdown or attribution_quality, and the "
+                + "format is csv or parquet. The default is timeseries as csv; an unknown name is a "
+                + "validation error.")
             .Produces(StatusCodes.Status200OK, contentType: "text/csv")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 

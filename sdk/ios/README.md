@@ -8,6 +8,9 @@ It does three things:
 
 MIT-licensed. Version `1.0.0-a2`, an alpha. iOS 15 or later, Swift 6.
 
+Xcode 16.4 or later builds the package. The App Store accepts only apps that are built with the iOS 26 SDK or later,
+so use Xcode 26 or later for your releases.
+
 ## Install
 
 Add the package with Swift Package Manager. In Xcode use **File › Add Package Dependencies…** with
@@ -120,4 +123,5 @@ cd sdk/ios
 xcodebuild build -scheme KyberwareSDK -destination 'generic/platform=iOS Simulator'
 ```
 
-The workflow also runs the tests on a simulator; see it for the exact destination.
+The workflow builds the package with Xcode 16.4 and with Xcode 26.3, and runs the tests with Xcode 26.3 on a simulator;
+see it for the exact destination.

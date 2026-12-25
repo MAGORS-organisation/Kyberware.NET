@@ -101,8 +101,9 @@ secrets:
     metricsScrapeToken: metrics-scrape-token             # required when serviceMonitor.enabled
     bootstrapOwnerKey: bootstrap-owner-key               # first start only, control only
     geoIpLicenseKey: geoip-license-key                   # required with geoIpUpdate.accountId, control only
-  # Kyberware:Crypto:MasterSecret of the CONTROL PLANE — at least 32 characters. The slug permutation
-  # and the token/webhook signing keys derive from it. It is never mounted into the edge.
+  # Kyberware:Crypto:MasterSecret of the CONTROL PLANE — at least 32 characters. The slug permutation,
+  # the token key and the first webhook signing key derive from it, and it encrypts the webhook secrets
+  # and the later webhook signing keys in the database. It is never mounted into the edge.
   # Generate with:  openssl rand -base64 48
   # Changing it later changes the slug permutation: back it up together with the database.
   # Ignored when existingSecret is set.
@@ -262,8 +263,8 @@ config:
     # must live on your own network — never a third-party endpoint on the resolve path.
     otlpEndpoint: ""
   # Free-form environment for BOTH services, e.g.
-  #   Kyberware__Crypto__KeyRotationDays: "90"
-  #   Kyberware__Privacy__Retention__RawDays: "30"
+  #   Kyberware__Telemetry__TraceSampleRatio: "0.1"
+  # A key that the chart sets itself does not belong here.
   extra: {}
 
 
@@ -488,6 +489,14 @@ control:
     # Kyberware:Control:RequireDomainOwnershipVerification — require DNS TXT ownership verification
     # before activating new domains. Set true on multi-tenant deployments.
     requireDomainOwnershipVerification: false
+    # Kyberware:Crypto:KeyRotationDays — how many days a webhook signing key signs before the control
+    # plane replaces it: 1 to 3650. A new key is in /.well-known/jwks.json one day before it signs. To keep
+    # one key, set Kyberware__Workers__KeyRotation__Enabled: "false" in `extra` below. A new key that is
+    # already in jwks.json still replaces the old one, so do this before.
+    keyRotationDays: 90
+    # Kyberware:Crypto:KeyOverlapDays — how many days the old key stays in jwks.json after its last
+    # signature: 1 to 365. Receivers that check a delivery later than that cannot find its key.
+    keyOverlapDays: 7
     # OIDC sign-in for the CLI and human users (Kyberware:Identity:Oidc). Empty = API keys only.
     oidc:
       authority: ""
@@ -505,7 +514,8 @@ control:
       maxPoolSize: 32
       fastMaxPoolSize: 16
       fastMinPoolSize: 2
-    # Free-form environment for the control plane only.
+    # Free-form environment for the control plane only, e.g.
+    #   Kyberware__Privacy__Retention__RawDays: "30"
     extra: {}
 
   extraEnv: []

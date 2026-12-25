@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Restarts the jobs of CI and of a release that GitHub ended only because it had no machine for them.
+"""Restarts jobs of CI, a release or the iOS SDK check that GitHub ended only because it had no machine for them.
 
 GitHub cancels a job that finds no free hosted runner within 15 minutes. This happens to the macOS jobs of ci.yml,
 and they are required checks, so the pull request waits until somebody restarts them. A release runs the same jobs and
-two more on macOS, and it stops when one of them gets no Mac. rerun-unassigned.yml runs this script after every attempt
-of CI or Release that failed, the restarted ones included.
+two more on macOS, and it stops when one of them gets no Mac. The iOS SDK check also needs a Mac. rerun-unassigned.yml
+runs this script after every attempt of these workflows that failed, the restarted ones included.
 
 A run is restarted only when nothing else stopped it: if a job failed, or a person or a newer push cancelled it, a
 restart would hide that. And only while somebody waits for its commit: ci.yml keeps one run for each pull request,

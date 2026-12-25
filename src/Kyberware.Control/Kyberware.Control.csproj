@@ -47,12 +47,13 @@
 
       with ASPNETCORE_ENVIRONMENT=Development, or with the deployment's own configuration. The
       same document is always available from a running instance at /openapi/v1.json, which is
-      what an integration-test-based contract check reads.
+      what an integration-test-based contract check reads. The generator does not take the version
+      of the document from the host, so its options name the version that AddOpenApi sets.
     -->
     <OpenApiGenerateDocuments>$([System.String]::Equals('$(KyberwareGenerateOpenApi)', 'true'))</OpenApiGenerateDocuments>
     <OpenApiGenerateDocumentsOnBuild>$(OpenApiGenerateDocuments)</OpenApiGenerateDocumentsOnBuild>
     <OpenApiDocumentsDirectory>$(MSBuildProjectDirectory)/openapi</OpenApiDocumentsDirectory>
-    <OpenApiGenerateDocumentsOptions>--file-name kyberware-control</OpenApiGenerateDocumentsOptions>
+    <OpenApiGenerateDocumentsOptions>--file-name kyberware-control --openapi-version OpenApi3_1</OpenApiGenerateDocumentsOptions>
   </PropertyGroup>
 
   <ItemGroup>

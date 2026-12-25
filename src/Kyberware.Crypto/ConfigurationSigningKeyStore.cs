@@ -14,8 +14,8 @@ namespace Kyberware.Crypto;
 /// wrong one for a rotating multi instance deployment, and it says so out loud rather than failing
 /// quietly six weeks later: a key generated through <see cref="SaveAsync"/> is logged at warning
 /// level because it disappears on restart and is invisible to the other instances, which would
-/// leave them unable to verify what this one signed. A deployment that rotates keys registers a
-/// database backed store instead.
+/// leave them unable to verify what this one signed. The control plane, which rotates its webhook keys,
+/// registers a database backed store instead.
 /// </remarks>
 public sealed class ConfigurationSigningKeyStore : ISigningKeyStore
 {
@@ -63,10 +63,18 @@ public sealed class ConfigurationSigningKeyStore : ISigningKeyStore
     }
 
     /// <inheritdoc />
-    public ValueTask SaveAsync(SigningKeyMaterial material, CancellationToken ct)
+    public ValueTask SaveAsync(SigningKeyMaterial material, DateTimeOffset replacedNotAfter, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(material);
+
+        foreach (SigningKeyMaterial replaced in _keys.Values)
+        {
+            if (replaced.IsCurrent && string.Equals(replaced.Purpose, material.Purpose, StringComparison.Ordinal))
+            {
+                _keys[replaced.Kid] = replaced.Retire(replacedNotAfter);
+            }
+        }
 
         _keys[material.Kid] = material;
 

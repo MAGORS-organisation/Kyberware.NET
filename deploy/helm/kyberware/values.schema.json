@@ -386,6 +386,8 @@
             "instanceTenantId": { "type": "string" },
             "allowTenantSelfService": { "type": "boolean" },
             "requireDomainOwnershipVerification": { "type": "boolean" },
+            "keyRotationDays": { "type": "integer", "minimum": 1, "maximum": 3650 },
+            "keyOverlapDays": { "type": "integer", "minimum": 1, "maximum": 365 },
             "oidc": {
               "type": "object",
               "properties": {

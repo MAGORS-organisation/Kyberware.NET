@@ -67,6 +67,9 @@ public sealed class WorkerOptions : IValidatableObject
     /// <summary>Draining, signing and delivering the webhook outbox.</summary>
     public ScheduledWorkerOptions WebhookDispatch { get; set; } = new() { IntervalMinutes = 0 };
 
+    /// <summary>Replacement of the webhook signing key (<c>Kyberware:Crypto:KeyRotationDays</c>).</summary>
+    public ScheduledWorkerOptions KeyRotation { get; set; } = new() { IntervalMinutes = 60 };
+
     /// <summary>Nightly re-check of the targets of active links.</summary>
     public UrlReputationWorkerOptions UrlReputation { get; set; } = new();
 

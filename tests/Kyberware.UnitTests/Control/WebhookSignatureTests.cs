@@ -194,8 +194,32 @@ public sealed class WebhookSignatureTests
     }
 
     [Fact]
-    public void TryParse_OverlongHeader_IsRefused() =>
-        Assert.False(WebhookSignature.TryParse(new string('a', 5000), out _));
+    public void TryParse_OverlongHeader_IsRefused()
+    {
+        const string valid = "t=1747000000, v1=Zm9v, x=";
+
+        Assert.True(WebhookSignature.TryParse(valid.PadRight(WebhookSignature.MaxHeaderLength, 'a'), out _));
+        Assert.False(WebhookSignature.TryParse(valid.PadRight(WebhookSignature.MaxHeaderLength + 1, 'a'), out _));
+    }
+
+    /// <summary>
+    /// A post-quantum signature makes the header 25 times longer. Both slots have to stay readable, and the
+    /// algorithm header has to say what the second one is.
+    /// </summary>
+    [Theory]
+    [InlineData(SignatureAlgorithms.Ed25519, "HS256+Ed25519")]
+    [InlineData(SignatureAlgorithms.MlDsa65, "HS256+MLDSA65")]
+    [InlineData(SignatureAlgorithms.Ed25519MlDsa65, "HS256+Ed25519+MLDSA65")]
+    public void ADelivery_SignedWithAnyWebhookAlgorithm_VerifiesInBothSlots(string algorithm, string algorithmHeader)
+    {
+        (ISigner signer, VerificationKey key) = KeyPair(algorithm);
+
+        string header = WebhookSignature.Create(Body, Secret, signer, Now);
+
+        Assert.True(WebhookSignature.VerifySymmetric(header, Body, Secret, Now, TimeSpan.FromMinutes(5)));
+        Assert.True(VerifyAsymmetric(header, Body, key));
+        Assert.Equal(algorithmHeader, WebhookSignature.AlgorithmsOf(signer));
+    }
 
     [Fact]
     public void VerifySymmetric_MalformedHeader_IsRefusedWithoutThrowing() =>
@@ -206,7 +230,8 @@ public sealed class WebhookSignatureTests
     {
         Assert.Equal("Kyberware-Signature", WebhookSignature.SignatureHeader);
         Assert.Equal("Kyberware-Alg", WebhookSignature.AlgorithmHeader);
-        Assert.Equal("HS256+Ed25519", WebhookSignature.AlgorithmValue);
+        Assert.Equal("HS256+Ed25519", WebhookSignature.AlgorithmsOf(KeyPair().Signer));
+        Assert.Equal("HS256", WebhookSignature.AlgorithmsOf(signer: null));
     }
 
     /// <summary>Verifies the <c>v2</c> signature the way a receiver would.</summary>
@@ -225,10 +250,10 @@ public sealed class WebhookSignatureTests
         return key.Verify(signingInput, parsed.V2);
     }
 
-    private static (ISigner Signer, VerificationKey Key) KeyPair()
+    private static (ISigner Signer, VerificationKey Key) KeyPair(string algorithm = SignatureAlgorithms.Ed25519)
     {
         SigningKeyMaterial material = SigningKeyFactory.Generate(
-            SignatureAlgorithms.Ed25519,
+            algorithm,
             SigningKeyPurposes.Webhook,
             notBefore: Now.AddDays(-1),
             notAfter: Now.AddDays(30));
