@@ -1,11 +1,14 @@
 using System.Globalization;
 
 using Kyberware.Analytics.Postgres;
+using Kyberware.Persistence;
 
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
+
+using Npgsql;
 
 namespace Kyberware.IntegrationTests.Migration;
 
@@ -477,6 +480,67 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
         Assert.Equal(
             [domainId.ToString()],
             await Sql.StringsAsync(Database.DataSource, "SELECT id::text FROM domains WHERE first_click_at IS NULL", cancellationToken: Ct));
+    }
+
+    /// <summary>
+    /// The edge node of the previous release can serve while the migration runs. Each lookup that is not in a cache reads
+    /// <c>domains</c>, and it waits behind an <c>ALTER TABLE</c> that waits for another transaction.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Migration_OfTheFirstClickMark_GivesUpBeforeAShortLinkDoes()
+    {
+        await using ControlPlaneScope scope = ControlPlaneScope.Open(Database);
+        await scope.Db.GetInfrastructure().GetRequiredService<IMigrator>()
+            .MigrateAsync("20261115134631_AddDomainOwnershipAndLoginHints", Ct);
+
+        await using NpgsqlConnection reader = await Database.OpenAsync(Ct);
+        await using NpgsqlTransaction open = await reader.BeginTransactionAsync(Ct);
+        await using (NpgsqlCommand read = new("SELECT count(*) FROM domains", reader, open))
+        {
+            _ = await read.ExecuteScalarAsync(Ct);
+        }
+
+        await using KyberwareDbContext bundle = OpenAsTheBundle();
+        Task migration = bundle.Database.MigrateAsync(Ct);
+        await Eventually.TrueAsync(
+            async () => await Sql.ScalarAsync<long>(
+                Database.DataSource,
+                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                cancellationToken: Ct) == 1,
+            "the migration to wait for the open transaction",
+            Ct);
+
+        // The edge node ends a lookup after 5 seconds, and the visitor gets a 503.
+        await using NpgsqlCommand lookup = Database.DataSource.CreateCommand("SELECT count(*) FROM domains");
+        lookup.CommandTimeout = 5;
+        Assert.Equal(0L, await lookup.ExecuteScalarAsync(Ct));
+
+        PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(() => migration);
+        Assert.Equal(PostgresErrorCodes.LockNotAvailable, refusal.SqlState);
+        Assert.Null(await ColumnTypeAsync("domains", "first_click_at"));
+
+        // Nothing is left behind, so the next run applies it.
+        await open.CommitAsync(Ct);
+        await bundle.Database.MigrateAsync(Ct);
+        Assert.Equal("timestamp with time zone", await ColumnTypeAsync("domains", "first_click_at"));
+    }
+
+    /// <summary>Opens the context that the migration bundle uses, with its settings.</summary>
+    private KyberwareDbContext OpenAsTheBundle()
+    {
+        string? before = Environment.GetEnvironmentVariable(KyberwareDesignTimeDbContextFactory.ConnectionEnvironmentVariable);
+
+        try
+        {
+            Environment.SetEnvironmentVariable(
+                KyberwareDesignTimeDbContextFactory.ConnectionEnvironmentVariable, Database.ConnectionString);
+
+            return new KyberwareDesignTimeDbContextFactory().CreateDbContext([]);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(KyberwareDesignTimeDbContextFactory.ConnectionEnvironmentVariable, before);
+        }
     }
 
     /// <summary>Reads the PostgreSQL type of one column.</summary>

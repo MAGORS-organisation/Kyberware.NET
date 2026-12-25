@@ -538,6 +538,7 @@ migrate:
     - --verbose
   # Pod retries with exponential back-off — enough to wait for a database that is still starting.
   backoffLimit: 6
+  # One command of the migration can take 600 seconds: it waits for a running pg_dump.
   activeDeadlineSeconds: 900
   ttlSecondsAfterFinished: 600
   resources:

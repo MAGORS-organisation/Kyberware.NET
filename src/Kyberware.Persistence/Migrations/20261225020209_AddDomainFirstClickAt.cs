@@ -8,9 +8,16 @@ namespace Kyberware.Persistence.Migrations;
 /// <inheritdoc />
 public partial class _20261225020209_AddDomainFirstClickAt : Migration
 {
+    // Each lookup of a short link that is not in a cache reads this table. While ALTER TABLE waits for a transaction that
+    // reads the table too, the lookups wait behind it, and the edge node ends them after 5 seconds. The migration gives up
+    // first. It leaves nothing behind and can run again.
+    private const string DoNotHoldLookupsBack = "SET LOCAL lock_timeout = '4s';";
+
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql(DoNotHoldLookupsBack);
+
         migrationBuilder.AddColumn<DateTimeOffset>(
             name: "first_click_at",
             table: "domains",
@@ -21,6 +28,8 @@ public partial class _20261225020209_AddDomainFirstClickAt : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql(DoNotHoldLookupsBack);
+
         migrationBuilder.DropColumn(
             name: "first_click_at",
             table: "domains");

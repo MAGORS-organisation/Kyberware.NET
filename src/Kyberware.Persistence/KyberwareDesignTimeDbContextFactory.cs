@@ -32,6 +32,13 @@ public sealed class KyberwareDesignTimeDbContextFactory : IDesignTimeDbContextFa
     public const string LocalDevelopmentConnection =
         "Host=localhost;Port=5432;Database=kyberware;Username=kyberware;Password=kyberware;Include Error Detail=true";
 
+    /// <summary>
+    /// The longest time that one command of the migration bundle can take, in seconds. Its first command locks the
+    /// history table, which a running <c>pg_dump</c> holds until it ends, and the 30 seconds of Npgsql are too short for
+    /// that. The migration job of the Helm chart ends after 900 seconds.
+    /// </summary>
+    private const int CommandTimeoutSeconds = 600;
+
     /// <inheritdoc />
     public KyberwareDbContext CreateDbContext(string[] args)
     {
@@ -48,6 +55,7 @@ public sealed class KyberwareDesignTimeDbContextFactory : IDesignTimeDbContextFa
             {
                 npgsql.MigrationsAssembly(typeof(KyberwareDbContext).Assembly.FullName);
                 npgsql.MigrationsHistoryTable(KyberwarePersistenceOptions.MigrationsHistoryTable);
+                npgsql.CommandTimeout(CommandTimeoutSeconds);
             });
 
         // The model is built here, and building it evaluates nothing that needs a tenant: the query
