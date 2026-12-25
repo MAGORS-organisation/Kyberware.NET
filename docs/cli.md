@@ -659,8 +659,11 @@ interrupted import.
 - **Deferred deep links** need the consent mode `full` ([workspace](#workspace-and-workspaces)) and the consent of the
   visitor. The default consent mode is `aggregate_only`, and no link then has a deferred deep link. An installed app
   gets its deep link in each consent mode.
-- **Fallback links and forced redirects:** a link with a fallback link does not go to a store, so it has no deferred
-  deep link. A link with a forced redirect shows no claim code on iOS.
+- **Fallback links:** on a platform with a fallback link (`ifl` or `afl`), a phone without the app opens the fallback
+  page and not the store. Thus there is no deferred deep link on this platform. The same is true for an iOS app whose
+  address in the App Store Kyberware does not know. A desktop fallback link (`ofl`) has no effect on phones.
+- **Forced redirects:** when a link with a forced redirect goes to the App Store, an iPhone opens the App Store directly.
+  The visitor sees no claim code, except in an in-app browser.
 - **Android:** a visitor without the app sees the interstitial before Google Play.
 - **Dry run:** it cannot see that a slug is in use, that a host has no DNS record, or that the data of a link is too
   large (about 2.7 kB). The import then reports the row as `failed`, creates the other links and exits with 5.
@@ -797,7 +800,7 @@ kyberware domains history go.example.com
 - When another workspace has the host, `domains add` fails with exit 5. If the server asks for the DNS TXT record and
   does not find it, the command also shows the record that proves your ownership; with `--json`, the hint on standard
   error names it. Publish the record, run `domains add` again, and then run `domains verify`. The record belongs to your
-  workspace: a key of another workspace, for example the key of the server operator, gives a different one. `setup` also
+  workspace: a key of another workspace, for example the key of the instance operator, gives a different one. `setup` also
   shows the record, and asks for the host again.
 - On a server that asks for the DNS TXT record, a domain can lose its host while it is switched off and its ownership
   was never verified. A workspace that published its own record for the host can take it at any time, but not while a
@@ -894,7 +897,9 @@ kyberware abuse quarantine 7319422148110589953 --reason "Phishing page reported 
 
 - Every workspace reads the reports against its own links with `abuse reports`. `abuse queue`, `abuse decide`,
   `abuse quarantine` and `abuse release` are for the [instance operator](#instance-operator) only.
-- `abuse quarantine <link-id>` and `abuse release <link-id>` ask first.
+- `abuse quarantine <link-id>` and `abuse release <link-id>` ask first. When Valkey does not answer, they succeed, but
+  the short link can keep its old state for up to 10 minutes. The log of the control plane then has a warning that names
+  the short link (event 5902). When Valkey works again, run the same command again.
 
 ### `keys`
 
@@ -931,6 +936,11 @@ kyberware workspaces edit acme --suspend
   server refuses the change with exit 4, also for an owner key.
 - Every `workspaces` command is for the [instance operator](#instance-operator) only. Only the operator can suspend a
   workspace, make it active again, or delete it.
+- Each owner of a workspace can also make its consent mode wider, and no setting of the server prevents this. If you
+  operate a server for other organisations and this decision must stay with you, first create two owner keys of each
+  workspace with only the scopes `keys:read` and `keys:write`. They are for the work that needs an owner, for example
+  API keys, webhooks, and the export. Such a key cannot issue a key with `tenants:write`. Then revoke the other owner
+  keys, and give the people of the workspace the role `admin` at the identity provider.
 - Deferred deep linking needs the consent mode `full`.
 - In the consent mode `off`, the server stores no installs and no events of your apps, so `stats` counts none. A change
   to `off` does not delete the data from before.

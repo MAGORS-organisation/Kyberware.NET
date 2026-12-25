@@ -132,7 +132,7 @@ The OpenAPI document must also be complete before `1.0.0-b1`:
 - the query parameters of the analytics routes: `from`, `to`, `grain`, `link_id`, `campaign_id`, `country`, `platform`,
   `include_bots`, and `limit`;
 - the credential that each route needs;
-- the answers `401`, `403`, `429`, and `503` of each route that can give them;
+- the answers `401`, `403`, `409`, `413`, `429`, and `503` of each route that can give them;
 - the header `Idempotency-Key`, and the headers `Retry-After` and `Idempotency-Replayed` of the answers;
 - the permitted values, for example of `role`, `status`, and `consent_mode`;
 - the extension members of a problem document, for example `errors`, `reason`, and `trace_id`.

@@ -165,7 +165,7 @@ Kyberware stores link snapshots across three tiers to minimize latency and survi
 
 | Unavailable Component | Operational Behavior | Degraded Behavior |
 |---|---|---|
-| **Valkey** | Edge nodes resolve short links from L1 and PostgreSQL. Rate limits fall back to local replica counters. | Replicas do not receive cache invalidations until L1 expires (30 s for links, 15 min for association files). Single-use consent token replay checks (`POST /_dl/consent`) fail closed. |
+| **Valkey** | Edge nodes resolve short links from L1 and PostgreSQL. Rate limits fall back to local replica counters. | Edge nodes do not receive cache invalidations. The control plane stores a change and logs a warning. An edge node can use the old value until its cached entry expires. Without Valkey, this is 30 s. When Valkey comes back with old entries, it is up to 10 min (association files: 15 min). Single-use consent token replay checks (`POST /_dl/consent`) fail closed. |
 | **PostgreSQL** | Edge nodes continue to resolve short links cached in L1 or L2 until expiration. | Uncached short links return HTTP `503`. Click events drop while PostgreSQL is unreachable. Control plane endpoints and SDK routes return HTTP `503`. |
 
 ---
@@ -254,7 +254,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 
 **Prerequisites:**
 
-- A Linux server with Docker Compose v2.
+- A Linux server with Docker Engine 24 or later and Docker Compose v2. Use Docker Engine 29.8.2 or later if you can: it fixes CVE-2026-92543, which concerns the download of images.
 - Open public ports `80/TCP`, `443/TCP`, and `443/UDP`.
 - A DNS record that points your custom domain to the IP address of the server.
 
@@ -416,7 +416,7 @@ Country rules and the country statistics need a GeoIP database in the MaxMind fo
 
 Each edge node looks at the file every 5 minutes. It loads a new file without a restart. When the new file is not correct, it keeps the data that it has. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file.
 
-> **NOTICE — Licence of the Data:** You use the data under the licence of its provider, for example the [GeoLite licence](https://www.maxmind.com/en/geolite2/eula). It asks for an attribution, such as "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com". It also asks you to delete an old database within 30 days after a newer one is available. If you switch the refresh off, supply new files yourself or delete the file.
+> **NOTICE — Licence of the Data:** You use the data under the licence of its provider, for example the [GeoLite licence](https://www.maxmind.com/en/geolite2/eula). It asks you to name the source, for example with the text "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com". It also asks you to delete an old database within 30 days after a newer one is available. If you switch the refresh off, supply new files yourself or delete the file.
 
 **Prerequisites:**
 
@@ -458,7 +458,7 @@ To use the City edition, write `GeoLite2-City` in both URLs (`KYBERWARE_GEOIP_DO
 
 To switch the refresh off with Docker Compose, set `KYBERWARE_GEOIP_UPDATE_ENABLED=false` and run `docker compose up -d`. The edge nodes continue to use the file until you also set an empty `KYBERWARE_GEOIP_PATH`. To delete the file, run `docker compose exec kyberware-control rm /var/lib/kyberware/geoip/geoip.mmdb`. With Helm, set `geoIpUpdate.enabled` to `false`. Helm then deletes the volume claim that the chart made.
 
-Three metrics show the state. `kyberware_geoip_available` is `0` when the edge node has no database. `kyberware_geoip_build_timestamp_seconds` is the time at which the provider built the database. `kyberware_worker_runs_total` with `job="kyberware.worker.geoip-update"` and `outcome="failed"` counts the refreshes that failed. For example, `time() - kyberware_geoip_build_timestamp_seconds > 30 * 86400` is an alert rule for an old database.
+Three metrics show the state. `kyberware_geoip_available` is `0` when the edge node has no database. `kyberware_geoip_build_timestamp_seconds` is the time at which the provider built the database. `kyberware_worker_runs_total` with `exported_job="kyberware.worker.geoip-update"` and `outcome="failed"` counts the refreshes that failed. In `/metrics`, this label has the name `job`. Prometheus uses `job` for its own target, so it changes the name to `exported_job`. For example, `time() - kyberware_geoip_build_timestamp_seconds > 30 * 86400` is an alert rule for an old database.
 
 ### Metrics
 
@@ -500,7 +500,7 @@ The `Kid` is a name of 1 to 64 letters, digits, `-`, or `_`. Give each key a new
 
 | Variable | Value |
 |---|---|
-| `Kyberware__Crypto__Keys__0__NotBefore` | The start of the key, for example `2027-01-15T12:00:00Z`. With more than one control plane pod, use a time after the rollout. Each pod then publishes the key before a pod signs with it. |
+| `Kyberware__Crypto__Keys__0__NotBefore` | The start of the key, for example `"2027-01-15T12:00:00Z"`. In `docker-compose.override.yml`, write the quotation marks. Without them, Docker Compose changes the time, and the control plane does not start. With more than one control plane pod, use a time after the rollout. Each pod then publishes the key before a pod signs with it. |
 | `Kyberware__Crypto__Keys__0__NotAfter` | The end of the key, in the same format. The key signs until this time, and it stays in the document for 7 days more. |
 | `Kyberware__Crypto__Keys__0__IsCurrent` | `true` for the key that signs, when you have more than one key. Only one key can have this value. |
 
@@ -517,7 +517,7 @@ The `Kid` is a name of 1 to 64 letters, digits, `-`, or `_`. Give each key a new
 > **CAUTION — Key Without an End:** If you remove your key and did not set `NotAfter` first, the key that Kyberware derives from `KYBERWARE_MASTER_SECRET` signs again, until the next replacement. This is also true when this key leaked before. With more than one control plane pod, receivers can refuse deliveries during the rollout. To prevent this, obey the steps.
 
 1. Make sure that the rotation is on.
-2. Set `NotAfter` of your key to a time at least two days later, and run `docker compose up -d` or `helm upgrade`. Before the end of your key, the control plane publishes a new key, which signs after it.
+2. Set `NotAfter` of your key to a time at least two days later, in the format of the table above, and run `docker compose up -d` or `helm upgrade`. Before the end of your key, the control plane publishes a new key, which signs after it.
 3. Seven days after the end of your key, remove its variables.
 4. **Verification:** Open `https://<your-domain>/.well-known/jwks.json`. The document must have a `kid` that starts with `whk-`, but not the `Kid` of your key.
 
@@ -528,7 +528,7 @@ The `Kid` is a name of 1 to 64 letters, digits, `-`, or `_`. Give each key a new
 3. End the stored keys: `docker compose exec -T postgres psql -U kyberware -d kyberware -c "UPDATE signing_keys SET is_current = false, not_after = now() WHERE purpose = 'webhook'"`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values. With Helm, run the `UPDATE` statement on your PostgreSQL server.
 4. **Verification:** After 15 minutes, open `https://<your-domain>/.well-known/jwks.json`. The document must not have the `kid` of the leaked key. If it has this `kid`, do step 3 again.
 
-With more than one control plane pod, receivers can refuse deliveries during this rollout. To send them again, run `kyberware webhooks deliveries replay-dead`.
+With more than one control plane pod, receivers can refuse deliveries during this rollout. To send them again, an owner of each tenant runs `kyberware webhooks deliveries replay-dead`, because the command acts only on one tenant.
 
 ### Troubleshooting
 
@@ -542,6 +542,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 | Country rules do not match, and `GET /readyz` of the edge node shows `resolve: Degraded`. | The edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Run `docker compose logs kyberware-edge` and look for `Geographic database`. If the control plane downloads the file, run `docker compose logs kyberware-control` and look for `geoip-update`. `answered 401` means a wrong account ID or licence key. `cannot write to` means a path outside the `geoip_data` volume. `permitted target` means a source with an internal address. |
 | After a change of the GeoIP refresh, `docker compose up -d` ends with an error, and `kyberware-control` restarts again and again. | A setting of the refresh is missing or not valid. | Run `docker compose logs kyberware-control` and look for `Kyberware:Workers:GeoIpUpdate`. The text after it names the setting (`DatabasePath` is `KYBERWARE_GEOIP_PATH`). Correct `deploy/.env`, then run `docker compose up -d` again. |
 | `docker compose up -d` ends with an error, `migrate` shows `Exited (1)`, and the short links do not answer. | A backup or an open transaction locks a table that the migration changes. | Run `docker compose logs migrate` to see the reason. End the backup or the transaction, then run `docker compose up -d` again. |
+| The control plane or the edge node does not start, and its log names `Kyberware:Crypto:Keys`. | A value of your own signing key is not readable, or a variable has no index of the key. | In a Compose file, write a time in quotation marks. Write `IsCurrent` as `true` or `false`. Give each variable the index of the key, for example `Kyberware__Crypto__Keys__0__Kid`. |
 | SDK requests return HTTP `429`. | The rate limits apply per `install_id` and caller network. Without forwarded headers, all clients share the network of the proxy. | Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs. |
 
 ### Decommission and Erase the Data
@@ -562,7 +563,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 
 | Platform | Package | Minimum Version | Documentation |
 |---|---|---|---|
-| **Web** | `@kyberware/web` | ES2020+ (9.83 kB gzip IIFE) | [sdk/web/README.md](sdk/web/README.md) |
+| **Web** | `@kyberware/web` | ES2020+ (9.82 kB gzip IIFE) | [sdk/web/README.md](sdk/web/README.md) |
 | **Android** | `net.kyberware:kyberware-sdk` | Android 7.0 (API 24) | [sdk/android/README.md](sdk/android/README.md) |
 | **iOS** | `KyberwareSDK` (SwiftPM) | iOS 15.0 (Swift 6) | [sdk/ios/README.md](sdk/ios/README.md) |
 
@@ -585,7 +586,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 ## Privacy and Data Lifecycle
 
 - **Tenant Consent Modes:**
-  - `off`: Counts clicks, but stores no data about the visitor and no data of the SDKs. A click event has, for example, the time, the short link, and the channel. Short links still open the correct screen of an installed app.
+  - `off`: Counts clicks, but stores no data about the visitor and no data of the SDKs in the database. The rate limits use the network or the IP address of a request, and its `install_id`, in memory or in Valkey, for one hour at most by default. A click event has, for example, the time, the short link, and the channel. Short links still open the correct screen of an installed app.
   - `aggregate_only` (default): Counts clicks and installs, but does not connect them. When a short link opens an installed app, the app reports it, and the control plane stores which installation opened which short link (`direct_open`). A click event also has a click identifier, the hash of the IP address, the browser, the operating system, and the device class. It has the country, the region, the language, and the host of the referrer too. For the full list, see [docs/arch.md](docs/arch.md#3-main-data-flows).
   - `full`: Matches clicks to installs only when the visitor grants attribution consent on the interstitial or via the `dl_consent` query parameter.
   - A new consent mode applies to the next click and the next request of an SDK. Without Valkey, an edge node can use the old mode for up to 30 seconds. If Valkey does not answer during the change, this time is up to 10 minutes. The change does not delete stored data: the SDK events go after 30 days by default, and the installs stay until you erase them. After a change from `off` to a different mode, the statistics count each installation that is not stored yet as a new install at its first request.
@@ -607,10 +608,11 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 - **ClickHouse Provider:** The ClickHouse provider is experimental and strictly read-only. Kyberware does not register `ClickHouseEventSink` for writes. Kyberware writes click events and SDK events to PostgreSQL. The operator manages the replication to ClickHouse (see [docs/clickhouse-sync.md](docs/clickhouse-sync.md)).
 - **Database Outages:** During a PostgreSQL outage, edge nodes resolve cached short links only until the L1 (30 s) and L2 (10 min) entries expire. Edge nodes drop the click events of the outage. The metric `kyberware_click_events_dropped_total` counts them.
 - **SDK Rate Limits:** These are the default limits for each tenant. One `install_id` can call `/v1/resolve` 5 times per hour. It can send 120 events to `/v1/events` at once, and then 60 events per minute. It can call `/v1/resolve-link` 60 times at once, and then 30 times per minute. One caller network (`/24` or `/48`) can call `/v1/resolve` 600 times per minute, send 6,000 events per minute, and call `/v1/login-hints` 60 times per minute. Without an `install_id`, it can call `/v1/resolve-link` 30 times per minute. The network limits of `/v1/resolve` and `/v1/events` do not apply to private addresses. The keys are in `Kyberware:RateLimits`, for example `ResolvePerNetworkPerMinute`. Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs.
+- **Rate Limits Above the Configured Value:** The limits for short links, QR codes, and the management API permit more requests than the configuration says. Each replica first counts with its own counter, and then with the shared counter in Valkey. For example, the two edge nodes of the Compose file answer up to 1,800 requests per minute from one network, not 600. These are 600 for each edge node, and 600 for the shared counter. Without Valkey, the limit applies to each replica. With Valkey, the limits of the SDK routes and of the sign-in, and the protection against a search for slugs, are exact.
 - **Single-Domain TLS/Ingress:** Docker Compose (`Caddyfile`) and Helm (`ingress.host`) configure automatic TLS and routing for one primary custom domain. Additional custom domains need manual Caddy or Ingress rules until version `1.1`.
 - **Firebase Dynamic Links Import:** `kyberware links import <file> --from firebase` does not import the iPad settings and the minimum app versions of a link. A short link with a path before the slug (`/share/abcd`) needs a redirect in your reverse proxy. If two slugs differ only in upper and lower case, you can keep only one of the links. For the procedure, see [docs/cli.md](docs/cli.md#move-from-firebase-dynamic-links).
-- **Default Consent Mode Variable:** `KYBERWARE_CONSENT_MODE` is only a default. The control plane gives it to the first tenant at the first start. Each later tenant without a consent mode of its own gets it too. The variable does not change an existing tenant. To change your own tenant, run `kyberware workspace edit --consent-mode full` with an owner key of this tenant. To change a different tenant, run `kyberware workspaces edit <workspace> --consent-mode full` as the instance operator (see [docs/cli.md](docs/cli.md#instance-operator)).
-- **Deferred Deep Links and `store_only`:** Use `app_or_store` routing rules for deferred deep links. A `store_only` rule always redirects to the store. It does not show the zero-JS consent prompt or an iOS claim code.
+- **Default Consent Mode Variable:** `KYBERWARE_CONSENT_MODE` is only a default. The control plane gives it to the first tenant at the first start. Each later tenant without a consent mode of its own gets it too. The variable does not change an existing tenant. To change your own tenant, run `kyberware workspace edit --consent-mode full` with an owner key of this tenant. Each owner of a tenant can do this, and no setting of the instance prevents it. If you operate an instance for other organisations, see [docs/cli.md](docs/cli.md#workspace-and-workspaces). To change a different tenant, run `kyberware workspaces edit <workspace> --consent-mode full` as the instance operator (see [docs/cli.md](docs/cli.md#instance-operator)).
+- **Deferred Deep Links Without an Interstitial:** Use `app_or_store` routing rules for deferred deep links, without `interstitial: never`. A `store_only` rule always redirects to the store. It does not show the zero-JS consent prompt or an iOS claim code. An `app_or_store` rule with `interstitial: never` does the same, except in an in-app browser. The import from Firebase makes such a rule for iOS when a link has a forced redirect and goes to the App Store.
 - **Languages of the Pages:** The interstitial and the error pages have four languages: English, Slovak, Czech, and German. No setting adds a language, changes a text, or gives a short link a fixed language. The words that Kyberware adds to an Open Graph preview or a QR code are only in English, and so are the JSON error answers. An Open Graph preview shows your title and your description without a change.
 - **Local Development Caveats:** `kyberware domains verify localhost` fails because `localhost` is an internal name. With the local HTTP Compose stack, `kyberware links qr <link>` requires `--edge-url http://localhost:8080`.
 - **Valkey-Optional Helm Mode:** Without Valkey, the replay protection of `POST /_dl/consent` uses per-pod memory (`InMemoryTokenReplayGuard`). Cache invalidations do not reach the other pods.

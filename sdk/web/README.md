@@ -93,8 +93,8 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
   consent was given.
 - **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
   installation to a click. It does not limit what the page sends. In `off`, the server stores nothing
-  that the page sends. In the other modes, it stores the installation ID, the platform, the app version
-  and the events.
+  that the page sends, except the installation ID in its rate limits, for one hour at most by default.
+  In the other modes, it stores the installation ID, the platform, the app version and the events.
 - **Storage:** the SDK uses no cookies. It keeps these entries in the browser. The option
   `storageNamespace` changes the first part of their names.
 
