@@ -22,14 +22,14 @@ client now, follow the conventions in section 3, and read section 4 for the inte
 The edge node has these query parameters:
 
 - `/{slug}` reads the consent of the visitor from `dl_consent`: `all`, `analytics`, or `none`. Each other value is a
-  refusal. Without `dl_consent`, it reads the parameter `gdpr` of the IAB framework: `0` is the same as `all`, and each
-  other value is a refusal. The header `Sec-GPC: 1` is always a refusal.
+  refusal. Without `dl_consent`, it reads `gdpr`, a parameter of the IAB Transparency and Consent Framework: `0` is the
+  same as `all`, and each other value is a refusal. The header `Sec-GPC: 1` is always a refusal.
 - `/{slug}` copies these parameters to the target URL: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`,
   `utm_content`, `gclid`, `fbclid`, `ttclid`, `msclkid`, `twclid`, `li_fat_id`, `igshid`, and `ref`. It does not copy
   other parameters, and it does not change a parameter that the target URL already has.
 - With `_dl=preview`, `/{slug}` stores no click event.
-- `/{slug}/qr` reads `format` (`svg` or `png`), `size` (64 to 2048 pixels), `ecc` (`L`, `M`, `Q`, or `H`), and `logo` (`1`
-  or `0`).
+- `/{slug}/qr` reads `format` (`svg` or `png`), `size` (64 to 2048 pixels), `ecc` (`L`, `M`, `Q`, or `H`), and `logo`
+  (`1` or `0`). A `size` outside this range gives the nearest permitted size.
 - The edge node adds `dl_cid`, the click identifier, to the target URL, the deep link, and the install referrer, if the
   consent permits it.
 
@@ -146,7 +146,9 @@ An answer must have each member that a request can set. Now, `play_signing_finge
 - Each value in `data` of a webhook event is a string.
 - `tz_offset` is in minutes, and `ts` is the time of an event or of a consent. The SDKs send these names.
 - `POST /abuse-reports` has no version in its path, because it is a public address for each person.
-- A target URL that is not safe and a short link that is too large give `422`. Each other value that is not valid gives
-  `400`. Section 4 names the values that do not give an error yet.
+- When the control plane refuses a value that is not valid, the status is `400`. Only a target URL that is not safe and a
+  short link that is too large give `422`. In a bulk import, the row has the error. Section 4 names the values that the
+  control plane does not refuse yet.
+- `domain_ids` of an application ignores a domain that is not in the tenant. The answer has only the stored domains.
 - The edge node reads `KYBERWARE_EDGE_SECRET` from the key `Kyberware:Crypto:MasterSecret`. Docker Compose and Helm set
   this key.
