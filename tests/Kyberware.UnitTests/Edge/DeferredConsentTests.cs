@@ -255,6 +255,24 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         Assert.Contains("form-action 'none';", consented.ContentSecurityPolicy, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The visitor agrees to a text, so the text and the page after the consent are both in the language
+    /// that the browser asks for.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_And_PostConsent_KeepTheLanguageOfTheVisitor()
+    {
+        GivenStoreInterstitialLink("go.example", "sk-offer", ConsentMode.Full, "/offer/spring");
+
+        RenderedPage initial = await ResolveAsync("go.example", "sk-offer", IosInstagramUserAgent, acceptLanguage: "sk-SK,sk;q=0.9");
+        RenderedPage consented = await PostConsentAsync(
+            "go.example", ExtractHiddenToken(initial.Html), IosInstagramUserAgent, acceptLanguage: "sk-SK,sk;q=0.9");
+
+        Assert.Contains(PageStrings.Slovak.ConsentPromptBody, WebUtility.HtmlDecode(initial.Html), StringComparison.Ordinal);
+        Assert.Contains(PageStrings.Slovak.ConsentPromptSubmit, WebUtility.HtmlDecode(initial.Html), StringComparison.Ordinal);
+        Assert.Contains(PageStrings.Slovak.ClaimCodeHeading, WebUtility.HtmlDecode(consented.Html), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Resolve_IosInterstitial_WithGpcHeader_StoresNoClaimCodeAndEmitsNoConsentForm()
     {
@@ -426,13 +444,19 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
             .Returns(ValueTask.FromResult<LinkSnapshot?>(link));
     }
 
-    private async Task<RenderedPage> ResolveAsync(string host, string slug, string userAgent, bool gpc = false)
+    private async Task<RenderedPage> ResolveAsync(
+        string host,
+        string slug,
+        string userAgent,
+        bool gpc = false,
+        string? acceptLanguage = null)
     {
         var context = new DefaultHttpContext { RequestServices = _services };
         context.Request.Method = HttpMethods.Get;
         context.Request.Host = new HostString(host);
         context.Request.Path = "/" + slug;
         context.Request.Headers.UserAgent = userAgent;
+        context.Request.Headers.AcceptLanguage = acceptLanguage;
         if (gpc)
         {
             context.Request.Headers["Sec-GPC"] = "1";
@@ -449,13 +473,19 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         return new RenderedPage(context.Response.StatusCode, context.Response.Headers, body.ToArray());
     }
 
-    private async Task<RenderedPage> PostConsentAsync(string host, string token, string userAgent, bool gpc = false)
+    private async Task<RenderedPage> PostConsentAsync(
+        string host,
+        string token,
+        string userAgent,
+        bool gpc = false,
+        string? acceptLanguage = null)
     {
         var context = new DefaultHttpContext { RequestServices = _services };
         context.Request.Method = HttpMethods.Post;
         context.Request.Host = new HostString(host);
         context.Request.Path = "/_dl/consent";
         context.Request.Headers.UserAgent = userAgent;
+        context.Request.Headers.AcceptLanguage = acceptLanguage;
         context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
         context.Request.ContentType = "application/x-www-form-urlencoded";
         context.Request.Form = new FormCollection(new Dictionary<string, StringValues>

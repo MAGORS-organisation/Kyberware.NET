@@ -1,8 +1,7 @@
 namespace Kyberware.Edge.Rendering;
 
 /// <summary>
-/// Every user-facing string on every page the edge renders. English is the only language the product
-/// ships.
+/// The texts of the pages the edge renders for a visitor, one instance for each language.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -12,13 +11,30 @@ namespace Kyberware.Edge.Rendering;
 /// resource fallback would not behave the way it appears to.
 /// </para>
 /// <para>
+/// Every member is <c>required</c>, so a language without a text does not compile (CS9035). For the same
+/// reason a language is always a full initialiser and never a <c>with</c> copy of another one, which
+/// would inherit the missing texts in silence. <see cref="PageLanguage"/> selects the language.
+/// </para>
+/// <para>
 /// The copy avoids the second person imperative where the user has no agency ("this link is not
 /// available", not "you cannot open this link") and never names the reason a link is missing: the 404
 /// text has to read identically whether the slug does not exist or belongs to another tenant.
 /// </para>
 /// </remarks>
-internal sealed record PageStrings
+internal sealed partial record PageStrings
 {
+    /// <summary>
+    /// Label of the anchor on the crawler preview page. That page has one language, see
+    /// <see cref="OgPreviewResult"/>.
+    /// </summary>
+    internal const string PreviewContinue = "Continue";
+
+    /// <summary>
+    /// Start of the accessible name of a QR image; the URL follows. The image has one language because
+    /// shared caches keep it for a day, see <see cref="QrImageResult"/>.
+    /// </summary>
+    internal const string QrAccessibleNamePrefix = "QR code for ";
+
     /// <summary>BCP 47 tag written into the <c>lang</c> attribute.</summary>
     internal required string LanguageTag { get; init; }
 
@@ -79,7 +95,10 @@ internal sealed record PageStrings
     /// <summary>Explanation of what granting attribution consent unlocks after app install.</summary>
     internal required string ConsentPromptBody { get; init; }
 
-    /// <summary>Submit button label for granting single-click attribution consent.</summary>
+    /// <summary>
+    /// Submit button label for granting single-click attribution consent. The visitor declares this text, so
+    /// every language names its limit: this link only.
+    /// </summary>
     internal required string ConsentPromptSubmit { get; init; }
 
     /// <summary>Title of the 404 document.</summary>
@@ -151,19 +170,13 @@ internal sealed record PageStrings
     /// <summary>Retry hint without a number.</summary>
     internal required string TooManyRetryGeneric { get; init; }
 
-    /// <summary>Label of the anchor on the crawler preview page.</summary>
-    internal required string PreviewContinue { get; init; }
-
-    /// <summary>Accessible name of a QR image. Contains one <c>{0}</c> placeholder for the URL.</summary>
-    internal required string QrAccessibleNameFormat { get; init; }
-
     /// <summary>Footer label of the support link.</summary>
     internal required string SupportLabel { get; init; }
 
     /// <summary>Footer label of the privacy link.</summary>
     internal required string PrivacyLabel { get; init; }
 
-    /// <summary>The copy every page renders.</summary>
+    /// <summary>The English texts, which are also the default.</summary>
     internal static PageStrings English { get; } = new()
     {
         LanguageTag = "en",
@@ -209,8 +222,6 @@ internal sealed record PageStrings
         TooManyBody = "This address received too many requests from your network in a short time and is being rate limited. There is nothing wrong with the link itself.",
         TooManyRetryAfterFormat = "Try again in {0} seconds.",
         TooManyRetryGeneric = "Try again in a moment.",
-        PreviewContinue = "Continue",
-        QrAccessibleNameFormat = "QR code for {0}",
         SupportLabel = "Support",
         PrivacyLabel = "Privacy",
     };

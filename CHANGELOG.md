@@ -32,7 +32,20 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- geoip -->
 
-<!-- languages -->
+- **Edge node (`kyberware-edge`), languages of the pages:** a visitor now sees the interstitial, with
+  its consent form and its claim code, and the `404`, `410`, and `429` pages in English, Slovak, Czech,
+  or German. The `Accept-Language` header of the browser selects the language, and the default is
+  English. The English texts did not change, and there is no new setting.
+  - These pages now send the headers `Content-Language` and `Vary: Accept-Language`.
+  - The words that Kyberware adds to an Open Graph preview or a QR code stay in English, and so do the
+    JSON error answers. An Open Graph preview still shows your title and your description without a
+    change.
+  - If a check of yours looks for an English text on a page, let it send `Accept-Language: en`.
+  - The translations of the consent text do not use the word "attribution". They say that the click is
+    connected with the installation. Compare them with your privacy notice. If you keep a record of the
+    consent text that your visitors see, add the three translations. They are in
+    `src/Kyberware.Edge/Rendering/`, in the files `PageStrings.Slovak.cs`, `PageStrings.Czech.cs`, and
+    `PageStrings.German.cs`.
 
 <!-- privacy -->
 
@@ -86,7 +99,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- geoip -->
 
-<!-- languages -->
+- **Edge node (`kyberware-edge`), redirect in place of the interstitial**, only with
+  `Kyberware:Edge:Interstitial:Enabled=false`: this redirect now has the header
+  `Cache-Control: no-store`, like every other redirect of a short link. Before, a cache in front of the
+  edge node could keep the answer to one visitor and give it to others, with the click identifier and
+  the app store of the first visitor. If your cache keeps redirects, clear it after the upgrade.
 
 <!-- privacy -->
 

@@ -1004,8 +1004,8 @@ public sealed class LinkResolver
     /// </summary>
     /// <remarks>
     /// Only an HTML response calls this, and the 404 page deliberately does not: a scan is answered with
-    /// the identical unbranded document every time, so the enumeration path stays at one cache lookup
-    /// and nothing about the response varies with what exists on the host.
+    /// one unbranded document for one <c>Accept-Language</c> header, so the enumeration path stays at one
+    /// cache lookup and nothing about the response varies with what exists on the host.
     /// </remarks>
     [SuppressMessage(
         "Design",

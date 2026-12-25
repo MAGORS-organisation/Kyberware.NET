@@ -96,9 +96,9 @@ public sealed class RecordingClaimCodeWriter : IClaimCodeWriter
 /// A domain configuration store that answers for one host and nothing else.
 /// </summary>
 /// <remarks>
-/// Only the HTML responses consult it, and only for branding, the default language and the fallback
-/// Open Graph metadata. It answers <see langword="null"/> for an unknown host so that a test host is
-/// never accidentally serving branded pages for a name it does not own.
+/// The HTML responses consult it for branding and the fallback Open Graph metadata only, and the QR code
+/// also asks it whether the host is served. It answers <see langword="null"/> for an unknown host so that a
+/// test host is never accidentally serving branded pages for a name it does not own.
 /// </remarks>
 public sealed class FakeDomainConfigStore : IDomainConfigStore
 {
