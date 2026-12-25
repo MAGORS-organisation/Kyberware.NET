@@ -2716,7 +2716,7 @@
           "Analytics"
         ],
         "summary": "A report as a CSV or Parquet download.",
-        "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage.",
+        "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage. The report is timeseries, breakdown or attribution_quality, and the format is csv or parquet. The default is timeseries as csv; an unknown name is a validation error.",
         "operationId": "ExportAnalytics",
         "parameters": [
           {

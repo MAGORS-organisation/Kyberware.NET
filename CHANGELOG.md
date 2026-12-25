@@ -56,7 +56,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- integrity -->
 
-<!-- platform -->
+- **Control plane (`kyberware-control`), analytics:** `GET /api/v1/analytics/export` answers `400`
+  when it does not know the value of `format`. Before, it sent a CSV file. The values are `csv` and
+  `parquet`. Without `format`, you still get CSV. If your script sends a different value, correct it.
 
 ### Removed
 
