@@ -92,10 +92,95 @@ public sealed class CacheInvalidationSubscriberTests
             node.Clock.Advance(TimeSpan.FromMinutes(1));
         }
 
-        await node.PublishAsync([Link("shop", 1)]);
-        await node.DroppedAsync(Key(Link("shop", 1)));
+        // Until now, nobody told the node about changes, and it has cached entries all the same.
+        await node.DroppedAsync("*");
+        await node.ApplyAsync([]);
         _ = Assert.Single(node.Handlers);
         Assert.Equal(clientSubscribes ? 3 : 4, node.Attempts);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AfterAnInterruption_EveryEntryIsDropped_ButNotBeforeTheNodeIsSubscribedAgain(bool clientSubscribes)
+    {
+        await using Node node = await Node.StartAsync();
+        await node.ApplyAsync([Link("shop", 1)]);
+        Assert.Equal(0, node.DropsOf("*"));
+
+        // The connection of the messages is back first, and the client needs both to subscribe.
+        node.Interrupt();
+        node.Restore(ConnectionType.Subscription, both: false);
+        await node.Clock.WaitedForAsync();
+        Assert.Equal(1, node.Attempts);
+        Assert.Equal(0, node.DropsOf("*"));
+
+        // A drop that comes too early misses the changes from then until the node is subscribed.
+        bool? subscribed = null;
+        node.Cache.Dropping = what => subscribed = what == "*" ? node.IsSubscribed : subscribed;
+        node.ClientSubscribes(clientSubscribes);
+        node.Restore(ConnectionType.Interactive);
+        node.Clock.Advance(TimeSpan.FromMilliseconds(100));
+        await node.DroppedAsync("*");
+
+        Assert.True(subscribed);
+        Assert.StartsWith("No subscription", Assert.Single(node.Warnings), StringComparison.Ordinal);
+
+        await node.ApplyAsync([Link("shop", 2)]);
+        _ = Assert.Single(node.Handlers);
+        Assert.Equal(1, node.DropsOf("*"));
+    }
+
+    [Fact]
+    public async Task AConnectionThatIsBack_EndsTheWaitForTheNextAttempt()
+    {
+        await using Node node = await Node.StartAsync(failedAttempts: 1);
+        await node.Clock.WaitedForAsync();
+
+        // The clock stands still.
+        node.Restore(ConnectionType.Subscription);
+
+        await node.DroppedAsync("*");
+        Assert.Equal(2, node.Attempts);
+    }
+
+    [Theory]
+    [InlineData(RedisProtocol.Resp2, 0)]
+    [InlineData(RedisProtocol.Resp3, 1)]
+    public async Task AnInterruptionOfTheConnectionForCommands_CountsOnlyWhenTheMessagesUseItToo(RedisProtocol protocol, int drops)
+    {
+        await using Node node = await Node.StartAsync(protocol: protocol);
+        int looks = node.Looks;
+
+        node.Restore(ConnectionType.Interactive);
+        await UntilAsync(() => node.Looks > looks, "the node to look at its subscription");
+        await UntilAsync(() => node.DropsOf("*") == drops, "the drop of every entry");
+
+        await node.ApplyAsync([Link("shop", 1)]);
+        Assert.Equal(drops, node.DropsOf("*"));
+    }
+
+    [Fact]
+    public async Task AConnectionThatFlaps_DropsEveryEntryOnlyOnceInAnInterval()
+    {
+        await using Node node = await Node.StartAsync();
+
+        for (int flap = 1; flap <= 5; flap++)
+        {
+            int looks = node.Looks;
+            node.Interrupt();
+            node.Restore(ConnectionType.Subscription);
+            await UntilAsync(() => node.Looks > looks, "the node to look at its subscription");
+        }
+
+        await node.DroppedAsync("*");
+        Assert.Equal(1, node.DropsOf("*"));
+
+        // The last interruption came after that drop, so one more is necessary.
+        node.Clock.Advance(CacheInvalidationSubscriber.DropAllInterval);
+        await UntilAsync(() => node.DropsOf("*") == 2, "the second drop of every entry");
+        await node.ApplyAsync([Link("shop", 1)]);
+        Assert.Equal(2, node.DropsOf("*"));
     }
 
     [Fact]
@@ -371,13 +456,21 @@ public sealed class CacheInvalidationSubscriberTests
         private readonly KyberwareReadDataSource _database;
         private readonly CacheInvalidationSubscriber _subscriber;
 
+        private readonly IConnectionMultiplexer _valkey = Substitute.For<IConnectionMultiplexer>();
         private volatile EndPoint? _subscribedAt;
+        private volatile bool _connected = true;
+        private int _looks;
         private int _applied;
 
-        private Node(bool replica, int failedAttempts)
+        private Node(bool replica, int failedAttempts, RedisProtocol protocol)
         {
             ISubscriber channel = Substitute.For<ISubscriber>();
-            _ = channel.SubscribedEndpoint(default).ReturnsForAnyArgs(_ => _subscribedAt);
+            _ = channel.IsConnected(default).ReturnsForAnyArgs(_ => _connected);
+            _ = channel.SubscribedEndpoint(default).ReturnsForAnyArgs(_ =>
+            {
+                Interlocked.Increment(ref _looks);
+                return _subscribedAt;
+            });
             _ = channel.UnsubscribeAsync(default).ReturnsForAnyArgs(_ =>
             {
                 Handlers.Clear();
@@ -393,14 +486,15 @@ public sealed class CacheInvalidationSubscriberTests
                     return Task.FromException(new RedisConnectionException(ConnectionFailureType.UnableToConnect, "No connection."));
                 }
 
-                _subscribed.SetResult();
+                _subscribedAt = Address;
+                _ = _subscribed.TrySetResult();
                 return Task.CompletedTask;
             });
-            IConnectionMultiplexer valkey = Substitute.For<IConnectionMultiplexer>();
-            _ = valkey.GetSubscriber().Returns(channel);
+            _ = _valkey.GetSubscriber().Returns(channel);
+            _ = _valkey.GetServer(Address).Protocol.Returns(protocol);
 
             _database = new KyberwareReadDataSource(_postgres, replica);
-            _subscriber = new CacheInvalidationSubscriber(Cache, _database, Clock, new WarningLogger(Warnings), valkey);
+            _subscriber = new CacheInvalidationSubscriber(Cache, _database, Clock, new WarningLogger(Warnings), _valkey);
         }
 
         internal RecordingCache Cache { get; } = new();
@@ -413,20 +507,51 @@ public sealed class CacheInvalidationSubscriberTests
 
         internal int Attempts { get; private set; }
 
+        /// <summary>How often the node looked whether it is subscribed.</summary>
+        internal int Looks => Volatile.Read(ref _looks);
+
+        internal bool IsSubscribed => _subscribedAt is not null;
+
+        private static IPEndPoint Address { get; } = new(IPAddress.Loopback, 6379);
+
         /// <summary>The connection is back, and the client subscribes with the handler that it kept.</summary>
         internal void ClientSubscribes(bool subscribes)
         {
             if (subscribes)
             {
-                _subscribedAt = new IPEndPoint(IPAddress.Loopback, 6379);
-                _subscribed.SetResult();
+                _subscribedAt = Address;
+                _ = _subscribed.TrySetResult();
             }
         }
 
-        internal static async Task<Node> StartAsync(bool replica = false, int failedAttempts = 0)
+        /// <summary>Both connections of the client end, and the subscription with them.</summary>
+        internal void Interrupt()
         {
-            Node node = new(replica, failedAttempts);
+            _connected = false;
+            _subscribedAt = null;
+        }
+
+        /// <summary>One connection is back. The client can subscribe only with both.</summary>
+        internal void Restore(ConnectionType connection, bool both = true)
+        {
+            _connected = both;
+            _valkey.ConnectionRestored += Raise.EventWith(
+                new ConnectionFailedEventArgs(_valkey, Address, connection, ConnectionFailureType.None, new RedisException(""), "valkey"));
+        }
+
+        internal static async Task<Node> StartAsync(
+            bool replica = false,
+            int failedAttempts = 0,
+            RedisProtocol protocol = RedisProtocol.Resp2)
+        {
+            Node node = new(replica, failedAttempts, protocol);
             await node._subscriber.StartAsync(Ct);
+
+            if (failedAttempts == 0)
+            {
+                await node._subscribed.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            }
+
             return node;
         }
 
@@ -475,6 +600,7 @@ public sealed class CacheInvalidationSubscriberTests
             Cache.Release();
             await _subscriber.StopAsync(Ct);
             _subscriber.Dispose();
+            await _valkey.DisposeAsync();
             await _database.DisposeAsync();
             await _postgres.DisposeAsync();
         }

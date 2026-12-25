@@ -7,10 +7,14 @@ using System.Net.Sockets;
 
 using DotNet.Testcontainers.Builders;
 
+using Kyberware.Edge.Configuration;
 using Kyberware.Persistence.Fast.Caching;
 
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 using StackExchange.Redis;
 
@@ -136,6 +140,31 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
         await AssertTheNodeHearsOfAChangeAsync(visitor);
     }
 
+    [RequiresDockerFact]
+    public async Task AChangeThatTheNodeCannotHearOf_BecauseItIsNotSubscribedAgain_ReachesItsVisitors()
+    {
+        WarningLog log = new();
+        WebApplicationFactory<EdgeOptions> node = StartEdge(valkey: _connectionString)
+            .WithWebHostBuilder(builder => builder.ConfigureTestServices(
+                services => services.AddSingleton<ILoggerProvider>(log)));
+        DisposeWithTest(node);
+        using HttpClient visitor = node.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        await VisitAsync(visitor, "known", HttpStatusCode.Found);
+
+        await Valkey.StopAsync(Ct);
+        await Valkey.StartAsync(Ct);
+
+        // The client waits at least 2.5 s before it connects again, so this message finds no subscriber.
+        await ChangeAsync();
+
+        await Eventually.TrueAsync(
+            async () => await IsNewAsync(visitor)
+                && log.Lines.Any(line => line.Contains("No subscription", StringComparison.Ordinal)),
+            "the new target, although the message about it is lost, and the reason in the log",
+            Ct,
+            TimeSpan.FromSeconds(15));
+    }
+
     [RequiresDockerTheory]
     [InlineData(false)]
     [InlineData(true)]
@@ -179,6 +208,22 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
     private async Task AssertTheNodeHearsOfAChangeAsync(HttpClient visitor)
     {
         await VisitAsync(visitor, "known", HttpStatusCode.Found);
+
+        await Eventually.TrueAsync(
+            async () =>
+            {
+                await ChangeAsync();
+
+                return await IsNewAsync(visitor);
+            },
+            "the edge node to hear of the new target",
+            Ct,
+            TimeSpan.FromSeconds(15));
+    }
+
+    /// <summary>Changes the target of the link "known" and tells the edge nodes, as the control plane does.</summary>
+    private async Task ChangeAsync()
+    {
         _ = await Sql.ExecuteAsync(
             Database.DataSource,
             "UPDATE links SET target_url = 'https://example.test/new' WHERE slug = 'known'",
@@ -188,18 +233,14 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
         await using ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(_connectionString + ",abortConnect=false");
         await using ServiceProvider services = new ServiceCollection().AddHybridCache().Services.BuildServiceProvider();
         LinkCacheInvalidator controlPlane = new(services.GetRequiredService<HybridCache>(), connection);
+        await controlPlane.InvalidateLinkAsync(_host, "known", Ct);
+    }
 
-        await Eventually.TrueAsync(
-            async () =>
-            {
-                await controlPlane.InvalidateLinkAsync(_host, "known", Ct);
-                using HttpResponseMessage response = await GetAsync(visitor, "known");
+    private async Task<bool> IsNewAsync(HttpClient visitor)
+    {
+        using HttpResponseMessage response = await GetAsync(visitor, "known");
 
-                return response.Headers.Location?.ToString() == "https://example.test/new";
-            },
-            "the edge node to hear of the new target",
-            Ct,
-            TimeSpan.FromSeconds(15));
+        return response.Headers.Location?.ToString() == "https://example.test/new";
     }
 
     private async Task<HttpResponseMessage> GetAsync(HttpClient visitor, string path)
