@@ -497,6 +497,8 @@ jobs:
         run: |
           docker compose $COMPOSE_FILES pull --quiet
           docker compose $COMPOSE_FILES up -d --no-build --wait --wait-timeout 300
+          # As in security.yml: the control plane must be able to write to the GeoIP volume.
+          docker compose $COMPOSE_FILES exec -T kyberware-control test -w /var/lib/kyberware/geoip
           curl -fsS http://127.0.0.1:8080/healthz && echo " edge healthy"
           curl -fsS http://127.0.0.1:8081/healthz && echo " control healthy"
           curl -fsS http://127.0.0.1:8081/readyz  && echo " control ready"
