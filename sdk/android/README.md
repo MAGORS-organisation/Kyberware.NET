@@ -73,7 +73,7 @@ lifecycleScope.launch {
 ```
 
 A match needs two things:
-- the tenant in consent mode `full`;
+- the tenant in consent mode `full`, and no stricter consent mode on the domain of the link;
 - the user's attribution consent on the click (the interstitial asks for it) and in the app.
 
 Otherwise `resolve()` answers without a match.

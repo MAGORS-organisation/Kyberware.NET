@@ -66,4 +66,11 @@ internal sealed record WorkspaceChanges(string? Name, string? ConsentMode, strin
     /// <summary>The body of <c>PATCH /api/v1/tenants/{id}</c>; members that stay are left out of the JSON.</summary>
     /// <returns>The request.</returns>
     public UpdateTenantRequest ToRequest() => new() { Name = Name, ConsentMode = ConsentMode, Status = Status };
+
+    /// <summary>
+    /// The body of <c>PATCH /api/v1/tenants/me</c>; members that stay are left out of the JSON. It has no status, which
+    /// only the instance operator can change.
+    /// </summary>
+    /// <returns>The request.</returns>
+    public UpdateOwnTenantRequest ToOwnRequest() => new() { Name = Name, ConsentMode = ConsentMode };
 }

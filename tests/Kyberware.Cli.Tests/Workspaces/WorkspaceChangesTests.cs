@@ -85,4 +85,15 @@ public sealed class WorkspaceChangesTests
             """{"name":"Acme Group","consent_mode":"full","status":"active"}""",
             JsonSerializer.Serialize(new WorkspaceChanges("Acme Group", "full", "active").ToRequest(), KyberwareJson.Default));
     }
+
+    [Fact]
+    public void The_request_for_the_own_workspace_leaves_them_out_too()
+    {
+        Assert.Equal(
+            """{"consent_mode":"off"}""",
+            JsonSerializer.Serialize(new WorkspaceChanges(null, "off", null).ToOwnRequest(), KyberwareJson.Default));
+        Assert.Equal(
+            """{"name":"Acme Group","consent_mode":"full"}""",
+            JsonSerializer.Serialize(new WorkspaceChanges("Acme Group", "full", null).ToOwnRequest(), KyberwareJson.Default));
+    }
 }

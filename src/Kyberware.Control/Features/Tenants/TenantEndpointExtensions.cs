@@ -36,6 +36,18 @@ public static class TenantEndpointExtensions
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
+        tenants.MapPatch("/me", ManageTenants.UpdateOwnAsync)
+            .RequireAuthorization(KyberwarePolicies.OwnTenantWrite)
+            .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
+            .WithIdempotency()
+            .WithName("UpdateOwnTenant")
+            .WithSummary("Changes the display name or the consent mode of the caller's own tenant.")
+            .Produces<TenantResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
         tenants.MapGet("/", ManageTenants.ListAsync)
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
@@ -61,10 +73,6 @@ public static class TenantEndpointExtensions
             .WithIdempotency()
             .WithName("CreateTenant")
             .WithSummary("Provisions a tenant.")
-            .WithDescription(
-                "The consent mode defaults to aggregate_only, the mode that needs no consent banner, "
-                + "so a fresh tenant never collects more than the legitimate interest basis supports "
-                + "until somebody deliberately widens it.")
             .Produces<TenantResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

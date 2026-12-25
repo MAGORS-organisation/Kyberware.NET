@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
@@ -13,7 +14,8 @@ namespace Kyberware.IntegrationTests.Control;
 /// <param name="Method">The HTTP method.</param>
 /// <param name="Path">Path and query, relative to the host root.</param>
 /// <param name="Json">The body, or <see langword="null"/> for none.</param>
-public sealed record ManagementCall(HttpMethod Method, string Path, string? Json = null);
+/// <param name="IdempotencyKey">The <c>Idempotency-Key</c> header, or <see langword="null"/> for none.</param>
+public sealed record ManagementCall(HttpMethod Method, string Path, string? Json = null, string? IdempotencyKey = null);
 
 /// <summary>
 /// One control plane over one database, shared by every case of <see cref="AuditTransactionTests"/>.
@@ -53,6 +55,9 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
     /// <summary>What the database held each time the link cache was told about a change.</summary>
     public ConcurrentQueue<IReadOnlyList<string>> Invalidations { get; } = new();
 
+    /// <summary>What happens the next times the link cache is told about a change, one step for each time.</summary>
+    public ConcurrentQueue<Func<Task>> DuringInvalidation { get; } = new();
+
     /// <inheritdoc />
     public async ValueTask InitializeAsync()
     {
@@ -80,7 +85,7 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
             .AddSingleton<IDnsTxtResolver>(_dns)
             .AddSingleton<ILinkCacheInvalidator>(new InvalidationProbe(this)));
         _client = _host.CreateDirectClient();
-        _key = await ControlCredentials.IssueApiKeyAsync(_host, _database, TenantId, "owner", CancellationToken.None);
+        _key = await IssueKeyAsync(TenantId);
     }
 
     /// <inheritdoc />
@@ -113,7 +118,11 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
     {
         ArgumentNullException.ThrowIfNull(call);
 
-        return Key.SendRawAsync(Client, call.Method, call.Path, call.Json, headers: null, cancellationToken);
+        Dictionary<string, string>? headers = call.IdempotencyKey is null
+            ? null
+            : new(StringComparer.Ordinal) { ["Idempotency-Key"] = call.IdempotencyKey };
+
+        return Key.SendRawAsync(Client, call.Method, call.Path, call.Json, headers, cancellationToken);
     }
 
     /// <summary>Sends a prepared request as it is.</summary>
@@ -125,6 +134,24 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
 
     /// <summary>The credential every call is made with.</summary>
     public ControlCredentials Key => _key ?? throw NotStarted();
+
+    /// <summary>Issues an owner key for a tenant.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <returns>The credential.</returns>
+    public Task<ControlCredentials> IssueKeyAsync(Guid tenantId) =>
+        ControlCredentials.IssueApiKeyAsync(_host ?? throw NotStarted(), Database, tenantId, "owner", CancellationToken.None);
+
+    /// <summary>Reads the tenant of a key, which every key that is accepted may do.</summary>
+    /// <param name="key">The credential.</param>
+    /// <returns>The status of the answer.</returns>
+    public async Task<HttpStatusCode> ReadOwnTenantAsync(ControlCredentials key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        using HttpResponseMessage response = await key.GetAsync(Client, "/api/v1/tenants/me", CancellationToken.None);
+
+        return response.StatusCode;
+    }
 
     /// <summary>Runs an insert that returns the identifier of the new row.</summary>
     /// <param name="sql">The statement, with <c>RETURNING id</c>.</param>
@@ -223,6 +250,14 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
 
         public ValueTask InvalidateTenantAsync(Guid tenantId, CancellationToken ct) => LookAsync();
 
-        private async ValueTask LookAsync() => owner.Invalidations.Enqueue(await owner.StateAsync());
+        private async ValueTask LookAsync()
+        {
+            owner.Invalidations.Enqueue(await owner.StateAsync());
+
+            if (owner.DuringInvalidation.TryDequeue(out Func<Task>? happens))
+            {
+                await happens();
+            }
+        }
     }
 }

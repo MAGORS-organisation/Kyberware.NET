@@ -24,7 +24,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Added
 
-<!-- tenants -->
+- **Control plane (`kyberware-control`), tenants:** `PATCH /api/v1/tenants/me` changes the display
+  name and the consent mode of your own tenant. You do not need the instance operator for this. The
+  role must be `owner`, and a key with scopes needs `tenants:write`. The audit log of the tenant has
+  the old and the new values. Only the operator can change the status, and nobody can change the
+  slug. The route refuses a request with a field that it does not know.
+- **Control plane (`kyberware-control`), domains:** when another tenant has a host and a DNS TXT record
+  can prove that the host is yours, the `409` answer of `POST /api/v1/domains` names this record in
+  `ownership_txt_host` and `ownership_txt_value`. Before, the record was only in the text of `detail`. The
+  control plane asks for the record only with `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`, which
+  is not the default.
 
 - **CLI client (`kyberware`), move from Firebase Dynamic Links:**
   `kyberware links import <file> --from firebase` creates your links from the export of Google Takeout.
@@ -90,7 +99,32 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Changed
 
-<!-- tenants -->
+- **Consent mode:** an owner of a tenant can now change the consent mode of the tenant, also to a wider
+  one, for example `full`. Before, only the instance operator could do this.
+  - Each owner who signs in, and each owner key without scopes or with the scope `tenants:write`, gets
+    this right with the upgrade. A match still needs the consent of the visitor, and
+    `KYBERWARE_IP_STORAGE` still limits what the edge node can store about an IP address.
+  - If you operate an instance for other organisations and this decision must stay with you, do this
+    before the upgrade. First, an owner of each tenant creates new keys and revokes the old owner keys,
+    because the role and the scopes of a key cannot change. A new key has the role `admin`, or the role
+    `owner` with the scopes that it needs, but without `tenants:write`. Then give the people of these
+    tenants the role `admin` at your identity provider.
+  - An `admin` cannot manage API keys and webhooks, export the tenant, or erase the data of an
+    installation. For this work, keep an owner key of each tenant with the scopes `keys:read` and
+    `keys:write`. Such a key cannot issue a key with `tenants:write`.
+- **CLI client (`kyberware`):**
+  - `workspace edit` works with an owner key of the workspace. Before, only the instance operator could
+    use it. The server must also have this version: an older server refuses the command with exit 4.
+  - `domains add` and `setup` show the DNS TXT record that proves your ownership when another workspace
+    has the host and the server asks for this record. With `--json`, the hint of the error names the
+    record.
+- **Control plane (`kyberware-control`), tenants:**
+  - A `tenant.updated` audit entry also has the old and the new display name, and it has only the values
+    that the request really changed. A request that changes nothing does not write an entry anymore.
+  - A display name with control characters gets `400`, for a new tenant and for a change. Before, the
+    control plane stored it, or answered `500` when the name had the character U+0000.
+  - The answer to an unusable change names each unusable field, not only the first one. It is `400`, and
+    not `404` anymore, also when the tenant does not exist.
 
 - **Control plane (`kyberware-control`), links:** a custom slug can have exactly 8 letters and digits,
   for example `download`. Before, the control plane refused it. The dry run of `kyberware links import`
@@ -215,7 +249,32 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Fixed
 
-<!-- tenants -->
+- **Control plane (`kyberware-control`), audit log:** when two changes of one tenant arrive at the same
+  time, each entry has the value that it replaced. Before, both entries could have the same old value.
+- **Control plane (`kyberware-control`), changes of a tenant:**
+  - A new consent mode or status, and the deletion of a tenant, take effect also when the caller closes the
+    connection after the change is stored. Before, the edge nodes could use the old value for up to 10
+    minutes, and the keys of a suspended or deleted tenant could work for up to one minute more.
+  - In this case, a retry with the same `Idempotency-Key` gets the complete answer. Before, this answer
+    could be empty, and the retry of a deletion could get `404`.
+  - When Valkey does not answer, a change that is stored does not get `500` anymore. The control plane logs
+    a warning, and the edge nodes can use the old value for up to 10 minutes.
+- **Control plane (`kyberware-control`), shutdown:** the control plane also stops without an error when Valkey
+  does not answer. Before, its process could end with an exception.
+- **CLI client (`kyberware`), texts:**
+  - The text of the consent mode `off` says that Kyberware counts clicks without data about the visitor
+    and stores nothing from your apps. The text of `aggregate_only` names the hash of the IP address. If
+    your privacy notice uses the old texts, correct it.
+  - The help of `--consent-mode` in the commands `workspace` and `workspaces` says that the consent mode
+    also decides what the server stores about app installs.
+  - The note about a domain that is not verified, and the question of `domains edit --deactivate`, say when
+    another workspace can take the host.
+  - `privacy erase` says that the stored webhook deliveries do not have the install id anymore. Before,
+    it said the opposite.
+- **API reference:** a tenant that is created without a consent mode gets the default of the deployment
+  (`KYBERWARE_CONSENT_MODE`). Before, the text always named `aggregate_only`.
+- **Documentation of the SDKs:** the guides say that a match needs a domain of the link without a stricter
+  consent mode.
 
 - **Control plane (`kyberware-control`), direct opens:** an installed app gets its deep link also when
   the routing rule has `interstitial: never`. Before, `POST /v1/resolve-link` answered

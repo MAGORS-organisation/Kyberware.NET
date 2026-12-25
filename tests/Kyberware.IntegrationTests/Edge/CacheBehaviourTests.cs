@@ -3,11 +3,15 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 
+using Kyberware.Control.Configuration;
 using Kyberware.Domain.Ports;
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.WellKnown;
+using Kyberware.Persistence.Fast.Caching;
 
 using Microsoft.Extensions.DependencyInjection;
+
+using StackExchange.Redis;
 
 namespace Kyberware.IntegrationTests.Edge;
 
@@ -157,6 +161,55 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
         string body = await after.Content.ReadAsStringAsync(Ct);
 
         Assert.Contains("TEAM123456.sk.example.app", body, StringComparison.Ordinal);
+    }
+
+    [RequiresDockerFact]
+    public async Task ConsentModeOfATenant_ChangedByItsOwner_AppliesToTheNextClicks()
+    {
+        // The consent mode is part of every cached snapshot. An edge node that is not told about a new one keeps
+        // collecting under the old one for as long as its entries live.
+        string host = TestSeed.UniqueHost("cache-consent");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "cache-consent", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+        long linkId = await TestSeed.LinkAsync(Database, tenantId, domainId, "quiet", "https://example.test/", cancellationToken: Ct);
+
+        KyberwareTestHost<EdgeOptions> edge = StartEdge();
+        using HttpClient visitor = edge.CreateDirectClient();
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        ControlCredentials owner = await ControlCredentials.IssueApiKeyAsync(control, Database, tenantId, "owner", Ct);
+        using HttpClient client = control.CreateDirectClient();
+
+        // The node subscribes in the background after its start.
+        ISubscriber subscriber = edge.Services.GetRequiredService<IConnectionMultiplexer>().GetSubscriber();
+        await Eventually.TrueAsync(
+            () => Task.FromResult(
+                subscriber.SubscribedEndpoint(RedisChannel.Literal(LinkCacheInvalidator.InvalidationChannel)) is not null),
+            "the edge node to listen for changes",
+            Ct);
+
+        await ClickUntilRecordedAsync("aggregate_only");
+
+        using (HttpResponseMessage changed = await owner.PatchRawAsync(client, "/api/v1/tenants/me", """{"consent_mode": "off"}""", Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        }
+
+        // The deadline is a third of the 30 s for which the node would serve the old snapshot without the message.
+        await ClickUntilRecordedAsync("off");
+
+        Task ClickUntilRecordedAsync(string mode) => Eventually.TrueAsync(
+            async () =>
+            {
+                using HttpResponseMessage click = await GetAsync(visitor, host, "quiet");
+
+                return await Sql.ScalarAsync<bool>(
+                    Database.DataSource,
+                    "SELECT EXISTS (SELECT 1 FROM click_events WHERE link_id = $1 AND consent_mode = $2)",
+                    [linkId, mode],
+                    Ct);
+            },
+            "a click event with the consent mode " + mode,
+            Ct);
     }
 
     [RequiresDockerFact]

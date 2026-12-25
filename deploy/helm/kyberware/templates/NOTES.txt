@@ -68,7 +68,8 @@ Ingress is disabled: expose the Services yourself and keep /.well-known/* free o
 
    NOTE: neither control.config.instanceTenantId nor control.config.allowTenantSelfService is
    set, so only owners of the bootstrap tenant may manage tenants (nobody, if Kyberware:Bootstrap:Enabled
-   is off or the bootstrap never provisioned that tenant).
+   is off or the bootstrap never provisioned that tenant). An owner can always change the name and the
+   consent mode of its own tenant, without either setting.
 {{- end }}
 {{- $postgresPeers := include "kyberware.networkPolicy.postgresPeers" . | trim }}
 {{- $valkeyPeers := include "kyberware.networkPolicy.valkeyPeers" . | trim }}

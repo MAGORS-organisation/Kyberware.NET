@@ -6,7 +6,7 @@ namespace Kyberware.Cli.Workspaces;
 
 /// <summary>
 /// The control-plane paths of the workspaces, which the server calls tenants. Workspace ids are written
-/// in the <c>D</c> format. Every route except <see cref="Own"/> needs the instance operator: an owner
+/// in the <c>D</c> format. Every route except those of <see cref="Own"/> needs the instance operator: an owner
 /// key with <c>tenants:write</c> in the workspace that operates the server.
 /// </summary>
 internal static class WorkspaceApi
@@ -18,7 +18,8 @@ internal static class WorkspaceApi
     public const string Tenants = "/api/v1/tenants";
 
     /// <summary>
-    /// <c>GET</c> reads the workspace the caller is signed in to (a key with <c>tenants:read</c>); the
+    /// <c>GET</c> reads the workspace the caller is signed in to (a key with <c>tenants:read</c>), and
+    /// <c>PATCH</c> changes its name and its consent mode (an owner key with <c>tenants:write</c>); the
     /// same path as <see cref="AuthCommands.TenantPath"/>.
     /// </summary>
     public const string Own = AuthCommands.TenantPath;

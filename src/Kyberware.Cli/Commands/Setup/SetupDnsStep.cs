@@ -1,5 +1,6 @@
 using System.Globalization;
 
+using Kyberware.Cli.Commands.Domains;
 using Kyberware.Cli.Domains;
 using Kyberware.Cli.Http;
 using Kyberware.Cli.Overview;
@@ -124,7 +125,7 @@ internal static class SetupDnsStep
                 + " for go.example.com.");
         if (!domain.IsActive)
         {
-            wizard.Output.Info("Until it is verified, another workspace can claim " + host + " after 24 hours (the server's default).");
+            wizard.Output.Info(DomainGetCommand.ClaimNote(host));
         }
 
         OwnershipCheck? check = null;

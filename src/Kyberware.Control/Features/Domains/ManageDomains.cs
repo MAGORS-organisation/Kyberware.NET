@@ -209,6 +209,7 @@ public static class ManageDomains
                 // is not the caller's business, and a message that revealed it would be a disclosure
                 // dressed up as a validation error.
                 string detail = "That host is already registered on this instance. A host serves exactly one tenant.";
+                Dictionary<string, object?>? record = null;
 
                 if (requireOwnership && await domains.FindByHostAsync(host, cancellationToken) is null)
                 {
@@ -220,9 +221,24 @@ public static class ManageDomains
                             + $"with value '{ownership.GetExpectedTxtValue(caller.TenantId, host)}' and register the host "
                             + "again. DNS changes can take minutes, sometimes hours, and a check made before the record "
                             + "existed can be remembered for up to an hour.";
+
+                    // The same record for clients, which must not have to read the sentence. A domain has these members too.
+                    if (!proven)
+                    {
+                        record = new Dictionary<string, object?>(StringComparer.Ordinal)
+                        {
+                            ["ownership_txt_host"] = DomainOwnershipVerifier.GetTxtHost(host),
+                            ["ownership_txt_value"] = ownership.GetExpectedTxtValue(caller.TenantId, host),
+                        };
+                    }
                 }
 
-                return KyberwareProblem.Conflict(ProblemCodes.DomainTaken, "The host is already registered.", detail);
+                return KyberwareProblem.Create(
+                    StatusCodes.Status409Conflict,
+                    ProblemCodes.DomainTaken,
+                    "The host is already registered.",
+                    detail,
+                    record);
             }
         }
 

@@ -475,6 +475,7 @@ control:
     # deployment. With neither set, only owners of the bootstrap tenant (Kyberware:Bootstrap:DefaultTenantSlug,
     # "default") may manage tenants; nobody may if Kyberware:Bootstrap:Enabled is off or the bootstrap
     # never provisioned that tenant.
+    # An owner can always change the name and the consent mode of its own tenant, without either setting.
     instanceTenantId: ""
     allowTenantSelfService: false
     # Kyberware:Control:RequireDomainOwnershipVerification — require DNS TXT ownership verification

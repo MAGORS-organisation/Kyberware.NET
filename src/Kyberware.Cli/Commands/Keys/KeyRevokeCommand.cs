@@ -17,8 +17,9 @@ namespace Kyberware.Cli.Commands.Keys;
 /// <para>
 /// The key is named by its name, prefix or id (<see cref="ApiKeyLookup"/>), so the
 /// <c>kyberware keys revoke root-bootstrap</c> of the bootstrap texts works. The last active owner key
-/// that can manage API keys is refused, also with <c>--yes</c>: the server has no such guard, and
-/// nothing restores key management once that key is gone.
+/// that can manage API keys is refused, also with <c>--yes</c>, because nothing restores key management once that key
+/// is gone. The server has the same rule for a call with an API key (409); the command checks first, so that it does
+/// not ask in vain.
 /// </para>
 /// <para>
 /// A token session (single sign-on) is the exception: its owner manages keys without any key, so the last such key

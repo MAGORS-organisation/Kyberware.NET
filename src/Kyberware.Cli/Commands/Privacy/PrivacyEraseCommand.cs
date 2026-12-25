@@ -16,8 +16,8 @@ namespace Kyberware.Cli.Commands.Privacy;
 /// </summary>
 /// <remarks>
 /// The erasure is repeat-safe (a repeat answers zeros), so the request keeps the full retry policy, and a lost
-/// answer or Ctrl+C says that running the command again is safe. The audit log keeps only the counts; webhook
-/// deliveries that carried the id and earlier exports are not erased, which the success lines say.
+/// answer or Ctrl+C says that running the command again is safe. The audit log keeps only the counts. The server
+/// replaces the id in its stored webhook deliveries; it cannot reach the copies elsewhere, which the success lines say.
 /// </remarks>
 internal sealed class PrivacyEraseCommand
 {
@@ -31,9 +31,10 @@ internal sealed class PrivacyEraseCommand
     /// <summary>The information line after an erasure: what the audit log keeps.</summary>
     internal const string AuditNotice = "The audit log records only these counts, never the install id.";
 
-    /// <summary>The information line after an erasure: what is not erased.</summary>
+    /// <summary>The information line after an erasure: where the id is replaced, and what is not erased.</summary>
     internal const string CopiesNotice =
-        "Earlier copies are not erased: webhook deliveries that carried the install id (on this server and at your endpoints) and earlier exports.";
+        "The stored webhook deliveries on this server show \"[erased]\" instead of the install id. Copies elsewhere are not erased:"
+        + " webhooks that your endpoints received, earlier exports, and SDK events copied to ClickHouse.";
 
     /// <summary>The information line after an erasure that found nothing, when no lower-case form is suggested.</summary>
     internal const string ExactMatchNotice = "Install ids are matched exactly, upper and lower case included.";

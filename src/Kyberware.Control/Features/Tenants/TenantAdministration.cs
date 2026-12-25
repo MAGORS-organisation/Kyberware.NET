@@ -56,54 +56,41 @@ public sealed class TenantAdministration
         return await query.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
     }
 
-    /// <summary>Changes the name, the consent mode or the status of a tenant.</summary>
+    /// <summary>Changes any tenant, as it is stored at this moment.</summary>
     /// <param name="id">The tenant identifier.</param>
-    /// <param name="name">The new display name, or <see langword="null"/> to keep it.</param>
-    /// <param name="consentMode">The new consent mode, or <see langword="null"/> to keep it.</param>
-    /// <param name="status">The new lifecycle status, or <see langword="null"/> to keep it.</param>
+    /// <param name="change">Changes the tenant. It runs again when the transaction is repeated.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The updated tenant, or <see langword="null"/> when there is no such tenant.</returns>
+    /// <returns>The changed tenant, or <see langword="null"/> when there is no such tenant.</returns>
     /// <remarks>
-    /// The slug is deliberately absent. It appears in operator-facing URLs and in the audit trail,
-    /// and a trail whose subject can be renamed underneath it stops being evidence.
+    /// The row is locked as in <see cref="TenantRepository.ChangeOwnAsync"/>, because the operator and the owner of
+    /// the tenant can change it at the same time.
     /// </remarks>
-    public async Task<Tenant?> UpdateAsync(
-        Guid id,
-        string? name,
-        string? consentMode,
-        string? status,
-        CancellationToken cancellationToken)
+    public async Task<Tenant?> ChangeAsync(Guid id, Action<Tenant> change, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(change);
+
         using CrossTenantScope scope = _db.BeginCrossTenantScope(
             "instance administration edits a tenant that is not the caller's own");
 
-        Tenant? tenant = await _db.Tenants
-            .AcrossTenants()
-            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        return await _db.InTransactionAsync(
+            async token =>
+            {
+                Tenant? tenant = await _db.Tenants
+                    .FromSql($"SELECT * FROM tenants WHERE id = {id} FOR NO KEY UPDATE")
+                    .AcrossTenants()
+                    .FirstOrDefaultAsync(token);
 
-        if (tenant is null)
-        {
-            return null;
-        }
+                if (tenant is null)
+                {
+                    return null;
+                }
 
-        if (name is not null)
-        {
-            tenant.Name = name;
-        }
+                change(tenant);
+                await _db.SaveChangesAsync(token);
 
-        if (consentMode is not null)
-        {
-            tenant.ConsentMode = consentMode;
-        }
-
-        if (status is not null)
-        {
-            tenant.Status = status;
-        }
-
-        await _db.SaveChangesAsync(cancellationToken);
-
-        return tenant;
+                return tenant;
+            },
+            cancellationToken);
     }
 
     /// <summary>Reports whether a slug is already taken.</summary>

@@ -73,13 +73,14 @@ public sealed class KyberwareControlOptions
     /// enough on its own. Naming the operator tenant here is the multi-tenant answer;
     /// <see cref="AllowTenantSelfService"/> is the single-organisation one. With neither set, the
     /// tenant found under <c>Kyberware:Bootstrap:DefaultTenantSlug</c> is the operator while
-    /// <c>Kyberware:Bootstrap:Enabled</c> is on; otherwise the tenant routes deny every caller.
+    /// <c>Kyberware:Bootstrap:Enabled</c> is on; otherwise the routes for other tenants deny every caller.
     /// </remarks>
     public Guid? InstanceTenantId { get; set; }
 
     /// <summary>
     /// Whether any owner may manage tenants. Off by default; only sensible on a deployment that
-    /// serves one organisation.
+    /// serves one organisation. An owner does not need it to change the name and the consent mode of its own
+    /// tenant.
     /// </summary>
     public bool AllowTenantSelfService { get; set; }
 

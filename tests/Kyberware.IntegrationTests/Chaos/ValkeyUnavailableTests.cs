@@ -4,15 +4,20 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 
+using Kyberware.Control.Configuration;
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.Telemetry;
 using Kyberware.Persistence.Fast.Telemetry;
+
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Kyberware.IntegrationTests.Chaos;
 
 /// <summary>
 /// With Valkey unavailable the resolve path keeps working from L1 and PostgreSQL at a
-/// higher latency, and a metric says the shared cache level is down.
+/// higher latency, and a metric says the shared cache level is down. The control plane does not
+/// deny a change that it stored.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -132,6 +137,30 @@ public sealed class ValkeyUnavailableTests(KyberwareInfrastructureFixture infras
             "A metric must report the shared cache level as down while Valkey is "
             + "unavailable (for example kyberware.cache.l2.up = 0). The edge published none. Instruments seen: "
             + string.Join(", ", names.Order(StringComparer.Ordinal)));
+    }
+
+    [RequiresDockerFact]
+    public async Task ValkeyUnreachable_AStoredChangeOfATenantIsNotAnError_AndTheLogNamesTheTenant()
+    {
+        Guid tenantId = await TestSeed.TenantAsync(Database, "chaos-valkey-tenant", cancellationToken: Ct);
+        _ = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("chaos-valkey-tenant"), cancellationToken: Ct);
+
+        WarningLog log = new();
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl(
+            valkey: Infrastructure.UnreachableValkeyConnectionString,
+            replaceServices: services => services.AddSingleton<ILoggerProvider>(log));
+        ControlCredentials owner = await ControlCredentials.IssueApiKeyAsync(control, Database, tenantId, "owner", Ct);
+        using HttpClient client = control.CreateDirectClient();
+
+        using HttpResponseMessage response = await owner.PatchRawAsync(client, "/api/v1/tenants/me", """{"consent_mode": "off"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(
+            "off",
+            await Sql.ScalarAsync<string>(Database.DataSource, "SELECT consent_mode FROM tenants WHERE id = $1", [tenantId], Ct));
+
+        // The edge nodes can use the old consent mode until their entries expire. Only the operator can find that out.
+        Assert.Contains(log.Lines, line => line.Contains(tenantId.ToString(), StringComparison.Ordinal));
     }
 
     /// <summary>Issues one resolve request.</summary>

@@ -49,6 +49,10 @@ public sealed class AccessDeniedTests
         { nameof(AccessDenied.ReadAbuseReports), "This API key may not read abuse reports: that needs a key with the links:read scope." },
         { nameof(AccessDenied.ReadWorkspace), "This API key may not read the workspace: that needs a key with the tenants:read scope." },
         {
+            nameof(AccessDenied.ChangeWorkspace),
+            "This API key may not change the workspace: that needs an owner key with the tenants:read and tenants:write scopes."
+        },
+        {
             nameof(AccessDenied.ExportWorkspace),
             "This API key may not export the workspace: that needs an owner key with the keys:write scope."
         },
@@ -75,6 +79,7 @@ public sealed class AccessDeniedTests
         { nameof(AccessDenied.ReadAnalytics), AccessRequirement.Viewer },
         { nameof(AccessDenied.ReadAbuseReports), AccessRequirement.Viewer },
         { nameof(AccessDenied.ReadWorkspace), AccessRequirement.Viewer },
+        { nameof(AccessDenied.ChangeWorkspace), AccessRequirement.Owner },
         { nameof(AccessDenied.ExportWorkspace), AccessRequirement.Owner },
         { nameof(AccessDenied.EraseInstallData), AccessRequirement.Owner },
     };
@@ -82,7 +87,6 @@ public sealed class AccessDeniedTests
     /// <summary>The fixed actions of the operator-only commands (index §1.7).</summary>
     public static TheoryData<string> OperatorActions =>
     [
-        "change the workspace",
         "list workspaces",
         "create workspaces",
         "change workspaces",
@@ -364,6 +368,7 @@ public sealed class AccessDeniedTests
             AccessDenied.ReadAnalytics,
             AccessDenied.ReadAbuseReports,
             AccessDenied.ReadWorkspace,
+            AccessDenied.ChangeWorkspace,
             AccessDenied.ExportWorkspace,
             AccessDenied.EraseInstallData,
         ];
@@ -397,6 +402,7 @@ public sealed class AccessDeniedTests
         nameof(AccessDenied.ReadAnalytics) => AccessDenied.ReadAnalytics,
         nameof(AccessDenied.ReadAbuseReports) => AccessDenied.ReadAbuseReports,
         nameof(AccessDenied.ReadWorkspace) => AccessDenied.ReadWorkspace,
+        nameof(AccessDenied.ChangeWorkspace) => AccessDenied.ChangeWorkspace,
         nameof(AccessDenied.ExportWorkspace) => AccessDenied.ExportWorkspace,
         nameof(AccessDenied.EraseInstallData) => AccessDenied.EraseInstallData,
         _ => throw new ArgumentOutOfRangeException(nameof(factory), factory, "Unknown factory."),

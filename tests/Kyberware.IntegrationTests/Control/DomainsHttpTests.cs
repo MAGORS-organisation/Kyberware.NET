@@ -416,6 +416,11 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         Assert.Equal(!proven, detail.Contains(record, StringComparison.Ordinal));
         Assert.Equal(!proven, detail.Contains("_kyberware-verify." + host, StringComparison.Ordinal));
         Assert.Equal(proven, detail.Contains("operator", StringComparison.Ordinal));
+        Assert.Equal(proven ? null : "_kyberware-verify." + host, Member("ownership_txt_host"));
+        Assert.Equal(proven ? null : record, Member("ownership_txt_value"));
+
+        string? Member(string name) =>
+            problem.RootElement.TryGetProperty(name, out JsonElement value) ? value.GetString() : null;
     }
 
     /// <summary>The retention worker deletes the click events after some time. What they prove has to stay.</summary>
@@ -467,7 +472,9 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
             client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.DoesNotContain("DNS", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        string body = await response.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain("DNS", body, StringComparison.Ordinal);
+        Assert.DoesNotContain("ownership_txt", body, StringComparison.Ordinal);
         Assert.Equal(
             claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
     }
@@ -624,7 +631,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
             client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.DoesNotContain("TXT", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.DoesNotContain("txt", await response.Content.ReadAsStringAsync(Ct), StringComparison.OrdinalIgnoreCase);
         Assert.Equal(
             claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
     }

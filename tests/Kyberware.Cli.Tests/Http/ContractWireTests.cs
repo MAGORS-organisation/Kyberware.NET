@@ -118,6 +118,15 @@ public sealed class ContractWireTests
     }
 
     [Fact]
+    public void A_change_of_the_own_workspace_has_a_name_and_a_consent_mode_and_takes_nothing_else()
+    {
+        Assert.Equal("""{"name":"Acme"}""", Write(new UpdateOwnTenantRequest { Name = "Acme" }));
+        Assert.Equal("""{"consent_mode":"off"}""", Write(new UpdateOwnTenantRequest { ConsentMode = "off" }));
+        Assert.Throws<JsonException>(() => Read<UpdateOwnTenantRequest>("""{"name":"Acme","status":"suspended"}"""));
+        Assert.Throws<JsonException>(() => Read<UpdateOwnTenantRequest>("""{"consentMode":"off"}"""));
+    }
+
+    [Fact]
     public void A_triage_decision_and_a_quarantine_reason_use_the_server_s_names()
     {
         Assert.Equal(

@@ -339,11 +339,15 @@ internal sealed class IdempotencyFilter : IEndpointFilter
         }
 
         Stream original = http.Response.Body;
+        CancellationToken aborted = http.RequestAborted;
         byte[] captured;
 
         using (MemoryStream buffer = new())
         {
             http.Response.Body = buffer;
+
+            // A caller that has hung up must not cut the response short: its retry is answered with these bytes.
+            http.RequestAborted = CancellationToken.None;
 
             try
             {
@@ -354,6 +358,10 @@ internal sealed class IdempotencyFilter : IEndpointFilter
                 http.Response.Body = original;
                 await store.AbandonAsync(key, endpoint, CancellationToken.None);
                 throw;
+            }
+            finally
+            {
+                http.RequestAborted = aborted;
             }
 
             http.Response.Body = original;

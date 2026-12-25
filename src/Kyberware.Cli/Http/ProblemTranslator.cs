@@ -270,8 +270,8 @@ internal static class ProblemTranslator
                     DomainNotVerifiedHint,
                     false);
 
-            // The server's detail is a fixed sentence that restates this one in server words ("instance",
-            // "tenant"); it never names the host or who holds it.
+            // The server's detail restates this sentence in server words ("instance", "tenant"). It can also name the
+            // DNS record that proves the ownership; a command shows that record from the extensions (TakenHost).
             case ProblemCodes.DomainTaken:
                 return Explain("That domain is already registered on this Kyberware server.",
                     "Use a different host name. If the domain is yours, ask the server operator.",

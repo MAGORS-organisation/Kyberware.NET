@@ -6,11 +6,51 @@ using Kyberware.Domain.Contracts;
 namespace Kyberware.Cli.Workspaces;
 
 /// <summary>
-/// The change of a workspace that <c>workspace edit</c> and <c>workspaces edit</c> share: the
-/// <c>PATCH /api/v1/tenants/{id}</c> with the changed members only, and the lines that report it.
+/// The changes of <c>workspace edit</c> (<c>PATCH /api/v1/tenants/me</c>) and <c>workspaces edit</c>
+/// (<c>PATCH /api/v1/tenants/{id}</c>), each with the changed members only, and the lines that report them.
 /// </summary>
 internal static class WorkspaceOperations
 {
+    /// <summary>
+    /// Sends the changes of the workspace of the credential in use (<c>PATCH /api/v1/tenants/me</c>) with a fresh
+    /// idempotency key and the full retry policy, as <see cref="UpdateAsync"/> does for any workspace.
+    /// </summary>
+    /// <param name="api">The API client.</param>
+    /// <param name="changes">The members that change; at least one, and never the status.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <returns>The workspace as the server answered it.</returns>
+    /// <exception cref="CliException">
+    /// The caller may not change the workspace (<see cref="AccessDenied.ChangeWorkspace"/>, exit code 4), or the server
+    /// no longer has it (M11, <see cref="WorkspaceProblems.OwnGone"/>, exit code 3).
+    /// </exception>
+    /// <exception cref="KyberwareApiException">Any other refusal, for example 400 for a value the server does not accept.</exception>
+    public static async Task<TenantResponse> UpdateOwnAsync(
+        KyberwareApiClient api,
+        WorkspaceChanges changes,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(api);
+        ArgumentNullException.ThrowIfNull(changes);
+
+        try
+        {
+            return await api.SendAsync<UpdateOwnTenantRequest, TenantResponse>(
+                HttpMethod.Patch,
+                WorkspaceApi.Own,
+                changes.ToOwnRequest(),
+                IdempotencyKeys.New(),
+                cancellationToken);
+        }
+        catch (KyberwareApiException ex) when (ex.StatusCode == 403)
+        {
+            throw AccessDenied.ChangeWorkspace(ex);
+        }
+        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        {
+            throw WorkspaceProblems.OwnGone(ex);
+        }
+    }
+
     /// <summary>
     /// Sends the changes (<c>PATCH /api/v1/tenants/{id}</c>) with a fresh idempotency key; the full retry
     /// policy applies, because the server's idempotency filter makes a repeat harmless.
@@ -18,9 +58,7 @@ internal static class WorkspaceOperations
     /// <param name="api">The API client.</param>
     /// <param name="workspace">The workspace as it is.</param>
     /// <param name="changes">The members that change; at least one.</param>
-    /// <param name="operatorAction">
-    /// The action of the operator refusal, <c>change the workspace</c> or <c>change workspaces</c>.
-    /// </param>
+    /// <param name="operatorAction">The action of the operator refusal, for example <c>change workspaces</c>.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The workspace as the server answered it.</returns>
     /// <exception cref="CliException">
