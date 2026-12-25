@@ -4,7 +4,9 @@ using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using Npgsql;
 
 namespace Kyberware.Control.Features.Tenants;
 
@@ -40,6 +42,14 @@ public static class ManageTenants
             "The operator tenant cannot be " + what + ".",
             "This tenant administers the instance. Name another operator tenant first "
             + "(Kyberware:Control:InstanceTenantId), then repeat the request.");
+
+    /// <summary>The refusal for a slug that a tenant has or had.</summary>
+    private static IResult SlugTaken() =>
+        KyberwareProblem.Conflict(
+            ProblemCodes.Base + "tenant-slug-taken",
+            "The tenant slug is already in use.",
+            "Tenant slugs are unique across the instance and are never reused, because the audit "
+            + "trail refers to them.");
 
     /// <summary>Most tenants returned in one listing.</summary>
     private const int ListLimit = 500;
@@ -268,34 +278,41 @@ public static class ManageTenants
 
         if (await administration.SlugExistsAsync(slug, cancellationToken))
         {
-            return KyberwareProblem.Conflict(
-                ProblemCodes.Base + "tenant-slug-taken",
-                "The tenant slug is already in use.",
-                "Tenant slugs are unique across the instance and are never reused, because the audit "
-                + "trail refers to them.");
+            return SlugTaken();
         }
 
-        Tenant tenant = await audit.RecordAsync(
-            token => tenants.CreateAsync(
-                new Tenant
-                {
-                    Slug = slug,
-                    Name = name,
-                    Status = TenantStatuses.Active,
-                    ConsentMode = consentMode,
-                },
-                token),
-            stored => AdministrativeAudit.Entry(
-                caller,
-                AuditActions.TenantCreated,
-                AuditActions.TenantSubject,
-                stored.Id.ToString(),
-                new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["slug"] = stored.Slug,
-                    ["consent_mode"] = stored.ConsentMode,
-                }),
-            cancellationToken);
+        Tenant tenant;
+
+        try
+        {
+            tenant = await audit.RecordAsync(
+                token => tenants.CreateAsync(
+                    new Tenant
+                    {
+                        Slug = slug,
+                        Name = name,
+                        Status = TenantStatuses.Active,
+                        ConsentMode = consentMode,
+                    },
+                    token),
+                stored => AdministrativeAudit.Entry(
+                    caller,
+                    AuditActions.TenantCreated,
+                    AuditActions.TenantSubject,
+                    stored.Id.ToString(),
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["slug"] = stored.Slug,
+                        ["consent_mode"] = stored.ConsentMode,
+                    }),
+                cancellationToken);
+        }
+        catch (DbUpdateException exception)
+            when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            // Another request took the slug after the check above.
+            return SlugTaken();
+        }
 
         return TypedResults.Created(
             string.Create(CultureInfo.InvariantCulture, $"/api/v1/tenants/{tenant.Id}"),

@@ -17,13 +17,13 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261115134631_AddDomainOwnershipAndLoginHints";
+    public override string LastMigrationId => "20261225020209_AddDomainFirstClickAt";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
 #pragma warning disable 612, 618
         modelBuilder
-            .HasAnnotation("ProductVersion", "11.0.0-rc.3.26522.148")
+            .HasAnnotation("ProductVersion", "11.0.1")
             .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
         NpgsqlModelBuilderExtensions.HasPostgresExtension(modelBuilder, "citext");
@@ -137,7 +137,7 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("role");
 
-                b.Property<List<string>>("Scopes")
+                b.PrimitiveCollection<List<string>>("Scopes")
                     .IsRequired()
                     .ValueGeneratedOnAdd()
                     .HasColumnType("text[]")
@@ -178,7 +178,7 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("bundle_id");
 
-                b.Property<List<string>>("CertFingerprints")
+                b.PrimitiveCollection<List<string>>("CertFingerprints")
                     .IsRequired()
                     .ValueGeneratedOnAdd()
                     .HasColumnType("text[]")
@@ -204,7 +204,7 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("platform");
 
-                b.Property<List<string>>("PlaySigningFingerprints")
+                b.PrimitiveCollection<List<string>>("PlaySigningFingerprints")
                     .IsRequired()
                     .ValueGeneratedOnAdd()
                     .HasColumnType("text[]")
@@ -767,7 +767,7 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("timestamp with time zone")
                     .HasColumnName("starts_at");
 
-                b.Property<List<string>>("Tags")
+                b.PrimitiveCollection<List<string>>("Tags")
                     .IsRequired()
                     .ValueGeneratedOnAdd()
                     .HasColumnType("text[]")
@@ -879,6 +879,10 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("jsonb")
                     .HasColumnName("default_og")
                     .HasDefaultValueSql("'{}'::jsonb");
+
+                b.Property<DateTimeOffset?>("FirstClickAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("first_click_at");
 
                 b.Property<string>("Host")
                     .IsRequired()
@@ -1301,7 +1305,7 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("created_at")
                     .HasDefaultValueSql("now()");
 
-                b.Property<List<string>>("EventTypes")
+                b.PrimitiveCollection<List<string>>("EventTypes")
                     .IsRequired()
                     .ValueGeneratedOnAdd()
                     .HasColumnType("text[]")

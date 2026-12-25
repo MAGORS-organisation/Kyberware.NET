@@ -37,6 +37,9 @@ internal sealed class FakeAttributionStore : IAttributionStore
     /// <summary>Every installation row that was created.</summary>
     internal IReadOnlyCollection<Install> Installs => _installs.Values;
 
+    /// <summary>Every claim code that was stored.</summary>
+    internal IReadOnlyList<ClaimCodeRecord> ClaimCodes => _claimCodes;
+
     /// <summary>Claim codes that were marked as spent.</summary>
     internal List<Guid> ConsumedClaimCodes { get; } = [];
 

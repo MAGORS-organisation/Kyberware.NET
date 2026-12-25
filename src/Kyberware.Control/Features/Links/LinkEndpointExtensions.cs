@@ -124,7 +124,8 @@ public static class LinkEndpointExtensions
             .WithDescription(
                 "Only the supplied fields change. A replacement rule set is validated as a whole, "
                 + "never merged, and a changed target is re-checked against the safety policy. Every "
-                + "change appends a revision.")
+                + "change appends a revision. A quarantined link cannot be changed: the answer is 409 "
+                + "with the type link-quarantined.")
             .Produces<LinkResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -140,10 +141,12 @@ public static class LinkEndpointExtensions
             .WithSummary("Switches a link off without removing it.")
             .WithDescription(
                 "The slug stays reserved and the history stays readable. A link withdrawn for abuse "
-                + "is quarantined instead, which is a different operation with a different answer.")
+                + "is quarantined instead, which is a different operation with a different answer. A "
+                + "quarantined link cannot be archived: the answer is 409 with the type link-quarantined.")
             .Produces<LinkResponse>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         links.MapDelete("/{id}", UpdateLink.DeleteAsync)
             .RequireAuthorization(KyberwarePolicies.LinksWrite)
@@ -151,7 +154,9 @@ public static class LinkEndpointExtensions
             .WithIdempotency()
             .WithName("DeleteLink")
             .WithSummary("Removes a link created by mistake.")
-            .WithDescription("A link with an abuse report stays until every report is rejected or resolved.")
+            .WithDescription(
+                "A link with an abuse report stays until every report is rejected or resolved. A "
+                + "quarantined link cannot be deleted: the answer is 409 with the type link-quarantined.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound)

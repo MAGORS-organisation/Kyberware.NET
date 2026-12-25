@@ -22,7 +22,7 @@ public sealed class WebhookOptionsTests
     public void CodedDefaults_MatchTheShippedAppsettings()
     {
         IConfiguration shipped = new ConfigurationBuilder()
-            .AddJsonFile(ControlAppsettingsPath(), optional: false, reloadOnChange: false)
+            .AddJsonFile(ShippedSettingsTests.PathOf("Kyberware.Control"), optional: false, reloadOnChange: false)
             .Build();
 
         WebhookOptions coded = new();
@@ -38,19 +38,5 @@ public sealed class WebhookOptionsTests
                 Equals(codedValue, configuredValue),
                 $"WebhookOptions.{property.Name} defaults to {codedValue}, but appsettings.json sets {configuredValue}.");
         }
-    }
-
-    private static string ControlAppsettingsPath()
-    {
-        DirectoryInfo? directory = new(AppContext.BaseDirectory);
-
-        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Kyberware.sln")))
-        {
-            directory = directory.Parent;
-        }
-
-        Assert.NotNull(directory);
-
-        return Path.Combine(directory.FullName, "src", "Kyberware.Control", "appsettings.json");
     }
 }

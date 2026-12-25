@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Kyberware.Domain.Ports;
 using Kyberware.Domain.Routing;
 using Kyberware.Edge.Configuration;
+using Kyberware.Edge.Rendering;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -87,6 +88,44 @@ public sealed partial class ResolveEndpointTests(KyberwareInfrastructureFixture 
         Assert.Contains("apps.apple.com/app/id123456789", body, StringComparison.Ordinal);
         Assert.Contains("pt=1234", body, StringComparison.Ordinal);
         Assert.Contains("ct=autumn26", body, StringComparison.Ordinal);
+    }
+
+    [RequiresDockerFact]
+    public async Task Resolve_OneLinkForSeveralVisitors_GivesEachOneThePageInTheirLanguage()
+    {
+        // Both cache levels hold the link and never a page. The first request fills them, the next ones of
+        // the same replica read the first level, and the second replica starts with the shared level.
+        string host = TestSeed.UniqueHost("languages");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "languages", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        _ = await TestSeed.LinkAsync(
+            Database,
+            tenantId,
+            domainId,
+            "autumn",
+            "https://example.test/autumn",
+            TestRules.IosAppOrStore("https://apps.apple.com/app/id123456789", "/promo/autumn"),
+            cancellationToken: Ct);
+
+        foreach (KyberwareTestHost<EdgeOptions> replica in new[] { StartEdge(), StartEdge() })
+        {
+            using HttpClient client = replica.CreateDirectClient();
+
+            foreach (string language in new[] { "sk", "cs", "de", "en" })
+            {
+                using HttpResponseMessage response = await GetAsync(client, host, "autumn", UserAgents.IosSafari, language);
+
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                Assert.Equal(language, Assert.Single(response.Content.Headers.ContentLanguage));
+                Assert.Equal("Accept-Language", Assert.Single(response.Headers.Vary));
+
+                string body = WebUtility.HtmlDecode(await response.Content.ReadAsStringAsync(Ct));
+
+                Assert.Contains("<html lang=\"" + language + "\"", body, StringComparison.Ordinal);
+                Assert.Contains(PageLanguage.Select(language).InterstitialLede, body, StringComparison.Ordinal);
+            }
+        }
     }
 
     [RequiresDockerFact]

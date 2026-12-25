@@ -55,6 +55,9 @@ public enum LinkWriteError
     /// The resolve-time fields are together larger than the covering index can hold.
     /// </summary>
     TooLarge = 10,
+
+    /// <summary>The link is quarantined, so its tenant cannot change it.</summary>
+    Quarantined = 11,
 }
 
 /// <summary>
@@ -382,13 +385,18 @@ public sealed class LinkWriteService
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(describe);
 
-        Link? link = await _links.GetAsync(id, includeQuarantined: false, cancellationToken);
+        Link? link = await _links.GetAsync(id, includeQuarantined: true, cancellationToken);
 
         if (link is null)
         {
             return LinkWriteOutcome.Failure(
                 LinkWriteError.LinkNotFound,
                 "There is no link with that identifier.");
+        }
+
+        if (link.QuarantinedAt is not null)
+        {
+            return LinkWriteOutcome.Failure(LinkWriteError.Quarantined, LinkWriteProblem.QuarantinedDetail);
         }
 
         LinkDomain? domain = await _domains.GetAsync(link.DomainId, cancellationToken);
@@ -868,7 +876,8 @@ public sealed class LinkWriteService
     /// A generated slug is unique as a byte string by construction — the counter value is unique and
     /// the permutation is a bijection — but the slug column is <c>citext</c>, so two generated slugs
     /// that differ only in letter case are the same slug to the unique index. At a million links on
-    /// one domain the odds of such a pair are about one in four. So a generated slug is
+    /// one domain the odds of such a pair are about one in four. A custom slug can also have the
+    /// spelling of a slug that the counter reaches later. So a generated slug is
     /// looked up like a custom one, and a case-insensitive collision simply takes the next counter
     /// value; a handful of attempts makes a failure astronomically unlikely.
     /// </para>
@@ -919,10 +928,7 @@ public sealed class LinkWriteService
                 LinkWriteError.SlugInvalid,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"A custom slug must be {SlugPolicy.MinCustomLength} to "
-                    + $"{SlugPolicy.GeneratedLength - 1} characters, or at least "
-                    + $"{SlugPolicy.GeneratedLength + 1}, so that it cannot be confused with a "
-                    + $"generated one.")));
+                    $"A custom slug must be {SlugPolicy.MinCustomLength} to {SlugPolicy.MaxLength} characters.")));
         }
 
         if (await _links.SlugExistsAsync(domainId, slug, cancellationToken))

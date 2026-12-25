@@ -8,6 +8,7 @@ using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.ApiKeys;
 using Kyberware.Control.Features.Domains;
 using Kyberware.Control.Identity;
+using Kyberware.Domain.Contracts;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
@@ -163,6 +164,24 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task ALinkQuarantinedWhileItIsDeleted_Stays()
+    {
+        Fixture fixture = await SeedAsync("race-quarantined");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            "UPDATE links SET quarantined_at = now() WHERE tenant_id = $1 AND id = $2",
+            [fixture.TenantId, fixture.LinkId],
+            () => DeleteLinkAsync(fixture, client));
+
+        Assert.Equal([HttpStatusCode.Conflict], answers);
+        Assert.Equal(
+            1L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE id = $1", [fixture.LinkId], Ct));
+        Assert.Equal(0L, await EntriesAsync("link.deleted"));
+    }
+
+    [RequiresDockerFact]
     public async Task ALinkThatIsReportedWhileItIsDeleted_StaysWithItsReport()
     {
         Fixture fixture = await SeedAsync("race-report");
@@ -315,6 +334,68 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
                 Ct));
     }
 
+    [RequiresDockerFact]
+    public async Task TwoWebhooksRegisteredAtTheSameMoment_KeepTheLimit()
+    {
+        Fixture fixture = await SeedAsync(
+            "race-webhooks",
+            settings =>
+            {
+                settings["Kyberware:Webhooks:MaxSubscriptionsPerTenant"] = "1";
+
+                // The race needs no destination that DNS knows.
+                settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true";
+            });
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            RegisterAsync,
+            RegisterAsync);
+
+        Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], answers);
+        Assert.Equal(
+            1L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM webhook_subscriptions WHERE is_active", cancellationToken: Ct));
+        Assert.Equal(1L, await EntriesAsync("webhook.created"));
+
+        Task<HttpResponseMessage> RegisterAsync() =>
+            fixture.Key.PostRawAsync(
+                client,
+                "/api/v1/webhooks",
+                """{"url": "http://127.0.0.1/hooks", "event_types": ["link.quarantined"]}""",
+                Ct);
+    }
+
+    [RequiresDockerFact]
+    public async Task TwoTenantsWithOneSlugAtTheSameMoment_TheSecondIsRefused()
+    {
+        Fixture fixture = await SeedAsync("race-slugs");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string refusal = string.Empty;
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            ProvisionAsync,
+            async () =>
+            {
+                HttpResponseMessage response = await ProvisionAsync();
+                refusal = await response.Content.ReadAsStringAsync(Ct);
+
+                return response;
+            });
+
+        Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], answers);
+        Assert.Contains(ProblemCodes.Base + "tenant-slug-taken", refusal, StringComparison.Ordinal);
+        Assert.Equal(1L, await EntriesAsync("tenant.created"));
+
+        Task<HttpResponseMessage> ProvisionAsync() =>
+            fixture.Key.PostRawAsync(client, "/api/v1/tenants", """{"slug": "raced-slug", "name": "Raced"}""", Ct);
+    }
+
     /// <summary>
     /// Runs a statement in a transaction of its own, starts the calls in turn behind it, and commits the
     /// statement when all of them wait for a lock.
@@ -436,7 +517,7 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         return new HttpResponseMessage((HttpStatusCode)Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode!.Value);
     }
 
-    private async Task<Fixture> SeedAsync(string name)
+    private async Task<Fixture> SeedAsync(string name, Action<Dictionary<string, string?>>? configure = null)
     {
         string host = TestSeed.UniqueHost(name);
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
@@ -447,6 +528,7 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
             {
                 settings["Kyberware:Control:InstanceTenantId"] = tenantId.ToString();
                 settings["Kyberware:Control:RequireDomainOwnershipVerification"] = "true";
+                configure?.Invoke(settings);
             },
             replaceServices: services => services.AddSingleton<IDnsTxtResolver>(_dns));
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);

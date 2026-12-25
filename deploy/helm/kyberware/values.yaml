@@ -7,9 +7,10 @@
 #
 # Every value is documented in place. The chart mirrors deploy/docker-compose.yml: the same
 # images, the same ports (edge 8080, control 8081), the same environment variable names
-# (ASP.NET Core maps  Kyberware__Edge__Cache__L1Seconds  →  configuration key  Kyberware:Edge:Cache:L1Seconds;
-# the full inventory with defaults is src/Kyberware.Edge/appsettings.json and
-# src/Kyberware.Control/appsettings.json). Anything not modelled here can be passed through
+# (ASP.NET Core maps  Kyberware__Edge__Cache__L1Seconds  →  configuration key  Kyberware:Edge:Cache:L1Seconds).
+# The two appsettings.json files (src/Kyberware.Edge and src/Kyberware.Control) hold the keys that operators
+# change most, with their defaults. The other keys are in the *Options.cs classes, for example
+# src/Kyberware.Control/Workers/WorkerOptions.cs. Anything not modelled here can be passed through
 # config.extra / edge.config.extra / control.config.extra as  ENV_NAME: "value".
 #
 # Three values are REQUIRED before the chart renders (unless secrets.existingSecret is set, which
@@ -538,6 +539,7 @@ migrate:
     - --verbose
   # Pod retries with exponential back-off — enough to wait for a database that is still starting.
   backoffLimit: 6
+  # One command of the migration can take 600 seconds: it waits for a running pg_dump.
   activeDeadlineSeconds: 900
   ttlSecondsAfterFinished: 600
   resources:

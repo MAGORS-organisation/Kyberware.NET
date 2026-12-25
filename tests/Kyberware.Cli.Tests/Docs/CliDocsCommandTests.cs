@@ -38,6 +38,7 @@ public sealed partial class CliDocsCommandTests
     [
         "install", "verify-the-download", "sign-in", "single-sign-on", "first-steps", "instance-operator",
         "exit-codes", "shell-completion", "troubleshooting", "output-formats-and-scripting",
+        "move-from-firebase-dynamic-links",
     ];
 
     /// <summary>Values of placeholders that <c>x</c> would not satisfy; a choice such as <c>&lt;a|b&gt;</c> takes its first value.</summary>

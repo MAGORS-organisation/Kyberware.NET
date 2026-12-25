@@ -389,6 +389,28 @@ public sealed class ProblemTranslatorTests
     }
 
     [Fact]
+    public void Link_quarantined_names_both_causes_and_who_can_release_the_link()
+    {
+        ApiProblem problem = new()
+        {
+            Type = ProblemCodes.LinkQuarantined,
+            Status = 409,
+            Title = "The link is quarantined.",
+            Detail = "The link was withdrawn after an abuse report or a failed safety check. It cannot be changed, archived or "
+                + "deleted until an operator of this instance releases it.",
+        };
+
+        CliError error = Translate(409, problem);
+
+        Assert.Equal("The link is quarantined, so it cannot be changed.", error.Message);
+        Assert.Equal(
+            "A link is quarantined after an abuse report or a failed safety check, and only the instance operator can release it; "
+                + "`kyberware abuse reports` shows the reports against your links.",
+            error.Hint);
+        Assert.Equal(ExitCodes.InvalidData, error.ExitCode);
+    }
+
+    [Fact]
     public void Domain_taken_hides_the_server_detail_that_restates_the_sentence()
     {
         ApiProblem problem = new()

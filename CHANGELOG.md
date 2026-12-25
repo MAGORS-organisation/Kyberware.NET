@@ -35,13 +35,41 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   control plane asks for the record only with `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`, which
   is not the default.
 
-<!-- firebase -->
+- **CLI client (`kyberware`), move from Firebase Dynamic Links:**
+  `kyberware links import <file> --from firebase` creates your links from the export of Google Takeout.
+  - Upgrade the control plane to this version before you import. An older control plane refuses some
+    slugs, and it gives an installed app no deep link when the link has a forced redirect.
+  - It takes over the slug, the deep link, the fallback links, the social texts, and the UTM and iTunes
+    Connect parameters. It makes the routing rules for iOS and Android. `--dry-run` checks the file and
+    creates no link.
+  - The report has the old and the new address of each link, and it names the values that Kyberware
+    cannot take over.
+  - After an interrupted import, `--resume` looks for the links whose result is unknown. It sends only
+    the links that do not exist.
+  - An archived link is switched off. `--activate-archived` switches it on.
+  - Google ends Firebase Dynamic Links on January 11, 2027. Export your links before that date. In Google
+    Takeout, the links that an app or the REST API made are in the export only when you select them under
+    "Advanced".
+  - `docs/cli.md` has the procedure and the limits. Read the limits before you start.
 
 <!-- keys -->
 
 <!-- geoip -->
 
-<!-- languages -->
+- **Edge node (`kyberware-edge`), languages of the pages:** a visitor now sees the interstitial, with
+  its consent form and its claim code, and the `404`, `410`, and `429` pages in English, Slovak, Czech,
+  or German. The `Accept-Language` header of the browser selects the language, and the default is
+  English. The English texts did not change, and there is no new setting.
+  - These pages now send the headers `Content-Language` and `Vary: Accept-Language`.
+  - The words that Kyberware adds to an Open Graph preview or a QR code stay in English, and so do the
+    JSON error answers. An Open Graph preview still shows your title and your description without a
+    change.
+  - If a check of yours looks for an English text on a page, let it send `Accept-Language: en`.
+  - The translations of the consent text do not use the word "attribution". They say that the click is
+    connected with the installation. Compare them with your privacy notice. If you keep a record of the
+    consent text that your visitors see, add the three translations. They are in
+    `src/Kyberware.Edge/Rendering/`, in the files `PageStrings.Slovak.cs`, `PageStrings.Czech.cs`, and
+    `PageStrings.German.cs`.
 
 <!-- privacy -->
 
@@ -77,7 +105,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     unusable field, not only the first one. It is also `400`, and not `404` anymore, when the tenant does
     not exist.
 
-<!-- firebase -->
+- **Control plane (`kyberware-control`), links:** a custom slug can have exactly 8 letters and digits,
+  for example `download`. Before, the control plane refused it. The dry run of `kyberware links import`
+  has the same rule.
+- **CLI client (`kyberware`), `links import --resume`:** for a link that an earlier import created, the
+  new report repeats the `detail` of the earlier report. Before, it had no `detail`.
 
 <!-- keys -->
 
@@ -85,9 +117,64 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- languages -->
 
-<!-- privacy -->
+- **Control plane (`kyberware-control`), consent mode `off`:** `POST /v1/resolve` and `POST /v1/events`
+  store no data of the SDKs in this mode anymore: no installation, no event, no `direct_open`
+  attribution, and no `attribution.created` webhook. Before, they stored these data in each consent mode.
+  - If you use `off` and need the installs or the events, do this before the upgrade. First, an `admin` or
+    an `owner` of the tenant runs `kyberware domains edit <domain> --consent-mode off` for each domain. Then
+    the instance operator runs `kyberware workspaces edit <workspace> --consent-mode aggregate_only`. A
+    click event then still has no data about the visitor, and the control plane refuses only the
+    `link_open` events. Give each new domain the consent mode `off` too, because a domain without a consent
+    mode of its own has the one of the tenant.
+  - The SDKs need no change. `/v1/resolve` answers without a match, `/v1/events` answers `202` and counts
+    each event as rejected, and `/v1/resolve-link` still gives the correct screen.
+  - When only a domain has the consent mode `off`, the control plane refuses the `link_open` events of its
+    short links. It stores the other events.
+  - The data from before stay. The retention worker deletes the events after 30 days by default, and
+    `kyberware privacy erase` deletes an installation.
+  - If you change from `off` to a different mode after the upgrade, the statistics count each installation
+    that is not stored yet as a new install at its first request.
+  - The metric `kyberware.attribution.rejected` counts each call of these two routes in the mode `off` with
+    the new outcome `consent_off`. If you have an alert on this metric, check it.
+- **Control plane (`kyberware-control`), claim codes:** `POST /v1/claim-codes` answers `400` when the
+  consent mode of the tenant, or of the domain of the link, is not `full`. A tenant in the default mode
+  `aggregate_only` gets this answer for each call. Before, the answer was a code that nobody could redeem.
+  The section Security has the details.
+- **Web SDK (`@kyberware/web`):** without attribution consent, `resolve()` sends no request and creates no
+  installation ID. It answers at once without a match, so call it again after the visitor agrees. Before,
+  each page load that called it sent a new temporary installation ID, and the control plane stored each
+  of them as an install. A claim code and a login key of the call were sent too, but the control plane
+  did not use them. Update the SDK on your site. The install numbers of a website can then be smaller,
+  because they were too high. The rows from before stay.
+- **Control plane (`kyberware-control`), SDK events:** a batch without an event that the control plane
+  accepts does not create an installation anymore.
 
-<!-- integrity -->
+- **Control plane (`kyberware-control`), links:** `PATCH /api/v1/links/{id}`,
+  `POST /api/v1/links/{id}/archive` and `DELETE /api/v1/links/{id}` answer `409` with the type
+  `link-quarantined` when a link of your tenant is in quarantine. Before, they answered `404`,
+  although `GET` shows this link. If your client expects `404` here, change it. A link of another
+  tenant still gets `404`.
+- **CLI (`kyberware`), links:** when a link is quarantined while a command changes, archives, or deletes
+  it, the command ends with exit code `5` and says who can release the link. Before, it ended with exit
+  code `3` and said that the link was not found.
+- **Control plane (`kyberware-control`), configuration:** `Kyberware:Abuse:RecheckIntervalHours` sets
+  how often the control plane checks the targets of active links again. Before, it had no effect,
+  because the default of `Kyberware:Workers:UrlReputation:IntervalMinutes` had priority. The default
+  is still 24 hours. If you set `RecheckIntervalHours` before, your value applies now. A value of
+  `IntervalMinutes` above 0 still has priority.
+- **Database:** a migration adds the column `first_click_at` to the table `domains`. It does not
+  rewrite the table. The `migrate` service of Docker Compose and the migration job of the Helm chart
+  apply it. `1.0.0-a2` can also run with the new database.
+  - Let a running backup (`pg_dump`) end before you upgrade. The migration waits for it for up to 10
+    minutes. With Docker Compose, the edge node and the control plane are stopped during this time.
+  - Also end each other transaction that is open on the table `domains`, for example in `psql`. The
+    migration waits only 4 seconds for it, because short links that are not in a cache wait behind the
+    migration. Then it ends with an error. With Docker Compose, the edge node and the control plane
+    stay stopped until you run `docker compose up -d` again. The migration job of the Helm chart tries
+    again.
+  - With the bundled PostgreSQL of the Helm chart (`postgresql.enabled=true`), the migration job runs
+    after the new pods start. Until it ends, the control plane answers `500` to calls that read domains
+    or links. Short links are not affected.
 
 <!-- platform -->
 
@@ -105,7 +192,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- privacy -->
 
-<!-- integrity -->
+- **Configuration:** these keys had no effect and do not exist anymore:
+  `Kyberware:Telemetry:ConsoleLogging`, `Kyberware:Identity:Oidc:ClientSecret`,
+  `Kyberware:Webhooks:SignatureToleranceMinutes`, `Kyberware:Workers:DomainVerification:MaxRedirects`,
+  `Kyberware:Persistence:MigrationsHistoryTable` and
+  `Kyberware:Analytics:ClickHouse:RawRetentionDays`. If your configuration has one of them, delete it,
+  above all the client secret. To switch the console log off, set
+  `Logging__Console__LogLevel__Default` to `None`.
 
 <!-- platform -->
 
@@ -138,17 +231,81 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   data that an app sends: also in `off`, the control plane stores the installs and the events. The guides
   also say that a match needs a domain of the link without a stricter consent mode.
 
-<!-- firebase -->
+- **Control plane (`kyberware-control`), direct opens:** an installed app gets its deep link also when
+  the routing rule has `interstitial: never`. Before, `POST /v1/resolve-link` answered
+  `matched: false`, and the app opened without the deep link.
 
 <!-- keys -->
 
 <!-- geoip -->
 
-<!-- languages -->
+- **Edge node (`kyberware-edge`), redirect in place of the interstitial**, only with
+  `Kyberware:Edge:Interstitial:Enabled=false`: this redirect now has the header
+  `Cache-Control: no-store`, like every other redirect of a short link. Before, a cache in front of the
+  edge node could keep the answer to one visitor and give it to others, with the click identifier and
+  the app store of the first visitor. If your cache keeps redirects, clear it after the upgrade.
 
-<!-- privacy -->
+- **Web SDK (`@kyberware/web`):**
+  - When a page starts without attribution consent, the SDK deletes the installation ID and the answer of
+    `resolve()` that an earlier page stored. Before, a page that did not call `resolve()` could leave them
+    in the browser, for example when the visitor withdrew the consent in a different tab.
+  - When a visitor withdraws the attribution consent and gives it again while `resolve()` runs, the SDK
+    does not keep the answer. Before, it stored the answer in `sessionStorage`, together with the
+    installation ID that the withdrawal had deleted.
+- **Control plane (`kyberware-control`), OpenAPI document:** it lists the `404` and the `413` answer of
+  `POST /v1/claim-codes`, and it says that a server of yours calls this route. Before, it said that the
+  edge node calls it.
+- **Documentation, privacy:**
+  - `sdk/web/README.md` says what the Web SDK keeps in the browser and what it sends. Before, it said that
+    the installation ID is always in `localStorage`, and it did not name the answer of `resolve()` in
+    `sessionStorage`.
+  - The guides of the iOS and Android SDKs say that the SDK creates an installation ID at its start,
+    without consent, and that it reports a `link_open` also after a refusal. They tell you how to start
+    the SDK only after the user agrees.
+  - `README.md` says that in `aggregate_only` the control plane stores which installation opened which
+    short link, when a short link opens an installed app. If your privacy notice uses the old text, correct
+    it. `README.md` also says that the Web SDK drops a `link_open` too when the analytics consent is
+    missing.
+  - `README.md`, `docs/cli.md` and `docs/arch.md` say that the erasure of an installation leaves claim
+    codes, login hints and click events, because they have no `install_id`, and when they are deleted.
 
-<!-- integrity -->
+- **Control plane (`kyberware-control`), domains**, only with
+  `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`. The database now keeps the hour of the first
+  counted click of each domain:
+  - A domain that visitors used keeps its host while one of its links is in quarantine, also after the
+    clicks are deleted (30 days by default). Before, the owner of the host could take it then and make
+    the same short link again.
+  - Without the DNS TXT record, a tenant cannot register the host of another tenant's domain that has a
+    counted click, also when this domain has no links and no applications anymore.
+  - The control plane counts a click up to about 75 minutes later, and only if its link still exists. A
+    domain without links and applications can thus still lose its host when its links were deleted
+    before that, or before the upgrade. With the experimental ClickHouse provider, no click is counted:
+    a link in quarantine holds the host only while its clicks are stored, and the second rule does not
+    apply. To keep the host in all cases, prove its ownership with `kyberware domains verify`.
+- **Control plane (`kyberware-control`), analytics:** when the rollups run for the first time later than
+  7 days after the first click or SDK event, they now count all stored events, one week every 5 minutes.
+  This is so after a change from the ClickHouse provider to PostgreSQL. Before, they counted only the
+  last 7 days, and the reports lost the older clicks and conversions when the control plane deleted the
+  events.
+- **Database migration:** it waits for a running backup (`pg_dump`) for up to 10 minutes. Before, it
+  ended with an error after 30 seconds, also without a new migration, and Docker Compose then did not
+  start the new edge node and the new control plane.
+- **Control plane (`kyberware-control`), webhooks:** two requests at the same time cannot exceed the
+  limit of webhooks for a tenant. Before, both could succeed when one place was left.
+- **Control plane (`kyberware-control`), tenants:** when two requests create a tenant with the same
+  slug at the same time, the second one gets `409`. Before, it got `500`.
+- **Documentation:**
+  - `README.md` has the correct limits of the SDK endpoints.
+  - The API reference and the message for a missing rule ID do not say anymore that a click stores the
+    rule ID, because it does not.
+  - `docs/clickhouse-sync.md` says how long raw events stay in PostgreSQL with the ClickHouse provider.
+    The daily job in the old version kept them for 180 days: its number `30` is the number of days for
+    which the job makes partitions in advance. If you use this job, give the days to keep as the second
+    number, for example `kyberware_click_events_maintain(7, 30)` and
+    `kyberware_sdk_events_maintain(7, 30)`. The job then deletes the older raw events.
+  - `deploy/.env.example`, the `values.yaml` of the Helm chart and the `appsettings.json` of the edge node
+    say where to find all configuration keys. Before, they said that the two `appsettings.json` files
+    have all of them.
 
 <!-- platform -->
 
@@ -162,9 +319,22 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- geoip -->
 
-<!-- languages -->
+- **Verification of downloads:** use `cosign` 3.1.6 or later. Versions 3.0 to 3.1.2 can report "Verified OK" for a
+  file that somebody replaced together with its signature bundle (GHSA-fx35-mq7g-6g98). If you verified a download
+  of an earlier release with such a version, verify it again.
 
-<!-- privacy -->
+- **Control plane (`kyberware-control`), consent (`POST /v1/claim-codes`):** the control plane checks the
+  consent mode of the tenant and of the domain of the clicked link before it issues a claim code.
+  - When this mode is not `full`, the answer is `400` with the reason `consent_mode`. Before, the control
+    plane stored the click identifier and issued a code in each mode, but nobody could redeem a code
+    outside the mode `full`. If your server calls this route, do not show a code after this answer.
+  - If the link is not known or not found, the strictest consent mode among the domains of the tenant
+    applies. The edge node stores a click shortly after the redirect, normally in less than a second. If
+    your domains have different consent modes, send `link_id`, or call the route again after a second.
+  - The code has the link of the stored click, also when your server sends a different link. For a click of
+    another tenant, the answer is `404`.
+  - The metric `kyberware.attribution.claim_code` counts each refused call with the new outcome
+    `consent_mode`.
 
 <!-- integrity -->
 

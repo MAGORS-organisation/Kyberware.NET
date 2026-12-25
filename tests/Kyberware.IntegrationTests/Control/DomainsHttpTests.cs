@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text.Json;
+using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
 using Kyberware.Domain.Contracts;
@@ -313,6 +314,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
     /// <summary>
     /// Anybody can claim a host before its owner does. A domain that is switched off can also have served before the
     /// operator asked for a proof. The DNS record decides between the two, and without it only an empty claim runs out.
+    /// The mark of the first click is enough to say that a domain served: its click events are deleted after some time.
     /// </summary>
     [RequiresDockerTheory]
     [InlineData("nothing", 2, "switched off", false, HttpStatusCode.Created)]
@@ -326,6 +328,9 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
     [InlineData("a quarantined link", 0, "switched off", true, HttpStatusCode.Created)]
     [InlineData("a used quarantined link", 2, "switched off", true, HttpStatusCode.Conflict)]
     [InlineData("an app", 2, "switched off", false, HttpStatusCode.Conflict)]
+    [InlineData("nothing", 50, "served and switched off", false, HttpStatusCode.Conflict)]
+    [InlineData("a link", 50, "served and switched off", true, HttpStatusCode.Created)]
+    [InlineData("a quarantined link", 50, "served and switched off", true, HttpStatusCode.Conflict)]
     public async Task Create_OfAHostOfAnotherTenant_NeedsTheDnsRecordOrAnOldEmptyClaim(
         string content,
         int ageInDays,
@@ -342,10 +347,11 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
             Database.DataSource,
             """
             UPDATE domains
-            SET created_at = now() - make_interval(days => $2), ownership_verified_at = CASE WHEN $3 THEN now() END
+            SET created_at = now() - make_interval(days => $2), ownership_verified_at = CASE WHEN $3 THEN now() END,
+                first_click_at = CASE WHEN $4 THEN now() - interval '40 days' END
             WHERE id = $1
             """,
-            [claim, ageInDays, state == "verified and switched off"],
+            [claim, ageInDays, state == "verified and switched off", state == "served and switched off"],
             Ct);
 
         if (content == "an app")
@@ -415,6 +421,39 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
 
         string? Member(string name) =>
             problem.RootElement.TryGetProperty(name, out JsonElement value) ? value.GetString() : null;
+    }
+
+    /// <summary>The retention worker deletes the click events after some time. What they prove has to stay.</summary>
+    [RequiresDockerFact]
+    public async Task Create_AfterTheClicksOfAQuarantinedLinkAreDeleted_StillAsksTheOperator()
+    {
+        Fixture fixture = await SeedAsync(
+            "domains-old-clicks",
+            requireOwnership: true,
+            settings => settings["Kyberware:Privacy:Retention:RawDays"] = "30");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid other = await TestSeed.TenantAsync(Database, "domains-old-clicks-other", cancellationToken: Ct);
+        string host = TestSeed.UniqueHost("domains-old-clicks-host");
+        Guid claim = await TestSeed.DomainAsync(Database, other, host, isActive: false, cancellationToken: Ct);
+        long link = await TestSeed.LinkAsync(
+            Database, other, claim, "used", "https://example.com/", quarantinedAt: DateTimeOffset.UtcNow, cancellationToken: Ct);
+        await TestSeed.ClickEventAsync(Database, other, link, "old-click", DateTimeOffset.UtcNow.AddDays(-45), cancellationToken: Ct);
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+
+        _ = await fixture.Host.Services.GetRequiredService<IRollupService>().RunAsync(Ct);
+        RetentionRunResult retention = await fixture.Host.Services.GetRequiredService<IRetentionService>().RunAsync(Ct);
+
+        Assert.NotEmpty(retention.PartitionsDropped);
+        Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events", cancellationToken: Ct));
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Contains("operator", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(
+            other,
+            await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
     }
 
     [RequiresDockerFact]
@@ -610,13 +649,20 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         throw new Xunit.Sdk.XunitException("no verification check of kind " + kind);
     }
 
-    private async Task<Fixture> SeedAsync(string name, bool requireOwnership = false)
+    private async Task<Fixture> SeedAsync(
+        string name,
+        bool requireOwnership = false,
+        Action<Dictionary<string, string?>>? configure = null)
     {
         string host = TestSeed.UniqueHost(name);
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
         KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(
-            settings => settings["Kyberware:Control:RequireDomainOwnershipVerification"] = requireOwnership ? "true" : "false",
+            settings =>
+            {
+                settings["Kyberware:Control:RequireDomainOwnershipVerification"] = requireOwnership ? "true" : "false";
+                configure?.Invoke(settings);
+            },
             replaceServices: services => services.AddSingleton<IDnsTxtResolver>(_dns));
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);
         return new Fixture(controlHost, key, tenantId, domainId, host);

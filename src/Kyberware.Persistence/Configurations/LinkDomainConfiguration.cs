@@ -80,6 +80,9 @@ public sealed class LinkDomainConfiguration : IEntityTypeConfiguration<LinkDomai
         builder.Property(d => d.OwnershipVerifiedAt)
             .HasColumnName("ownership_verified_at");
 
+        builder.Property(d => d.FirstClickAt)
+            .HasColumnName("first_click_at");
+
         builder.Property(d => d.CreatedAt)
             .HasColumnName("created_at")
             .HasDefaultValueSql(PostgresConventions.NowDefault)

@@ -150,7 +150,13 @@ public sealed class RoutingRuleValidatorTests
     {
         List<RoutingRule> rules = [Rule(id, new RuleCondition { Platform = ["ios"] }), Rule("default", null)];
 
-        Assert.Equal("rules[0].id", Assert.Single(RoutingRuleValidator.Validate(rules)).Path);
+        RoutingValidationError error = Assert.Single(RoutingRuleValidator.Validate(rules));
+
+        Assert.Equal("rules[0].id", error.Path);
+
+        // No click event stores the id, so the message must not promise a report by rule.
+        Assert.DoesNotContain("click", error.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("report", error.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

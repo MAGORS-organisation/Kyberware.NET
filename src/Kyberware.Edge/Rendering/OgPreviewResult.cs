@@ -24,6 +24,11 @@ namespace Kyberware.Edge.Rendering;
 /// therefore <c>no-store</c> rather than <c>public</c> with a <c>Vary</c> the intermediaries would have
 /// to be trusted to honour.
 /// </para>
+/// <para>
+/// <b>Why it is always English.</b> The words that matter here are the tenant's, in a language the engine
+/// does not know. The card also goes to other people than the one whose device fetched it, so the
+/// <c>Accept-Language</c> of the fetch says nothing about them.
+/// </para>
 /// </remarks>
 internal sealed class OgPreviewResult : HtmlPageResult
 {
@@ -64,9 +69,13 @@ internal sealed class OgPreviewResult : HtmlPageResult
     protected override int StatusCode => StatusCodes.Status200OK;
 
     /// <inheritdoc />
-    protected override string Render(string nonce, InterstitialOptions options)
+    protected override bool FollowsRequestLanguage => false;
+
+    /// <inheritdoc />
+    protected override string Render(string nonce, PageStrings strings, InterstitialOptions options)
     {
-        PageStrings strings = PageStrings.English;
+        ArgumentNullException.ThrowIfNull(strings);
+
         PageBranding branding = ResolveBranding(options, _domain);
 
         string title = Coalesce(_og.Title, _linkTitle, branding.ProductName, strings.InterstitialDocumentTitle);
@@ -87,7 +96,7 @@ internal sealed class OgPreviewResult : HtmlPageResult
             branding,
             title,
             "kyberware-page-preview",
-            head: metadata => WriteMetadata(metadata, strings, title, description, imageUrl));
+            head: metadata => WriteMetadata(metadata, title, description, imageUrl));
 
         html.Raw("<h1 class=\"kyberware-title\">").Text(title).Raw("</h1>\n");
 
@@ -110,7 +119,7 @@ internal sealed class OgPreviewResult : HtmlPageResult
             html.Raw("<div class=\"kyberware-actions\"><a class=\"kyberware-btn\" rel=\"nofollow noopener noreferrer\"")
                 .Attribute("href", _continueUrl)
                 .Raw(">")
-                .Text(strings.PreviewContinue)
+                .Text(PageStrings.PreviewContinue)
                 .Raw("</a></div>\n");
         }
 
@@ -131,7 +140,6 @@ internal sealed class OgPreviewResult : HtmlPageResult
     /// </remarks>
     private void WriteMetadata(
         HtmlBuilder html,
-        PageStrings strings,
         string title,
         string? description,
         string? imageUrl)

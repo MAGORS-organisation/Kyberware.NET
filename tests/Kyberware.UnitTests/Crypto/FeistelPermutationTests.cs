@@ -6,12 +6,12 @@ using Xunit;
 namespace Kyberware.UnitTests.Crypto;
 
 /// <summary>
-/// The slug space is collision free <em>by construction</em>: the sequence to slug
-/// mapping is a keyed permutation, so link creation needs no retry against a unique index. That
-/// guarantee is worth exactly as much as the bijection is real. A defect here is silent — two
-/// campaigns would quietly receive the same slug months after launch — so the property is proved
-/// by exhaustive enumeration at every width where enumeration is affordable, at both parities of
-/// width and of round count, and sampled at the production width of 47 bits.
+/// Two sequence values never give the same slug, because the sequence to slug mapping is a keyed
+/// permutation. That guarantee is worth exactly as much as the bijection is real. A defect here is
+/// silent — the control plane looks each generated slug up and takes the next value when it is in
+/// use, so repeated slugs would only show as more and more lookups, months after launch — so the
+/// property is proved by exhaustive enumeration at every width where enumeration is affordable, at
+/// both parities of width and of round count, and sampled at the production width of 47 bits.
 /// </summary>
 public sealed class FeistelPermutationTests
 {

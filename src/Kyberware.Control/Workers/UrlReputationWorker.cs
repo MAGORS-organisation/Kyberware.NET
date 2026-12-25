@@ -101,17 +101,7 @@ public sealed partial class UrlReputationWorker : LeaderElectedBackgroundService
     /// Follows <c>Kyberware:Abuse:RecheckIntervalHours</c> unless the worker section overrides it, so the
     /// abuse module owns its own schedule and there are not two numbers to keep in step.
     /// </remarks>
-    protected override TimeSpan Interval
-    {
-        get
-        {
-            int configured = _options.CurrentValue.UrlReputation.IntervalMinutes;
-
-            return configured > 0
-                ? TimeSpan.FromMinutes(configured)
-                : TimeSpan.FromHours(Math.Max(_abuse.CurrentValue.RecheckIntervalHours, 1));
-        }
-    }
+    protected override TimeSpan Interval => IntervalOf(_options.CurrentValue.UrlReputation, _abuse.CurrentValue);
 
     /// <inheritdoc />
     protected override bool RunAtStartup => _options.CurrentValue.UrlReputation.RunAtStartup;
@@ -197,6 +187,15 @@ public sealed partial class UrlReputationWorker : LeaderElectedBackgroundService
             CultureInfo.InvariantCulture,
             $"{checkedLinks} targets re-checked, {flagged} flagged, {quarantined} quarantined.");
     }
+
+    /// <summary>The time between two passes.</summary>
+    /// <param name="worker">The worker section. A value of its own has priority.</param>
+    /// <param name="abuse">The abuse section, which sets the interval in all other cases.</param>
+    /// <returns>The interval.</returns>
+    internal static TimeSpan IntervalOf(UrlReputationWorkerOptions worker, AbuseOptions abuse) =>
+        worker.IntervalMinutes > 0
+            ? TimeSpan.FromMinutes(worker.IntervalMinutes)
+            : TimeSpan.FromHours(Math.Max(abuse.RecheckIntervalHours, 1));
 
     /// <summary>
     /// Whether a re-check verdict withdraws a live link without a human.
