@@ -156,8 +156,10 @@ public sealed class VerificationKey
             Crv = isEd25519 ? "Ed25519" : null,
             X = isEd25519 ? Base64Url.EncodeToString(_material) : null,
             PublicKey = isEd25519 ? null : Base64Url.EncodeToString(_material),
-            NotBefore = NotBefore,
-            NotAfter = NotAfter,
+
+            // An operator can write these times with an offset, but a time in an answer is in UTC.
+            NotBefore = NotBefore?.ToUniversalTime(),
+            NotAfter = NotAfter?.ToUniversalTime(),
         };
     }
 

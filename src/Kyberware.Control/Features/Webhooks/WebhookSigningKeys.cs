@@ -355,7 +355,7 @@ internal sealed record WebhookKeySet(ISigner Signer, IReadOnlyList<JsonWebKey> P
 
         // An end in the year 9999 means "never", and there is no time after it.
         return published?.NotAfter is { } end && end < DateTimeOffset.MaxValue - after
-            ? published with { NotAfter = end.ToUniversalTime() + after }
+            ? published with { NotAfter = end + after }
             : published;
     }
 

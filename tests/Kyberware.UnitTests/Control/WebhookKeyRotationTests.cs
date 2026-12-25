@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
+using System.Text.Json;
 
 using CsCheck;
 
@@ -7,6 +8,7 @@ using Kyberware.Control.Features.Webhooks;
 using Kyberware.Control.Workers;
 using Kyberware.Crypto;
 using Kyberware.Domain.Crypto;
+using Kyberware.Domain.Serialization;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -440,6 +442,22 @@ public sealed class WebhookKeyRotationTests
         Assert.Equal("own-1", await own.SignerAsync());
         Assert.False((await own.RotateAsync()).KeyStored);
         Assert.Equal("own-1", Assert.Single(await own.PublishedAsync()).Kid);
+    }
+
+    [Fact]
+    public async Task AKeyOfTheOperatorWithAnOffsetInItsTimes_IsPublishedInUtc()
+    {
+        CryptoOptions options = Options(ownKey: "own-1");
+        options.Keys[0].NotBefore = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.FromHours(1));
+        options.Keys[0].NotAfter = new DateTimeOffset(2027, 12, 1, 12, 0, 0, TimeSpan.FromHours(1));
+        Instance own = new(new SharedStore(), options, new ControlTestClock(Start));
+
+        string document = JsonSerializer.Serialize(
+            new JwksDocument(await own.PublishedAsync()), KyberwareDomainJsonContext.Default.JwksDocument);
+
+        // The key stays published for the seven days of the overlap after its last signature.
+        Assert.Contains("\"not_before\":\"2026-12-01T11:00:00+00:00\"", document, StringComparison.Ordinal);
+        Assert.Contains("\"not_after\":\"2027-12-08T11:00:00+00:00\"", document, StringComparison.Ordinal);
     }
 
     /// <summary>The derived key leaked, and the replacement starts only after the rollout.</summary>
