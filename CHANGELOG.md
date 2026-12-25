@@ -27,24 +27,32 @@ from `1.0.0-a1`, also read the steps of `1.0.0-a2`. `README.md` has the complete
 
 **Before the upgrade:**
 
+- **Backup:** back up the database and the secrets, as `README.md` describes.
 - **Consent mode `off`:** after the upgrade, the control plane stores no data of the SDKs for a tenant
   in this mode. If you need the installs or the events, first set `off` on each domain of the tenant,
   and then `aggregate_only` on the tenant. Data that the control plane does not store is lost. See
   "consent mode `off`" in the section Changed.
 - **Instance for other organisations:** after the upgrade, each owner of a tenant can change its consent
   mode, also to a wider one. If this decision must stay with you, first change the keys and the roles of
-  the owners. See "Consent mode" in the section Changed.
+  the owners. Read "Consent mode" in the section Changed before you revoke a key: with wrong scopes, nobody
+  can issue new keys anymore.
 - **Your own signing key (`Kyberware:Crypto:Keys`):** check its values. A service does not start anymore
-  when it cannot read one of them, or when a key for webhooks has the algorithm `HS256` or `SLHDSA128s`.
-  In a Compose file, write a time in quotation marks.
+  when it cannot read one of them, when a variable has no index of the key, when the purpose is unknown, or
+  when a key for webhooks has the algorithm `HS256` or `SLHDSA128s`. In a Compose file, write a time in
+  quotation marks. See "Your own signing keys" in the section Changed.
+- **Privacy notice:** from the upgrade on, visitors see the consent text in the language of their browser:
+  English, Slovak, Czech or German. No setting prevents this. Compare the texts
+  (`src/Kyberware.Edge/Rendering/PageStrings.*.cs`) with your privacy notice. If the notice uses the old texts
+  about the consent modes, correct it.
 - **Your own settings of the GeoIP refresh (`Kyberware:Workers:GeoIpUpdate`):** if you set these keys by
   hand, change them. When the refresh is on and a setting is not valid, the control plane does not
   start.
 - **Memory of the edge nodes:** if you use a City edition of the GeoIP database, check the limit
   (`KYBERWARE_EDGE_MEMORY` or `edge.resources.limits.memory`). An edge node holds the file in memory
   now, and two times its size for 5 minutes after a new file.
-- **Your API clients:** check the ones that change, archive or delete short links, that call
-  `POST /v1/claim-codes`, or that export analytics. These calls have new answers (`409` and `400`).
+- **Your API clients:** check the ones that change, archive or delete short links, that create or change
+  tenants, that call `POST /v1/claim-codes`, or that export analytics. These calls have new answers (`409`
+  and `400`).
 - **`Kyberware:Abuse:RecheckIntervalHours`:** if you set this key, check its value, because it has an
   effect now.
 - **Downloads:** verify the files of a release with `cosign` 3.1.6 or later, and use Docker Engine
@@ -74,8 +82,6 @@ from `1.0.0-a1`, also read the steps of `1.0.0-a2`. `README.md` has the complete
   `kid`, because the control plane now replaces the key. The first new key signs 90 days after the
   upgrade.
 - **Web SDK and CLI client:** update the Web SDK on your website, and install the CLI client `1.0.0-a3`.
-- **Privacy notice:** if it uses the old texts about the consent modes, correct it. Visitors can now
-  also see the consent text in Slovak, Czech or German. Compare these texts with your privacy notice.
 - **Alerts:** check the ones that use the log events 1010, 1011, 1012 and 1014 of the edge node, or the
   metrics `kyberware.attribution.rejected` and `kyberware.attribution.claim_code`. The events have new
   texts, and the metrics have new outcomes.
@@ -183,8 +189,9 @@ The entries below give the details.
     `owner` with the scopes that it needs, but without `tenants:write`. Then give the people of these
     tenants the role `admin` at your identity provider.
   - An `admin` cannot manage API keys and webhooks, export the tenant, or erase the data of an
-    installation. For this work, keep an owner key of each tenant with the scopes `keys:read` and
-    `keys:write`. Such a key cannot issue a key with `tenants:write`.
+    installation. For this work, keep two owner keys of each tenant with each scope except `tenants:write`.
+    A key can issue only keys with its own scopes. Thus an owner key with only `keys:read` and `keys:write`
+    cannot issue a key for short links, and nobody can do this after the other owner keys are revoked.
 - **Control plane (`kyberware-control`), consent mode `off`:** `POST /v1/resolve` and `POST /v1/events`
   store no data of the SDKs in this mode anymore: no installation, no event, no `direct_open`
   attribution, and no `attribution.created` webhook. Before, they stored these data in each consent mode.
@@ -241,10 +248,14 @@ The entries below give the details.
     a `NotAfter` that is not a time. The log names the key, the setting and its value. Before, the
     service ignored the whole key and wrote nothing to the log, and the key that it replaced could sign
     again. Check these values before the upgrade:
-    - In a Compose file, write `NotBefore` and `NotAfter` in quotation marks. Without them, Docker
-      Compose changes the time, and the service cannot read it.
+    - In a Compose file, write `NotBefore` and `NotAfter` in quotation marks
+      (`NAME: "2027-01-15T12:00:00Z"`). Without them, Docker Compose changes the time, and the service cannot
+      read it. In a list (`- NAME=2027-01-15T12:00:00Z`), do not write them, because they become a part of
+      the value.
     - `IsCurrent` is `true` or `false`. An empty value is not permitted.
-    - Each variable needs the index of the key, for example `Kyberware__Crypto__Keys__0__Kid`.
+    - `Purpose` is `webhook` or `token`, in lower case. Before, a service ignored a key with another purpose.
+    - Each variable needs the index of the key, for example `Kyberware__Crypto__Keys__0__Kid`. All keys as
+      JSON in one variable, also an empty list (`[]`), are not permitted.
   - With a key for webhooks (purpose `webhook`), a service does not start when the algorithm is `HS256`
     or `SLHDSA128s`. A receiver cannot check this signature. Use `Ed25519`. The algorithms `MLDSA65` and
     `Ed25519+MLDSA65` also need the setting `Kyberware:Crypto:HybridPqEnabled=true`.

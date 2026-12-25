@@ -165,7 +165,7 @@ Kyberware stores link snapshots across three tiers to minimize latency and survi
 
 | Unavailable Component | Operational Behavior | Degraded Behavior |
 |---|---|---|
-| **Valkey** | Edge nodes resolve short links from L1 and PostgreSQL. A visitor does not wait for a stopped Valkey, and waits for about one second at most when Valkey hangs. Rate limits fall back to local replica counters. | Edge nodes do not receive cache invalidations. The control plane stores a change and logs a warning. An edge node can use the old value until its cached entry expires. Without Valkey, this is 30 s. When Valkey comes back with old entries, it is up to 10 min (association files: 15 min). Single-use consent token replay checks (`POST /_dl/consent`) fail closed. |
+| **Valkey** | Edge nodes resolve short links from L1 and PostgreSQL. A visitor does not wait for a stopped Valkey, and waits for about one second at most when Valkey hangs. Rate limits fall back to local replica counters. | Edge nodes do not receive cache invalidations. The control plane stores a change and logs a warning. An edge node can use the old value until its cached entry expires. Without Valkey, this is up to 30 s. When Valkey comes back with old entries, it is up to 10 min. For association files, it is up to 15 min in both cases. Single-use consent token replay checks (`POST /_dl/consent`) fail closed. |
 | **PostgreSQL** | Edge nodes continue to resolve short links cached in L1 or L2 until expiration. | Uncached short links return HTTP `503`. Click events drop while PostgreSQL is unreachable. Control plane endpoints and SDK routes return HTTP `503`. |
 
 ---
@@ -401,7 +401,7 @@ The procedures in this section apply to the Docker Compose installation (Option 
 
 **Helm:**
 
-1. Run `helm history kyberware` in the namespace of the installation. Find the last revision with the previous release in the column `APP VERSION`.
+1. Run `helm history kyberware` in the namespace of the installation. Find the last revision that has the previous release in the column `APP VERSION` and the status `superseded`.
 2. Run `helm rollback kyberware <revision> --wait --timeout 20m`. The migration job does not run.
 3. **Verification:** Do the last step of [Upgrade a Helm Installation](#upgrade-a-helm-installation) with the previous release.
 

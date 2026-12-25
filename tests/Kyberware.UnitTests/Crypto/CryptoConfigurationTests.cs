@@ -385,6 +385,24 @@ public sealed class CryptoConfigurationTests
         Assert.All(result.Failures ?? [], f => Assert.Contains("HybridPqEnabled", f, StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("Webhook")]
+    [InlineData("webhooks")]
+    public void Validate_AKeyWithAnUnknownPurpose_IsRefusedAndNamesThePurpose(string purpose)
+    {
+        // Nothing would sign with this key and nothing would publish it.
+        CryptoOptions options = Valid();
+        SigningKeyOptions key = KeyOptions("own-1");
+        key.Purpose = purpose;
+        options.Keys.Add(key);
+
+        ValidateOptionsResult result = Validator.Validate(null, options);
+
+        string failure = Assert.Single(result.Failures ?? []);
+        Assert.Contains("'own-1'", failure, StringComparison.Ordinal);
+        Assert.Contains("'" + purpose + "'", failure, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task ConfigurationStore_Retire_ClosesTheWindowWithoutRemovingTheKey()
     {

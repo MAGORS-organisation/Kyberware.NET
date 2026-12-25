@@ -938,9 +938,11 @@ kyberware workspaces edit acme --suspend
   workspace, make it active again, or delete it.
 - Each owner of a workspace can also make its consent mode wider, and no setting of the server prevents this. If you
   operate a server for other organisations and this decision must stay with you, first create two owner keys of each
-  workspace with only the scopes `keys:read` and `keys:write`. They are for the work that needs an owner, for example
-  API keys, webhooks, and the export. Such a key cannot issue a key with `tenants:write`. Then revoke the other owner
-  keys, and give the people of the workspace the role `admin` at the identity provider.
+  workspace with each scope except `tenants:write` (`--role owner --scope links:read,links:write,domains:read,domains:write,apps:read,apps:write,tenants:read,keys:read,keys:write,analytics:read`).
+  They are for the work that needs an owner, for example API keys, webhooks, and the export. A key can issue only keys
+  with its own scopes. Thus these keys cannot issue a key with `tenants:write`. With fewer scopes, nobody could issue a
+  key for short links later. Then revoke the other owner keys, and give the people of the workspace the role `admin` at
+  the identity provider.
 - Deferred deep linking needs the consent mode `full`.
 - In the consent mode `off`, the server stores no installs and no events of your apps, so `stats` counts none. A change
   to `off` does not delete the data from before.
