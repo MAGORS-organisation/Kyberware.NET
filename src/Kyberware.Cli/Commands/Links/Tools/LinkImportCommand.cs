@@ -100,7 +100,8 @@ internal sealed class LinkImportCommand
     /// <summary><c>--format</c>.</summary>
     private readonly Option<string?> _format = new("--format")
     {
-        Description = "The format of the file: ndjson or csv. Default: from the file name (.ndjson, .jsonl, .csv); required for -.",
+        Description = "The format of the file: ndjson or csv. Default: from the file name (.ndjson, .jsonl, .csv); required for -. "
+            + "With --from it is always csv, and you can leave this option out.",
         HelpName = "ndjson|csv",
         Arity = ArgumentArity.ExactlyOne,
     };
@@ -171,7 +172,8 @@ internal sealed class LinkImportCommand
     /// <summary><c>--retry-unknown</c>.</summary>
     private readonly Option<bool> _retryUnknown = new("--retry-unknown")
     {
-        Description = "With --resume: send the rows whose earlier result is unknown again. Check first that they were not created.",
+        Description = "With --resume: send the rows whose earlier result is unknown again. Check first that they were not created. "
+            + "Not needed with --from: the command then looks for their links itself.",
     };
 
     /// <summary>Builds the command; the instance holds its options.</summary>
@@ -336,7 +338,7 @@ internal sealed class LinkImportCommand
 
         if (resume is not null)
         {
-            await ApplyResumeAsync(context, rows, resume, retryUnknown, cancellationToken);
+            await ApplyResumeAsync(context, rows, resume, acceptUnknown: retryUnknown || firebase is not null, cancellationToken);
         }
 
         DomainResolver domains = new(api);
@@ -350,17 +352,22 @@ internal sealed class LinkImportCommand
                 new AppResolver(api),
                 parse.GetValue(_domain),
                 activateArchived,
+                dryRun,
                 hasReport: reportOption is not null,
                 cancellationToken);
         }
 
         await PrepareAsync(rows, parse, domains, templates, cancellationToken);
+        if (firebase is not null)
+        {
+            await FirebaseImport.SkipExistingAsync(context, api, firebase, cancellationToken);
+        }
 
         if (dryRun)
         {
             await CheckAsync(rows, templates, cancellationToken);
             bool written = await WriteReportAsync(context, rows, reportOption, force);
-            WriteOutput(context, rows, dryRun: true, written ? reportOption : null);
+            WriteOutput(context, rows, dryRun: true, resumeFindsLinks: firebase is not null, written ? reportOption : null);
             return rows.Any(row => row.Status == ImportRowResult.Invalid) ? ExitCodes.InvalidData : ExitCodes.Success;
         }
 
@@ -392,7 +399,7 @@ internal sealed class LinkImportCommand
             reportPath = stop is not null || anyUnknown ? await WriteDefaultReportAsync(context, rows) : null;
         }
 
-        WriteOutput(context, rows, dryRun: false, reportPath);
+        WriteOutput(context, rows, dryRun: false, resumeFindsLinks: firebase is not null, reportPath);
 
         if (stop is not null)
         {
@@ -448,13 +455,16 @@ internal sealed class LinkImportCommand
     }
 
     /// <summary>
-    /// Applies the report of an earlier run: a row it created is skipped with that run's id and short
-    /// URL; a row whose result was unknown is refused unless <c>--retry-unknown</c> was given.
+    /// Applies the report of an earlier run: a row it created is skipped with that run's id, short URL and
+    /// detail; a row whose result was unknown is refused unless such rows are accepted.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="rows">The rows.</param>
     /// <param name="resume">The report as typed.</param>
-    /// <param name="retryUnknown">Whether <c>--retry-unknown</c> was given.</param>
+    /// <param name="acceptUnknown">
+    /// Whether rows with an unknown result go on: after <c>--retry-unknown</c>, and in an export, whose links are
+    /// looked up (<see cref="FirebaseImport.SkipExistingAsync"/>).
+    /// </param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>A task that completes when the rows are marked.</returns>
     /// <exception cref="CliException">The report cannot be read, or rows have an unknown result (exit code <see cref="ExitCodes.Usage"/>).</exception>
@@ -462,7 +472,7 @@ internal sealed class LinkImportCommand
         CliContext context,
         List<ImportRow> rows,
         string resume,
-        bool retryUnknown,
+        bool acceptUnknown,
         CancellationToken cancellationToken)
     {
         Dictionary<string, ImportRowResult> earlier = await ImportReport.ReadAsync(resume, context.OpenStandardInput, cancellationToken);
@@ -471,7 +481,7 @@ internal sealed class LinkImportCommand
             .Where(row => earlier.TryGetValue(row.Ref, out ImportRowResult? result) && result.Status == ImportRowResult.Unknown)
             .Select(row => row.Ref)
             .ToList();
-        if (unknown.Count > 0 && !retryUnknown)
+        if (unknown.Count > 0 && !acceptUnknown)
         {
             string listed = string.Join(", ", unknown.Take(MaxListedRefs));
             if (unknown.Count > MaxListedRefs)
@@ -489,14 +499,15 @@ internal sealed class LinkImportCommand
 
         foreach (ImportRow row in rows)
         {
-            if (earlier.TryGetValue(row.Ref, out ImportRowResult? result)
-                && result.Status is ImportRowResult.Created or ImportRowResult.Skipped)
+            if (!earlier.TryGetValue(row.Ref, out ImportRowResult? result))
             {
-                row.Status = ImportRowResult.Skipped;
-                row.Error = null;
-                row.Detail = null;
-                row.Id = result.Id;
-                row.ShortUrl = result.ShortUrl;
+                continue;
+            }
+
+            row.MayExist = result.Status == ImportRowResult.Unknown;
+            if (result.Status is ImportRowResult.Created or ImportRowResult.Skipped)
+            {
+                row.MarkSkipped(result.Id, result.ShortUrl, result.Detail);
             }
         }
     }
@@ -1129,8 +1140,9 @@ internal sealed class LinkImportCommand
     /// <param name="context">The context of the invocation.</param>
     /// <param name="rows">The rows.</param>
     /// <param name="dryRun">Whether this was a dry run.</param>
+    /// <param name="resumeFindsLinks">Whether <c>--resume</c> looks for the links of rows with an unknown result itself.</param>
     /// <param name="reportPath">The report that was written, or <see langword="null"/>.</param>
-    private static void WriteOutput(CliContext context, List<ImportRow> rows, bool dryRun, string? reportPath)
+    private static void WriteOutput(CliContext context, List<ImportRow> rows, bool dryRun, bool resumeFindsLinks, string? reportPath)
     {
         List<ImportRowResult> results = rows.Select(row => row.ToResult()).ToList();
         if (context.IsMachineFormat)
@@ -1199,10 +1211,11 @@ internal sealed class LinkImportCommand
 
         if (unknown > 0)
         {
-            context.Output.Warning(Rows(
-                unknown,
-                "has an unknown result: it may have been created. Check it before you import it again.",
-                "have an unknown result: they may have been created. Check them before you import them again."));
+            context.Output.Warning(
+                Rows(unknown, "has an unknown result: it may have been created.", "have an unknown result: they may have been created.")
+                    + (resumeFindsLinks ? string.Empty
+                        : unknown == 1 ? " Check it before you import it again."
+                        : " Check them before you import them again."));
         }
 
         if (notSent > 0)

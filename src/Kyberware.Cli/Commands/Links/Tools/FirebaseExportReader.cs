@@ -204,8 +204,8 @@ internal static class FirebaseExportReader
     /// <param name="text">The CSV text, decoded.</param>
     /// <returns>The rows and what the header row says about the columns.</returns>
     /// <exception cref="CliException">
-    /// The header has no short link or deep link, or names a field twice; a quoted value is never closed; or two
-    /// rows have the same short link (exit code <see cref="ExitCodes.Usage"/>).
+    /// The header has no short link or deep link, names a field twice or has another separator than the comma; a
+    /// quoted value is never closed; or two rows have the same short link (exit code <see cref="ExitCodes.Usage"/>).
     /// </exception>
     public static FirebaseExport Read(string text)
     {
@@ -266,7 +266,9 @@ internal static class FirebaseExportReader
     /// <summary>Finds the field of every column.</summary>
     /// <param name="header">The header row.</param>
     /// <returns>The field per column, the names of the unknown columns, and the fields without a column.</returns>
-    /// <exception cref="CliException">A required column is missing, or two columns are the same field.</exception>
+    /// <exception cref="CliException">
+    /// A required column is missing, two columns are the same field, or the values are not separated by commas.
+    /// </exception>
     private static (FirebaseField?[] Columns, List<string> Unknown, List<FirebaseField> Missing) ReadHeader(string[] header)
     {
         FirebaseField?[] columns = new FirebaseField?[header.Length];
@@ -296,10 +298,24 @@ internal static class FirebaseExportReader
         {
             if (!names.ContainsKey(required))
             {
-                throw new CliException("The file has no column \"" + FirebaseFields.Name(required) + "\".", ExitCodes.Usage, FileHint);
+                throw OtherSeparator(header) is { } separator
+                    ? new CliException(
+                        "The values of the file are separated by " + separator + ", not by commas.",
+                        ExitCodes.Usage,
+                        "Save the file with commas between the values.")
+                    : new CliException("The file has no column \"" + FirebaseFields.Name(required) + "\".", ExitCodes.Usage, FileHint);
             }
         }
 
         return (columns, unknown, Enum.GetValues<FirebaseField>().Where(field => !names.ContainsKey(field)).ToList());
     }
+
+    /// <summary>What separates the names of a header row that has no commas, as a spreadsheet program can save it.</summary>
+    /// <param name="header">The header row.</param>
+    /// <returns>The plural name of the separator, or <see langword="null"/> when the row does not look like that.</returns>
+    private static string? OtherSeparator(string[] header) =>
+        header is not [string line] ? null
+            : line.Contains(';') ? "semicolons"
+            : line.Contains('\t') ? "tabs"
+            : null;
 }

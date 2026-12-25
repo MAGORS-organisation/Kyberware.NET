@@ -105,7 +105,21 @@ internal static class FirebaseLinkMapper
             link["is_active"] = false;
         }
 
-        return new FirebaseMapping(link, NotImported(source, iosRule));
+        return new FirebaseMapping(link, NotImported(source, iosRule, iosApp is not null));
+    }
+
+    /// <summary>Whether an import made a link of the server from a row: the description starts with the old address.</summary>
+    /// <param name="link">The link that has the slug of the row on the domain of the row.</param>
+    /// <param name="source">The row.</param>
+    /// <returns><see langword="true"/> when the link is the one of this Dynamic Link.</returns>
+    public static bool IsMadeFrom(LinkResponse link, FirebaseRow source)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        ArgumentNullException.ThrowIfNull(source);
+
+        string origin = Origin(source);
+        return link.Description is { } text
+            && (text.StartsWith(origin + ",", StringComparison.Ordinal) || text.StartsWith(origin + ".", StringComparison.Ordinal));
     }
 
     /// <summary>The rule for the visitors of one platform.</summary>
@@ -186,16 +200,26 @@ internal static class FirebaseLinkMapper
     /// <param name="deepLink">The deep link to name, or <see langword="null"/>.</param>
     /// <returns>The description.</returns>
     private static string Description(FirebaseRow source, string? deepLink) =>
-        "Firebase Dynamic Link " + source[FirebaseField.ShortLink]
+        Origin(source)
             + (source[FirebaseField.CreatedAt] is { } created ? ", created " + created : string.Empty) + "."
             + (deepLink is null ? string.Empty : " Deep link: " + deepLink + ".");
+
+    /// <summary>The start of the description, by which <see cref="IsMadeFrom"/> knows the link again.</summary>
+    /// <param name="source">The row.</param>
+    /// <returns>The words with the old address.</returns>
+    private static string Origin(FirebaseRow source) => "Firebase Dynamic Link " + source[FirebaseField.ShortLink];
 
     /// <summary>The fields whose value has no place in the link.</summary>
     /// <param name="source">The row.</param>
     /// <param name="iosRule">The rule for iOS, or <see langword="null"/>.</param>
+    /// <param name="iosAppKnown">Whether the registered iOS app was found.</param>
     /// <returns>The fields, in the order of the export guide.</returns>
-    /// <remarks>The URL scheme belongs to the app. Without an iOS app Firebase shows no preview page that a forced redirect could skip.</remarks>
-    private static List<FirebaseField> NotImported(FirebaseRow source, RoutingRule? iosRule)
+    /// <remarks>
+    /// The URL scheme belongs to the app, so <see cref="FirebaseImport"/> compares it with the one of the registered
+    /// app. When there is no app to compare it with, it is named here, or nobody would hear of it. Without an iOS app
+    /// Firebase shows no preview page that a forced redirect could skip.
+    /// </remarks>
+    private static List<FirebaseField> NotImported(FirebaseRow source, RoutingRule? iosRule, bool iosAppKnown)
     {
         string? iosApp = source[FirebaseField.IosBundleId];
         bool storePage = iosRule?.Then.Action == RoutingActionKind.AppOrStore;
@@ -206,7 +230,7 @@ internal static class FirebaseLinkMapper
             FirebaseField.AndroidMinimumVersion or FirebaseField.IosMinimumVersion => value == AnyVersion,
             FirebaseField.IpadFallback => value == source[FirebaseField.IosFallback],
             FirebaseField.IpadBundleId => string.Equals(value, iosApp, StringComparison.OrdinalIgnoreCase),
-            FirebaseField.IosCustomScheme => iosApp is not null,
+            FirebaseField.IosCustomScheme => iosAppKnown,
             FirebaseField.ForcedRedirect => !source.ForcedRedirect || iosApp is null || storePage,
             FirebaseField.AppStoreId or FirebaseField.ItunesAt or FirebaseField.ItunesCt or FirebaseField.ItunesMt or FirebaseField.ItunesPt =>
                 storePage && source.AppStoreId is not null,

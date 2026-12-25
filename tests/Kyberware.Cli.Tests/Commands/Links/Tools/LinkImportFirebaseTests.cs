@@ -242,7 +242,8 @@ public sealed class LinkImportFirebaseTests
         Assert.All(Results(cli), result => Assert.Equal("created", (string?)result["status"]));
         Assert.Equal(
             [
-                "! Not imported, because Kyberware has no equivalent: iOS minimum version (imv) in 2 rows, iOS iPad fallback link (ipfl) in 1 row.",
+                "! Not imported, because the new links have no place for them: iOS minimum version (imv) in 2 rows,"
+                    + " iOS iPad fallback link (ipfl) in 1 row.",
                 "! 1 link has a name but no social title. Link previews show the name.",
                 "· The address of 3 links changes. The report lists the old address as ref and the new one as short_url.",
                 "· Batch 1 of 1: 3 rows, 3 created, 0 failed.",
@@ -266,6 +267,27 @@ public sealed class LinkImportFirebaseTests
         Assert.Equal(ExitCodes.InvalidData, exit);
         JsonObject result = Assert.Single(Results(cli));
         Assert.Equal(("failed", "That slug is already in use on this domain."), ((string?)result["status"], (string?)result["detail"]));
+    }
+
+    [Fact]
+    public async Task A_link_found_after_a_stop_keeps_the_names_of_its_lost_values()
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+        AnswerBrokenBulk(cli);
+        AnswerLinks(cli, MovedLink("abcd", "2002", FirebaseTestSupport.ShortLink));
+        string report = Path.Combine(cli.ScratchPath, "report.ndjson");
+        string file = cli.WriteFile("links.csv", FirebaseTestSupport.Export(
+            FirebaseTestSupport.Row((FirebaseField.IosMinimumVersion, "3"))));
+
+        int exit = await cli.RunAsync(
+            "links", "import", file, "--from", "firebase", "--domain", LinkFixtures.LinkHost, "--report", report, "--json");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        const string Expected = "Found on the server after the import stopped. Not imported: iOS minimum version (imv).";
+        JsonObject result = Assert.Single(Results(cli));
+        Assert.Equal(("created", "2002", Expected), ((string?)result["status"], (string?)result["id"], (string?)result["detail"]));
+        Assert.Equal(Expected, (string?)Assert.Single(ReportLines(report))["detail"]);
     }
 
     [Fact]
@@ -313,6 +335,7 @@ public sealed class LinkImportFirebaseTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(
             [
+                "! Not imported, because the new links have no place for them: iOS custom scheme (ius) in 1 row.",
                 "! App com.example.Shop (ios) is not paired with go.example.com, so that domain does not open it. Pair them with"
                     + " `kyberware apps edit ios:com.example.Shop --add-domain go.example.com`.",
                 "! The links name the URL scheme shop for the iOS app com.example.Shop, but the app has the scheme old in this workspace."
@@ -350,6 +373,7 @@ public sealed class LinkImportFirebaseTests
         Assert.Equal(ExitCodes.InvalidData, exit);
         Assert.Equal(
             [
+                "! Not imported, because the new links have no place for them: iOS custom scheme (ius) in 1 row.",
                 "! The links name the URL scheme shop`; rm -rf ~\uFFFD for the iOS app com.example.shop, but the app has none in this workspace.",
                 "! The iOS app com.example.lite is not registered in this workspace, so its links do not open the app. Register it with"
                     + " `kyberware apps add ios com.example.lite --team-id <team-id> --domain go.example.com`.",
@@ -365,12 +389,18 @@ public sealed class LinkImportFirebaseTests
         await SetUpAsync(cli);
         cli.AnswerStatus(AppsPath, HttpStatusCode.Forbidden);
         string file = cli.WriteFile("links.csv", FirebaseTestSupport.Export(
-            FirebaseTestSupport.Row((FirebaseField.IosBundleId, "com.example.shop"), (FirebaseField.AppStoreId, "7"))));
+            FirebaseTestSupport.Row(
+                (FirebaseField.IosBundleId, "com.example.shop"), (FirebaseField.IosCustomScheme, "shop"), (FirebaseField.AppStoreId, "7"))));
 
         int exit = await cli.RunAsync("links", "import", file, "--from", "firebase", "--domain", LinkFixtures.LinkHost);
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(["! This API key lacks the apps:read scope, so the apps of the links were not checked."], cli.StderrLines);
+        Assert.Equal(
+            [
+                "! This API key lacks the apps:read scope, so the apps of the links were not checked.",
+                "! Not imported, because the new links have no place for them: iOS custom scheme (ius) in 1 row.",
+            ],
+            cli.StderrLines);
         JsonObject row = Assert.Single(ToolTestSupport.BulkRows(Assert.Single(cli.RequestsTo(HttpMethod.Post, ToolTestSupport.BulkPath))));
         Assert.Equal("https://apps.apple.com/app/id7", (string?)row["link"]!["routing_rules"]![0]!["then"]!["store_url"]);
     }
@@ -423,7 +453,16 @@ public sealed class LinkImportFirebaseTests
         cli.ClearOutput();
         _ = await cli.RunAsync(command);
 
-        Assert.Equal(notices, cli.StderrLines.Take(4));
+        // The report of a dry run has no new address, so the last notice says which report has it.
+        Assert.Equal(notices[..3], cli.StderrLines.Take(3));
+        Assert.Equal(
+            "· The address of 2 links changes. When you import the file with --report <path>, the report lists the old address as ref"
+                + " and the new one as short_url.",
+            notices[3]);
+        Assert.Equal(
+            "· The address of 2 links changes. The report lists the old address as ref and the new one as short_url."
+                + " Add --report <path> to keep it.",
+            cli.StderrLines[3]);
     }
 
     [Fact]
@@ -462,13 +501,112 @@ public sealed class LinkImportFirebaseTests
         Assert.DoesNotContain(cli.StderrLines, line => line.StartsWith("! Not imported", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Resume_repeats_what_the_earlier_report_says_about_a_link(bool registeredFirst)
+    {
+        // Without an App Store id, a forced redirect has a place only with the store page of the registered app. The
+        // app leaves the workspace or comes to it between the runs, but the first link stays as the first run made it.
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+        Dictionary<FirebaseField, string> Row(string slug) => FirebaseTestSupport.Row(
+            (FirebaseField.ShortLink, "https://example.page.link/" + slug),
+            (FirebaseField.IosBundleId, "com.example.shop"),
+            (FirebaseField.ForcedRedirect, "1"));
+        void Register(bool registered) =>
+            cli.Answer(AppsPath, HttpStatusCode.OK, LinkFixtures.Apps(registered ? [LinkFixtures.AppObject()] : []));
+        string? Detail(bool registered) => registered ? null : "Not imported: Enable forced redirect? (efr).";
+        string first = Path.Combine(cli.ScratchPath, "first.ndjson");
+        string second = Path.Combine(cli.ScratchPath, "second.ndjson");
+        string[] options = ["--from", "firebase", "--domain", LinkFixtures.LinkHost];
+
+        Register(registeredFirst);
+        string old = cli.WriteFile("old.csv", FirebaseTestSupport.Export(Row("one")));
+        Assert.Equal(ExitCodes.Success, await cli.RunAsync(["links", "import", old, .. options, "--report", first]));
+        Register(!registeredFirst);
+        string newer = cli.WriteFile("new.csv", FirebaseTestSupport.Export(Row("one"), Row("two")));
+        Assert.Equal(ExitCodes.Success, await cli.RunAsync(["links", "import", newer, .. options, "--resume", first, "--report", second]));
+
+        Assert.Equal([("created", Detail(registeredFirst))], ReportLines(first).Select(StatusAndDetail));
+        Assert.Equal([("skipped", Detail(registeredFirst)), ("created", Detail(!registeredFirst))], ReportLines(second).Select(StatusAndDetail));
+    }
+
+    [Fact]
+    public async Task Resume_looks_for_the_links_of_rows_with_an_unknown_result()
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+        AnswerBrokenBulk(cli);
+        cli.AnswerStatus(ToolTestSupport.LinksPath, HttpStatusCode.ServiceUnavailable);
+        string file = cli.WriteFile("links.csv", FirebaseTestSupport.Export(
+            FirebaseTestSupport.Row((FirebaseField.ShortLink, "https://example.page.link/oNe"), (FirebaseField.IosMinimumVersion, "3")),
+            FirebaseTestSupport.Row((FirebaseField.ShortLink, "https://example.page.link/two")),
+            FirebaseTestSupport.Row((FirebaseField.ShortLink, "https://example.page.link/three")),
+            FirebaseTestSupport.Row((FirebaseField.ShortLink, "https://example.page.link/four"))));
+        string first = Path.Combine(cli.ScratchPath, "first.ndjson");
+        string second = Path.Combine(cli.ScratchPath, "second.ndjson");
+        string[] command = ["links", "import", file, "--from", "firebase", "--domain", LinkFixtures.LinkHost];
+
+        Assert.Equal(ExitCodes.ServerError, await cli.RunAsync([.. command, "--batch-size", "3", "--report", first]));
+        Assert.Equal(["unknown", "unknown", "unknown", "not_sent"], ReportLines(first).Select(line => (string?)line["status"]));
+
+        // The server is back. It has made /one. The link /two of the workspace was there before and has nothing to do with Firebase.
+        JsonObject own = LinkFixtures.LinkObject("two", "3003");
+        own["description"] = "Firebase Dynamic Link https://other.page.link/two.";
+        AnswerLinks(cli, MovedLink("one", "2002", "https://example.page.link/oNe"), own);
+        ToolTestSupport.AnswerBulkCreated(cli);
+        cli.ClearOutput();
+        cli.Requests.Clear();
+        int exit = await cli.RunAsync([.. command, "--resume", first, "--report", second]);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(
+            ["https://example.page.link/two", "https://example.page.link/three", "https://example.page.link/four"],
+            ToolTestSupport.Refs(Assert.Single(cli.RequestsTo(HttpMethod.Post, ToolTestSupport.BulkPath))));
+        Assert.Equal(
+            ["?search=one", "?search=two", "?search=three"],
+            cli.RequestsTo(HttpMethod.Get, ToolTestSupport.LinksPath).Select(request => request.Uri.Query.Split('&')[0]));
+        List<JsonObject> lines = ReportLines(second);
+        Assert.Equal(["skipped", "created", "created", "created"], lines.Select(line => (string?)line["status"]));
+        Assert.Equal(("2002", "https://go.example.com/one"), ((string?)lines[0]["id"], (string?)lines[0]["short_url"]));
+        Assert.Equal("Found on the server after the import stopped. Not imported: iOS minimum version (imv).", (string?)lines[0]["detail"]);
+        Assert.Contains("· Looking for the links of 3 rows with an unknown result.", cli.StdoutLines);
+        Assert.Contains("· 1 row was created by the earlier import and skipped.", cli.StdoutLines);
+    }
+
+    [Fact]
+    public async Task Resume_with_a_key_that_may_not_read_links_sends_the_rows_again_with_a_warning()
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+        cli.AnswerStatus(ToolTestSupport.LinksPath, HttpStatusCode.Forbidden);
+        string earlier = cli.WriteFile(
+            "earlier.ndjson",
+            "{\"row\":2,\"ref\":\"https://example.page.link/one\",\"status\":\"unknown\"}\n"
+                + "{\"row\":3,\"ref\":\"https://example.page.link/two\",\"status\":\"unknown\"}\n");
+        string file = cli.WriteFile("links.csv", FirebaseTestSupport.Export(
+            FirebaseTestSupport.Row((FirebaseField.ShortLink, "https://example.page.link/one")),
+            FirebaseTestSupport.Row((FirebaseField.ShortLink, "https://example.page.link/two"))));
+
+        int exit = await cli.RunAsync("links", "import", file, "--from", "firebase", "--domain", LinkFixtures.LinkHost, "--resume", earlier);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(
+            ["! This API key lacks the links:read scope, so the links of the rows with an unknown result were not looked up."],
+            cli.StderrLines);
+        Assert.Single(cli.RequestsTo(HttpMethod.Get, ToolTestSupport.LinksPath));
+        Assert.Equal(2, ToolTestSupport.Refs(Assert.Single(cli.RequestsTo(HttpMethod.Post, ToolTestSupport.BulkPath))).Count);
+    }
+
     [Fact]
     public async Task The_resume_hint_repeats_the_firebase_options()
     {
         using CliHarness cli = new();
         await SetUpAsync(cli);
-        cli.AnswerWith(HttpMethod.Post, ToolTestSupport.BulkPath, _ => CliHarness.NdjsonResponse([], breakAfter: true));
-        string file = cli.WriteFile("links.csv", FirebaseTestSupport.Export(FirebaseTestSupport.Row()));
+        AnswerBrokenBulk(cli);
+        string file = cli.WriteFile("links.csv", FirebaseTestSupport.Export(
+            FirebaseTestSupport.Row((FirebaseField.IosMinimumVersion, "3"))));
         string report = Path.Combine(cli.ScratchPath, "report.ndjson");
 
         int exit = await cli.RunAsync(
@@ -480,6 +618,14 @@ public sealed class LinkImportFirebaseTests
                 + LinkFixtures.LinkHost + " --resume " + LinkImportCommand.Quote(report) + "`.",
             cli.Stderr,
             StringComparison.Ordinal);
+
+        // The reason of the row stands alone: nobody knows yet whether there is a link that lost a value.
+        Assert.Equal(
+            ("unknown", "The server's answer broke off before this row, so it may have been created."),
+            StatusAndDetail(Assert.Single(ReportLines(report))));
+
+        // The command looks for the link itself, so nobody has to do it first.
+        Assert.Contains("! 1 row has an unknown result: it may have been created.", cli.StderrLines);
     }
 
     [Theory]
@@ -520,6 +666,32 @@ public sealed class LinkImportFirebaseTests
         ToolTestSupport.AnswerBulkCreated(cli);
         cli.Answer(AppsPath, HttpStatusCode.OK, LinkFixtures.Apps(apps));
     }
+
+    /// <summary>Lets every bulk request break off before the first result.</summary>
+    private static void AnswerBrokenBulk(CliHarness cli) =>
+        cli.AnswerWith(HttpMethod.Post, ToolTestSupport.BulkPath, _ => CliHarness.NdjsonResponse([], breakAfter: true));
+
+    /// <summary>Answers a search for a slug with those of the links that have it.</summary>
+    private static void AnswerLinks(CliHarness cli, params JsonObject[] links) =>
+        cli.AnswerWith(HttpMethod.Get, ToolTestSupport.LinksPath, request => CliHarness.JsonResponse(
+            HttpStatusCode.OK,
+            LinkFixtures.Page(links
+                .Where(link => request.RequestUri!.Query.Contains("search=" + (string)link["slug"]! + "&", StringComparison.Ordinal))
+                .Select(link => (JsonObject)link.DeepClone()))));
+
+    /// <summary>A link on the server that an import has just made from a Dynamic Link.</summary>
+    private static JsonObject MovedLink(string slug, string id, string shortLink)
+    {
+        JsonObject link = LinkFixtures.LinkObject(slug, id);
+        link["description"] = "Firebase Dynamic Link " + shortLink + ", created 2024-05-06.";
+        link["created_at"] = "2026-12-01T12:00:00+00:00";
+        return link;
+    }
+
+    private static List<JsonObject> ReportLines(string path) =>
+        File.ReadAllLines(path).Select(line => Assert.IsType<JsonObject>(JsonNode.Parse(line))).ToList();
+
+    private static (string? Status, string? Detail) StatusAndDetail(JsonObject result) => ((string?)result["status"], (string?)result["detail"]);
 
     private static List<JsonObject> Results(CliHarness cli) =>
         Assert.IsType<JsonArray>(JsonNode.Parse(cli.Stdout)).Select(item => Assert.IsType<JsonObject>(item)).ToList();

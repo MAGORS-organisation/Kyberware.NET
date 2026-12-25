@@ -1,6 +1,7 @@
 using System.Globalization;
 
 using Kyberware.Cli.Apps;
+using Kyberware.Cli.Http;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Links;
 using Kyberware.Cli.Output;
@@ -11,7 +12,7 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 /// <summary>
 /// Completes the rows of a Firebase Dynamic Links export before the first one is sent or checked: finds their
 /// domain and their apps, refuses rows that would get one slug, maps each row to a link, and says once what the
-/// user should know about all of them.
+/// user should know about all of them. After an interrupted import it also finds the links that already exist.
 /// </summary>
 /// <remarks>
 /// The file is not trusted. A suggested command holds a value of the file only when it follows the grammar of a
@@ -29,6 +30,7 @@ internal static class FirebaseImport
     /// <param name="apps">Finds registered apps.</param>
     /// <param name="domainOption">The value of <c>--domain</c>, or <see langword="null"/>.</param>
     /// <param name="activateArchived">Whether archived links are switched on.</param>
+    /// <param name="dryRun">Whether the run creates no link.</param>
     /// <param name="hasReport">Whether the run writes a report that the user named.</param>
     /// <param name="cancellationToken">Cancels the lookups.</param>
     /// <returns>A task that completes when every pending row has its link or is marked invalid.</returns>
@@ -43,6 +45,7 @@ internal static class FirebaseImport
         AppResolver apps,
         string? domainOption,
         bool activateArchived,
+        bool dryRun,
         bool hasReport,
         CancellationToken cancellationToken)
     {
@@ -54,15 +57,16 @@ internal static class FirebaseImport
         IOutputWriter output = context.Output;
         WriteColumnNotices(output, export);
 
-        // A row that an earlier run created takes part too: its slug is in use, and its note belongs into the report.
-        List<FirebaseRow> rows = export.Rows.Where(row => row.IsUsable && row.Row.Status is null or ImportRowResult.Skipped).ToList();
-        RefuseSharedSlugs(rows, oneDomain: domainOption is not null);
-        List<FirebaseRow> pending = rows.Where(row => row.Row.IsPending).ToList();
+        // A row that an earlier run created takes part here too, because its slug is in use.
+        RefuseSharedSlugs(
+            export.Rows.Where(row => row.IsUsable && row.Row.Status is null or ImportRowResult.Skipped),
+            oneDomain: domainOption is not null);
+        List<FirebaseRow> pending = export.Rows.Where(row => row.Row.IsPending).ToList();
         Dictionary<string, Destination> destinations = await FindDomainsAsync(pending, domains, domainOption, cancellationToken);
         IReadOnlyList<AppResponse>? registered = await FindAppsAsync(output, pending, apps, cancellationToken);
 
         List<MappedRow> links = [];
-        foreach (FirebaseRow row in rows.Where(row => row.Row.Status != ImportRowResult.Invalid))
+        foreach (FirebaseRow row in pending)
         {
             FirebaseMapping mapping = FirebaseLinkMapper.Map(
                 row,
@@ -74,11 +78,8 @@ internal static class FirebaseImport
                 row.Row.Note = "Not imported: " + string.Join(", ", mapping.NotImported.Select(FirebaseFields.Name)) + ".";
             }
 
-            if (row.Row.IsPending)
-            {
-                row.Row.Link = mapping.Link;
-                links.Add(new MappedRow(row, mapping.NotImported, destinations[row.Host]));
-            }
+            row.Row.Link = mapping.Link;
+            links.Add(new MappedRow(row, mapping.NotImported, destinations[row.Host]));
         }
 
         WriteFieldNotice(output, links);
@@ -87,7 +88,50 @@ internal static class FirebaseImport
             WriteAppNotices(output, links, registered);
         }
 
-        WriteLinkNotices(output, links, activateArchived, hasReport);
+        WriteLinkNotices(output, links, activateArchived, dryRun, hasReport);
+    }
+
+    /// <summary>
+    /// Looks for the links of the rows that an earlier import sent without getting a result, and skips each row whose
+    /// link exists. The other rows are sent: every row has a slug of its own, so none can make a second link.
+    /// </summary>
+    /// <param name="context">The context of the invocation, for its output.</param>
+    /// <param name="api">The API client.</param>
+    /// <param name="export">The export, with a link and a domain in every pending row.</param>
+    /// <param name="cancellationToken">Cancels the lookups.</param>
+    /// <returns>A task that completes when every such row was looked at, or after a warning when the key may not read links.</returns>
+    public static async Task SkipExistingAsync(CliContext context, KyberwareApiClient api, FirebaseExport export, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(api);
+        ArgumentNullException.ThrowIfNull(export);
+
+        FirebaseRow[] rows = export.Rows.Where(row => row.Row is { IsPending: true, MayExist: true }).ToArray();
+        if (rows.Length > 0)
+        {
+            context.Output.Info("Looking for the links of " + BulkImporter.Rows(rows.Length) + " with an unknown result.");
+        }
+
+        foreach (FirebaseRow row in rows)
+        {
+            LinkResponse? link;
+            try
+            {
+                link = await UnknownRowSettler.FindAsync(api, row.Row, cancellationToken);
+            }
+            catch (KyberwareApiException ex) when (ex.StatusCode == 403)
+            {
+                context.Output.Warning(
+                    "This API key lacks the links:read scope, so the links of the rows with an unknown result were not looked up.");
+                return;
+            }
+
+            // Another link can have the slug. The row is then sent, and the server says that the slug is taken.
+            if (link is not null && FirebaseLinkMapper.IsMadeFrom(link, row))
+            {
+                row.Row.MarkSkipped(link.Id, link.ShortUrl, UnknownRowSettler.FoundDetail);
+            }
+        }
     }
 
     /// <summary>Warns about columns that the export guide does not list and about fields without a column.</summary>
@@ -112,7 +156,7 @@ internal static class FirebaseImport
     /// </summary>
     /// <param name="rows">The rows that are pending or that an earlier run created.</param>
     /// <param name="oneDomain">Whether one domain serves all of them; otherwise each host serves its own.</param>
-    private static void RefuseSharedSlugs(List<FirebaseRow> rows, bool oneDomain)
+    private static void RefuseSharedSlugs(IEnumerable<FirebaseRow> rows, bool oneDomain)
     {
         foreach (IGrouping<(string Host, string Slug), FirebaseRow> group in rows.GroupBy(row => (oneDomain ? string.Empty : row.Host, row.Slug)))
         {
@@ -246,7 +290,7 @@ internal static class FirebaseImport
             .ToArray();
         if (fields.Length > 0)
         {
-            output.Warning("Not imported, because Kyberware has no equivalent: " + string.Join(", ", fields) + ".");
+            output.Warning("Not imported, because the new links have no place for them: " + string.Join(", ", fields) + ".");
         }
     }
 
@@ -313,8 +357,9 @@ internal static class FirebaseImport
     /// <param name="output">The output.</param>
     /// <param name="links">The links that will be sent.</param>
     /// <param name="activateArchived">Whether archived links are switched on.</param>
+    /// <param name="dryRun">Whether the run creates no link, so that its report has no new address.</param>
     /// <param name="hasReport">Whether the run writes a report that the user named.</param>
-    private static void WriteLinkNotices(IOutputWriter output, List<MappedRow> links, bool activateArchived, bool hasReport)
+    private static void WriteLinkNotices(IOutputWriter output, List<MappedRow> links, bool activateArchived, bool dryRun, bool hasReport)
     {
         int named = links.Count(link => link.Row[FirebaseField.LinkName] is not null && link.Row[FirebaseField.SocialTitle] is null);
         if (named > 0)
@@ -349,8 +394,10 @@ internal static class FirebaseImport
         if (moved > 0)
         {
             output.Info(
-                "The address of " + Links(moved, "changes", "changes") + ". The report lists the old address as ref and the new one as short_url."
-                    + (hasReport ? string.Empty : " Add --report <path> to keep it."));
+                "The address of " + Links(moved, "changes", "changes") + ". "
+                    + (dryRun ? "When you import the file with --report <path>, the report" : "The report")
+                    + " lists the old address as ref and the new one as short_url."
+                    + (dryRun || hasReport ? string.Empty : " Add --report <path> to keep it."));
         }
     }
 

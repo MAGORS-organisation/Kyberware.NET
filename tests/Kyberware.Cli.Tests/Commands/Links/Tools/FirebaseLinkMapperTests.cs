@@ -79,15 +79,16 @@ public sealed class FirebaseLinkMapperTests
     {
         Assert.Equal(Enum.GetValues<FirebaseField>(), Values.Keys.Order());
 
-        foreach (FirebaseRow row in EveryCombination())
+        AppResponse registered = RuleSamples.App("ios", Values[FirebaseField.IosBundleId], "999");
+        foreach ((FirebaseRow row, bool known) in EveryCombination().SelectMany(row => new[] { (row, false), (row, true) }))
         {
-            FirebaseMapping mapping = FirebaseLinkMapper.Map(row, null, null, activateArchived: false);
+            bool ios = row[FirebaseField.IosBundleId] is not null;
+            FirebaseMapping mapping = FirebaseLinkMapper.Map(row, ios && known ? registered : null, null, activateArchived: false);
             foreach (FirebaseField field in Values.Keys.Where(field => row[field] is not null))
             {
-                // Two values are neither: the URL scheme belongs to the app, not to the link, and without an
-                // iOS app Firebase had no preview page that a forced redirect could skip.
-                bool ios = row[FirebaseField.IosBundleId] is not null;
-                bool neither = (field == FirebaseField.IosCustomScheme && ios) || (field == FirebaseField.ForcedRedirect && !ios);
+                // Two values are neither: the URL scheme, when the registered app is known and the import compares the
+                // two, and a forced redirect without an iOS app, for which Firebase had no preview page to skip.
+                bool neither = (field == FirebaseField.IosCustomScheme && ios && known) || (field == FirebaseField.ForcedRedirect && !ios);
                 bool named = mapping.NotImported.Contains(field);
 
                 Assert.True(
@@ -289,6 +290,33 @@ public sealed class FirebaseLinkMapperTests
         Assert.Equal(
             "Firebase Dynamic Link https://example.page.link/abcd, created 2024-05-06 07:08:09 UTC. Deep link: " + DeepLink + ".",
             Request(Map((FirebaseField.CreatedAt, "2024-05-06 07:08:09 UTC"), (FirebaseField.DesktopFallback, Desktop))).Description);
+    }
+
+    [Fact]
+    public void A_link_is_known_again_by_the_old_address_in_its_description()
+    {
+        FirebaseRow row = FirebaseTestSupport.Read();
+        Assert.All(
+            [Map(), Map((FirebaseField.CreatedAt, "2024-05-06")), Map((FirebaseField.DesktopFallback, Desktop))],
+            mapping => Assert.True(FirebaseLinkMapper.IsMadeFrom(Link(Request(mapping).Description), row)));
+
+        // All of these can have the slug of the row, but none is the link of this Dynamic Link.
+        Assert.All(
+            [
+                "Firebase Dynamic Link https://example.page.link/aBcD.",
+                "Firebase Dynamic Link https://example.page.link/abcd/x/abcd.",
+                "Firebase Dynamic Link https://other.page.link/abcd.",
+                "Replaces https://example.page.link/abcd.",
+                null,
+            ],
+            description => Assert.False(FirebaseLinkMapper.IsMadeFrom(Link(description), row), description));
+
+        static LinkResponse Link(string? description)
+        {
+            JsonObject link = LinkFixtures.LinkObject("abcd");
+            link["description"] = description;
+            return Assert.IsType<LinkResponse>(link.Deserialize<LinkResponse>(KyberwareJson.Default));
+        }
     }
 
     [Fact]

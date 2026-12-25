@@ -33,6 +33,24 @@ public sealed class FirebaseExportReaderTests
         Assert.Equal("Give a CSV file of the Firebase Dynamic Links export as Google Takeout wrote it.", refused.Hint);
     }
 
+    [Theory]
+    [InlineData(";", "semicolons")]
+    [InlineData("\t", "tabs")]
+    public void A_file_with_another_separator_is_refused_with_the_name_of_the_separator(string separator, string name)
+    {
+        // The last column can end with a parameter in brackets, and the whole header then reads as that one field.
+        foreach (string[] header in new[] { FirebaseTestSupport.DocumentedNames.ToArray(), ["Short link", "Deep link (link)"] })
+        {
+            string text = string.Join(separator, header) + "\n" + string.Join(separator, header.Select(_ => "x")) + "\n";
+
+            CliException refused = Assert.Throws<CliException>(() => FirebaseExportReader.Read(text));
+
+            Assert.Equal(ExitCodes.Usage, refused.ExitCode);
+            Assert.Equal("The values of the file are separated by " + name + ", not by commas.", refused.Message);
+            Assert.Equal("Save the file with commas between the values.", refused.Hint);
+        }
+    }
+
     [Fact]
     public void A_file_with_a_field_twice_is_refused()
     {
