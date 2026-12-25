@@ -7,8 +7,8 @@ namespace Kyberware.Domain.Routing;
 public sealed record RoutingRule
 {
     /// <summary>
-    /// Stable identifier of the rule, unique within the link. It is written to the click stream as
-    /// <see cref="RoutingDecision.MatchedRuleId"/>, so renaming it breaks historical reports.
+    /// Stable identifier of the rule, unique within the link. The simulator names the rule that matched by it
+    /// (<c>matched_rule_id</c>), and the CLI client addresses a rule by it. A click event does not store it.
     /// </summary>
     public required string Id { get; init; }
 

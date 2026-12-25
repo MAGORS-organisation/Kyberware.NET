@@ -51,7 +51,6 @@ public sealed class ControlApiFactory : WebApplicationFactory<KyberwareControlOp
 
             ["Kyberware:Workers:Enabled"] = "false",
             ["Kyberware:Bootstrap:Enabled"] = "false",
-            ["Kyberware:Telemetry:Otlp:Enabled"] = "false",
 
             // The host's own start-up narration is not evidence of anything a contract test asserts,
             // and at the default level it buries the assertion message that is.

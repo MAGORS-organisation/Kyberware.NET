@@ -68,7 +68,7 @@ public sealed record RoutingDecision
     /// <summary>
     /// A rule explicitly refused to serve this client — geo blocking, abuse containment or a kill switch.
     /// </summary>
-    /// <param name="ruleId">Identifier of the rule that produced the block; written to the click stream.</param>
+    /// <param name="ruleId">Identifier of the rule that produced the block.</param>
     /// <returns>A decision with <see cref="DecisionKind.Blocked"/>.</returns>
     public static RoutingDecision Blocked(string ruleId) => new()
     {

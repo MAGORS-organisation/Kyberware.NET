@@ -55,6 +55,9 @@ public enum LinkWriteError
     /// The resolve-time fields are together larger than the covering index can hold.
     /// </summary>
     TooLarge = 10,
+
+    /// <summary>The link is quarantined, so its tenant cannot change it.</summary>
+    Quarantined = 11,
 }
 
 /// <summary>
@@ -382,13 +385,18 @@ public sealed class LinkWriteService
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(describe);
 
-        Link? link = await _links.GetAsync(id, includeQuarantined: false, cancellationToken);
+        Link? link = await _links.GetAsync(id, includeQuarantined: true, cancellationToken);
 
         if (link is null)
         {
             return LinkWriteOutcome.Failure(
                 LinkWriteError.LinkNotFound,
                 "There is no link with that identifier.");
+        }
+
+        if (link.QuarantinedAt is not null)
+        {
+            return LinkWriteOutcome.Failure(LinkWriteError.Quarantined, LinkWriteProblem.QuarantinedDetail);
         }
 
         LinkDomain? domain = await _domains.GetAsync(link.DomainId, cancellationToken);

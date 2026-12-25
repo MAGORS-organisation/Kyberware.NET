@@ -399,7 +399,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
         WebhookRepository webhooks = scope.Resolve<WebhookRepository>();
 
-        WebhookSubscription subscription = await webhooks.AddSubscriptionAsync(
+        WebhookSubscription? subscription = await webhooks.AddSubscriptionAsync(
             new WebhookSubscription
             {
                 TenantId = tenantId,
@@ -407,8 +407,10 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
                 SecretEncrypted = [7, 7, 7],
                 EventTypes = ["link.created", "attribution.created"],
             },
+            maximumActive: 20,
             Ct);
 
+        Assert.NotNull(subscription);
         Assert.NotEqual(Guid.Empty, subscription.Id);
 
         // A producer prepares the rows and saves them with its own change, in one transaction.
@@ -629,7 +631,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         new("domain.verification_failed", """{"event": "domain.verification_failed"}""");
 
     private static async Task<WebhookSubscription> AddFailureSubscriptionAsync(ControlPlaneScope scope, Guid tenantId) =>
-        await scope.Resolve<WebhookRepository>().AddSubscriptionAsync(
+        Assert.IsType<WebhookSubscription>(await scope.Resolve<WebhookRepository>().AddSubscriptionAsync(
             new WebhookSubscription
             {
                 Id = Guid.NewGuid(),
@@ -640,7 +642,8 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
                 IsActive = true,
                 CreatedAt = DateTimeOffset.UtcNow,
             },
-            Ct);
+            maximumActive: 20,
+            Ct));
 
     private async Task<(Guid TenantId, Guid DomainId)> SeedDomainAsync(string name)
     {

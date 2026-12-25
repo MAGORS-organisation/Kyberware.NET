@@ -110,7 +110,6 @@ public sealed class MixedCredentialTests : IDisposable
                 ["Kyberware:Crypto:MasterSecret"] = "kyberware-security-tests-master-secret-000000000000000",
                 ["Kyberware:Workers:Enabled"] = "false",
                 ["Kyberware:Bootstrap:Enabled"] = "false",
-                ["Kyberware:Telemetry:Otlp:Enabled"] = "false",
             };
 
         private readonly RecordingTenantContext _tenants = new();

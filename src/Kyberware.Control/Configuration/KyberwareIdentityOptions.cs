@@ -67,9 +67,6 @@ public sealed class KyberwareOidcOptions
     /// <summary>Client identifier registered with the identity provider.</summary>
     public string? ClientId { get; set; }
 
-    /// <summary>Client secret for the authorization code flow.</summary>
-    public string? ClientSecret { get; set; }
-
     /// <summary>Audience the access tokens carry, when it differs from the client identifier.</summary>
     public string? Audience { get; set; }
 

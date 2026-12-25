@@ -54,6 +54,12 @@ public class LinkDomain
     /// <summary>When DNS TXT ownership (<c>_kyberware-verify.&lt;host&gt;</c>) was confirmed, if required.</summary>
     public DateTimeOffset? OwnershipVerifiedAt { get; set; }
 
+    /// <summary>
+    /// The hour of the first click on a link of this domain, in UTC, or <see langword="null"/> while no click is
+    /// counted. The rollup worker sets it once, and nothing clears it: it outlives the click events.
+    /// </summary>
+    public DateTimeOffset? FirstClickAt { get; set; }
+
     /// <summary>Creation instant, in UTC.</summary>
     public DateTimeOffset CreatedAt { get; set; }
 }

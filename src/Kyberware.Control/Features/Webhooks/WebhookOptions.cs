@@ -14,10 +14,9 @@ namespace Kyberware.Control.Features.Webhooks;
 /// visible as <c>kyberware_webhook_dlq_size</c> precisely so that a silent loss becomes a loud one.
 /// </para>
 /// <para>
-/// The tolerance is five minutes. It is published here rather than
-/// hidden in the signer because the receiver has to apply the same number: a timestamp older than
-/// the tolerance must be refused by the receiver even when the signature verifies, or the
-/// signature is a replayable token rather than a proof of freshness.
+/// How stale a signature may be is not a setting, because only the receiver can check it. The advice
+/// is five minutes: the receiver must refuse an older timestamp even when the signature verifies, or
+/// the signature is a replayable token rather than a proof of freshness.
 /// </para>
 /// </remarks>
 public sealed class WebhookOptions
@@ -64,12 +63,6 @@ public sealed class WebhookOptions
     [Range(1, 60)]
     public int ConnectTimeoutSeconds { get; set; } = 5;
 
-    /// <summary>
-    /// How stale a signature may be before a receiver should refuse it, in minutes.
-    /// </summary>
-    [Range(1, 60)]
-    public int SignatureToleranceMinutes { get; set; } = 5;
-
     /// <summary>How many deliveries one dispatcher pass claims.</summary>
     [Range(1, 1000)]
     public int BatchSize { get; set; } = 50;
@@ -78,7 +71,7 @@ public sealed class WebhookOptions
     [Range(1, 3600)]
     public int PollIntervalSeconds { get; set; } = 5;
 
-    /// <summary>Largest number of subscriptions one tenant may register.</summary>
+    /// <summary>Largest number of active subscriptions one tenant may have.</summary>
     /// <remarks>
     /// A soft quota: exceeding it blocks creating another subscription and
     /// never blocks a delivery that already exists.

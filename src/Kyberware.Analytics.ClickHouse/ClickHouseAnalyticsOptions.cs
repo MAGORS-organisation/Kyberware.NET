@@ -40,12 +40,4 @@ public sealed class ClickHouseAnalyticsOptions
     /// <summary>Number of insert blocks the event sink may send concurrently.</summary>
     [Range(1, 64)]
     public int MaxDegreeOfParallelism { get; set; } = 2;
-
-    /// <summary>
-    /// Retention of raw event tables in days, written into the <c>TTL</c> clause of the embedded
-    /// DDL. Mirrors <c>Kyberware:Privacy:Retention:RawDays</c> so that both providers expire raw events
-    /// on the same schedule.
-    /// </summary>
-    [Range(1, 3650)]
-    public int RawRetentionDays { get; set; } = 30;
 }

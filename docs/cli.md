@@ -799,9 +799,10 @@ kyberware domains history go.example.com
   workspace, for example the key of the server operator, gives a different record.
 - On a server that asks for the DNS TXT record, a domain can lose its host while it is switched off and its ownership
   was never verified. A workspace that published its own record for the host can take it at any time, but not while a
-  link that visitors used is in quarantine and its clicks are stored (30 days by default). When the domain has no links
-  and no apps, any workspace can take the host from 24 hours after the registration of the domain (the default of the
-  server). To keep the host, run `domains verify`.
+  link of the domain is in quarantine and visitors used the domain. When the domain has no links, no apps and no counted
+  click, any workspace can take the host from 24 hours after the registration of the domain (the default of the server).
+  The server counts a click up to about 75 minutes later, and only if its link still exists. With the experimental
+  ClickHouse provider, it counts no clicks for this rule. To keep the host, run `domains verify`.
 - A domain that lost its host has a host that ends with `.invalid`, and it can never be verified. Its links stay, but
   they do not open. Create them again on another domain, then delete them here and remove the domain.
 

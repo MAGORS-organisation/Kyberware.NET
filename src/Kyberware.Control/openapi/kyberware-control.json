@@ -620,7 +620,7 @@
           "Links"
         ],
         "summary": "Applies a partial change.",
-        "description": "Only the supplied fields change. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision.",
+        "description": "Only the supplied fields change. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision. A quarantined link cannot be changed: the answer is 409 with the type link-quarantined.",
         "operationId": "UpdateLink",
         "parameters": [
           {
@@ -712,7 +712,7 @@
           "Links"
         ],
         "summary": "Removes a link created by mistake.",
-        "description": "A link with an abuse report stays until every report is rejected or resolved.",
+        "description": "A link with an abuse report stays until every report is rejected or resolved. A quarantined link cannot be deleted: the answer is 409 with the type link-quarantined.",
         "operationId": "DeleteLink",
         "parameters": [
           {
@@ -768,7 +768,7 @@
           "Links"
         ],
         "summary": "Switches a link off without removing it.",
-        "description": "The slug stays reserved and the history stays readable. A link withdrawn for abuse is quarantined instead, which is a different operation with a different answer.",
+        "description": "The slug stays reserved and the history stays readable. A link withdrawn for abuse is quarantined instead, which is a different operation with a different answer. A quarantined link cannot be archived: the answer is 409 with the type link-quarantined.",
         "operationId": "ArchiveLink",
         "parameters": [
           {
@@ -804,6 +804,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6667,7 +6677,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Stable identifier of the rule, unique within the link. It is written to the click stream as\r\nstring RoutingDecision.MatchedRuleId, so renaming it breaks historical reports."
+            "description": "Stable identifier of the rule, unique within the link. The simulator names the rule that matched by it\r\n(`matched_rule_id`), and the CLI client addresses a rule by it. A click event does not store it."
           },
           "when": {
             "oneOf": [

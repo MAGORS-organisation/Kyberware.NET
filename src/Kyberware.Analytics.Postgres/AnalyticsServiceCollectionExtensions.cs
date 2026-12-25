@@ -122,16 +122,12 @@ public static class AnalyticsServiceCollectionExtensions
 
         services.AddOptions<ClickHouseAnalyticsOptions>()
             .Bind(configuration.GetSection(ClickHouseAnalyticsOptions.SectionName))
-            .PostConfigure<IOptionsMonitor<AnalyticsRetentionOptions>>((options, retention) =>
+            .PostConfigure(options =>
             {
                 if (string.IsNullOrWhiteSpace(options.ConnectionString))
                 {
                     options.ConnectionString = connectionString;
                 }
-
-                // The TTL in the embedded DDL is generated from this value, so the two providers
-                // expire raw events on the same schedule.
-                options.RawRetentionDays = retention.CurrentValue.RawDays;
             })
             .ValidateDataAnnotations()
             .ValidateOnStart();

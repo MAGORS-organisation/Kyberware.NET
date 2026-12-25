@@ -537,7 +537,7 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
 
         await using (ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId))
         {
-            WebhookSubscription subscription = await scope.Resolve<WebhookRepository>().AddSubscriptionAsync(
+            WebhookSubscription? subscription = await scope.Resolve<WebhookRepository>().AddSubscriptionAsync(
                 new WebhookSubscription
                 {
                     TenantId = tenantId,
@@ -545,9 +545,10 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
                     SecretEncrypted = [7, 7, 7],
                     EventTypes = [WebhookEvents.AttributionCreated],
                 },
+                maximumActive: 20,
                 Ct);
 
-            subscriptionId = subscription.Id;
+            subscriptionId = Assert.IsType<WebhookSubscription>(subscription).Id;
         }
 
         KyberwareTestHost<KyberwareControlOptions> host = StartControl();
