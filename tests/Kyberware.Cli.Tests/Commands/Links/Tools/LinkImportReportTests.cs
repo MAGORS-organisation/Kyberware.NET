@@ -342,9 +342,9 @@ public sealed class LinkImportReportTests
         string tags = string.Join(",", Enumerable.Range(1, 32).Select(i => "\"t" + i.ToString(CultureInfo.InvariantCulture) + "\""));
         string file = cli.WriteFile(
             "links.ndjson",
-            "{\"target_url\":\"https://a.example/1\",\"slug\":\"spring-sale\"}\n"
+            "{\"target_url\":\"https://a.example/1\",\"slug\":\"download\"}\n"
                 + "{\"target_url\":\"https://a.example/2\",\"tags\":[" + tags + "]}\n"
-                + "{\"target_url\":\"https://a.example/3\",\"slug\":\"abcdefgh\"}\n"
+                + "{\"target_url\":\"https://a.example/3\",\"slug\":\"ab\"}\n"
                 + "{\"target_url\":\"https://a.example/4\",\"slug\":\"static\"}\n"
                 + "{\"target_url\":\"https://a.example/5\",\"starts_at\":\"2026-12-24T00:00:00Z\",\"expires_at\":\"2026-12-01T00:00:00Z\"}\n"
                 + "{\"target_url\":\"https://a.example/6\",\"routing_rules\":[{\"id\":\"ios\",\"when\":{\"platform\":[\"ios\"]},\"then\":{\"action\":\"web\",\"url\":\"https://a.example/i\"}}]}\n"
@@ -358,9 +358,7 @@ public sealed class LinkImportReportTests
         List<JsonObject> results = Results(cli);
         Assert.Equal(["valid", "invalid", "invalid", "invalid", "invalid", "invalid", "invalid", "invalid"], results.Select(result => (string)result["status"]!));
         Assert.Equal("A link may carry at most 32 tags; this row has 33 with its template.", (string?)results[1]["detail"]);
-        Assert.Equal(
-            "A custom slug must be 3 to 7 characters, or at least 9, so that it cannot be confused with a generated one.",
-            (string?)results[2]["detail"]);
+        Assert.Equal("A custom slug must be 3 to 64 characters.", (string?)results[2]["detail"]);
         Assert.Equal("That slug is reserved by the engine and cannot be used for a link.", (string?)results[3]["detail"]);
         Assert.Equal("The expiry must be later than the activation instant.", (string?)results[4]["detail"]);
         Assert.StartsWith("The routing rules are not valid: ", (string?)results[5]["detail"], StringComparison.Ordinal);

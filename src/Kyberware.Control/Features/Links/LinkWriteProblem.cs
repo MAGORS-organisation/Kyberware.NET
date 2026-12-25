@@ -17,6 +17,11 @@ internal static class LinkWriteProblem
     /// <summary>The most field messages one bulk line lists in its detail.</summary>
     internal const int MaxBulkFieldErrors = 10;
 
+    /// <summary>What <see cref="LinkWriteError.Quarantined"/> tells the tenant of the link.</summary>
+    internal const string QuarantinedDetail =
+        "The link was withdrawn after an abuse report or a failed safety check. It cannot be changed, archived or "
+        + "deleted until an operator of this instance releases it.";
+
     /// <summary>Maps a failure onto its stable problem type.</summary>
     /// <param name="error">The failure.</param>
     /// <returns>One of the identifiers on <see cref="ProblemCodes"/>.</returns>
@@ -31,6 +36,7 @@ internal static class LinkWriteProblem
         LinkWriteError.LinkNotFound => ProblemCodes.Base + "not-found",
         LinkWriteError.Conflict => ProblemCodes.WriteConflict,
         LinkWriteError.TooLarge => ProblemCodes.LinkTooLarge,
+        LinkWriteError.Quarantined => ProblemCodes.LinkQuarantined,
         LinkWriteError.Validation => ProblemCodes.ValidationFailed,
         LinkWriteError.None => ProblemCodes.ValidationFailed,
         _ => ProblemCodes.ValidationFailed,
@@ -58,6 +64,10 @@ internal static class LinkWriteProblem
             LinkWriteError.Conflict => KyberwareProblem.Conflict(
                 ProblemCodes.WriteConflict,
                 "The link changed since it was read.",
+                detail),
+            LinkWriteError.Quarantined => KyberwareProblem.Conflict(
+                ProblemCodes.LinkQuarantined,
+                "The link is quarantined.",
                 detail),
             LinkWriteError.TooLarge => KyberwareProblem.Create(
                 StatusCodes.Status422UnprocessableEntity,

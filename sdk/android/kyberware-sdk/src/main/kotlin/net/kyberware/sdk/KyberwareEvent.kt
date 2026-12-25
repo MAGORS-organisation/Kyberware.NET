@@ -6,7 +6,8 @@ package net.kyberware.sdk
  * @property wireName the exact string sent as `type`.
  * @property requiresAnalyticsConsent whether [KyberwareClient.track] drops the event without
  * [KyberwareConsent.analytics]. `link_open` is exempt: the engine records a direct open as first party
- * measurement of the link itself, no identifier crosses a context, and the report is required.
+ * measurement of the link itself, no identifier crosses a context, and the report is required. The engine
+ * does not record it when the consent mode of the tenant or of the domain of the link is `off`.
  */
 public enum class KyberwareEventType(
     public val wireName: String,

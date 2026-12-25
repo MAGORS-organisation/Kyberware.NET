@@ -620,7 +620,7 @@
           "Links"
         ],
         "summary": "Applies a partial change.",
-        "description": "Only the supplied fields change. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision.",
+        "description": "Only the supplied fields change. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision. A quarantined link cannot be changed: the answer is 409 with the type link-quarantined.",
         "operationId": "UpdateLink",
         "parameters": [
           {
@@ -712,7 +712,7 @@
           "Links"
         ],
         "summary": "Removes a link created by mistake.",
-        "description": "A link with an abuse report stays until every report is rejected or resolved.",
+        "description": "A link with an abuse report stays until every report is rejected or resolved. A quarantined link cannot be deleted: the answer is 409 with the type link-quarantined.",
         "operationId": "DeleteLink",
         "parameters": [
           {
@@ -768,7 +768,7 @@
           "Links"
         ],
         "summary": "Switches a link off without removing it.",
-        "description": "The slug stays reserved and the history stays readable. A link withdrawn for abuse is quarantined instead, which is a different operation with a different answer.",
+        "description": "The slug stays reserved and the history stays readable. A link withdrawn for abuse is quarantined instead, which is a different operation with a different answer. A quarantined link cannot be archived: the answer is 409 with the type link-quarantined.",
         "operationId": "ArchiveLink",
         "parameters": [
           {
@@ -804,6 +804,16 @@
           },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2887,7 +2897,7 @@
           "SDK"
         ],
         "summary": "Recovers the click context of a fresh installation.",
-        "description": "Called once on the first launch after an install. Answers with the strategy that produced the match and how much to trust it; an unmatched install is a 200 with matched=false, not an error. Limited to five calls an hour per install_id, and to 600 calls a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:ResolvePerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After.",
+        "description": "Called once on the first launch after an install. Answers with the strategy that produced the match and how much to trust it; an unmatched install is a 200 with matched=false, not an error. Limited to five calls an hour per install_id, and to 600 calls a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:ResolvePerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing is read or stored, and the answer is matched=false with a non-zero expires_in.",
         "operationId": "ResolveInstall",
         "requestBody": {
           "content": {
@@ -3031,7 +3041,7 @@
           "SDK"
         ],
         "summary": "Records a batch of client events, link opens included.",
-        "description": "Batched, at most 100 events per request. The link_open event is what makes a direct open through a verified Universal or App Link measurable at all: the operating system opens the application without any request reaching the engine, so without this report the most successful campaigns are the most under-counted. A link_open whose URL resolves to one of the caller's links creates a direct_open attribution with confidence 1.00. Each event counts against two limits: a bucket per install_id (120 events, refilled at 60 a minute), and 6,000 events a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:EventsPerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After.",
+        "description": "Batched, at most 100 events per request. The link_open event is what makes a direct open through a verified Universal or App Link measurable at all: the operating system opens the application without any request reaching the engine, so without this report the most successful campaigns are the most under-counted. A link_open whose URL resolves to one of the caller's links creates a direct_open attribution with confidence 1.00. Each event counts against two limits: a bucket per install_id (120 events, refilled at 60 a minute), and 6,000 events a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:EventsPerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing is stored, and each event counts as rejected. A link_open on a link of a domain whose own consent mode is off is rejected too, also when the link is switched off or expired.",
         "operationId": "RecordSdkEvents",
         "requestBody": {
           "content": {
@@ -3102,8 +3112,8 @@
         "tags": [
           "SDK"
         ],
-        "summary": "Issues the six characters an interstitial page shows the user.",
-        "description": "The deterministic iOS attribution path. The edge has just written a click event and exchanges its identifier for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else.",
+        "summary": "Exchanges a click identifier for a claim code, for a page of your own server.",
+        "description": "For a server that shows the code on a page of its own; the edge issues the codes of its interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave the attribution consent. It is exchanged for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else. The code belongs to the link of the stored click; link_id counts only while the click is not stored. Without the consent mode full, of the tenant and of the domain of the link, the answer is a 400 with the reason consent_mode. When no link is found, the strictest consent mode among the domains of the tenant decides. The edge stores a click shortly after the redirect, normally in less than a second. If your domains have different consent modes, send link_id, or call the route again after a second.",
         "operationId": "IssueClaimCode",
         "requestBody": {
           "content": {
@@ -3138,6 +3148,26 @@
           },
           "401": {
             "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4928,7 +4958,7 @@
               "null",
               "string"
             ],
-            "description": "Custom slug. Omit to have one generated (8 base62 characters). A custom\r\n            slug must be distinguishable from the generated shape, so 3 to 7 or 9 or more characters."
+            "description": "Custom slug, 3 to 64 characters of `a-z`, `0-9`, `-` and `_`. Omit to\r\n            have one generated (8 base62 characters)."
           },
           "title": {
             "type": [
@@ -5489,10 +5519,10 @@
               "null",
               "string"
             ],
-            "description": "Link the click belongs to, as a string because the value is a 64 bit identifier."
+            "description": "Link the click belongs to, as a string because the value is a 64 bit identifier. It\r\n    counts only while the click is not stored: a stored click knows its link."
           }
         },
-        "description": "Body of `POST /v1/claim-codes`: the interstitial page asking for the six characters it will\r\nshow the user (S3)."
+        "description": "Body of `POST /v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
       },
       "JsonElement": { },
       "JsonWebKey": {
@@ -6647,7 +6677,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Stable identifier of the rule, unique within the link. It is written to the click stream as\r\nstring RoutingDecision.MatchedRuleId, so renaming it breaks historical reports."
+            "description": "Stable identifier of the rule, unique within the link. The simulator names the rule that matched by it\r\n(`matched_rule_id`), and the CLI client addresses a rule by it. A click event does not store it."
           },
           "when": {
             "oneOf": [

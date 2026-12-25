@@ -8,7 +8,8 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 /// <summary>
 /// After an import stopped, looks up the rows whose result is unknown and that name their own slug: a
 /// link with that slug on that domain, created no earlier than the batch was answered (less a margin),
-/// was created by the import. Rows with generated slugs cannot be settled this way.
+/// was created by the import. Rows with generated slugs cannot be settled this way. For the rows that stay
+/// unknown in an export, <see cref="FirebaseImport.SkipExistingAsync"/> does it again when the import is resumed.
 /// </summary>
 /// <remarks>
 /// The margin keeps a slug that existed before the import from counting as created by it, while the
@@ -38,20 +39,12 @@ internal static class UnknownRowSettler
         ArgumentNullException.ThrowIfNull(api);
         ArgumentNullException.ThrowIfNull(rows);
 
-        foreach (ImportRow row in rows)
+        foreach (ImportRow row in rows.Where(row => row.Status == ImportRowResult.Unknown))
         {
-            if (!string.Equals(row.Status, ImportRowResult.Unknown, StringComparison.Ordinal)
-                || row.CustomSlug is not { } custom
-                || row.DomainId is not Guid domainId
-                || !SlugPolicy.TryNormalize(custom, out string slug))
-            {
-                continue;
-            }
-
             LinkResponse? found;
             try
             {
-                found = await FindAsync(api, slug, domainId, cancellationToken);
+                found = await FindAsync(api, row, cancellationToken);
             }
             catch (KyberwareApiException)
             {
@@ -69,14 +62,21 @@ internal static class UnknownRowSettler
         }
     }
 
-    /// <summary>Finds the link with a slug on a domain.</summary>
+    /// <summary>Finds the link that has the slug of a row on the domain of the row.</summary>
     /// <param name="api">The API client.</param>
-    /// <param name="slug">The normalized slug.</param>
-    /// <param name="domainId">The domain.</param>
+    /// <param name="row">The row, with its domain.</param>
     /// <param name="cancellationToken">Cancels the requests.</param>
-    /// <returns>The link, or <see langword="null"/> when there is none.</returns>
-    private static async Task<LinkResponse?> FindAsync(KyberwareApiClient api, string slug, Guid domainId, CancellationToken cancellationToken)
+    /// <returns>The link, or <see langword="null"/> when there is none or the row names no slug of its own.</returns>
+    public static async Task<LinkResponse?> FindAsync(KyberwareApiClient api, ImportRow row, CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(api);
+        ArgumentNullException.ThrowIfNull(row);
+
+        if (row.CustomSlug is not { } custom || row.DomainId is not Guid domainId || !SlugPolicy.TryNormalize(custom, out string slug))
+        {
+            return null;
+        }
+
         LinkQuery query = new() { Search = slug, DomainId = domainId };
         int pages = 0;
         await foreach (LinkPage page in LinkPages.ReadAsync(api, query, () => LinkApi.MaxPageSize, cancellationToken))

@@ -145,7 +145,6 @@ public sealed class PrimitivesPropertyTests
             Assert.True(SlugPolicy.TryNormalize(slug, out string again));
             Assert.Equal(slug, again);
             Assert.False(SlugPolicy.IsReserved(slug));
-            Assert.False(SlugPolicy.LooksGenerated(slug));
         });
     }
 

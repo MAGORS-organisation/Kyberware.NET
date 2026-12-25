@@ -222,7 +222,10 @@ export interface KyberwareConfig {
    * `consent.attribution`, and only when a `dl_cid` is actually present.
    */
   readonly readUrlParams?: boolean;
-  /** Call {@link KyberwareClient.resolve} once during `createKyberware`. Default `false`. */
+  /**
+   * Call {@link KyberwareClient.resolve} once during `createKyberware`. Default `false`. It has an
+   * effect only when the attribution consent is already given at that moment.
+   */
   readonly autoResolve?: boolean;
   /** Smart banner configuration. Omit to skip the banner entirely. */
   readonly smartBanner?: SmartBannerOptions;
@@ -251,7 +254,10 @@ export interface KyberwareConfig {
 export interface KyberwareClient {
   /** SDK version string. */
   readonly version: string;
-  /** Ask the engine which link brought this browser here. */
+  /**
+   * Ask the engine which link brought this browser here. Without attribution consent it answers at
+   * once without a match and sends nothing: call it again after the visitor agrees.
+   */
   resolve(options?: ResolveOptions): Promise<ResolveResult>;
   /** Register an indexed S2 login hint for O(1) reconciliation after install. */
   recordLoginHint(options: LoginHintOptions): Promise<LoginHintResult>;

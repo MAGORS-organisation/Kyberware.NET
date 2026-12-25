@@ -42,7 +42,7 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **Install referrer** | Odkazovač inštalácie | A signed metadata string from Google Play that deterministically identifies the click that initiated an Android app install. | Play referrer, store token |
 | **Login hint** | Prihlasovacia nápoveda | A temporary identifier recorded by the web SDK before user registration that matches a web click to a subsequent app sign-in. | Auth hint, user match key |
 | **Probabilistic match** | Pravdepodobnostné párovanie | A heuristic attribution method that connects a click to an install through shared device signals when deterministic tokens are absent. | Fingerprinting, heuristic match |
-| **Consent mode** | Režim súhlasu | A tenant privacy setting (`off`, `aggregate_only`, or `full`) that controls whether Kyberware stores visitor signals for individual install matching. | Privacy level, GDPR mode |
+| **Consent mode** | Režim súhlasu | A tenant privacy setting (`off`, `aggregate_only`, or `full`) that controls which data about visitors and app installations Kyberware stores, and whether it matches a click to an installation. | Privacy level, GDPR mode |
 
 ---
 

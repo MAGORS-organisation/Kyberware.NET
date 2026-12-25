@@ -10,10 +10,10 @@ namespace Kyberware.Persistence.Repositories;
 /// <remarks>
 /// <para>
 /// A slug is a 47 bit counter value pushed through a keyed Feistel permutation. Because the
-/// permutation is a bijection, every counter value produces exactly one slug and a collision is
-/// structurally impossible — creating a link never needs a retry loop, and never needs to ask the
-/// database whether a slug is free. What remains is handing out counter values, and doing that one
-/// at a time would put a round trip on every link creation.
+/// permutation is a bijection, every counter value produces exactly one slug, and no two values
+/// produce the same one. The caller still looks each slug up, because links compare slugs without
+/// letter case and a custom slug can have the spelling of any generated one. What remains is handing
+/// out counter values, and doing that one at a time would add a round trip to every link creation.
 /// </para>
 /// <para>
 /// This class claims a range once and then mints from memory. Values left unused when a process

@@ -414,8 +414,8 @@ public sealed class LinkRepository
     }
 
     /// <summary>
-    /// Deletes a link of the tenant in scope, with its revisions, unless it has an abuse report that is not
-    /// closed.
+    /// Deletes a link of the tenant in scope, with its revisions, unless it is quarantined or has an abuse report
+    /// that is not closed.
     /// </summary>
     /// <param name="id">The link identifier.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -439,11 +439,17 @@ public sealed class LinkRepository
             {
                 Link? link = await _db.Links
                     .FromSql($"SELECT * FROM links WHERE tenant_id = {_db.TenantFilterValue} AND id = {id} FOR UPDATE")
+                    .IncludeSoftDeleted()
                     .FirstOrDefaultAsync(token);
 
                 if (link is null)
                 {
                     return LinkRemoval.NotFound;
+                }
+
+                if (link.QuarantinedAt is not null)
+                {
+                    return LinkRemoval.Quarantined;
                 }
 
                 if (await HasOpenAbuseReportAsync(id, token))

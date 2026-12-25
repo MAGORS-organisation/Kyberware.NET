@@ -65,7 +65,10 @@ public static class ProblemCodes
     /// <summary>The claim code is unknown, already consumed or past its TTL.</summary>
     public const string ClaimCodeInvalid = Base + "claim-code-invalid";
 
-    /// <summary>The link is quarantined following an abuse report.</summary>
+    /// <summary>
+    /// The link is quarantined after an abuse report or a failed safety check. Its tenant can read it, but not
+    /// change, archive or delete it, until an operator releases it.
+    /// </summary>
     public const string LinkQuarantined = Base + "link-quarantined";
 
     /// <summary>A dependency the request needs is unavailable; the caller may retry.</summary>

@@ -169,30 +169,20 @@ public sealed class SlugPolicyTests
         Assert.False(SlugPolicy.IsValidCustom("abuse"));
     }
 
-    // ---------------------------------------------------------------- generated shape
+    // ---------------------------------------------------------------- custom slugs
 
     [Theory]
-    [InlineData("dxlGgaI3", true)]
-    [InlineData("00000000", true)]
-    [InlineData("zzzzzzzz", true)]
-    [InlineData("aB3xY9k2", true)]
-    [InlineData("dxlGgaI", false)]      // seven characters
-    [InlineData("dxlGgaI33", false)]    // nine characters
-    [InlineData("dxlGga-3", false)]     // hyphen is not base62
-    [InlineData("dxlGga_3", false)]     // underscore is not base62
-    [InlineData("", false)]
-    public void LooksGenerated_IsExactlyEightBase62Characters(string slug, bool expected)
+    [InlineData("download")]
+    [InlineData("facebook")]
+    [InlineData("whatsapp")]
+    [InlineData("abcd1234")]
+    [InlineData("20261224")]
+    public void IsValidCustom_EightLettersOrDigits_IsAccepted(string slug)
     {
-        Assert.Equal(expected, SlugPolicy.LooksGenerated(slug));
-        Assert.Equal(8, SlugPolicy.GeneratedLength);
-    }
-
-    [Fact]
-    public void IsValidCustom_SlugShapedLikeAGeneratedOne_IsRefused()
-    {
-        // Otherwise a customer could squat on the address space the slug generator will hand out.
-        Assert.True(SlugPolicy.LooksGenerated("abcd1234"));
-        Assert.False(SlugPolicy.IsValidCustom("abcd1234"));
+        // A generated slug has the same shape. It does not need protection here: the control plane looks
+        // each generated slug up and takes the next one when a link of the domain already has it.
+        Assert.Equal(SlugPolicy.GeneratedLength, slug.Length);
+        Assert.True(SlugPolicy.IsValidCustom(slug));
     }
 
     [Theory]
@@ -200,7 +190,7 @@ public sealed class SlugPolicyTests
     [InlineData("ab", false)]                       // shorter than MinCustomLength
     [InlineData("abc", true)]
     [InlineData("black-friday-2026", true)]
-    [InlineData("nine-char", true)]                 // nine characters, distinguishable from generated
+    [InlineData("nine-char", true)]
     [InlineData("with space", false)]
     [InlineData("Promo", false)]                    // uppercase must be normalised first
     [InlineData("", false)]

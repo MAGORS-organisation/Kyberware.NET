@@ -274,10 +274,7 @@ internal sealed class LinkCreateCommand
         {
             if (!app.DomainIds.Contains(created.DomainId))
             {
-                context.Output.Warning(
-                    "App " + TerminalText.Reveal(app.BundleId) + " (" + app.Platform + ") is not paired with " + created.Host
-                        + ", so that domain does not open it. Pair them with `kyberware apps edit " + AppDisplay.Reference(app, null)
-                        + " --add-domain " + created.Host + "`.");
+                context.Output.Warning(AppDisplay.NotPairedWarning(app, created.Host));
             }
         }
 

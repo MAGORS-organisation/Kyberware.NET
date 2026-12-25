@@ -138,6 +138,22 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         Assert.Equal(HttpStatusCode.Created, first.StatusCode);
         Assert.Equal(HttpStatusCode.Created, second.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, third.StatusCode);
+
+        // The CLI client branches on this type.
+        using JsonDocument problem = JsonDocument.Parse(await third.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.RateLimited, problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal(
+            2L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM audit_log WHERE action = $1", [CreateWebhook.AuditAction], Ct));
+
+        // A removed webhook keeps its row for the delivery history and takes no place.
+        using JsonDocument created = JsonDocument.Parse(await first.Content.ReadAsStringAsync(Ct));
+        using HttpResponseMessage removed = await fixture.Key.DeleteAsync(
+            client, "/api/v1/webhooks/" + created.RootElement.GetProperty("id").GetString(), Ct);
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        using HttpResponseMessage next = await fixture.Key.PostRawAsync(client, "/api/v1/webhooks", body, Ct);
+        Assert.Equal(HttpStatusCode.Created, next.StatusCode);
     }
 
     [RequiresDockerFact]

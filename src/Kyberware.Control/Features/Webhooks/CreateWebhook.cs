@@ -38,7 +38,6 @@ public static class CreateWebhook
     /// <param name="request">The requested subscription.</param>
     /// <param name="context">The request, for the authenticated caller.</param>
     /// <param name="webhooks">Subscription storage.</param>
-    /// <param name="store">Tenant scoped reads, for the quota check.</param>
     /// <param name="secrets">Protector of the shared secret.</param>
     /// <param name="keys">Webhook signing keys, so the response can name the published key.</param>
     /// <param name="audit">Audit trail.</param>
@@ -51,7 +50,6 @@ public static class CreateWebhook
         CreateWebhookRequest request,
         HttpContext context,
         WebhookRepository webhooks,
-        WebhookDeliveryStore store,
         WebhookSecretProtector secrets,
         WebhookSigningKeys keys,
         AuditLogWriter audit,
@@ -62,7 +60,6 @@ public static class CreateWebhook
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(webhooks);
-        ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(secrets);
         ArgumentNullException.ThrowIfNull(keys);
         ArgumentNullException.ThrowIfNull(audit);
@@ -97,19 +94,6 @@ public static class CreateWebhook
             return KyberwareProblemResults.ValidationFailed("The subscription could not be registered.", errors);
         }
 
-        int existing = await store.CountAsync(cancellationToken);
-
-        if (existing >= current.MaxSubscriptionsPerTenant)
-        {
-            // A soft quota: it blocks creating another subscription and never
-            // blocks a delivery of one that already exists.
-            return KyberwareProblemResults.Conflict(
-                ProblemCodes.RateLimited,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"This tenant already has {existing} active webhook subscriptions, which is the configured maximum."));
-        }
-
         // Read before anything is stored: a failure after that would leave a subscription whose secret
         // nobody has seen.
         string signingKeyId = (await keys.GetSignerAsync(cancellationToken)).KeyId;
@@ -130,20 +114,35 @@ public static class CreateWebhook
 
         // The audit entry names the destination host and the event types, never the secret and
         // never an end user identifier.
-        _ = await audit.RecordAsync(
-            token => webhooks.AddSubscriptionAsync(subscription, token),
-            stored => AdministrativeAudit.Entry(
-                RequestActor.FromPrincipal(context.User),
-                AuditAction,
-                AuditActions.WebhookSubject,
-                stored.Id.ToString(),
-                new Dictionary<string, string>(StringComparer.Ordinal)
-                {
-                    ["url_host"] = HostOf(stored.Url),
-                    ["event_types"] = string.Join(",", eventTypes),
-                    ["is_active"] = stored.IsActive ? "true" : "false",
-                }),
+        WebhookSubscription? added = await audit.RecordAsync(
+            token => webhooks.AddSubscriptionAsync(subscription, current.MaxSubscriptionsPerTenant, token),
+            stored => stored is null
+                ? null
+                : AdministrativeAudit.Entry(
+                    RequestActor.FromPrincipal(context.User),
+                    AuditAction,
+                    AuditActions.WebhookSubject,
+                    stored.Id.ToString(),
+                    new Dictionary<string, string>(StringComparer.Ordinal)
+                    {
+                        ["url_host"] = HostOf(stored.Url),
+                        ["event_types"] = string.Join(",", eventTypes),
+                        ["is_active"] = stored.IsActive ? "true" : "false",
+                    }),
             cancellationToken);
+
+        if (added is null)
+        {
+            CryptographicOperations.ZeroMemory(secret);
+
+            // A soft quota: it blocks creating another subscription and never
+            // blocks a delivery of one that already exists.
+            return KyberwareProblemResults.Conflict(
+                ProblemCodes.RateLimited,
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"This tenant has the configured maximum of {current.MaxSubscriptionsPerTenant} active webhook subscriptions."));
+        }
 
         WebhookCreatedResponse response = new()
         {
