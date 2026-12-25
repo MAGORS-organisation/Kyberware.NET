@@ -414,7 +414,35 @@ The entries below give the details.
 - **Control plane (`kyberware-control`), log events:** the event for a direct open (level `Debug`) has
   the number 5303. Before, it had the number 5401, as the warning that the rate limits cannot use
   Valkey.
-- TODO edge
+- **Edge node (`kyberware-edge`), Valkey that is stopped or does not answer:**
+  - A visitor does not wait for a stopped Valkey anymore. Before, a short link that was not in the memory of
+    the edge node took about 12 seconds, and a page up to 24 seconds. Now the edge node reads it from
+    PostgreSQL at once.
+  - When Valkey hangs, a visitor waits for about one second at most, and only until the edge node gives up the
+    connection. Before, each visitor waited for 5 to 24 seconds, also for a short link in the memory of the
+    edge node, and some visitors got `500`.
+  - The edge node waits for one answer of the shared cache for 0.2 seconds at most, and for 0.5 seconds for the
+    rate limits, the consent form and the messages about changes. A larger `asyncTimeout` or `syncTimeout` in
+    `ConnectionStrings__Valkey` does not change this. If an answer of your Valkey takes longer than 0.2 seconds,
+    the edge node does not use the shared cache. Above 0.5 seconds, the consent form answers `503`, and a change
+    applies only when the cached entry expires.
+  - An edge node that starts while Valkey hangs is ready after 5 to 8 seconds. Before, it took 17 seconds.
+- **Edge node (`kyberware-edge`), changes that did not reach an edge node:**
+  - When one tenant changed thousands of domains, or repeated such a change, an edge node could lose the changes
+    of other tenants, and the log did not say so. The old values, for example the old consent mode, stayed in
+    use for up to 10 minutes. Now a repeated change does not take a second place in the queue. When more than
+    4,096 different changes wait, the edge node drops all its cached entries, at most once in 5 seconds, and
+    writes a warning.
+  - With a PostgreSQL read replica (`ConnectionStrings__PostgresRead`), a visitor who came before the replica had
+    a change brought the old values back into the cache, for all edge nodes and for up to 10 minutes, also after
+    a quarantine or a stricter consent mode. Now the edge node drops the entries a second time, 3 to 6 seconds
+    later. When the replica is more than 3 seconds behind, the old values can still stay for up to 10 minutes,
+    so monitor its delay.
+  - An edge node that started without Valkey handled each change several times when Valkey was back. Now it
+    handles each change once.
+- **Control plane (`kyberware-control`), Valkey that hangs:** a request does not get `500` anymore when the control
+  plane gives up a connection to Valkey that does not answer. The rate limits then use the counters of the
+  replica, and login hints come from PostgreSQL.
 - **Edge node (`kyberware-edge`), crash during a change of the GeoIP database:** the edge node does not stop
   anymore when you overwrite the database file in place, for example with `cp`. In `1.0.0-a2`, a visitor who
   came while you copied the file ended the process of the edge node. After the copy, the country of a visitor

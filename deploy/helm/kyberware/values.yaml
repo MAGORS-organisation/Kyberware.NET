@@ -148,6 +148,8 @@ externalPostgres:
   # ConnectionStrings:PostgresRead — the edge moves link lookups and well-known reads to this
   # replica. Empty = the edge reads the primary.
   # Point it at a read-only service (CloudNativePG `<cluster>-ro`, RDS reader endpoint, ...).
+  # Monitor its delay: when it is more than 3 s behind, an old value can stay in use for up to
+  # edge.config.cache.l2Minutes after a change.
   readConnectionString: ""
 
 # ... or bundled (evaluation only: bitnami/postgresql subchart, see Chart.yaml).

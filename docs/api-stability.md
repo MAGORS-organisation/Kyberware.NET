@@ -17,7 +17,7 @@ client now, follow the conventions in section 3, and read section 4 for the inte
 | Problem types (`https://kyberware.net/problems/*`) and their extension members | [OpenAPI document](../src/Kyberware.Control/openapi/kyberware-control.json) |
 | Webhooks: the event types, the payloads, and the headers `Kyberware-Signature`, `Kyberware-Alg`, and `Kyberware-Event` | [JSON schemas](../tests/Kyberware.ContractTests/Contracts) |
 | Public routes of the edge node: `/{slug}`, `/{slug}/qr`, and the association files, with the query parameters below | [docs/arch.md](arch.md) |
-| Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, and the keys in the `appsettings.json` file of each service | These files |
+| Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
 
 The edge node has these query parameters:
 
@@ -132,7 +132,7 @@ The OpenAPI document must also be complete before `1.0.0-b1`:
 - the query parameters of the analytics routes: `from`, `to`, `grain`, `link_id`, `campaign_id`, `country`, `platform`,
   `include_bots`, and `limit`;
 - the credential that each route needs;
-- the answers `401`, `403`, `409`, `413`, `429`, and `503` of each route that can give them;
+- the answers `400`, `401`, `403`, `409`, `413`, `429`, and `503` of each route that can give them;
 - the header `Idempotency-Key`, and the headers `Retry-After` and `Idempotency-Replayed` of the answers;
 - the permitted values, for example of `role`, `status`, and `consent_mode`;
 - the extension members of a problem document, for example `errors`, `reason`, and `trace_id`.
