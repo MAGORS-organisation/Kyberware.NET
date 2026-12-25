@@ -9,22 +9,21 @@ using Microsoft.Extensions.Options;
 namespace Kyberware.Edge.Clients;
 
 /// <summary>
-/// Background job that notices a replaced GeoLite2 file and asks
+/// Background job that notices a replaced GeoIP database and asks
 /// <see cref="MaxMindGeoIpResolver"/> to swap the reader.
 /// </summary>
 /// <remarks>
 /// <para>
 /// It watches, it does not download. No outbound third-party call is allowed from anything the
-/// resolve path depends on, and the database is exactly that; fetching a new edition belongs to the
-/// deployment — a <c>geoipupdate</c> sidecar, a cron job, a re-mounted volume — and this loop's whole
-/// job is to make the process pick the new file up without a restart.
+/// resolve path depends on, and the database is exactly that; the control plane downloads it
+/// (<c>GeoIpUpdateWorker</c>), or the operator puts a new file there, and this loop's whole job is to
+/// make the process pick the new file up without a restart.
 /// </para>
 /// <para>
-/// A file system watcher would react faster and would also fire several times while a multi-hundred
-/// megabyte file is being written, which is how a reader ends up opened on a half-written database. A
-/// timer that compares length and last-write time sees the file only after the writer has finished
-/// with it, and a refresh interval measured in tens of minutes is the right resolution for data that
-/// is published twice a week.
+/// A timer and not a file system watcher, because a watcher sees nothing when a different machine writes
+/// to a shared volume. One look is one call to the file system, so the interval can be short: the data is
+/// published twice a week, but the first database of a new installation should not wait for an hour. A
+/// file that is half written does not open, and the next look tries it again.
 /// </para>
 /// </remarks>
 public sealed partial class GeoIpDatabaseRefresher : BackgroundService

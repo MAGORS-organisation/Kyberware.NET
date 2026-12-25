@@ -15,15 +15,21 @@ using Microsoft.Extensions.Options;
 namespace Kyberware.Edge.Clients;
 
 /// <summary>
-/// Offline geographic lookup over a memory-mapped MaxMind GeoLite2 or GeoIP2 database.
+/// Offline geographic lookup over a MaxMind GeoLite2 or GeoIP2 database that is held in memory.
 /// </summary>
 /// <remarks>
 /// <para>
 /// One constraint shapes this class: the resolve path makes no outbound third-party
-/// call, geographic lookup included. The database is therefore a local file, opened once at start-up
-/// in <see cref="FileAccessMode.MemoryMapped"/> mode so that the operating system pages the parts
-/// actually consulted into memory and shares them between worker processes, and a lookup is a tree
-/// walk over that mapping with no allocation beyond the response object.
+/// call, geographic lookup included. The database is therefore a local file, read once at start-up,
+/// and a lookup is a tree walk with no allocation beyond the response object.
+/// </para>
+/// <para>
+/// The file is copied into memory (<see cref="FileAccessMode.Memory"/>) and not mapped. A mapping stays
+/// tied to the file. While somebody overwrites the file in place, as <c>cp</c> does, or when a file
+/// server drops the replaced file, a lookup touches a page that is gone and the runtime ends the
+/// process; no exception handler can stop that. After the copy, the reader still has the layout of the
+/// old file and finds wrong countries. A private copy costs the size of the file, and twice that for one
+/// refresh interval after a reload.
 /// </para>
 /// <para>
 /// A missing, unreadable or corrupt database is not an error condition. Country stays
@@ -33,15 +39,16 @@ namespace Kyberware.Edge.Clients;
 /// fails because a data file was replaced badly would be a self-inflicted outage.
 /// </para>
 /// <para>
-/// Refreshing the file itself is a deployment concern — a sidecar, a cron job, a mounted volume —
-/// because downloading it would be an outbound call, which is ruled out. What this class does is notice
-/// that the file on disk was replaced and swap the reader, which
+/// Refreshing the file itself is not done here, because downloading it would be an outbound call, which
+/// is ruled out: the control plane does it (<c>GeoIpUpdateWorker</c>), or the operator. What this class
+/// does is notice that the file on disk was replaced and swap the reader, which
 /// <see cref="GeoIpDatabaseRefresher"/> asks it to do on a timer.
 /// </para>
 /// </remarks>
 public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
 {
     /// <summary>Value of <c>Kyberware:Edge:GeoIp:Provider</c> that selects this resolver.</summary>
+    /// <remarks>The name is older than the change from a mapping to a copy. It is configuration, so it stays.</remarks>
     public const string ProviderName = "MaxMindMmap";
 
     private readonly GeoIpOptions _options;
@@ -51,6 +58,7 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
 
     private volatile Database? _current;
     private Database? _retired;
+    private string? _reportedProblem;
     private bool _disposed;
 
     /// <summary>
@@ -142,10 +150,10 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
     /// </para>
     /// <para>
     /// The reader being replaced is not disposed here. A request that started before the swap may
-    /// still be walking the old mapping, and disposing it underneath would turn a routine refresh
+    /// still be reading the old data, and disposing it underneath would turn a routine refresh
     /// into a burst of failed lookups. It is held in <c>_retired</c> instead and disposed by the
-    /// <em>next</em> reload, which is at least one refresh interval later — far longer than any
-    /// request lives.
+    /// <em>next</em> call, which is at least one refresh interval later — far longer than any
+    /// request lives — and which releases its memory whether the file changed again or not.
     /// </para>
     /// </remarks>
     public bool Reload()
@@ -204,6 +212,9 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
                         "geographic data.")]
     private bool ReloadCore(string path)
     {
+        _retired?.Dispose();
+        _retired = null;
+
         FileInfo file;
 
         try
@@ -212,14 +223,22 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
 
             if (!file.Exists)
             {
-                EdgeLog.GeoIpUnavailable(_logger, path);
+                if (IsNewProblem("missing"))
+                {
+                    EdgeLog.GeoIpUnavailable(_logger, path);
+                }
+
                 _metrics.SetGeoIpAvailable(_current is not null);
                 return false;
             }
         }
         catch (Exception exception)
         {
-            EdgeLog.GeoIpLoadFailed(_logger, path, exception);
+            if (IsNewProblem(exception.GetType().Name))
+            {
+                EdgeLog.GeoIpLoadFailed(_logger, path, exception);
+            }
+
             _metrics.SetGeoIpAvailable(_current is not null);
             return false;
         }
@@ -228,6 +247,7 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
 
         if (existing is not null && existing.Matches(file))
         {
+            _reportedProblem = null;
             _metrics.SetGeoIpAvailable(true);
             return false;
         }
@@ -236,26 +256,36 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
 
         try
         {
-            reader = new DatabaseReader(path, FileAccessMode.MemoryMapped);
+            reader = new DatabaseReader(path, FileAccessMode.Memory);
 
             string databaseType = reader.Metadata.DatabaseType;
+            var built = new DateTimeOffset(reader.Metadata.BuildDate, TimeSpan.Zero);
+
+            if (!Database.IsSupported(databaseType))
+            {
+                // Every lookup in it would throw, and the metric would still say that geography works.
+                throw new InvalidDataException(
+                    $"A {databaseType} database has no country that the edge node can read. Use a City or a Country edition.");
+            }
+
             var opened = new Database(reader, databaseType, file.Length, file.LastWriteTimeUtc);
 
             reader = null;
 
-            _retired?.Dispose();
             _retired = existing;
             _current = opened;
+            _reportedProblem = null;
 
             _metrics.SetGeoIpAvailable(true);
+            _metrics.SetGeoIpBuilt(built);
 
             if (existing is null)
             {
-                EdgeLog.GeoIpLoaded(_logger, path, databaseType);
+                EdgeLog.GeoIpLoaded(_logger, path, databaseType, built);
             }
             else
             {
-                EdgeLog.GeoIpReloaded(_logger, path);
+                EdgeLog.GeoIpReloaded(_logger, path, databaseType, built);
             }
 
             return true;
@@ -264,13 +294,33 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
         {
             reader?.Dispose();
 
-            EdgeLog.GeoIpLoadFailed(_logger, path, exception);
+            if (IsNewProblem(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{exception.GetType().Name} {file.Length} {file.LastWriteTimeUtc.Ticks}")))
+            {
+                EdgeLog.GeoIpLoadFailed(_logger, path, exception);
+            }
 
             // The previously loaded database, if any, keeps serving. A replacement that turned out to
             // be truncated must not take working geographic data away with it.
             _metrics.SetGeoIpAvailable(_current is not null);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Whether a problem differs from the one that was logged last. A file that stays missing or broken
+    /// is looked at every few minutes, and one line about it is enough until the file is good again.
+    /// </summary>
+    private bool IsNewProblem(string problem)
+    {
+        if (string.Equals(_reportedProblem, problem, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        _reportedProblem = problem;
+        return true;
     }
 
     /// <summary>Performs one lookup, turning every failure into "unknown".</summary>
@@ -362,7 +412,7 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
             // GeoLite2-City and GeoIP2-City expose subdivisions and city names; the Country editions do
             // not, and asking one of them for a city throws rather than returning nothing. The database
             // type is read once here so that the hot path is a boolean test.
-            IsCityDatabase = databaseType.Contains("City", StringComparison.OrdinalIgnoreCase);
+            IsCityDatabase = databaseType.Contains("City", StringComparison.Ordinal);
 
             _length = length;
             _lastWriteUtc = lastWriteUtc;
@@ -371,6 +421,14 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
         internal DatabaseReader Reader { get; }
 
         internal bool IsCityDatabase { get; }
+
+        /// <summary>
+        /// Whether <c>Lookup</c> can ask this edition. The reader answers only when the type has the exact
+        /// word "City" or "Country" in it.
+        /// </summary>
+        internal static bool IsSupported(string databaseType) =>
+            databaseType.Contains("City", StringComparison.Ordinal)
+            || databaseType.Contains("Country", StringComparison.Ordinal);
 
         internal bool Matches(FileInfo file) =>
             file.Length == _length && file.LastWriteTimeUtc == _lastWriteUtc;

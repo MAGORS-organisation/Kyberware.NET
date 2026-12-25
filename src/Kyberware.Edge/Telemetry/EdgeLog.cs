@@ -78,11 +78,12 @@ public static partial class EdgeLog
     /// <param name="logger">The logger.</param>
     /// <param name="path">Database file path.</param>
     /// <param name="databaseType">Database type reported by the file metadata.</param>
+    /// <param name="built">Build time reported by the file metadata.</param>
     [LoggerMessage(
         EventId = 1010,
         Level = LogLevel.Information,
-        Message = "Geographic database {Path} loaded in memory-mapped mode ({DatabaseType}).")]
-    public static partial void GeoIpLoaded(ILogger logger, string path, string databaseType);
+        Message = "Geographic database {Path} loaded ({DatabaseType}, built {Built:yyyy-MM-dd}).")]
+    public static partial void GeoIpLoaded(ILogger logger, string path, string databaseType, DateTimeOffset built);
 
     /// <summary>Logs that the geographic database is missing or unreadable.</summary>
     /// <param name="logger">The logger.</param>
@@ -90,7 +91,7 @@ public static partial class EdgeLog
     [LoggerMessage(
         EventId = 1011,
         Level = LogLevel.Warning,
-        Message = "Geographic database {Path} is missing or unreadable; country stays null and geo-dependent rules fall through to the default rule.")]
+        Message = "Geographic database {Path} is missing or unreadable. Data that is already loaded stays in use; without it, country stays null and geo-dependent rules fall through to the default rule.")]
     public static partial void GeoIpUnavailable(ILogger logger, string path);
 
     /// <summary>Logs that the geographic database could not be opened.</summary>
@@ -100,7 +101,7 @@ public static partial class EdgeLog
     [LoggerMessage(
         EventId = 1012,
         Level = LogLevel.Error,
-        Message = "Geographic database {Path} could not be opened; continuing without geographic data.")]
+        Message = "Geographic database {Path} could not be opened. Data that is already loaded stays in use; without it, country stays null and geo-dependent rules fall through to the default rule.")]
     public static partial void GeoIpLoadFailed(ILogger logger, string path, Exception exception);
 
     /// <summary>Logs that geographic lookup is switched off by configuration.</summary>
@@ -114,11 +115,13 @@ public static partial class EdgeLog
     /// <summary>Logs that a replaced geographic database file was swapped in.</summary>
     /// <param name="logger">The logger.</param>
     /// <param name="path">Database file path.</param>
+    /// <param name="databaseType">Database type reported by the file metadata.</param>
+    /// <param name="built">Build time reported by the file metadata.</param>
     [LoggerMessage(
         EventId = 1014,
         Level = LogLevel.Information,
-        Message = "Geographic database {Path} changed on disk and was reloaded.")]
-    public static partial void GeoIpReloaded(ILogger logger, string path);
+        Message = "Geographic database {Path} changed on disk and was reloaded ({DatabaseType}, built {Built:yyyy-MM-dd}).")]
+    public static partial void GeoIpReloaded(ILogger logger, string path, string databaseType, DateTimeOffset built);
 
     /// <summary>Logs a failed reverse DNS confirmation attempt.</summary>
     /// <param name="logger">The logger.</param>
