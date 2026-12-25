@@ -266,6 +266,41 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     }
 
     [RequiresDockerFact]
+    public async Task CreateAndPatch_WithTimesThatHaveAnOffset_StoreTheSameInstantsInUtc()
+    {
+        // The CLI client sends a local time with the offset of its computer. PostgreSQL takes only UTC.
+        Fixture fixture = await SeedAsync("links-offset");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, """
+                "starts_at": "2026-12-24T18:00:00+01:00",
+                "expires_at": "2026-12-31T23:59:00-05:00"
+                """),
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using JsonDocument link = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("2026-12-24T17:00:00+00:00", link.RootElement.GetProperty("starts_at").GetString());
+        Assert.Equal("2027-01-01T04:59:00+00:00", link.RootElement.GetProperty("expires_at").GetString());
+
+        string path = "/api/v1/links/" + link.RootElement.GetProperty("id").GetString();
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+            client,
+            path,
+            """{"starts_at": "2026-12-25T18:00:00+01:00", "expires_at": "2027-01-31T23:59:00-05:00"}""",
+            Ct);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+
+        using HttpResponseMessage read = await fixture.Key.GetAsync(client, path, Ct);
+        using JsonDocument stored = JsonDocument.Parse(await read.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("2026-12-25T17:00:00+00:00", stored.RootElement.GetProperty("starts_at").GetString());
+        Assert.Equal("2027-02-01T04:59:00+00:00", stored.RootElement.GetProperty("expires_at").GetString());
+    }
+
+    [RequiresDockerFact]
     public async Task Create_OnAnotherTenantsDomain_Is404AndNever403()
     {
         Fixture fixture = await SeedAsync("links-foreign");

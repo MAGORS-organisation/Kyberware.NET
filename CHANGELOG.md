@@ -99,6 +99,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- integrity -->
 
+- **Control plane (`kyberware-control`), times with an offset:** `starts_at` and `expires_at` of a short
+  link, and `expires_at` of an API key, can have an offset, for example `2026-12-24T18:00:00+01:00`. The
+  control plane stores the time in UTC. Before, the answer was `500`, and an import of many short links
+  stopped at the first such row. This also repairs the options `--starts-at` and `--expires-at` of the CLI
+  client on a computer whose time zone is not UTC. You do not need a new CLI client.
 - **Control plane (`kyberware-control`), OpenAPI document:** the copy in the repository names OpenAPI
   version 3.1, as the document that the control plane serves. Before, the copy named version 3.2.
 

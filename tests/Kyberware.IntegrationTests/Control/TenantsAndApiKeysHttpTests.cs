@@ -430,6 +430,28 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
     }
 
     [RequiresDockerFact]
+    public async Task ApiKeys_WithAnExpiryThatHasAnOffset_ExpireAtTheSameInstantInUtc()
+    {
+        Fixture fixture = await SeedAsync("keys-offset", asOperator: false);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/api-keys",
+            """{"name": "Temporary", "role": "viewer", "expires_at": "2099-06-30T23:59:00+02:00"}""",
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using JsonDocument issued = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("2099-06-30T21:59:00+00:00", issued.RootElement.GetProperty("expires_at").GetString());
+
+        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/api-keys", Ct);
+        using JsonDocument page = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct));
+        JsonElement stored = FindKey(page.RootElement.GetProperty("items"), issued.RootElement.GetProperty("id").GetGuid());
+        Assert.Equal("2099-06-30T21:59:00+00:00", stored.GetProperty("expires_at").GetString());
+    }
+
+    [RequiresDockerFact]
     public async Task ApiKeys_AnAdminMayListButOnlyAnOwnerMayIssue()
     {
         Fixture fixture = await SeedAsync("keys-roles", asOperator: false);
