@@ -481,7 +481,8 @@ control:
     requireDomainOwnershipVerification: false
     # Kyberware:Crypto:KeyRotationDays — how many days a webhook signing key signs before the control
     # plane replaces it: 1 to 3650. A new key is in /.well-known/jwks.json one day before it signs. To keep
-    # one key, set Kyberware__Workers__KeyRotation__Enabled: "false" in `extra` below.
+    # one key, set Kyberware__Workers__KeyRotation__Enabled: "false" in `extra` below. A new key that is
+    # already in jwks.json still replaces the old one, so do this before.
     keyRotationDays: 90
     # Kyberware:Crypto:KeyOverlapDays — how many days the old key stays in jwks.json after its last
     # signature: 1 to 365. Receivers that check a delivery later than that cannot find its key.

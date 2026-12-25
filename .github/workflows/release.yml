@@ -882,7 +882,7 @@ jobs:
             echo "Attached: the Kyberware CLI for six platforms with a SHA-256 checksum list, CycloneDX SBOMs (.NET, web SDK), the CBOM, the chart, and a \`.sigstore.json\` bundle for each."
             if [ "$PRERELEASE" = "true" ]; then
               echo
-              echo "Pre-release: \`deploy/docker-compose.yml\` and \`deploy/.env.example\` pin this pre-release (\`KYBERWARE_VERSION=${VERSION%%+*}\`), so a new installation gets these images. To upgrade, first set \`KYBERWARE_VERSION=${VERSION%%+*}\` in your \`deploy/.env\`: this file still has the old version."
+              echo "Pre-release: \`deploy/docker-compose.yml\` and \`deploy/.env.example\` pin this pre-release (\`KYBERWARE_VERSION=${VERSION%%+*}\`), so a new installation gets these images. To upgrade, replace your \`deploy/docker-compose.yml\` with the file of this release, and set \`KYBERWARE_VERSION=${VERSION%%+*}\` in your \`deploy/.env\`: both files still have the old version."
             fi
             echo
           } > notes.md

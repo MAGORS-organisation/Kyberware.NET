@@ -74,7 +74,8 @@ ALGORITHMS: list[dict] = [
         "classicalSecurityLevel": 256,
         "nistQuantumSecurityLevel": 5,
         "patterns": [r"\bHKDF\b", r"HKDF-SHA-256", r"CryptoKeyDerivation"],
-        "note": "Derives every purpose-bound key from Kyberware:Crypto:MasterSecret (SigningKeyPurposes).",
+        "note": "Derives the purpose-bound keys from Kyberware:Crypto:MasterSecret (SigningKeyPurposes), except the "
+                "webhook signing keys after the first one: these are random, and a derived key encrypts them.",
     },
     {
         "ref": "alg:ed25519",
