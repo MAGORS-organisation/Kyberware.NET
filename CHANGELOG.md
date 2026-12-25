@@ -31,7 +31,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   slug. The route refuses a request with a field that it does not know.
 - **Control plane (`kyberware-control`), domains:** when another tenant has a host and a DNS TXT record
   can prove that the host is yours, the `409` answer of `POST /api/v1/domains` names this record in
-  `ownership_txt_host` and `ownership_txt_value`. Before, the record was only in the text of `detail`.
+  `ownership_txt_host` and `ownership_txt_value`. Before, the record was only in the text of `detail`. The
+  control plane asks for the record only with `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`, which
+  is not the default.
 
 <!-- firebase -->
 
@@ -50,18 +52,24 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 ### Changed
 
 - **Consent mode:** an owner of a tenant can now change the consent mode of the tenant, also to a wider
-  one, for example `full`. Before, only the instance operator could do this. Each owner who signs in,
-  and each owner key without scopes or with the scope `tenants:write`, gets this right with the
-  upgrade. If you operate an instance for other organisations and this decision must stay with you,
-  give their people and their keys the role `admin`, not `owner`. An `admin` cannot manage API keys and
-  webhooks, export the tenant, or erase the data of an installation: keep an owner key of each tenant
-  for this work. A match still needs the consent of the visitor, and `KYBERWARE_IP_STORAGE` still
-  limits what the edge node can store about an IP address.
+  one, for example `full`. Before, only the instance operator could do this.
+  - Each owner who signs in, and each owner key without scopes or with the scope `tenants:write`, gets
+    this right with the upgrade. A match still needs the consent of the visitor, and
+    `KYBERWARE_IP_STORAGE` still limits what the edge node can store about an IP address.
+  - If you operate an instance for other organisations and this decision must stay with you, do this
+    before the upgrade. First, an owner of each tenant creates new keys and revokes the old owner keys,
+    because the role and the scopes of a key cannot change. A new key has the role `admin`, or the role
+    `owner` with the scopes that it needs, but without `tenants:write`. Then give the people of these
+    tenants the role `admin` at your identity provider.
+  - An `admin` cannot manage API keys and webhooks, export the tenant, or erase the data of an
+    installation. For this work, keep an owner key of each tenant with the scopes `keys:read` and
+    `keys:write`. Such a key cannot issue a key with `tenants:write`.
 - **CLI client (`kyberware`):**
   - `workspace edit` works with an owner key of the workspace. Before, only the instance operator could
     use it. The server must also have this version: an older server refuses the command with exit 4.
   - `domains add` and `setup` show the DNS TXT record that proves your ownership when another workspace
-    has the host. With `--json`, the hint of the error names the record.
+    has the host and the server asks for this record. With `--json`, the hint of the error names the
+    record.
 - **Control plane (`kyberware-control`), tenants:**
   - A `tenant.updated` audit entry also has the old and the new display name, and it has only the values
     that the request really changed. A request that changes nothing does not write an entry anymore.
@@ -105,24 +113,28 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 - **Control plane (`kyberware-control`), audit log:** when two changes of one tenant arrive at the same
   time, each entry has the value that it replaced. Before, both entries could have the same old value.
-- **Control plane (`kyberware-control`), consent mode:** a new consent mode or status of a tenant reaches
-  the edge nodes also when the caller closes the connection after the change is stored. Before, the edge
-  nodes could use the old value for up to 10 minutes.
-- **Control plane (`kyberware-control`), idempotency keys:** when the caller closes the connection after a
-  change is stored, a retry with the same `Idempotency-Key` gets the complete answer. Before, this answer
-  could be empty.
+- **Control plane (`kyberware-control`), changes of a tenant:**
+  - A new consent mode or status, and the deletion of a tenant, take effect also when the caller closes the
+    connection after the change is stored. Before, the edge nodes could use the old value for up to 10
+    minutes, and the keys of a suspended or deleted tenant could work for up to one minute more.
+  - In this case, a retry with the same `Idempotency-Key` gets the complete answer. Before, this answer
+    could be empty, and the retry of a deletion could get `404`.
+  - When Valkey does not answer, a change that is stored does not get `500` anymore. The control plane logs
+    a warning, and the edge nodes can use the old value for up to 10 minutes.
 - **CLI client (`kyberware`), texts:**
   - The consent mode `off` does not promise anymore that nothing about visitors is stored. It counts
     clicks without data about the visitor, but Kyberware still stores the installs and the events that
     your apps send. The text of `aggregate_only` names the hash of the IP address. If your privacy notice
     uses the old texts, correct it.
-  - The note about a domain that is not verified says when another workspace can take the host.
+  - The note about a domain that is not verified, and the question of `domains edit --deactivate`, say when
+    another workspace can take the host.
   - `privacy erase` says that the stored webhook deliveries do not have the install id anymore. Before,
     it said the opposite.
 - **API reference:** a tenant that is created without a consent mode gets the default of the deployment
   (`KYBERWARE_CONSENT_MODE`). Before, the text always named `aggregate_only`.
-- **Documentation of the SDKs:** a match also needs that the domain of the link has no stricter consent
-  mode. The consent mode of the tenant does not limit the data that an app sends.
+- **Documentation:** `README.md` and the guides of the SDKs say that the consent mode does not limit the
+  data that an app sends: also in `off`, the control plane stores the installs and the events. The guides
+  also say that a match needs a domain of the link without a stricter consent mode.
 
 <!-- firebase -->
 

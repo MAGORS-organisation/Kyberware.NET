@@ -73,7 +73,7 @@ public sealed class KyberwareControlOptions
     /// enough on its own. Naming the operator tenant here is the multi-tenant answer;
     /// <see cref="AllowTenantSelfService"/> is the single-organisation one. With neither set, the
     /// tenant found under <c>Kyberware:Bootstrap:DefaultTenantSlug</c> is the operator while
-    /// <c>Kyberware:Bootstrap:Enabled</c> is on; otherwise the tenant routes deny every caller.
+    /// <c>Kyberware:Bootstrap:Enabled</c> is on; otherwise the routes for other tenants deny every caller.
     /// </remarks>
     public Guid? InstanceTenantId { get; set; }
 
