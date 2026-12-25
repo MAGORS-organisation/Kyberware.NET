@@ -54,7 +54,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- privacy -->
 
-<!-- integrity -->
+- **Database:** a migration adds the column `first_click_at` to the table `domains`. It does not
+  rewrite the table. The `migrate` service of Docker Compose and the migration job of the Helm chart
+  apply it. Let a running backup (`pg_dump`) end before you upgrade: the migration waits for it, and
+  short links that are not in a cache wait for the migration. `1.0.0-a2` can also run with the new
+  database.
 
 <!-- platform -->
 
@@ -90,7 +94,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- privacy -->
 
-<!-- integrity -->
+- **Control plane (`kyberware-control`), domains**, only with
+  `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`:
+  - A domain that visitors used keeps its host while one of its links is in quarantine, also after the
+    clicks are deleted (30 days by default). Before, the owner of the host could take it then and make
+    the same short link again. The database now keeps the hour of the first click of each domain. This
+    does not apply to the experimental ClickHouse provider.
+  - Without the DNS TXT record, a tenant cannot register the host of another tenant's domain that
+    visitors used, also when this domain has no links and no applications anymore.
 
 <!-- platform -->
 

@@ -25,6 +25,11 @@ namespace Kyberware.Analytics.Postgres;
 /// channel, so the most recent buckets are still filling. Freezing one of those into a rollup and
 /// then serving it as complete is the failure mode this design exists to avoid.
 /// </para>
+/// <para>
+/// The pass also marks each domain with the hour of its first click (<c>domains.first_click_at</c>). The mark and
+/// the hourly watermark commit together, and retention drops raw events only up to that watermark, so a click event
+/// never leaves before its domain has the mark.
+/// </para>
 /// </remarks>
 public sealed partial class PostgresRollupService : IRollupService
 {
@@ -33,6 +38,7 @@ public sealed partial class PostgresRollupService : IRollupService
     private const string InstallHourlyState = "install_rollup_hourly";
     private const string InstallDailyState = "install_rollup_daily";
     private const string AttributionQualityState = "attribution_quality_daily";
+    private const string DomainFirstClickState = "domain_first_click";
 
     private readonly IAnalyticsConnectionFactory _connections;
     private readonly IOptionsMonitor<AnalyticsOptions> _options;
@@ -97,6 +103,12 @@ public sealed partial class PostgresRollupService : IRollupService
             return RollupRunResult.Idle(startedAt);
         }
 
+        // A release that sets no marks does not advance their watermark. After an upgrade from such a release it is
+        // missing or old, and the marks then come from all the rollup rows since then, not only from those of this pass.
+        DateTimeOffset marksFrom = state.TryGetValue(DomainFirstClickState, out DateTimeOffset markedThrough)
+            ? Earlier(hourlyFrom, markedThrough.AddHours(-options.RollupOverlapHours))
+            : DateTimeOffset.UnixEpoch;
+
         int dailyWindowDays = Math.Max(1, options.RollupMaxWindowHours / 24);
         DateTimeOffset dailyTarget = TruncateDay(hourlyThrough);
         DateTimeOffset previousDaily =
@@ -154,6 +166,13 @@ public sealed partial class PostgresRollupService : IRollupService
                     startedAt,
                     ct);
             }
+
+            // Last, because it locks the domains that it marks until the commit.
+            _ = await ExecuteWindowAsync(
+                connection, transaction, AnalyticsSqlScripts.MarkDomainFirstClicks,
+                marksFrom, hourlyThrough, startedAt, ct);
+            await AdvanceAsync(
+                connection, transaction, DomainFirstClickState, marksFrom, hourlyThrough, startedAt, ct);
 
             await transaction.CommitAsync(ct);
         }

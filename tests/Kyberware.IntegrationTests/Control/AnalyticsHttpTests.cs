@@ -332,6 +332,45 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
     }
 
     [RequiresDockerFact]
+    public async Task Rollups_MarkADomainWithItsFirstClick_AndFillInEarlierOnes()
+    {
+        Fixture fixture = await SeedAsync("analytics-first-click");
+        (Guid quiet, _) = await SeedDomainWithLinkAsync(fixture, "analytics-first-click-quiet");
+        (Guid upgraded, long upgradedLink) = await SeedDomainWithLinkAsync(fixture, "analytics-first-click-upgraded");
+        (Guid returned, long returnedLink) = await SeedDomainWithLinkAsync(fixture, "analytics-first-click-returned");
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "used", "https://example.com/", cancellationToken: Ct);
+        IRollupService rollups = fixture.Host.Services.GetRequiredService<IRollupService>();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        DateTimeOffset hour = new(now.Year, now.Month, now.Day, now.Hour, 0, 0, TimeSpan.Zero);
+
+        // A release without the marks counted this click, and its event is deleted already. Only the rollup is left.
+        await SeedRollupAsync(fixture, upgradedLink, hour.AddDays(-20));
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, fixture.Tag + "-second", hour.AddHours(-4).AddMinutes(5), cancellationToken: Ct);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, fixture.Tag + "-first", hour.AddHours(-5).AddMinutes(25), cancellationToken: Ct);
+
+        _ = await rollups.RunAsync(Ct);
+
+        Assert.Equal(hour.AddHours(-5).UtcDateTime, await FirstClickAsync(fixture.DomainId));
+        Assert.Equal(hour.AddDays(-20).UtcDateTime, await FirstClickAsync(upgraded));
+        Assert.Null(await FirstClickAsync(quiet));
+        Assert.Null(await FirstClickAsync(returned));
+
+        // The operator went back to that release for a while. It counted a click and did not touch the marks.
+        await SeedRollupAsync(fixture, returnedLink, hour.AddDays(-20));
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "UPDATE analytics_rollup_state SET covered_through = now() - interval '25 days' WHERE name = 'domain_first_click'",
+            cancellationToken: Ct);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, fixture.Tag + "-late", hour.AddHours(-2).AddMinutes(5), cancellationToken: Ct);
+
+        _ = await rollups.RunAsync(Ct);
+
+        Assert.Equal(hour.AddHours(-5).UtcDateTime, await FirstClickAsync(fixture.DomainId));
+        Assert.Equal(hour.AddDays(-20).UtcDateTime, await FirstClickAsync(returned));
+        Assert.Null(await FirstClickAsync(quiet));
+    }
+
+    [RequiresDockerFact]
     public async Task Retention_ForgetsIpPrefixes_DropsExpiredDays_AndKeepsALedger()
     {
         Fixture fixture = await SeedAsync(
@@ -481,6 +520,29 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
 
     private static long SumOf(JsonElement rows, string member) =>
         rows.EnumerateArray().Sum(row => row.GetProperty(member).GetInt64());
+
+    /// <summary>The mark of the first click of a domain.</summary>
+    private Task<DateTime?> FirstClickAsync(Guid domainId) =>
+        Sql.ScalarAsync<DateTime?>(Database.DataSource, "SELECT first_click_at FROM domains WHERE id = $1", [domainId], Ct);
+
+    /// <summary>Writes the hourly rollup of one click, as an earlier pass left it.</summary>
+    private Task<int> SeedRollupAsync(Fixture fixture, long linkId, DateTimeOffset bucket) =>
+        Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            INSERT INTO click_rollup_hourly (bucket, tenant_id, link_id, country, platform, channel, is_bot, clicks, updated_at)
+            VALUES ($1, $2, $3, 'unknown', 'ios', 'unknown', false, 1, $1)
+            """,
+            [bucket.UtcDateTime, fixture.TenantId, linkId],
+            Ct);
+
+    private async Task<(Guid DomainId, long LinkId)> SeedDomainWithLinkAsync(Fixture fixture, string name)
+    {
+        Guid domainId = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost(name), cancellationToken: Ct);
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, domainId, "one", "https://example.com/", cancellationToken: Ct);
+
+        return (domainId, linkId);
+    }
 
     /// <summary>
     /// One tenant's worth of traffic: two links, three clicks on the first (iOS, Android and a bot

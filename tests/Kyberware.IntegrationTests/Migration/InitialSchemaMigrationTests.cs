@@ -1,5 +1,7 @@
 using System.Globalization;
 
+using Kyberware.Analytics.Postgres;
+
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -435,6 +437,46 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
                 "SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'kyberware_click_events_maintain')",
                 cancellationToken: Ct),
             "kyberware_click_events_maintain() survived the rollback.");
+    }
+
+    [RequiresDockerFact]
+    public async Task Migration_OfTheFirstClickMark_GoesDownAndUp_WithoutLosingADomain()
+    {
+        const string before = "20261115134631_AddDomainOwnershipAndLoginHints";
+        Guid tenantId = await TestSeed.TenantAsync(Database, "first-click-mark", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("first-click-mark"), cancellationToken: Ct);
+        await using ControlPlaneScope scope = ControlPlaneScope.Open(Database);
+        IMigrator migrator = scope.Db.GetInfrastructure().GetRequiredService<IMigrator>();
+
+        // The analytics module makes the table of the watermarks when the control plane starts. Here it never did.
+        Assert.False(await Sql.RelationExistsAsync(Database.DataSource, "analytics_rollup_state", Ct));
+        await migrator.MigrateAsync(before, Ct);
+        Assert.Null(await ColumnTypeAsync("domains", "first_click_at"));
+        await migrator.MigrateAsync(cancellationToken: Ct);
+        Assert.Equal("timestamp with time zone", await ColumnTypeAsync("domains", "first_click_at"));
+
+        _ = await Sql.ExecuteAsync(Database.DataSource, AnalyticsSqlScripts.Read(AnalyticsSqlScripts.Migration), cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            INSERT INTO analytics_rollup_state (name, covered_through, updated_at)
+            VALUES ('click_rollup_hourly', now(), now()), ('domain_first_click', now(), now())
+            """,
+            cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE domains SET first_click_at = now()", cancellationToken: Ct);
+
+        await migrator.MigrateAsync(before, Ct);
+
+        // Without its watermark, the marks are computed again after the next upgrade. The reports keep theirs.
+        Assert.Equal(
+            ["click_rollup_hourly"],
+            await Sql.StringsAsync(Database.DataSource, "SELECT name FROM analytics_rollup_state", cancellationToken: Ct));
+
+        await migrator.MigrateAsync(cancellationToken: Ct);
+
+        Assert.Equal(
+            [domainId.ToString()],
+            await Sql.StringsAsync(Database.DataSource, "SELECT id::text FROM domains WHERE first_click_at IS NULL", cancellationToken: Ct));
     }
 
     /// <summary>Reads the PostgreSQL type of one column.</summary>
