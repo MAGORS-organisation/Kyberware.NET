@@ -71,8 +71,9 @@ public sealed class ValkeyTokenReplayGuard : ITokenReplayGuard
             bool stored = await db.StringSetAsync(KeyPrefix + jti, "1", ttl, When.NotExists).ConfigureAwait(false);
             return stored ? TokenConsumeOutcome.Consumed : TokenConsumeOutcome.Rejected;
         }
-        catch (Exception ex) when (ex is RedisException or TimeoutException)
+        catch (Exception ex)
         {
+            // Also when the client gives up a connection that does not answer: its commands do not end with a RedisException.
             _logger.LogWarning(ex, "Valkey token replay guard operation failed; refusing single-use token fail-closed.");
             return TokenConsumeOutcome.Unavailable;
         }
