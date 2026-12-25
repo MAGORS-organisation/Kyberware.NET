@@ -449,6 +449,11 @@ The entries below give the details.
     a quarantine or a stricter consent mode. Now the edge node drops the entries a second time, 3 to 6 seconds
     later. When the replica is more than 3 seconds behind, the old values can still stay for up to 10 minutes,
     so monitor its delay.
+  - A change in the first seconds after a restart of Valkey, or during another interruption of its connection, did not
+    reach the edge nodes, and no log line said so. For example, a short link in quarantine still opened its target
+    for up to 30 seconds. Now an edge node drops all its cached entries when it receives messages again, and writes a
+    warning. The control plane does not drop a message anymore while its connection is not back: it waits, and it
+    logs a warning (event 5902) when the message cannot go out.
   - An edge node that started without Valkey handled each change several times when Valkey was back. Now it
     handles each change once.
 - **Control plane (`kyberware-control`), Valkey that hangs:** a request does not get `500` anymore when the control

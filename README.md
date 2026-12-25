@@ -165,7 +165,7 @@ Kyberware stores link snapshots across three tiers to minimize latency and survi
 
 | Unavailable Component | Operational Behavior | Degraded Behavior |
 |---|---|---|
-| **Valkey** | Edge nodes resolve short links from L1 and PostgreSQL. A visitor does not wait for a stopped Valkey, and waits for about one second at most when Valkey hangs. Rate limits fall back to local replica counters. | Edge nodes do not receive cache invalidations. The control plane stores a change and logs a warning. An edge node can use the old value until its cached entry expires. Without Valkey, this is up to 30 s. When Valkey comes back with old entries, it is up to 10 min. For association files, it is up to 15 min in both cases. Single-use consent token replay checks (`POST /_dl/consent`) fail closed. |
+| **Valkey** | Edge nodes resolve short links from L1 and PostgreSQL. A visitor does not wait for a stopped Valkey, and waits for about one second at most when Valkey hangs. Rate limits fall back to local replica counters. | Edge nodes do not receive cache invalidations. The control plane stores a change and logs a warning. An edge node can use the old value until its cached entry expires. This is up to 30 s, and for association files up to 15 min. When Valkey is back, each edge node drops all its cached entries. Single-use consent token replay checks (`POST /_dl/consent`) fail closed. |
 | **PostgreSQL** | Edge nodes continue to resolve short links cached in L1 or L2 until expiration. | Uncached short links return HTTP `503`. Click events drop while PostgreSQL is unreachable. Control plane endpoints and SDK routes return HTTP `503`. |
 
 ---
