@@ -143,7 +143,7 @@ internal abstract class HtmlPageResult : IResult
     /// that difference is the whole ballgame: a missing slug and another
     /// tenant's slug must be indistinguishable, and a <c>Content-Length</c> that wobbles by a few bytes is
     /// exactly the kind of signal an attacker measures. With this alphabet every character survives
-    /// encoding unchanged, so the rendered length is a function of the page alone.
+    /// encoding unchanged, so the rendered length is a function of the page and its language alone.
     /// </para>
     /// <para>
     /// The alphabet is legal in a policy: the <c>base64-value</c> production of Content Security Policy
