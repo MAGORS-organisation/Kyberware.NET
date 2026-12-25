@@ -57,7 +57,16 @@ internal static class AppRules
     /// <exception cref="CliException">
     /// Exit 5 for an iOS app with neither a store URL nor a numeric store id.
     /// </exception>
-    public static string StoreUrl(AppResponse app)
+    public static string StoreUrl(AppResponse app) =>
+        TryStoreUrl(app) ?? throw new CliException(
+            "The iOS app " + app.BundleId + " has no store URL, so a rule cannot send visitors to the App Store.",
+            ExitCodes.InvalidData,
+            "Set its store URL with `kyberware apps edit " + app.Id.ToString("D", CultureInfo.InvariantCulture) + " --store-url <url>`.");
+
+    /// <summary>The store page of an app as <see cref="StoreUrl(AppResponse)"/> finds it, without a failure.</summary>
+    /// <param name="app">The registered app.</param>
+    /// <returns>The absolute store URL, or <see langword="null"/> for an iOS app with neither a store URL nor a numeric store id.</returns>
+    public static string? TryStoreUrl(AppResponse app)
     {
         ArgumentNullException.ThrowIfNull(app);
 
@@ -66,22 +75,24 @@ internal static class AppRules
             return app.StoreUrl.Trim();
         }
 
-        string platform = PlatformOf(app);
-        if (platform == Android)
+        if (PlatformOf(app) == Android)
         {
-            return "https://play.google.com/store/apps/details?id=" + Uri.EscapeDataString(app.BundleId.Trim());
+            return GooglePlayPage(app.BundleId.Trim());
         }
 
-        if (AppInputs.NumericAppStoreId(app.StoreId) is string storeId)
-        {
-            return "https://apps.apple.com/app/id" + storeId;
-        }
-
-        throw new CliException(
-            "The iOS app " + app.BundleId + " has no store URL, so a rule cannot send visitors to the App Store.",
-            ExitCodes.InvalidData,
-            "Set its store URL with `kyberware apps edit " + app.Id.ToString("D", CultureInfo.InvariantCulture) + " --store-url <url>`.");
+        return AppInputs.NumericAppStoreId(app.StoreId) is string storeId ? AppStorePage(storeId) : null;
     }
+
+    /// <summary>The App Store page of an app.</summary>
+    /// <param name="storeId">The digits of its App Store id (<see cref="AppInputs.NumericAppStoreId"/>).</param>
+    /// <returns>The absolute URL.</returns>
+    public static string AppStorePage(string storeId) => "https://apps.apple.com/app/id" + storeId;
+
+    /// <summary>The Google Play page of an app.</summary>
+    /// <param name="packageName">Its package name.</param>
+    /// <returns>The absolute URL.</returns>
+    public static string GooglePlayPage(string packageName) =>
+        "https://play.google.com/store/apps/details?id=" + Uri.EscapeDataString(packageName);
 
     /// <summary>Builds the rules for the apps of one <c>--app</c> list, iOS first.</summary>
     /// <param name="apps">The apps; the same app given twice counts once.</param>

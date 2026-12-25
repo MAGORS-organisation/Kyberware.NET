@@ -21,7 +21,7 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 /// <summary>
 /// <c>kyberware links import &lt;file|-&gt;</c>: creates many links from an NDJSON or CSV file through
 /// <c>POST /api/v1/links/bulk</c>, reports the result of every row, and resumes a stopped import from
-/// its report.
+/// its report. With <c>--from firebase</c> the file is an export of Firebase Dynamic Links.
 /// </summary>
 /// <remarks>
 /// The result of every row is written on every outcome, also after a stop or Ctrl+C, before the error
@@ -50,6 +50,9 @@ internal sealed class LinkImportCommand
 
     /// <summary>The longest tag.</summary>
     private const int MaxTagLength = 64;
+
+    /// <summary>The value of <c>--from</c> for an export of Firebase Dynamic Links.</summary>
+    private const string Firebase = "firebase";
 
     /// <summary>The most refs listed in the message about unknown results.</summary>
     private const int MaxListedRefs = 10;
@@ -102,9 +105,25 @@ internal sealed class LinkImportCommand
         Arity = ArgumentArity.ExactlyOne,
     };
 
+    /// <summary><c>--from</c>.</summary>
+    private readonly Option<string?> _from = new("--from")
+    {
+        Description = "The service that wrote the file. firebase: a CSV file of the Firebase Dynamic Links export from Google Takeout. "
+            + "Make the export before Google ends the service on January 11, 2027. "
+            + "Links that an app or the REST API made are in it only when you select them under Advanced.",
+        HelpName = Firebase,
+        Arity = ArgumentArity.ExactlyOne,
+    };
+
+    /// <summary><c>--activate-archived</c>.</summary>
+    private readonly Option<bool> _activateArchived = new("--activate-archived")
+    {
+        Description = "With --from firebase: import the archived links switched on. Default: switched off.",
+    };
+
     /// <summary><c>--domain</c>.</summary>
     private readonly Option<string?> _domain = LinkOptionFactory.Domain(
-        "The domain of the rows that name none, by host or id. Default: the default domain.");
+        "The domain of the rows that name none, by host or id. Default: the default domain; with --from the domain of the short links.");
 
     /// <summary><c>--template</c>.</summary>
     private readonly Option<string?> _template = LinkOptionFactory.Template();
@@ -194,6 +213,8 @@ internal sealed class LinkImportCommand
         Command command = new("import", Description);
         command.Arguments.Add(_file);
         command.Options.Add(_format);
+        command.Options.Add(_from);
+        command.Options.Add(_activateArchived);
         command.Options.Add(_domain);
         command.Options.Add(_template);
         command.Options.Add(_tag);
@@ -230,11 +251,23 @@ internal sealed class LinkImportCommand
         bool force = parse.GetValue(_force);
         bool dryRun = parse.GetValue(_dryRun);
         bool retryUnknown = parse.GetValue(_retryUnknown);
+        bool activateArchived = parse.GetValue(_activateArchived);
+        string? from = parse.GetValue(_from);
         int batchSize = parse.GetValue(_batchSize) ?? DefaultBatchSize;
 
         if (batchSize is < 1 or > MaxBatchSize)
         {
             throw new CliException("--batch-size must be between 1 and 10000.", ExitCodes.Usage);
+        }
+
+        if (from is not null && !string.Equals(from.Trim(), Firebase, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new CliException("--from must be firebase.", ExitCodes.Usage);
+        }
+
+        if (activateArchived && from is null)
+        {
+            throw new CliException("--activate-archived needs --from firebase.", ExitCodes.Usage);
         }
 
         if (retryUnknown && resume is null)
@@ -280,13 +313,16 @@ internal sealed class LinkImportCommand
             throw new CliException(reportOption + " already exists. Add --force to replace it.", ExitCodes.Usage);
         }
 
-        string format = ResolveFormat(parse.GetValue(_format), path);
+        string format = ResolveFormat(parse.GetValue(_format), path, isExport: from is not null);
 
         ResolvedProfile profile = await context.ResolveProfileAsync(requireCredential: true, cancellationToken);
         KyberwareApiClient api = context.CreateApiClient(profile);
 
         string text = await LocalFiles.ReadTextAsync(path, context.OpenStandardInput, MaxInputBytes, cancellationToken);
-        (List<ImportRow> rows, List<string> ignored) = ImportReader.Read(text, format, context.LocalTimeZone);
+        FirebaseExport? firebase = from is null ? null : FirebaseExportReader.Read(text);
+        (List<ImportRow> rows, List<string> ignored) = firebase is null
+            ? ImportReader.Read(text, format, context.LocalTimeZone)
+            : (firebase.Rows.Select(source => source.Row).ToList(), []);
         if (ignored.Count > 0)
         {
             context.Output.Info("Ignored columns: " + string.Join(", ", ignored) + ".");
@@ -305,6 +341,19 @@ internal sealed class LinkImportCommand
 
         DomainResolver domains = new(api);
         TemplateResolver templates = new(api);
+        if (firebase is not null)
+        {
+            await FirebaseImport.CompleteAsync(
+                context,
+                firebase,
+                domains,
+                new AppResolver(api),
+                parse.GetValue(_domain),
+                activateArchived,
+                hasReport: reportOption is not null,
+                cancellationToken);
+        }
+
         await PrepareAsync(rows, parse, domains, templates, cancellationToken);
 
         if (dryRun)
@@ -366,19 +415,32 @@ internal sealed class LinkImportCommand
         return anyRefused ? ExitCodes.InvalidData : ExitCodes.Success;
     }
 
-    /// <summary>The format of the input: <c>--format</c>, else the file name's extension.</summary>
+    /// <summary>The format of the input: <c>--format</c>, else CSV for an export, else the file name's extension.</summary>
     /// <param name="format">The value of <c>--format</c>, or <see langword="null"/>.</param>
     /// <param name="path">The file as typed, or <c>-</c>.</param>
+    /// <param name="isExport">Whether <c>--from</c> says that another service wrote the file.</param>
     /// <returns><see cref="ImportReader.Ndjson"/> or <see cref="ImportReader.Csv"/>.</returns>
-    /// <exception cref="CliException">The format is not known or cannot be told (exit code <see cref="ExitCodes.Usage"/>).</exception>
-    private static string ResolveFormat(string? format, string path)
+    /// <exception cref="CliException">
+    /// The format is not known, cannot be told or is not the one of the export (exit code <see cref="ExitCodes.Usage"/>).
+    /// </exception>
+    private static string ResolveFormat(string? format, string path, bool isExport)
     {
         if (format is not null)
         {
             string chosen = format.Trim().ToLowerInvariant();
+            if (isExport && chosen == ImportReader.Ndjson)
+            {
+                throw new CliException("--from firebase reads a CSV file; leave out --format.", ExitCodes.Usage);
+            }
+
             return chosen is ImportReader.Ndjson or ImportReader.Csv
                 ? chosen
                 : throw new CliException("--format must be ndjson or csv.", ExitCodes.Usage);
+        }
+
+        if (isExport)
+        {
+            return ImportReader.Csv;
         }
 
         string? fromName = string.Equals(path, LocalFiles.StandardStream, StringComparison.Ordinal) ? null : ImportReader.FormatOf(path);
@@ -1011,8 +1073,9 @@ internal sealed class LinkImportCommand
 
     /// <summary>
     /// The command that continues a stopped import: the same file and the options that shape the rows
-    /// still to send (<c>--format</c>, <c>--domain</c>, <c>--template</c>, every <c>--tag</c> and
-    /// <c>--batch-size</c>, each only when given), then <c>--resume &lt;report&gt;</c>. Without such options
+    /// still to send (<c>--format</c>, <c>--from</c>, <c>--activate-archived</c>, <c>--domain</c>,
+    /// <c>--template</c>, every <c>--tag</c> and <c>--batch-size</c>, each only when given), then
+    /// <c>--resume &lt;report&gt;</c>. Without such options
     /// it is <c>kyberware links import &lt;file&gt; --resume &lt;report&gt;</c>.
     /// </summary>
     /// <param name="parse">The parsed command line.</param>
@@ -1027,6 +1090,16 @@ internal sealed class LinkImportCommand
         if (parse.GetValue(_format) is not null)
         {
             command.Append(" --format ").Append(format);
+        }
+
+        if (parse.GetValue(_from) is not null)
+        {
+            command.Append(" --from ").Append(Firebase);
+        }
+
+        if (parse.GetValue(_activateArchived))
+        {
+            command.Append(" --activate-archived");
         }
 
         if (parse.GetValue(_domain) is { } domain && !string.IsNullOrWhiteSpace(domain))

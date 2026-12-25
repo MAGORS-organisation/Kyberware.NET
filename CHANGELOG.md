@@ -26,7 +26,18 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- tenants -->
 
-<!-- firebase -->
+- **CLI client (`kyberware`), move from Firebase Dynamic Links:**
+  `kyberware links import <file> --from firebase` creates your links from the export of Google Takeout.
+  - It takes over the slug, the deep link, the fallback links, the social texts, and the UTM and iTunes
+    Connect parameters. It makes the routing rules for iOS and Android. `--dry-run` checks the file and
+    creates no link.
+  - The report has the old and the new address of each link, and it names the values that Kyberware
+    cannot take over.
+  - An archived link is switched off. `--activate-archived` switches it on.
+  - Google ends Firebase Dynamic Links on January 11, 2027. Export your links before that date. In Google
+    Takeout, the links that an app or the REST API made are in the export only when you select them under
+    "Advanced".
+  - `docs/cli.md` has the procedure and the limits.
 
 <!-- keys -->
 

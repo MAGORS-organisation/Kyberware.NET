@@ -53,6 +53,12 @@ internal sealed class ImportRow
     /// <summary>Why the row was refused, or what is known about it.</summary>
     public string? Detail { get; set; }
 
+    /// <summary>
+    /// What the user should know about a link that is created or can be, for example the values that have no
+    /// place in it; the result of such a row shows it when there is no <see cref="Detail"/>.
+    /// </summary>
+    public string? Note { get; set; }
+
     /// <summary>The compact NDJSON line sent for the row: <c>{"ref":…,"link":{…}}</c>.</summary>
     public string? Line { get; set; }
 
@@ -115,7 +121,7 @@ internal sealed class ImportRow
             Id = Id,
             ShortUrl = ShortUrl,
             Error = Error,
-            Detail = Detail,
+            Detail = Detail ?? (Status is ImportRowResult.Created or ImportRowResult.Skipped or ImportRowResult.Valid ? Note : null),
         };
 
     /// <summary>Sets the status, the error and the detail, and forgets an earlier id.</summary>
