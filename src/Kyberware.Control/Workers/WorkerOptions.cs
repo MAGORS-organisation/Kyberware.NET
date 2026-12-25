@@ -1,5 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 
+using Microsoft.Extensions.Options;
+
 namespace Kyberware.Control.Workers;
 
 /// <summary>
@@ -70,7 +72,8 @@ public sealed class WorkerOptions
     /// <summary>Nightly re-check of the targets of active links.</summary>
     public UrlReputationWorkerOptions UrlReputation { get; set; } = new();
 
-    /// <summary>Out of band refresh of the GeoIP database (<c>Kyberware:Edge:GeoIp</c>).</summary>
+    /// <summary>Refresh of the GeoIP database that the edge node reads (<c>Kyberware:Edge:GeoIp</c>).</summary>
+    [ValidateObjectMembers]
     public GeoIpUpdateWorkerOptions GeoIpUpdate { get; set; } = new();
 }
 
@@ -160,38 +163,110 @@ public sealed class UrlReputationWorkerOptions : ScheduledWorkerOptions
 
 /// <summary>Settings of the GeoIP database refresh.</summary>
 /// <remarks>
-/// Disabled unless a download URL is configured, because the database this fetches is licensed and
-/// the licence is the deployment's, not the engine's. MaxMind requires an account and a licence key
-/// for GeoLite2; an air-gapped or licence-averse deployment ships the file by other means and
-/// leaves this off, which is why the edge treats a missing database as "no geography" rather than
-/// as an error.
+/// Disabled, because the database this fetches is licensed and the licence is the deployment's, not the
+/// engine's. MaxMind requires an account and a licence key for GeoLite; an air-gapped or licence-averse
+/// deployment ships the file by other means and leaves this off, which is why the edge treats a missing
+/// database as "no geography" rather than as an error.
 /// </remarks>
-public sealed class GeoIpUpdateWorkerOptions : ScheduledWorkerOptions
+public sealed class GeoIpUpdateWorkerOptions : ScheduledWorkerOptions, IValidatableObject
 {
     /// <summary>Creates the options with a weekly default.</summary>
+    /// <remarks>
+    /// <see cref="ScheduledWorkerOptions.IntervalMinutes"/> is the age at which the installed database is
+    /// downloaded again. A pass at start-up is therefore cheap: it downloads only a database that is
+    /// missing or due.
+    /// </remarks>
     public GeoIpUpdateWorkerOptions()
     {
         Enabled = false;
         IntervalMinutes = 7 * 24 * 60;
-        RunAtStartup = false;
     }
 
     /// <summary>
-    /// URL the database archive is downloaded from. Empty means the worker does nothing.
+    /// The <c>https</c> URL of the database: a <c>.tar.gz</c> file as MaxMind serves it, a
+    /// <c>.mmdb.gz</c> file or a <c>.mmdb</c> file.
     /// </summary>
     public string? DownloadUrl { get; set; }
 
-    /// <summary>Licence key appended to the download URL, when the provider needs one.</summary>
+    /// <summary>
+    /// The <c>https</c> URL of a file that starts with the SHA-256 of the download. Empty means that the
+    /// source has no such file, and the download is then checked for its size and its format only.
+    /// </summary>
+    public string? ChecksumUrl { get; set; }
+
+    /// <summary>Account ID for a source that needs a sign-in (HTTP Basic, the user name).</summary>
+    public string? AccountId { get; set; }
+
+    /// <summary>Licence key that belongs to <see cref="AccountId"/> (HTTP Basic, the password).</summary>
+    /// <remarks>It goes only to the server that the URL names, never to another one that a redirect names.</remarks>
     public string? LicenseKey { get; set; }
 
-    /// <summary>Path of the database file the edge reads, matching <c>Kyberware:Edge:GeoIp:Path</c>.</summary>
+    /// <summary>
+    /// Whether the source may be a server in the operator's own network. Also permits <c>http</c>.
+    /// </summary>
+    /// <remarks>
+    /// Off, so that a redirect of the source cannot make the control plane call an internal address or
+    /// the metadata service of a cloud provider.
+    /// </remarks>
+    public bool AllowPrivateSource { get; set; }
+
+    /// <summary>Path of the database file that the edge reads, the same file as <c>Kyberware:Edge:GeoIp:Path</c>.</summary>
     public string? DatabasePath { get; set; }
 
-    /// <summary>Timeout of the download, in seconds.</summary>
+    /// <summary>Limit of one refresh from the first request to the installed file, in seconds.</summary>
     [Range(1, 3600)]
-    public int TimeoutSeconds { get; set; } = 120;
+    public int TimeoutSeconds { get; set; } = 600;
 
-    /// <summary>Largest database archive accepted, in bytes.</summary>
+    /// <summary>Largest download, and largest content of a download that has to be unpacked, in bytes.</summary>
     [Range(1024, 1024L * 1024 * 1024)]
     public long MaxDownloadBytes { get; set; } = 256L * 1024 * 1024;
+
+    /// <inheritdoc />
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        const string Section = WorkerOptions.SectionName + ":GeoIpUpdate:";
+
+        if (!Enabled)
+        {
+            yield break;
+        }
+
+        if (!IsPermittedSource(DownloadUrl, AllowPrivateSource))
+        {
+            yield return new ValidationResult(
+                Section + "DownloadUrl must be an https URL without a user name (http only with AllowPrivateSource).",
+                [nameof(DownloadUrl)]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(ChecksumUrl) && !IsPermittedSource(ChecksumUrl, AllowPrivateSource))
+        {
+            yield return new ValidationResult(
+                Section + "ChecksumUrl must be empty or an https URL without a user name (http only with AllowPrivateSource).",
+                [nameof(ChecksumUrl)]);
+        }
+
+        if (string.IsNullOrWhiteSpace(AccountId) != string.IsNullOrWhiteSpace(LicenseKey))
+        {
+            yield return new ValidationResult(
+                Section + "AccountId and LicenseKey belong together: set both or none.",
+                [nameof(AccountId), nameof(LicenseKey)]);
+        }
+
+        if (string.IsNullOrWhiteSpace(DatabasePath)
+            || !Path.IsPathFullyQualified(DatabasePath)
+            || Path.GetFileName(DatabasePath).Length == 0)
+        {
+            yield return new ValidationResult(
+                Section + "DatabasePath must be the absolute path of the file that the edge node reads (Kyberware:Edge:GeoIp:Path).",
+                [nameof(DatabasePath)]);
+        }
+    }
+
+    /// <summary>Whether the control plane may ask this address for the database.</summary>
+    internal static bool IsPermittedSource(Uri address, bool allowPrivateSource) =>
+        (address.Scheme == Uri.UriSchemeHttps || (allowPrivateSource && address.Scheme == Uri.UriSchemeHttp))
+        && address.UserInfo.Length == 0;
+
+    private static bool IsPermittedSource(string? address, bool allowPrivateSource) =>
+        Uri.TryCreate(address, UriKind.Absolute, out Uri? parsed) && IsPermittedSource(parsed, allowPrivateSource);
 }

@@ -1,7 +1,3 @@
-using System.Formats.Tar;
-using System.IO.Compression;
-using System.Text;
-
 using Kyberware.Control.Workers;
 using Kyberware.Domain.Abuse;
 using Xunit;
@@ -9,14 +5,11 @@ using Xunit;
 namespace Kyberware.UnitTests.Control;
 
 /// <summary>
-/// Two workers act on live data without a human: one withdraws links, one replaces the GeoIP
-/// database the edge reads. These tests pin the conditions under which they are allowed to.
+/// The reputation worker withdraws links without a human. These tests pin the conditions under which it
+/// is allowed to. <see cref="GeoIpDatabaseUpdaterTests"/> does the same for the GeoIP database.
 /// </summary>
 public sealed class WorkerSafetyTests
 {
-    private static readonly byte[] MetadataMarker =
-        [0xAB, 0xCD, 0xEF, .. Encoding.ASCII.GetBytes("MaxMind.com")];
-
     [Theory]
     [InlineData(UrlSafetyLevel.Malicious, "urlhaus", true)]
     [InlineData(UrlSafetyLevel.Blocked, "blocklist", true)]
@@ -65,135 +58,5 @@ public sealed class WorkerSafetyTests
         }
 
         Assert.DoesNotContain(false, seen);
-    }
-
-    [Fact]
-    public async Task UnpackAsync_PlainDatabase_IsAcceptedAsIs()
-    {
-        string path = TempFile([.. new byte[4096], .. MetadataMarker, .. new byte[32]]);
-
-        try
-        {
-            string database = await GeoIpUpdateWorker.UnpackAsync(path, maxBytes: 1 << 20, TestContext.Current.CancellationToken);
-
-            Assert.Equal(path, database);
-            Assert.True(File.Exists(database));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [Fact]
-    public async Task UnpackAsync_MaxMindArchive_YieldsTheDatabaseInsideIt()
-    {
-        byte[] databaseBytes = [.. new byte[2048], .. MetadataMarker, .. new byte[16]];
-        string path = TempFile(TarGz(("GeoLite2-Country_20261110/COPYRIGHT.txt", "text"u8.ToArray()),
-            ("GeoLite2-Country_20261110/GeoLite2-Country.mmdb", databaseBytes)));
-
-        string? database = null;
-
-        try
-        {
-            database = await GeoIpUpdateWorker.UnpackAsync(path, maxBytes: 1 << 20, TestContext.Current.CancellationToken);
-
-            Assert.NotEqual(path, database);
-            Assert.Equal(databaseBytes, await File.ReadAllBytesAsync(database, TestContext.Current.CancellationToken));
-            Assert.False(File.Exists(path), "the archive is removed once it has been unpacked");
-        }
-        finally
-        {
-            File.Delete(path);
-
-            if (database is not null)
-            {
-                File.Delete(database);
-            }
-        }
-    }
-
-    [Fact]
-    public async Task UnpackAsync_HtmlErrorPage_IsRefusedAndRemoved()
-    {
-        string path = TempFile(Encoding.UTF8.GetBytes("<html><body>Rate limited</body></html>"));
-
-        try
-        {
-            await Assert.ThrowsAsync<InvalidOperationException>(
-                () => GeoIpUpdateWorker.UnpackAsync(path, maxBytes: 1 << 20, TestContext.Current.CancellationToken));
-
-            Assert.False(File.Exists(path));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [Fact]
-    public async Task UnpackAsync_ArchiveWithoutADatabase_IsRefused()
-    {
-        string path = TempFile(TarGz(("readme/README.txt", "nothing here"u8.ToArray())));
-
-        try
-        {
-            await Assert.ThrowsAsync<InvalidOperationException>(
-                () => GeoIpUpdateWorker.UnpackAsync(path, maxBytes: 1 << 20, TestContext.Current.CancellationToken));
-
-            Assert.False(File.Exists(path));
-            Assert.False(File.Exists(path + ".mmdb"));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    [Fact]
-    public async Task UnpackAsync_DatabaseLargerThanTheBound_IsRefused()
-    {
-        string path = TempFile(TarGz(("db/GeoLite2-Country.mmdb", [.. new byte[8192], .. MetadataMarker])));
-
-        try
-        {
-            await Assert.ThrowsAsync<InvalidOperationException>(
-                () => GeoIpUpdateWorker.UnpackAsync(path, maxBytes: 1024, TestContext.Current.CancellationToken));
-
-            Assert.False(File.Exists(path + ".mmdb"));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
-    }
-
-    private static string TempFile(byte[] content)
-    {
-        string path = Path.Combine(Path.GetTempPath(), "kyberware-geoip-" + Guid.NewGuid().ToString("N") + ".download");
-        File.WriteAllBytes(path, content);
-
-        return path;
-    }
-
-    private static byte[] TarGz(params (string Name, byte[] Content)[] entries)
-    {
-        using MemoryStream buffer = new();
-
-        using (GZipStream gzip = new(buffer, CompressionLevel.Fastest, leaveOpen: true))
-        using (TarWriter tar = new(gzip, TarEntryFormat.Pax, leaveOpen: true))
-        {
-            foreach ((string name, byte[] content) in entries)
-            {
-                PaxTarEntry entry = new(TarEntryType.RegularFile, name)
-                {
-                    DataStream = new MemoryStream(content),
-                };
-
-                tar.WriteEntry(entry);
-            }
-        }
-
-        return buffer.ToArray();
     }
 }

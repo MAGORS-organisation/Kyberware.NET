@@ -1,4 +1,6 @@
 using System.Diagnostics.Metrics;
+using System.Net;
+using System.Net.Http;
 
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Workers;
@@ -75,14 +77,29 @@ public static class WorkersServiceCollectionExtensions
         // disagree eventually, and the button pressed to reproduce a nightly failure would then
         // show a green tick.
 
-        // The GeoIP source is an explicitly configured provider rather than customer input, so it is
-        // not behind the destination guard: a deployment that mirrors the database on its own
-        // network must be able to point at it.
-        services.AddHttpClient(GeoIpUpdateWorker.HttpClientName, static client =>
+        // The operator names the GeoIP source, but the source decides where its redirect points. So this
+        // client has the same guard as the ones for customer URLs, and a mirror in the operator's own
+        // network needs AllowPrivateSource.
+        services.AddHttpClient(GeoIpDatabaseUpdater.HttpClientName, static client =>
         {
             client.DefaultRequestHeaders.UserAgent.ParseAdd("kyberware-control/1.0 (+https://kyberware.net)");
-            client.Timeout = TimeSpan.FromMinutes(10);
+
+            // The updater has one limit for the whole refresh (TimeoutSeconds).
+            client.Timeout = Timeout.InfiniteTimeSpan;
+        })
+        .ConfigurePrimaryHttpMessageHandler(static provider =>
+        {
+            SocketsHttpHandler handler = PublicEndpointGuard.CreateHandler(
+                TimeSpan.FromSeconds(10),
+                provider.GetRequiredService<IOptions<WorkerOptions>>().Value.GeoIpUpdate.AllowPrivateSource);
+
+            // The checksum and the size limit are about the file as the source publishes it.
+            handler.AutomaticDecompression = DecompressionMethods.None;
+
+            return handler;
         });
+
+        services.TryAddSingleton<GeoIpDatabaseUpdater>();
 
         services.AddHostedService<DomainVerificationWorker>();
         services.AddHostedService<RollupWorker>();
