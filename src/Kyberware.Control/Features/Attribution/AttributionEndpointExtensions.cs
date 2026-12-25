@@ -83,7 +83,8 @@ public static class AttributionEndpointExtensions
                 + "(Kyberware:RateLimits:ResolvePerNetworkPerMinute, 0 = off). The network limit "
                 + "applies only to public caller addresses. A server that relays SDK calls from one "
                 + "address shares that budget across all its users and has to raise or switch off the "
-                + "limit. Either refusal is a 429 with Retry-After.")
+                + "limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing "
+                + "is read or stored, and the answer is matched=false with a non-zero expires_in.")
             .Accepts<ResolveRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -125,7 +126,9 @@ public static class AttributionEndpointExtensions
                 + "(Kyberware:RateLimits:EventsPerNetworkPerMinute, 0 = off). The network limit "
                 + "applies only to public caller addresses. A server that relays SDK calls from one "
                 + "address shares that budget across all its users and has to raise or switch off the "
-                + "limit. Either refusal is a 429 with Retry-After.")
+                + "limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing "
+                + "is stored, and each event counts as rejected. A link_open on a link of a domain whose own "
+                + "consent mode is off is rejected too, also when the link is switched off or expired.")
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -136,17 +139,25 @@ public static class AttributionEndpointExtensions
         sdk.MapPost("/claim-codes", IssueClaimCodeAsync)
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .WithName("IssueClaimCode")
-            .WithSummary("Issues the six characters an interstitial page shows the user.")
+            .WithSummary("Exchanges a click identifier for a claim code, for a page of your own server.")
             .WithDescription(
-                "The deterministic iOS attribution path. The edge has just written a click event "
-                + "and exchanges its identifier for a short lived, single use code the user can "
-                + "read off the screen and type into the application. Only the "
-                + "keyed hash of the code is stored; the plaintext exists in this response and "
-                + "nowhere else.")
+                "For a server that shows the code on a page of its own; the edge issues the codes of its "
+                + "interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave "
+                + "the attribution consent. It is exchanged for a short lived, single use code the user "
+                + "can read off the screen and type into the application. Only the keyed hash of the code "
+                + "is stored; the plaintext exists in this response and nowhere else. The code belongs to "
+                + "the link of the stored click; link_id counts only while the click is not stored. "
+                + "Without the consent mode full, of the tenant and of the domain of the link, the answer "
+                + "is a 400 with the reason consent_mode. When no link is found, the strictest consent mode "
+                + "among the domains of the tenant decides. The edge stores a click shortly after the redirect, "
+                + "normally in less than a second. If your domains have different consent modes, send link_id, or "
+                + "call the route again after a second.")
             .Accepts<IssueClaimCodeRequest>("application/json")
             .Produces<ClaimCodeResponse>(StatusCodes.Status201Created, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status429TooManyRequests)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
@@ -412,22 +423,24 @@ public static class AttributionEndpointExtensions
 
     /// <summary>Handles <c>POST /v1/claim-codes</c>.</summary>
     /// <param name="context">The request.</param>
-    /// <param name="claimCodes">Claim code issuance.</param>
-    /// <param name="store">The attribution store used to verify link existence.</param>
+    /// <param name="claimCodes">Knows whether claim codes are switched on.</param>
+    /// <param name="issue">The use case.</param>
     /// <param name="limiters">The SDK rate limiters.</param>
     /// <param name="options">Attribution options.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>201 with the code, or a problem document.</returns>
     /// <remarks>
-    /// The caller is the edge, presenting a control plane key with the weakest role there is. That
-    /// is the right level: issuing a code creates no configuration and reveals nothing the caller
-    /// did not already supply — it needs the click identifier to ask at all — while the code it
-    /// produces is single use, short lived and stored only as a keyed hash.
+    /// The caller is a server of the tenant that shows the code on a page of its own, presenting a
+    /// control plane key with the weakest role there is. That is the right level: issuing a code
+    /// creates no configuration and reveals nothing the caller did not already supply — it needs the
+    /// click identifier to ask at all — while the code it produces is single use, short lived and
+    /// stored only as a keyed hash. The edge does not call this route: it stores the codes of its
+    /// interstitial itself.
     /// </remarks>
     private static async Task<IResult> IssueClaimCodeAsync(
         HttpContext context,
         ClaimCodeService claimCodes,
-        IAttributionStore store,
+        IssueClaimCode issue,
         AttributionRateLimiters limiters,
         IOptionsMonitor<AttributionOptions> options,
         CancellationToken cancellationToken)
@@ -490,22 +503,31 @@ public static class AttributionEndpointExtensions
                 "Too many claim codes have been issued for this tenant. Retry shortly.");
         }
 
-        if (linkId is long requestedLinkId
-            && await store.FindLinkAsync(requestedLinkId, cancellationToken) is null)
-        {
-            return Kyberware.Control.Infrastructure.KyberwareProblem.NotFound("There is no link with that identifier.");
-        }
-
-        ClaimCodeResponse response = await claimCodes.IssueAsync(
+        ClaimCodeIssueOutcome outcome = await issue.ExecuteAsync(
             caller.TenantId,
             request.ClickId.Trim(),
             linkId,
             cancellationToken);
 
-        return TypedResults.Json(
-            response,
-            AttributionJsonContext.Default.ClaimCodeResponse,
-            statusCode: StatusCodes.Status201Created);
+        return outcome.Status switch
+        {
+            ClaimCodeIssueStatus.Issued => TypedResults.Json(
+                outcome.Response,
+                AttributionJsonContext.Default.ClaimCodeResponse,
+                statusCode: StatusCodes.Status201Created),
+
+            ClaimCodeIssueStatus.LinkNotFound =>
+                Kyberware.Control.Infrastructure.KyberwareProblem.NotFound("There is no link with that identifier."),
+
+            ClaimCodeIssueStatus.ClickNotFound =>
+                Kyberware.Control.Infrastructure.KyberwareProblem.NotFound("Click not found."),
+
+            _ => AttributionProblem.ClaimCodeInvalid(
+                "consent_mode",
+                "A claim code needs the consent mode full, for the tenant and for the domain of the link. If the link "
+                    + "is not known, each domain of the tenant counts.",
+                canReissue: false),
+        };
     }
 
     /// <summary>A parsed body, or the problem document that explains why there is none.</summary>

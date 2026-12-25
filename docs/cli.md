@@ -940,7 +940,9 @@ kyberware privacy erase 3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13
   and the SDK events stored in PostgreSQL for one `install_id`, and replace `payload->'data'->>'install_id'` with
   `"[erased]"` in stored `webhook_deliveries` payloads (`kyberware webhooks deliveries list --all --payload`). The
   `click_id` field, copies already delivered to external webhook endpoints, and (with the ClickHouse analytics provider)
-  SDK events mirrored to ClickHouse remain outside PostgreSQL erasure.
+  SDK events mirrored to ClickHouse remain outside PostgreSQL erasure. Claim codes, login hints and click events have no
+  `install_id`, so the erasure leaves them too. By default, the server deletes a claim code and a login hint within
+  three days, and a click event after 30 days.
   `kyberware export` (the API's `GET /api/v1/exports/tenant`) downloads a ZIP of the workspace's records: the
   workspace, domains, apps, campaigns, links, webhooks, API keys, installs, attributions, abuse reports and the audit
   log. It leaves out click events, SDK events, webhook deliveries and the domain check history;

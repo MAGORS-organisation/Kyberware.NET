@@ -71,9 +71,9 @@ public static class AttributionProblem
         RetryAfter = retryAfter,
     };
 
-    /// <summary>The claim code is unknown, already consumed or past its time to live.</summary>
+    /// <summary>The claim code is unknown, already consumed or past its time to live, or none is issued.</summary>
     /// <param name="reason">Machine readable reason: <c>expired</c>, <c>consumed</c>,
-    /// <c>unknown</c> or <c>disabled</c>.</param>
+    /// <c>unknown</c>, <c>disabled</c> or <c>consent_mode</c>.</param>
     /// <param name="detail">Sentence for a human reading the log.</param>
     /// <param name="canReissue">Whether obtaining a fresh code is a sensible next step.</param>
     /// <returns>A 400 problem document.</returns>

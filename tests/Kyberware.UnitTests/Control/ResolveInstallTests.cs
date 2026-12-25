@@ -39,7 +39,7 @@ public sealed class ResolveInstallTests : IDisposable
 
     private readonly FakeAttributionStore _store = new();
     private readonly FakeClickLookup _clicks = new();
-    private readonly AttributionMetrics _metrics = new(meterFactory: null);
+    private readonly ObservedAttributionMetrics _metrics = new();
     private readonly ControlTestClock _clock = new(Now);
     private readonly ClickIdCodec _clickIds = new(
         "unit-test-click-id-permutation-key!"u8.ToArray(),
@@ -436,6 +436,43 @@ public sealed class ResolveInstallTests : IDisposable
 
         Assert.True(outcome.Response!.Matched);
         Assert.Equal(clickId, Assert.Single(_store.Attributions).ClickId);
+    }
+
+    /// <summary>
+    /// The consent mode <c>off</c> stores no identifier. The answer is the one for a missing consent, so the SDKs need
+    /// no change, and a match from the time before is not read either.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resolve_WhenTheTenantIsOff_ReadsAndStoresNothing(bool matchedBefore)
+    {
+        DateTimeOffset clickedAt = Now.AddMinutes(-4);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt));
+        ResolveRequestDto request = Request(referrer: Referrer(clickId), claimCode: AddClaimCode(clickId), loginKey: "buyer-77");
+
+        if (matchedBefore)
+        {
+            Assert.True((await ResolveAsync(request)).Response!.Matched);
+        }
+
+        int rows = matchedBefore ? 1 : 0;
+        _store.TenantConsentMode = ConsentMode.Off;
+
+        ResolveOutcome outcome = await ResolveAsync(request);
+
+        Assert.Null(outcome.ClaimCodeError);
+        Assert.False(outcome.Response!.Matched);
+        Assert.Equal(MatchTypeNames.None, outcome.Response.MatchType);
+        Assert.Null(outcome.Response.ClickId);
+        Assert.Equal((int)TimeSpan.FromDays(_options.MaxReferrerAgeDays).TotalSeconds, outcome.Response.ExpiresIn);
+        Assert.Equal(rows, _store.Installs.Count);
+        Assert.Equal(rows, _store.Attributions.Count);
+        Assert.Equal(rows, _store.OutboxEvents.Count);
+        Assert.Empty(_store.LoginKeys);
+        Assert.Empty(_store.ConsumedClaimCodes);
+        Assert.Equal(["kyberware.attribution.rejected:consent_off"], _metrics.Outcomes);
     }
 
     /// <summary>
@@ -940,7 +977,7 @@ public sealed class ResolveInstallTests : IDisposable
     {
         IOptions<AttributionOptions> options = Options.Create(_options);
 
-        var claimCodes = new ClaimCodeService(_store, _claimCodeGenerator, _clock, _metrics, options);
+        var claimCodes = new ClaimCodeService(_store, _claimCodeGenerator, _clock, _metrics.Instruments, options);
 
         var loginKeys = new LoginKeyHasher(Options.Create(new CryptoOptions
         {
@@ -954,7 +991,7 @@ public sealed class ResolveInstallTests : IDisposable
             claimCodes,
             loginKeys,
             new IpHasher("unit-test-ip-hash-secret-0123456789"u8.ToArray(), TimeSpan.FromHours(24)),
-            _metrics,
+            _metrics.Instruments,
             _clock,
             options,
             NullLogger<ResolveInstall>.Instance);

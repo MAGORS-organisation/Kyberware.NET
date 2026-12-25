@@ -83,6 +83,7 @@ public static class AttributionServiceCollectionExtensions
 
         services.TryAddScoped<IAttributionStore, EfAttributionStore>();
         services.TryAddScoped<ClaimCodeService>();
+        services.TryAddScoped<IssueClaimCode>();
         services.TryAddScoped<ResolveInstall>();
         services.TryAddScoped<RecordEvents>();
 

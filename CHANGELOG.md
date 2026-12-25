@@ -84,7 +84,37 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- languages -->
 
-<!-- privacy -->
+- **Control plane (`kyberware-control`), consent mode `off`:** `POST /v1/resolve` and `POST /v1/events`
+  store no data of the SDKs in this mode anymore: no installation, no event, no `direct_open`
+  attribution, and no `attribution.created` webhook. Before, they stored these data in each consent mode.
+  - If you use `off` and need the installs or the events, do this before the upgrade. First, an `admin` or
+    an `owner` of the tenant runs `kyberware domains edit <domain> --consent-mode off` for each domain. Then
+    the instance operator runs `kyberware workspaces edit <workspace> --consent-mode aggregate_only`. A
+    click event then still has no data about the visitor, and the control plane refuses only the
+    `link_open` events. Give each new domain the consent mode `off` too, because a domain without a consent
+    mode of its own has the one of the tenant.
+  - The SDKs need no change. `/v1/resolve` answers without a match, `/v1/events` answers `202` and counts
+    each event as rejected, and `/v1/resolve-link` still gives the correct screen.
+  - When only a domain has the consent mode `off`, the control plane refuses the `link_open` events of its
+    short links. It stores the other events.
+  - The data from before stay. The retention worker deletes the events after 30 days by default, and
+    `kyberware privacy erase` deletes an installation.
+  - If you change from `off` to a different mode after the upgrade, the statistics count each installation
+    that is not stored yet as a new install at its first request.
+  - The metric `kyberware.attribution.rejected` counts each call of these two routes in the mode `off` with
+    the new outcome `consent_off`. If you have an alert on this metric, check it.
+- **Control plane (`kyberware-control`), claim codes:** `POST /v1/claim-codes` answers `400` when the
+  consent mode of the tenant, or of the domain of the link, is not `full`. A tenant in the default mode
+  `aggregate_only` gets this answer for each call. Before, the answer was a code that nobody could redeem.
+  The section Security has the details.
+- **Web SDK (`@kyberware/web`):** without attribution consent, `resolve()` sends no request and creates no
+  installation ID. It answers at once without a match, so call it again after the visitor agrees. Before,
+  each page load that called it sent a new temporary installation ID, and the control plane stored each
+  of them as an install. A claim code and a login key of the call were sent too, but the control plane
+  did not use them. Update the SDK on your site. The install numbers of a website can then be smaller,
+  because they were too high. The rows from before stay.
+- **Control plane (`kyberware-control`), SDK events:** a batch without an event that the control plane
+  accepts does not create an installation anymore.
 
 <!-- integrity -->
 
@@ -126,7 +156,29 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   edge node could keep the answer to one visitor and give it to others, with the click identifier and
   the app store of the first visitor. If your cache keeps redirects, clear it after the upgrade.
 
-<!-- privacy -->
+- **Web SDK (`@kyberware/web`):**
+  - When a page starts without attribution consent, the SDK deletes the installation ID and the answer of
+    `resolve()` that an earlier page stored. Before, a page that did not call `resolve()` could leave them
+    in the browser, for example when the visitor withdrew the consent in a different tab.
+  - When a visitor withdraws the attribution consent and gives it again while `resolve()` runs, the SDK
+    does not keep the answer. Before, it stored the answer in `sessionStorage`, together with the
+    installation ID that the withdrawal had deleted.
+- **Control plane (`kyberware-control`), OpenAPI document:** it lists the `404` and the `413` answer of
+  `POST /v1/claim-codes`, and it says that a server of yours calls this route. Before, it said that the
+  edge node calls it.
+- **Documentation, privacy:**
+  - `sdk/web/README.md` says what the Web SDK keeps in the browser and what it sends. Before, it said that
+    the installation ID is always in `localStorage`, and it did not name the answer of `resolve()` in
+    `sessionStorage`.
+  - The guides of the iOS and Android SDKs say that the SDK creates an installation ID at its start,
+    without consent, and that it reports a `link_open` also after a refusal. They tell you how to start
+    the SDK only after the user agrees.
+  - `README.md` says that in `aggregate_only` the control plane stores which installation opened which
+    short link, when a short link opens an installed app. If your privacy notice uses the old text, correct
+    it. `README.md` also says that the Web SDK drops a `link_open` too when the analytics consent is
+    missing.
+  - `README.md`, `docs/cli.md` and `docs/arch.md` say that the erasure of an installation leaves claim
+    codes, login hints and click events, because they have no `install_id`, and when they are deleted.
 
 <!-- integrity -->
 
@@ -144,7 +196,18 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- languages -->
 
-<!-- privacy -->
+- **Control plane (`kyberware-control`), consent (`POST /v1/claim-codes`):** the control plane checks the
+  consent mode of the tenant and of the domain of the clicked link before it issues a claim code.
+  - When this mode is not `full`, the answer is `400` with the reason `consent_mode`. Before, the control
+    plane stored the click identifier and issued a code in each mode, but nobody could redeem a code
+    outside the mode `full`. If your server calls this route, do not show a code after this answer.
+  - If the link is not known or not found, the strictest consent mode among the domains of the tenant
+    applies. The edge node stores a click shortly after the redirect, normally in less than a second. If
+    your domains have different consent modes, send `link_id`, or call the route again after a second.
+  - The code has the link of the stored click, also when your server sends a different link. For a click of
+    another tenant, the answer is `404`.
+  - The metric `kyberware.attribution.claim_code` counts each refused call with the new outcome
+    `consent_mode`.
 
 <!-- integrity -->
 
