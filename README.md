@@ -258,7 +258,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 - Open public ports `80/TCP`, `443/TCP`, and `443/UDP`.
 - A DNS record that points your custom domain to the IP address of the server.
 
-> **WARNING — Data Loss Risk:** The default Compose file ships `postgres:19` and mounts the PostgreSQL 18+ data path. If you set `POSTGRES_IMAGE` to PostgreSQL 16 or 17 in Compose, you will lose all database data when you run `docker compose down`. Keep PostgreSQL 18 or newer in Compose, or connect an external PostgreSQL 16+ server.
+> **WARNING — Data Loss Risk:** The default Compose file ships `postgres:19` and mounts the PostgreSQL 18+ data path. If you set `POSTGRES_IMAGE` to PostgreSQL 16 or 17 in Compose, you will lose all database data when you run `docker compose down`. Keep PostgreSQL 18 or newer in Compose, or connect an external PostgreSQL 16+ server. For an external server, set `ConnectionStrings__Postgres` in the `environment` of `kyberware-edge`, `kyberware-control`, and `migrate` (`docker-compose.override.yml`).
 
 > **WARNING — Key Loss:** Kyberware derives slug permutations, the token key, and the first webhook signing key from `KYBERWARE_MASTER_SECRET`. It also encrypts the webhook secrets and the later webhook signing keys with a key from this secret. It derives click IDs, IP hashes, and claim-code peppers from `KYBERWARE_EDGE_SECRET`. If you lose or change a secret, the new derived values do not agree with the values from before. A database backup cannot restore a lost secret. Back up both secrets together with your PostgreSQL backups ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
 
@@ -311,7 +311,7 @@ On an empty database, the control plane creates the `default` tenant. It gives t
 
 **Target audience:** System Administrators
 
-The procedures in this section apply to the Docker Compose installation (Option A), except [Upgrade a Helm Installation](#upgrade-a-helm-installation), [Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database), [Metrics](#metrics), and [Webhook Signing Keys](#webhook-signing-keys). For a Helm installation, back up your external PostgreSQL server with your own tools.
+The procedures in this section apply to the Docker Compose installation (Option A), except [Upgrade a Helm Installation](#upgrade-a-helm-installation), [Go Back to the Previous Release](#go-back-to-the-previous-release), [Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database), [Metrics](#metrics), and [Webhook Signing Keys](#webhook-signing-keys). If you use an external PostgreSQL server, for example with Helm, back it up with your own tools.
 
 ### Data That Kyberware Keeps
 
@@ -351,19 +351,23 @@ The procedures in this section apply to the Docker Compose installation (Option 
 
 ### Upgrade
 
-> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade.
+> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release.
 
 1. Back up the database and the secrets ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
-2. If you changed `deploy/docker-compose.yml`, move your changes to `deploy/docker-compose.override.yml`.
+2. If you changed `deploy/docker-compose.yml`, move your changes to `deploy/docker-compose.override.yml`. A change that you do not move is lost.
+   - Put each change below the name of its service. A shared part of the file, for example `x-postgres-connection`, has no effect in `docker-compose.override.yml`.
+   - If you use an external PostgreSQL server, set `ConnectionStrings__Postgres` in the `environment` of `kyberware-edge`, `kyberware-control`, and `migrate`.
+   - If you have more Compose files of your own, for example `docker-compose.clickhouse.yml`, move their content too. A command without `-f` reads only `docker-compose.yml` and `docker-compose.override.yml`.
 3. Replace `deploy/docker-compose.yml` with the file from the Git tag of the new release (`v<release>`). An old file does not give new variables of `.env` to the services.
-4. In `deploy/.env`, set `KYBERWARE_VERSION` to the new release.
+4. In `deploy/.env`, set `KYBERWARE_VERSION` to the new release. If you have a `docker-compose.override.yml`, run `docker compose config` and make sure that the output has your changes. The output also has your secrets, so do not share it.
 5. Run `docker compose pull`.
-6. Run `docker compose up -d`. The `migrate` service applies the database migrations before `kyberware-control` and `kyberware-edge` start.
-7. **Verification:** Run `docker compose ps -a`. The `migrate` service must show `Exited (0)`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+6. Make sure that no backup (`pg_dump`) runs. The migrations wait for a running backup, and the short links do not answer during this time.
+7. Run `docker compose up -d`. The `migrate` service applies the database migrations before `kyberware-control` and `kyberware-edge` start. The short links do not answer until `kyberware-edge` is ready again, usually for some seconds.
+8. **Verification:** Run `docker compose ps -a`. The image of `migrate`, `kyberware-control`, and `kyberware-edge` must have the new release. The `migrate` service must show `Exited (0)`, and the other two services must show `healthy`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`. Run `kyberware links list`. The list must show your short links.
 
 ### Upgrade a Helm Installation
 
-> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade.
+> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release.
 
 1. Back up your external PostgreSQL server with your own tools.
 
@@ -372,7 +376,7 @@ The procedures in this section apply to the Docker Compose installation (Option 
 
    > **WARNING — Key Loss:** If you change `master_secret` or `edge_secret`, the new derived values do not agree with the values from before (see the Key Loss warning in Option A). Use the two values that you copied to secure storage at the installation.
 3. Set the shell variables `master_secret` and `edge_secret` to these two values. If your values file sets `secrets.existingSecret`, omit this step and the two `--set` options of the next step.
-4. Run `helm upgrade` in the namespace of the installation. Repeat every values file and every `--set` option of the installation, except `secrets.bootstrapOwnerKey`. Helm does not keep a value that you do not repeat. Set `--version` to the new release:
+4. Run `helm upgrade` in the namespace of the installation. Repeat every values file and every `--set` option of the installation, except `secrets.bootstrapOwnerKey`. Helm does not keep a value that you do not repeat. Do not use `--reuse-values`: this option also keeps the defaults of the old chart, and the command then ends with an error of the values schema. Set `--version` to the new release:
    ```sh
    helm upgrade kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a2 \
      -f my-values.yaml \
@@ -382,6 +386,24 @@ The procedures in this section apply to the Docker Compose installation (Option 
    ```
    The migration job applies the database migrations before the new pods start. With `--wait`, the command ends when the new pods are ready, or with an error when one operation takes longer than `--timeout`. The chart can then warn that `secrets.bootstrapOwnerKey` is empty. Ignore this warning: the control plane uses this key only while the database has no tenant.
 5. **Verification:** Run `kubectl get pods --output=custom-columns="NAME:.metadata.name,IMAGE:.spec.containers[*].image"` in the same namespace. The image tag of each `edge` and `control` pod must be the new release. A pod that still stops can show the old release for up to one minute. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+
+### Go Back to the Previous Release
+
+> **CAUTION — New Database:** An old release works with a new database only if the section of the new release in [CHANGELOG.md](CHANGELOG.md) says so. The same section says what the old release does differently. `1.0.0-a2` works with the database of `1.0.0-a3`. If an old release does not work with the new database, use the backup from before the upgrade ([Restore the Database](#restore-the-database)). The data that is newer than this backup is then lost.
+
+**Docker Compose:**
+
+1. Wait until no backup (`pg_dump`) runs. The `migrate` service of `1.0.0-a2` waits only 30 seconds for a backup. Then it ends with an error, and the short links do not answer until you run `docker compose up -d` again after the backup.
+2. Replace `deploy/docker-compose.yml` with the file from the Git tag of the previous release (`v<release>`). Keep your `docker-compose.override.yml`.
+3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release.
+4. Run `docker compose pull`, and then `docker compose up -d`.
+5. **Verification:** Do the last step of [Upgrade](#upgrade) with the previous release.
+
+**Helm:**
+
+1. Run `helm history kyberware` in the namespace of the installation. Find the last revision with the previous release in the column `APP VERSION`.
+2. Run `helm rollback kyberware <revision> --wait --timeout 20m`. The migration job does not run.
+3. **Verification:** Do the last step of [Upgrade a Helm Installation](#upgrade-a-helm-installation) with the previous release.
 
 ### Supply and Refresh the GeoIP Database
 
@@ -519,6 +541,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 | `POST /_dl/consent` fails. | Valkey is not available, and the replay check fails closed. | Run `docker compose logs valkey`. Start Valkey again with `docker compose up -d valkey`. |
 | Country rules do not match, and `GET /readyz` of the edge node shows `resolve: Degraded`. | The edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Run `docker compose logs kyberware-edge` and look for `Geographic database`. If the control plane downloads the file, run `docker compose logs kyberware-control` and look for `geoip-update`. `answered 401` means a wrong account ID or licence key. `cannot write to` means a path outside the `geoip_data` volume. `permitted target` means a source with an internal address. |
 | After a change of the GeoIP refresh, `docker compose up -d` ends with an error, and `kyberware-control` restarts again and again. | A setting of the refresh is missing or not valid. | Run `docker compose logs kyberware-control` and look for `Kyberware:Workers:GeoIpUpdate`. The text after it names the setting (`DatabasePath` is `KYBERWARE_GEOIP_PATH`). Correct `deploy/.env`, then run `docker compose up -d` again. |
+| `docker compose up -d` ends with an error, `migrate` shows `Exited (1)`, and the short links do not answer. | A backup or an open transaction locks a table that the migration changes. | Run `docker compose logs migrate` to see the reason. End the backup or the transaction, then run `docker compose up -d` again. |
 | SDK requests return HTTP `429`. | The rate limits apply per `install_id` and caller network. Without forwarded headers, all clients share the network of the proxy. | Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs. |
 
 ### Decommission and Erase the Data
