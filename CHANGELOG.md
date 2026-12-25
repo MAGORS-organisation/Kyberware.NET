@@ -59,6 +59,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `link-quarantined` when a link of your tenant is in quarantine. Before, they answered `404`,
   although `GET` shows this link. If your client expects `404` here, change it. A link of another
   tenant still gets `404`.
+- **CLI (`kyberware`), links:** when a link is quarantined while a command changes, archives, or deletes
+  it, the command ends with exit code `5` and says who can release the link. Before, it ended with exit
+  code `3` and said that the link was not found.
 - **Control plane (`kyberware-control`), configuration:** `Kyberware:Abuse:RecheckIntervalHours` sets
   how often the control plane checks the targets of active links again. Before, it had no effect,
   because the default of `Kyberware:Workers:UrlReputation:IntervalMinutes` had priority. The default
@@ -66,9 +69,17 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `IntervalMinutes` above 0 still has priority.
 - **Database:** a migration adds the column `first_click_at` to the table `domains`. It does not
   rewrite the table. The `migrate` service of Docker Compose and the migration job of the Helm chart
-  apply it. Let a running backup (`pg_dump`) end before you upgrade: the migration waits for it, and
-  short links that are not in a cache wait for the migration. `1.0.0-a2` can also run with the new
-  database.
+  apply it. `1.0.0-a2` can also run with the new database.
+  - Let a running backup (`pg_dump`) end before you upgrade. The migration waits for it for up to 10
+    minutes. With Docker Compose, the edge node and the control plane are stopped during this time.
+  - Also end each other transaction that is open on the table `domains`, for example in `psql`. The
+    migration waits only 4 seconds for it, because short links that are not in a cache wait behind the
+    migration. Then it ends with an error. With Docker Compose, the edge node and the control plane
+    stay stopped until you run `docker compose up -d` again. The migration job of the Helm chart tries
+    again.
+  - With the bundled PostgreSQL of the Helm chart (`postgresql.enabled=true`), the migration job runs
+    after the new pods start. Until it ends, the control plane answers `500` to calls that read domains
+    or links. Short links are not affected.
 
 <!-- platform -->
 
@@ -111,13 +122,26 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- privacy -->
 
 - **Control plane (`kyberware-control`), domains**, only with
-  `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`:
+  `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true`. The database now keeps the hour of the first
+  counted click of each domain:
   - A domain that visitors used keeps its host while one of its links is in quarantine, also after the
     clicks are deleted (30 days by default). Before, the owner of the host could take it then and make
-    the same short link again. The database now keeps the hour of the first click of each domain. This
-    does not apply to the experimental ClickHouse provider.
-  - Without the DNS TXT record, a tenant cannot register the host of another tenant's domain that
-    visitors used, also when this domain has no links and no applications anymore.
+    the same short link again.
+  - Without the DNS TXT record, a tenant cannot register the host of another tenant's domain that has a
+    counted click, also when this domain has no links and no applications anymore.
+  - The control plane counts a click up to about 75 minutes later, and only if its link still exists. A
+    domain without links and applications can thus still lose its host when its links were deleted
+    before that, or before the upgrade. With the experimental ClickHouse provider, no click is counted:
+    a link in quarantine holds the host only while its clicks are stored, and the second rule does not
+    apply. To keep the host in all cases, prove its ownership with `kyberware domains verify`.
+- **Control plane (`kyberware-control`), analytics:** when the rollups run for the first time later than
+  7 days after the first click or SDK event, they now count all stored events, one week every 5 minutes.
+  This is so after a change from the ClickHouse provider to PostgreSQL. Before, they counted only the
+  last 7 days, and the reports lost the older clicks and conversions when the control plane deleted the
+  events.
+- **Database migration:** it waits for a running backup (`pg_dump`) for up to 10 minutes. Before, it
+  ended with an error after 30 seconds, also without a new migration, and Docker Compose then did not
+  start the new edge node and the new control plane.
 - **Control plane (`kyberware-control`), webhooks:** two requests at the same time cannot exceed the
   limit of webhooks for a tenant. Before, both could succeed when one place was left.
 - **Control plane (`kyberware-control`), tenants:** when two requests create a tenant with the same
@@ -127,8 +151,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - The API reference and the message for a missing rule ID do not say anymore that a click stores the
     rule ID, because it does not.
   - `docs/clickhouse-sync.md` says how long raw events stay in PostgreSQL with the ClickHouse provider.
-  - `deploy/.env.example` and the `values.yaml` of the Helm chart say where to find all configuration
-    keys. Before, they said that the two `appsettings.json` files have all of them.
+    The daily job in the old version kept them for 180 days: its number `30` is the number of days for
+    which the job makes partitions in advance. If you use this job, give the days to keep as the second
+    number, for example `kyberware_click_events_maintain(7, 30)` and
+    `kyberware_sdk_events_maintain(7, 30)`. The job then deletes the older raw events.
+  - `deploy/.env.example`, the `values.yaml` of the Helm chart and the `appsettings.json` of the edge node
+    say where to find all configuration keys. Before, they said that the two `appsettings.json` files
+    have all of them.
 
 <!-- platform -->
 

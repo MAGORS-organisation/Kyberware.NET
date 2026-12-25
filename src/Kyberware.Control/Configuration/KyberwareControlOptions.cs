@@ -130,8 +130,8 @@ public sealed class KyberwareControlOptions
 
     /// <summary>
     /// Hours from the registration of a domain until another tenant can register its host without a proof. This is
-    /// possible only while the domain is inactive and unverified, has no links and no applications, and no visitor
-    /// used it. A tenant that publishes the DNS TXT record of the host does not wait.
+    /// possible only while the domain is inactive and unverified, and has no links, no applications and no counted
+    /// click. A tenant that publishes the DNS TXT record of the host does not wait.
     /// </summary>
     [Range(1, 720)]
     public int UnverifiedDomainTtlHours { get; set; } = 24;

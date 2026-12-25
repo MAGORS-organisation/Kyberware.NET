@@ -142,9 +142,9 @@ public sealed class DomainRepository
     /// <returns>The domain that lost the host, or <see langword="null"/> when no domain did.</returns>
     /// <remarks>
     /// <para>
-    /// Without the DNS record, only an empty claim loses its host. A domain that visitors used, or one with a link or an
-    /// application, can have served before the operator asked for a proof. Its tenant can have switched it off only for
-    /// a while.
+    /// Without the DNS record, only an empty claim loses its host. A domain with a link, an application or a counted
+    /// click can have served before the operator asked for a proof. Its tenant can have switched it off only for a
+    /// while.
     /// </para>
     /// <para>
     /// With the DNS record, one thing holds the host back: a quarantined link on a domain that visitors used. A second
