@@ -138,6 +138,16 @@ public sealed class CryptoOptionsValidator : IValidateOptions<CryptoOptions>
                 continue;
             }
 
+            if (string.Equals(key.Purpose, SigningKeyPurposes.Webhook, StringComparison.Ordinal)
+                && key.Algorithm is SignatureAlgorithms.Hs256 or SignatureAlgorithms.SlhDsa128s)
+            {
+                failures.Add(
+                    "Kyberware:Crypto:Keys entry '" + key.Kid + "' signs webhooks with '" + key.Algorithm +
+                    "', which a receiver cannot check: HS256 has no public key to publish, and an SLHDSA128s signature " +
+                    "is longer than the header that common web servers accept. Use Ed25519, MLDSA65 or Ed25519+MLDSA65.");
+                continue;
+            }
+
             if (key.NotBefore is not null && key.NotAfter is not null && key.NotAfter <= key.NotBefore)
             {
                 failures.Add("Kyberware:Crypto:Keys entry '" + key.Kid + "' has NotAfter at or before NotBefore.");

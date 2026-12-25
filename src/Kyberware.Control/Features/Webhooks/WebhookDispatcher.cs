@@ -8,7 +8,6 @@ using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Crypto;
 
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Kyberware.Control.Features.Webhooks;
@@ -67,7 +66,7 @@ public sealed record WebhookAttempt(
 /// service.
 /// </para>
 /// </remarks>
-public sealed partial class WebhookDispatcher
+public sealed class WebhookDispatcher
 {
     /// <summary>Name of the outbound client, whose handler enforces the destination policy.</summary>
     public const string HttpClientName = "kyberware-webhooks";
@@ -84,7 +83,6 @@ public sealed partial class WebhookDispatcher
     private readonly WebhookMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly IOptionsMonitor<WebhookOptions> _options;
-    private readonly ILogger<WebhookDispatcher> _logger;
 
     /// <summary>
     /// Creates the dispatcher.
@@ -95,7 +93,6 @@ public sealed partial class WebhookDispatcher
     /// <param name="metrics">Instruments.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="options">Webhook options.</param>
-    /// <param name="logger">Logger.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public WebhookDispatcher(
         IHttpClientFactory clients,
@@ -103,8 +100,7 @@ public sealed partial class WebhookDispatcher
         WebhookSecretProtector secrets,
         WebhookMetrics metrics,
         TimeProvider timeProvider,
-        IOptionsMonitor<WebhookOptions> options,
-        ILogger<WebhookDispatcher> logger)
+        IOptionsMonitor<WebhookOptions> options)
     {
         ArgumentNullException.ThrowIfNull(clients);
         ArgumentNullException.ThrowIfNull(keys);
@@ -112,7 +108,6 @@ public sealed partial class WebhookDispatcher
         ArgumentNullException.ThrowIfNull(metrics);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(logger);
 
         _clients = clients;
         _keys = keys;
@@ -120,7 +115,6 @@ public sealed partial class WebhookDispatcher
         _metrics = metrics;
         _timeProvider = timeProvider;
         _options = options;
-        _logger = logger;
     }
 
     /// <summary>
@@ -202,21 +196,9 @@ public sealed partial class WebhookDispatcher
         // re-serializes between here and the socket.
         byte[] body = Encoding.UTF8.GetBytes(payloadJson);
 
-        ISigner? signer;
-
-        try
-        {
-            signer = await _keys.GetSignerAsync(cancellationToken);
-        }
-        catch (InvalidOperationException exception)
-        {
-            // No usable webhook key. The symmetric slot alone would still verify for the customer,
-            // but silently dropping the slot a third party relies on is exactly the kind of quiet
-            // degradation to avoid, so the delivery is refused and counted.
-            LogNoSigningKey(_logger, exception);
-            return Unsendable(eventType, started, "No webhook signing key is available.");
-        }
-
+        // There is always a signer. An exception here means that the keys could not be read, and it
+        // leaves the delivery claimed, so a later pass sends it.
+        ISigner signer = await _keys.GetSignerAsync(cancellationToken);
         DateTimeOffset now = _timeProvider.GetUtcNow();
 
         using HttpRequestMessage request = new(HttpMethod.Post, url);
@@ -231,7 +213,7 @@ public sealed partial class WebhookDispatcher
         request.Headers.TryAddWithoutValidation(
             WebhookSignature.SignatureHeader,
             WebhookSignature.Create(body, secret, signer, now));
-        request.Headers.TryAddWithoutValidation(WebhookSignature.AlgorithmHeader, WebhookSignature.AlgorithmValue);
+        request.Headers.TryAddWithoutValidation(WebhookSignature.AlgorithmHeader, WebhookSignature.AlgorithmsOf(signer));
         request.Headers.TryAddWithoutValidation("Kyberware-Event", eventType);
 
         HttpClient client = _clients.CreateClient(HttpClientName);
@@ -336,10 +318,4 @@ public sealed partial class WebhookDispatcher
 
         return trimmed.Length <= MaxErrorLength ? trimmed : trimmed[..MaxErrorLength];
     }
-
-    [LoggerMessage(
-        EventId = 5502,
-        Level = LogLevel.Error,
-        Message = "A webhook delivery could not be signed and was not sent.")]
-    private static partial void LogNoSigningKey(ILogger logger, Exception exception);
 }

@@ -49,7 +49,7 @@ public sealed class KeyRingTests
             return ValueTask.FromResult(stored);
         }
 
-        public ValueTask SaveAsync(SigningKeyMaterial material, CancellationToken ct)
+        public ValueTask SaveAsync(SigningKeyMaterial material, DateTimeOffset replacedNotAfter, CancellationToken ct)
         {
             Keys.RemoveAll(k => string.Equals(k.Kid, material.Kid, StringComparison.Ordinal));
             Keys.Add(material);

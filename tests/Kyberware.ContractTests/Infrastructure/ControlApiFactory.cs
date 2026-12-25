@@ -22,7 +22,7 @@ namespace Kyberware.ContractTests.Infrastructure;
 /// </para>
 /// <para>
 /// The background workers are switched off. They are leader-elected against a PostgreSQL advisory
-/// lock, and a contract test run should not spend its first ten seconds watching six workers fail to
+/// lock, and a contract test run should not spend its first ten seconds watching each of them fail to
 /// take a lock on a database that is not there.
 /// </para>
 /// <para>

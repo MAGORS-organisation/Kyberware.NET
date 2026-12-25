@@ -9,6 +9,8 @@ using Kyberware.Domain.Crypto;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
+using Npgsql;
+
 namespace Kyberware.Control.Features.Webhooks;
 
 /// <summary>
@@ -23,19 +25,16 @@ namespace Kyberware.Control.Features.Webhooks;
 /// click tokens the edge will accept.
 /// </para>
 /// <para>
-/// Two sources, merged, never exclusive. A deployment that manages key material — through
-/// configuration or through a database backed <see cref="ISigningKeyStore"/> — gets exactly those
-/// keys. A deployment that has configured nothing but the master secret still gets a working
-/// asymmetric slot, because one is derived from that secret with HKDF under a label of its own.
-/// Derivation rather than generation is what makes the answer identical on every replica and
-/// across restarts: two control plane instances sign under the same key, and a receiver that
-/// fetched the key set yesterday can still verify what was signed today.
+/// Three sources, and the first one that can sign does: a key from <c>Kyberware:Crypto:Keys</c>, which the
+/// operator manages; a key of the <see cref="ISigningKeyStore"/>, which <see cref="WebhookKeyRotation"/>
+/// fills; and a key derived from the master secret with HKDF under a label of its own. The derived key needs
+/// no storage and is the same on every replica, so there is always a key to sign with.
 /// </para>
 /// <para>
-/// Every key inside its validity window is published, retired ones included. That is what makes
-/// rotation invisible to a receiver: the new key appears before it signs, the old one stays until
-/// nothing signed under it can still be in flight, and a verifier that refreshes on an unrecognised
-/// <c>kid</c> never sees a gap.
+/// Every key inside its window is published, also one that does not sign yet and one that does not sign
+/// anymore. That is what makes a rotation invisible to a receiver: the new key appears before it signs, the
+/// old one stays until nothing signed under it can still be in flight, and a verifier that refreshes on an
+/// unrecognised <c>kid</c> never sees a gap.
 /// </para>
 /// </remarks>
 public sealed partial class WebhookSigningKeys : IJwksContributor, IDisposable
@@ -46,39 +45,39 @@ public sealed partial class WebhookSigningKeys : IJwksContributor, IDisposable
     /// <summary>HKDF label of the identifier of the derived key.</summary>
     private const string KeyIdLabel = "kyberware:webhook:kid:v1";
 
-    /// <summary>Prefix of a derived key identifier, so it is recognisable in a header.</summary>
+    /// <summary>Prefix of a webhook key identifier, so it is recognisable in a header.</summary>
     private const string KeyIdPrefix = "whk-";
 
-    /// <summary>Bytes of entropy behind a derived key identifier.</summary>
+    /// <summary>Bytes of entropy behind a key identifier.</summary>
     private const int KeyIdEntropyBytes = 9;
 
-    /// <summary>How often the durable store is consulted again.</summary>
-    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(10);
+    /// <summary>How long the keys of one load are used before the store is asked again.</summary>
+    internal static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long the store is left alone after it did not answer.</summary>
+    internal static readonly TimeSpan RetryInterval = TimeSpan.FromSeconds(30);
 
     private readonly ISigningKeyStore _store;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<WebhookSigningKeys> _logger;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SigningKeyMaterial _derived;
+    private readonly SigningKeyMaterial[] _configured;
+    private readonly TimeSpan _overlap;
 
-    private KeySnapshot _snapshot;
+    private KeySnapshot? _snapshot;
     private bool _disposed;
 
-    private sealed record KeySnapshot(WebhookKeySet Keys, DateTimeOffset LoadedAt);
+    private sealed record KeySnapshot(WebhookKeySet Keys, DateTimeOffset ReloadAt, DateTimeOffset CompleteUntil);
 
     /// <summary>
-    /// Creates the key source and derives the bootstrap key.
+    /// Creates the key source, reads the configured keys and derives the bootstrap key.
     /// </summary>
     /// <param name="store">Durable home of the key material.</param>
-    /// <param name="crypto">Crypto options, read for the master secret.</param>
+    /// <param name="crypto">Crypto options, read for the master secret, the configured keys and the overlap.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="logger">Logger.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <remarks>
-    /// The bootstrap key is derived in the constructor, synchronously and without I/O, so the JWKS
-    /// endpoint and the dispatcher both have something to work with before the first database call
-    /// has happened. The durable store is consulted on first use and then periodically.
-    /// </remarks>
     public WebhookSigningKeys(
         ISigningKeyStore store,
         IOptions<CryptoOptions> crypto,
@@ -94,9 +93,10 @@ public sealed partial class WebhookSigningKeys : IJwksContributor, IDisposable
         _timeProvider = timeProvider;
         _logger = logger;
         _derived = Derive(crypto.Value.MasterSecret);
-        _snapshot = new KeySnapshot(
-            WebhookKeySet.From([_derived], _timeProvider.GetUtcNow()),
-            DateTimeOffset.MinValue);
+        _configured = [.. crypto.Value.Keys
+            .Where(static key => string.Equals(key.Purpose, SigningKeyPurposes.Webhook, StringComparison.Ordinal))
+            .Select(SigningKeyFactory.FromOptions)];
+        _overlap = TimeSpan.FromDays(crypto.Value.KeyOverlapDays);
     }
 
     /// <summary>
@@ -104,33 +104,21 @@ public sealed partial class WebhookSigningKeys : IJwksContributor, IDisposable
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The current signer.</returns>
-    public async ValueTask<ISigner> GetSignerAsync(CancellationToken cancellationToken)
-    {
-        WebhookKeySet keys = await EnsureLoadedAsync(cancellationToken);
-
-        return keys.Signer;
-    }
+    public async ValueTask<ISigner> GetSignerAsync(CancellationToken cancellationToken) =>
+        (await EnsureLoadedAsync(cancellationToken)).Signer;
 
     /// <inheritdoc />
     /// <remarks>
-    /// Synchronous by contract, so it answers from the last loaded snapshot. Before the first load
-    /// that snapshot holds the derived key, which is the key that would actually be signing at that
-    /// moment — the endpoint never publishes a set that does not include the key in use.
+    /// Reads the store like the signer does. A replica that never signs would otherwise publish the keys it
+    /// started with, and the receiver of a delivery that another replica signed would not find its key.
     /// </remarks>
-    public IReadOnlyList<JsonWebKey> GetKeys(DateTimeOffset asOf)
+    public async ValueTask<IReadOnlyList<JsonWebKey>> GetKeysAsync(
+        DateTimeOffset asOf,
+        CancellationToken cancellationToken)
     {
-        WebhookKeySet keys = Volatile.Read(ref _snapshot).Keys;
-        List<JsonWebKey> published = [];
+        WebhookKeySet keys = await EnsureLoadedAsync(cancellationToken);
 
-        foreach (JsonWebKey key in keys.PublicKeys)
-        {
-            if (key.NotAfter is null || key.NotAfter.Value >= asOf)
-            {
-                published.Add(key);
-            }
-        }
-
-        return published;
+        return [.. keys.PublicKeys.Where(key => key.NotAfter is null || key.NotAfter.Value >= asOf)];
     }
 
     /// <inheritdoc />
@@ -145,54 +133,107 @@ public sealed partial class WebhookSigningKeys : IJwksContributor, IDisposable
         _gate.Dispose();
     }
 
-    /// <summary>Loads the durable key material when the snapshot is older than the refresh interval.</summary>
+    /// <summary>Whether a key from the configuration signs at an instant.</summary>
+    /// <param name="now">The instant.</param>
+    /// <returns><see langword="true"/> when the operator manages the key.</returns>
+    internal bool ConfigurationSigns(DateTimeOffset now) => WebhookKeySet.SignerOf(_configured, now) is not null;
+
+    /// <summary>Whether a stored key is the one that the master secret gives.</summary>
+    /// <param name="key">The stored key.</param>
+    /// <returns><see langword="true"/> when it is.</returns>
+    internal bool IsDerived(SigningKeyMaterial key) => string.Equals(key.Kid, _derived.Kid, StringComparison.Ordinal);
+
+    /// <summary>The row of the derived key. It has no private half: the master secret gives it.</summary>
+    /// <param name="notBefore">Start of its period.</param>
+    /// <returns>The key as it is stored.</returns>
+    internal SigningKeyMaterial DerivedKeyFrom(DateTimeOffset notBefore) => new()
+    {
+        Kid = _derived.Kid,
+        AlgorithmId = _derived.AlgorithmId,
+        PublicKey = _derived.PublicKey,
+        Purpose = SigningKeyPurposes.Webhook,
+        NotBefore = notBefore,
+        IsCurrent = true,
+    };
+
+    /// <summary>Makes a random Ed25519 key.</summary>
+    /// <param name="notBefore">Instant from which it signs.</param>
+    /// <returns>The key, private half included.</returns>
+    internal static SigningKeyMaterial NewKey(DateTimeOffset notBefore) =>
+        SigningKeyFactory.FromOptions(new SigningKeyOptions
+        {
+            Kid = KeyIdPrefix + Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(KeyIdEntropyBytes)),
+            Algorithm = SignatureAlgorithms.Ed25519,
+            PrivateKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(Ed25519Signer.PrivateKeySize)),
+            Purpose = SigningKeyPurposes.Webhook,
+            NotBefore = notBefore,
+            IsCurrent = true,
+        });
+
+    /// <summary>Loads the stored keys when the last load is older than the refresh interval.</summary>
+    /// <remarks>
+    /// When the database does not answer, or answers slowly, the keys of the last load stay in use for a day. Each
+    /// key is stored that long before it signs, so until then no key is missing. Later the failure goes to the
+    /// caller, because nobody knows then which key signs.
+    /// </remarks>
     private async ValueTask<WebhookKeySet> EnsureLoadedAsync(CancellationToken cancellationToken)
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
-        KeySnapshot current = Volatile.Read(ref _snapshot);
+        KeySnapshot? last = LastLoad(now);
 
-        if (now - current.LoadedAt < RefreshInterval)
+        if (last is null)
         {
-            return current.Keys;
+            await _gate.WaitAsync(cancellationToken);
         }
-
-        await _gate.WaitAsync(cancellationToken);
+        else if (now < last.ReloadAt || !await _gate.WaitAsync(TimeSpan.Zero, cancellationToken))
+        {
+            // Fresh, or another caller asks the store already.
+            return last.Keys;
+        }
 
         try
         {
             now = _timeProvider.GetUtcNow();
-            current = _snapshot;
+            last = LastLoad(now);
 
-            if (now - current.LoadedAt < RefreshInterval)
+            if (last is not null && now < last.ReloadAt)
             {
-                return current.Keys;
+                return last.Keys;
             }
 
-            IReadOnlyList<SigningKeyMaterial> stored =
-                await _store.LoadAsync(SigningKeyPurposes.Webhook, cancellationToken);
+            KeySnapshot next;
 
-            List<SigningKeyMaterial> material = [.. stored];
-
-            if (!material.Exists(candidate => candidate.PrivateKey.Length > 0 && candidate.IsValidAt(now)))
+            try
             {
-                // Nothing durable can sign right now, so the derived key stays in the set. It is
-                // added rather than substituted, so a store that holds retired keys keeps
-                // publishing them and a receiver can still verify an older delivery.
-                material.Add(_derived);
-                LogUsingDerivedKey(_logger, _derived.Kid);
+                IReadOnlyList<SigningKeyMaterial> stored =
+                    await _store.LoadAsync(SigningKeyPurposes.Webhook, cancellationToken);
+
+                next = new KeySnapshot(
+                    WebhookKeySet.Of(_configured, stored, _derived, _overlap, now),
+                    ReloadAt: now + RefreshInterval,
+                    CompleteUntil: now + WebhookKeyRotation.PublishedBeforeUse);
+            }
+            catch (NpgsqlException exception) when (last is not null)
+            {
+                LogKeptKeys(_logger, exception);
+                next = last with { ReloadAt = _timeProvider.GetUtcNow() + RetryInterval };
             }
 
-            WebhookKeySet refreshed = WebhookKeySet.From(material, now);
+            Volatile.Write(ref _snapshot, next);
 
-            Volatile.Write(ref _snapshot, new KeySnapshot(refreshed, now));
-
-            return refreshed;
+            return next.Keys;
         }
         finally
         {
             _ = _gate.Release();
         }
     }
+
+    /// <summary>The last load, unless a key that it does not have can sign already.</summary>
+    /// <param name="now">The current instant.</param>
+    /// <returns>The load, or <see langword="null"/>.</returns>
+    private KeySnapshot? LastLoad(DateTimeOffset now) =>
+        Volatile.Read(ref _snapshot) is { } last && now < last.CompleteUntil ? last : null;
 
     /// <summary>
     /// Derives the bootstrap Ed25519 key from the master secret.
@@ -245,10 +286,10 @@ public sealed partial class WebhookSigningKeys : IJwksContributor, IDisposable
     private static readonly byte[] Salt = "kyberware:webhook:hkdf:v1"u8.ToArray();
 
     [LoggerMessage(
-        EventId = 5501,
-        Level = LogLevel.Debug,
-        Message = "No durable webhook signing key is available; deliveries are signed with the derived key {Kid}.")]
-    private static partial void LogUsingDerivedKey(ILogger logger, string kid);
+        EventId = 5503,
+        Level = LogLevel.Warning,
+        Message = "The webhook signing keys could not be read again. The keys of the last load stay in use.")]
+    private static partial void LogKeptKeys(ILogger logger, Exception exception);
 }
 
 /// <summary>
@@ -256,56 +297,84 @@ public sealed partial class WebhookSigningKeys : IJwksContributor, IDisposable
 /// </summary>
 /// <param name="Signer">The signer of the asymmetric slot.</param>
 /// <param name="PublicKeys">Every key to publish, retired ones included.</param>
-public sealed record WebhookKeySet(ISigner Signer, IReadOnlyList<JsonWebKey> PublicKeys)
+internal sealed record WebhookKeySet(ISigner Signer, IReadOnlyList<JsonWebKey> PublicKeys)
 {
     /// <summary>
-    /// Builds the set from key material.
+    /// How long a stored key still signs after a key of the operator ended it: until every replica has started
+    /// again with that key.
     /// </summary>
-    /// <param name="material">The candidate keys.</param>
+    private static readonly TimeSpan RolloutTime = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// Builds the set from its three sources.
+    /// </summary>
+    /// <param name="configured">Keys of the operator. One that can sign comes before all others.</param>
+    /// <param name="stored">Keys of the store.</param>
+    /// <param name="derived">The key that the master secret gives.</param>
+    /// <param name="overlap">How long a key stays published after its last signature.</param>
     /// <param name="now">The current instant.</param>
     /// <returns>The set.</returns>
-    /// <exception cref="InvalidOperationException">No candidate can sign at
-    /// <paramref name="now"/>.</exception>
-    /// <remarks>
-    /// The signer is the current key when one is marked current and valid, otherwise the first key
-    /// that holds a private half and is inside its window. A set with nothing to sign with is an
-    /// error rather than a silent "sign only with v1": the asymmetric slot is the one a third party
-    /// verifies, and quietly dropping it would turn a key management failure into an integration
-    /// that looks fine until somebody audits it.
-    /// </remarks>
-    public static WebhookKeySet From(IReadOnlyList<SigningKeyMaterial> material, DateTimeOffset now)
+    internal static WebhookKeySet Of(
+        IReadOnlyList<SigningKeyMaterial> configured,
+        IReadOnlyList<SigningKeyMaterial> stored,
+        SigningKeyMaterial derived,
+        TimeSpan overlap,
+        DateTimeOffset now)
     {
-        ArgumentNullException.ThrowIfNull(material);
+        // The row of the derived key has no private half, because the master secret gives it. It says when the key
+        // ends, not when it began: the key signed before its row was written. Any other row without a private half
+        // is not a key of this instance: somebody else wrote it, or the master secret was another one. It is
+        // neither used nor published.
+        SigningKeyMaterial[] own = [.. stored
+            .Select(key => !string.Equals(key.Kid, derived.Kid, StringComparison.Ordinal) ? key
+                : key.NotAfter is { } end ? derived.Retire(end)
+                : derived)
+            .Where(static key => key.PrivateKey.Length > 0)];
 
-        SigningKeyMaterial? current = null;
-        List<JsonWebKey> published = [];
+        SigningKeyMaterial signing = SignerOf(configured, now) ?? StoredSignerOf(own, overlap, now) ?? derived;
+        IEnumerable<SigningKeyMaterial> published = [signing, .. configured, .. own];
 
-        foreach (SigningKeyMaterial candidate in material)
-        {
-            if (SigningKeyFactory.CreateVerificationKey(candidate).ToJsonWebKey() is { } jwk)
-            {
-                published.Add(jwk);
-            }
+        return new WebhookKeySet(
+            SigningKeyFactory.CreateSigner(signing),
+            [.. published
+                .DistinctBy(static key => key.Kid, StringComparer.Ordinal)
+                .Select(static key => SigningKeyFactory.CreateVerificationKey(key).ToJsonWebKey())
+                .OfType<JsonWebKey>()]);
+    }
 
-            if (candidate.PrivateKey.Length == 0 || !candidate.IsValidAt(now))
-            {
-                continue;
-            }
+    /// <summary>
+    /// The configured key that signs at an instant: the one marked current, otherwise the first in the list.
+    /// </summary>
+    /// <param name="configured">Keys of the operator.</param>
+    /// <param name="now">The instant.</param>
+    /// <returns>The key, or <see langword="null"/> when none has an open window.</returns>
+    internal static SigningKeyMaterial? SignerOf(IReadOnlyList<SigningKeyMaterial> configured, DateTimeOffset now) =>
+        configured
+            .Where(key => key.IsValidAt(now))
+            .OrderByDescending(static key => key.IsCurrent)
+            .FirstOrDefault();
 
-            if (current is null || (candidate.IsCurrent && !current.IsCurrent))
-            {
-                current = candidate;
-            }
-        }
+    /// <summary>
+    /// The stored key that signs at an instant: the current one, and until it starts, the one before it.
+    /// </summary>
+    /// <param name="own">The stored keys of this instance.</param>
+    /// <param name="overlap">How long a key stays published after its last signature.</param>
+    /// <param name="now">The instant.</param>
+    /// <returns>The key, or <see langword="null"/> when none may sign.</returns>
+    /// <remarks>
+    /// The key before the current one is the one that ends last, so it stays published for the whole overlap
+    /// after its last signature. When no key is current, a key of the operator ended the last one. That key signs
+    /// only for as long as the replicas need to start again: later, too little of its window is left.
+    /// </remarks>
+    private static SigningKeyMaterial? StoredSignerOf(SigningKeyMaterial[] own, TimeSpan overlap, DateTimeOffset now)
+    {
+        SigningKeyMaterial? last = own
+            .Where(key => key.IsValidAt(now))
+            .MaxBy(static key => key.NotAfter ?? DateTimeOffset.MaxValue);
 
-        if (current is null)
-        {
-            throw new InvalidOperationException(
-                "No webhook signing key is valid at this instant. Configure a key with purpose "
-                + "'webhook' under Kyberware:Crypto:Keys, or leave the set empty so the engine derives "
-                + "one from Kyberware:Crypto:MasterSecret.");
-        }
+        bool maySign = Array.Exists(own, static key => key.IsCurrent)
+            || last?.NotAfter > now + overlap - RolloutTime;
 
-        return new WebhookKeySet(SigningKeyFactory.CreateSigner(current), published);
+        return maySign ? last : null;
     }
 }

@@ -110,6 +110,10 @@ public static class CreateWebhook
                     $"This tenant already has {existing} active webhook subscriptions, which is the configured maximum."));
         }
 
+        // Read before anything is stored: a failure after that would leave a subscription whose secret
+        // nobody has seen.
+        string signingKeyId = (await keys.GetSignerAsync(cancellationToken)).KeyId;
+
         byte[] secret = WebhookSecretProtector.NewSecret();
         DateTimeOffset now = timeProvider.GetUtcNow();
 
@@ -141,20 +145,6 @@ public static class CreateWebhook
                 }),
             cancellationToken);
 
-        string? kid = null;
-
-        try
-        {
-            kid = (await keys.GetSignerAsync(cancellationToken)).KeyId;
-        }
-        catch (InvalidOperationException)
-        {
-            // No asymmetric key is available yet. The subscription is still valid — the v1 slot
-            // works — and the response simply omits the key identifier rather than failing the
-            // registration over a detail the integrator can look up at /.well-known/jwks.json.
-            kid = null;
-        }
-
         WebhookCreatedResponse response = new()
         {
             Id = subscription.Id,
@@ -163,7 +153,7 @@ public static class CreateWebhook
             IsActive = subscription.IsActive,
             CreatedAt = subscription.CreatedAt,
             Secret = WebhookSecretProtector.Render(secret),
-            SigningKeyId = kid,
+            SigningKeyId = signingKeyId,
         };
 
         CryptographicOperations.ZeroMemory(secret);

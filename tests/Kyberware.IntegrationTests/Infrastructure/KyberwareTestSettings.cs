@@ -150,4 +150,20 @@ public static class KyberwareTestSettings
 
         return settings;
     }
+
+    /// <summary>Switches one background worker of the control plane on. It starts without a delay.</summary>
+    /// <param name="settings">The settings of the control plane.</param>
+    /// <param name="worker">Name of the worker in <c>Kyberware:Workers</c>.</param>
+    public static void RunOnly(Dictionary<string, string?> settings, string worker)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+
+        settings["Kyberware:Workers:Enabled"] = "true";
+        settings["Kyberware:Workers:StartupJitterSeconds"] = "0";
+
+        foreach (string name in (string[])["DomainVerification", "Rollup", "Retention", "WebhookDispatch", "KeyRotation", "UrlReputation"])
+        {
+            settings["Kyberware:Workers:" + name + ":Enabled"] = name == worker ? "true" : "false";
+        }
+    }
 }

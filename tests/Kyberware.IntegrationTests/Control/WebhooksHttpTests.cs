@@ -1,3 +1,4 @@
+using System.Buffers.Text;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
@@ -7,7 +8,9 @@ using System.Text.Json;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Webhooks;
 using Kyberware.Control.Identity;
+using Kyberware.Crypto;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Crypto;
 using Microsoft.AspNetCore.Http;
 
 namespace Kyberware.IntegrationTests.Control;
@@ -138,6 +141,26 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
     }
 
     [RequiresDockerFact]
+    public async Task Create_WhenTheSigningKeysCannotBeRead_StoresNothing()
+    {
+        Fixture fixture = await SeedAsync("webhooks-no-keys");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        _ = await Sql.ExecuteAsync(Database.DataSource, "ALTER TABLE signing_keys RENAME TO signing_keys_away", cancellationToken: Ct);
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/webhooks",
+            """{"url": "https://example.com/hooks", "event_types": ["link.quarantined"]}""",
+            Ct);
+
+        // Only the answer shows the secret. A subscription without an answer has a secret that nobody knows.
+        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM webhook_subscriptions", cancellationToken: Ct));
+    }
+
+    [RequiresDockerFact]
     public async Task Create_RequiresAnOwner_AndListingAnAdmin()
     {
         Fixture fixture = await SeedAsync("webhooks-roles");
@@ -242,7 +265,7 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         CapturedRequest arrived = await endpoint.WaitAsync(Ct);
 
         Assert.Equal(WebhookEventTypes.Test, arrived.Headers["Kyberware-Event"]);
-        Assert.Equal(WebhookSignature.AlgorithmValue, arrived.Headers[WebhookSignature.AlgorithmHeader]);
+        Assert.Equal("HS256+Ed25519", arrived.Headers[WebhookSignature.AlgorithmHeader]);
         Assert.True(
             WebhookSignature.VerifySymmetric(
                 arrived.Headers[WebhookSignature.SignatureHeader],
@@ -265,6 +288,117 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
 
         using JsonDocument payload = JsonDocument.Parse(arrived.Body);
         Assert.Equal(WebhookEventTypes.Test, payload.RootElement.GetProperty("event").GetString());
+    }
+
+    [RequiresDockerFact]
+    public async Task Test_WithAPostQuantumKeyOfTheOperator_ArrivesWithBothSlotsReadable_AndNamesTheAlgorithm()
+    {
+        await using CapturingEndpoint endpoint = await CapturingEndpoint.StartAsync(StatusCodes.Status202Accepted, Ct);
+
+        SigningKeyMaterial own = SigningKeyFactory.Generate(
+            SignatureAlgorithms.Ed25519MlDsa65, SigningKeyPurposes.Webhook, DateTimeOffset.UnixEpoch, notAfter: null);
+
+        Fixture fixture = await SeedAsync(
+            "webhooks-own-key",
+            settings =>
+            {
+                settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true";
+                settings["Kyberware:Crypto:HybridPqEnabled"] = "true";
+                settings["Kyberware:Crypto:Keys:0:Kid"] = "own-2026-12";
+                settings["Kyberware:Crypto:Keys:0:Algorithm"] = own.AlgorithmId;
+                settings["Kyberware:Crypto:Keys:0:PrivateKey"] = Convert.ToBase64String(own.PrivateKey);
+                settings["Kyberware:Crypto:Keys:0:Purpose"] = SigningKeyPurposes.Webhook;
+            });
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        // Before anything was signed: a receiver may ask first.
+        using JsonDocument jwks = JsonDocument.Parse(await client.GetStringAsync("/.well-known/jwks.json", Ct));
+        JsonElement published = Assert.Single(
+            jwks.RootElement.GetProperty("keys").EnumerateArray(),
+            key => key.GetProperty("kid").GetString() == "own-2026-12");
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/webhooks",
+            "{\"url\": " + JsonSerializer.Serialize(endpoint.Url) + ", \"event_types\": [\"link.quarantined\"]}",
+            Ct);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using JsonDocument subscription = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("own-2026-12", subscription.RootElement.GetProperty("signing_key_id").GetString());
+
+        using HttpResponseMessage sent = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/webhooks/" + subscription.RootElement.GetProperty("id").GetGuid().ToString() + "/test",
+            "{}",
+            Ct);
+        Assert.Equal(HttpStatusCode.OK, sent.StatusCode);
+
+        CapturedRequest arrived = await endpoint.WaitAsync(Ct);
+        string header = arrived.Headers[WebhookSignature.SignatureHeader];
+        byte[] body = Encoding.UTF8.GetBytes(arrived.Body);
+
+        Assert.Equal("HS256+" + published.GetProperty("alg").GetString(), arrived.Headers[WebhookSignature.AlgorithmHeader]);
+        Assert.True(WebhookSignature.VerifySymmetric(
+            header,
+            body,
+            Convert.FromBase64String(subscription.RootElement.GetProperty("secret").GetString()!),
+            DateTimeOffset.UtcNow,
+            TimeSpan.FromMinutes(5)));
+
+        Assert.True(WebhookSignature.TryParse(header, out WebhookSignatureHeader parsed));
+        Assert.True(SigningKeyFactory.CreateVerificationKey(new SigningKeyMaterial
+        {
+            Kid = parsed.Kid!,
+            AlgorithmId = published.GetProperty("alg").GetString()!,
+            PublicKey = Base64Url.DecodeFromChars(published.GetProperty("public_key").GetString()),
+        }).Verify(
+            [.. Encoding.ASCII.GetBytes(parsed.UnixSeconds.ToString(CultureInfo.InvariantCulture)), (byte)'.', .. body],
+            parsed.V2));
+    }
+
+    [RequiresDockerFact]
+    public async Task ADeliveryThatIsDue_WhileTheSigningKeysCannotBeRead_IsNotGivenUp_AndArrivesLater()
+    {
+        await using CapturingEndpoint endpoint = await CapturingEndpoint.StartAsync(StatusCodes.Status202Accepted, Ct);
+        Fixture fixture = await SeedAsync(
+            "webhooks-keys-later",
+            settings => settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        _ = await CreateSubscriptionAsync(fixture, client, endpoint.Url, "link.created");
+
+        using HttpResponseMessage link = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $$"""{"domain_id": "{{fixture.DomainId}}", "slug": "keys-later", "target_url": "https://example.com/landing"}"""),
+            Ct);
+        Assert.Equal(HttpStatusCode.Created, link.StatusCode);
+        _ = await Sql.ExecuteAsync(Database.DataSource, "ALTER TABLE signing_keys RENAME TO signing_keys_away", cancellationToken: Ct);
+
+        // Another replica, which has not read the keys yet, sends the deliveries.
+        using HttpClient dispatcher = StartControl(settings =>
+        {
+            settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true";
+            settings["Kyberware:Webhooks:PollIntervalSeconds"] = "1";
+            settings["Kyberware:Persistence:WebhookLeaseSeconds"] = "5";
+            KyberwareTestSettings.RunOnly(settings, "WebhookDispatch");
+        }).CreateDirectClient();
+
+        // Claimed a second time, so the first pass failed and left the delivery alone.
+        await Eventually.TrueAsync(
+            async () => await Sql.ScalarAsync<int>(
+                Database.DataSource,
+                "SELECT max(attempt) FROM webhook_deliveries WHERE status = 'pending'",
+                cancellationToken: Ct) >= 2,
+            "the dispatcher to claim the delivery again",
+            Ct,
+            TimeSpan.FromSeconds(30));
+
+        _ = await Sql.ExecuteAsync(Database.DataSource, "ALTER TABLE signing_keys_away RENAME TO signing_keys", cancellationToken: Ct);
+
+        CapturedRequest arrived = await endpoint.WaitAsync(Ct);
+        Assert.Equal("link.created", arrived.Headers["Kyberware-Event"]);
     }
 
     [RequiresDockerFact]

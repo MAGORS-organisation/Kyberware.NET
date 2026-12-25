@@ -26,7 +26,8 @@ namespace Kyberware.Control.Features.Webhooks;
 ///     <c>v2</c> is Ed25519 under a key published at <c>/.well-known/jwks.json</c>. It exists
 ///     because the symmetric slot cannot prove anything to a third party: anyone able to verify an
 ///     HMAC is equally able to forge one. A fraud team, an auditor, or a downstream partner can
-///     verify <c>v2</c> without ever being given the shared secret.
+///     verify <c>v2</c> without ever being given the shared secret. An operator can configure a key with
+///     another algorithm, and <see cref="AlgorithmHeader"/> then names it.
 ///     </description>
 ///   </item>
 /// </list>
@@ -54,11 +55,24 @@ public static class WebhookSignature
     /// <summary>Name of the header naming the algorithms in the slots.</summary>
     public const string AlgorithmHeader = "Kyberware-Alg";
 
-    /// <summary>Value of <see cref="AlgorithmHeader"/> for the two slot signature.</summary>
-    public const string AlgorithmValue = "HS256+Ed25519";
+    /// <summary>Longest header that is read, in characters.</summary>
+    /// <remarks>
+    /// A composite Ed25519 and ML-DSA-65 signature makes a header of about 4,600 characters. Above
+    /// 8 KB nginx and Apache refuse a header line by default, so a longer one never reaches a receiver.
+    /// </remarks>
+    public const int MaxHeaderLength = 8192;
 
     /// <summary>Separator between the timestamp and the body in the signing input.</summary>
     private const byte Separator = (byte)'.';
+
+    /// <summary>
+    /// Builds the value of <see cref="AlgorithmHeader"/>: the algorithm of each slot, joined by a plus sign.
+    /// </summary>
+    /// <param name="signer">Signer of the asymmetric slot, or <see langword="null"/> when there is none.</param>
+    /// <returns><c>HS256+Ed25519</c> for the keys the engine makes. A key of the operator can have another
+    /// algorithm: what follows the first plus sign is always the <c>alg</c> of the published key.</returns>
+    public static string AlgorithmsOf(ISigner? signer) =>
+        signer is null ? SignatureAlgorithms.Hs256 : SignatureAlgorithms.Hs256 + "+" + signer.AlgorithmId;
 
     /// <summary>
     /// Builds the value of <see cref="SignatureHeader"/> for one delivery.
@@ -174,7 +188,7 @@ public static class WebhookSignature
     {
         header = default;
 
-        if (string.IsNullOrWhiteSpace(headerValue) || headerValue.Length > 4096)
+        if (string.IsNullOrWhiteSpace(headerValue) || headerValue.Length > MaxHeaderLength)
         {
             return false;
         }

@@ -50,7 +50,7 @@ public static class JwksEndpointExtensions
     {
         ArgumentNullException.ThrowIfNull(app);
 
-        app.MapGet("/.well-known/jwks.json", GetJwks)
+        app.MapGet("/.well-known/jwks.json", GetJwksAsync)
             .AllowAnonymous()
             .WithName("GetJwks")
             .WithTags("Keys")
@@ -69,12 +69,18 @@ public static class JwksEndpointExtensions
     /// <param name="keyRing">The token signing keys.</param>
     /// <param name="contributors">Modules with keys of their own, for example webhook signing.</param>
     /// <param name="timeProvider">Clock.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The key set, or 304 when the caller already has this version.</returns>
-    private static Results<ContentHttpResult, StatusCodeHttpResult> GetJwks(
+    /// <remarks>
+    /// A module that cannot read its keys makes the answer a 503. A verifier keeps a set without the key it
+    /// needs for as long as it caches it, so a partial answer is worse than none.
+    /// </remarks>
+    private static async Task<Results<ContentHttpResult, StatusCodeHttpResult>> GetJwksAsync(
         HttpContext context,
         IKeyRing keyRing,
         IEnumerable<IJwksContributor> contributors,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
     {
         DateTimeOffset now = timeProvider.GetUtcNow();
 
@@ -89,7 +95,7 @@ public static class JwksEndpointExtensions
 
         foreach (IJwksContributor contributor in contributors)
         {
-            foreach (JsonWebKey key in contributor.GetKeys(now))
+            foreach (JsonWebKey key in await contributor.GetKeysAsync(now, cancellationToken))
             {
                 if (IsInsideWindow(key, now))
                 {

@@ -6,6 +6,8 @@ using System.Net.Http.Headers;
 using Kyberware.Control.Configuration;
 using Kyberware.Edge.Configuration;
 
+using Microsoft.Extensions.DependencyInjection;
+
 using Npgsql;
 
 using Testcontainers.PostgreSql;
@@ -177,6 +179,40 @@ public sealed class PostgresUnavailableTests(KyberwareInfrastructureFixture infr
     }
 
     [RequiresDockerFact]
+    public async Task PostgresDown_AReplicaPublishesTheKeysItKnows_AndOneThatKnowsNoneAnswers503()
+    {
+        Uri jwks = new("/.well-known/jwks.json", UriKind.Relative);
+        MovableClock clock = new(DateTimeOffset.UtcNow);
+        using HttpClient warm = StartControlAgainstChaosPostgres(clock).CreateDirectClient();
+        using HttpClient cold = StartControlAgainstChaosPostgres(clock).CreateDirectClient();
+
+        string before = await warm.GetStringAsync(jwks, Ct);
+
+        await _postgres!.StopAsync(Ct);
+
+        try
+        {
+            // Older than the last read of the table, so the replica asks and gets no answer.
+            clock.Now = clock.Now.AddMinutes(11);
+            Assert.Equal(before, await warm.GetStringAsync(jwks, Ct));
+
+            // A set without the key that signs would be cached by the receivers for as long as they like.
+            using HttpResponseMessage unknown = await cold.GetAsync(jwks, Ct);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, unknown.StatusCode);
+            AssertNoInternals(await unknown.Content.ReadAsStringAsync(Ct));
+
+            // After a day, a key that this replica never read can sign.
+            clock.Now = clock.Now.AddDays(1);
+            using HttpResponseMessage outOfDate = await warm.GetAsync(jwks, Ct);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, outOfDate.StatusCode);
+        }
+        finally
+        {
+            await _postgres.StartAsync(Ct);
+        }
+    }
+
+    [RequiresDockerFact]
     public async Task PostgresDown_TheEdgeStaysInRotationAndItsReadinessProbeReportsTheDatabaseAsDegraded()
     {
         KyberwareTestHost<EdgeOptions> edge = StartEdgeAgainstChaosPostgres();
@@ -223,13 +259,15 @@ public sealed class PostgresUnavailableTests(KyberwareInfrastructureFixture infr
     }
 
     /// <summary>Starts the control plane against this class's own PostgreSQL.</summary>
-    private KyberwareTestHost<KyberwareControlOptions> StartControlAgainstChaosPostgres()
+    private KyberwareTestHost<KyberwareControlOptions> StartControlAgainstChaosPostgres(MovableClock? clock = null)
     {
         Dictionary<string, string?> settings = KyberwareTestSettings.Control(
             Chaos.ConnectionString,
             Infrastructure.ValkeyConnectionString);
 
-        KyberwareTestHost<KyberwareControlOptions> host = new(settings);
+        KyberwareTestHost<KyberwareControlOptions> host = new(
+            settings,
+            clock is null ? null : services => services.AddSingleton<TimeProvider>(clock));
         DisposeWithTest(host);
 
         return host;
