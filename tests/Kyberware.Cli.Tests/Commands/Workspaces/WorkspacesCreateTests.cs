@@ -243,13 +243,13 @@ public sealed class WorkspacesCreateTests
                 "The tenant cannot be provisioned as described.",
                 new Dictionary<string, string[]>(StringComparer.Ordinal)
                 {
-                    ["name"] = ["A display name is required and may be at most 200 characters."],
+                    ["name"] = ["A display name has 1 to 200 characters and no control characters."],
                 }));
 
         int exit = await cli.RunAsync("workspaces", "create", "acme");
 
         Assert.Equal(ExitCodes.InvalidData, exit);
-        Assert.Contains("  name: A display name is required and may be at most 200 characters.", cli.StderrLines);
+        Assert.Contains("  name: A display name has 1 to 200 characters and no control characters.", cli.StderrLines);
         Assert.DoesNotContain("provisioned", cli.Stderr, StringComparison.Ordinal);
     }
 

@@ -5139,7 +5139,7 @@
           },
           "name": {
             "type": "string",
-            "description": "Display name."
+            "description": "Display name: 1 to 200 characters, without control characters."
           },
           "consent_mode": {
             "type": [
@@ -7611,7 +7611,7 @@
               "null",
               "string"
             ],
-            "description": "New display name."
+            "description": "New display name: 1 to 200 characters, without control characters."
           },
           "consent_mode": {
             "type": [

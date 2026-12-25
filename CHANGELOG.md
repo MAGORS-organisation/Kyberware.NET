@@ -101,9 +101,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Control plane (`kyberware-control`), tenants:**
   - A `tenant.updated` audit entry also has the old and the new display name, and it has only the values
     that the request really changed. A request that changes nothing does not write an entry anymore.
-  - A change of a tenant to a display name with control characters gets `400`. The answer names each
-    unusable field, not only the first one. It is also `400`, and not `404` anymore, when the tenant does
-    not exist.
+  - A display name with control characters gets `400`, for a new tenant and for a change. Before, the
+    control plane stored it, or answered `500` when the name had the character U+0000.
+  - The answer to an unusable change names each unusable field, not only the first one. It is `400`, and
+    not `404` anymore, also when the tenant does not exist.
 
 - **Control plane (`kyberware-control`), links:** a custom slug can have exactly 8 letters and digits,
   for example `download`. Before, the control plane refused it. The dry run of `kyberware links import`

@@ -21,6 +21,10 @@ public static class ManageTenants
     /// <summary>Longest tenant name accepted.</summary>
     private const int MaxNameLength = 200;
 
+    /// <summary>The message for a display name that cannot be stored (<see cref="IsUsableName"/>).</summary>
+    private static readonly string NameRule = string.Create(
+        CultureInfo.InvariantCulture, $"A display name has 1 to {MaxNameLength} characters and no control characters.");
+
     /// <summary>Failed cache invalidations in a row after which the remaining ones are given up.</summary>
     private const int MaxFailuresInARow = 3;
 
@@ -244,14 +248,9 @@ public static class ManageTenants
 
         string name = request.Name?.Trim() ?? string.Empty;
 
-        if (name.Length == 0 || name.Length > MaxNameLength)
+        if (!IsUsableName(name))
         {
-            errors["name"] =
-            [
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"A display name is required and may be at most {MaxNameLength} characters."),
-            ];
+            errors["name"] = [NameRule];
         }
 
         string configuredDefault = privacyOptions.Value.ConsentMode;
@@ -473,12 +472,7 @@ public static class ManageTenants
 
         if (name is not null && !IsUsableName(name))
         {
-            errors["name"] =
-            [
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"A display name has 1 to {MaxNameLength} characters and no control characters."),
-            ];
+            errors["name"] = [NameRule];
         }
 
         if (consentMode is not null)

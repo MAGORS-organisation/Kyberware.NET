@@ -254,6 +254,7 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
     [InlineData("""{"slug": "ab", "name": "Too short"}""", "slug")]
     [InlineData("""{"slug": "no name", "name": "Spaces are not allowed"}""", "slug")]
     [InlineData("""{"slug": "no-name", "name": "   "}""", "name")]
+    [InlineData("""{"slug": "null-in-name", "name": "Acme\u0000Group"}""", "name")]
     [InlineData("""{"slug": "bad-consent", "name": "Bad", "consent_mode": "loose"}""", "consent_mode")]
     public async Task Create_ATenant_WithAnUnusableDescription_IsValidationFailedOnTheField(string body, string field)
     {

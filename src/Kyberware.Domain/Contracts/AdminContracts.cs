@@ -8,7 +8,7 @@ public sealed record CreateTenantRequest
     /// <summary>Short unique identifier used in URLs and logs.</summary>
     public required string Slug { get; init; }
 
-    /// <summary>Display name.</summary>
+    /// <summary>Display name: 1 to 200 characters, without control characters.</summary>
     public required string Name { get; init; }
 
     /// <summary>Consent mode: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. Without it, the tenant gets the
