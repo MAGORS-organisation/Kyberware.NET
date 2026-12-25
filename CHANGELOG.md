@@ -94,7 +94,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- integrity -->
 
-<!-- platform -->
+- **Control plane (`kyberware-control`), OpenAPI document:** the copy in the repository names OpenAPI
+  version 3.1, as the document that the control plane serves. Before, the copy named version 3.2.
 
 ### Security
 
