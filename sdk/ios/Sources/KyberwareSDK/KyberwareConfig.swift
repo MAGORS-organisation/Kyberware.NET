@@ -100,7 +100,8 @@ public struct KyberwareConfig: Sendable {
     /// When `true` (the default), behavioural events — `first_open`, `session`, `conversion`,
     /// `custom` — are dropped at ``Kyberware/track(_:)`` time unless ``KyberwareConsent/analytics`` is
     /// granted. `link_open` is never gated: it is a first-party observation of a URL the
-    /// operating system handed to the app, and the engine records it without a consent check.
+    /// operating system handed to the app, and the engine records it unless its consent mode is
+    /// `off`.
     public var gateEventsOnAnalyticsConsent: Bool
 
     /// Flush the queue whenever the application becomes active. Default `true`.

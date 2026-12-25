@@ -88,9 +88,18 @@ Apple fetches that file only over HTTPS with a publicly trusted certificate.
 
 - **Events:** every event other than `link_open` is dropped until analytics consent is given
   (`updateConsent(_:)`). This is the default; `gateEventsOnAnalyticsConsent: false` turns it off.
-- **Universal Link opens:** a `link_open` is reported whatever the consent state, as a first-party
-  measurement of your own link. The server records it as a direct open.
-- **Attribution:** a resolve without attribution consent is answered without a match.
+- **Universal Link opens:** a `link_open` is reported whatever the consent state, also after a refusal,
+  as a first-party measurement of your own link. The server records it as a direct open, unless its
+  consent mode is `off`.
+- **Installation ID:** `configure` creates a random installation ID and keeps it in the Keychain,
+  whatever the consent state. The SDK sends this ID with its requests.
+- **Attribution:** a resolve without attribution consent is answered without a match. It still sends the
+  installation ID, the platform, the versions of the app and of iOS, the consent decision, and a claim
+  code or a login key that you pass.
+- **Nothing before consent:** if you need the consent of the user for the installation ID or for
+  `link_open`, call `configure` only after the user agrees, and not at all after a refusal. Until then,
+  the SDK stores nothing and sends nothing, and `Kyberware.shared` throws `notConfigured`. Route the
+  Universal Links yourself for that time.
 - **Device signals:** attached only when probabilistic matching is enabled and attribution consent
   was given.
 - **Privacy manifest:** the package ships `PrivacyInfo.xcprivacy`.
