@@ -1,19 +1,43 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.Text.Json;
+
 using Kyberware.Edge.Resolution;
+using Kyberware.Persistence.Fast.Caching;
+
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+
+using NSubstitute;
+
 using StackExchange.Redis;
+
 using Xunit;
 
 namespace Kyberware.UnitTests.Edge;
 
 /// <summary>
-/// The cache invalidation subscriber must not fault when the host stops while a subscription to an
-/// unreachable Valkey is still in flight. Valkey being down only costs latency; it must not
-/// turn an ordinary shutdown into an error.
+/// What an edge node does with the messages that tell it to drop cached entries. All tenants share one queue, so
+/// no tenant may push out the messages of another, and no message may be lost without an effect.
 /// </summary>
 public sealed class CacheInvalidationSubscriberTests
 {
+    private const int Capacity = CacheInvalidationSubscriber.QueueCapacity;
+
+    private static readonly CacheInvalidationMessage OtherTenant = new("tenant", TenantId: Guid.Parse("0197e2f0-0000-7000-8000-000000000001"));
+
+    private static readonly string OtherTenantTag = LinkCacheKeys.TenantTag(OtherTenant.TenantId!.Value);
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    /// <summary>
+    /// The cache invalidation subscriber must not fault when the host stops while a subscription to an
+    /// unreachable Valkey is still in flight. Valkey being down only costs latency; it must not
+    /// turn an ordinary shutdown into an error.
+    /// </summary>
     [Fact]
     public async Task Stop_WhileSubscribingToAnUnreachableValkey_DoesNotFault()
     {
@@ -32,17 +56,394 @@ public sealed class CacheInvalidationSubscriberTests
         await using ServiceProvider services = new ServiceCollection().AddHybridCache().Services.BuildServiceProvider();
         using CacheInvalidationSubscriber subscriber = new(
             services.GetRequiredService<HybridCache>(),
+            TimeProvider.System,
             NullLogger<CacheInvalidationSubscriber>.Instance,
             redis);
 
         // ExecuteAsync runs in the background, so give it time to reach the subscription, then stop
         // while the subscription is still waiting (SyncTimeout) for a connection that never comes.
         // It fails only after the stopping token has been cancelled.
-        await subscriber.StartAsync(TestContext.Current.CancellationToken);
-        await Task.Delay(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken);
-        await subscriber.StopAsync(TestContext.Current.CancellationToken);
+        await subscriber.StartAsync(Ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Ct);
+        await subscriber.StopAsync(Ct);
 
         Exception? fault = await Record.ExceptionAsync(() => subscriber.ExecuteTask!);
         Assert.Null(fault);
+    }
+
+    [Fact]
+    public async Task ChangesThatOneTenantRepeats_DoNotPushOutTheChangeOfAnother()
+    {
+        await using Node node = await Node.StartAsync();
+        await node.HoldAtAsync(Link("busy", 0));
+
+        await node.PublishAsync([OtherTenant]);
+
+        for (int round = 0; round < 3; round++)
+        {
+            await node.PublishAsync(Links("busy", Capacity / 2));
+        }
+
+        node.Cache.Release();
+        await node.DroppedAsync(OtherTenantTag);
+        await node.DroppedAsync(Key(Link("busy", Capacity / 2)));
+
+        // An equal message that waits covers the later ones, so nothing is dropped twice.
+        Assert.Equal(1 + 1 + (Capacity / 2), node.Cache.Dropped.Count);
+        Assert.Empty(node.Warnings);
+    }
+
+    [Fact]
+    public async Task AMessageThatArrivesWhileAnEqualOneIsApplied_IsAppliedToo()
+    {
+        await using Node node = await Node.StartAsync();
+        await node.HoldAtAsync(Link("shop", 1));
+
+        // The visitor of this moment can still get the old value, so the second change needs its own drop.
+        await node.PublishAsync([Link("shop", 1)]);
+        node.Cache.Release();
+
+        await UntilAsync(() => node.Cache.Dropped.Count == 2, "the second message to be applied");
+        Assert.All(node.Cache.Dropped, dropped => Assert.Equal(Key(Link("shop", 1)), dropped));
+    }
+
+    [Fact]
+    public async Task MoreMessagesThanTheQueueHolds_DropEveryEntry_AndLogOneWarning()
+    {
+        await using Node node = await Node.StartAsync();
+        await OverflowAsync(node);
+
+        await node.DroppedAsync("*");
+
+        // The queue works again. The messages that waited are covered, so none of them is applied.
+        await node.PublishAsync([Link("shop", 1)]);
+        await node.DroppedAsync(Key(Link("shop", 1)));
+        Assert.Equal([Key(Link("busy", 0)), "*", Key(Link("shop", 1))], node.Cache.Dropped);
+        _ = Assert.Single(node.Warnings);
+    }
+
+    [Fact]
+    public async Task AFloodThatDoesNotEnd_DoesNotDropEveryEntryAllTheTime()
+    {
+        await using Node node = await Node.StartAsync();
+        await OverflowAsync(node);
+        await node.DroppedAsync("*");
+
+        // The flood goes on, and time stands still.
+        await OverflowAsync(node);
+        await node.Clock.WaitedForAsync();
+        await node.PublishAsync(Links("busy", 2 * Capacity));
+        await node.PublishAsync([OtherTenant]);
+        Assert.Equal(1, node.DropsOf("*"));
+
+        // One drop covers everything that arrived before it.
+        node.Clock.Advance(CacheInvalidationSubscriber.DropAllInterval);
+        await UntilAsync(() => node.DropsOf("*") == 2, "the second drop of every entry");
+        await node.PublishAsync([Link("shop", 1)]);
+        await node.DroppedAsync(Key(Link("shop", 1)));
+        Assert.DoesNotContain(OtherTenantTag, node.Cache.Dropped);
+        Assert.Equal(2, node.Warnings.Count);
+    }
+
+    [Fact]
+    public async Task WhateverArrivesAtTheSameTime_ADropFollowsEachMessage()
+    {
+        await using Node node = await Node.StartAsync();
+        ConcurrentQueue<(string What, bool Sent)> events = new();
+        node.Cache.Dropping = what => events.Enqueue((what, false));
+
+        // The node stands still until the queue overflows, and then it works while the messages go on.
+        node.Cache.Hold();
+        Task senders = Task.WhenAll(Enumerable.Range(1, 4).Select(sender => Task.Run(
+            async () =>
+            {
+                for (int i = 0; i < 8 * Capacity; i++)
+                {
+                    CacheInvalidationMessage link = Link("busy", i * sender * 7919 % (2 * Capacity));
+                    events.Enqueue((Key(link), true));
+                    await node.PublishAsync([link]);
+
+                    if (i == 2 * Capacity)
+                    {
+                        node.Cache.Release();
+                    }
+                }
+            },
+            Ct)));
+
+        while (!senders.IsCompleted)
+        {
+            node.Clock.Advance(CacheInvalidationSubscriber.DropAllInterval);
+            await Task.Yield();
+        }
+
+        await senders;
+        await node.PublishAsync([OtherTenant]);
+        await UntilAsync(
+            () =>
+            {
+                node.Clock.Advance(CacheInvalidationSubscriber.DropAllInterval);
+                return events.Last() is (var what, false) && (what == OtherTenantTag || what == "*");
+            },
+            "the last message to be applied");
+
+        HashSet<string> open = [];
+
+        foreach ((string what, bool sent) in events)
+        {
+            if (sent)
+            {
+                _ = open.Add(what);
+            }
+            else if (what == "*")
+            {
+                open.Clear();
+            }
+            else
+            {
+                _ = open.Remove(what);
+            }
+        }
+
+        Assert.Empty(open);
+        Assert.Contains(("*", false), events);
+    }
+
+    private static async Task OverflowAsync(Node node)
+    {
+        await node.HoldAtAsync(Link("busy", 0));
+        await node.PublishAsync(Links("busy", Capacity));
+        await node.PublishAsync([OtherTenant]);
+        node.Cache.Release();
+    }
+
+    private static CacheInvalidationMessage Link(string host, int number) =>
+        new("link", Host: host, Slug: number.ToString(CultureInfo.InvariantCulture));
+
+    private static IEnumerable<CacheInvalidationMessage> Links(string host, int count) =>
+        Enumerable.Range(1, count).Select(number => Link(host, number));
+
+    private static string Key(CacheInvalidationMessage link) => LinkCacheKeys.Link(link.Host!, link.Slug!);
+
+    private static async Task UntilAsync(Func<bool> condition, string what)
+    {
+        long started = Stopwatch.GetTimestamp();
+
+        while (!condition())
+        {
+            Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(10), "Timed out waiting for " + what);
+            await Task.Delay(TimeSpan.FromMilliseconds(5), Ct);
+        }
+    }
+
+    /// <summary>An edge node, as far as the subscriber sees it: a cache, a log, and a Valkey whose messages the test sends.</summary>
+    private sealed class Node : IAsyncDisposable
+    {
+        private readonly TaskCompletionSource<Action<RedisChannel, RedisValue>> _handler =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private readonly CacheInvalidationSubscriber _subscriber;
+
+        private Node()
+        {
+            ISubscriber channel = Substitute.For<ISubscriber>();
+            _ = channel.SubscribeAsync(default, Arg.Do<Action<RedisChannel, RedisValue>>(_handler.SetResult)).ReturnsForAnyArgs(Task.CompletedTask);
+            IConnectionMultiplexer valkey = Substitute.For<IConnectionMultiplexer>();
+            _ = valkey.GetSubscriber().Returns(channel);
+
+            _subscriber = new CacheInvalidationSubscriber(Cache, Clock, new WarningLogger(Warnings), valkey);
+        }
+
+        internal RecordingCache Cache { get; } = new();
+
+        internal ManualClock Clock { get; } = new();
+
+        internal ConcurrentQueue<string> Warnings { get; } = new();
+
+        internal static async Task<Node> StartAsync()
+        {
+            Node node = new();
+            await node._subscriber.StartAsync(Ct);
+            return node;
+        }
+
+        internal async Task PublishAsync(IEnumerable<CacheInvalidationMessage> messages)
+        {
+            Action<RedisChannel, RedisValue> handler = await _handler.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+            foreach (CacheInvalidationMessage message in messages)
+            {
+                handler(default, JsonSerializer.Serialize(message, FastPersistenceJsonContext.Default.CacheInvalidationMessage));
+            }
+        }
+
+        internal int DropsOf(string what) => Cache.Dropped.Count(dropped => dropped == what);
+
+        /// <summary>Stops the node in the middle of a message, so that the next ones have to wait.</summary>
+        internal async Task HoldAtAsync(CacheInvalidationMessage link)
+        {
+            Cache.Hold();
+            await PublishAsync([link]);
+            await DroppedAsync(Key(link));
+        }
+
+        internal Task DroppedAsync(string what) => UntilAsync(() => Cache.Dropped.Contains(what), what + " to be dropped");
+
+        public async ValueTask DisposeAsync()
+        {
+            Cache.Release();
+            await _subscriber.StopAsync(Ct);
+            _subscriber.Dispose();
+        }
+    }
+
+    /// <summary>Records the keys and the tags that are dropped, in their order.</summary>
+    private sealed class RecordingCache : HybridCache
+    {
+        private TaskCompletionSource? _hold;
+
+        internal ConcurrentQueue<string> Dropped { get; } = new();
+
+        internal Action<string>? Dropping { get; set; }
+
+        internal void Hold() => Volatile.Write(ref _hold, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+
+        internal void Release() => Interlocked.Exchange(ref _hold, null)?.SetResult();
+
+        public override ValueTask RemoveAsync(string key, CancellationToken cancellationToken = default) => DropAsync(key, cancellationToken);
+
+        public override ValueTask RemoveByTagAsync(string tag, CancellationToken cancellationToken = default) => DropAsync(tag, cancellationToken);
+
+        public override ValueTask<T> GetOrCreateAsync<TState, T>(
+            string key,
+            TState state,
+            Func<TState, CancellationToken, ValueTask<T>> factory,
+            HybridCacheEntryOptions? options = null,
+            IEnumerable<string>? tags = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        public override ValueTask SetAsync<T>(
+            string key,
+            T value,
+            HybridCacheEntryOptions? options = null,
+            IEnumerable<string>? tags = null,
+            CancellationToken cancellationToken = default) => throw new NotSupportedException();
+
+        private async ValueTask DropAsync(string what, CancellationToken cancellationToken)
+        {
+            Dropping?.Invoke(what);
+            Dropped.Enqueue(what);
+
+            if (Volatile.Read(ref _hold) is { } hold)
+            {
+                await hold.Task.WaitAsync(cancellationToken);
+            }
+        }
+    }
+
+    /// <summary>A clock that moves only when the test says so, and so do its timers.</summary>
+    private sealed class ManualClock : TimeProvider
+    {
+        private readonly Lock _gate = new();
+        private readonly List<Alarm> _alarms = [];
+        private TimeSpan _now;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp()
+        {
+            lock (_gate)
+            {
+                return _now.Ticks;
+            }
+        }
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Alarm alarm = new(this, () => callback(state));
+            _ = alarm.Change(dueTime, period);
+            return alarm;
+        }
+
+        internal void Advance(TimeSpan by)
+        {
+            List<Alarm> due;
+
+            lock (_gate)
+            {
+                _now += by;
+                due = _alarms.FindAll(alarm => alarm.At <= _now);
+                _ = _alarms.RemoveAll(due.Contains);
+            }
+
+            due.ForEach(alarm => alarm.Ring());
+        }
+
+        internal bool IsWaitedFor
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _alarms.Count > 0;
+                }
+            }
+        }
+
+        /// <summary>Completes when somebody waits for this clock.</summary>
+        internal Task WaitedForAsync() => UntilAsync(() => IsWaitedFor, "a wait of the node");
+
+        /// <summary>A timer that rings once. Nothing here uses a period.</summary>
+        private sealed class Alarm(ManualClock clock, Action ring) : ITimer
+        {
+            internal TimeSpan At { get; private set; }
+
+            internal void Ring() => ring();
+
+            public bool Change(TimeSpan dueTime, TimeSpan period)
+            {
+                lock (clock._gate)
+                {
+                    _ = clock._alarms.Remove(this);
+
+                    if (dueTime != Timeout.InfiniteTimeSpan)
+                    {
+                        At = clock._now + dueTime;
+                        clock._alarms.Add(this);
+                    }
+                }
+
+                return true;
+            }
+
+            public void Dispose() => Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
+    private sealed class WarningLogger(ConcurrentQueue<string> warnings) : ILogger<CacheInvalidationSubscriber>
+    {
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                warnings.Enqueue(formatter(state, exception));
+            }
+        }
     }
 }
