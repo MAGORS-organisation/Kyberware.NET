@@ -121,6 +121,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     could be empty, and the retry of a deletion could get `404`.
   - When Valkey does not answer, a change that is stored does not get `500` anymore. The control plane logs
     a warning, and the edge nodes can use the old value for up to 10 minutes.
+- **Control plane (`kyberware-control`), shutdown:** the control plane also stops without an error when Valkey
+  does not answer. Before, its process could end with an exception.
 - **CLI client (`kyberware`), texts:**
   - The consent mode `off` does not promise anymore that nothing about visitors is stored. It counts
     clicks without data about the visitor, but Kyberware still stores the installs and the events that

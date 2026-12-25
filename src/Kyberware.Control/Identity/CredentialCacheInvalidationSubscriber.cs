@@ -60,11 +60,13 @@ public sealed class CredentialCacheInvalidationSubscriber : BackgroundService
                 attempt = 0;
                 await Task.Delay(Timeout.Infinite, stoppingToken);
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            catch (Exception) when (stoppingToken.IsCancellationRequested)
             {
+                // Also when the stop came while a (re)subscription was still in flight: Valkey answering late, or not
+                // at all, is not a failure of the control plane and must not fault the shutdown.
                 break;
             }
-            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            catch (Exception ex)
             {
                 attempt++;
                 TimeSpan delay = TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(attempt - 1, 5)));
