@@ -30,7 +30,21 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- keys -->
 
-<!-- geoip -->
+- **GeoIP database, automatic refresh:** the control plane can download the GeoIP database and refresh it
+  every 7 days. The edge nodes load the new file without a restart. This is off by default, and you need a
+  MaxMind account with a licence key. `README.md` has the procedure.
+  - Docker Compose: the new volume `geoip_data` is writable for `kyberware-control` and read-only for
+    `kyberware-edge`. Set `KYBERWARE_GEOIP_PATH`, `KYBERWARE_GEOIP_UPDATE_ENABLED`,
+    `KYBERWARE_GEOIP_ACCOUNT_ID` and `KYBERWARE_GEOIP_LICENSE_KEY`. A file of your own in the host directory
+    `KYBERWARE_GEOIP_DIR` works as before.
+  - Helm: set `geoIpUpdate.enabled`, `geoIpUpdate.accountId` and `secrets.geoIpLicenseKey`. The chart creates
+    a volume claim, or it uses `edge.config.geoIp.existingClaim`. The storage class must have the access mode
+    `ReadWriteMany`.
+  - The control plane compares the download with the SHA-256 file of the provider, limits its size and its
+    time, and replaces the file in one step. After an error, the old database stays, and the control plane
+    tries again within 6 hours.
+- **Edge node (`kyberware-edge`), metrics:** `kyberware_geoip_build_timestamp_seconds` is the time at which
+  the provider built the loaded GeoIP database. Use it for an alert on old data.
 
 <!-- languages -->
 
@@ -48,7 +62,31 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- keys -->
 
-<!-- geoip -->
+- **Edge node (`kyberware-edge`), GeoIP database:**
+  - The edge node holds the file in memory. Before, it mapped the file. The memory use increases by the size
+    of the file, and by two times the size for 5 minutes after a new file. For a large City edition, increase
+    `KYBERWARE_EDGE_MEMORY` or `edge.resources.limits.memory`.
+  - It looks at the file every 5 minutes (`Kyberware:Edge:GeoIp:RefreshMinutes`). Before, this was 60
+    minutes.
+  - It refuses an edition that is not a City or a Country edition, for example ASN or Enterprise, and writes
+    an error to the log. Before, it reported such a file as available, but no visitor had a country.
+  - Without `KYBERWARE_GEOIP_PATH`, it does not write a warning every hour anymore. A file that is missing or
+    broken gives one line, not one for each look.
+  - The log events 1010, 1011, 1012 and 1014 have new texts. If you have a log alert on the text of one of
+    them, change it to the number of the event.
+  - The local stack (`docker-compose.dev.yml`) also uses `KYBERWARE_GEOIP_PATH`. Before, the `Development`
+    environment ignored it.
+- **Control plane (`kyberware-control`), `Kyberware:Workers:GeoIpUpdate`:** if you set these keys by hand,
+  change them. No deployment file had them before.
+  - `LicenseKey` needs the new key `AccountId`. The control plane sends the two as HTTP Basic authentication,
+    and not in the URL anymore. Use the new URLs of MaxMind, for example
+    `https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz`.
+  - A source in your own network, or a source with `http`, needs `AllowPrivateSource=true`. The download does
+    not use an HTTP proxy.
+  - `RunAtStartup` is now `true`, and `IntervalMinutes` is the age at which the control plane downloads the
+    database again. `TimeoutSeconds` is now 600, and it limits the whole refresh.
+  - The control plane does not start when the refresh is on and its configuration is not complete. Before, it
+    wrote to the log that the worker is disabled.
 
 <!-- languages -->
 
@@ -84,7 +122,15 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- keys -->
 
-<!-- geoip -->
+- **Edge node (`kyberware-edge`), crash during a change of the GeoIP database:** the edge node does not stop
+  anymore when you overwrite the database file in place, for example with `cp`. In `1.0.0-a2`, a visitor who
+  came while you copied the file ended the process of the edge node. After the copy, the country of a visitor
+  could be wrong for up to 60 minutes. You do not need to change anything.
+- **Control plane (`kyberware-control`), GeoIP refresh:**
+  - The first download starts with the control plane. Before, it started after 7 days, and each restart began
+    these 7 days again.
+  - A source that stops in the middle of the download does not hold the refresh for ever. Before, the time
+    limit ended when the answer began.
 
 <!-- languages -->
 
@@ -102,7 +148,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- keys -->
 
-<!-- geoip -->
+- **Control plane (`kyberware-control`), GeoIP refresh:** the download goes through the same guard against
+  internal addresses as a webhook, also for each redirect. The licence key goes only to the host of the
+  configured URL. The size limit also counts the content of a compressed file.
 
 <!-- languages -->
 
