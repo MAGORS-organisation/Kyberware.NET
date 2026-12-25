@@ -29,8 +29,8 @@ data:
   {{- range $i, $ip := .Values.edge.config.network.knownProxies }}
   {{- include "kyberware.env" (dict "key" (printf "Kyberware:Edge:Network:KnownProxies:%d" $i) "value" $ip) }}
   {{- end }}
-  # ---- Kyberware:Edge:GeoIp — a local mmdb, never downloaded ----
-  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:GeoIp:Path" "value" .Values.edge.config.geoIp.path) }}
+  # ---- Kyberware:Edge:GeoIp — a local mmdb, never downloaded by the edge ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Edge:GeoIp:Path" "value" (include "kyberware.geoIp.path" .)) }}
   # ---- Kyberware:Edge:BotDetection ----
   {{- include "kyberware.env" (dict "key" "Kyberware:Edge:BotDetection:ReverseDnsVerify" "value" .Values.edge.config.botDetection.reverseDnsVerify) }}
   # ---- Kyberware:Edge:Interstitial ----
@@ -93,5 +93,14 @@ data:
   {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:Fast:ApplicationName" "value" "kyberware-control") }}
   {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:Fast:MaxPoolSize" "value" .Values.control.config.dbPool.fastMaxPoolSize) }}
   {{- include "kyberware.env" (dict "key" "Kyberware:Persistence:Fast:MinPoolSize" "value" .Values.control.config.dbPool.fastMinPoolSize) }}
+  {{- if .Values.geoIpUpdate.enabled }}
+  # ---- Kyberware:Workers:GeoIpUpdate — the licence key comes from the Secret (control-deployment.yaml) ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:Workers:GeoIpUpdate:Enabled" "value" true) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Workers:GeoIpUpdate:DatabasePath" "value" (include "kyberware.geoIp.path" .)) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Workers:GeoIpUpdate:DownloadUrl" "value" (required "geoIpUpdate.downloadUrl is required when geoIpUpdate.enabled=true" .Values.geoIpUpdate.downloadUrl)) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Workers:GeoIpUpdate:ChecksumUrl" "value" .Values.geoIpUpdate.checksumUrl) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Workers:GeoIpUpdate:AccountId" "value" .Values.geoIpUpdate.accountId) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Workers:GeoIpUpdate:AllowPrivateSource" "value" .Values.geoIpUpdate.allowPrivateSource) }}
+  {{- end }}
   # ---- control.config.extra ----
   {{- include "kyberware.envMap" (dict "map" .Values.control.config.extra) }}

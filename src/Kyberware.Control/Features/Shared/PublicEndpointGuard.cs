@@ -41,9 +41,10 @@ internal static class PublicEndpointGuard
     /// <param name="connectTimeout">Upper bound on establishing one TCP connection.</param>
     /// <param name="allowPrivate">
     /// Whether the address rules are turned off for this client. Only ever <see langword="true"/>
-    /// where the operator has asked for it (<c>Kyberware:Webhooks:AllowPrivateDestinations</c>), which is
-    /// a development machine or a test harness: a listener on loopback is unreachable otherwise,
-    /// and the option would mean nothing.
+    /// where the operator has asked for it. For webhooks (<c>Kyberware:Webhooks:AllowPrivateDestinations</c>)
+    /// that is a development machine or a test harness: a listener on loopback is unreachable otherwise,
+    /// and the option would mean nothing. For the GeoIP database
+    /// (<c>Kyberware:Workers:GeoIpUpdate:AllowPrivateSource</c>) it is a mirror in the operator's own network.
     /// </param>
     /// <returns>The handler, ready to be used as the primary handler of a named client.</returns>
     /// <remarks>

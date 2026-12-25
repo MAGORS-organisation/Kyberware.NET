@@ -139,7 +139,7 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
-            {{- if .Values.edge.config.geoIp.existingClaim }}
+            {{- if include "kyberware.geoIp.claimName" . }}
             - name: geoip
               mountPath: {{ .Values.edge.config.geoIp.mountPath }}
               readOnly: true
@@ -151,11 +151,15 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.securityContext.tmpSizeLimit }}
-        {{- if .Values.edge.config.geoIp.existingClaim }}
+        {{- with include "kyberware.geoIp.claimName" . }}
         - name: geoip
           persistentVolumeClaim:
-            claimName: {{ .Values.edge.config.geoIp.existingClaim }}
+            claimName: {{ . }}
+            {{- if not $.Values.geoIpUpdate.enabled }}
+            # Left out with the refresh: the control plane then mounts this claim for writing, and a driver can
+            # refuse to attach one volume in both modes. The mount above is read-only in either case.
             readOnly: true
+            {{- end }}
         {{- end }}
         {{- with .Values.edge.extraVolumes }}
         {{- toYaml . | nindent 8 }}

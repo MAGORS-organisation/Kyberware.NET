@@ -100,6 +100,7 @@ secrets:
     clickHouseConnectionString: clickhouse-connection-string  # optional, control only
     metricsScrapeToken: metrics-scrape-token             # required when serviceMonitor.enabled
     bootstrapOwnerKey: bootstrap-owner-key               # first start only, control only
+    geoIpLicenseKey: geoip-license-key                   # required with geoIpUpdate.accountId, control only
   # Kyberware:Crypto:MasterSecret of the CONTROL PLANE — at least 32 characters. The slug permutation,
   # the token key and the first webhook signing key derive from it, and it encrypts the webhook secrets
   # and the later webhook signing keys in the database. It is never mounted into the edge.
@@ -125,6 +126,9 @@ secrets:
   # Once a named owner key exists and "root-bootstrap" is revoked, it is unused. With existingSecret,
   # put it in that Secret under keys.bootstrapOwnerKey instead. Empty: nothing is provisioned.
   bootstrapOwnerKey: ""
+  # Licence key of the GeoIP source, for geoIpUpdate.accountId. Ignored when existingSecret is set: put it in
+  # that Secret under keys.geoIpLicenseKey.
+  geoIpLicenseKey: ""
 
 
 # -----------------------------------------------------------------------------
@@ -369,9 +373,14 @@ edge:
       knownProxies: []
     geoIp:
       # Kyberware:Edge:GeoIp:Path — the MaxMind mmdb inside the container, e.g. /geoip/GeoLite2-Country.mmdb.
-      # Empty = no GeoIP: country stays null, geo rules fall through to the default rule.
-      # The edge never downloads it: mount it from a PVC you fill yourself
-      # (existingClaim) or through edge.extraVolumes / extraVolumeMounts.
+      # A City or a Country edition; rules and statistics for regions need a City edition. Empty = no GeoIP:
+      # country stays null, geo rules fall through to the default rule (with geoIpUpdate.enabled, empty means
+      # <mountPath>/geoip.mmdb).
+      # The edge never downloads it: let the control plane do it (geoIpUpdate below), mount a PVC that you
+      # fill yourself (existingClaim; on more than one node with ReadOnlyMany or ReadWriteMany), or use
+      # edge.extraVolumes / extraVolumeMounts. The edge looks at the file every 5 minutes and needs no
+      # restart. It holds the file in memory: a large City edition needs a larger resources.limits.memory
+      # (the size of the file, two times during a refresh).
       path: ""
       existingClaim: ""
       mountPath: /geoip
@@ -533,6 +542,48 @@ control:
 
 
 # -----------------------------------------------------------------------------
+# Refresh of the GeoIP database (off by default)
+# -----------------------------------------------------------------------------
+# The control plane downloads the database (Kyberware:Workers:GeoIpUpdate), checks it and writes it to a volume;
+# the edge pods mount the same volume read-only. Both use edge.config.geoIp.path and .mountPath.
+#
+# The volume: the pods run on several nodes, so the claim needs the access mode ReadWriteMany, that is a storage
+# class on NFS, CephFS, Amazon EFS, Azure Files and the like. Uid and gid 1654 must be able to write to it: many
+# drivers do not apply securityContext.pod.fsGroup to such a volume, so set the owner in the storage class or on
+# the share. ReadWriteOnce is correct only when all the pods run on one node.
+# A pod does not start until its claim is bound: with an unsuitable storage class, an update of the release keeps
+# the old pods, and the new ones stay Pending. In that case, leave the refresh off and supply the file yourself
+# (edge.config.geoIp), with your own job for new editions. All edge pods must be able to mount it: on more than one
+# node, your claim needs ReadOnlyMany or ReadWriteMany. Without such a volume, use edge.extraVolumes and
+# edge.extraVolumeMounts.
+
+geoIpUpdate:
+  # With true, and with a setting that is missing or not valid, the new control pods do not start. Their log names
+  # the setting (look for Kyberware:Workers:GeoIpUpdate).
+  enabled: false
+  # https URL of a .tar.gz, .mmdb.gz or .mmdb file. For the City edition, write GeoLite2-City in both URLs.
+  downloadUrl: https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz
+  # URL of the file with the SHA-256 of the download. Empty only when the source has no such file.
+  checksumUrl: https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz.sha256
+  # Account ID of the source (a free MaxMind account: https://www.maxmind.com/en/geolite2/signup). The key is
+  # secrets.geoIpLicenseKey. You accept the licence of the provider yourself: the GeoLite licence asks for an
+  # attribution, and for the deletion of a database within 30 days after a newer one is published.
+  # Empty = the source needs no sign-in.
+  accountId: ""
+  # true only for a mirror in your own network (then http is permitted too). Otherwise the control plane refuses
+  # a source, or a redirect, that points to a private address.
+  allowPrivateSource: false
+  # The claim "<release>-geoip". Not used when edge.config.geoIp.existingClaim names your own.
+  persistence:
+    # Empty = the default class of the cluster.
+    storageClassName: ""
+    accessModes:
+      - ReadWriteMany
+    # For the installed database and the working files of a refresh: at least 5 times the size of the database.
+    size: 1Gi
+
+
+# -----------------------------------------------------------------------------
 # Database migration (Helm hook Job)
 # -----------------------------------------------------------------------------
 # Runs /app/efbundle from the control image — a `dotnet ef migrations bundle` of
@@ -637,7 +688,8 @@ ingress:
 #          egress ONLY to cluster DNS, PostgreSQL and Valkey: no outbound call to any
 #          third party from the resolve path. Add an OTLP collector via edge.extraEgress.
 # control: ingress only from the ingress controller; egress unrestricted by default because the
-#          control plane delivers webhooks to tenant URLs and validates OIDC metadata.
+#          control plane delivers webhooks to tenant URLs, validates OIDC metadata and, with
+#          geoIpUpdate.enabled, downloads the GeoIP database.
 # Peers can be named by CIDR (external / managed databases) or by pod/namespace selector
 # (in-cluster). With neither given for PostgreSQL or Valkey — and the subchart off — the egress
 # rule is omitted unless allowUnscopedDataStoreEgress is explicitly set to true.
@@ -691,8 +743,9 @@ networkPolicy:
     extraEgress: []
     extraIngress: []
   control:
-    # true = only DNS, PostgreSQL, Valkey, ClickHouse CIDRs and extraEgress. Webhooks and OIDC
-    # discovery then need explicit extraEgress entries.
+    # true = only DNS, PostgreSQL, Valkey, ClickHouse CIDRs and extraEgress. Webhooks, OIDC
+    # discovery and the GeoIP refresh then need explicit extraEgress entries. For MaxMind, this is TCP 443
+    # to the internet, because its download host redirects to a storage host without fixed addresses.
     restrictEgress: false
     extraEgress: []
     extraIngress: []

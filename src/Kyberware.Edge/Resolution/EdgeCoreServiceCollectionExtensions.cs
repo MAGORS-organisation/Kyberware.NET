@@ -134,16 +134,18 @@ public static class EdgeCoreServiceCollectionExtensions
     /// </summary>
     /// <remarks>
     /// The geographic provider is chosen once, here, from configuration rather than per request. A
-    /// deployment that ships no GeoLite2 file gets <see cref="NullGeoIpResolver"/> and the background
+    /// deployment that names no database file gets <see cref="NullGeoIpResolver"/> and the background
     /// refresher is not started at all, so the difference between "no database configured" and "a
-    /// database that is being watched" costs nothing at run time.
+    /// database that is being watched" costs nothing at run time and writes nothing to the log.
     /// </remarks>
     private static void AddClientPipeline(IServiceCollection services, IConfiguration configuration)
     {
         string provider = configuration[$"{GeoIpOptions.SectionName}:{nameof(GeoIpOptions.Provider)}"]
             ?? MaxMindGeoIpResolver.ProviderName;
+        string? path = configuration[$"{GeoIpOptions.SectionName}:{nameof(GeoIpOptions.Path)}"];
 
-        if (string.Equals(provider.Trim(), MaxMindGeoIpResolver.ProviderName, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(provider.Trim(), MaxMindGeoIpResolver.ProviderName, StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrWhiteSpace(path))
         {
             services.TryAddSingleton<MaxMindGeoIpResolver>();
             services.TryAddSingleton<IGeoIpResolver>(static sp => sp.GetRequiredService<MaxMindGeoIpResolver>());

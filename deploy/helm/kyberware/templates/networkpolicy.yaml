@@ -5,8 +5,9 @@ Network policies (no outbound call to any third party from the resolve path).
                      serviceMonitor.enabled); egress ONLY to cluster DNS, PostgreSQL and Valkey,
                      plus networkPolicy.edge.extraEgress (an OTLP collector on your own network).
   <release>-control  ingress only from the ingress controller; egress unrestricted unless
-                     networkPolicy.control.restrictEgress (webhooks and OIDC discovery then need
-                     explicit extraEgress entries).
+                     networkPolicy.control.restrictEgress (webhooks, OIDC discovery and the GeoIP
+                     refresh then need explicit extraEgress entries). The edge never downloads the
+                     GeoIP database, so its egress is the same with and without geoIpUpdate.
   <release>-migrate  hook-scoped: the migration Job may reach DNS and PostgreSQL even in a
                      namespace with a default-deny egress policy.
 

@@ -1,0 +1,26 @@
+# Added to values-kind.yaml by the GeoIP step of the install job in .github/workflows/helm.yml: the control
+# plane downloads a test database from .github/helm/geoip-source.yaml, and the edge loads it from the volume.
+
+geoIpUpdate:
+  enabled: true
+  downloadUrl: http://kyberware-geoip-source/geoip.tar.gz
+  checksumUrl: http://kyberware-geoip-source/geoip.tar.gz.sha256
+  # The source has a cluster address, and it has no certificate.
+  allowPrivateSource: true
+  persistence:
+    # The storage class of kind is a directory on its one node, so it offers no ReadWriteMany, and all the pods
+    # run on that node, so ReadWriteOnce is enough. A real cluster needs ReadWriteMany (values.yaml).
+    accessModes:
+      - ReadWriteOnce
+    size: 64Mi
+
+edge:
+  config:
+    extra:
+      # One minute is the shortest interval. The default of five would only make the job wait.
+      Kyberware__Edge__GeoIp__RefreshMinutes: "1"
+
+control:
+  config:
+    extra:
+      Kyberware__Workers__StartupJitterSeconds: "0"

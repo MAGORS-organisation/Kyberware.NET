@@ -63,7 +63,7 @@ Treat these inputs as untrusted:
 - Every request to an edge node (`kyberware-edge`). Visitors are anonymous.
 - Every request with an SDK key (`kybsdk_*`). Client apps contain the SDK key, so any person can extract it.
 - Every value that a tenant controls: short link targets, custom domains, app metadata, webhook URLs, Open Graph metadata. This also applies when Kyberware shows the value to another party or gives it to an AI agent through a future MCP server.
-- Every response from an external URL (webhook receivers, domain verification endpoints).
+- Every response from an external URL (webhook receivers, domain verification endpoints, the source of the GeoIP database and its redirects).
 
 An API key (`kyberware_*`) gives access only to its own tenant and its own scopes.
 The operator controls the hosts, the environment variables, `KYBERWARE_MASTER_SECRET`, `KYBERWARE_EDGE_SECRET`, and the OIDC/GeoIP/URLhaus endpoints.

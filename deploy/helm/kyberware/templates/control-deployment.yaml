@@ -1,6 +1,6 @@
 {{- /*
 kyberware-control — the control plane: API (/api, /v1) for the CLI and the SDKs, Scalar, OpenAPI,
-workers (domain verifier, roll-ups, webhook dispatcher, key rotation, retention). Two pods.
+workers (domain verifier, roll-ups, webhook dispatcher, key rotation, retention, GeoIP refresh). Two pods.
 
 Probes: liveness /healthz (process only), readiness /readyz (gates on PostgreSQL — a control pod
 that cannot reach the database would answer 503 anyway, so it leaves the Service until it can).
@@ -107,6 +107,14 @@ spec:
                   name: {{ include "kyberware.secretName" $ }}
                   key: {{ $.Values.secrets.keys.edgeSecret }}
             {{- end }}
+            {{- if and .Values.geoIpUpdate.enabled .Values.geoIpUpdate.accountId }}
+            # The licence key of the GeoIP source. The pod does not start without it (no optional: true).
+            - name: Kyberware__Workers__GeoIpUpdate__LicenseKey
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "kyberware.secretName" . }}
+                  key: {{ .Values.secrets.keys.geoIpLicenseKey }}
+            {{- end }}
             # GET /metrics: on only for the chart's ServiceMonitor, and then token-protected.
             {{- include "kyberware.metricsEnv" . | trim | nindent 12 }}
             {{- with .Values.control.extraEnv }}
@@ -146,6 +154,11 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if .Values.geoIpUpdate.enabled }}
+            # Besides /tmp, the only place this container can write to.
+            - name: geoip
+              mountPath: {{ .Values.edge.config.geoIp.mountPath }}
+            {{- end }}
             {{- with .Values.control.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -153,6 +166,11 @@ spec:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.securityContext.tmpSizeLimit }}
+        {{- if .Values.geoIpUpdate.enabled }}
+        - name: geoip
+          persistentVolumeClaim:
+            claimName: {{ include "kyberware.geoIp.claimName" . }}
+        {{- end }}
         {{- with .Values.control.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

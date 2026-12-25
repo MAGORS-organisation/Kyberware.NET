@@ -1,0 +1,82 @@
+# The source of the GeoIP database for the install job of .github/workflows/helm.yml.
+#
+# The real source needs a licence key and the internet. This one is a file server in the cluster with a database
+# of one network (203.0.113.0/24, a documentation range, in SK), packed as MaxMind packs its own: a .tar.gz with
+# the .mmdb in a dated directory, and a file with the SHA-256. tests/Kyberware.UnitTests/Edge/TestGeoIpDatabase.cs
+# writes such a database. It contains no MaxMind data. Pack a new one with `tar --owner=0 --group=0 --numeric-owner`,
+# because an archive has the name of the user who packed it.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kyberware-geoip-source
+  labels:
+    app.kubernetes.io/part-of: kyberware-ci
+data:
+  geoip.tar.gz.sha256: |
+    4088dbbb438c1a40015e2fc3ad4c147a131e277e1a19af09a619ce57149ead94  geoip.tar.gz
+binaryData:
+  geoip.tar.gz: |
+    H4sIAAAAAAACA+3Wy1LTUByA8YCIivc73utdVEqSNq13FNRSSgUBL4ga0yZAgCY1SbG4culjyNpncOED+BAsXfkKho+pOp1hpbDx
+    /03nlzNJJtOZ03PSnOMPuZGjd/f7NS8KFk1d1TOarus9yj9LjcsaBse45iNjzUhpeiqVyayc13Q1lVEShrIB1cLICuKvovyf5dac
+    //7hkYnRfG5gPBnVo7+e/0w6vfb8a3rT/Ke1tKokVJn/dS9ywihhW5HVoUiy/v9Y/81XkpWKXVqP9a9l1eb1b2QNXdb/xtSiKHVF
+    acVN2IabsR234Fbchh24HXfgTtyFu3EP7sV9uB8P4EE8hIexE4/gUTyGx/EEnsRTmMDTeAbP4jk8jxfwIl7CLryMV/AqdmMSe1BF
+    DXVMYRoNzGAWr+F1vIE38RbexjvYi3fxHvZhP97HB/gQcziAeRzEAg5hER/hMI7gYxzFMRzHJ/gUn+FznMAXOIkv8RW+RhPfYPyx
+    MN4cygzsxnlHUaYa42mcURSXwSzO4TxW0EMfq/i28YQAQ4z/kNQYLOC7xj0fm3/dy7ny6va1POCGvln2badvrPD524+iVS+6np0s
+    +5Xvg1582uTGr/VC4JT9wDZD972z1DnoVs0FJwhd31tqL668KEtW6JjRYtUZad4h8/OWN12zpp2wpa3P8SZLrmfFO+qUH1SsyKxY
+    s37w61mtzVdd7/fVT4VSzZ23Tafql2faWue6vnwo2E5YDtxqFF9ejh+eH2+8uOUdJkmSJEmSJEmSJEmSJEmSJEmSJEnSaj8BLZzu
+    QwAoAAA=
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kyberware-geoip-source
+  labels:
+    app.kubernetes.io/part-of: kyberware-ci
+spec:
+  selector:
+    app.kubernetes.io/name: geoip-source
+  ports:
+    - port: 80
+      targetPort: 80
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kyberware-geoip-source
+  labels:
+    app.kubernetes.io/name: geoip-source
+    app.kubernetes.io/part-of: kyberware-ci
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: geoip-source
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: geoip-source
+    spec:
+      containers:
+        - name: caddy
+          image: caddy:2
+          command: ["caddy", "file-server", "--root", "/srv", "--listen", ":80"]
+          ports:
+            - containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /geoip.tar.gz.sha256
+              port: 80
+            periodSeconds: 2
+            failureThreshold: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          volumeMounts:
+            - name: files
+              mountPath: /srv
+      volumes:
+        - name: files
+          configMap:
+            name: kyberware-geoip-source

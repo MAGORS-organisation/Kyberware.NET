@@ -127,10 +127,23 @@ case, and with control.config.analytics.provider=clickhouse, schedule
 with their defaults they keep 7 days ahead and drop partitions older than 180 days.
 {{- end }}
 {{- end }}
-{{- if not .Values.edge.config.geoIp.path }}
+{{- if .Values.geoIpUpdate.enabled }}
+
+NOTE — GeoIP refresh: the control plane writes {{ include "kyberware.geoIp.path" . }} to the volume claim
+"{{ include "kyberware.geoIp.claimName" . }}". The edge and control pods start only when this claim is bound, and uid 1654
+must be able to write to it:
+     kubectl -n {{ .Release.Namespace }} get pvc {{ include "kyberware.geoIp.claimName" . }}
+     kubectl -n {{ .Release.Namespace }} logs -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=control \
+       --prefix --tail=-1 | grep -A2 GeoIpUpdateWorker
+{{- if and .Values.networkPolicy.enabled .Values.networkPolicy.control.restrictEgress }}
+
+WARNING — networkPolicy.control.restrictEgress is on: the control plane reaches the GeoIP source only when
+networkPolicy.control.extraEgress has an entry for it (TCP 443).
+{{- end }}
+{{- else if not .Values.edge.config.geoIp.path }}
 
 NOTE — no GeoIP database (edge.config.geoIp.path is empty): country stays null and geo rules
-fall through to their default rule.
+fall through to their default rule. geoIpUpdate.enabled lets the control plane download one.
 {{- end }}
 
 Back up Kyberware:Crypto:MasterSecret and the edge secret (secrets.edgeSecret) together with the
