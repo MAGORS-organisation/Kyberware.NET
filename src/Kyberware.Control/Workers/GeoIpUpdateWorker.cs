@@ -31,12 +31,6 @@ public sealed partial class GeoIpUpdateWorker : LeaderElectedBackgroundService
     /// <summary>Job name, used as the advisory lock key and the metric tag.</summary>
     public const string Job = "kyberware.worker.geoip-update";
 
-    /// <summary>
-    /// Longest time between two passes, in minutes. A pass looks at the age of the file first, so most
-    /// passes do nothing, and a download that failed is tried again on the same day, not after a week.
-    /// </summary>
-    private const int MaxPassMinutes = 6 * 60;
-
     private readonly GeoIpDatabaseUpdater _updater;
     private readonly IOptionsMonitor<WorkerOptions> _options;
     private readonly ILogger<GeoIpUpdateWorker> _logger;
@@ -76,7 +70,7 @@ public sealed partial class GeoIpUpdateWorker : LeaderElectedBackgroundService
     protected override bool IsEnabled => _options.CurrentValue.Enabled && _options.CurrentValue.GeoIpUpdate.Enabled;
 
     /// <inheritdoc />
-    protected override TimeSpan Interval => PassInterval(_options.CurrentValue.GeoIpUpdate);
+    protected override TimeSpan Interval => _options.CurrentValue.GeoIpUpdate.PassInterval;
 
     /// <inheritdoc />
     protected override bool RunAtStartup => _options.CurrentValue.GeoIpUpdate.RunAtStartup;
@@ -101,12 +95,6 @@ public sealed partial class GeoIpUpdateWorker : LeaderElectedBackgroundService
 
         return result.Summary;
     }
-
-    /// <summary>Time between two passes: the age at which the database is due, but at most <see cref="MaxPassMinutes"/>.</summary>
-    /// <param name="options">The options of this worker.</param>
-    /// <returns>The time.</returns>
-    internal static TimeSpan PassInterval(GeoIpUpdateWorkerOptions options) =>
-        TimeSpan.FromMinutes(Math.Clamp(options.IntervalMinutes, 1, MaxPassMinutes));
 
     [LoggerMessage(
         EventId = 5660,

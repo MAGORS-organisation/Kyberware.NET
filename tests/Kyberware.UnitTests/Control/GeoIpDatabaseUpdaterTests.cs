@@ -69,20 +69,46 @@ public sealed class GeoIpDatabaseUpdaterTests : IDisposable
         Assert.Equal("SK", edge.Resolve(IPAddress.Parse("203.0.113.9"))?.Country);
     }
 
-    [Fact]
-    public async Task TheLicenceKey_GoesToTheNamedHostOnly()
+    [Theory]
+    [InlineData(StorageUrl)]
+    [InlineData("http://download.example.com/files/geoip.tar.gz")] // the same host, but everybody on the way can read it
+    [InlineData("https://download.example.com:8443/files/geoip.tar.gz")] // the same host, but another server
+    public async Task TheLicenceKey_GoesToTheNamedServerOnly(string target)
     {
         byte[] archive = MaxMindArchive(Database);
         _source.Answer(ChecksumUrl, Ok(Encoding.ASCII.GetBytes(Sha256(archive))));
-        _source.Answer(DownloadUrl, Redirect(StorageUrl));
-        _source.Answer(StorageUrl, Ok(archive));
+        _source.Answer(DownloadUrl, Redirect(target));
+        _source.Answer(target, Ok(archive));
+        GeoIpUpdateWorkerOptions options = Options();
+        options.AllowPrivateSource = true; // this also permits the redirect to http
 
-        _ = await UpdateAsync(Options());
+        _ = await UpdateAsync(options);
 
         string credential = "Basic " + Convert.ToBase64String("123456:licence"u8);
         Assert.Equal(
-            [(ChecksumUrl, credential), (DownloadUrl, credential), (StorageUrl, null)],
+            [(ChecksumUrl, credential), (DownloadUrl, credential), (target, null)],
             _source.Requests);
+    }
+
+    [Theory]
+    [InlineData(5, true)]
+    [InlineData(6, false)]
+    public async Task ASource_MayRedirectFiveTimes(int redirects, bool installed)
+    {
+        string[] urls = [DownloadUrl, .. Enumerable.Range(1, redirects).Select(static hop => $"https://hop{hop}.example.net/geoip.mmdb")];
+
+        for (int hop = 0; hop < redirects; hop++)
+        {
+            _source.Answer(urls[hop], Redirect(urls[hop + 1]));
+        }
+
+        _source.Answer(urls[redirects], Ok(Database));
+
+        Exception? failure = await Record.ExceptionAsync(() => UpdateAsync(Options(checksumUrl: null)));
+
+        Assert.Equal(installed, failure is null);
+        Assert.Equal(installed, File.Exists(DatabasePath));
+        Assert.Equal(urls.Take(6), _source.Requests.Select(static request => request.Url));
     }
 
     [Fact]
@@ -126,6 +152,7 @@ public sealed class GeoIpDatabaseUpdaterTests : IDisposable
     [InlineData("a checksum file that is missing", "download.example.com answered 404")]
     [InlineData("a wrong licence key", "download.example.com answered 401")]
     [InlineData("an HTML page", "is not a MaxMind database")]
+    [InlineData("an ASN edition", "is not a City or a Country edition")]
     [InlineData("half an archive", "is not a MaxMind database")]
     [InlineData("a damaged archive", "The GeoIP download cannot be unpacked")]
     [InlineData("an archive without a database", "contains no .mmdb file")]
@@ -154,6 +181,7 @@ public sealed class GeoIpDatabaseUpdaterTests : IDisposable
         {
             "a wrong licence key" => Status(HttpStatusCode.Unauthorized),
             "an HTML page" => Ok("<html><body>Rate limited</body></html>"u8.ToArray()),
+            "an ASN edition" => Ok(TestGeoIpDatabase.Build("GeoLite2-ASN", Now, ("203.0.113.0/24", "SK", null))),
             "half an archive" => Ok(archive[..(archive.Length / 2)]),
             "a damaged archive" => Ok([.. archive[..32], .. new byte[archive.Length - 32]]),
             "an archive without a database" => Ok(Gzip(Tar(("readme/README.txt", "nothing here"u8.ToArray())))),
@@ -201,6 +229,19 @@ public sealed class GeoIpDatabaseUpdaterTests : IDisposable
     }
 
     [Fact]
+    public async Task TheLimit_AlsoEndsTheWorkAfterTheDownload()
+    {
+        // The time is over with the last byte of the download, so before the file is unpacked and installed.
+        ExpiringClock clock = new();
+        _source.Answer(DownloadUrl, Body(() => new UnsizedStream(MaxMindArchive(Database), atTheEnd: clock.Expire)));
+
+        await Assert.ThrowsAsync<TimeoutException>(() => new GeoIpDatabaseUpdater(_source, clock).UpdateAsync(
+            Options(checksumUrl: null), TestContext.Current.CancellationToken));
+
+        Assert.Empty(Directory.GetFileSystemEntries(_directory));
+    }
+
+    [Fact]
     public async Task AStopOfTheProcess_IsNotReportedAsATimeout()
     {
         using CancellationTokenSource stopping = new();
@@ -231,6 +272,42 @@ public sealed class GeoIpDatabaseUpdaterTests : IDisposable
 
         Assert.Equal(downloaded, result.Installed);
         Assert.Equal(downloaded ? 1 : 0, _source.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(60)]
+    [InlineData(6 * 60)]
+    [InlineData(500)]
+    [InlineData(24 * 60)]
+    [InlineData(7 * 24 * 60)]
+    public async Task TheDatabase_IsDownloadedAgainAtTheInterval(int intervalMinutes)
+    {
+        // The passes of the worker come at fixed times, and each download takes some seconds. So the file is always a
+        // little younger than the time since the pass that installed it.
+        TimeSpan interval = TimeSpan.FromMinutes(intervalMinutes);
+        ControlTestClock clock = new(Now);
+        _source.Answer(DownloadUrl, () =>
+        {
+            clock.Now += TimeSpan.FromSeconds(20);
+            return Ok(Database)();
+        });
+        GeoIpDatabaseUpdater updater = new(_source, clock);
+        GeoIpUpdateWorkerOptions options = Options(checksumUrl: null);
+        options.IntervalMinutes = intervalMinutes;
+        List<DateTimeOffset> downloads = [];
+
+        for (DateTimeOffset pass = Now; pass <= Now + (3 * interval); pass += options.PassInterval)
+        {
+            clock.Now = pass;
+
+            if ((await updater.UpdateAsync(options, TestContext.Current.CancellationToken)).Installed)
+            {
+                File.SetLastWriteTimeUtc(DatabasePath, clock.Now.UtcDateTime);
+                downloads.Add(pass);
+            }
+        }
+
+        Assert.Equal([Now, Now + interval, Now + (2 * interval), Now + (3 * interval)], downloads);
     }
 
     [Fact]
@@ -430,9 +507,48 @@ public sealed class GeoIpDatabaseUpdaterTests : IDisposable
     }
 
     /// <summary>A body whose length is not known in advance.</summary>
-    private sealed class UnsizedStream(byte[] content) : MemoryStream(content)
+    private sealed class UnsizedStream(byte[] content, Action? atTheEnd = null) : MemoryStream(content)
     {
         public override bool CanSeek => false;
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int read = await base.ReadAsync(buffer, cancellationToken);
+
+            if (read == 0)
+            {
+                atTheEnd?.Invoke();
+            }
+
+            return read;
+        }
+    }
+
+    /// <summary>A clock whose timers end when the test says so, and not before.</summary>
+    private sealed class ExpiringClock : TimeProvider
+    {
+        private readonly List<Action> _timers = [];
+
+        public override DateTimeOffset GetUtcNow() => Now;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            _timers.Add(() => callback(state));
+            return new Timer();
+        }
+
+        internal void Expire() => _timers.ForEach(static timer => timer());
+
+        private sealed class Timer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+
+            public void Dispose()
+            {
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>A body that never sends a byte and never ends.</summary>

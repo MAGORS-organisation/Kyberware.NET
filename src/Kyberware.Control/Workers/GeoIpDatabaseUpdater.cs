@@ -6,6 +6,8 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 
+using Kyberware.Domain.Clients;
+
 using Microsoft.Win32.SafeHandles;
 
 namespace Kyberware.Control.Workers;
@@ -50,9 +52,6 @@ public sealed class GeoIpDatabaseUpdater
     /// <summary>Where a tar header carries its format name.</summary>
     private const int TarMagicOffset = 257;
 
-    /// <summary>How far from the end of a database its metadata marker may sit.</summary>
-    private const int MetadataSearchBytes = 128 * 1024;
-
     /// <summary>A working directory this old belongs to a process that was stopped.</summary>
     private static readonly TimeSpan LeftoverAge = TimeSpan.FromHours(2);
 
@@ -61,9 +60,6 @@ public sealed class GeoIpDatabaseUpdater
 
     /// <summary>Format name in the header of a tar archive.</summary>
     private static readonly byte[] TarMagic = [.. "ustar"u8];
-
-    /// <summary>The bytes that introduce the metadata of a database.</summary>
-    private static readonly byte[] MetadataMarker = [0xAB, 0xCD, 0xEF, .. "MaxMind.com"u8];
 
     private readonly IHttpClientFactory _clients;
     private readonly TimeProvider _timeProvider;
@@ -82,17 +78,25 @@ public sealed class GeoIpDatabaseUpdater
     }
 
     /// <summary>
-    /// Installs a new database when the installed one is missing, older than the interval, or from another
+    /// Installs a new database when the installed one is missing, as old as the interval, or from another
     /// source.
     /// </summary>
     /// <param name="options">The source, the destination and the limits.</param>
     /// <param name="cancellationToken">Cancelled at shutdown.</param>
     /// <returns>What happened.</returns>
     /// <remarks>
+    /// <para>
     /// The age of the file decides, not a timer, because a timer starts again with every restart of the
     /// process: a control plane that is deployed once a week would never refresh a weekly database, and
     /// one that restarts in a loop would use up the downloads that the provider allows for a day. An
     /// operator who changes the URL, for example to the City edition, does not wait for the interval.
+    /// </para>
+    /// <para>
+    /// The worker calls this at fixed times (<see cref="GeoIpUpdateWorkerOptions.PassInterval"/>), and the
+    /// call that is nearest to the interval downloads the file. The first call after the interval would be
+    /// too late. A download takes some seconds, so at the next fixed time the file is always a little
+    /// younger than the interval, and an hourly refresh would download it every two hours.
+    /// </para>
     /// </remarks>
     /// <exception cref="InvalidOperationException">The refresh failed; the message says why.</exception>
     /// <exception cref="HttpRequestException">The source could not be reached, or its address is not permitted.</exception>
@@ -108,7 +112,7 @@ public sealed class GeoIpDatabaseUpdater
         string destination = Path.GetFullPath(options.DatabasePath);
         string sourceFile = destination + SourceSuffix;
         string source = SourceOf(options.DownloadUrl);
-        TimeSpan interval = TimeSpan.FromMinutes(Math.Max(options.IntervalMinutes, 1));
+        TimeSpan interval = options.Interval;
 
         if (File.Exists(destination)
             && File.Exists(sourceFile)
@@ -117,7 +121,7 @@ public sealed class GeoIpDatabaseUpdater
             // Duration, because the clock of a file server can be a little ahead of this one.
             TimeSpan age = (_timeProvider.GetUtcNow() - File.GetLastWriteTimeUtc(destination)).Duration();
 
-            if (age < interval)
+            if (age < interval - (options.PassInterval / 2))
             {
                 return new GeoIpUpdateResult(false, 0, string.Create(
                     CultureInfo.InvariantCulture,
@@ -187,11 +191,13 @@ public sealed class GeoIpDatabaseUpdater
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The path of the database file, beside the download.</returns>
     /// <remarks>
-    /// MaxMind serves a <c>.tar.gz</c> with the <c>.mmdb</c> inside a dated directory, and a server in
-    /// trouble answers 200 with an HTML page. Either one moved over the installed file would replace a
-    /// working database with something the reader cannot open.
+    /// MaxMind serves a <c>.tar.gz</c> with the <c>.mmdb</c> inside a dated directory, a server in trouble
+    /// answers 200 with an HTML page, and an operator can name the URL of an ASN edition. Each of them moved
+    /// over the installed file would replace a working database with something the edge node cannot use.
     /// </remarks>
-    /// <exception cref="InvalidOperationException">The download is damaged or too large, or it contains no database.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The download is damaged or too large, or it contains no database with countries.
+    /// </exception>
     internal static async Task<string> UnpackAsync(string downloaded, long maxBytes, CancellationToken cancellationToken)
     {
         string candidate = downloaded;
@@ -226,10 +232,16 @@ public sealed class GeoIpDatabaseUpdater
                 exception);
         }
 
-        if (!await HasMetadataMarkerAsync(candidate, cancellationToken))
+        if (!GeoIpDatabaseFormat.TryReadEdition(await ReadEndAsync(candidate, cancellationToken), out string? edition))
         {
             throw new InvalidOperationException(
                 "The GeoIP download is not a MaxMind database; an installed database stays in use.");
+        }
+
+        if (edition is not null && !GeoIpDatabaseFormat.HasCountries(edition))
+        {
+            throw new InvalidOperationException(
+                "The GeoIP download is not a City or a Country edition; an installed database stays in use.");
         }
 
         return candidate;
@@ -433,21 +445,16 @@ public sealed class GeoIpDatabaseUpdater
         return read == expected.Length && found.AsSpan().SequenceEqual(expected);
     }
 
-    /// <summary>
-    /// Whether a file has the marker that introduces the metadata of every MaxMind database.
-    /// </summary>
-    /// <remarks>
-    /// The format places it in the last 128 KiB of the file; it is what the reader itself looks for.
-    /// </remarks>
-    private static async Task<bool> HasMetadataMarkerAsync(string path, CancellationToken cancellationToken)
+    /// <summary>Reads the part of a file in which a database has its metadata.</summary>
+    private static async Task<byte[]> ReadEndAsync(string path, CancellationToken cancellationToken)
     {
         await using FileStream file = OpenRead(path);
 
-        byte[] tail = new byte[(int)Math.Min(file.Length, MetadataSearchBytes)];
-        file.Seek(-tail.Length, SeekOrigin.End);
-        await file.ReadExactlyAsync(tail, cancellationToken);
+        byte[] end = new byte[(int)Math.Min(file.Length, GeoIpDatabaseFormat.MaxMetadataBytes)];
+        file.Seek(-end.Length, SeekOrigin.End);
+        await file.ReadExactlyAsync(end, cancellationToken);
 
-        return tail.AsSpan().LastIndexOf(MetadataMarker) >= 0;
+        return end;
     }
 
     /// <summary>Writes the content to the disk before the file gets its final name.</summary>

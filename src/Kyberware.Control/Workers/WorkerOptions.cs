@@ -1,7 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 
-using Microsoft.Extensions.Options;
-
 namespace Kyberware.Control.Workers;
 
 /// <summary>
@@ -24,7 +22,7 @@ namespace Kyberware.Control.Workers;
 /// notices.
 /// </para>
 /// </remarks>
-public sealed class WorkerOptions
+public sealed class WorkerOptions : IValidatableObject
 {
     /// <summary>Configuration section this type binds to.</summary>
     public const string SectionName = "Kyberware:Workers";
@@ -73,8 +71,16 @@ public sealed class WorkerOptions
     public UrlReputationWorkerOptions UrlReputation { get; set; } = new();
 
     /// <summary>Refresh of the GeoIP database that the edge node reads (<c>Kyberware:Edge:GeoIp</c>).</summary>
-    [ValidateObjectMembers]
     public GeoIpUpdateWorkerOptions GeoIpUpdate { get; set; } = new();
+
+    /// <inheritdoc />
+    /// <remarks>
+    /// The ranges above do not include the settings of a single worker. The GeoIP refresh is checked here,
+    /// because a mistake in it stays unnoticed for weeks: the edge node continues with old data. A mistake
+    /// does not matter while the refresh does not run.
+    /// </remarks>
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext) =>
+        Enabled && GeoIpUpdate.Enabled ? GeoIpUpdate.FindMistakes() : [];
 }
 
 /// <summary>Settings shared by every scheduled worker.</summary>
@@ -168,8 +174,14 @@ public sealed class UrlReputationWorkerOptions : ScheduledWorkerOptions
 /// deployment ships the file by other means and leaves this off, which is why the edge treats a missing
 /// database as "no geography" rather than as an error.
 /// </remarks>
-public sealed class GeoIpUpdateWorkerOptions : ScheduledWorkerOptions, IValidatableObject
+public sealed class GeoIpUpdateWorkerOptions : ScheduledWorkerOptions
 {
+    /// <summary>
+    /// Longest time between two passes, in minutes. A pass looks at the age of the file first, so most
+    /// passes do nothing, and a download that failed is tried again on the same day, not after a week.
+    /// </summary>
+    private const int MaxPassMinutes = 6 * 60;
+
     /// <summary>Creates the options with a weekly default.</summary>
     /// <remarks>
     /// <see cref="ScheduledWorkerOptions.IntervalMinutes"/> is the age at which the installed database is
@@ -221,14 +233,29 @@ public sealed class GeoIpUpdateWorkerOptions : ScheduledWorkerOptions, IValidata
     [Range(1024, 1024L * 1024 * 1024)]
     public long MaxDownloadBytes { get; set; } = 256L * 1024 * 1024;
 
-    /// <inheritdoc />
-    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    /// <summary>Age at which the installed database is downloaded again.</summary>
+    internal TimeSpan Interval => TimeSpan.FromMinutes(Math.Max(IntervalMinutes, 1));
+
+    /// <summary>
+    /// Time between two passes: not more than <see cref="MaxPassMinutes"/>, and a whole part of
+    /// <see cref="Interval"/>, so that one of the passes comes at the interval itself.
+    /// </summary>
+    internal TimeSpan PassInterval => Interval / Math.Ceiling(Interval.TotalMinutes / MaxPassMinutes);
+
+    /// <summary>Finds the settings with which a refresh cannot work.</summary>
+    /// <returns>One result for each mistake. It has the full key and never the licence key.</returns>
+    internal IEnumerable<ValidationResult> FindMistakes()
     {
         const string Section = WorkerOptions.SectionName + ":GeoIpUpdate:";
 
-        if (!Enabled)
+        List<ValidationResult> ranges = [];
+        _ = Validator.TryValidateObject(this, new ValidationContext(this), ranges, validateAllProperties: true);
+
+        foreach (ValidationResult range in ranges)
         {
-            yield break;
+            string name = range.MemberNames.First();
+
+            yield return new ValidationResult($"{Section}{name}: {range.ErrorMessage}", [name]);
         }
 
         if (!IsPermittedSource(DownloadUrl, AllowPrivateSource))

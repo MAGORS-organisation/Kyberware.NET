@@ -37,8 +37,8 @@ public sealed class GeoIpRefreshTests(KyberwareInfrastructureFixture infrastruct
     [RequiresDockerFact]
     public async Task TheFirstDatabase_IsInstalled_WhenTheControlPlaneStarts()
     {
-        // Not a readable database, but it has the marker that the refresh looks for.
-        byte[] database = [.. new byte[1024], 0xAB, 0xCD, 0xEF, .. "MaxMind.com"u8];
+        // Not a readable database, but it has what the refresh looks for: the marker and the edition.
+        byte[] database = [.. new byte[1024], 0xAB, 0xCD, 0xEF, .. "MaxMind.com"u8, 0x4D, .. "database_type"u8, 0x50, .. "GeoLite2-Country"u8];
         string source = await StartSourceAsync(database);
         string installed = Path.Combine(_directory, "geoip.mmdb");
 

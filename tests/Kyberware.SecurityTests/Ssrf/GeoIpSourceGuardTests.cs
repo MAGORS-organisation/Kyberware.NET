@@ -19,6 +19,9 @@ namespace Kyberware.SecurityTests.Ssrf;
 /// </remarks>
 public sealed class GeoIpSourceGuardTests : IAsyncLifetime
 {
+    /// <summary>The start of a gzip stream. Its content does not matter, because nobody unpacks it.</summary>
+    private static readonly byte[] Packed = [0x1F, 0x8B, 0x08, 0x00, 0x01, 0x02, 0x03, 0x04];
+
     private WebApplication? _internalServer;
     private int _requests;
 
@@ -33,6 +36,11 @@ public sealed class GeoIpSourceGuardTests : IAsyncLifetime
         {
             Interlocked.Increment(ref _requests);
             return Results.Text("internal");
+        });
+        _internalServer.MapGet("/packed", static (HttpResponse response) =>
+        {
+            response.Headers.ContentEncoding = "gzip";
+            return Results.Bytes(Packed);
         });
 
         await _internalServer.StartAsync(TestContext.Current.CancellationToken);
@@ -83,6 +91,20 @@ public sealed class GeoIpSourceGuardTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.Found, response.StatusCode);
         Assert.Equal(0, _requests);
+    }
+
+    [Fact]
+    public async Task TheClient_TakesTheFileAsTheServerHasIt()
+    {
+        // Some servers mark a .gz file as an encoded answer. Without the packing, the SHA-256 of the file is never the
+        // one in the checksum file, and the size limit would not count what the network brings.
+        await using ServiceProvider provider = Build(allowPrivateSource: true);
+        using HttpClient client = Client(provider);
+
+        byte[] answer = await client.GetByteArrayAsync(
+            _internalServer!.Urls.First() + "/packed", TestContext.Current.CancellationToken);
+
+        Assert.Equal(Packed, answer);
     }
 
     [Fact]
