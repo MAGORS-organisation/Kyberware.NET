@@ -14,6 +14,7 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **Control plane** | Riadiaca rovina | A backend service (`kyberware-control`) that manages configuration, API keys, SDK event ingestion, background workers, and attribution matching. | Admin server, management backend |
 | **Edge node** | Hraničný uzol | A stateless backend service (`kyberware-edge`) that resolves short links, serves association files, and redirects visitors with minimal latency. | Redirect server, worker node |
 | **Tenant** | Nájomca | An isolated organizational workspace inside Kyberware that owns its domains, mobile apps, short links, and analytics data. | Organization, workspace, account |
+| **Instance operator** | Prevádzkovateľ inštancie | The owners of the tenant that administers the whole instance. They manage all tenants and decide abuse reports. | Superuser, root admin |
 | **CLI client** | Príkazový klient | A standalone cross-platform executable (`kyberware`) that sends administrative commands to the control plane over HTTPS. | Console tool, admin script |
 | **MCP server** | Server MCP | A Model Context Protocol interface that exposes Kyberware management and analytical tools to AI agents. | AI plugin, agent bridge |
 

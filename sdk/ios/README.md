@@ -105,8 +105,8 @@ Apple fetches that file only over HTTPS with a publicly trusted certificate.
   Universal Links yourself for that time.
 - **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
   installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
-  the app sends. In the other modes, it stores the installation ID, the platform, the app version and the
-  events.
+  the app sends, except the installation ID in its rate limits, for one hour at most by default. In the
+  other modes, it stores the installation ID, the platform, the app version and the events.
 - **Device signals:** attached only when probabilistic matching is enabled and attribution consent
   was given.
 - **Privacy manifest:** the package ships `PrivacyInfo.xcprivacy`.

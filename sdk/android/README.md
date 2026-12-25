@@ -119,8 +119,8 @@ paths.
   `handleIntent`.
 - **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
   installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
-  the app sends. In the other modes, it stores the installation ID, the platform, the app version and the
-  events.
+  the app sends, except the installation ID in its rate limits, for one hour at most by default. In the
+  other modes, it stores the installation ID, the platform, the app version and the events.
 - **Device signals:** they are attached only when `probabilisticSignals(true)` is set and attribution
   consent was given.
 - **Install referrer:** read through Google Play's Install Referrer library.

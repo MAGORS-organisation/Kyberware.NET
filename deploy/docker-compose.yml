@@ -53,6 +53,8 @@ x-control-build: &control-build
   dockerfile: deploy/docker/Dockerfile.control
 
 # Both services connect with the same role; Npgsql "Application Name" tells pg_stat_activity apart.
+# For an external PostgreSQL server, leave this as it is. Set ConnectionStrings__Postgres for kyberware-edge,
+# kyberware-control and migrate in docker-compose.override.yml: a shared part (x-…) has no effect in that file.
 x-postgres-connection: &postgres-connection
   "Host=postgres;Port=5432;Database=${POSTGRES_DB:-kyberware};Username=${POSTGRES_USER:-kyberware};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}"
 
