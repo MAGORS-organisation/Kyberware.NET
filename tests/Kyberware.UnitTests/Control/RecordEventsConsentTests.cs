@@ -1,0 +1,136 @@
+using System.Collections.ObjectModel;
+
+using Kyberware.Control.Features.Attribution;
+using Kyberware.Domain.Analytics;
+using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Ports;
+using Kyberware.Domain.Privacy;
+
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
+
+using Xunit;
+
+namespace Kyberware.UnitTests.Control;
+
+/// <summary>
+/// The consent mode <c>off</c> stores no identifier, and an SDK event always has one: the <c>install_id</c>.
+/// </summary>
+public sealed class RecordEventsConsentTests : IDisposable
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 25, 12, 0, 0, TimeSpan.Zero);
+    private static readonly Guid Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly SdkCaller Caller = new(
+        Tenant,
+        Guid.Parse("22222222-2222-2222-2222-222222222222"),
+        Guid.Parse("33333333-3333-3333-3333-333333333333"));
+
+    private readonly FakeAttributionStore _store = new();
+    private readonly CapturingEventWriter _writer = new();
+    private readonly AttributionMetrics _metrics = new(meterFactory: null);
+
+    public void Dispose() => _metrics.Dispose();
+
+    [Fact]
+    public async Task Record_WhenTheTenantIsOff_StoresNothingAndRefusesEachEvent()
+    {
+        _store.TenantConsentMode = ConsentMode.Off;
+        AddLink(77, "open", domain: null);
+
+        EventBatchOutcome outcome = await RecordAsync(Open("open"), new EventDto { Type = "session" });
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 0, Rejected: 2, DirectOpenAttributed: false), outcome);
+        AssertNothingIsStored();
+    }
+
+    [Theory]
+    [InlineData(ConsentMode.AggregateOnly, null)]
+    [InlineData(ConsentMode.Full, null)]
+    [InlineData(ConsentMode.Full, ConsentMode.AggregateOnly)]
+    public async Task Record_InTheOtherModes_StoresTheEventAndTheDirectOpen(ConsentMode tenant, ConsentMode? domain)
+    {
+        _store.TenantConsentMode = tenant;
+        AddLink(77, "open", domain);
+
+        EventBatchOutcome outcome = await RecordAsync(Open("open"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 0, DirectOpenAttributed: true), outcome);
+        Assert.Equal(77, Assert.Single(_writer.Events).LinkId);
+        Assert.Single(_store.Installs);
+        Assert.Single(_store.OutboxEvents);
+    }
+
+    /// <summary>The other events of the batch do not belong to the domain, so the mode of the tenant decides about them.</summary>
+    [Fact]
+    public async Task Record_AnOpenOnADomainThatIsOff_IsRefusedAndTheRestIsStored()
+    {
+        AddLink(77, "off", ConsentMode.Off);
+
+        EventBatchOutcome outcome = await RecordAsync(Open("off"), new EventDto { Type = "session" });
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 1, DirectOpenAttributed: false), outcome);
+        SdkEvent stored = Assert.Single(_writer.Events);
+        Assert.Equal(SdkEventType.Session, stored.Type);
+        Assert.Null(stored.LinkId);
+        Assert.Empty(_store.Attributions);
+        Assert.Empty(_store.OutboxEvents);
+    }
+
+    [Theory]
+    [InlineData("link_open")]
+    [InlineData("no_such_type")]
+    public async Task Record_ABatchWithoutAUsableEvent_LeavesNoInstallation(string type)
+    {
+        AddLink(77, "off", ConsentMode.Off);
+
+        EventBatchOutcome outcome = await RecordAsync(Open("off") with { Type = type });
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 0, Rejected: 1, DirectOpenAttributed: false), outcome);
+        AssertNothingIsStored();
+    }
+
+    private void AssertNothingIsStored()
+    {
+        Assert.Empty(_writer.Events);
+        Assert.Empty(_store.Installs);
+        Assert.Empty(_store.Attributions);
+        Assert.Empty(_store.OutboxEvents);
+    }
+
+    private Task<EventBatchOutcome> RecordAsync(params EventDto[] events) =>
+        new RecordEvents(
+            _store,
+            _writer,
+            _metrics,
+            new ControlTestClock(Now),
+            Options.Create(new AttributionOptions()),
+            NullLogger<RecordEvents>.Instance).ExecuteAsync(
+                new EventBatchDto { InstallId = "install-1", Platform = "ios", Events = events },
+                Caller,
+                TestContext.Current.CancellationToken);
+
+    private void AddLink(long id, string slug, ConsentMode? domain) => _store.AddLink(
+        new AttributedLink(
+            id,
+            Tenant,
+            "/open",
+            Campaign: null,
+            Title: null,
+            ReadOnlyDictionary<string, string>.Empty,
+            DomainConsentMode: domain),
+        host: "go.example.com",
+        slug);
+
+    private static EventDto Open(string slug) => new() { Type = "link_open", Url = "https://go.example.com/" + slug };
+
+    private sealed class CapturingEventWriter : ISdkEventWriter
+    {
+        internal List<SdkEvent> Events { get; } = [];
+
+        public Task WriteBatchAsync(IReadOnlyList<SdkEvent> batch, CancellationToken ct)
+        {
+            Events.AddRange(batch);
+            return Task.CompletedTask;
+        }
+    }
+}

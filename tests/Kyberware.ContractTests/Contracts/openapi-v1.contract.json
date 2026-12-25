@@ -2798,6 +2798,13 @@
             }
           }
         },
+        "404": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
         "429": {
           "content": {
             "application/problem\u002Bjson": {

@@ -439,6 +439,42 @@ public sealed class ResolveInstallTests : IDisposable
     }
 
     /// <summary>
+    /// The consent mode <c>off</c> stores no identifier. The answer is the one for a missing consent, so the SDKs need
+    /// no change, and a match from the time before is not read either.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resolve_WhenTheTenantIsOff_ReadsAndStoresNothing(bool matchedBefore)
+    {
+        DateTimeOffset clickedAt = Now.AddMinutes(-4);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt));
+        ResolveRequestDto request = Request(referrer: Referrer(clickId), claimCode: AddClaimCode(clickId), loginKey: "buyer-77");
+
+        if (matchedBefore)
+        {
+            Assert.True((await ResolveAsync(request)).Response!.Matched);
+        }
+
+        int rows = matchedBefore ? 1 : 0;
+        _store.TenantConsentMode = ConsentMode.Off;
+
+        ResolveOutcome outcome = await ResolveAsync(request);
+
+        Assert.Null(outcome.ClaimCodeError);
+        Assert.False(outcome.Response!.Matched);
+        Assert.Equal(MatchTypeNames.None, outcome.Response.MatchType);
+        Assert.Null(outcome.Response.ClickId);
+        Assert.Equal((int)TimeSpan.FromDays(_options.MaxReferrerAgeDays).TotalSeconds, outcome.Response.ExpiresIn);
+        Assert.Equal(rows, _store.Installs.Count);
+        Assert.Equal(rows, _store.Attributions.Count);
+        Assert.Equal(rows, _store.OutboxEvents.Count);
+        Assert.Empty(_store.LoginKeys);
+        Assert.Empty(_store.ConsumedClaimCodes);
+    }
+
+    /// <summary>
     /// A quarantined link is hidden, a deleted one is gone, and a claim code can name a click that is not stored.
     /// The strictest domain of the tenant decides then.
     /// </summary>
