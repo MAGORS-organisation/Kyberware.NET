@@ -364,7 +364,7 @@ public sealed class DomainEditTests
             [
                 "Switch off go.example.com? Its links answer 404, and it cannot be switched on again until its DNS TXT record is "
                     + "verified. Until then, another workspace can take the host with a DNS record of its own, or without one while the "
-                    + "domain has no links and no apps.",
+                    + "domain has no links and no apps, and no visitor used it.",
             ],
             cli.Prompt.Questions);
         Assert.Equal(

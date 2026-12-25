@@ -185,7 +185,7 @@ internal sealed class SetupWorkspace : IDisposable
         "· If your DNS provider adds the domain by itself, enter only the part before your zone, for example _kyberware-verify.go"
             + " for go.example.com.",
         "· Until it is verified, another workspace can take go.example.com: at any time with a DNS record of its own, or without one"
-            + " after 24 hours (the server's default) while the domain has no links and no apps.",
+            + " after 24 hours (the server's default) while the domain has no links and no apps, and no visitor used it.",
     ];
 
     /// <summary>The checklist of <see cref="WorkspaceFixtures.AllOkVerification"/> on the fixture domain, with the notice.</summary>

@@ -144,7 +144,7 @@ public sealed class DomainAddTests
                 .. RecordBlock,
                 "· Then run: `kyberware domains verify go.example.com`",
                 "· Until it is verified, another workspace can take go.example.com: at any time with a DNS record of its own, or without one"
-                    + " after 24 hours (the server's default) while the domain has no links and no apps.",
+                    + " after 24 hours (the server's default) while the domain has no links and no apps, and no visitor used it.",
             ],
             cli.StdoutLines);
         Assert.Equal(
