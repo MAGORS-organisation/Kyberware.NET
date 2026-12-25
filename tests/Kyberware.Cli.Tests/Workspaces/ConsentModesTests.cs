@@ -36,7 +36,7 @@ public sealed class ConsentModesTests
     }
 
     [Theory]
-    [InlineData("off", "clicks are counted without data about the visitor; installs and SDK events are still stored")]
+    [InlineData("off", "clicks are counted without data about the visitor; nothing from your apps is stored")]
     [InlineData("aggregate_only", "clicks are stored with country, device and a hash of the IP address; no install is matched to a click")]
     [InlineData("full", "installs are matched to clicks for visitors who consent (deferred deep linking)")]
     [InlineData("Full", "installs are matched to clicks for visitors who consent (deferred deep linking)")]
@@ -52,7 +52,7 @@ public sealed class ConsentModesTests
     }
 
     [Theory]
-    [InlineData("off", "off · clicks are counted without data about the visitor; installs and SDK events are still stored")]
+    [InlineData("off", "off · clicks are counted without data about the visitor; nothing from your apps is stored")]
     [InlineData(
         "aggregate_only",
         "aggregate_only · clicks are stored with country, device and a hash of the IP address; no install is matched to a click")]

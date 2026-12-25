@@ -9,15 +9,16 @@ namespace Kyberware.Domain.Privacy;
 public enum ConsentMode
 {
     /// <summary>
-    /// No identifier is stored at all. Only the click counter of the link is incremented:
-    /// no IP address in any form, no user agent detail, no cross session linking.
+    /// No identifier is stored at all. A click event has no data about the visitor: no IP address in
+    /// any form, no browser, device or country, and no click identifier. As the mode of a tenant, it also
+    /// stops the data of the SDKs: no installation, no event and no attribution is stored.
     /// </summary>
     Off = 0,
 
     /// <summary>
     /// Default. The IP address is hashed immediately with the daily rotated salt and never stored
-    /// raw; country, device class and OS family are kept. No cross session linking, no attribution
-    /// on the level of an individual.
+    /// raw; country, device class and OS family are kept. No installation is matched to a click. The
+    /// data of the SDKs is stored, also which installation opened which short link (<c>direct_open</c>).
     /// </summary>
     AggregateOnly = 1,
 

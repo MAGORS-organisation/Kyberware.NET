@@ -218,19 +218,19 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Control plane (`kyberware-control`), shutdown:** the control plane also stops without an error when Valkey
   does not answer. Before, its process could end with an exception.
 - **CLI client (`kyberware`), texts:**
-  - The consent mode `off` does not promise anymore that nothing about visitors is stored. It counts
-    clicks without data about the visitor, but Kyberware still stores the installs and the events that
-    your apps send. The text of `aggregate_only` names the hash of the IP address. If your privacy notice
-    uses the old texts, correct it.
+  - The text of the consent mode `off` says that Kyberware counts clicks without data about the visitor
+    and stores nothing from your apps. The text of `aggregate_only` names the hash of the IP address. If
+    your privacy notice uses the old texts, correct it.
+  - The help of `--consent-mode` in the commands `workspace` and `workspaces` says that the consent mode
+    also decides what the server stores about app installs.
   - The note about a domain that is not verified, and the question of `domains edit --deactivate`, say when
     another workspace can take the host.
   - `privacy erase` says that the stored webhook deliveries do not have the install id anymore. Before,
     it said the opposite.
 - **API reference:** a tenant that is created without a consent mode gets the default of the deployment
   (`KYBERWARE_CONSENT_MODE`). Before, the text always named `aggregate_only`.
-- **Documentation:** `README.md` and the guides of the SDKs say that the consent mode does not limit the
-  data that an app sends: also in `off`, the control plane stores the installs and the events. The guides
-  also say that a match needs a domain of the link without a stricter consent mode.
+- **Documentation of the SDKs:** the guides say that a match needs a domain of the link without a stricter
+  consent mode.
 
 - **Control plane (`kyberware-control`), direct opens:** an installed app gets its deep link also when
   the routing rule has `interstitial: never`. Before, `POST /v1/resolve-link` answered

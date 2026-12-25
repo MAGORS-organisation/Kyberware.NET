@@ -713,7 +713,8 @@ interrupted import.
    kyberware apps add android com.example.shop --fingerprint <sha256> --domain go.example.com
    ```
 
-   If you need deferred deep links, set the consent mode too: `kyberware workspace edit --consent-mode full`.
+   If you need deferred deep links, set the consent mode too: `kyberware workspace edit --consent-mode full`. This
+   command needs the role `owner` ([workspace](#workspace-and-workspaces)).
 4. **Check each file.** This command creates no link:
 
    ```sh
@@ -929,6 +930,8 @@ kyberware workspaces edit acme --suspend
 - Every `workspaces` command is for the [instance operator](#instance-operator) only. Only the operator can suspend a
   workspace, make it active again, or delete it.
 - Deferred deep linking needs the consent mode `full`.
+- In the consent mode `off`, the server stores no installs and no events of your apps, so `stats` counts none. A change
+  to `off` does not delete the data from before.
 - A workspace slug cannot be changed and is never used again. `workspaces delete <workspace>` asks you to type the
   slug; `workspaces edit <workspace> --suspend` asks first.
 

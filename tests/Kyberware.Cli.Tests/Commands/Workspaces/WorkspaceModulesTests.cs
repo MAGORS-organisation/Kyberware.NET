@@ -92,15 +92,15 @@ public sealed class WorkspaceModulesTests
         Assert.Equal(["--name", "--consent-mode"], edit.Options.Select(option => option.Name).ToArray());
         Assert.Equal("The new display name, up to 200 characters.", Description(edit, "--name"));
         Assert.Equal(
-            "What the links of the workspace may collect about their visitors: off, aggregate_only or full. Matching installs to clicks"
-                + " (deferred deep linking) needs full.",
+            "What the server stores about visitors and app installs: off, aggregate_only or full. Matching installs to clicks (deferred deep"
+                + " linking) needs full.",
             Description(edit, "--consent-mode"));
 
         Command create = Find(cli, "workspaces", "create");
         Assert.Equal("The display name, up to 200 characters. Default: the slug.", Description(create, "--name"));
         Assert.Equal(
-            "What the links of the workspace may collect about their visitors: off, aggregate_only or full. Default: the server's"
-                + " setting, aggregate_only unless the server sets another.",
+            "What the server stores about visitors and app installs: off, aggregate_only or full. Default: the server's setting,"
+                + " aggregate_only unless the server sets another.",
             Description(create, "--consent-mode"));
 
         Command editAny = Find(cli, "workspaces", "edit");

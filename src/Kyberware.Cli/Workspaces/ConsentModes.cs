@@ -8,12 +8,12 @@ namespace Kyberware.Cli.Workspaces;
 /// </summary>
 /// <remarks>
 /// The meanings say what the server stores: the mode limits the data of a click and the match of an install with a
-/// click, but not the data that apps send through the SDKs. A domain can only tighten the mode of its workspace, so a
-/// domain whose own mode ranks below the workspace's keeps collecting less.
+/// click, and <c>off</c> also stops the data that apps send through the SDKs. A domain can only tighten the mode of its
+/// workspace, so a domain whose own mode ranks below the workspace's keeps collecting less.
 /// </remarks>
 internal static class ConsentModes
 {
-    /// <summary>Clicks are counted without data about the visitor.</summary>
+    /// <summary>Clicks are counted without data about the visitor; nothing from the apps is stored.</summary>
     public const string Off = "off";
 
     /// <summary>Clicks are stored with general data and a hash of the IP address; no install is matched to a click.</summary>
@@ -34,7 +34,7 @@ internal static class ConsentModes
 
         return Rank(mode) switch
         {
-            0 => "clicks are counted without data about the visitor; installs and SDK events are still stored",
+            0 => "clicks are counted without data about the visitor; nothing from your apps is stored",
             1 => "clicks are stored with country, device and a hash of the IP address; no install is matched to a click",
             2 => "installs are matched to clicks for visitors who consent (deferred deep linking)",
             _ => null,

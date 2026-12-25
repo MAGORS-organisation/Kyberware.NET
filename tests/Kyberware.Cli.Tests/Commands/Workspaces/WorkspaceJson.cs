@@ -47,7 +47,7 @@ internal static partial class WorkspaceJson
         ": that needs an owner key with the tenants:write scope in the workspace that operates this Kyberware server.";
 
     /// <summary>The meaning of each consent mode as the detail block shows it.</summary>
-    public const string OffMeaning = "clicks are counted without data about the visitor; installs and SDK events are still stored";
+    public const string OffMeaning = "clicks are counted without data about the visitor; nothing from your apps is stored";
 
     public const string AggregateMeaning =
         "clicks are stored with country, device and a hash of the IP address; no install is matched to a click";
