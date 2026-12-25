@@ -126,6 +126,11 @@ The HTTP API is a public contract, so a deliberate change to it shows up in revi
 Problem `type` identifiers (`src/Kyberware.Domain/Contracts/ProblemCodes.cs`) may be added, never
 changed or removed.
 
+[docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking
+changes that are planned for `1.0.0-b1`. A new route that follows the conventions needs no entry there.
+`ApiConventionTests` fails when a new parameter, member, list or problem type does not follow them, and
+its message says what to do. If you correct a planned item, remove it from the test and from the list.
+
 ## Contributor License Agreement (CLA)
 
 Every external contributor must sign the [Kyberware Contributor License Agreement](CLA.md) before a

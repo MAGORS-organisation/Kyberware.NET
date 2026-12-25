@@ -38,7 +38,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- integrity -->
 
-<!-- platform -->
+- **Documentation:** [docs/api-stability.md](docs/api-stability.md) says which interfaces become
+  stable with `1.0.0-b1`, how they can change after it, and which breaking changes are planned before
+  it. If you use the API, the webhooks, or the configuration keys, read the list now.
 
 ### Changed
 
