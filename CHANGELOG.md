@@ -104,8 +104,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   control plane stores the time in UTC. Before, the answer was `500`, and an import of many short links
   stopped at the first such row. This also repairs the options `--starts-at` and `--expires-at` of the CLI
   client on a computer whose time zone is not UTC. You do not need a new CLI client.
-- **Control plane (`kyberware-control`), OpenAPI document:** the copy in the repository names OpenAPI
-  version 3.1, as the document that the control plane serves. Before, the copy named version 3.2.
+- **Control plane (`kyberware-control`), OpenAPI document:**
+  - The copy in the repository names OpenAPI version 3.1, as the document that the control plane serves.
+    Before, the copy named version 3.2.
+  - The document and `README.md` say that some errors, for example `401` and `403`, have a type of
+    RFC 9110. Before, they said that each type is under `https://kyberware.net/problems/`. If your client
+    selects errors by their type, check it.
 
 ### Security
 

@@ -434,7 +434,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 - **Interactive Reference:** The control plane serves `/openapi/v1.json` and `/scalar/v1` on port `8081` in the `Development` environment. In other environments, it serves them only when `Kyberware:Control:ExposeApiDocs` is `true`. By default, the public custom domain does not expose them.
 - **Stability:** [docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking changes that are planned before the API becomes stable in `1.0.0-b1`.
 - **Authentication:** Send `Authorization: Bearer kyberware_...` with a scoped API key, or sign in through OIDC SSO in the CLI client (`kyberware login --sso`).
-- **Error Format:** The API returns all errors as RFC 9457 Problem Details with types under `https://kyberware.net/problems/`.
+- **Error Format:** The API returns errors as RFC 9457 Problem Details. Most types are under `https://kyberware.net/problems/`. Until `1.0.0-b1`, some errors, for example `401` and `403`, have a type of RFC 9110 (see change 6 in [docs/api-stability.md](docs/api-stability.md#41-management-api)).
 - **Idempotency:** Mutation routes on links, templates, domains, apps, tenants, and keys accept an `Idempotency-Key` header. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, and privacy erasure do not accept `Idempotency-Key`.
 
 ---
