@@ -13,8 +13,14 @@ namespace Kyberware.Control.Features.Tenants;
 /// </summary>
 public static class ManageTenants
 {
+    /// <summary>Log category of these use cases.</summary>
+    private const string LogCategory = "Kyberware.Control.Features.Tenants.ManageTenants";
+
     /// <summary>Longest tenant name accepted.</summary>
     private const int MaxNameLength = 200;
+
+    /// <summary>Failed cache invalidations in a row after which the remaining ones are given up.</summary>
+    private const int MaxFailuresInARow = 3;
 
     /// <summary>Whether a tenant is the one whose owners administer the instance.</summary>
     private static bool IsOperatorTenant(HttpContext http, Guid id) =>
@@ -70,6 +76,7 @@ public static class ManageTenants
     /// <param name="tenants">Tenant storage, scoped to the caller's tenant.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached configuration of every host of the tenant.</param>
+    /// <param name="loggerFactory">Logger factory.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the tenant, or a problem document.</returns>
     /// <remarks>
@@ -86,6 +93,7 @@ public static class ManageTenants
         TenantRepository tenants,
         AuditLogWriter audit,
         ILinkCacheInvalidator cache,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -93,6 +101,7 @@ public static class ManageTenants
         ArgumentNullException.ThrowIfNull(tenants);
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
@@ -108,7 +117,7 @@ public static class ManageTenants
             return KyberwareProblem.NotFound("The tenant no longer exists.");
         }
 
-        await DropCachesAsync(tenant.Id, change, tenants, cache);
+        await DropCachesAsync(tenant.Id, change, tenants, cache, loggerFactory);
 
         return TypedResults.Ok(Project(tenant));
     }
@@ -302,6 +311,7 @@ public static class ManageTenants
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached configuration of every host of the tenant.</param>
     /// <param name="credentialCache">Drops cached credentials belonging to the updated tenant.</param>
+    /// <param name="loggerFactory">Logger factory.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the tenant, or a problem document.</returns>
     /// <remarks>
@@ -318,6 +328,7 @@ public static class ManageTenants
         AuditLogWriter audit,
         ILinkCacheInvalidator cache,
         KyberwareCredentialCache credentialCache,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -327,6 +338,7 @@ public static class ManageTenants
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(credentialCache);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
@@ -352,12 +364,14 @@ public static class ManageTenants
             return KyberwareProblem.NotFound("There is no tenant with that identifier.");
         }
 
-        await DropCachesAsync(tenant.Id, change, tenants, cache);
-
+        // The keys come first. It can take a while to tell the edge nodes about every host, and the keys of a suspended
+        // tenant must not work in the meantime.
         if (change.Status is not null)
         {
             await credentialCache.InvalidateTenantAsync(tenant.Id, CancellationToken.None);
         }
+
+        await DropCachesAsync(tenant.Id, change, tenants, cache, loggerFactory);
 
         return TypedResults.Ok(Project(tenant));
     }
@@ -369,6 +383,7 @@ public static class ManageTenants
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached configuration of every host of the tenant.</param>
     /// <param name="credentialCache">Drops cached credentials belonging to the deleted tenant.</param>
+    /// <param name="loggerFactory">Logger factory.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>204, or 404.</returns>
     /// <remarks>
@@ -383,6 +398,7 @@ public static class ManageTenants
         AuditLogWriter audit,
         ILinkCacheInvalidator cache,
         KyberwareCredentialCache credentialCache,
+        ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(http);
@@ -390,6 +406,7 @@ public static class ManageTenants
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(credentialCache);
+        ArgumentNullException.ThrowIfNull(loggerFactory);
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
@@ -410,14 +427,11 @@ public static class ManageTenants
             return KyberwareProblem.NotFound("There is no tenant with that identifier.");
         }
 
-        await cache.InvalidateTenantAsync(id, cancellationToken);
+        TenantChange deletion = new(Name: null, ConsentMode: null, TenantStatuses.Deleted);
 
-        foreach (string host in await tenants.ListDomainHostsAsync(id, cancellationToken))
-        {
-            await cache.InvalidateHostAsync(host, cancellationToken);
-        }
-
-        await credentialCache.InvalidateTenantAsync(id, cancellationToken);
+        // As for a suspension. A repeated call does not find the tenant anymore, so it could not do this later.
+        await credentialCache.InvalidateTenantAsync(id, CancellationToken.None);
+        await DropCachesAsync(id, deletion, tenants, cache, loggerFactory);
 
         return TypedResults.NoContent();
     }
@@ -440,8 +454,7 @@ public static class ManageTenants
 
         name = name?.Trim();
 
-        // PostgreSQL cannot store U+0000, and no other control character belongs in a name either.
-        if (name is not null && (name.Length is 0 or > MaxNameLength || name.Any(char.IsControl)))
+        if (name is not null && !IsUsableName(name))
         {
             errors["name"] =
             [
@@ -485,6 +498,13 @@ public static class ManageTenants
         return failure is null;
     }
 
+    /// <summary>Whether a display name can be stored.</summary>
+    /// <param name="name">The trimmed name.</param>
+    /// <returns><see langword="true"/> for 1 to <see cref="MaxNameLength"/> characters without a control character.</returns>
+    /// <remarks>PostgreSQL cannot store U+0000, and no other control character belongs in a name either.</remarks>
+    private static bool IsUsableName(string name) =>
+        name.Length is > 0 and <= MaxNameLength && !name.Any(char.IsControl);
+
     /// <summary>Stores a change of a tenant together with its audit entry.</summary>
     /// <param name="change">The values to store.</param>
     /// <param name="caller">The authenticated caller, whose tenant gets the entry.</param>
@@ -520,7 +540,8 @@ public static class ManageTenants
     /// <param name="change">The values that the caller named.</param>
     /// <param name="tenants">Tenant storage, used to enumerate the domain hosts.</param>
     /// <param name="cache">Drops the cached configuration of every host of the tenant.</param>
-    /// <returns>A task that completes when every invalidation has been published.</returns>
+    /// <param name="loggerFactory">Logger factory.</param>
+    /// <returns>A task that completes when every invalidation has been published or given up.</returns>
     /// <remarks>
     /// <para>
     /// The effective consent mode is baked into every cached link snapshot, so a change has to drop them
@@ -529,28 +550,65 @@ public static class ManageTenants
     /// links of an active tenant, and a suspension that waited for the cache to expire would not be one.
     /// </para>
     /// <para>
-    /// The change is stored by now, so a caller that hangs up must not stop this. It also runs when the
-    /// tenant already had the values: a repeated call then finishes what a failed one left undone.
+    /// The change is stored by now. So a caller that hangs up must not stop this, and a cache that does not
+    /// answer must not turn the answer into an error, which would deny the change. It also runs when the
+    /// tenant already had the values: the same request once more can reach the caches that the first missed.
     /// </para>
     /// </remarks>
     private static async Task DropCachesAsync(
         Guid tenantId,
         TenantChange change,
         TenantRepository tenants,
-        ILinkCacheInvalidator cache)
+        ILinkCacheInvalidator cache,
+        ILoggerFactory loggerFactory)
     {
         if (change.ConsentMode is null && change.Status is null)
         {
             return;
         }
 
-        using CancellationTokenSource cleanup = new(TimeSpan.FromSeconds(15));
+        int failed = 0;
+        int failuresInARow = 0;
+        Exception? failure = null;
 
-        await cache.InvalidateTenantAsync(tenantId, cleanup.Token);
+        await DropAsync(() => cache.InvalidateTenantAsync(tenantId, CancellationToken.None));
 
-        foreach (string host in await tenants.ListDomainHostsAsync(tenantId, cleanup.Token))
+        // One after the other, because an edge node drops messages when too many of them wait for it.
+        foreach (string host in await tenants.ListDomainHostsAsync(tenantId, CancellationToken.None))
         {
-            await cache.InvalidateHostAsync(host, cleanup.Token);
+            await DropAsync(() => cache.InvalidateHostAsync(host, CancellationToken.None));
+        }
+
+        if (failure is not null)
+        {
+            loggerFactory.CreateLogger(LogCategory).LogWarning(
+                failure,
+                "The change of tenant {TenantId} is stored, but {Failed} cache invalidations failed. Edge nodes can use the old "
+                + "values until their cached entries expire.",
+                tenantId,
+                failed);
+        }
+
+        async Task DropAsync(Func<ValueTask> invalidate)
+        {
+            // Without Valkey, each call takes seconds to fail, and a tenant can have thousands of hosts.
+            if (failuresInARow == MaxFailuresInARow)
+            {
+                failed++;
+                return;
+            }
+
+            try
+            {
+                await invalidate();
+                failuresInARow = 0;
+            }
+            catch (Exception exception)
+            {
+                failure = exception;
+                failed++;
+                failuresInARow++;
+            }
         }
     }
 

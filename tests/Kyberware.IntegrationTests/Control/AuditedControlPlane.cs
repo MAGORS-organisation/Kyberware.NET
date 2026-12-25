@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Net;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
@@ -54,8 +55,8 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
     /// <summary>What the database held each time the link cache was told about a change.</summary>
     public ConcurrentQueue<IReadOnlyList<string>> Invalidations { get; } = new();
 
-    /// <summary>What happens the next time the link cache is told about a change.</summary>
-    public Func<Task>? DuringInvalidation { get; set; }
+    /// <summary>What happens the next times the link cache is told about a change, one step for each time.</summary>
+    public ConcurrentQueue<Func<Task>> DuringInvalidation { get; } = new();
 
     /// <inheritdoc />
     public async ValueTask InitializeAsync()
@@ -84,7 +85,7 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
             .AddSingleton<IDnsTxtResolver>(_dns)
             .AddSingleton<ILinkCacheInvalidator>(new InvalidationProbe(this)));
         _client = _host.CreateDirectClient();
-        _key = await ControlCredentials.IssueApiKeyAsync(_host, _database, TenantId, "owner", CancellationToken.None);
+        _key = await IssueKeyAsync(TenantId);
     }
 
     /// <inheritdoc />
@@ -133,6 +134,24 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
 
     /// <summary>The credential every call is made with.</summary>
     public ControlCredentials Key => _key ?? throw NotStarted();
+
+    /// <summary>Issues an owner key for a tenant.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <returns>The credential.</returns>
+    public Task<ControlCredentials> IssueKeyAsync(Guid tenantId) =>
+        ControlCredentials.IssueApiKeyAsync(_host ?? throw NotStarted(), Database, tenantId, "owner", CancellationToken.None);
+
+    /// <summary>Reads the tenant of a key, which every key that is accepted may do.</summary>
+    /// <param name="key">The credential.</param>
+    /// <returns>The status of the answer.</returns>
+    public async Task<HttpStatusCode> ReadOwnTenantAsync(ControlCredentials key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+
+        using HttpResponseMessage response = await key.GetAsync(Client, "/api/v1/tenants/me", CancellationToken.None);
+
+        return response.StatusCode;
+    }
 
     /// <summary>Runs an insert that returns the identifier of the new row.</summary>
     /// <param name="sql">The statement, with <c>RETURNING id</c>.</param>
@@ -235,9 +254,8 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
         {
             owner.Invalidations.Enqueue(await owner.StateAsync());
 
-            if (owner.DuringInvalidation is { } happens)
+            if (owner.DuringInvalidation.TryDequeue(out Func<Task>? happens))
             {
-                owner.DuringInvalidation = null;
                 await happens();
             }
         }

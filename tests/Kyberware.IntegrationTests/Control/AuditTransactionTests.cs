@@ -322,6 +322,7 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
     [RequiresDockerTheory]
     [InlineData("a tenant is changed")]
     [InlineData("a tenant changes itself")]
+    [InlineData("a tenant is deactivated")]
     public async Task ACallerThatHangsUpAfterTheChangeIsStored_DoesNotKeepItFromTheCaches(string name)
     {
         control.Invalidations.Clear();
@@ -333,7 +334,7 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         ManagementCall call = await Operations[name].Prepare(control) with { IdempotencyKey = Guid.NewGuid().ToString() };
         using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         control.Invalidations.Clear();
-        control.DuringInvalidation = caller.CancelAsync;
+        control.DuringInvalidation.Enqueue(caller.CancelAsync);
 
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => control.SendAsync(call, caller.Token));
 
@@ -343,22 +344,121 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
             Ct,
             TimeSpan.FromMinutes(1));
 
+        HttpStatusCode status = default;
         string answer = string.Empty;
         await Eventually.TrueAsync(
             async () =>
             {
                 using HttpResponseMessage repeated = await control.SendAsync(call, Ct);
+                status = repeated.StatusCode;
                 answer = await repeated.Content.ReadAsStringAsync(Ct);
 
-                return repeated.StatusCode != HttpStatusCode.Conflict;
+                return status != HttpStatusCode.Conflict;
             },
             "the first attempt to end",
             Ct,
             TimeSpan.FromMinutes(1));
 
-        using JsonDocument tenant = JsonDocument.Parse(answer);
-        Assert.Contains(tenant.RootElement.GetProperty("consent_mode").GetString()!, call.Json, StringComparison.Ordinal);
+        Assert.Equal(undisturbed.StatusCode, status);
         Assert.Equal(told, control.Invalidations.Count);
+
+        if (call.Json is not null)
+        {
+            using JsonDocument tenant = JsonDocument.Parse(answer);
+            Assert.Contains(tenant.RootElement.GetProperty("consent_mode").GetString()!, call.Json, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// The first call can have failed to reach the caches. The same values once more must tell them again, although they
+    /// change nothing.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("a tenant is changed")]
+    [InlineData("a tenant changes itself")]
+    public async Task AChangeToTheStoredValues_TellsTheCachesAgain_AndIsNotRecorded(string name)
+    {
+        ManagementCall call = await Operations[name].Prepare(control);
+        control.Invalidations.Clear();
+        using HttpResponseMessage first = await control.SendAsync(call, Ct);
+        Assert.True(first.IsSuccessStatusCode, await first.Content.ReadAsStringAsync(Ct));
+        int told = control.Invalidations.Count;
+        Assert.True(told > 1, "The caches are told about the tenant and about each of its hosts.");
+
+        long entries = await control.EntriesAsync(AuditActions.TenantUpdated);
+        control.Invalidations.Clear();
+
+        using HttpResponseMessage second = await control.SendAsync(call, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, second.StatusCode);
+        Assert.Equal(told, control.Invalidations.Count);
+        Assert.Equal(entries, await control.EntriesAsync(AuditActions.TenantUpdated));
+    }
+
+    /// <summary>An error in the answer would deny a change that is stored.</summary>
+    [RequiresDockerTheory]
+    [InlineData("a tenant is changed")]
+    [InlineData("a tenant changes itself")]
+    [InlineData("a tenant is deactivated")]
+    public async Task ACacheThatFails_DoesNotMakeAStoredChangeFail_AndTheOthersAreTold(string name)
+    {
+        ManagementCall call = await Operations[name].Prepare(control);
+        control.Invalidations.Clear();
+        control.DuringInvalidation.Enqueue(NoAnswer);
+
+        using HttpResponseMessage response = await control.SendAsync(call, Ct);
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(Ct));
+        Assert.True(control.Invalidations.Count > 1, "The caches are told about the hosts, although the call for the tenant failed.");
+    }
+
+    /// <summary>A Valkey that is gone takes seconds to fail each call, and a tenant can have thousands of hosts.</summary>
+    /// <param name="calls">The calls for the tenant and its hosts in their order, <c>x</c> for one that fails.</param>
+    /// <param name="made">How many of them are made.</param>
+    [RequiresDockerTheory]
+    [InlineData("x.x.x.", 6)]
+    [InlineData("xxxxxx", 3)]
+    public async Task CachesThatDoNotAnswer_AreNotAskedForEachHost(string calls, int made)
+    {
+        (Guid customer, _) = await control.TenantWithDomainAsync();
+
+        for (int hosts = 1; hosts < calls.Length - 1; hosts++)
+        {
+            _ = await TestSeed.DomainAsync(control.Database, customer, TestSeed.UniqueHost("told"));
+        }
+
+        control.Invalidations.Clear();
+
+        foreach (char call in calls)
+        {
+            control.DuringInvalidation.Enqueue(call == 'x' ? NoAnswer : static () => Task.CompletedTask);
+        }
+
+        using HttpResponseMessage response = await control.SendAsync(
+            await Patch("/api/v1/tenants/", customer, """{"consent_mode": "off"}"""), Ct);
+        control.DuringInvalidation.Clear();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(made, control.Invalidations.Count);
+    }
+
+    /// <summary>It can take a while to tell the caches about every host. The keys of the tenant must not work in the meantime.</summary>
+    [RequiresDockerTheory]
+    [InlineData("a tenant is changed")]
+    [InlineData("a tenant is deactivated")]
+    public async Task ATenantThatIsSuspendedOrDeleted_IsLockedOutBeforeTheCachesAreTold(string name)
+    {
+        ManagementCall call = await Operations[name].Prepare(control);
+        ControlCredentials key = await control.IssueKeyAsync(Guid.Parse(call.Path.Split('/')[^1]));
+        Assert.Equal(HttpStatusCode.OK, await control.ReadOwnTenantAsync(key));
+
+        HttpStatusCode meanwhile = default;
+        control.DuringInvalidation.Enqueue(async () => meanwhile = await control.ReadOwnTenantAsync(key));
+
+        using HttpResponseMessage response = await control.SendAsync(call, Ct);
+
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.Unauthorized, meanwhile);
     }
 
     [RequiresDockerFact]
@@ -425,6 +525,8 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
     }
 
     private static string EntriesOf(string action) => "NEW.action = '" + action + "'";
+
+    private static Task NoAnswer() => Task.FromException(new TimeoutException("Valkey does not answer."));
 
     private Task<WriteFault> RefuseEntriesAsync(string action) =>
         WriteFault.RefuseInsertsAsync(control.Database.DataSource, "audit_log", EntriesOf(action), Ct);

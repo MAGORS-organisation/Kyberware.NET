@@ -302,8 +302,16 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using HttpResponseMessage lockedOut = await customerKey.GetAsync(client, "/api/v1/links", Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, lockedOut.StatusCode);
 
-        using HttpResponseMessage unknown = await fixture.Key.PatchRawAsync(client, "/api/v1/tenants/" + Guid.NewGuid().ToString(), """{"name": "x"}""", Ct);
+        string nobody = "/api/v1/tenants/" + Guid.NewGuid().ToString();
+
+        using HttpResponseMessage unknown = await fixture.Key.PatchRawAsync(client, nobody, """{"name": "x"}""", Ct);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        // The values are checked first, so an unusable one is named also when there is no such tenant.
+        using HttpResponseMessage unusable = await fixture.Key.PatchRawAsync(client, nobody, """{"consent_mode": "loose"}""", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, unusable.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await unusable.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
     }
 
     [RequiresDockerFact]
