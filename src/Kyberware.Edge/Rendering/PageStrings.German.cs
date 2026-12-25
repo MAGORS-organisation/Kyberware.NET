@@ -1,0 +1,55 @@
+namespace Kyberware.Edge.Rendering;
+
+/// <content>The German texts. They address the visitor formally.</content>
+internal sealed partial record PageStrings
+{
+    /// <summary>The German texts.</summary>
+    internal static PageStrings German { get; } = new()
+    {
+        LanguageTag = "de",
+        InterstitialDocumentTitle = "Weiter in der App",
+        InterstitialHeading = "Weiter in der App",
+        InterstitialLede = "Dieser Browser kann die App nicht selbst öffnen. Verwenden Sie die Schaltfläche unten, dann öffnet sich die App an der richtigen Stelle.",
+        OpenInApp = "In der App öffnen",
+        ContinueToAppStore = "Weiter zum App Store",
+        ContinueToGooglePlay = "Weiter zu Google Play",
+        ContinueToStore = "Weiter zum Store",
+        ContinueToWebsite = "Weiter zur Website",
+        DestinationLabel = "Zieladresse",
+        CountdownRunning = "Wenn nichts passiert, leitet diese Seite Sie gleich automatisch weiter.",
+        CountdownStopped = "Die automatische Weiterleitung ist angehalten. Verwenden Sie eine der Schaltflächen oben, um fortzufahren.",
+        StopAutoRedirect = "Automatische Weiterleitung anhalten",
+        ClaimCodeHeading = "Ihr Einmalcode",
+        ClaimCodeLede = "Geben Sie diesen Code nach der Installation in der App ein. Die App öffnet dann die Seite, auf die dieser Link führt.",
+        ClaimCodeNoteFormat = "Der Code ist {0} Minuten gültig und kann nur einmal verwendet werden.",
+        ClaimCodeAccessiblePrefix = "Code",
+        ConsentPromptHeading = "Link nach der Installation öffnen",
+        ConsentPromptBody = "Wenn Sie vor dem Öffnen des Stores erlauben, dass dieser Klick mit der Installation verknüpft wird, kann die App nach der Installation die Seite öffnen, auf die dieser Link führt.",
+        ConsentPromptSubmit = "Verknüpfung dieses Links mit der Installation erlauben",
+        NotFoundDocumentTitle = "Link nicht verfügbar",
+        NotFoundHeading = "Dieser Link ist nicht verfügbar",
+        NotFoundBody = "Die Adresse, die Sie geöffnet haben, führt auf dieser Domain zu keinem Ziel.",
+        NotFoundHint = "Wenn Ihnen jemand diesen Link geschickt hat, bitten Sie darum, ihn noch einmal zu senden.",
+        GoneDocumentTitle = "Link entfernt",
+        GoneHeading = "Dieser Link wurde entfernt",
+        GoneBody = "Der Link wurde nach einer Missbrauchsmeldung außer Betrieb genommen. Er führt nicht mehr zum Ziel, und diese Seite leitet Sie absichtlich nicht weiter.",
+        GoneRetention = "Der Link und die Meldung bleiben gespeichert, damit die Entscheidung überprüft werden kann. Nichts wurde stillschweigend gelöscht.",
+        GoneAppealHeading = "Widerspruch gegen die Entscheidung",
+        GoneAppealBody = "Wenn Sie diesen Link erstellt haben und seine Entfernung für falsch halten, können Sie eine Überprüfung der Entscheidung verlangen. Geben Sie dabei die vollständige Adresse des Links an.",
+        GoneAppealFormLabel = "Widerspruchsformular öffnen",
+        GoneAppealEmailLabel = "Widerspruch per E-Mail senden",
+        GoneAppealUnconfigured = "Bitten Sie den Betreiber dieses Dienstes, die Entscheidung zu überprüfen.",
+        GoneLegalNote = "Melde- und Abhilfeverfahren nach Artikel 16 des Gesetzes über digitale Dienste.",
+        BlockedDocumentTitle = "Link nicht verfügbar",
+        BlockedHeading = "Dieser Link ist hier nicht verfügbar",
+        BlockedBody = "Der Inhaber hat eingeschränkt, wo oder wann dieser Link geöffnet werden kann, und Ihre Anfrage erfüllt diese Bedingungen nicht. Das Ziel wird deshalb nicht angezeigt, und diese Seite leitet Sie absichtlich nicht weiter.",
+        BlockedHint = "Wenn Ihnen jemand diesen Link geschickt hat, fragen Sie nach, ob er auch bei Ihnen funktionieren soll.",
+        TooManyDocumentTitle = "Zu viele Anfragen",
+        TooManyHeading = "Zu viele Anfragen",
+        TooManyBody = "Aus Ihrem Netzwerk kamen in kurzer Zeit zu viele Anfragen an diese Adresse. Der Zugriff ist deshalb vorübergehend eingeschränkt. Mit dem Link selbst ist alles in Ordnung.",
+        TooManyRetryAfterFormat = "Versuchen Sie es in {0}\u00A0s erneut.",
+        TooManyRetryGeneric = "Versuchen Sie es in Kürze erneut.",
+        SupportLabel = "Support",
+        PrivacyLabel = "Datenschutz",
+    };
+}

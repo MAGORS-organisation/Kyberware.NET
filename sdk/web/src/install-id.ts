@@ -38,7 +38,7 @@ export interface InstallIdManager {
   get(): string;
   /** Current id without creating one. */
   peek(): string | null;
-  /** Forget the id, in storage and in memory. Called when attribution consent is revoked. */
+  /** Forget the id, in storage and in memory. Called when attribution consent is revoked, or missing at the start. */
   clear(): void;
   /** Re-evaluate persistence after a consent change. */
   reconcile(): void;

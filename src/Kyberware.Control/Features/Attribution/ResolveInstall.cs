@@ -47,7 +47,7 @@ public sealed record ResolveOutcome(ResolveResponseDto? Response, ClaimCodeStatu
 ///     consent, so without it no click is looked up at all and the answer is <c>none</c> with the
 ///     reason recorded. Device signals go further still: the only code that can read them is an
 ///     instance method of <see cref="ProbabilisticConsent"/>, and without the grant no such
-///     instance exists.
+///     instance exists. Under the <c>off</c> consent mode not even the installation is stored.
 ///     </description>
 ///   </item>
 ///   <item>
@@ -176,6 +176,16 @@ public sealed partial class ResolveInstall
 
         ConsentMode tenantMode = await _store.GetTenantConsentModeAsync(caller.TenantId, cancellationToken);
         ConsentDecision decision = ConsentGate.Evaluate(tenantMode, domainOverride: null, signal);
+
+        // `off` stores no identifier at all, so the installation is neither read nor written. The answer is the one
+        // for a missing consent. It is not final, because the tenant can change the mode.
+        if (decision.EffectiveMode == ConsentMode.Off)
+        {
+            _metrics.Rejected(AttributionMetrics.ConsentOffOutcome);
+
+            return new ResolveOutcome(NoMatchResponse(ConsentRetryWindowSeconds()), ClaimCodeError: null);
+        }
+
         IReadOnlyList<AttributionStrategy> order = _options.ResolveOrder();
 
         // The capability that gates every use of the device signals. Null here means the request's

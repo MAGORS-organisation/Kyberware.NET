@@ -175,7 +175,6 @@ public static class QrEndpointExtensions
         string payload = ShortLinkUrl.Build(host, normalizedSlug)!;
 
         InterstitialOptions pageOptions = options.Value;
-        PageStrings strings = PageStrings.English;
         PageBranding branding = PageBranding.Resolve(pageOptions.Branding, domain, pageOptions);
 
         byte[] image = QrCodeRenderer.Render(
@@ -184,7 +183,7 @@ public static class QrEndpointExtensions
             QrCodeRenderer.ClampSize(size),
             eccLevel,
             includeLogo ? branding.QrLogoDataUri : null,
-            string.Format(CultureInfo.InvariantCulture, strings.QrAccessibleNameFormat, payload));
+            string.Concat(PageStrings.QrAccessibleNamePrefix, payload));
 
         return new QrImageResult(
             image,

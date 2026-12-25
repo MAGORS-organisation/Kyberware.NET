@@ -90,9 +90,10 @@ public class ScheduledWorkerOptions
     public bool Enabled { get; set; } = true;
 
     /// <summary>
-    /// Interval between passes, in minutes. Zero means "use the module's own interval", which is
-    /// how the webhook dispatcher follows <c>Kyberware:Webhooks:PollIntervalSeconds</c> instead of
-    /// carrying a second number that can disagree with it.
+    /// Interval between passes, in minutes. For two workers, zero means "use the module's own interval":
+    /// the webhook dispatcher then follows <c>Kyberware:Webhooks:PollIntervalSeconds</c>, and the re-check
+    /// of link targets follows <c>Kyberware:Abuse:RecheckIntervalHours</c>, instead of carrying a second
+    /// number that can disagree with it. For the other workers, zero means one minute.
     /// </summary>
     [Range(0, 43200)]
     public int IntervalMinutes { get; set; } = 60;
@@ -114,13 +115,6 @@ public sealed class DomainVerificationWorkerOptions : ScheduledWorkerOptions
     /// <summary>Timeout of one association file fetch, in seconds.</summary>
     [Range(1, 120)]
     public int FetchTimeoutSeconds { get; set; } = 10;
-
-    /// <summary>
-    /// Reserved for future diagnostic redirect tracing. Currently redirects are never followed for
-    /// SSRF safety; any 3xx response is reported immediately as a redirect failure.
-    /// </summary>
-    [Range(0, 10)]
-    public int MaxRedirects { get; set; } = 3;
 
     /// <summary>Largest association file that is read, in bytes.</summary>
     [Range(1024, 4 * 1024 * 1024)]
@@ -146,10 +140,12 @@ public sealed class DomainVerificationWorkerOptions : ScheduledWorkerOptions
 /// <summary>Settings of the nightly URL reputation re-check.</summary>
 public sealed class UrlReputationWorkerOptions : ScheduledWorkerOptions
 {
-    /// <summary>Creates the options with a nightly default.</summary>
+    /// <summary>
+    /// Creates the options. The interval is that of <c>Kyberware:Abuse:RecheckIntervalHours</c>, nightly by default.
+    /// </summary>
     public UrlReputationWorkerOptions()
     {
-        IntervalMinutes = 24 * 60;
+        IntervalMinutes = 0;
         RunAtStartup = false;
     }
 

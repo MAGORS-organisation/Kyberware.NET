@@ -58,6 +58,9 @@ public static class AnalyticsSqlScripts
     /// <summary>Records one execution of the retention job.</summary>
     public const string RecordRetentionRun = "011_record_retention_run.sql";
 
+    /// <summary>Marks each domain with the hour of its first click.</summary>
+    public const string MarkDomainFirstClicks = "012_mark_domain_first_clicks.sql";
+
     private const string ResourcePrefix = "Kyberware.Analytics.Postgres.Sql.";
 
     private static readonly ConcurrentDictionary<string, string> Cache =

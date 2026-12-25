@@ -251,8 +251,8 @@ internal static class InterstitialResults
     /// <remarks>
     /// It never accepts a link, a slug or a tenant, and it never will. A missing slug, a deactivated
     /// link and a link owned by another tenant reach this method with identical arguments, which is
-    /// what makes the responses identical — including <c>Content-Length</c>, since the only
-    /// per-response difference is the fixed-width nonce. A <c>403</c> is never an option.
+    /// what makes the responses to one request header identical — including <c>Content-Length</c>, since
+    /// the only other difference is the fixed-width nonce. A <c>403</c> is never an option.
     /// </remarks>
     internal static IResult NotFound(DomainRuntimeConfig? domain = null) =>
         new NotFoundPageResult(domain);

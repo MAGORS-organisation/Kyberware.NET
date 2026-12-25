@@ -44,9 +44,10 @@ internal abstract class StatusPageResult : HtmlPageResult
     protected abstract void WriteBody(HtmlBuilder html, PageStrings strings, InterstitialOptions options);
 
     /// <inheritdoc />
-    protected sealed override string Render(string nonce, InterstitialOptions options)
+    protected sealed override string Render(string nonce, PageStrings strings, InterstitialOptions options)
     {
-        PageStrings strings = PageStrings.English;
+        ArgumentNullException.ThrowIfNull(strings);
+
         PageBranding branding = ResolveBranding(options, _domain);
 
         HtmlBuilder html = new(4 * 1024);
@@ -91,9 +92,9 @@ internal abstract class StatusPageResult : HtmlPageResult
 /// produce byte-identical markup.
 /// </para>
 /// <para>
-/// The only per-response variation anywhere in the response is the nonce, which is a fixed 24 characters
-/// of base64 for every response, so <c>Content-Length</c> is identical too and no length oracle exists
-/// either.
+/// Two things vary, and neither depends on the slug. The language follows the <c>Accept-Language</c>
+/// header, which the client sent itself. The nonce has 22 characters in every response, so for one
+/// language <c>Content-Length</c> is identical too and no length oracle exists either.
 /// </para>
 /// </remarks>
 internal sealed class NotFoundPageResult : StatusPageResult

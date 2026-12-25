@@ -53,6 +53,15 @@ internal sealed class ImportRow
     /// <summary>Why the row was refused, or what is known about it.</summary>
     public string? Detail { get; set; }
 
+    /// <summary>
+    /// What the user should know about a link that exists or can be created, for example the values that have no
+    /// place in it. The result of such a row shows it after the <see cref="Detail"/>.
+    /// </summary>
+    public string? Note { get; set; }
+
+    /// <summary>Whether an earlier import sent the row and got no result, so that its link may exist.</summary>
+    public bool MayExist { get; set; }
+
     /// <summary>The compact NDJSON line sent for the row: <c>{"ref":…,"link":{…}}</c>.</summary>
     public string? Line { get; set; }
 
@@ -104,6 +113,17 @@ internal sealed class ImportRow
         ShortUrl = shortUrl;
     }
 
+    /// <summary>Records a link that an earlier import created, so that the row is not sent again.</summary>
+    /// <param name="id">The id of the link.</param>
+    /// <param name="shortUrl">The short URL of the link.</param>
+    /// <param name="detail">What is known about the link, or <see langword="null"/>.</param>
+    public void MarkSkipped(string? id, string? shortUrl, string? detail)
+    {
+        Settle(ImportRowResult.Skipped, null, detail);
+        Id = id;
+        ShortUrl = shortUrl;
+    }
+
     /// <summary>The result of the row; a row that was never settled counts as not sent.</summary>
     /// <returns>The result.</returns>
     public ImportRowResult ToResult() =>
@@ -115,7 +135,9 @@ internal sealed class ImportRow
             Id = Id,
             ShortUrl = ShortUrl,
             Error = Error,
-            Detail = Detail,
+            Detail = Note is not null && Status is ImportRowResult.Created or ImportRowResult.Skipped or ImportRowResult.Valid
+                ? string.Join(' ', new[] { Detail, Note }.OfType<string>())
+                : Detail,
         };
 
     /// <summary>Sets the status, the error and the detail, and forgets an earlier id.</summary>

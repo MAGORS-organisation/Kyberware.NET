@@ -247,6 +247,52 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
+    [RequiresDockerFact]
+    public async Task AQuarantinedLink_CannotBeChangedArchivedOrDeleted_AndTheAnswerSaysWhy()
+    {
+        Fixture fixture = await SeedAsync("abuse-withdrawn");
+        long linkId = await TestSeed.LinkAsync(
+            Database,
+            fixture.TenantId,
+            fixture.DomainId,
+            "withdrawn",
+            "https://example.com/",
+            quarantinedAt: DateTimeOffset.UtcNow,
+            cancellationToken: Ct);
+
+        // An open report also stops a deletion. The answer must name the quarantine, which stops everything.
+        _ = await SeedReportAsync(linkId, fixture.TenantId, "phishing", "confirmed");
+        Guid otherTenant = await TestSeed.TenantAsync(Database, "abuse-withdrawn-other", cancellationToken: Ct);
+        ControlCredentials other = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, otherTenant, "owner", Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string path = string.Create(CultureInfo.InvariantCulture, $"/api/v1/links/{linkId}");
+
+        // The PATCH is also invalid. The quarantine comes first: a correct request would not help either.
+        foreach ((HttpMethod method, string route, string? body) in new (HttpMethod, string, string?)[]
+        {
+            (HttpMethod.Patch, path, """{"title": "Clean again", "target_url": ""}"""),
+            (HttpMethod.Post, path + "/archive", null),
+            (HttpMethod.Delete, path, null),
+        })
+        {
+            using HttpResponseMessage refused = await fixture.Key.SendRawAsync(client, method, route, body, null, Ct);
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(ProblemCodes.LinkQuarantined, problem.RootElement.GetProperty("type").GetString());
+            Assert.Contains("operator", problem.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
+
+            // Another tenant must not learn that the link exists.
+            using HttpResponseMessage foreign = await other.SendRawAsync(client, method, route, body, null, Ct);
+            Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        }
+
+        Assert.Equal(1, await Sql.ScalarAsync<int>(Database.DataSource, "SELECT version FROM links WHERE id = $1", [linkId], Ct));
+        Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM audit_log", cancellationToken: Ct));
+
+        using HttpResponseMessage read = await fixture.Key.GetAsync(client, path, Ct);
+        Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+    }
+
     private static async Task<HttpResponseMessage> ReportAsync(HttpClient client, string json)
     {
         using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/abuse-reports", UriKind.Relative));

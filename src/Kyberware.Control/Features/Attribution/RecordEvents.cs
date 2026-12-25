@@ -17,8 +17,8 @@ namespace Kyberware.Control.Features.Attribution;
 /// What one <c>POST /v1/events</c> batch produced.
 /// </summary>
 /// <param name="Accepted">Events written to the event stream.</param>
-/// <param name="Rejected">Events refused: an unknown type, an unusable timestamp, or a payload
-/// larger than the endpoint accepts.</param>
+/// <param name="Rejected">Events refused: an unknown type, an unusable timestamp or value, or the
+/// consent mode <c>off</c>.</param>
 /// <param name="DirectOpenAttributed">Whether a <c>link_open</c> in this batch produced a new
 /// <c>direct_open</c> attribution.</param>
 public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool DirectOpenAttributed);
@@ -44,6 +44,12 @@ public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool
 /// It obeys the same rule as every other match: one installation carries at most one
 /// attribution, so a direct open never displaces a decision that is already there, and only ever
 /// replaces a stored <c>none</c>.
+/// </para>
+/// <para>
+/// Each event carries the <c>install_id</c>, and the consent mode <c>off</c> stores no identifier. A
+/// tenant in this mode stores none of the events, and a <c>link_open</c> on a domain in this mode is
+/// refused on its own. The other modes store what the application sends: the SDKs apply the consent
+/// of the user before they send, unless the application switches this off.
 /// </para>
 /// <para>
 /// The batch is bounded, the events are validated one by one, and a bad event does not sink the
@@ -133,24 +139,16 @@ public sealed partial class RecordEvents
         ArgumentNullException.ThrowIfNull(batch);
 
         DateTimeOffset now = _timeProvider.GetUtcNow();
+        ConsentMode tenantMode = await _store.GetTenantConsentModeAsync(caller.TenantId, cancellationToken);
 
-        Install install = await _store.GetOrCreateInstallAsync(
-            new Install
-            {
-                TenantId = caller.TenantId,
-                AppId = caller.AppId,
-                InstallId = batch.InstallId,
-                FirstOpenAt = now,
-                Platform = NormalizePlatform(batch.Platform),
-                AppVersion = Clip(batch.AppVersion, 64),
+        // The answer stays 202. An SDK cannot do anything about the consent mode, and with an error it would write a
+        // warning for each batch.
+        if (StoresNothing(tenantMode, domainOverride: null))
+        {
+            _metrics.Rejected(AttributionMetrics.ConsentOffOutcome);
 
-                // No referrer here. This endpoint is not the deferred path, and storing a referrer
-                // the caller happened to attach would put a click identifier on the row without
-                // the consent decision that /v1/resolve makes before it does the same thing.
-                RawReferrer = null,
-                CreatedAt = now,
-            },
-            cancellationToken);
+            return new EventBatchOutcome(Accepted: 0, Rejected: batch.Events.Count, DirectOpenAttributed: false);
+        }
 
         List<SdkEvent> accepted = new(batch.Events.Count);
         Dictionary<(string Host, string Slug), AttributedLink?> linkLookupCache = new();
@@ -197,6 +195,15 @@ public sealed partial class RecordEvents
                     linkLookupCache[cacheKey] = link;
                 }
 
+                // The event is about a visitor of this domain, and the domain stores no data about its visitors. The
+                // state of the link does not change that: the operating system opens the application without asking
+                // the edge, so an open of an expired link is normal.
+                if (link is not null && link.TenantId == caller.TenantId && StoresNothing(tenantMode, link.DomainConsentMode))
+                {
+                    rejected++;
+                    continue;
+                }
+
                 // A link of another tenant or one that is not servable (inactive, expired,
                 // scheduled, or quarantined) is treated exactly like a URL that is not ours.
                 if (link is not null && link.TenantId == caller.TenantId && link.IsServable)
@@ -233,10 +240,31 @@ public sealed partial class RecordEvents
             });
         }
 
-        if (accepted.Count > 0)
+        // A batch without a usable event leaves no trace of the installation either.
+        if (accepted.Count == 0)
         {
-            await _writer.WriteBatchAsync(accepted, cancellationToken);
+            return new EventBatchOutcome(Accepted: 0, rejected, DirectOpenAttributed: false);
         }
+
+        Install install = await _store.GetOrCreateInstallAsync(
+            new Install
+            {
+                TenantId = caller.TenantId,
+                AppId = caller.AppId,
+                InstallId = batch.InstallId,
+                FirstOpenAt = now,
+                Platform = NormalizePlatform(batch.Platform),
+                AppVersion = Clip(batch.AppVersion, 64),
+
+                // No referrer here. This endpoint is not the deferred path, and storing a referrer
+                // the caller happened to attach would put a click identifier on the row without
+                // the consent decision that /v1/resolve makes before it does the same thing.
+                RawReferrer = null,
+                CreatedAt = now,
+            },
+            cancellationToken);
+
+        await _writer.WriteBatchAsync(accepted, cancellationToken);
 
         bool attributed = false;
 
@@ -254,6 +282,13 @@ public sealed partial class RecordEvents
         return new EventBatchOutcome(accepted.Count, rejected, attributed);
     }
 
+    /// <summary>Whether the consent mode forbids each identifier, so that no SDK data may be stored.</summary>
+    /// <param name="tenantMode">The consent mode of the tenant.</param>
+    /// <param name="domainOverride">The override of the domain of an opened link, if any.</param>
+    /// <returns><see langword="true"/> under the effective consent mode <c>off</c>.</returns>
+    private static bool StoresNothing(ConsentMode tenantMode, ConsentMode? domainOverride) =>
+        ConsentGate.Evaluate(tenantMode, domainOverride, signal: null).EffectiveMode == ConsentMode.Off;
+
     /// <summary>
     /// Records the attribution a direct open earns.
     /// </summary>
@@ -266,8 +301,9 @@ public sealed partial class RecordEvents
     /// <returns><see langword="true"/> when this call created the attribution.</returns>
     /// <remarks>
     /// <para>
-    /// No consent gate stands in front of this, and the reason is worth stating rather than
-    /// assuming. The deferred strategies join an anonymous web click to an installation across two
+    /// Apart from the consent mode <c>off</c>, which drops the event before it comes here, no consent
+    /// gate stands in front of this, and the reason is worth stating rather than assuming. The
+    /// deferred strategies join an anonymous web click to an installation across two
     /// sessions and two contexts, which is what the <c>full</c> consent mode covers and what ePrivacy
     /// art. 5(3) puts behind documented consent. A direct open joins nothing: the operating system
     /// handed the application a URL, the application reports the URL it was given, and the engine

@@ -70,7 +70,6 @@ public sealed class ControlHardeningTests
                 ["Kyberware:Workers:Enabled"] = "false",
                 ["Kyberware:Bootstrap:Enabled"] = "false",
                 ["Kyberware:Control:ExposeApiDocs"] = exposeApiDocs ? "true" : "false",
-                ["Kyberware:Telemetry:Otlp:Enabled"] = "false",
             };
 
         protected override IHost CreateHost(IHostBuilder builder) =>

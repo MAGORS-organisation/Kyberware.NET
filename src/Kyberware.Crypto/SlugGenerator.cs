@@ -6,9 +6,10 @@ namespace Kyberware.Crypto;
 /// </summary>
 /// <remarks>
 /// The sequence is the only source of uniqueness; the permutation only hides it. That is the whole
-/// point of the design — because the mapping is a bijection, creating a link needs no retry loop
-/// against a unique index and has a deterministic response time, while the slug still leaks
-/// neither the order nor the volume of link creation.
+/// point of the design — because the mapping is a bijection, two sequence values never give the same
+/// slug, while the slug still leaks neither the order nor the volume of link creation. The caller still
+/// looks each slug up, because links compare slugs without letter case and a custom slug can have the
+/// spelling of any generated one.
 /// </remarks>
 public sealed class SlugGenerator : ISlugGenerator
 {

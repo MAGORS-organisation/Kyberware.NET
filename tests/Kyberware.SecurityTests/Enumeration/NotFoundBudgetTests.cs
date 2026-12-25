@@ -1,3 +1,5 @@
+using Kyberware.Edge.Rendering;
+
 namespace Kyberware.SecurityTests.Enumeration;
 
 /// <summary>
@@ -168,6 +170,81 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
                 HttpStatusCode.NotFound,
                 await StatusOfAsync(second, "/y" + i.ToString(CultureInfo.InvariantCulture)));
         }
+    }
+
+    /// <summary>
+    /// The ban must stay invisible in every language: a banned prefix gets the page of an ordinary miss,
+    /// in the language of its own request.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_AShadowBannedPrefix_GetsThePageOfAnOrdinaryMissInItsOwnLanguage()
+    {
+        using HttpClient scanner = _edge.CreateClientFrom("203.0.113.77");
+        scanner.DefaultRequestHeaders.AcceptLanguage.ParseAdd("sk-SK,sk;q=0.9");
+
+        (string miss, string missLanguage) = await PageOfAsync(scanner, "/first-miss");
+
+        for (int i = 0; i < Burst; i++)
+        {
+            _ = await StatusOfAsync(scanner, "/gone" + i.ToString(CultureInfo.InvariantCulture));
+        }
+
+        (string banned, string bannedLanguage) = await PageOfAsync(scanner, "/" + Slug);
+
+        Assert.Equal("sk", missLanguage);
+        Assert.Equal("sk", bannedLanguage);
+        Assert.Equal(miss, banned);
+    }
+
+    /// <summary>
+    /// The limiter answers before any endpoint runs, so it proves that the language does not come from the
+    /// resolver. A program that asks for JSON gets the problem document, which has one language.
+    /// </summary>
+    [Fact]
+    public async Task RateLimited_APersonGetsTheirLanguageAndAProgramGetsTheProblemDocument()
+    {
+        _edge.Overrides["Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow"] = "1";
+        _edge.Overrides["Kyberware:RateLimits:Edge:Resolve:SegmentsPerWindow"] = "1";
+
+        using HttpClient client = _edge.CreateClientFrom("203.0.113.78");
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("de-DE,de;q=0.9");
+
+        Assert.Equal(HttpStatusCode.Found, await StatusOfAsync(client, "/" + Slug));
+
+        using HttpRequestMessage person = new(HttpMethod.Get, "/" + Slug);
+        person.Headers.Accept.ParseAdd("text/html");
+        using HttpResponseMessage page = await client.SendAsync(person, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, page.StatusCode);
+        Assert.Equal("de", Assert.Single(page.Content.Headers.ContentLanguage));
+
+        string pageText = await page.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains(PageStrings.German.TooManyHeading, pageText, StringComparison.Ordinal);
+
+        using HttpRequestMessage program = new(HttpMethod.Get, "/" + Slug);
+        program.Headers.Accept.ParseAdd("application/json");
+        using HttpResponseMessage problem = await client.SendAsync(program, TestContext.Current.CancellationToken);
+
+        Assert.Equal("application/problem+json", problem.Content.Headers.ContentType?.MediaType);
+        Assert.Empty(problem.Content.Headers.ContentLanguage);
+
+        string problemText = await problem.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.Contains("Too many requests.", problemText, StringComparison.Ordinal);
+    }
+
+    private static async Task<(string Page, string Language)> PageOfAsync(HttpClient client, string path)
+    {
+        using HttpResponseMessage response = await client.GetAsync(
+            new Uri(path, UriKind.Relative),
+            TestContext.Current.CancellationToken);
+
+        string page = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+
+        return (
+            System.Text.RegularExpressions.Regex.Replace(page, "nonce=\"[A-Za-z0-9_-]{22}\"", "nonce"),
+            Assert.Single(response.Content.Headers.ContentLanguage));
     }
 
     private static async Task<HttpStatusCode> StatusOfAsync(HttpClient client, string path)

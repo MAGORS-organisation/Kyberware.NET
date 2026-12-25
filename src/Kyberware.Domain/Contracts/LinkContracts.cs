@@ -8,8 +8,8 @@ public sealed record CreateLinkRequest
     /// <summary>Domain that will serve the link.</summary>
     public required Guid DomainId { get; init; }
 
-    /// <summary>Custom slug. Omit to have one generated (8 base62 characters). A custom
-    /// slug must be distinguishable from the generated shape, so 3 to 7 or 9 or more characters.</summary>
+    /// <summary>Custom slug, 3 to 64 characters of <c>a-z</c>, <c>0-9</c>, <c>-</c> and <c>_</c>. Omit to
+    /// have one generated (8 base62 characters).</summary>
     public string? Slug { get; init; }
 
     /// <summary>Human readable title shown in the control plane.</summary>

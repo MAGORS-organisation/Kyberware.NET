@@ -1,20 +1,21 @@
 namespace Kyberware.Control.Features.Attribution;
 
 /// <summary>
-/// Body of <c>POST /v1/claim-codes</c>: the interstitial page asking for the six characters it will
-/// show the user (S3).
+/// Body of <c>POST /v1/claim-codes</c>: a server of the tenant asking for the six characters it will
+/// show the user on a page of its own (S3).
 /// </summary>
 /// <remarks>
-/// The interstitial is served by the edge, which has just written the click event and therefore
-/// holds both values below. It exchanges them for a code because the code is the only deferred
-/// channel iOS leaves that does not need the user to be signed in.
+/// The server has the click identifier from the <c>dl_cid</c> parameter of the visitor. It exchanges it
+/// for a code because the code is the only deferred channel iOS leaves that does not need the user to
+/// be signed in.
 /// </remarks>
 public sealed record IssueClaimCodeRequest
 {
     /// <summary>Identifier of the click the code will stand for.</summary>
     public required string ClickId { get; init; }
 
-    /// <summary>Link the click belongs to, as a string because the value is a 64 bit identifier.</summary>
+    /// <summary>Link the click belongs to, as a string because the value is a 64 bit identifier. It
+    /// counts only while the click is not stored: a stored click knows its link.</summary>
     public string? LinkId { get; init; }
 }
 

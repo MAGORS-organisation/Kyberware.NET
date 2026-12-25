@@ -1,3 +1,4 @@
+using Kyberware.Control.Features.Abuse;
 using Kyberware.Control.Workers;
 using Kyberware.Domain.Abuse;
 using Xunit;
@@ -25,6 +26,23 @@ public sealed class WorkerSafetyTests
         UrlSafetyVerdict verdict = UrlSafetyVerdict.Reject(level, source, "reason");
 
         Assert.Equal(expected, UrlReputationWorker.WarrantsQuarantine(verdict));
+    }
+
+    [Fact]
+    public void RecheckInterval_FollowsTheAbuseSetting_UnlessTheWorkerSetsItsOwn()
+    {
+        UrlReputationWorkerOptions worker = new();
+        AbuseOptions abuse = new();
+
+        Assert.Equal(TimeSpan.FromHours(24), UrlReputationWorker.IntervalOf(worker, abuse));
+
+        abuse.RecheckIntervalHours = 6;
+
+        Assert.Equal(TimeSpan.FromHours(6), UrlReputationWorker.IntervalOf(worker, abuse));
+
+        worker.IntervalMinutes = 30;
+
+        Assert.Equal(TimeSpan.FromMinutes(30), UrlReputationWorker.IntervalOf(worker, abuse));
     }
 
     [Theory]

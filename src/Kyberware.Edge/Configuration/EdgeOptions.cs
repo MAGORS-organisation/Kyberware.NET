@@ -91,11 +91,11 @@ public sealed class BotDetectionOptions
 /// </summary>
 /// <remarks>
 /// <para>
-/// The control plane's <c>Kyberware:Attribution:ClaimCode</c> governs redemption and the codes an SDK
-/// asks for through <c>POST /v1/claim-codes</c>; this section governs the codes the edge prints on the
-/// page. The two processes do not share configuration, so the edge has its own pair of keys. When the
-/// control plane has claim codes switched off, every code is unredeemable and <see cref="Enabled"/>
-/// belongs off too.
+/// The control plane's <c>Kyberware:Attribution:ClaimCode</c> governs redemption and the codes a server
+/// of the tenant asks for through <c>POST /v1/claim-codes</c>; this section governs the codes the edge
+/// prints on the page. The two processes do not share configuration, so the edge has its own pair of
+/// keys. When the control plane has claim codes switched off, every code is unredeemable and
+/// <see cref="Enabled"/> belongs off too.
 /// </para>
 /// <para>
 /// <c>Kyberware:Edge:Interstitial:ShowClaimCode</c> and <c>Kyberware:Edge:Interstitial:Enabled</c> are

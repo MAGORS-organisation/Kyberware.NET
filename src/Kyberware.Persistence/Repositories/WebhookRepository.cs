@@ -68,19 +68,47 @@ public sealed class WebhookRepository : IWebhookReplayStore
             .ToListAsync(cancellationToken);
     }
 
-    /// <summary>Registers a subscription for the tenant in scope.</summary>
+    /// <summary>Registers a subscription for the tenant in scope, up to a number of active ones.</summary>
     /// <param name="subscription">The subscription.</param>
+    /// <param name="maximumActive">The most active subscriptions that the tenant may have.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The stored subscription.</returns>
-    public async Task<WebhookSubscription> AddSubscriptionAsync(
+    /// <returns>
+    /// The stored subscription, or <see langword="null"/> when the tenant already has that many active ones.
+    /// </returns>
+    /// <remarks>
+    /// Only active subscriptions count. Deleting a subscription deactivates it and keeps the row for its delivery
+    /// history, so counting every row would let a tenant that has ever created and removed the maximum never create
+    /// another.
+    /// </remarks>
+    public Task<WebhookSubscription?> AddSubscriptionAsync(
         WebhookSubscription subscription,
+        int maximumActive,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(subscription);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumActive);
 
-        _db.WebhookSubscriptions.Add(subscription);
-        await _db.SaveChangesAsync(cancellationToken);
-        return subscription;
+        return _db.InTransactionAsync(
+            async token =>
+            {
+                // Two requests at the same moment would each count without the other one. The lock on the tenant makes
+                // them take turns. A new link or key does not wait for it, because it takes only a key share lock.
+                _ = await _db.Tenants
+                    .FromSql($"SELECT * FROM tenants WHERE id = {_db.TenantFilterValue} FOR NO KEY UPDATE")
+                    .Select(t => t.Id)
+                    .ToListAsync(token);
+
+                if (await _db.WebhookSubscriptions.CountAsync(s => s.IsActive, token) >= maximumActive)
+                {
+                    return null;
+                }
+
+                _db.WebhookSubscriptions.Add(subscription);
+                await _db.SaveChangesAsync(token);
+
+                return subscription;
+            },
+            cancellationToken);
     }
 
     /// <summary>Stops delivering to a subscription of the tenant in scope.</summary>

@@ -130,7 +130,7 @@ public static class RoutingRuleValidator
         {
             errors.Add(new RoutingValidationError(
                 RulePath(index, ".id"),
-                "The rule id is required; it is written to the click stream and identifies the rule in reports."));
+                "The rule id is required; it must be unique within the link, and the simulator names the rule that matched by it."));
 
             return;
         }

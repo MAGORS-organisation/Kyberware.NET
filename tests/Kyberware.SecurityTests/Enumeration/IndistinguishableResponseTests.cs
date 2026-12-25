@@ -131,6 +131,28 @@ public sealed class IndistinguishableResponseTests
         Assert.All(bodies, body => Assert.Equal(bodies[0], body));
     }
 
+    /// <summary>
+    /// The page follows the language of the request, so two 404s are the same document only for the same
+    /// header. The header must be the only thing that makes them differ.
+    /// </summary>
+    [Theory]
+    [InlineData("en")]
+    [InlineData("sk")]
+    [InlineData("cs")]
+    [InlineData("de")]
+    public async Task Resolve_InEachLanguage_AMissingSlugAndAnotherTenantsSlug_ProduceByteIdenticalResponses(string language)
+    {
+        using HttpClient client = _edge.Factory.CreateClientFrom("198.18.23.1");
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd(language);
+
+        (_, string missingBody, _, long? missingLength) = await ReadAsync(client, "/never-existed-at-all");
+        (_, string foreignBody, _, long? foreignLength) = await ReadAsync(client, "/" + ForeignSlug);
+
+        Assert.Contains("lang=\"" + language + "\"", missingBody, StringComparison.Ordinal);
+        Assert.Equal(missingLength, foreignLength);
+        Assert.Equal(Mask(missingBody), Mask(foreignBody));
+    }
+
     [Fact]
     public async Task Resolve_AMissingSlugAndAnotherTenantsSlug_TakeComparableTime()
     {
