@@ -255,6 +255,7 @@ public static class KyberwareIdentityServiceCollectionExtensions
         AddControlPolicy(builder, controlSchemes, KyberwarePolicies.AppsRead, KyberwareRoles.Viewer, KyberwareScopes.AppsRead);
         AddControlPolicy(builder, controlSchemes, KyberwarePolicies.AppsWrite, KyberwareRoles.Admin, KyberwareScopes.AppsWrite);
         AddControlPolicy(builder, controlSchemes, KyberwarePolicies.TenantsRead, KyberwareRoles.Viewer, KyberwareScopes.TenantsRead);
+        AddControlPolicy(builder, controlSchemes, KyberwarePolicies.OwnTenantWrite, KyberwareRoles.Owner, KyberwareScopes.TenantsWrite);
         AddControlPolicy(builder, controlSchemes, KyberwarePolicies.KeysRead, KyberwareRoles.Admin, KyberwareScopes.KeysRead);
         AddControlPolicy(builder, controlSchemes, KyberwarePolicies.KeysWrite, KyberwareRoles.Owner, KyberwareScopes.KeysWrite);
         AddControlPolicy(builder, controlSchemes, KyberwarePolicies.AnalyticsRead, KyberwareRoles.Viewer, KyberwareScopes.AnalyticsRead);

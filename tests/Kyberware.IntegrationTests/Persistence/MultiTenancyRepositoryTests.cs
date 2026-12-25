@@ -112,6 +112,38 @@ public sealed class MultiTenancyRepositoryTests(KyberwareInfrastructureFixture i
     }
 
     [RequiresDockerFact]
+    public async Task ChangeOwn_ChangesOnlyTheTenantInScope_AndFailsWithoutOne()
+    {
+        // The method takes no identifier, so there is nothing to craft. It locks its row with a statement of its own,
+        // which has to name the tenant in scope like every query filter does.
+        Seeded seeded = await SeedTwoTenantsAsync();
+
+        // Without a tenant first: a tenant that the test has entered stays in its flow.
+        await using (ControlPlaneScope nowhere = ControlPlaneScope.Open(Database))
+        {
+            TenantRepository tenants = nowhere.Resolve<TenantRepository>();
+
+            Exception failure = await Assert.ThrowsAnyAsync<Exception>(
+                () => tenants.ChangeOwnAsync(tenant => tenant.ConsentMode = "full", Ct));
+            Assert.Contains(Chain(failure), cause => cause is TenantContextMissingException);
+
+            using CrossTenantScope _ = nowhere.Db.BeginCrossTenantScope("the test asserts the fail-closed behaviour");
+            Assert.Null(await tenants.ChangeOwnAsync(tenant => tenant.ConsentMode = "full", Ct));
+        }
+
+        await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, seeded.TenantA);
+        Tenant? changed = await scope.Resolve<TenantRepository>().ChangeOwnAsync(tenant => tenant.ConsentMode = "off", Ct);
+
+        Assert.Equal(seeded.TenantA, changed?.Id);
+        Assert.Equal(
+            ["tenant-a off", "tenant-b aggregate_only"],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                "SELECT concat_ws(' ', slug, consent_mode) FROM tenants ORDER BY slug",
+                cancellationToken: Ct));
+    }
+
+    [RequiresDockerFact]
     public async Task AnyQuery_MadeWithNoTenantInScope_FailsRatherThanReturningEverything()
     {
         // The filter reads ITenantContext.RequiredTenantId, which throws when nothing established a

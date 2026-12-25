@@ -11,8 +11,9 @@ public sealed record CreateTenantRequest
     /// <summary>Display name.</summary>
     public required string Name { get; init; }
 
-    /// <summary>Consent mode: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. Defaults to
-    /// <c>aggregate_only</c>, the mode that needs no consent banner.</summary>
+    /// <summary>Consent mode: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. Without it, the tenant gets the
+    /// default of the deployment (<c>Kyberware:Privacy:ConsentMode</c>), which is <c>aggregate_only</c> unless the
+    /// operator sets another.</summary>
     public string? ConsentMode { get; init; }
 }
 

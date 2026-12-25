@@ -8,7 +8,7 @@ namespace Kyberware.IntegrationTests.Control;
 
 /// <summary>
 /// Tenants, API keys and the JWKS document through HTTP against a real PostgreSQL: a tenant reads
-/// itself, only the instance operator provisions, lists,
+/// itself, its owner changes its name and its consent mode, only the instance operator provisions, lists,
 /// suspends and deletes tenants, keys are issued once in the clear with a role no stronger than
 /// the issuer's, listed by prefix, and stop authenticating once they are revoked or their tenant
 /// is suspended.
@@ -25,6 +25,19 @@ namespace Kyberware.IntegrationTests.Control;
 public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture infrastructure)
     : KyberwareIntegrationTest(infrastructure)
 {
+    private const string Me = "/api/v1/tenants/me";
+
+    /// <summary>Bodies that no tenant can store, and the fields that the answer names.</summary>
+    public static TheoryData<string, string[]> UnusableChanges => new()
+    {
+        { """{"name": "   "}""", ["name"] },
+        { "{\"name\": \"" + new string('a', 201) + "\"}", ["name"] },
+        { """{"name": "Acme\u0000Group"}""", ["name"] },
+        { """{"name": "Acme\nGroup", "consent_mode": "off"}""", ["name"] },
+        { """{"name": "Acme Group", "consent_mode": "loose"}""", ["consent_mode"] },
+        { """{"name": "", "consent_mode": ""}""", ["name", "consent_mode"] },
+    };
+
     [RequiresDockerFact]
     public async Task Me_ReturnsTheCallersOwnTenant_EvenForAViewer()
     {
@@ -40,6 +53,141 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         Assert.Equal("tenants-me", document.RootElement.GetProperty("slug").GetString());
         Assert.Equal("active", document.RootElement.GetProperty("status").GetString());
         Assert.Equal("aggregate_only", document.RootElement.GetProperty("consent_mode").GetString());
+    }
+
+    [RequiresDockerFact]
+    public async Task Me_AnOwnerChangesNameAndConsentMode_WithoutTheOperator()
+    {
+        Fixture fixture = await SeedAsync("tenants-own", asOperator: false);
+        Guid other = await TestSeed.TenantAsync(Database, "tenants-own-other", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using (HttpResponseMessage widened = await fixture.Key.PatchRawAsync(
+            client, Me, """{"name": "  Acme Group ", "consent_mode": "FULL"}""", Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, widened.StatusCode);
+            using JsonDocument document = JsonDocument.Parse(await widened.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(fixture.TenantId, document.RootElement.GetProperty("id").GetGuid());
+            Assert.Equal("Acme Group", document.RootElement.GetProperty("name").GetString());
+            Assert.Equal("full", document.RootElement.GetProperty("consent_mode").GetString());
+        }
+
+        using (HttpResponseMessage tightened = await fixture.Key.PatchRawAsync(client, Me, """{"consent_mode": "off"}""", Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, tightened.StatusCode);
+        }
+
+        Assert.Equal("tenants-own|Acme Group|off|active", await TenantAsync(fixture.TenantId));
+        Assert.Equal("tenants-own-other|tenants-own-other|aggregate_only|active", await TenantAsync(other));
+
+        // Each entry is in the trail of the tenant and has only the values that the change replaced.
+        Assert.Equal(
+            [
+                fixture.TenantId + """ {"slug": "tenants-own", "consent_mode_to": "off", "consent_mode_from": "full"}""",
+                fixture.TenantId + """ {"slug": "tenants-own", "name_to": "Acme Group", "name_from": "tenants-own","""
+                    + """ "consent_mode_to": "full", "consent_mode_from": "aggregate_only"}""",
+            ],
+            await ChangesOfAsync(fixture.TenantId));
+    }
+
+    [RequiresDockerTheory]
+    [InlineData("admin", "[]")]
+    [InlineData("editor", "[]")]
+    [InlineData("viewer", "[]")]
+    [InlineData("owner", """["tenants:read", "keys:write"]""")]
+    public async Task Me_WithoutTheRightToChange_IsRefusedAndChangesNothing(string role, string scopes)
+    {
+        Fixture fixture = await SeedAsync("tenants-own-refused", asOperator: false);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        ControlCredentials key = await IssueKeyAsync(fixture, client, role, scopes);
+
+        using HttpResponseMessage response = await key.PatchRawAsync(client, Me, """{"name": "Renamed", "consent_mode": "full"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal("tenants-own-refused|tenants-own-refused|aggregate_only|active", await TenantAsync(fixture.TenantId));
+        Assert.Empty(await ChangesOfAsync(fixture.TenantId));
+    }
+
+    /// <summary>A setting that decides about privacy must fail loudly when the body has a typo.</summary>
+    [RequiresDockerTheory]
+    [InlineData("""{"status": "suspended"}""", "status")]
+    [InlineData("""{"name": "Renamed", "status": "suspended"}""", "status")]
+    [InlineData("""{"slug": "renamed"}""", "slug")]
+    [InlineData("""{"name": "Renamed", "consentMode": "off"}""", "consentMode")]
+    public async Task Me_RefusesWhatATenantDoesNotDecide(string body, string member)
+    {
+        // The operator has no more rights on this route than any other owner.
+        Fixture fixture = await SeedAsync("tenants-own-unknown", asOperator: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await fixture.Key.PatchRawAsync(client, Me, body, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains(member, await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal("tenants-own-unknown|tenants-own-unknown|aggregate_only|active", await TenantAsync(fixture.TenantId));
+        Assert.Empty(await ChangesOfAsync(fixture.TenantId));
+    }
+
+    [RequiresDockerTheory]
+    [MemberData(nameof(UnusableChanges))]
+    public async Task Patch_WithAnUnusableValue_IsValidationFailedOnEachField(string body, string[] fields)
+    {
+        Fixture fixture = await SeedAsync("tenants-unusable", asOperator: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach (string path in new[] { Me, "/api/v1/tenants/" + fixture.TenantId.ToString() })
+        {
+            using HttpResponseMessage response = await fixture.Key.PatchRawAsync(client, path, body, Ct);
+
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(ProblemCodes.ValidationFailed, document.RootElement.GetProperty("type").GetString());
+            Assert.Equal(fields, document.RootElement.GetProperty("errors").EnumerateObject().Select(field => field.Name));
+        }
+
+        Assert.Equal("tenants-unusable|tenants-unusable|aggregate_only|active", await TenantAsync(fixture.TenantId));
+        Assert.Empty(await ChangesOfAsync(fixture.TenantId));
+    }
+
+    [RequiresDockerTheory]
+    [InlineData("{}")]
+    [InlineData("""{"name": " tenants-same ", "consent_mode": "Aggregate_Only"}""")]
+    public async Task Patch_WithNothingNew_AnswersTheTenantAndRecordsNothing(string body)
+    {
+        Fixture fixture = await SeedAsync("tenants-same", asOperator: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach (string path in new[] { Me, "/api/v1/tenants/" + fixture.TenantId.ToString() })
+        {
+            using HttpResponseMessage response = await fixture.Key.PatchRawAsync(client, path, body, Ct);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal("tenants-same", document.RootElement.GetProperty("name").GetString());
+        }
+
+        Assert.Empty(await ChangesOfAsync(fixture.TenantId));
+    }
+
+    [RequiresDockerFact]
+    public async Task Me_OfATenantThatWasDeletedMeanwhile_Is404()
+    {
+        Fixture fixture = await SeedAsync("tenants-own-deleted", asOperator: false);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        // This call puts the key into the cache. Another replica that deletes the tenant can reach this one late.
+        using (HttpResponseMessage before = await fixture.Key.GetAsync(client, Me, Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        }
+
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE tenants SET status = 'deleted' WHERE id = $1", [fixture.TenantId], Ct);
+
+        using HttpResponseMessage response = await fixture.Key.PatchRawAsync(client, Me, """{"consent_mode": "full"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal("tenants-own-deleted|tenants-own-deleted|aggregate_only|deleted", await TenantAsync(fixture.TenantId));
+        Assert.Empty(await ChangesOfAsync(fixture.TenantId));
     }
 
     [RequiresDockerFact]
@@ -134,6 +282,12 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using JsonDocument document = JsonDocument.Parse(await renamed.Content.ReadAsStringAsync(Ct));
         Assert.Equal("Renamed", document.RootElement.GetProperty("name").GetString());
         Assert.Equal("off", document.RootElement.GetProperty("consent_mode").GetString());
+        Assert.Equal(
+            [
+                fixture.TenantId + """ {"slug": "tenants-patch-customer", "name_to": "Renamed", "name_from": "tenants-patch-customer","""
+                    + """ "consent_mode_to": "off", "consent_mode_from": "aggregate_only"}""",
+            ],
+            await ChangesOfAsync(customer));
 
         using HttpResponseMessage invalidStatus = await fixture.Key.PatchRawAsync(client, path, """{"status": "deleted"}""", Ct);
         Assert.Equal(HttpStatusCode.BadRequest, invalidStatus.StatusCode);
@@ -467,15 +621,37 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
     }
 
     /// <summary>Issues an owner key through the API whose only scope is <c>keys:write</c>.</summary>
-    private static async Task<ControlCredentials> LimitedOwnerKeyAsync(Fixture fixture, HttpClient client)
+    private static Task<ControlCredentials> LimitedOwnerKeyAsync(Fixture fixture, HttpClient client) =>
+        IssueKeyAsync(fixture, client, "owner", """["keys:write"]""");
+
+    /// <summary>Issues a key through the API.</summary>
+    private static async Task<ControlCredentials> IssueKeyAsync(Fixture fixture, HttpClient client, string role, string scopes)
     {
         using HttpResponseMessage created = await fixture.Key.PostRawAsync(
-            client, "/api/v1/api-keys", """{"name": "rotation", "role": "owner", "scopes": ["keys:write"]}""", Ct);
+            client, "/api/v1/api-keys", $$"""{"name": "issued", "role": "{{role}}", "scopes": {{scopes}}}""", Ct);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         using JsonDocument issued = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
 
         return ControlCredentials.FromToken(issued.RootElement.GetProperty("secret").GetString()!, fixture.TenantId);
     }
+
+    /// <summary>The slug, the name, the consent mode and the status of a tenant as they are stored.</summary>
+    private Task<string?> TenantAsync(Guid id) =>
+        Sql.ScalarAsync<string>(
+            Database.DataSource,
+            "SELECT concat_ws('|', slug, name, consent_mode, status) FROM tenants WHERE id = $1",
+            [id],
+            Ct);
+
+    /// <summary>
+    /// The recorded changes of a tenant in alphabetical order: the tenant whose trail has the entry, and the metadata.
+    /// </summary>
+    private Task<IReadOnlyList<string>> ChangesOfAsync(Guid id) =>
+        Sql.StringsAsync(
+            Database.DataSource,
+            "SELECT concat_ws(' ', tenant_id, metadata) FROM audit_log WHERE action = 'tenant.updated' AND subject_id = $1 ORDER BY 1",
+            [id.ToString()],
+            Ct);
 
     private Task<string?> KeyIdAsync(string name) =>
         Sql.ScalarAsync<string>(Database.DataSource, "SELECT id::text FROM api_keys WHERE name = $1", [name], Ct);

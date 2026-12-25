@@ -114,6 +114,13 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
             Post("/api/v1/tenants", $$"""{"slug": "{{c.Unique("customer")}}", "name": "Customer"}""")),
         ["a tenant is changed"] = new(AuditActions.TenantUpdated, static async c =>
             await Patch("/api/v1/tenants/", (await c.TenantWithDomainAsync()).TenantId, """{"consent_mode": "off", "status": "suspended"}""")),
+        ["a tenant changes itself"] = new(AuditActions.TenantUpdated, static async c =>
+        {
+            string? mode = await Sql.ScalarAsync<string>(c.Database.DataSource, "SELECT consent_mode FROM tenants WHERE id = $1", [c.TenantId]);
+
+            return await Patch(
+                "/api/v1/tenants/", "me", $$"""{"name": "{{c.Unique("renamed")}}", "consent_mode": "{{(mode == "off" ? "full" : "off")}}"}""");
+        }),
         ["a tenant is deactivated"] = new(AuditActions.TenantDeleted, static async c =>
             await Delete("/api/v1/tenants/", (await c.TenantWithDomainAsync()).TenantId)),
 
@@ -306,6 +313,52 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         }
 
         Assert.Equal(before, await control.StateAsync());
+    }
+
+    /// <summary>
+    /// A caller that hangs up cannot know that the change is stored. The caches must be told all the same, or they keep the
+    /// old consent mode until their entries expire. And the caller that asks again with its key gets the whole answer.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("a tenant is changed")]
+    [InlineData("a tenant changes itself")]
+    public async Task ACallerThatHangsUpAfterTheChangeIsStored_DoesNotKeepItFromTheCaches(string name)
+    {
+        control.Invalidations.Clear();
+        using HttpResponseMessage undisturbed = await control.SendAsync(await Operations[name].Prepare(control), Ct);
+        Assert.True(undisturbed.IsSuccessStatusCode, await undisturbed.Content.ReadAsStringAsync(Ct));
+        int told = control.Invalidations.Count;
+        Assert.True(told > 1, "The caches are told about the tenant and about each of its hosts.");
+
+        ManagementCall call = await Operations[name].Prepare(control) with { IdempotencyKey = Guid.NewGuid().ToString() };
+        using CancellationTokenSource caller = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        control.Invalidations.Clear();
+        control.DuringInvalidation = caller.CancelAsync;
+
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => control.SendAsync(call, caller.Token));
+
+        await Eventually.TrueAsync(
+            () => Task.FromResult(control.Invalidations.Count == told),
+            "the caches to be told about every host",
+            Ct,
+            TimeSpan.FromMinutes(1));
+
+        string answer = string.Empty;
+        await Eventually.TrueAsync(
+            async () =>
+            {
+                using HttpResponseMessage repeated = await control.SendAsync(call, Ct);
+                answer = await repeated.Content.ReadAsStringAsync(Ct);
+
+                return repeated.StatusCode != HttpStatusCode.Conflict;
+            },
+            "the first attempt to end",
+            Ct,
+            TimeSpan.FromMinutes(1));
+
+        using JsonDocument tenant = JsonDocument.Parse(answer);
+        Assert.Contains(tenant.RootElement.GetProperty("consent_mode").GetString()!, call.Json, StringComparison.Ordinal);
+        Assert.Equal(told, control.Invalidations.Count);
     }
 
     [RequiresDockerFact]

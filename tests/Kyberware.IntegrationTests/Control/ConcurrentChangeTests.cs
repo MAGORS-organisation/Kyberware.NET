@@ -84,6 +84,68 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         Assert.Equal(1L, await EntriesAsync("api_key.revoked"));
     }
 
+    /// <summary>
+    /// The entry of a change is the only trace of the consent mode that applied before. An entry with a wrong old value
+    /// would hide a consent mode that applied for a while.
+    /// </summary>
+    /// <param name="first">Who tightens the consent mode.</param>
+    /// <param name="second">Who widens it, before the first change is committed.</param>
+    [RequiresDockerTheory]
+    [InlineData("the tenant", "the operator")]
+    [InlineData("the operator", "the tenant")]
+    [InlineData("the operator", "the operator")]
+    public async Task TwoChangesOfTheConsentMode_EachRecordTheValueTheyReplaced(string first, string second)
+    {
+        Fixture fixture = await SeedAsync("race-consent");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => ChangeAsync(first, "off"),
+            () => ChangeAsync(second, "full"));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], answers);
+
+        // In alphabetical order: the two values make a chain, and the clock of a test machine can step back.
+        Assert.Equal(
+            ["aggregate_only to off", "off to full"],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                """
+                SELECT concat_ws(' to ', metadata->>'consent_mode_from', metadata->>'consent_mode_to')
+                FROM audit_log
+                WHERE action = 'tenant.updated'
+                ORDER BY 1
+                """,
+                cancellationToken: Ct));
+
+        // The tenant is the operator of this host, so both routes change the same row.
+        Task<HttpResponseMessage> ChangeAsync(string who, string mode) => fixture.Key.PatchRawAsync(
+            client,
+            "/api/v1/tenants/" + (who == "the tenant" ? "me" : fixture.TenantId.ToString()),
+            $$"""{"consent_mode": "{{mode}}"}""",
+            Ct);
+    }
+
+    [RequiresDockerFact]
+    public async Task ATenantThatIsBeingChanged_StillGetsNewLinks()
+    {
+        // Every new link refers to the row of its tenant. With a stronger lock on this row the insert would wait for the
+        // change, which waits for this transaction. The timeout then ends the insert, before PostgreSQL finds the
+        // deadlock and ends the change instead.
+        Fixture fixture = await SeedAsync("race-new-link");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        HttpStatusCode[] answers = await BehindAsync(
+            "SET LOCAL lock_timeout = '300ms'; " + HoldBackAuditEntries,
+            "INSERT INTO links (id, tenant_id, domain_id, slug, target_url) SELECT 1, tenant_id, id, 'late', 'https://example.com/' FROM domains",
+            [],
+            () => fixture.Key.PatchRawAsync(client, "/api/v1/tenants/me", """{"name": "Renamed"}""", Ct));
+
+        Assert.Equal([HttpStatusCode.OK], answers);
+    }
+
     [RequiresDockerFact]
     public async Task ALinkThatIsDeletedTwice_IsDeletedAndRecordedOnce()
     {

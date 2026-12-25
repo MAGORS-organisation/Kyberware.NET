@@ -60,6 +60,14 @@ public static class KyberwarePolicies
     /// </remarks>
     public const string TenantsWrite = "kyberware.tenants.write";
 
+    /// <summary>
+    /// Change the caller's own tenant: its display name and its consent mode. Owner, scope <c>tenants:write</c>.
+    /// </summary>
+    /// <remarks>
+    /// The route takes no tenant identifier, so the caller does not have to be the instance operator.
+    /// </remarks>
+    public const string OwnTenantWrite = "kyberware.tenants.own.write";
+
     /// <summary>List API keys without their secrets. Admin, scope <c>keys:read</c>.</summary>
     public const string KeysRead = "kyberware.keys.read";
 

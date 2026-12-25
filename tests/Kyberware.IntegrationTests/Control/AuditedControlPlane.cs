@@ -13,7 +13,8 @@ namespace Kyberware.IntegrationTests.Control;
 /// <param name="Method">The HTTP method.</param>
 /// <param name="Path">Path and query, relative to the host root.</param>
 /// <param name="Json">The body, or <see langword="null"/> for none.</param>
-public sealed record ManagementCall(HttpMethod Method, string Path, string? Json = null);
+/// <param name="IdempotencyKey">The <c>Idempotency-Key</c> header, or <see langword="null"/> for none.</param>
+public sealed record ManagementCall(HttpMethod Method, string Path, string? Json = null, string? IdempotencyKey = null);
 
 /// <summary>
 /// One control plane over one database, shared by every case of <see cref="AuditTransactionTests"/>.
@@ -52,6 +53,9 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
 
     /// <summary>What the database held each time the link cache was told about a change.</summary>
     public ConcurrentQueue<IReadOnlyList<string>> Invalidations { get; } = new();
+
+    /// <summary>What happens the next time the link cache is told about a change.</summary>
+    public Func<Task>? DuringInvalidation { get; set; }
 
     /// <inheritdoc />
     public async ValueTask InitializeAsync()
@@ -113,7 +117,11 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
     {
         ArgumentNullException.ThrowIfNull(call);
 
-        return Key.SendRawAsync(Client, call.Method, call.Path, call.Json, headers: null, cancellationToken);
+        Dictionary<string, string>? headers = call.IdempotencyKey is null
+            ? null
+            : new(StringComparer.Ordinal) { ["Idempotency-Key"] = call.IdempotencyKey };
+
+        return Key.SendRawAsync(Client, call.Method, call.Path, call.Json, headers, cancellationToken);
     }
 
     /// <summary>Sends a prepared request as it is.</summary>
@@ -223,6 +231,15 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
 
         public ValueTask InvalidateTenantAsync(Guid tenantId, CancellationToken ct) => LookAsync();
 
-        private async ValueTask LookAsync() => owner.Invalidations.Enqueue(await owner.StateAsync());
+        private async ValueTask LookAsync()
+        {
+            owner.Invalidations.Enqueue(await owner.StateAsync());
+
+            if (owner.DuringInvalidation is { } happens)
+            {
+                owner.DuringInvalidation = null;
+                await happens();
+            }
+        }
     }
 }

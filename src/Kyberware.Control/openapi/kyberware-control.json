@@ -1094,7 +1094,7 @@
           "Domains"
         ],
         "summary": "Registers a domain.",
-        "description": "Each subdomain needs its own association file and its own entitlement; nothing is inherited from the parent domain. A consent mode override may only tighten the tenant setting, never widen it.",
+        "description": "Each subdomain needs its own association file and its own entitlement; nothing is inherited from the parent domain. A consent mode override may only tighten the tenant setting, never widen it. When another tenant has the host and a DNS TXT record can prove that it is yours, the 409 domain-taken answer names the record in ownership_txt_host and ownership_txt_value.",
         "operationId": "CreateDomain",
         "requestBody": {
           "description": "The host to register.",
@@ -2026,6 +2026,77 @@
             }
           }
         }
+      },
+      "patch": {
+        "tags": [
+          "Tenants"
+        ],
+        "summary": "Changes the display name or the consent mode of the caller's own tenant.",
+        "description": "The role must be `owner`, and a key with scopes needs `tenants:write`. The instance operator is\r\nnot necessary. The new consent mode can be stricter or wider. It does not change the data that is\r\nalready stored, and a domain with a stricter consent mode of its own keeps it. The audit log of the\r\ntenant records the old and the new values. Only the instance operator can change the status, and nobody\r\ncan change the slug: a request with a member that is not in the schema is refused with 400, and nothing\r\nis changed.",
+        "operationId": "UpdateOwnTenant",
+        "requestBody": {
+          "description": "The members to change.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOwnTenantRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/tenants": {
@@ -2083,7 +2154,7 @@
           "Tenants"
         ],
         "summary": "Provisions a tenant.",
-        "description": "The default consent mode is `aggregate_only`, the mode that needs no consent banner. A\r\nfresh tenant therefore never collects more than the legitimate interest basis supports until\r\nsomebody deliberately widens it.",
+        "description": "Without a consent mode, the tenant gets the default of the deployment\r\n(`Kyberware:Privacy:ConsentMode`), which is `aggregate_only` unless the operator sets\r\nanother.",
         "operationId": "CreateTenant",
         "requestBody": {
           "description": "The tenant to create.",
@@ -5045,7 +5116,7 @@
               "null",
               "string"
             ],
-            "description": "Consent mode: `off`, `aggregate_only` or `full`. Defaults to\r\n            `aggregate_only`, the mode that needs no consent banner."
+            "description": "Consent mode: `off`, `aggregate_only` or `full`. Without it, the tenant gets the\r\n            default of the deployment (`Kyberware:Privacy:ConsentMode`), which is `aggregate_only` unless the\r\n            operator sets another."
           }
         },
         "description": "Body of `POST /api/v1/tenants`."
@@ -7480,6 +7551,27 @@
           }
         },
         "description": "Body of `PATCH /api/v1/links/{id}`. Every member is optional; only the supplied ones change."
+      },
+      "UpdateOwnTenantRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "New display name: 1 to 200 characters, without control characters."
+          },
+          "consent_mode": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "New consent mode: `off`, `aggregate_only` or `full`."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Body of `PATCH /api/v1/tenants/me`. Every member is optional; only the supplied ones change.\r\nA member that is not here, such as `status`, is refused with 400."
       },
       "UpdateTenantRequest": {
         "type": "object",

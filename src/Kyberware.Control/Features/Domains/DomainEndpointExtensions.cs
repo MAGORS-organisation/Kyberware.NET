@@ -48,7 +48,9 @@ public static class DomainEndpointExtensions
             .WithDescription(
                 "Each subdomain needs its own association file and its own entitlement; nothing is "
                 + "inherited from the parent domain. A consent mode override may only tighten the "
-                + "tenant setting, never widen it.")
+                + "tenant setting, never widen it. When another tenant has the host and a DNS TXT record "
+                + "can prove that it is yours, the 409 domain-taken answer names the record in "
+                + "ownership_txt_host and ownership_txt_value.")
             .Produces<DomainResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

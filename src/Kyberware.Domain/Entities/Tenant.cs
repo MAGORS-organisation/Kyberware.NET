@@ -24,8 +24,7 @@ public class Tenant
     public string Status { get; set; } = "active";
 
     /// <summary>Consent mode, stored as text: <c>full</c>, <c>aggregate_only</c> or <c>off</c>.
-    /// The default is the middle one, so a fresh tenant never collects more than the legitimate
-    /// interest basis supports.</summary>
+    /// The control plane gives a new tenant the default of the deployment.</summary>
     public string ConsentMode { get; set; } = "aggregate_only";
 
     /// <summary>Free form tenant settings, stored as a JSON document.</summary>
