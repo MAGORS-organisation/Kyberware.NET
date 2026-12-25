@@ -520,8 +520,8 @@ A short id is the last 8 hexadecimal digits of an id.
 ### Instance operator
 
 Some commands act on the whole server, not on one workspace: `abuse queue`, `abuse decide`, `abuse quarantine`,
-`abuse release`, every `workspaces` command, and `workspace edit`. Only the instance operator may run them. The
-server decides who that is in this order:
+`abuse release`, and every `workspaces` command. Only the instance operator may run them. The server decides who that
+is in this order:
 
 1. the owners of the workspace that `KYBERWARE_INSTANCE_TENANT_ID` names (Helm `control.config.instanceTenantId`);
 2. otherwise the owners of the bootstrap workspace `default`, the one the bootstrap key belongs to, while
@@ -644,10 +644,11 @@ kyberware domains history go.example.com
   checks the record every 30 seconds until it is found, for at most `--timeout` (default 10 minutes).
 - A domain's `--consent-mode` can only tighten the workspace's.
 - `domains remove <domain>` removes a domain that has no links and asks you to type its host.
-- If `domains add` says that the domain is already registered and you own the host, call `POST /api/v1/domains` with an
-  API key of your own workspace. On a server that asks for the DNS TXT record, the `detail` of the `409` answer names
-  the record for your workspace. Publish it, run `domains add` again, and then run `domains verify`. A key of another
-  workspace, for example the key of the server operator, gives a different record.
+- When another workspace has the host, `domains add` fails with exit 5. If the server asks for the DNS TXT record and
+  does not find it, the command also shows the record that proves your ownership; with `--json`, the hint on standard
+  error names it. Publish the record, run `domains add` again, and then run `domains verify`. The record belongs to your
+  workspace: a key of another workspace, for example the key of the server operator, gives a different one. `setup` also
+  shows the record, and asks for the host again.
 - On a server that asks for the DNS TXT record, a domain can lose its host while it is switched off and its ownership
   was never verified. A workspace that published its own record for the host can take it at any time, but not while a
   link that visitors used is in quarantine and its clicks are stored (30 days by default). When the domain has no links
@@ -766,14 +767,17 @@ server.
 
 ```sh
 kyberware workspace show
+kyberware workspace edit --name "Acme Group"
 kyberware workspace edit --consent-mode full
 kyberware workspaces create acme --name "Acme Inc." --consent-mode aggregate_only
 kyberware workspaces edit acme --suspend
 ```
 
-- `workspace edit` and every `workspaces` command are for the [instance operator](#instance-operator) only. The API
-  has no update of one's own workspace yet, so the server lets only the instance operator change a workspace's name
-  or consent mode.
+- `workspace edit` changes the name and the consent mode of your own workspace. It needs the owner role, and an API key
+  with scopes needs `tenants:read` and `tenants:write`. The server must have version `1.0.0-a3` or later: an older
+  server refuses the change with exit 4, also for an owner key.
+- Every `workspaces` command is for the [instance operator](#instance-operator) only. Only the operator can suspend a
+  workspace, make it active again, or delete it.
 - Deferred deep linking needs the consent mode `full`.
 - A workspace slug cannot be changed and is never used again. `workspaces delete <workspace>` asks you to type the
   slug; `workspaces edit <workspace> --suspend` asks first.

@@ -50,8 +50,8 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
 - **Endpoint:** with the shipped Compose file and the chart's default values this is your link
   domain; with the chart's production profile it is `ingress.controlHost`. It must be `https:`;
   plain `http:` is accepted only for loopback addresses, unless you set `allowInsecureHttp`.
-- **Matching:** a match needs the tenant in consent mode `full` and the visitor's attribution
-  consent. Otherwise `resolve()` answers without a match.
+- **Matching:** a match needs the tenant in consent mode `full`, no stricter consent mode on the domain
+  of the link, and the visitor's attribution consent. Otherwise `resolve()` answers without a match.
 - **Errors:** a failed call raises a `KyberwareError`. It carries `code` (`network`, `timeout`, `http`
   and so on), the HTTP `status`, the server's problem document in `problem`, `retryAfterMs`, and
   `retriable`, which says whether to try again.
@@ -80,6 +80,9 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
   consent also clears the queue.
 - **Device signals:** they are attached only when `probabilisticSignals` is enabled and attribution
   consent was given.
+- **Consent mode of the tenant:** it decides what the server stores about a click, and whether the
+  server matches an installation to a click. It does not limit what the page sends: in each mode, also
+  in `off`, the server stores the installation ID, the platform, the app version and the events.
 - **Storage:** the SDK keeps its state (an installation ID, the consent decision and the event queue)
   in `localStorage`, under the namespace `kyberware`.
 

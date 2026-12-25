@@ -58,7 +58,7 @@ if !alreadyDelivered, link.isDeterministic, let path = link.link?.deeplinkPath {
 ```
 
 A match needs two things:
-- the tenant in consent mode `full`;
+- the tenant in consent mode `full`, and no stricter consent mode on the domain of the link;
 - the user's attribution consent on the click (the interstitial asks for it) and in the app.
 
 Otherwise `resolve()` answers without a match.
@@ -91,6 +91,9 @@ Apple fetches that file only over HTTPS with a publicly trusted certificate.
 - **Universal Link opens:** a `link_open` is reported whatever the consent state, as a first-party
   measurement of your own link. The server records it as a direct open.
 - **Attribution:** a resolve without attribution consent is answered without a match.
+- **Consent mode of the tenant:** it decides what the server stores about a click, and whether the
+  server matches an installation to a click. It does not limit what the app sends: in each mode, also
+  in `off`, the server stores the installation ID, the platform, the app version and the events.
 - **Device signals:** attached only when probabilistic matching is enabled and attribution consent
   was given.
 - **Privacy manifest:** the package ships `PrivacyInfo.xcprivacy`.

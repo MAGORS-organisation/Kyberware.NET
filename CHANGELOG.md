@@ -24,7 +24,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Added
 
-<!-- tenants -->
+- **Control plane (`kyberware-control`), tenants:** `PATCH /api/v1/tenants/me` changes the display
+  name and the consent mode of your own tenant. You do not need the instance operator for this. The
+  role must be `owner`, and a key with scopes needs `tenants:write`. The audit log of the tenant has
+  the old and the new values. Only the operator can change the status, and nobody can change the
+  slug. The route refuses a request with a field that it does not know.
+- **Control plane (`kyberware-control`), domains:** when another tenant has a host and a DNS TXT record
+  can prove that the host is yours, the `409` answer of `POST /api/v1/domains` names this record in
+  `ownership_txt_host` and `ownership_txt_value`. Before, the record was only in the text of `detail`.
 
 <!-- firebase -->
 
@@ -42,7 +49,25 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Changed
 
-<!-- tenants -->
+- **Consent mode:** an owner of a tenant can now change the consent mode of the tenant, also to a wider
+  one, for example `full`. Before, only the instance operator could do this. Each owner who signs in,
+  and each owner key without scopes or with the scope `tenants:write`, gets this right with the
+  upgrade. If you operate an instance for other organisations and this decision must stay with you,
+  give their people and their keys the role `admin`, not `owner`. An `admin` cannot manage API keys and
+  webhooks, export the tenant, or erase the data of an installation: keep an owner key of each tenant
+  for this work. A match still needs the consent of the visitor, and `KYBERWARE_IP_STORAGE` still
+  limits what the edge node can store about an IP address.
+- **CLI client (`kyberware`):**
+  - `workspace edit` works with an owner key of the workspace. Before, only the instance operator could
+    use it. The server must also have this version: an older server refuses the command with exit 4.
+  - `domains add` and `setup` show the DNS TXT record that proves your ownership when another workspace
+    has the host. With `--json`, the hint of the error names the record.
+- **Control plane (`kyberware-control`), tenants:**
+  - A `tenant.updated` audit entry also has the old and the new display name, and it has only the values
+    that the request really changed. A request that changes nothing does not write an entry anymore.
+  - A change of a tenant to a display name with control characters gets `400`. The answer names each
+    unusable field, not only the first one. It is also `400`, and not `404` anymore, when the tenant does
+    not exist.
 
 <!-- firebase -->
 
@@ -78,7 +103,26 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Fixed
 
-<!-- tenants -->
+- **Control plane (`kyberware-control`), audit log:** when two changes of one tenant arrive at the same
+  time, each entry has the value that it replaced. Before, both entries could have the same old value.
+- **Control plane (`kyberware-control`), consent mode:** a new consent mode or status of a tenant reaches
+  the edge nodes also when the caller closes the connection after the change is stored. Before, the edge
+  nodes could use the old value for up to 10 minutes.
+- **Control plane (`kyberware-control`), idempotency keys:** when the caller closes the connection after a
+  change is stored, a retry with the same `Idempotency-Key` gets the complete answer. Before, this answer
+  could be empty.
+- **CLI client (`kyberware`), texts:**
+  - The consent mode `off` does not promise anymore that nothing about visitors is stored. It counts
+    clicks without data about the visitor, but Kyberware still stores the installs and the events that
+    your apps send. The text of `aggregate_only` names the hash of the IP address. If your privacy notice
+    uses the old texts, correct it.
+  - The note about a domain that is not verified says when another workspace can take the host.
+  - `privacy erase` says that the stored webhook deliveries do not have the install id anymore. Before,
+    it said the opposite.
+- **API reference:** a tenant that is created without a consent mode gets the default of the deployment
+  (`KYBERWARE_CONSENT_MODE`). Before, the text always named `aggregate_only`.
+- **Documentation of the SDKs:** a match also needs that the domain of the link has no stricter consent
+  mode. The consent mode of the tenant does not limit the data that an app sends.
 
 <!-- firebase -->
 
