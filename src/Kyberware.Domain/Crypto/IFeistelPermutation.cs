@@ -5,9 +5,10 @@ namespace Kyberware.Domain.Crypto;
 /// </summary>
 /// <remarks>
 /// This is what turns a dense database sequence into a slug that does not leak the order or the
-/// volume of link creation, while staying collision free by construction rather than by retrying
-/// on a unique index. It is a permutation, not encryption in the confidentiality sense; slug
-/// unguessability is a second layer, behind access control and rate limiting.
+/// volume of link creation. Two sequence values never give the same slug, but that is all it
+/// guarantees: the caller still looks each slug up (see <see cref="ISlugGenerator"/>). It is a
+/// permutation, not encryption in the confidentiality sense; slug unguessability is a second layer,
+/// behind access control and rate limiting.
 /// </remarks>
 public interface IFeistelPermutation
 {

@@ -34,6 +34,7 @@ internal static class LegacyCompletionValues
         ForOption("keys create", "--scope", PlainOf(KeyScopes.All)),
         ForOption("links list", "--status", Plain("active", "scheduled", "expired", "archived", "quarantined")),
         ForOption("links import", "--format", Plain("ndjson", "csv")),
+        ForOption("links import", "--from", Plain("firebase")),
         ForOption("links qr", "--format", Plain("svg", "png")),
         ForOption("links qr", "--ecc", Plain("L", "M", "Q", "H")),
         ForOption("links rules add", "--platform", Described(ClientVocabulary.Platforms)),

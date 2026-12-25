@@ -625,7 +625,156 @@ kyberware links import links.csv --dry-run --report import.ndjson
   puts before formula characters ([Output formats](#output-formats-and-scripting)). A cell, or a part after a `;` or
   a line break, that really begins with `'` followed by `=`, `+`, `-`, `@`, a tab or a carriage return (also after
   one `"`) loses that `'`.
+- `links import --from firebase` reads an export of Firebase Dynamic Links, and `--activate-archived` switches its
+  archived links on: [Move from Firebase Dynamic Links](#move-from-firebase-dynamic-links).
 - `links qr` never writes the image to a terminal; `--force` replaces an existing file.
+
+### Move from Firebase Dynamic Links
+
+Google ends Firebase Dynamic Links on January 11, 2027. After this date, each Dynamic Link answers 404, also on a custom
+domain. `kyberware links import <file> --from firebase` makes your links again from the export of Google Takeout.
+
+- **A custom domain** keeps its addresses. You point its DNS record to Kyberware after the import.
+- **A `page.link` domain** belongs to Google, and you cannot keep it. Its links get new addresses on a domain of your
+  own.
+
+You need:
+
+- a Google Account that owns the Firebase project;
+- the control plane and the CLI in version `1.0.0-a3` or later. An older control plane refuses a slug of exactly 8
+  letters or digits. For a link with a forced redirect, it gives an installed app no deep link;
+- an API key with the role `admin` or `owner`. If the key has scopes, it needs `links:read`, `links:write`,
+  `domains:read`, `domains:write`, `apps:read` and `apps:write`.
+
+For steps 4 and 5 alone, an API key with the role `editor` and the scopes `links:write` and `domains:read` is enough.
+Without `apps:read`, the command cannot check your apps. Without `links:read`, it cannot find the links of an
+interrupted import.
+
+**Limits.** Read them before you start:
+
+- **Path before the slug:** `https://links.example.com/share/abcd` becomes `https://links.example.com/abcd`. Redirect
+  the old address in your reverse proxy. An installed app that opens the old address gets no deep link.
+- **Upper and lower case:** Kyberware ignores the case of a slug. When two links differ only in case, the command
+  refuses both rows. Keep one of them in the file.
+- **Deferred deep links** need the consent mode `full` ([workspace](#workspace-and-workspaces)) and the consent of the
+  visitor. The default consent mode is `aggregate_only`, and no link then has a deferred deep link. An installed app
+  gets its deep link in each consent mode.
+- **Fallback links and forced redirects:** a link with a fallback link does not go to a store, so it has no deferred
+  deep link. A link with a forced redirect shows no claim code on iOS.
+- **Android:** a visitor without the app sees the interstitial before Google Play.
+- **Dry run:** it cannot see that a slug is in use, that a host has no DNS record, or that the data of a link is too
+  large (about 2.7 kB). The import then reports the row as `failed`, creates the other links and exits with 5.
+
+**Fields.** The import puts the fields of the export into these places:
+
+| Field of the export | In Kyberware |
+|---|---|
+| Short link | The slug: the last part of the path, in lower case. |
+| Deep link (`link`) | The target URL. For a link with an app, also the deep link path. |
+| Desktop fallback link (`ofl`) | The target URL, in place of the deep link. |
+| iOS bundle ID (`ibi`), Android package name (`apn`) | The routing rules `app-ios` and `app-android`. |
+| iOS app store ID (`isi`), iTunes connect `at`, `ct`, `mt`, `pt` | The App Store address in `app-ios`. A link with an iOS fallback link does not use it. |
+| iOS fallback link (`ifl`), Android fallback link (`afl`) | The web page for a phone without the app, in place of the store. |
+| Enable forced redirect? (`efr`) | `interstitial: never` in `app-ios`, when this rule goes to the App Store. |
+| iOS custom scheme (`ius`) | Not in the link. The command compares it with the custom scheme of the registered app. Without a registered app, the report names it as not imported. |
+| Social title, description, image link (`st`, `sd`, `si`) | The Open Graph metadata. |
+| UTM source, medium, campaign, term, content | The UTM parameters. |
+| Link name, Creation timestamp | The title, and a part of the description. |
+| Archived? | An archived link is switched off. `--activate-archived` switches it on. |
+| iOS iPad fallback link (`ipfl`), iOS iPad bundle ID (`ipbi`) | Not imported, unless the value for the iPhone is the same. |
+| iOS and Android minimum version (`imv`, `amv`) | Not imported, unless the value is `0`. |
+
+**Procedure:**
+
+> **WARNING — Data Loss:** On January 11, 2027, Google marks the data of your links for deletion. Export all links
+> before this date.
+
+1. **Export the links** as [Google's guide](https://firebase.google.com/support/guides/export-dynamic-links) describes.
+   In Google Takeout, select the links of your apps and of the REST API under "Advanced". Without this selection, the
+   export has only the links from the Firebase console. The export can take a day. Unpack the archive that you get from
+   Google. It has one CSV file for each domain.
+2. **Add the domain** that will serve the links:
+
+   > **WARNING — Links Offline:** `domains add` tells you to point the domain to Kyberware. If the domain serves your
+   > Dynamic Links now, do not change this DNS record before step 8. Until the import, Kyberware answers 404 for each
+   > link.
+
+   ```sh
+   kyberware domains add go.example.com
+   ```
+
+   If the command shows a DNS TXT record, publish this record now. It does not change where the domain points. Then run
+   `kyberware domains verify go.example.com`. The ownership check must pass. The other checks can fail until the domain
+   points to Kyberware.
+3. **Register your apps** and pair them with the domain:
+
+   ```sh
+   kyberware apps add ios com.example.shop --team-id ABCDE12345 --store-id 123456789 --custom-scheme shop --domain go.example.com
+   kyberware apps add android com.example.shop --fingerprint <sha256> --domain go.example.com
+   ```
+
+   If you need deferred deep links, set the consent mode too: `kyberware workspace edit --consent-mode full`.
+4. **Check each file.** This command creates no link:
+
+   ```sh
+   kyberware links import links.csv --from firebase --domain go.example.com --dry-run --report check.ndjson
+   ```
+
+   `--domain` names the domain that serves the links in Kyberware. You can omit it when your workspace has the domain of
+   the file. Read the warnings. They name the values that Kyberware does not import, unknown columns, and apps that are
+   not registered. If rows are `invalid`, the command lists them and exits with 5. Correct them before step 5.
+5. **Import each file** and keep its report:
+
+   ```sh
+   kyberware links import links.csv --from firebase --domain go.example.com --tag firebase --report import.ndjson
+   ```
+
+   Use a different report name for each file, for example `import-<domain>.ndjson`. For each link, the report has the
+   old address in `ref` and the new one in `short_url`. `detail` names the values that Kyberware did not import. The
+   report is your list of the old and the new addresses, so do not replace it with `--force`.
+6. **Test some links** for each platform:
+
+   ```sh
+   kyberware links test <slug> --preset iphone-safari
+   kyberware links test <slug> --preset android-chrome
+   kyberware links test <slug> --preset desktop
+   ```
+
+7. **Release your app** with a Kyberware SDK. An app version with only the Firebase SDK cannot read the new links.
+   Create an SDK key for each app:
+
+   ```sh
+   kyberware apps sdk-keys create ios:com.example.shop
+   kyberware apps sdk-keys create android:com.example.shop
+   ```
+
+   Add the SDK, the SDK key and the domain of the new links to the app. The documents of the
+   [iOS SDK](../sdk/ios/README.md) and the [Android SDK](../sdk/android/README.md) describe each step.
+8. **Change the addresses** when your users have the new app version.
+   - For a custom domain, make sure that your reverse proxy serves this domain too
+     ([README](../README.md#known-limitations), "Single-Domain TLS/Ingress"). Then point the DNS record to Kyberware,
+     and run `kyberware domains verify <domain>`. Each check must pass.
+   - For a `page.link` domain, replace each old address with the new address from the report.
+9. **Open some links** on a phone with the app and on a phone without the app. Each link must open the correct content.
+
+**After an interrupted import:** run the command that the error message names, and add `--report` with a new name. With
+`--resume`, the command looks for the links whose earlier result is `unknown`. It sends only the links that do not
+exist.
+
+**A deep link whose host has no DNS record:** Kyberware refuses the link. Write a web page into `Desktop fallback link
+(ofl)`. If the link has no app for a platform, or no store page for its app, write one into the fallback link of this
+platform too. Then run the import again with `--resume`, as for new links.
+
+**A file from a spreadsheet program:** the command needs commas between the values. In a region with a decimal comma,
+Excel writes semicolons. Save the file with a different program, for example Google Sheets or LibreOffice.
+
+**New links after the export:** your app can make Dynamic Links until January 11, 2027. Export again, and give the
+newest report to `--resume`. The command then imports only the links that this report does not have. The new report has
+the links of the earlier runs too:
+
+```sh
+kyberware links import links.csv --from firebase --domain go.example.com --tag firebase --resume import.ndjson --report import2.ndjson
+```
 
 ### `domains`
 

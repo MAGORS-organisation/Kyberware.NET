@@ -105,6 +105,19 @@ internal static class AppDisplay
         return samePlatform ? id : otherPlatform ? prefixed : bundleId;
     }
 
+    /// <summary>The warning for an app that the domain of a link does not open, with the command that pairs them.</summary>
+    /// <param name="app">The app.</param>
+    /// <param name="domain">The host of the domain, or its id when the host is unknown.</param>
+    /// <returns>The warning.</returns>
+    public static string NotPairedWarning(AppResponse app, string domain)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        return "App " + TerminalText.Reveal(app.BundleId) + " (" + app.Platform + ") is not paired with " + domain
+            + ", so that domain does not open it. Pair them with `kyberware apps edit " + Reference(app, null)
+            + " --add-domain " + domain + "`.";
+    }
+
     /// <summary>The Apple app id an association file publishes: <c>&lt;team id&gt;.&lt;bundle id&gt;</c>.</summary>
     /// <param name="app">The app.</param>
     /// <returns>For example <c>ABCDE12345.com.example.shop</c>; <see langword="null"/> for an Android app or an iOS app without a team id.</returns>

@@ -11,7 +11,7 @@ namespace Kyberware.Cli.Workspaces;
 /// <remarks>
 /// Slugs are folded as the server folds them (<see cref="SlugPolicy.TryNormalize"/>: compatibility form,
 /// trimmed, lower case, <c>[a-z0-9_-]</c>), so <c>ACME</c> and a fullwidth <c>ａｃｍｅ</c> name the workspace
-/// <c>acme</c>. Workspace slugs have no reserved words and no "looks generated" rule, unlike link slugs.
+/// <c>acme</c>. Workspace slugs have no reserved words, unlike link slugs.
 /// A typed text that a message repeats is redacted (<see cref="ApiKeyShape.RedactKeys"/>) and revealed
 /// (<see cref="TerminalText.Reveal"/>), so a key pasted by mistake is never printed.
 /// </remarks>

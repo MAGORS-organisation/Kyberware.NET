@@ -780,7 +780,7 @@ public static class AttributionEndpointExtensions
                 ConsentDecision.Denied("direct_open_destination_only"),
                 clickId: string.Empty);
 
-            if (decision.Kind is not (DecisionKind.AppDirect or DecisionKind.Interstitial))
+            if (!OpensApp(decision, platform))
             {
                 return TypedResults.Json(
                     new ResolveResponseDto
@@ -1090,6 +1090,21 @@ public static class AttributionEndpointExtensions
 
         return link is not null && link.TenantId == tenantId && link.IsServable ? link : null;
     }
+
+    /// <summary>Whether the rule that matched a direct open is one that opens the app.</summary>
+    /// <param name="decision">The decision for the app that asks.</param>
+    /// <param name="platform">The platform of the app.</param>
+    /// <returns><see langword="true"/> when the app gets the deep link.</returns>
+    /// <remarks>
+    /// The interstitial mode decides how a browser is answered. The app that asks here is installed, so an
+    /// <c>app_or_store</c> rule with <c>interstitial: never</c>, which sends a browser straight to the
+    /// store, opens it too.
+    /// </remarks>
+    internal static bool OpensApp(RoutingDecision decision, Platform platform) =>
+        decision.Kind is DecisionKind.AppDirect or DecisionKind.Interstitial
+        || (decision.Kind == DecisionKind.Store
+            && decision.Action == RoutingActionKind.AppOrStore
+            && platform is Platform.Ios or Platform.Android);
 
     private static Platform ParsePlatform(string? value)
     {

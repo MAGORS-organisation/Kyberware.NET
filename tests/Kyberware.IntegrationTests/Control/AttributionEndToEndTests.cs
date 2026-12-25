@@ -7,6 +7,7 @@ using Kyberware.Control.Configuration;
 using Kyberware.Domain.Attribution;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Crypto;
+using Kyberware.Domain.Routing;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -344,6 +345,48 @@ public sealed class AttributionEndToEndTests(KyberwareInfrastructureFixture infr
                 cancellationToken: Ct));
     }
 
+    [RequiresDockerFact]
+    public async Task ResolveLink_ForARuleWithoutInterstitial_ReturnsTheDeepLink()
+    {
+        // The operating system opened the installed app, so no browser is involved. A rule that shows no
+        // interstitial to a browser still opens the app, and the app still needs its deep link.
+        Fixture fixture = await SeedAsync();
+        string rules = TestRules.ToJson(
+            new RoutingRule
+            {
+                Id = "app-android",
+                When = new RuleCondition { Platform = ["android"] },
+                Then = new RuleAction
+                {
+                    Action = RoutingActionKind.AppOrStore,
+                    StoreUrl = "https://play.google.com/store/apps/details?id=sk.example.app",
+                    Interstitial = InterstitialMode.Never,
+                },
+            },
+            TestRules.DefaultWeb());
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "UPDATE links SET routing_rules = $2::jsonb, deeplink_path = '/product/42' WHERE id = $1",
+            [fixture.LinkId, rules],
+            Ct);
+        using HttpClient client = fixture.TestHost.CreateDirectClient();
+
+        using (HttpResponseMessage opened = await ResolveLinkAsync(client, fixture, "android"))
+        {
+            Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+            using JsonDocument document = JsonDocument.Parse(await opened.Content.ReadAsStringAsync(Ct));
+            Assert.True(document.RootElement.GetProperty("matched").GetBoolean());
+            Assert.Equal(MatchTypeNames.DirectOpen, document.RootElement.GetProperty("match_type").GetString());
+            Assert.Equal("/product/42", document.RootElement.GetProperty("link").GetProperty("deeplink_path").GetString());
+        }
+
+        // The link has no app for iOS: its default rule is a web rule, which opens no app.
+        using HttpResponseMessage web = await ResolveLinkAsync(client, fixture, "ios");
+        Assert.Equal(HttpStatusCode.OK, web.StatusCode);
+        using JsonDocument unmatched = JsonDocument.Parse(await web.Content.ReadAsStringAsync(Ct));
+        Assert.False(unmatched.RootElement.GetProperty("matched").GetBoolean());
+    }
+
     /// <summary>
     /// Mints a click identifier with the host's own codec and writes the click it names.
     /// </summary>
@@ -448,6 +491,15 @@ public sealed class AttributionEndToEndTests(KyberwareInfrastructureFixture infr
             string.Create(
                 CultureInfo.InvariantCulture,
                 $$"""{"install_id": "{{installId}}", "platform": "android", "referrer": "utm_source=google-play"}"""),
+            Ct);
+
+    private static Task<HttpResponseMessage> ResolveLinkAsync(HttpClient client, Fixture fixture, string platform) =>
+        fixture.SdkKey.PostRawAsync(
+            client,
+            "/v1/resolve-link",
+            string.Create(
+                CultureInfo.InvariantCulture,
+                $$"""{"url": "https://{{fixture.Host}}/{{fixture.Slug}}", "install_id": "install-direct", "platform": "{{platform}}"}"""),
             Ct);
 
     /// <summary>Seeds a tenant with a domain, a link, an Android application and an SDK key.</summary>

@@ -5,6 +5,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Crypto;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -95,11 +97,56 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         Assert.NotEqual(firstSlug, secondSlug);
     }
 
+    [RequiresDockerFact]
+    public async Task Create_WithAnEightCharacterSlug_IsCreated()
+    {
+        Fixture fixture = await SeedAsync("links-eight");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, "\"slug\": \"download\""),
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        Assert.Equal("download", await SlugOf(response));
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_WithoutASlug_SkipsACustomSlugWithTheSameSpelling()
+    {
+        // A custom slug can have the spelling of a slug that the generator has not given out yet. The
+        // generator must then take its next value, and not fail or take over the other link.
+        Fixture fixture = await SeedAsync("links-skip");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        ISlugGenerator slugs = fixture.Host.Services.GetRequiredService<ISlugGenerator>();
+
+        // The first link makes the control plane claim a block of the counter and takes its first value.
+        using HttpResponseMessage first = await fixture.Key.PostRawAsync(client, "/api/v1/links", Body(fixture.DomainId), Ct);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        long sequence = await Sql.ScalarAsync<long>(
+            Database.DataSource, "SELECT max(block_start) FROM slug_sequences", cancellationToken: Ct);
+        Assert.Equal(slugs.FromSequence(sequence), await SlugOf(first), ignoreCase: true);
+
+        string next = slugs.FromSequence(sequence + 1);
+        using HttpResponseMessage custom = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, "\"slug\": " + JsonSerializer.Serialize(next)),
+            Ct);
+        Assert.Equal(HttpStatusCode.Created, custom.StatusCode);
+        Assert.Equal(next, await SlugOf(custom), ignoreCase: true);
+
+        using HttpResponseMessage generated = await fixture.Key.PostRawAsync(client, "/api/v1/links", Body(fixture.DomainId), Ct);
+        Assert.Equal(HttpStatusCode.Created, generated.StatusCode);
+        Assert.Equal(slugs.FromSequence(sequence + 2), await SlugOf(generated), ignoreCase: true);
+    }
+
     [RequiresDockerTheory]
     [InlineData("api", "reserved by the engine")]
-    [InlineData("abcdefgh", "confused with a generated one")]
     [InlineData("bad slug!", "characters that are not allowed")]
-    [InlineData("ab", "confused with a generated one")]
+    [InlineData("ab", "3 to 64 characters")]
     public async Task Create_WithAnUnusableSlug_Is400SlugInvalid(string slug, string reason)
     {
         Fixture fixture = await SeedAsync("links-slug-" + slug.Length.ToString(CultureInfo.InvariantCulture));

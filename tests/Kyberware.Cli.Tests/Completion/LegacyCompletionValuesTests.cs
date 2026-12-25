@@ -26,6 +26,7 @@ public sealed class LegacyCompletionValuesTests
     [InlineData("domains edit", "--consent-mode")]
     [InlineData("keys create", "--role")]
     [InlineData("links import", "--format")]
+    [InlineData("links import", "--from")]
     [InlineData("links qr", "--format")]
     [InlineData("links qr", "--ecc")]
     [InlineData("links test", "--platform")]

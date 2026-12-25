@@ -26,7 +26,22 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- tenants -->
 
-<!-- firebase -->
+- **CLI client (`kyberware`), move from Firebase Dynamic Links:**
+  `kyberware links import <file> --from firebase` creates your links from the export of Google Takeout.
+  - Upgrade the control plane to this version before you import. An older control plane refuses some
+    slugs, and it gives an installed app no deep link when the link has a forced redirect.
+  - It takes over the slug, the deep link, the fallback links, the social texts, and the UTM and iTunes
+    Connect parameters. It makes the routing rules for iOS and Android. `--dry-run` checks the file and
+    creates no link.
+  - The report has the old and the new address of each link, and it names the values that Kyberware
+    cannot take over.
+  - After an interrupted import, `--resume` looks for the links whose result is unknown. It sends only
+    the links that do not exist.
+  - An archived link is switched off. `--activate-archived` switches it on.
+  - Google ends Firebase Dynamic Links on January 11, 2027. Export your links before that date. In Google
+    Takeout, the links that an app or the REST API made are in the export only when you select them under
+    "Advanced".
+  - `docs/cli.md` has the procedure and the limits. Read the limits before you start.
 
 <!-- keys -->
 
@@ -57,7 +72,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- tenants -->
 
-<!-- firebase -->
+- **Control plane (`kyberware-control`), links:** a custom slug can have exactly 8 letters and digits,
+  for example `download`. Before, the control plane refused it. The dry run of `kyberware links import`
+  has the same rule.
+- **CLI client (`kyberware`), `links import --resume`:** for a link that an earlier import created, the
+  new report repeats the `detail` of the earlier report. Before, it had no `detail`.
 
 <!-- keys -->
 
@@ -93,7 +112,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- tenants -->
 
-<!-- firebase -->
+- **Control plane (`kyberware-control`), direct opens:** an installed app gets its deep link also when
+  the routing rule has `interstitial: never`. Before, `POST /v1/resolve-link` answered
+  `matched: false`, and the app opened without the deep link.
 
 <!-- keys -->
 

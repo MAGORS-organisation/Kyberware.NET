@@ -142,6 +142,13 @@ internal static class ImportReader
     internal static string UnknownFieldMessage(string name) =>
         "Unknown field \"" + name + "\". Field names are snake_case, for example target_url.";
 
+    /// <summary>The detail of a CSV row that has another number of values than the header has columns.</summary>
+    /// <param name="values">The number of values.</param>
+    /// <param name="columns">The number of columns.</param>
+    /// <returns>The detail.</returns>
+    internal static string WrongLengthMessage(int values, int columns) =>
+        string.Create(CultureInfo.InvariantCulture, $"The row has {values} values, but the header has {columns} columns.");
+
     /// <summary>Reads NDJSON rows: one per non-blank line, numbered by the physical line.</summary>
     /// <param name="text">The input.</param>
     /// <returns>The rows.</returns>
@@ -379,9 +386,7 @@ internal static class ImportReader
             rows.Add(row);
             if (fields.Length != header.Length)
             {
-                row.MarkInvalid(string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The row has {fields.Length} values, but the header has {header.Length} columns."));
+                row.MarkInvalid(WrongLengthMessage(fields.Length, header.Length));
                 continue;
             }
 
@@ -498,7 +503,7 @@ internal static class ImportReader
     /// <summary>Refuses two rows with the same <c>ref</c>, which would make results and resumes ambiguous.</summary>
     /// <param name="rows">The rows.</param>
     /// <exception cref="CliException"><c>ref "&lt;ref&gt;" appears on rows &lt;a&gt; and &lt;b&gt;.</c></exception>
-    private static void EnsureUniqueRefs(List<ImportRow> rows)
+    internal static void EnsureUniqueRefs(IEnumerable<ImportRow> rows)
     {
         Dictionary<string, int> first = new(StringComparer.Ordinal);
         foreach (ImportRow row in rows)
