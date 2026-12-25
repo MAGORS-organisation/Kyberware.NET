@@ -20,6 +20,98 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ## [Unreleased]
 
+<!-- Each part of 1.0.0-a3 replaces its own comment, so that parallel pull requests do not conflict. -->
+
+### Added
+
+<!-- tenants -->
+
+<!-- firebase -->
+
+<!-- keys -->
+
+<!-- geoip -->
+
+<!-- languages -->
+
+<!-- privacy -->
+
+<!-- integrity -->
+
+<!-- platform -->
+
+### Changed
+
+<!-- tenants -->
+
+<!-- firebase -->
+
+<!-- keys -->
+
+<!-- geoip -->
+
+<!-- languages -->
+
+<!-- privacy -->
+
+<!-- integrity -->
+
+<!-- platform -->
+
+### Removed
+
+<!-- tenants -->
+
+<!-- firebase -->
+
+<!-- keys -->
+
+<!-- geoip -->
+
+<!-- languages -->
+
+<!-- privacy -->
+
+<!-- integrity -->
+
+<!-- platform -->
+
+### Fixed
+
+<!-- tenants -->
+
+<!-- firebase -->
+
+<!-- keys -->
+
+<!-- geoip -->
+
+<!-- languages -->
+
+<!-- privacy -->
+
+<!-- integrity -->
+
+<!-- platform -->
+
+### Security
+
+<!-- tenants -->
+
+<!-- firebase -->
+
+<!-- keys -->
+
+<!-- geoip -->
+
+<!-- languages -->
+
+<!-- privacy -->
+
+<!-- integrity -->
+
+<!-- platform -->
+
 ## [1.0.0-a2] - 2026-12-24
 
 This version has no database migration. When you upgrade from `1.0.0-a1`:

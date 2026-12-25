@@ -4,7 +4,7 @@ Minimalist, high-performance self-hosted deep linking and attribution engine bui
 
 Kyberware runs short links on your own domain. It routes each visitor to a mobile app, an app store, or a web page. It publishes the association files that iOS Universal Links and Android App Links require. It also tells a newly installed app which short link brought the visitor in (deferred deep link).
 
-Kyberware serves teams that want full ownership of their routing infrastructure and visitor data. It replaces discontinued services, such as Firebase Dynamic Links. It does not send click data to third-party vendors.
+Kyberware serves teams that want full ownership of their routing infrastructure and visitor data. It replaces link services that come to an end, such as Firebase Dynamic Links (January 11, 2027). It does not send click data to third-party vendors.
 
 > **NOTICE — Alpha Release (`1.0.0-a2`):** This release is an early preview. Automated pipelines build and test the containers, CLI binaries, and SDKs, but the API, configuration, and behavior can change before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
 
