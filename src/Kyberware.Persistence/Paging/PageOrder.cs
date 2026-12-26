@@ -100,17 +100,7 @@ public static class PageOrder
         ArgumentNullException.ThrowIfNull(order);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(page.Limit);
 
-        // One row more than the page, so that the last page says that it is the last.
-        List<TRow> read = await order.Select(rows, page).ToListAsync(cancellationToken);
-
-        if (read.Count <= page.Limit)
-        {
-            return new PagedResponse<TRow> { Items = read };
-        }
-
-        read.RemoveAt(page.Limit);
-
-        return new PagedResponse<TRow> { Items = read, NextCursor = order.CursorAfter(read[^1]) };
+        return order.Page(await order.Select(rows, page).ToListAsync(cancellationToken), page.Limit);
     }
 }
 
@@ -122,9 +112,9 @@ public static class PageOrder
 /// is added or removed between two requests does not move the other rows to a different page.
 /// </para>
 /// <para>
-/// A cursor is the name of the list and these keys, as a JSON array in base64url. It has only values that the client
-/// has already received, so it has no signature. It is not a part of the API: to change an order, give the list a new
-/// name, and an old cursor is refused and not misread.
+/// A cursor is the name of the list and these keys, as a JSON array in base64url. It says nothing more than the row
+/// that the client already has, and the tenant filter does not depend on it, so it has no signature. Its form is not a
+/// part of the API: to change an order, give the list a new name, and an old cursor is refused and not misread.
 /// </para>
 /// </remarks>
 public sealed class PageOrder<TRow> : IPageOrder
@@ -144,7 +134,9 @@ public sealed class PageOrder<TRow> : IPageOrder
     /// <inheritdoc />
     public bool Accepts(string cursor) => TryRead(cursor, out _);
 
-    /// <summary>The query of one page, with one row more than the page has.</summary>
+    /// <summary>
+    /// The query of one page. It reads one row more than the page has, so that the last page says that it is the last.
+    /// </summary>
     /// <param name="rows">The rows of the list.</param>
     /// <param name="page">Which page.</param>
     /// <returns>The query.</returns>
@@ -170,24 +162,35 @@ public sealed class PageOrder<TRow> : IPageOrder
         return ordered.Take(page.Limit + 1);
     }
 
-    /// <summary>The cursor of the page after a row.</summary>
-    /// <param name="row">The last row that the client has.</param>
-    /// <returns>The cursor.</returns>
-    internal string CursorAfter(TRow row)
+    /// <summary>The page, from the rows of <see cref="Select"/>.</summary>
+    /// <param name="read">The rows, and one more when there is one.</param>
+    /// <param name="limit">The most rows on the page.</param>
+    /// <returns>The page, and the cursor when there is another row.</returns>
+    internal PagedResponse<TRow> Page(List<TRow> read, int limit)
     {
-        string[] parts = [_list, .. _keys.Select(key => key.Write(row))];
+        if (read.Count <= limit)
+        {
+            return new PagedResponse<TRow> { Items = read };
+        }
 
-        return Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(parts));
+        read.RemoveAt(limit);
+        string[] parts = [_list, .. _keys.Select(key => key.Write(read[^1]))];
+
+        return new PagedResponse<TRow>
+        {
+            Items = read,
+            NextCursor = Base64Url.EncodeToString(JsonSerializer.SerializeToUtf8Bytes(parts)),
+        };
     }
 
     private bool TryRead(string cursor, [NotNullWhen(true)] out Expression[]? after)
     {
         after = null;
-        string[]? parts;
+        string?[]? parts;
 
         try
         {
-            parts = JsonSerializer.Deserialize<string[]>(Base64Url.DecodeFromChars(cursor));
+            parts = JsonSerializer.Deserialize<string?[]>(Base64Url.DecodeFromChars(cursor));
         }
         catch (Exception malformed) when (malformed is FormatException or JsonException)
         {
@@ -203,7 +206,7 @@ public sealed class PageOrder<TRow> : IPageOrder
 
         for (int i = 0; i < _keys.Length; i++)
         {
-            if (!_keys[i].TryRead(parts[i + 1], out Expression? value))
+            if (parts[i + 1] is not { } text || !_keys[i].TryRead(text, out Expression? value))
             {
                 return false;
             }
@@ -290,16 +293,17 @@ internal sealed class PageKey<TRow, TKey> : PageKey<TRow>
             : Expression.MakeBinary(comparison, key, value);
     }
 
-    internal override string Write(TRow row) => _read(row) switch
-    {
-        DateTimeOffset at => at.ToString("O", CultureInfo.InvariantCulture),
-        IFormattable number => number.ToString(null, CultureInfo.InvariantCulture),
-        TKey text => text.ToString() ?? string.Empty,
-    };
+    internal override string Write(TRow row) => Text(_read(row));
 
+    /// <remarks>
+    /// Only the text that <see cref="Write"/> makes is a key. The database refuses two other texts, and the request would
+    /// end with an error of the server: a time that is not in UTC, and a text with the character U+0000.
+    /// </remarks>
     internal override bool TryRead(string text, [NotNullWhen(true)] out Expression? value)
     {
-        if (!TKey.TryParse(text, CultureInfo.InvariantCulture, out TKey? parsed))
+        if (!TKey.TryParse(text, CultureInfo.InvariantCulture, out TKey? parsed)
+            || Text(parsed) != text
+            || text.Contains('\0', StringComparison.Ordinal))
         {
             value = null;
             return false;
@@ -310,4 +314,11 @@ internal sealed class PageKey<TRow, TKey> : PageKey<TRow>
         value = captured.Body;
         return true;
     }
+
+    private static string Text(TKey key) => key switch
+    {
+        DateTimeOffset time => time.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
+        IFormattable value => value.ToString(null, CultureInfo.InvariantCulture),
+        _ => key.ToString() ?? string.Empty,
+    };
 }
