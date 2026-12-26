@@ -393,15 +393,15 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     about 30 seconds after the job has ended. Before, it wrote one error and gave up. Nobody could sign in until
     somebody restarted it.
   - **Edge node (`kyberware-edge`):** it serves the short links also when it got a request before the job had ended.
-    Before, such an edge node answered `503` for each short link until its next start. In the same way,
-    `POST /v1/resolve-link` of the control plane answered `500`.
-  - **Background workers:** the first run of each worker waits for the tables. Before, it failed, and the next one came
-    only after the interval of the worker. With `geoIpUpdate.enabled=true`, the first download of the GeoIP database
-    could come 6 hours later.
+    Before, such an edge node answered `503` for each short link until its next start, also after a restart of the
+    control plane.
 - **Control plane (`kyberware-control`), start while PostgreSQL does not answer:**
   - The control plane tries again until PostgreSQL answers. Before, it gave up after about 30 seconds. It then did not
     know the instance operator until the next start, unless `KYBERWARE_INSTANCE_TENANT_ID` names it, and the owners of
     the tenant `default` could not manage the tenants.
+  - The first run of each background worker waits until PostgreSQL answers and the tables exist. Before, the worker
+    skipped this run, and the next one came only after its interval, for example 6 hours later for the refresh of the
+    GeoIP database.
   - While the control plane waits, its log gives the reason once, and then every 5 minutes. You do not have to
     restart it. Only a change of the configuration needs a new start, for example a new value of
     `secrets.bootstrapOwnerKey` or `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`.
