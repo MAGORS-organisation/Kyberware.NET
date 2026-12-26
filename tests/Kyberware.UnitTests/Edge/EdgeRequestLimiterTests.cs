@@ -111,6 +111,7 @@ public sealed class EdgeRequestLimiterTests : IDisposable
     [InlineData("GET", "/ab3xk9pq")]
     [InlineData("HEAD", "/ab3xk9pq")]
     [InlineData("POST", "/_dl/consent")]
+    [InlineData("POST", "/_dl/consent/")]
     public async Task AVisit_AsksForTheBanAndForTheLimit_BeforeItWaits(string method, string path)
     {
         (IConnectionMultiplexer redis, MockRedisState state) = MockRedis.Create();
