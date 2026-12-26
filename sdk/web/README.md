@@ -77,6 +77,9 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
 
 ## Privacy
 
+The [consent rules](../../docs/sdk-consent.md) are the same in each SDK. They say what the SDK stores, sends,
+and deletes when the visitor gives or withdraws a consent.
+
 - **Consent:** analytics and attribution consent are separate and default to `false`. A stored
   decision wins over the `consent` passed to `createKyberware`. A different tab that is already open
   uses a new decision only from its next page load.

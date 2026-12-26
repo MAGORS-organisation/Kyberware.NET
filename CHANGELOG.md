@@ -87,8 +87,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- bootstrap -->
 
 - **SDKs:** update the SDKs in your apps and on your website. The ones of `1.0.0-a1` to `1.0.0-a3` continue to work with
-  this version, but only the new ones apply the consent rules on the device. The sections Changed and Fixed have the
-  details.
+  this version, but only the new ones apply all [consent rules](docs/sdk-consent.md) on the device. The sections Changed
+  and Fixed have the details.
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
@@ -141,6 +141,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
+- **Consent rules of the SDKs:** [docs/sdk-consent.md](docs/sdk-consent.md) says what the SDKs store, send, and delete
+  when the user gives or withdraws a consent. The rules are the same for the three SDKs.
+  ([#61](https://github.com/MAGORS-organisation/Kyberware.NET/issues/61))
 - **Android SDK and iOS SDK:** `Kyberware.deleteLocalData()` stops the SDK and deletes everything that it keeps on the
   device, also the installation ID. Call it when the user withdraws a consent that your app needs for this ID. In the
   Android SDK, it has the parameter `context`.
@@ -172,8 +175,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   permitted too. Thus a request without the attribution consent gets no match. The same is true when the tenant, or the
   domain of the link, is in the consent mode `aggregate_only` or `off`. Before, an app got the match back after the user
   withdrew the consent.
-  - The match stays stored until you erase the installation, and the answer is not final (`expires_in` is not zero). When
-    the user gives the consent again, the answer has the match again.
+  - The match stays stored until you erase the installation, and the answer is not final (`expires_in` is not zero).
+    When the user gives the consent again, the answer has the match again.
   - The SDKs of `1.0.0-a1` to `1.0.0-a3` continue to work, because they know this answer. An app with one of these iOS
     SDKs gets no match back after a withdrawal. The Android SDKs of these versions keep the match on the device, so
     update them.
@@ -266,11 +269,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 - **Android SDK:** when the user withdraws the attribution consent, the SDK now deletes the stored match and the install
   referrer. Before, it kept both, and `resolve()` continued to give the match.
-- **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on the
-  device again.
+- **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on
+  the device again.
 - **Android SDK and iOS SDK:**
-  - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match stayed
-    for 30 days, and the install was not matched.
+  - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
+    stayed for 30 days, and the install was not matched.
   - An app that gives the consent only in the configuration kept the match and the events of an earlier start after a
     withdrawal, and sent these events.
   - When the storage of the device was full, the SDK could forget a withdrawal at the next start.

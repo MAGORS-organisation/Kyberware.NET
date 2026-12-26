@@ -101,6 +101,9 @@ paths.
 
 ## Privacy
 
+The [consent rules](../../docs/sdk-consent.md) are the same in each SDK. They say what the SDK stores, sends,
+and deletes when the user gives or withdraws a consent.
+
 - **Consent:** pass each decision of the user to `Kyberware.setConsent(...)`. When this call returns, the
   data of a withdrawn consent is deleted on the device.
 - **Events:** every event other than `link_open` is dropped at `track` time until analytics consent
