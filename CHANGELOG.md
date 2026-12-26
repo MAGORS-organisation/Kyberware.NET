@@ -234,7 +234,15 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- load-gate -->
 
-<!-- upgrade-tests -->
+- **Documentation (`README.md`), upgrade with Docker Compose:** the procedure now moves your changes from
+  `docker-compose.yml` to `docker-compose.override.yml` first, and then makes the backup. Before, the
+  backup was the first step, and it did not have these changes. An installation that you restored from it
+  used the default values. For example, it deleted the click events that are older than 30 days. If you have
+  such a backup, write your changes into `docker-compose.override.yml` before you start the stack from it.
+- **Documentation (`README.md`), restore of the database:** the step that starts PostgreSQL now waits until
+  PostgreSQL is ready (`docker compose up -d --wait postgres`). Before, the next command could fail when you
+  ran it immediately, because a new database needs some seconds for its first start. If you have a script
+  with these commands, add `--wait`.
 
 <!-- manuals -->
 
