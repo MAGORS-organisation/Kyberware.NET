@@ -172,7 +172,7 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         using HttpResponseMessage response = await key.PostRawAsync(
             client,
             "/v1/resolve",
-            $$"""{"install_id": "{{installId}}", "platform": "ios", "consent": {"analytics": true, "attribution": true}}""",
+            $$$"""{"install_id": "{{{installId}}}", "platform": "ios", "consent": {"analytics": true, "attribution": true}}""",
             Ct);
         using JsonDocument answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
