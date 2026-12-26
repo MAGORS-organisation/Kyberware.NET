@@ -14,7 +14,7 @@ import type { DevicePlatform, KyberwareEvent, KyberwareEventType, MatchType, Res
  */
 
 // ---------------------------------------------------------------------------------------
-// Problem types (RFC 9457) — the subset the SDK plane can answer with, from ProblemCodes.cs
+// Problem types (RFC 9457) — the ones that the routes of the SDKs answer with, from ProblemCodes.cs
 // ---------------------------------------------------------------------------------------
 
 /**
@@ -24,11 +24,13 @@ import type { DevicePlatform, KyberwareEvent, KyberwareEventType, MatchType, Res
  */
 export const PROBLEM_CODES = {
   validationFailed: 'validation-failed',
+  payloadTooLarge: 'payload-too-large',
   rateLimited: 'rate-limited',
   unauthorized: 'unauthorized',
   forbidden: 'forbidden',
   claimCodeInvalid: 'claim-code-invalid',
   dependencyUnavailable: 'dependency-unavailable',
+  internalError: 'internal-error',
 } as const;
 
 /**
