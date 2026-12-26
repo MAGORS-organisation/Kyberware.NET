@@ -28,7 +28,7 @@ public static class ProblemCodes
     /// <summary>The target URL failed the safety policy.</summary>
     public const string UnsafeTarget = Base + "unsafe-target";
 
-    /// <summary>A rate limit or quota was exceeded. Carries <c>Retry-After</c>.</summary>
+    /// <summary>A rate limit was exceeded. Carries <c>Retry-After</c>.</summary>
     public const string RateLimited = Base + "rate-limited";
 
     /// <summary>The routing rule set has no default rule, so it cannot be stored.</summary>
@@ -96,10 +96,13 @@ public static class ProblemCodes
     /// </summary>
     public const string AppTaken = Base + "app-taken";
 
-    /// <summary>The API key has no more room: the tenant has as many of these resources as it can have.</summary>
+    /// <summary>The tenant already has as many of these resources as it can have.</summary>
     public const string QuotaExceeded = Base + "quota-exceeded";
 
-    /// <summary>The addressed resource, or the path, does not exist.</summary>
+    /// <summary>
+    /// The addressed resource does not exist. For a path that the server does not have, the extension <c>reason</c> is
+    /// <c>unknown_path</c>.
+    /// </summary>
     public const string NotFound = Base + "not-found";
 
     /// <summary>The path does not accept this method. The <c>Allow</c> header has the permitted methods.</summary>

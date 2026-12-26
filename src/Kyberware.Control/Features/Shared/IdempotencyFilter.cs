@@ -407,7 +407,7 @@ internal sealed class IdempotencyFilter : IEndpointFilter
     /// <param name="key">The key, when one was presented.</param>
     /// <param name="malformed">A problem document when the header is present but unusable.</param>
     /// <returns><see langword="true"/> when a usable key was presented.</returns>
-    private static bool TryReadKey(HttpRequest request, out string key, out IResult? malformed)
+    internal static bool TryReadKey(HttpRequest request, out string key, out IResult? malformed)
     {
         key = string.Empty;
         malformed = null;
@@ -605,8 +605,10 @@ internal sealed class IdempotencyBufferingMiddleware
 
         if (ShouldBuffer(context.Request))
         {
-            // The server counts a chunked body too, so that a body without a length gets the same answer.
-            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
+            // The server counts a chunked body too, so that a body without a length gets the same answer. A route
+            // with a smaller limit keeps it.
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size
+                && size.MaxRequestBodySize is null or > MaxBufferedBodyBytes)
             {
                 size.MaxRequestBodySize = MaxBufferedBodyBytes;
             }

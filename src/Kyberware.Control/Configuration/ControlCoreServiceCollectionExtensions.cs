@@ -144,11 +144,11 @@ public static class ControlCoreServiceCollectionExtensions
     /// and renaming their keys would corrupt them.
     /// </para>
     /// <para>
-    /// Reading is strict about the syntax. Property matching is case sensitive, trailing commas and
-    /// comments are refused and the depth is capped, so a hostile payload cannot exhaust the stack.
-    /// A member that the contract does not have is ignored, so a typo in a client integration drops a
-    /// field without an error. <c>docs/api-stability.md</c> plans the refusal for <c>1.0.0-b1</c>
-    /// (change 2).
+    /// Reading is strict. Property matching is case sensitive, trailing commas and comments are refused
+    /// and the depth is capped, so a hostile payload cannot exhaust the stack. An unknown member, a
+    /// member that is there two times, and a time without an offset are refused too, because each of them
+    /// would change the result without a sign. The SDK routes have a reader of their own: it ignores an
+    /// unknown member, because an app can be newer than the server.
     /// </para>
     /// </remarks>
     private static void AddWireFormat(IServiceCollection services)
@@ -178,7 +178,6 @@ public static class ControlCoreServiceCollectionExtensions
         // A lost PostgreSQL is a 503 with Retry-After, never a 500. Registered ahead of the
         // problem-details fallback, which handles everything this one declines.
         services.AddExceptionHandler<DependencyUnavailableExceptionHandler>();
-        services.AddExceptionHandler<RefusedTextExceptionHandler>();
 
         services.AddProblemDetails(static options => options.CustomizeProblemDetails =
             static context => KyberwareProblem.Complete(context.HttpContext, context.ProblemDetails));
@@ -291,9 +290,8 @@ public static class ControlCoreServiceCollectionExtensions
                     Description =
                         "Link, domain, application, tenant and credential management, plus "
                         + "attribution and analytics reporting. Errors are RFC 9457 problem "
-                        + "documents. The type member of most errors is one of the stable identifiers "
-                        + "documented at " + ProblemCodes.Base + ". Some errors, for example 401 and "
-                        + "403, have a type of RFC 9110. Most writes accept an Idempotency-Key "
+                        + "documents. The type member is one of the stable identifiers documented at "
+                        + ProblemCodes.Base + ". Most writes accept an Idempotency-Key "
                         + "header: the same key with the same body replays the stored response, and "
                         + "the same key with a different body is a conflict. Requests that issue an "
                         + "API key or an SDK key are never replayed, because the secret is shown "

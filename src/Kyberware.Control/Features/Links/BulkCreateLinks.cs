@@ -375,18 +375,9 @@ public static class BulkCreateLinks
         IdempotencyStore idempotency,
         CancellationToken cancellationToken)
     {
-        if (!http.Request.Headers.TryGetValue(
-                IdempotencyFilter.HeaderName,
-                out Microsoft.Extensions.Primitives.StringValues values))
+        if (!IdempotencyFilter.TryReadKey(http.Request, out string key, out IResult? malformed))
         {
-            return BulkReservation.None;
-        }
-
-        string key = values.ToString().Trim();
-
-        if (key.Length == 0)
-        {
-            return BulkReservation.None;
+            return malformed is null ? BulkReservation.None : new BulkReservation(null, string.Empty, malformed);
         }
 
         const string endpoint = "POST /api/v1/links/bulk";
@@ -448,7 +439,7 @@ public static class BulkCreateLinks
     /// <summary>The idempotency reservation held by a running batch.</summary>
     /// <param name="Key">The presented key, or <see langword="null"/> when none was.</param>
     /// <param name="Endpoint">The route the key was reserved against.</param>
-    /// <param name="Replay">A result to return instead of running, when the key has been seen.</param>
+    /// <param name="Replay">A result to return instead of running, when the key has been seen or is not valid.</param>
     private sealed record BulkReservation(string? Key, string Endpoint, IResult? Replay)
     {
         /// <summary>A batch that carries no idempotency key.</summary>

@@ -1,0 +1,62 @@
+using System.Text.Json;
+
+using Kyberware.Control.Infrastructure;
+
+using Xunit;
+
+namespace Kyberware.UnitTests.Control;
+
+/// <summary>
+/// A time of a request names one instant. Without <c>Z</c> and without an offset it would name a different one on each
+/// server, because .NET reads it in the time zone of the server.
+/// </summary>
+public sealed class Rfc3339Tests
+{
+    [Theory]
+    [InlineData("2026-12-24T18:00:00Z", "2026-12-24T18:00:00.0000000+00:00")]
+    [InlineData("2026-12-24T18:00:00+01:00", "2026-12-24T17:00:00.0000000+00:00")]
+    [InlineData("2026-12-24T18:00:00-05:30", "2026-12-24T23:30:00.0000000+00:00")]
+    [InlineData("2026-12-24T18:00:00.5Z", "2026-12-24T18:00:00.5000000+00:00")]
+    [InlineData("2026-12-24T18:00:00.1234567+01:00", "2026-12-24T17:00:00.1234567+00:00")]
+    public void ATimeWithAnOffset_IsRead(string text, string expected)
+    {
+        Assert.True(Rfc3339.TryParse(text, out DateTimeOffset time));
+        Assert.Equal(expected, time.ToString("O"));
+        Assert.Equal(time, JsonSerializer.Deserialize<DateTimeOffset>("\"" + text + "\"", ControlCore.Json));
+    }
+
+    [Theory]
+    [InlineData("2026-12-24T18:00:00")]
+    [InlineData("2026-12-24T18:00:00.123456")]
+    [InlineData("2026-12-24T18:00")]
+    [InlineData("2026-12-24T18:00Z")]
+    [InlineData("2026-12-24")]
+    [InlineData("2026-12-24 18:00:00Z")]
+    [InlineData("2026-12-24T18:00:00 01:00")] // A plus sign that is not encoded in a query string.
+    [InlineData("2026-12-24T18:00:00+0100")]
+    [InlineData("2026-12-24T18:00:00+01")]
+    [InlineData("2026-12-24T25:00:00Z")]
+    [InlineData("12/24/2026")]
+    [InlineData("12/24/2026 18:00:00 +01:00")]
+    [InlineData("Thu, 24 Dec 2026 18:00:00 GMT")]
+    [InlineData("1766599200")]
+    [InlineData(" 2026-12-24T18:00:00Z")]
+    [InlineData("")]
+    public void EachOtherText_IsRefused(string text)
+    {
+        Assert.False(Rfc3339.TryParse(text, out _));
+
+        JsonException refusal = Assert.Throws<JsonException>(
+            () => JsonSerializer.Deserialize<DateTimeOffset?>("\"" + text + "\"", ControlCore.Json));
+        Assert.Equal(Rfc3339.Expected, refusal.Message);
+    }
+
+    [Fact]
+    public void AnAnswer_HasTheSameFormAsBefore()
+    {
+        DateTimeOffset time = new(2026, 12, 24, 18, 0, 0, 120, TimeSpan.Zero);
+
+        Assert.Equal(JsonSerializer.Serialize(time), JsonSerializer.Serialize(time, ControlCore.Json));
+        Assert.Equal("null", JsonSerializer.Serialize<DateTimeOffset?>(null, ControlCore.Json));
+    }
+}

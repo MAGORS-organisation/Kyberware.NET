@@ -4,8 +4,8 @@ using System.Text.Json.Serialization;
 namespace Kyberware.Control.Infrastructure;
 
 /// <summary>
-/// Reads a time of a request. A time without <c>Z</c> and without an offset is refused, because .NET would read it in
-/// the time zone of the server.
+/// Reads a time of a request. A time without <c>Z</c> and without an offset is refused, because it names a different
+/// instant on two servers with different time zones.
 /// </summary>
 internal static class Rfc3339
 {
@@ -18,28 +18,27 @@ internal static class Rfc3339
     /// <param name="text">The text of the request.</param>
     /// <param name="time">The time, in UTC.</param>
     /// <returns><see langword="true"/> when the text names one instant.</returns>
-    internal static bool TryParse(string? text, out DateTimeOffset time)
-    {
-        // K also accepts a text that ends after the seconds, so the end is checked here.
-        bool hasOffset = text is { Length: > 6 } && (text[^1] == 'Z' || text[^6] is '+' or '-');
-
-        return DateTimeOffset.TryParseExact(
+    internal static bool TryParse(string? text, out DateTimeOffset time) =>
+        DateTimeOffset.TryParseExact(
             text,
             Formats,
             CultureInfo.InvariantCulture,
-            DateTimeStyles.AdjustToUniversal,
-            out time) && hasOffset;
-    }
+            DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+            out time)
+        && HasOffset(text); // Without this line, a time without an offset is UTC, in a body and in a query string.
+
+    /// <summary>Whether the text ends with <c>Z</c>, <c>+hh:mm</c> or <c>-hh:mm</c>.</summary>
+    private static bool HasOffset(string? text) => text is { Length: > 6 } && (text[^1] == 'Z' || text[^6] is '+' or '-');
 }
 
-/// <summary>Reads the times in the body of a request with <see cref="Rfc3339"/>.</summary>
+/// <summary>Reads the times in the body of a request with <see cref="Rfc3339"/>, and writes a time as .NET does.</summary>
 internal sealed class Rfc3339Converter : JsonConverter<DateTimeOffset>
 {
     /// <inheritdoc />
     public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
         reader.TokenType == JsonTokenType.String && Rfc3339.TryParse(reader.GetString(), out DateTimeOffset time)
             ? time
-            : throw new JsonException();
+            : throw new JsonException(Rfc3339.Expected);
 
     /// <inheritdoc />
     public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options)

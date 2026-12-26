@@ -1,7 +1,5 @@
-using Kyberware.Domain.Contracts;
-
 using Kyberware.Control.Infrastructure;
-
+using Kyberware.Domain.Contracts;
 using Microsoft.AspNetCore.Http;
 
 namespace Kyberware.Control.Features.Shared;
