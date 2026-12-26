@@ -106,8 +106,8 @@ public static class AttributionEndpointExtensions
                 + "a slug that does not exist (20 of 600), and the link_open events of /v1/events count too. After these, "
                 + "each call of the network is refused until the minute is over. The network limit applies only to public "
                 + "caller addresses. A server that relays SDK calls from one address shares it across all its users and "
-                + "has to raise it. With 0, each holder of an SDK key can test slugs without a limit. Each refusal is a "
-                + "429 with Retry-After.")
+                + "has to raise it. With 0, each person who has an SDK key can test any number of slugs. Each refusal is "
+                + "a 429 with Retry-After.")
             .Accepts<ResolveLinkRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)

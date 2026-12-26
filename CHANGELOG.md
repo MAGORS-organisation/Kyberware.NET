@@ -117,11 +117,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-- **Limits of the SDK routes:** the Compose file of `1.0.0-a3` does not read the three new variables. If you changed
-  the limits, set `Kyberware__RateLimits__ResolvePerNetworkPerMinute` and
-  `Kyberware__RateLimits__EventsPerNetworkPerMinute` for `kyberware-control` in `docker-compose.override.yml`. With
-  Helm, `helm rollback` needs no step. If you install the old chart with your own values file, first remove
-  `control.config.rateLimits`, because the old chart does not accept it.
+- **Rate limits:** `1.0.0-a3` permits a multiple of each limit again (see "exact rate limits" in the section Changed).
+  Its Compose file does not read the three new variables. If you changed these limits, set
+  `Kyberware__RateLimits__ResolvePerNetworkPerMinute` and `Kyberware__RateLimits__EventsPerNetworkPerMinute` for
+  `kyberware-control` in `docker-compose.override.yml`. With Helm, `helm rollback` needs no step. If you install the
+  old chart with your own values file, first remove `control.config.rateLimits`, because the old chart does not
+  accept it.
 - **Consent mode `off` of a domain:** `1.0.0-a3` again stores a `link_open` with a URL on this domain, without link and
   URL, when no short link has the slug, when the domain is switched off, or when the URL has no slug.
 
@@ -152,7 +153,7 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE` (600), `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE` (600), and
   `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` (6,000). With Helm, set `control.config.rateLimits`. The value 0
   switches a limit off. For a server that relays calls, raise the values and do not use 0: without the limit of
-  `/v1/resolve-link`, each person who has an SDK key can test slugs as fast as they want.
+  `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
 
 <!-- bootstrap -->
 

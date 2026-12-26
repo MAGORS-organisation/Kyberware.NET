@@ -233,7 +233,7 @@ public sealed class AttributionRateLimitOptions
     /// client can test slugs. So at most one of <see cref="LinkResolvesPerUnknownSlug"/> calls can name a slug that does
     /// not exist: 20 of 600 per minute, as at the edge node. After these, the network gets no answer until the minute is
     /// over. The <c>link_open</c> events of <c>/v1/events</c> count for the same budget. With <c>0</c>, there is no budget
-    /// either, and each holder of an SDK key can test slugs without a limit.
+    /// either, and each person who has an SDK key can test any number of slugs.
     /// </remarks>
     public int LinkResolvePerNetworkPerMinute { get; set; } = 600;
 
