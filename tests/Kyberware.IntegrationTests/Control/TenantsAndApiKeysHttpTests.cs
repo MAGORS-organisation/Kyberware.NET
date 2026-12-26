@@ -410,9 +410,40 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using JsonDocument active = JsonDocument.Parse(await hidden.Content.ReadAsStringAsync(Ct));
         Assert.DoesNotContain(active.RootElement.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetGuid() == keyId);
 
-        using HttpResponseMessage shown = await fixture.Key.GetAsync(client, "/api/v1/api-keys?includeRevoked=true", Ct);
+        using HttpResponseMessage shown = await fixture.Key.GetAsync(client, "/api/v1/api-keys?include_revoked=true", Ct);
         using JsonDocument all = JsonDocument.Parse(await shown.Content.ReadAsStringAsync(Ct));
         Assert.NotEqual(JsonValueKind.Null, FindKey(all.RootElement.GetProperty("items"), keyId).GetProperty("revoked_at").ValueKind);
+    }
+
+    [RequiresDockerFact]
+    public async Task ApiKeys_NullForTheScopes_IsRefused_BecauseAKeyWithoutScopesHasAllRightsOfItsRole()
+    {
+        Fixture fixture = await SeedAsync("keys-null-scopes", asOperator: false);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage refused = await fixture.Key.PostRawAsync(
+            client, "/api/v1/api-keys", """{"name": "Mistake", "role": "owner", "scopes": null}""", Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal("scopes", Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM api_keys WHERE name = 'Mistake'", cancellationToken: Ct));
+
+        // A client that leaves the member out, or sends an empty list, says it on purpose.
+        foreach (string scopes in (string[])["", ", \"scopes\": []"])
+        {
+            using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+                client, "/api/v1/api-keys", "{\"name\": \"Full\", \"role\": \"viewer\"" + scopes + "}", Ct);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
+        Assert.Equal(
+            2L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM api_keys WHERE name = 'Full' AND scopes = '{}'", cancellationToken: Ct));
     }
 
     [RequiresDockerFact]

@@ -128,7 +128,7 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         Assert.True(lines[0].RootElement.GetProperty("ok").GetBoolean());
         Assert.True(lines[1].RootElement.GetProperty("ok").GetBoolean());
         Assert.False(lines[2].RootElement.GetProperty("ok").GetBoolean());
-        Assert.Equal(ProblemCodes.RateLimited, lines[2].RootElement.GetProperty("error").GetString());
+        Assert.Equal(ProblemCodes.PayloadTooLarge, lines[2].RootElement.GetProperty("error").GetString());
         Assert.Contains("maximum of 2 rows", lines[2].RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
 
         Assert.Equal(
@@ -150,19 +150,29 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
             "\n",
             "this is not a link",
             """{"ref": "empty", "link": null}""",
-            Row("good", fixture.DomainId, null));
+            Row("good", fixture.DomainId, null),
+            Row("unknown", fixture.DomainId, "\"Tags\": []"),
+            """{"ref": "incomplete"}""");
 
         using HttpResponseMessage response = await PostBatchAsync(fixture.Key, client, batch, idempotencyKey: null);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         IReadOnlyList<JsonDocument> lines = await LinesOf(response);
-        Assert.Equal(3, lines.Count);
+        Assert.Equal(5, lines.Count);
         Assert.False(lines[0].RootElement.GetProperty("ok").GetBoolean());
         Assert.Equal(ProblemCodes.ValidationFailed, lines[0].RootElement.GetProperty("error").GetString());
+        Assert.Equal("body: The body is not valid JSON.", lines[0].RootElement.GetProperty("detail").GetString());
         Assert.False(lines[1].RootElement.GetProperty("ok").GetBoolean());
         Assert.Equal("empty", lines[1].RootElement.GetProperty("ref").GetString());
         Assert.Contains("no link definition", lines[1].RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.True(lines[2].RootElement.GetProperty("ok").GetBoolean());
+
+        // The row names the member, and not the .NET type that has no such member.
+        Assert.Equal(ProblemCodes.ValidationFailed, lines[3].RootElement.GetProperty("error").GetString());
+        Assert.Equal(
+            "link.Tags: This member does not exist. The names of all members are in snake_case.",
+            lines[3].RootElement.GetProperty("detail").GetString());
+        Assert.Equal("link: This member is required.", lines[4].RootElement.GetProperty("detail").GetString());
 
         foreach (JsonDocument line in lines)
         {
@@ -219,6 +229,33 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         Assert.Equal(
             0L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events WHERE link_id = $1", [id], Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task Simulate_WithAPlatformOrChannelThatDoesNotExist_ListsTheNames()
+    {
+        // Before, the simulation took each other text for an unknown client, and the answer looked correct.
+        Fixture fixture = await SeedAsync("simulate-names");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        long id = await CreateRoutedLinkAsync(fixture, client, "named");
+
+        using HttpResponseMessage asked = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=iphone&channel=tiktok", Ct);
+        using HttpResponseMessage posted = await fixture.Key.PostRawAsync(
+            client, LinkPath(id) + "/simulate", """{"platform": "iphone", "channel": "tiktok"}""", Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[asked, posted])
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+            JsonElement errors = problem.RootElement.GetProperty("errors");
+            Assert.Contains("ios", errors.GetProperty("platform")[0].GetString(), StringComparison.Ordinal);
+            Assert.Contains("in_app_tiktok", errors.GetProperty("channel")[0].GetString(), StringComparison.Ordinal);
+        }
+
+        // "unknown" is a name too: a rule can ask for a client that nobody could recognise.
+        using HttpResponseMessage unknown = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=unknown&channel=IN_APP_FB", Ct);
+        Assert.Equal(HttpStatusCode.OK, unknown.StatusCode);
     }
 
     [RequiresDockerFact]

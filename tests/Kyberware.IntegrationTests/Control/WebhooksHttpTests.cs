@@ -77,7 +77,7 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         string listBody = await listed.Content.ReadAsStringAsync(Ct);
         Assert.DoesNotContain(secret, listBody, StringComparison.Ordinal);
         using JsonDocument list = JsonDocument.Parse(listBody);
-        JsonElement item = Assert.Single(list.RootElement.EnumerateArray());
+        JsonElement item = Assert.Single(list.RootElement.GetProperty("items").EnumerateArray());
         Assert.Equal(id, item.GetProperty("id").GetGuid());
         Assert.Equal(Destination, item.GetProperty("url").GetString());
     }
@@ -141,7 +141,7 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
 
         // The CLI client branches on this type.
         using JsonDocument problem = JsonDocument.Parse(await third.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(ProblemCodes.RateLimited, problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal(ProblemCodes.QuotaExceeded, problem.RootElement.GetProperty("type").GetString());
         Assert.Equal(
             2L,
             await Sql.ScalarAsync<long>(
@@ -163,14 +163,27 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         using HttpClient client = fixture.Host.CreateDirectClient();
         _ = await Sql.ExecuteAsync(Database.DataSource, "ALTER TABLE signing_keys RENAME TO signing_keys_away", cancellationToken: Ct);
 
-        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
-            client,
-            "/api/v1/webhooks",
-            """{"url": "https://example.com/hooks", "event_types": ["link.quarantined"]}""",
-            Ct);
+        foreach (string accept in (string[])["application/json", "text/html"])
+        {
+            using HttpResponseMessage response = await fixture.Key.SendRawAsync(
+                client,
+                HttpMethod.Post,
+                "/api/v1/webhooks",
+                """{"url": "https://example.com/hooks", "event_types": ["link.quarantined"]}""",
+                new Dictionary<string, string>(StringComparer.Ordinal) { ["Accept"] = accept },
+                Ct);
+
+            // The answer comes from the exception handler. It has the headers of each other answer, and it does not say
+            // what failed.
+            Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
+            using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(ProblemCodes.InternalError, problem.RootElement.GetProperty("type").GetString());
+            Assert.DoesNotContain("signing_keys", problem.RootElement.GetRawText(), StringComparison.Ordinal);
+            Assert.Equal(["1"], response.Headers.GetValues("Kyberware-Api-Version"));
+            Assert.Equal(["nosniff"], response.Headers.GetValues("X-Content-Type-Options"));
+        }
 
         // Only the answer shows the secret. A subscription without an answer has a secret that nobody knows.
-        Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
         Assert.Equal(
             0L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM webhook_subscriptions", cancellationToken: Ct));
@@ -433,10 +446,10 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
             Ct);
         Assert.Equal(HttpStatusCode.NoContent, quarantined.StatusCode);
 
-        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/webhooks/deliveries?includePayload=true", Ct);
+        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/webhooks/deliveries?include_payload=true", Ct);
         Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
         using JsonDocument document = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct));
-        JsonElement delivery = Assert.Single(document.RootElement.EnumerateArray());
+        JsonElement delivery = Assert.Single(document.RootElement.GetProperty("items").EnumerateArray());
         Assert.Equal(interested, delivery.GetProperty("subscription_id").GetGuid());
         Assert.Equal("link.quarantined", delivery.GetProperty("event_type").GetString());
         Assert.Equal("pending", delivery.GetProperty("status").GetString());
@@ -452,9 +465,12 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
                 [indifferent],
                 Ct));
 
-        using HttpResponseMessage filtered = await fixture.Key.GetAsync(client, "/api/v1/webhooks/deliveries?subscriptionId=" + indifferent.ToString(), Ct);
+        using HttpResponseMessage filtered = await fixture.Key.GetAsync(client, "/api/v1/webhooks/deliveries?subscription_id=" + indifferent.ToString(), Ct);
         using JsonDocument none = JsonDocument.Parse(await filtered.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(0, none.RootElement.GetArrayLength());
+        Assert.Equal(0, none.RootElement.GetProperty("items").GetArrayLength());
+
+        using HttpResponseMessage plain = await fixture.Key.GetAsync(client, "/api/v1/webhooks/deliveries", Ct);
+        Assert.DoesNotContain("payload", await plain.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [RequiresDockerFact]
@@ -738,14 +754,16 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         using HttpResponseMessage again = await fixture.Key.DeleteAsync(client, "/api/v1/webhooks/" + id.ToString(), Ct);
         Assert.Equal(HttpStatusCode.NoContent, again.StatusCode);
 
+        // The list has a removed subscription only when the client asks for it.
         using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/webhooks", Ct);
         using JsonDocument list = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct));
-        JsonElement inactive = Assert.Single(list.RootElement.EnumerateArray());
-        Assert.False(inactive.GetProperty("is_active").GetBoolean());
+        Assert.Equal(0, list.RootElement.GetProperty("items").GetArrayLength());
 
-        using HttpResponseMessage active = await fixture.Key.GetAsync(client, "/api/v1/webhooks?onlyActive=true", Ct);
-        using JsonDocument activeList = JsonDocument.Parse(await active.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(0, activeList.RootElement.GetArrayLength());
+        using HttpResponseMessage all = await fixture.Key.GetAsync(client, "/api/v1/webhooks?include_deleted=true", Ct);
+        using JsonDocument allList = JsonDocument.Parse(await all.Content.ReadAsStringAsync(Ct));
+        JsonElement removed = Assert.Single(allList.RootElement.GetProperty("items").EnumerateArray());
+        Assert.Equal(id, removed.GetProperty("id").GetGuid());
+        Assert.False(removed.GetProperty("is_active").GetBoolean());
     }
 
     private static async Task<Guid> CreateSubscriptionAsync(Fixture fixture, HttpClient client, string url, params string[] eventTypes)
@@ -765,13 +783,13 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
 
     private static async Task<IReadOnlyList<OutboxRow>> OutboxAsync(Fixture fixture, HttpClient client)
     {
-        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/webhooks/deliveries?includePayload=true", Ct);
+        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/webhooks/deliveries?include_payload=true", Ct);
         Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
         using JsonDocument document = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct));
 
         return
         [
-            .. document.RootElement.EnumerateArray().Select(delivery => new OutboxRow(
+            .. document.RootElement.GetProperty("items").EnumerateArray().Select(delivery => new OutboxRow(
                 delivery.GetProperty("subscription_id").GetGuid(),
                 delivery.GetProperty("event_type").GetString()!,
                 delivery.GetProperty("status").GetString()!,

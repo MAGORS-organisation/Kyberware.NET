@@ -131,7 +131,7 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         ["one webhook delivery is replayed"] = new(AuditActions.WebhookDeliveryReplayed, static async c =>
             await Post("/api/v1/webhooks/deliveries/" + (await DeadDeliveryAsync(c)).Id + "/replay")),
         ["the dead webhook deliveries are replayed"] = new(AuditActions.WebhookDeliveryReplayed, static async c =>
-            await Post("/api/v1/webhooks/deliveries/replay-dead?subscriptionId=" + (await DeadDeliveryAsync(c)).SubscriptionId)),
+            await Post("/api/v1/webhooks/deliveries/replay-dead?subscription_id=" + (await DeadDeliveryAsync(c)).SubscriptionId)),
 
         ["a link is reported"] = new("abuse_report.received", static async c =>
         {
