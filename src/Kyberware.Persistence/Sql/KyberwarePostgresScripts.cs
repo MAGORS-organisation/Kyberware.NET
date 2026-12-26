@@ -409,10 +409,11 @@ internal static class KyberwarePostgresScripts
 
             IF partman_schema IS NULL THEN
                 RAISE WARNING
-                    'pg_partman is not installed, so click_events and sdk_events partitions will be '
-                    'maintained by kyberware_click_events_maintain(7, 180) and kyberware_sdk_events_maintain(7, 180) '
-                    'instead. Schedule both daily (cron, pg_cron or the Kyberware maintenance worker), or '
-                    'install pg_partman and re-run this migration to hand the tables over to it.';
+                    'pg_partman is not installed, so functions of Kyberware create and drop the partitions of '
+                    'click_events and sdk_events. The control plane calls them while its rollup and retention '
+                    'workers run. If they do not run, schedule kyberware_click_events_maintain(7, 180) and '
+                    'kyberware_sdk_events_maintain(7, 180) daily (cron or pg_cron) with the role that owns the '
+                    'tables, or install pg_partman and re-run this migration to hand the tables over to it.';
                 PERFORM kyberware_click_events_maintain(7, 180);
                 PERFORM kyberware_sdk_events_maintain(7, 180);
                 RETURN;

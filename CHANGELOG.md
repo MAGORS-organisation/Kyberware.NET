@@ -31,11 +31,15 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- api-contract -->
 
 - **A PostgreSQL role of your own for the control plane:** do this step only if `kyberware-control` signs in
-  to PostgreSQL with a different role than `migrate`. This role owns the analytics tables, and the database
-  migration then ends with the error `must be owner of function kyberware_platform_of`. As a superuser, run
-  `REASSIGN OWNED BY <role of the control plane> TO <role of migrate>;` in the database of Kyberware
-  immediately before the upgrade. Then give the control plane this role as "Database Roles" in `README.md`
-  describes.
+  to PostgreSQL with a different role than `migrate`. The control plane made the analytics tables, so they
+  belong to this role, and the database migration ends with an error that has the words `must be owner of` or
+  `REASSIGN OWNED BY`.
+  1. Name the role in the configuration, as "Database Roles" in `README.md` describes: the migration gives the
+     control plane its rights only when it knows the role.
+  2. Immediately before the upgrade, sign in to the database of Kyberware as a superuser, and run
+     `REASSIGN OWNED BY <role of the control plane> TO <role of migrate>;`. If your managed service has no
+     superuser, use an administrator, and first run
+     `GRANT <role of the control plane>, <role of migrate> TO CURRENT_USER;`.
 
 <!-- limits -->
 
@@ -60,7 +64,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- api-contract -->
 
 - **Bundled PostgreSQL of the Helm chart:** its pod restarts one time during the upgrade, because the chart
-  adds a volume to it.
+  adds a volume to it. Until PostgreSQL is ready again, the API and the short links that are not in a cache do
+  not answer.
 
 <!-- limits -->
 
@@ -87,7 +92,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
   services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
   describes. A person who takes control of an edge node can then not read keys, installations or clicks, and
-  cannot change a short link.
+  cannot change a short link. If the edge nodes read from a replica, this is only true when they use their own
+  role for the replica too. With the bundled PostgreSQL of the Helm chart, the API and the short links that are
+  not in a cache do not answer for some minutes during this change.
 
 <!-- limits -->
 
@@ -111,12 +118,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-- **Database roles:** `1.0.0-a3` uses one PostgreSQL role for all services again. The new variables in
-  `deploy/.env` then have no effect, and you can keep them. `helm rollback` needs no step. But if your
-  `docker-compose.override.yml` gives the services roles of their own (external PostgreSQL server), first set
-  the role that owns the tables for `kyberware-control` and `kyberware-edge` again. With a role of its own, the
-  control plane of `1.0.0-a3` does not compute the statistics and does not delete old events, and the edge node
-  shows no claim code.
+- **Database roles:** `1.0.0-a3` works with the new database, so you do not need the backup from before the
+  upgrade. It uses one PostgreSQL role for all services again. The new variables in `deploy/.env` then have no
+  effect, and you can keep them. `helm rollback` needs no step. But if your `docker-compose.override.yml` gives
+  the services roles of their own (external PostgreSQL server), first set the role that owns the tables for
+  `kyberware-control` and `kyberware-edge` again. With a role of its own, the control plane of `1.0.0-a3` does not
+  compute the statistics and does not delete old events, and the edge node shows no claim code.
 
 <!-- limits -->
 
@@ -143,16 +150,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Database roles for the services** (#23): the edge node and the control plane can sign in to PostgreSQL with
   roles that have only the necessary rights. The edge node reads short links, domains, apps and tenants, and
   writes clicks and claim codes. The control plane cannot change the schema, and cannot change or delete an
-  entry of the audit log. The database migration gives both roles their rights at each run, and with Docker
-  Compose it also creates them.
+  entry of the audit log. The database migration gives both roles exactly these rights at each run, and takes
+  each other right on the tables away from them. With Docker Compose, it also creates the roles.
   - Docker Compose: `KYBERWARE_CONTROL_DB_USER`, `KYBERWARE_CONTROL_DB_PASSWORD`, `KYBERWARE_EDGE_DB_USER` and
     `KYBERWARE_EDGE_DB_PASSWORD`. They need the `deploy/docker-compose.yml` of this release.
   - Helm: `externalPostgres.controlConnectionString` and `externalPostgres.edgeConnectionString`, or
     `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString` with an
     existing Secret. For the bundled PostgreSQL: `postgresql.auth.controlPassword` and
     `postgresql.auth.edgePassword`.
-  - `README.md` has the procedures for Docker Compose and for an external PostgreSQL server, and it says how to
-    use PgBouncer.
+  - `README.md` has the procedures for Docker Compose, for an external PostgreSQL server, and for the bundled
+    PostgreSQL of the Helm chart. It also says how to use a read replica and PgBouncer.
 
 <!-- limits -->
 
@@ -183,7 +190,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   each start, and its PostgreSQL role had to own them. The log events 6302, 6500 and 6501 of the control plane do
   not exist anymore.
 - **Restore of a backup:** `pg_restore` needs the option `--no-privileges`, because the roles of the services do
-  not exist on a new server yet. `README.md` has the new command.
+  not exist on a new server yet. `README.md` has the new command. The option also omits the rights of the roles
+  that you made yourself, for example for ClickHouse. After the restore, give them their rights again.
 
 <!-- limits -->
 
@@ -255,7 +263,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Daily partitions:** one event with an impossible time in the database, for example `infinity`, stopped the
+  creation of new partitions, and the control plane then did not remove old network prefixes and old statistics.
+  Such an event now stays in the default partition and has no other effect. When the events of many days are in the
+  default partition, one run now moves at most 100 days, so that it ends in time. The next runs move the others.
 
 <!-- limits -->
 

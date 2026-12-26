@@ -348,13 +348,14 @@ An installation from before `1.0.0-b1` uses only the first role, for all service
    KYBERWARE_EDGE_DB_USER=kyberware_edge
    KYBERWARE_EDGE_DB_PASSWORD=
    ```
-2. Run `docker compose run --rm migrate`. The services continue to run during this command. Its output must have the line `The edge node uses the role kyberware_edge.` If the command ends with an error, correct `deploy/.env` and run it again.
-3. Run `docker compose up -d`. The short links do not answer until `kyberware-edge` is ready again, usually for some seconds.
-4. **Verification:** Open `https://<your-domain>/readyz`, so that an edge node signs in to PostgreSQL. Then run `docker compose exec -T postgres psql -U kyberware -d kyberware -c "SELECT DISTINCT usename, application_name FROM pg_stat_activity WHERE application_name LIKE 'kyberware-%'"`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values. The application `kyberware-edge` must have the role `kyberware_edge`, and `kyberware-control` must have the role `kyberware_control`. The list can also have `kyberware-analytics`: this is a part of the control plane, and it must have the role `kyberware_control` too.
+2. Make sure that no backup (`pg_dump`) runs until the end of step 4. The migration waits for a running backup, and in step 4 the short links do not answer during this time.
+3. Run `docker compose run --rm migrate`. The services continue to run during this command. Its output must have the line `The edge node uses the role kyberware_edge.` If the command ends with an error, correct `deploy/.env` and run it again.
+4. Run `docker compose up -d`. The short links do not answer until `kyberware-edge` is ready again, usually for some seconds.
+5. **Verification:** Open `https://<your-domain>/readyz`, so that an edge node signs in to PostgreSQL. Then run `docker compose exec -T postgres psql -U kyberware -d kyberware -c "SELECT DISTINCT usename, application_name FROM pg_stat_activity WHERE application_name LIKE 'kyberware-%'"`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values. The application `kyberware-edge` must have the role `kyberware_edge`, and `kyberware-control` must have the role `kyberware_control`. The list can also have `kyberware-analytics`: this is a part of the control plane, and it must have the role `kyberware_control` too.
 
-To change one of the two passwords, set the new value in `deploy/.env` and do steps 2 to 4 again. Do step 3 immediately after step 2, because the services still have the old password.
+To change one of the two passwords, set the new value in `deploy/.env` and do steps 2 to 5 again. Do step 4 immediately after step 3, because the services still have the old password.
 
-To go back to one role for all services, remove the four variables from `deploy/.env` and run `docker compose up -d`. The two roles stay in PostgreSQL, but no service uses them.
+To go back to one role for all services, remove the four variables from `deploy/.env`. Make sure that no backup runs, and then run `docker compose up -d`. The two roles stay in PostgreSQL, but no service uses them.
 
 **External PostgreSQL server (Docker Compose or Helm):**
 
@@ -370,8 +371,9 @@ To go back to one role for all services, remove the four variables from `deploy/
    CREATE ROLE kyberware_edge LOGIN PASSWORD 'REPLACE_ME';
    ```
    On a managed service, use these SQL statements and not its web console: a console can give more rights to a new user. If more than one Kyberware installation uses this server, give each one roles with names of its own.
-3. Tell Kyberware the three roles:
-   - **Helm:** set `externalPostgres.connectionString`, `externalPostgres.controlConnectionString`, and `externalPostgres.edgeConnectionString`. If you set `externalPostgres.readConnectionString`, use the role `kyberware_edge` in it. With an existing Kubernetes Secret, add two keys to the Secret, and set `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString` to their names. Then run `helm upgrade`.
+3. Set the three roles in your configuration:
+   - **Helm:** set `externalPostgres.connectionString`, `externalPostgres.controlConnectionString`, and `externalPostgres.edgeConnectionString`.
+   - **Helm with an existing Kubernetes Secret:** add two keys to the Secret, one with the connection string of the control plane and one with the connection string of the edge nodes. Set `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString` to the names of these keys.
    - **Docker Compose:** set the four variables above in `deploy/.env` to the two roles and their passwords. In `deploy/docker-compose.override.yml`, give each service its role:
      ```yaml
      services:
@@ -385,10 +387,17 @@ To go back to one role for all services, remove the four variables from `deploy/
          environment:
            ConnectionStrings__Postgres: "Host=pg.example.internal;Database=kyberware;Username=${KYBERWARE_EDGE_DB_USER};Password=${KYBERWARE_EDGE_DB_PASSWORD}"
      ```
-     Then do steps 2 and 3 of the procedure above.
-4. **Verification:** Open `https://<your-domain>/readyz`, and run the `SELECT` statement above on your server. Each service must have its role.
+4. If the edge nodes read from a replica, use the role `kyberware_edge` for the replica too. If you do not do this, the edge nodes keep the password of the role `kyberware`, which can change all data. The connection string of the replica is in `externalPostgres.readConnectionString`, in the key `postgres-read-connection-string` of your Kubernetes Secret, or in `ConnectionStrings__PostgresRead` of `kyberware-edge` in `deploy/docker-compose.override.yml`.
+5. Apply the configuration. With Helm, run `helm upgrade` (step 4 of [Upgrade a Helm Installation](#upgrade-a-helm-installation)). With Docker Compose, do steps 2 to 4 of the procedure above.
+6. **Verification:** Open `https://<your-domain>/readyz` and one of your short links. Then run the `SELECT` statement above on your server. Each service must have its role. If the edge nodes read from a replica, run the statement on the replica too: the application `kyberware-edge-read` must have the role `kyberware_edge`.
 
-To change a password, first change it on the server (`ALTER ROLE kyberware_edge PASSWORD 'REPLACE_ME'`), and then in the configuration.
+To change a password, set the new password in the configuration (steps 3 and 4), and run `ALTER ROLE kyberware_edge PASSWORD 'REPLACE_ME';` on the server. Immediately after this, apply the configuration (step 5): the running services still have the old password, and PostgreSQL refuses each new connection with it. With an existing Kubernetes Secret, `helm upgrade` does not restart the pods. Run `kubectl rollout restart deployment kyberware-edge kyberware-control` instead.
+
+**Bundled PostgreSQL of the Helm chart (only for an evaluation):**
+
+1. In `my-values.yaml`, set `postgresql.auth.controlPassword` and `postgresql.auth.edgePassword` to two different new passwords of letters and digits.
+2. Run `helm upgrade` (step 4 of [Upgrade a Helm Installation](#upgrade-a-helm-installation)). The PostgreSQL pod restarts and creates the two roles. The two services have no rights until the migration job ends, because with the bundled PostgreSQL this job runs after the new pods start. For some minutes, the API and the short links that are not in a cache do not answer.
+3. **Verification:** Open one of your short links. Then run `kubectl exec -it kyberware-postgresql-primary-0 -- psql -h 127.0.0.1 -U kyberware -d kyberware`, and the `SELECT` statement above. Each service must have its role.
 
 **PgBouncer:** the edge nodes work with `pool_mode = transaction`. Connect the control plane directly to PostgreSQL, or use `pool_mode = session`: its workers have locks that belong to a session, and with `transaction` two control planes can do the same work at the same time. Connect the database migration directly.
 
@@ -414,7 +423,7 @@ To change a password, first change it on the server (`ALTER ROLE kyberware_edge 
 2. Start only PostgreSQL: `docker compose up -d postgres`.
 
    > **WARNING — Data Loss Risk:** With `--clean`, `pg_restore` deletes the current objects of the target database. Restore only into a new installation.
-3. Restore the dump: `docker compose exec -T postgres pg_restore -U kyberware -d kyberware --clean --if-exists --no-owner --no-privileges < kyberware.dump`. `migrate` gives the rights to the services again in step 5.
+3. Restore the dump: `docker compose exec -T postgres pg_restore -U kyberware -d kyberware --clean --if-exists --no-owner --no-privileges < kyberware.dump`. `migrate` gives the rights to the services again in step 5. If you made PostgreSQL roles of your own, for example for [ClickHouse](docs/clickhouse-sync.md), create them on the new server too, and give them their rights again.
 4. Set the storage parameter of the `links` table again, because a dump can omit it: `docker compose exec -T postgres psql -U kyberware -d kyberware -c "ALTER TABLE links SET (autovacuum_vacuum_scale_factor = 0.02);"`.
 5. Start the stack: `docker compose up -d`.
 6. **Verification:** Open `https://<your-domain>/healthz`. The response must be HTTP `200`. Run `kyberware links list`. The list must show the short links from the backup.
@@ -446,7 +455,7 @@ To change a password, first change it on the server (`ALTER ROLE kyberware_edge 
 
    > **WARNING — Key Loss:** If you change `master_secret` or `edge_secret`, the new derived values do not agree with the values from before (see the Key Loss warning in Option A). Use the two values that you copied to secure storage at the installation.
 3. Set the shell variables `master_secret` and `edge_secret` to these two values. If your values file sets `secrets.existingSecret`, omit this step and the two `--set` options of the next step.
-4. Run `helm upgrade` in the namespace of the installation. Repeat every values file and every `--set` option of the installation, except `secrets.bootstrapOwnerKey`. Helm does not keep a value that you do not repeat. Do not use `--reuse-values`: this option also keeps the defaults of the old chart, and the command then ends with an error of the values schema. Set `--version` to the new release:
+4. Run `helm upgrade` in the namespace of the installation. Repeat every values file and every `--set` option of the installation, except `secrets.bootstrapOwnerKey`. Helm does not keep a value that you do not repeat. Do not use `--reuse-values`: this option also keeps the defaults of the old chart, so a value that is new in this release has no default. The command can then end with an error of the values schema. Set `--version` to the new release:
    ```sh
    helm upgrade kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a3 \
      -f my-values.yaml \
@@ -459,7 +468,7 @@ To change a password, first change it on the server (`ALTER ROLE kyberware_edge 
 
 ### Go Back to the Previous Release
 
-> **CAUTION — New Database:** An old release works with a new database only if the section of the new release in [CHANGELOG.md](CHANGELOG.md) says so. The same section says what the old release does differently. `1.0.0-a2` works with the database of `1.0.0-a3`. If an old release does not work with the new database, use the backup from before the upgrade ([Restore the Database](#restore-the-database)). The data that is newer than this backup is then lost.
+> **CAUTION — New Database:** An old release works with a new database only if the section of the new release in [CHANGELOG.md](CHANGELOG.md) says so. The same section says what the old release does differently. `1.0.0-a2` works with the database of `1.0.0-a3`, and `1.0.0-a3` works with the database of `1.0.0-b1`. If an old release does not work with the new database, use the backup from before the upgrade ([Restore the Database](#restore-the-database)). The data that is newer than this backup is then lost.
 
 **Docker Compose:**
 
