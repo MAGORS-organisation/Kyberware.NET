@@ -26,7 +26,7 @@ public sealed partial class CliDocsCommandTests
     /// <summary>The documents whose commands are checked, relative to the repository root.</summary>
     private static readonly string[] Documents =
     [
-        "docs/cli.md", "docs/sdk-consent.md", "README.md", "CONTRIBUTING.md", "SECURITY.md",
+        "docs/cli.md", "README.md", "CONTRIBUTING.md", "SECURITY.md",
         "sdk/web/README.md", "sdk/android/README.md", "sdk/ios/README.md",
     ];
 

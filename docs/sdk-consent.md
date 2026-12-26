@@ -35,9 +35,10 @@ After a withdrawal, the SDK works as for a user that never agreed.
    SDK then does not store the answer, and `resolve()` answers without a match. Call it again after the user agrees.
 5. **Start without the consent:** the SDK also deletes the data of rule 3 at its start. Thus the rules also apply when
    you give the decision only in the configuration.
-6. **Consent given again:** the next `resolve()` asks the server, and the SDK stores the answer. The server keeps a
-   match until you erase it, so an app can get the same match again. If your app must not act two times on one match,
-   keep a note of your own.
+6. **Consent given later, or again:** an answer from a time without the consent does not count anymore. Thus the next
+   `resolve()` asks the server, and the SDK stores the new answer. The server keeps a match until you erase it, so an
+   app gets the same match one more time after a withdrawal and a new consent. If your app must not act two times on
+   one match, keep a note of your own. It needs no click identifier, so it can stay after a withdrawal.
 
 `resolveLink()` in the Android SDK and the iOS SDK is not part of these rules. It asks the server which screen a short
 link opens, and sends the installation ID. The SDK and the server do not store the answer.
@@ -50,7 +51,8 @@ link opens, and sends the installation ID. The SDK and the server do not store t
 8. **Independence:** the withdrawal of one consent does not delete the data of the other one.
 
 - The SDK of an app sends the event `first_open` one time for each installation. If a withdrawal deletes this event,
-  the SDK does not send it later.
+  the SDK does not send it later. The SDK can send it a second time only after a withdrawal that it could not store
+  (section 1).
 - An app can switch rule 7 off: `requireAnalyticsConsentForEvents(false)` in the Android SDK, and
   `gateEventsOnAnalyticsConsent: false` in the iOS SDK. Do this only if you do not need the consent for your events.
 
@@ -58,10 +60,10 @@ link opens, and sends the installation ID. The SDK and the server do not store t
 
 | Subject | Web SDK | Android SDK and iOS SDK |
 | :--- | :--- | :--- |
-| Installation ID | It exists only with the attribution consent. A withdrawal deletes it, and the next consent makes a new one. With the analytics consent alone, the events have a temporary ID that the SDK does not store. | The SDK creates it at its first start, whatever the consent is. A withdrawal does not change it. |
+| Installation ID | It exists only with the attribution consent. A withdrawal deletes it, and the next consent makes a new one. With the analytics consent alone, the events have a temporary ID that the SDK does not store. If the visitor gives the attribution consent on the same page, this ID becomes the installation ID. | The SDK creates it at its first start, whatever the consent is. A withdrawal does not change it. |
 | `resolve()` without the attribution consent | It sends no request. | It sends the installation ID, the platform, the versions of the app and of the system, and the decision, usually once in 30 days. |
 | `link_open` | Rule 7 applies to it. | Rule 7 does not apply to it, because it measures your own short link and not the user. The SDK also sends it without the analytics consent. |
-| Several open tabs | A tab that is already open uses the decision of a different tab only from its next page load. | Not applicable. |
+| Several pages | A tab that is already open uses the decision of a different tab only from its next page load. A page that the browser shows again from its back/forward cache uses the stored decision at once. | Not applicable. |
 | Deletion of everything | Withdraw both consents. Only the decision and the note that the user closed the smart banner stay, without an identifier. | Call `Kyberware.deleteLocalData()`. It stops the SDK, and deletes the installation ID, the decision, and all other data of the SDK on the device. |
 
 If you need a consent for the installation ID, start the Android SDK or the iOS SDK only after the user agrees. When
@@ -78,9 +80,13 @@ in an app. To erase the data of an installation:
 1. Read the installation ID (`getInstallId()` in the Web SDK, `installId` in the others) and send it to your own
    server. In a page, do this before the withdrawal. In an app, do it before `deleteLocalData()`. After that, the SDK
    does not know the ID anymore.
-2. On your server, call `DELETE /api/v1/privacy/installs/{install_id}` with an API key, or run
-   `kyberware privacy erase <install-id>`.
+2. On your server, call `DELETE /api/v1/privacy/installs/{install_id}` with an API key, or use the command
+   [`privacy erase`](cli.md#privacy) of the CLI.
 
 From `1.0.0-b1` on, `POST /v1/resolve` gives a stored match only to a request with the attribution consent. Thus an
-app with the iOS SDK of `1.0.0-a1` to `1.0.0-a3` also gets no match back after a withdrawal. The Android SDK of these
-versions keeps the match on the device. Only an update of the SDK in the app deletes it.
+older SDK gets no match from the server after a withdrawal either. But the match can still be on the device, and only
+an update of the SDK in the app deletes it:
+
+- **Android SDK of `1.0.0-a1` to `1.0.0-a3`:** it keeps the match after each withdrawal.
+- **iOS SDK of `1.0.0-a1` to `1.0.0-a3`:** it keeps the match when the app gives the decision only in the
+  configuration. It deletes the match when the app gives the withdrawal to `setConsent(_:)` or `updateConsent(_:)`.

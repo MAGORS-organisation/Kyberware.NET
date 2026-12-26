@@ -72,6 +72,10 @@ lifecycleScope.launch {
 }
 ```
 
+When the user withdraws the attribution consent and agrees again, the SDK gives the same match one more
+time, and `cachedLink` is `null` before it. If your app must not act two times on one match, keep a note
+of your own, as the [sample app](sample) does.
+
 A match needs two things:
 - the tenant in consent mode `full`, and no stricter consent mode on the domain of the link;
 - the user's attribution consent on the click (the interstitial asks for it) and in the app.

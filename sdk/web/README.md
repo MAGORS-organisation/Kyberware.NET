@@ -82,7 +82,8 @@ and deletes when the visitor gives or withdraws a consent.
 
 - **Consent:** analytics and attribution consent are separate and default to `false`. A stored
   decision wins over the `consent` passed to `createKyberware`. A different tab that is already open
-  uses a new decision only from its next page load.
+  uses a new decision only from its next page load. A page that the browser shows again from its
+  back/forward cache uses it at once.
 - **What leaves the browser:** before consent, the SDK sends nothing to Kyberware. `resolve()` and
   `recordLoginHint()` send a request only with attribution consent, and `track()` only with analytics
   consent. The smart banner loads its icon from the address in `iconUrl`, also without consent.
@@ -94,7 +95,8 @@ and deletes when the visitor gives or withdraws a consent.
   `resolve()`. It also deletes them at the start of each page that does not have this consent. To erase
   the data on the server too, read `getInstallId()` before the withdrawal. With analytics consent alone,
   the events have a temporary ID that the SDK does not store. It changes at each page load, so the
-  statistics count each page load with events as one install.
+  statistics count each page load with events as one install. If the visitor gives the attribution
+  consent on the same page, this ID becomes the installation ID.
 - **Device signals:** they are attached only when `probabilisticSignals` is enabled and attribution
   consent was given.
 - **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
