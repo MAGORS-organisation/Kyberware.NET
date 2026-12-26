@@ -25,10 +25,8 @@ internal static class Rfc3339
             CultureInfo.InvariantCulture,
             DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
             out time)
-        && HasOffset(text); // Without this line, a time without an offset is UTC, in a body and in a query string.
-
-    /// <summary>Whether the text ends with <c>Z</c>, <c>+hh:mm</c> or <c>-hh:mm</c>.</summary>
-    private static bool HasOffset(string? text) => text is { Length: > 6 } && (text[^1] == 'Z' || text[^6] is '+' or '-');
+        // Without the next line, a time without an offset is UTC, in a body and in a query string.
+        && (text.EndsWith('Z') || text[^6] is '+' or '-');
 }
 
 /// <summary>Reads the times in the body of a request with <see cref="Rfc3339"/>, and writes a time as .NET does.</summary>

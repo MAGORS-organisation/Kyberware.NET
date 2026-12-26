@@ -93,6 +93,7 @@ public sealed class PageOrderTests
     [InlineData("bnVsbA")] // null
     [InlineData("e30")] // {}
     [InlineData("WyJyb3dzIg")] // ["rows"
+    [InlineData("WyJyb3dzIiwiXHVkODAwIiwiMyJd")] // ["rows","\ud800","3"], which .NET cannot read as a text
     public void ATextThatIsNoCursor_IsRefused(string cursor) => AssertRefused("time and number, smallest first", cursor);
 
     [Theory]
