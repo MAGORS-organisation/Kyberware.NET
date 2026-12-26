@@ -40,6 +40,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
      `REASSIGN OWNED BY <role of the control plane> TO <role of migrate>;`. If your managed service has no
      superuser, use an administrator, and first run
      `GRANT <role of the control plane>, <role of migrate> TO CURRENT_USER;`.
+  3. If the role of the control plane is a member of the role of `migrate`, also run
+     `REVOKE <role of migrate> FROM <role of the control plane>;`. The migration refuses such a member, because it
+     can do everything that the role of `migrate` can do.
 
 <!-- limits -->
 
