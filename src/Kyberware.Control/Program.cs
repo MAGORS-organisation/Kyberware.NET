@@ -45,7 +45,8 @@ if (app.Services.GetRequiredService<IOptions<ControlNetworkOptions>>().Value.Use
 // An unhandled exception leaves as an RFC 9457 document like every other failure, so an integrator
 // never has to parse two error formats. UseStatusCodePages turns a bare status — a 405, a 415 the
 // framework produced before any handler ran — into the same shape.
-app.UseExceptionHandler();
+app.UseExceptionHandler(static errors => errors.Run(static context =>
+    KyberwareProblem.ForStatus(context.Response.StatusCode).ExecuteAsync(context)));
 app.UseStatusCodePages(static context =>
     KyberwareProblem.ForStatus(context.HttpContext.Response.StatusCode).ExecuteAsync(context.HttpContext));
 

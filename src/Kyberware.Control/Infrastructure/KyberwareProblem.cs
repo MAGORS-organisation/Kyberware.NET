@@ -16,7 +16,8 @@ namespace Kyberware.Control.Infrastructure;
 /// configured (the trace identifier, an instance URI, a correlation header) is applied uniformly to
 /// hand-written failures and to framework-produced ones alike. The direct write is only a fallback
 /// for the case where no registered writer accepts the request, which happens when a browser asks
-/// for HTML; answering with the document anyway is better than answering with nothing.
+/// for HTML; answering with the document anyway is better than answering with nothing. All documents
+/// go through <see cref="WriteAsync"/>, also those of the SDK routes and of an unhandled exception.
 /// </para>
 /// </remarks>
 public static class KyberwareProblem
@@ -210,6 +211,33 @@ public static class KyberwareProblem
         }
     }
 
+    /// <summary>Writes a document, whatever the client accepts.</summary>
+    /// <param name="http">The request. The status of its response is set already.</param>
+    /// <param name="problem">The document.</param>
+    /// <returns>A task that completes when the document is written.</returns>
+    internal static async Task WriteAsync(HttpContext http, ProblemDetails problem)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+
+        IProblemDetailsService? service = http.RequestServices.GetService<IProblemDetailsService>();
+
+        if (service is not null
+            && await service.TryWriteAsync(new ProblemDetailsContext { HttpContext = http, ProblemDetails = problem }))
+        {
+            return;
+        }
+
+        // No registered writer accepted the request — a browser asking for HTML, typically. The
+        // document is still the most useful thing to return, so it is written directly.
+        Complete(http, problem);
+        http.Response.ContentType = ContentType;
+        await http.Response.WriteAsJsonAsync(
+            problem,
+            options: null,
+            contentType: ContentType,
+            cancellationToken: http.RequestAborted);
+    }
+
     private static (string Type, string Title, string? Detail) Default(int status) => status switch
     {
         StatusCodes.Status400BadRequest =>
@@ -235,9 +263,7 @@ public static class KyberwareProblem
         _ => ("about:blank", Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status), null),
     };
 
-    /// <summary>
-    /// A problem document written through <see cref="IProblemDetailsService"/>.
-    /// </summary>
+    /// <summary>A problem document as the result of a handler.</summary>
     private sealed class KyberwareProblemResult : IResult, IStatusCodeHttpResult
     {
         private readonly ProblemDetails _details;
@@ -253,7 +279,7 @@ public static class KyberwareProblem
         public int? StatusCode => _details.Status;
 
         /// <inheritdoc />
-        public async Task ExecuteAsync(HttpContext httpContext)
+        public Task ExecuteAsync(HttpContext httpContext)
         {
             ArgumentNullException.ThrowIfNull(httpContext);
 
@@ -265,32 +291,7 @@ public static class KyberwareProblem
                     retryAfter.ToString(CultureInfo.InvariantCulture);
             }
 
-            IProblemDetailsService? service =
-                httpContext.RequestServices.GetService<IProblemDetailsService>();
-
-            if (service is not null)
-            {
-                bool written = await service.TryWriteAsync(new ProblemDetailsContext
-                {
-                    HttpContext = httpContext,
-                    ProblemDetails = _details,
-                });
-
-                if (written)
-                {
-                    return;
-                }
-            }
-
-            // No registered writer accepted the request — a browser asking for HTML, typically. The
-            // document is still the most useful thing to return, so it is written directly.
-            Complete(httpContext, _details);
-            httpContext.Response.ContentType = ContentType;
-            await httpContext.Response.WriteAsJsonAsync(
-                _details,
-                options: null,
-                contentType: ContentType,
-                cancellationToken: httpContext.RequestAborted);
+            return WriteAsync(httpContext, _details);
         }
     }
 }

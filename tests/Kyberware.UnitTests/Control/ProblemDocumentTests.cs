@@ -1,5 +1,6 @@
 using System.Text.Json;
 
+using Kyberware.Control.Features.Attribution;
 using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
 
@@ -49,6 +50,22 @@ public sealed class ProblemDocumentTests
             Assert.False(document.TryGetProperty("traceId", out _));
             Assert.Equal(status == 400, document.TryGetProperty("errors", out _));
         }
+    }
+
+    [Fact]
+    public async Task ADocumentOfAnSdkRoute_IsWrittenAlsoForAClientThatAcceptsOnlyHtml()
+    {
+        DefaultHttpContext http = ControlCore.Request(HttpMethods.Post, "/v1/claim-codes");
+        http.Request.Headers.Accept = "text/html";
+
+        await AttributionProblem.ClaimCodeInvalid("expired", "The code is too old.", canReissue: true).ExecuteAsync(http);
+
+        JsonElement document = ControlCore.AnswerOf(http);
+        Assert.Equal(400, http.Response.StatusCode);
+        Assert.Equal("application/problem+json", http.Response.ContentType);
+        Assert.Equal(ProblemCodes.ClaimCodeInvalid, document.GetProperty("type").GetString());
+        Assert.Equal("expired", document.GetProperty("reason").GetString());
+        Assert.Equal(http.TraceIdentifier, document.GetProperty("trace_id").GetString());
     }
 
     [Fact]
