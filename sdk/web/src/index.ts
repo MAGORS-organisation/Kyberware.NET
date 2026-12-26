@@ -16,7 +16,7 @@ import { detect } from './platform.js';
 import { createQueue, isValidEvent } from './queue.js';
 import { createSmartBanner } from './smart-banner.js';
 import { createStore, createSessionStore, readJson, writeJson } from './storage.js';
-import { isSafeWebUrl } from './url.js';
+import { isSafeWebUrl, referrerFromSearch } from './url.js';
 import type {
   DevicePlatform,
   KyberwareClient,
@@ -31,42 +31,11 @@ import type {
 } from './types.js';
 
 export type * from './types.js';
-export {
-  KyberwareError,
-  PROBLEM_CODES,
-  MAX_EVENTS_PER_BATCH,
-  buildEventBatch,
-  buildResolveRequest,
-  collectSignals,
-  createTraceparent,
-  isDeterministic,
-  parseResolveResponse,
-  parseRetryAfter,
-  problemCodeOf,
-  toEventWire,
-} from './api.js';
-export type {
-  DeviceSignalsWire,
-  KyberwareErrorCode,
-  EventBatchAcceptedWire,
-  EventBatchWire,
-  EventWire,
-  ProblemDocument,
-  ResolveRequestWire,
-} from './api.js';
-export type { ConsentWire } from './consent.js';
-export {
-  CHANNELS,
-  detect,
-  detectChannel,
-  detectOsVersion,
-  detectPlatform,
-  isInAppChannel,
-  requiresUserTapForAppLink,
-} from './platform.js';
+export { KyberwareError, PROBLEM_CODES, isDeterministic } from './api.js';
+export type { KyberwareErrorCode, ProblemDocument } from './api.js';
+export { CHANNELS, detect, requiresUserTapForAppLink } from './platform.js';
 export type { PlatformHints } from './platform.js';
 export { BANNER_STRINGS } from './smart-banner.js';
-export { generateInstallId } from './install-id.js';
 
 /** SDK version. Kept equal to `package.json` by a test. */
 export const VERSION = '1.0.0-b1-dev';
@@ -81,33 +50,19 @@ const CONSENT_RETRY_SECONDS = 2592000;
 
 const PLATFORMS: readonly DevicePlatform[] = ['ios', 'android', 'desktop', 'other'];
 
+/** The answer without attribution consent: nothing is matched, and no match is given out. */
+const noMatch = (): ResolveResult => ({
+  matched: false,
+  matchType: 'none',
+  confidence: 0,
+  params: {},
+  expiresIn: CONSENT_RETRY_SECONDS,
+});
+
 interface ResolveCacheEntry {
   readonly install_id: string;
   readonly stored_at: number;
   readonly result: ResolveResult;
-}
-
-/**
- * Build the Install-Referrer-shaped referrer from the page URL: `dl_cid` plus `utm_*`,
- * percent-encoded like the Android referrer (`dl_cid%3D…%26utm_source%3D…`). Nothing else
- * from the query string is read, and nothing at all unless a `dl_cid` is present.
- */
-export function referrerFromSearch(search: string): string | undefined {
-  if (search === '' || search === '?') return undefined;
-  let params: URLSearchParams;
-  try {
-    params = new URLSearchParams(search);
-  } catch {
-    return undefined;
-  }
-  const clickId = params.get('dl_cid');
-  if (clickId === null || clickId === '') return undefined;
-  const picked = new URLSearchParams();
-  picked.set('dl_cid', clickId);
-  for (const [key, value] of params) {
-    if (/^utm_[a-z0-9_]+$/i.test(key) && !picked.has(key)) picked.set(key, value);
-  }
-  return encodeURIComponent(picked.toString());
 }
 
 function validateConfig(config: KyberwareConfig): void {
@@ -166,20 +121,24 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   let banner: SmartBannerHandle | null = null;
   let destroyed = false;
 
-  const forget = (): void => {
-    installId.clear();
-    session.remove(RESOLVE_CACHE_KEY);
+  /** Delete what the consent in force does not permit. */
+  const applyMissingConsent = (): void => {
+    if (!consent.canSendEvents()) queue.clear();
+    if (!consent.canPersistInstallId()) {
+      installId.clear();
+      session.remove(RESOLVE_CACHE_KEY);
+    }
   };
 
-  const unsubscribe = consent.onChange((state) => {
+  // destroy() does not end this: a withdrawal after it must still delete the data.
+  consent.onChange(() => {
     installId.reconcile();
-    if (!state.analytics) queue.clear();
-    if (!state.attribution) forget();
+    applyMissingConsent();
   });
 
-  // An earlier page can have stored both, and no change of the consent reports it here: the site
+  // An earlier page can have stored data, and no change of the consent reports it here: the site
   // passes the decision of its own consent tool, or a second tab still had the old decision.
-  if (!consent.canPersistInstallId()) forget();
+  applyMissingConsent();
 
   const readCache = (id: string): ResolveResult | null => {
     const entry = readJson<ResolveCacheEntry>(session, RESOLVE_CACHE_KEY);
@@ -199,9 +158,7 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     if (isDestroyed()) throw new KyberwareError('config', 'client has been destroyed');
     // Without attribution consent the engine matches nothing, and it does not know the temporary id
     // of this page view. So the answer is known here, and nothing leaves the browser.
-    if (!consent.canPersistInstallId()) {
-      return { matched: false, matchType: 'none', confidence: 0, params: {}, expiresIn: CONSENT_RETRY_SECONDS };
-    }
+    if (!consent.canPersistInstallId()) return noMatch();
     const id = installId.get();
     if (options.force !== true) {
       const cached = readCache(id);
@@ -235,9 +192,10 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     const result = parseResolveResponse(await api.resolve(body), (raw) =>
       logger.warn(`unknown match_type '${raw}' from the engine, treated as none; update the SDK`),
     );
-    // The visitor can withdraw the consent while the request runs. That deletes the id, and the answer
-    // for a deleted id is not kept, also when the visitor agrees again in the meantime.
-    if (!isDestroyed() && installId.peek() === id) {
+    // The visitor can withdraw the consent while the request runs. That deletes the id. The answer for a
+    // deleted id is neither kept nor given out, also when the visitor agrees again in the meantime.
+    if (installId.peek() !== id) return noMatch();
+    if (!isDestroyed()) {
       const entry: ResolveCacheEntry = { install_id: id, stored_at: Date.now(), result };
       writeJson(session, RESOLVE_CACHE_KEY, entry);
     }
@@ -324,7 +282,6 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     hideSmartBanner,
     destroy() {
       destroyed = true;
-      unsubscribe();
       queue.destroy();
       hideSmartBanner();
     },

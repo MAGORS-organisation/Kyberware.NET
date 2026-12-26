@@ -167,6 +167,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - The SDKs of `1.0.0-a1` to `1.0.0-a3` continue to work, because they know this answer. An app with one of these iOS
     SDKs gets no match back after a withdrawal. The Android SDKs of these versions keep the match on the device, so
     update them.
+- **Web SDK (`@kyberware/web`):** when the visitor withdraws the attribution consent while `resolve()` runs, it answers
+  without a match, also when the visitor agrees again in the meantime. Before, the page still got the match.
 
 <!-- sdk-packages -->
 
@@ -214,7 +216,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **SDKs:** these names were public, but only the SDKs use them. A page or an app does not need them.
+  - **Web SDK (`@kyberware/web`):** `buildEventBatch`, `buildResolveRequest`, `collectSignals`, `createTraceparent`,
+    `detectChannel`, `detectOsVersion`, `detectPlatform`, `generateInstallId`, `isInAppChannel`, `MAX_EVENTS_PER_BATCH`,
+    `parseResolveResponse`, `parseRetryAfter`, `problemCodeOf`, `referrerFromSearch`, `toEventWire`, and the types whose
+    names end with `Wire`. Use `detect()` instead of `detectChannel`, `detectOsVersion`, `detectPlatform` and
+    `isInAppChannel`, and `KyberwareError.problemCode` instead of `problemCodeOf`. In the build for the script tag,
+    `Kyberware.boot` is removed.
 
 <!-- sdk-packages -->
 
@@ -238,6 +246,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
+- **Web SDK (`@kyberware/web`):** some events could stay in the browser after the visitor withdrew the analytics
+  consent, and the SDK sent them when the visitor agreed again. These were the events of an earlier page, and the events
+  of a request that failed while the page was hidden. The SDK now deletes them. A withdrawal now also deletes the data
+  when your page called `destroy()` before.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 <!-- sdk-packages -->

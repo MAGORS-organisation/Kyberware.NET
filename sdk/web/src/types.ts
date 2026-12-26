@@ -256,7 +256,8 @@ export interface KyberwareClient {
   readonly version: string;
   /**
    * Ask the engine which link brought this browser here. Without attribution consent it answers at
-   * once without a match and sends nothing: call it again after the visitor agrees.
+   * once without a match and sends nothing: call it again after the visitor agrees. It also answers
+   * without a match when the visitor withdraws this consent while the request runs.
    */
   resolve(options?: ResolveOptions): Promise<ResolveResult>;
   /** Register an indexed S2 login hint for O(1) reconciliation after install. */
@@ -265,7 +266,11 @@ export interface KyberwareClient {
   track(event: KyberwareEvent | readonly KyberwareEvent[]): void;
   /** Flush the queue now. Resolves to `true` when the queue is empty afterwards. */
   flush(): Promise<boolean>;
-  /** Replace part of the consent state and apply the gates immediately. */
+  /**
+   * Replace part of the consent state and apply it at once. When this call returns, the data of a
+   * withdrawn consent is deleted: the events that wait (`analytics`), or the install id and the stored
+   * answer of {@link resolve} (`attribution`). It works also after {@link destroy}.
+   */
   setConsent(consent: Partial<KyberwareConsent>): KyberwareConsent;
   /** Read the current consent state. */
   getConsent(): KyberwareConsent;

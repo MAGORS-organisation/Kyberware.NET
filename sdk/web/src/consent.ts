@@ -36,8 +36,8 @@ export interface ConsentManager {
   canSendDeviceSignals(probabilisticOptIn: boolean): boolean;
   /** Serialise for `ResolveRequestDto.consent`, or `undefined` when nothing was recorded. */
   toWire(): ConsentWire | undefined;
-  /** Subscribe to changes. Returns an unsubscribe function. */
-  onChange(listener: (consent: KyberwareConsent) => void): () => void;
+  /** Subscribe to changes, for the life of the manager. */
+  onChange(listener: (consent: KyberwareConsent) => void): void;
 }
 
 export interface ConsentOptions {
@@ -116,9 +116,6 @@ export function createConsent(options: ConsentOptions): ConsentManager {
 
     onChange(listener) {
       listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
     },
   };
 }
