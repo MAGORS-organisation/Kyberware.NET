@@ -52,8 +52,8 @@ public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool
 /// of the user before they send, unless the application switches this off.
 /// </para>
 /// <para>
-/// <c>/v1/resolve</c> tells the client the match that a <c>link_open</c> made, so an open is also a question whether a slug
-/// exists. For a caller network that has limits, each slug that does not exist is charged to the same budget as on
+/// <c>/v1/resolve</c> can tell the client the match that a <c>link_open</c> made, so an open is also a question whether a
+/// slug exists. For a caller network that has limits, each slug that does not exist is charged to the same budget as on
 /// <c>/v1/resolve-link</c>. When it is spent, no slug is looked up, and each open is stored like one of a slug that does not
 /// exist. The batch is not refused: an SDK would send it again and again, and the later events would wait behind it.
 /// </para>

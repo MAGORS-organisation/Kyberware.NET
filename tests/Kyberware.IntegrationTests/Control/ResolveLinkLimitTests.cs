@@ -60,7 +60,7 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
     }
 
     /// <summary>
-    /// An open of a slug that exists makes a match, and <c>/v1/resolve</c> tells the match to the client. So a batch of
+    /// An open of a slug that exists makes a match, and <c>/v1/resolve</c> can tell the match to the client. So a batch of
     /// opens is a test of slugs too, and it has the same budget.
     /// </summary>
     [RequiresDockerTheory]
@@ -166,10 +166,14 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         return (counters.RootElement.GetProperty("accepted").GetInt32(), counters.RootElement.GetProperty("rejected").GetInt32());
     }
 
+    /// <summary>Asks for the match of an installation as a client does that wants to know as much as possible.</summary>
     private static async Task<bool> IsMatchedAsync(HttpClient client, ControlCredentials key, string installId)
     {
         using HttpResponseMessage response = await key.PostRawAsync(
-            client, "/v1/resolve", $$"""{"install_id": "{{installId}}", "platform": "ios"}""", Ct);
+            client,
+            "/v1/resolve",
+            $$"""{"install_id": "{{installId}}", "platform": "ios", "consent": {"analytics": true, "attribution": true}}""",
+            Ct);
         using JsonDocument answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
@@ -179,7 +183,7 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
     private async Task<(HttpClient Client, ControlCredentials Key, string Host)> SeedAsync(int limit)
     {
         string linkHost = TestSeed.UniqueHost("resolve-link");
-        Guid tenantId = await TestSeed.TenantAsync(Database, "resolve-link", cancellationToken: Ct);
+        Guid tenantId = await TestSeed.TenantAsync(Database, "resolve-link", "full", Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, linkHost, cancellationToken: Ct);
         Guid appId = await TestSeed.AppAsync(Database, tenantId, domainId, "ios", "com.example.app", teamId: "ABCDE12345", cancellationToken: Ct);
         _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "campaign", "https://example.test/", cancellationToken: Ct);

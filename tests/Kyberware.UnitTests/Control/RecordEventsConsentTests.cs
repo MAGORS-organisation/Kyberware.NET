@@ -146,8 +146,8 @@ public sealed class RecordEventsConsentTests : IDisposable
     }
 
     /// <summary>
-    /// <c>/v1/resolve</c> tells the match that an open made. So the third slug of this network is not looked up, although it
-    /// exists, and the event is stored like one of a slug that does not exist.
+    /// <c>/v1/resolve</c> can tell the match that an open made. So the third slug of this network is not looked up, although
+    /// it exists, and the event is stored like one of a slug that does not exist.
     /// </summary>
     [Fact]
     public async Task Record_AfterTooManyUnknownSlugs_LooksNoSlugUp_AndStoresTheOpensWithoutALink()
