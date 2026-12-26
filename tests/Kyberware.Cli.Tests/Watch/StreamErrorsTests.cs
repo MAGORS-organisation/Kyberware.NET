@@ -60,7 +60,7 @@ public sealed class StreamErrorsTests
     [Fact]
     public void Too_many_streams_are_transient_with_their_own_reason()
     {
-        StreamFailure? transient = StreamErrors.Transient(Answer(429, ProblemTranslator.TooManyStreams));
+        StreamFailure? transient = StreamErrors.Transient(Answer(429, ProblemCodes.TooManyStreams));
 
         Assert.Equal(new StreamFailure(StreamFailureKind.TooManyStreams, "Too many live statistics streams are open for this workspace.", null), transient);
     }
@@ -178,7 +178,7 @@ public sealed class StreamErrorsTests
     [Fact]
     public void Too_many_streams_are_e4_without_the_servers_detail()
     {
-        KyberwareApiException answer = Answer(429, ProblemTranslator.TooManyStreams);
+        KyberwareApiException answer = Answer(429, ProblemCodes.TooManyStreams);
 
         CliException error = Assert.IsType<CliException>(StreamErrors.Fatal(answer, TimeSpan.FromMinutes(1)));
 

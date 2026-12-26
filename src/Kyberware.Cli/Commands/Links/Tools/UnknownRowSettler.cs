@@ -79,7 +79,7 @@ internal static class UnknownRowSettler
 
         LinkQuery query = new() { Search = slug, DomainId = domainId };
         int pages = 0;
-        await foreach (LinkPage page in LinkPages.ReadAsync(api, query, () => LinkApi.MaxPageSize, cancellationToken))
+        await foreach (PagedResponse<LinkResponse> page in LinkPages.ReadAsync(api, query, () => LinkApi.MaxPageSize, cancellationToken))
         {
             LinkResponse? match = page.Items.FirstOrDefault(link => string.Equals(link.Slug, slug, StringComparison.Ordinal));
             if (match is not null || ++pages >= LinkResolver.MaxPages)

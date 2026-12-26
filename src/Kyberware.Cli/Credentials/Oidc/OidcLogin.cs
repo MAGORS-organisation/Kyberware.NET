@@ -36,7 +36,8 @@ internal static class OidcLogin
     /// <summary>Reads the server's single sign-on settings for the question of an interactive sign-in.</summary>
     /// <param name="anonymous">A client without a credential.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
-    /// <returns>The settings, or <see langword="null"/> on any failure: the sign-in then asks for an API key.</returns>
+    /// <returns>The settings, or <see langword="null"/> on a failure: the sign-in then asks for an API key.</returns>
+    /// <exception cref="CliException">The server is too old, so the user does not have to type a key in vain.</exception>
     public static async Task<AuthConfigResponse?> TryReadConfigAsync(KyberwareApiClient anonymous, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(anonymous);
@@ -44,7 +45,7 @@ internal static class OidcLogin
         {
             return await anonymous.GetAsync<AuthConfigResponse>(OidcConstants.AuthConfigPath, null, cancellationToken);
         }
-        catch (CliException)
+        catch (CliException ex) when (!ex.IsServerTooOld)
         {
             return null;
         }

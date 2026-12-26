@@ -172,7 +172,7 @@ public sealed class LinkImportSendTests
         Assert.Equal(UnknownRowSettler.FoundDetail, (string?)results[1]["detail"]);
         List<CapturedRequest> lookups = cli.RequestsTo(HttpMethod.Get, ToolTestSupport.LinksPath);
         Assert.Equal(2, lookups.Count);
-        Assert.Equal("search=winter&domainId=" + LinkFixtures.DomainId + "&limit=200", lookups[0].Uri.Query.TrimStart('?'));
+        Assert.Equal("search=winter&domain_id=" + LinkFixtures.DomainId + "&limit=200", lookups[0].Uri.Query.TrimStart('?'));
         Assert.Contains("✗ The import stopped after row 1: The server's answer broke off before every row had a result.", cli.StderrLines);
         Assert.Contains("0 rows were not sent and 2 have an unknown result;", cli.Stderr, StringComparison.Ordinal);
     }
@@ -339,7 +339,7 @@ public sealed class LinkImportSendTests
                 return CliHarness.NdjsonResponse(
                 [
                     ToolTestSupport.Created(refs[0], "1001", "a"),
-                    ToolTestSupport.Failed(null, "rate-limited", CapDetail),
+                    ToolTestSupport.Failed(null, "payload-too-large", CapDetail),
                 ]);
             }
 
@@ -374,7 +374,7 @@ public sealed class LinkImportSendTests
         cli.AnswerWith(
             HttpMethod.Post,
             ToolTestSupport.BulkPath,
-            _ => CliHarness.NdjsonResponse([ToolTestSupport.Failed(null, "rate-limited", CapDetail)]));
+            _ => CliHarness.NdjsonResponse([ToolTestSupport.Failed(null, "payload-too-large", CapDetail)]));
         string file = WriteRows(cli, 2);
 
         int exit = await cli.RunAsync("links", "import", file, "--report", Path.Combine(cli.ScratchPath, "r.ndjson"), "--json");
@@ -442,7 +442,7 @@ public sealed class LinkImportSendTests
         {
             List<string> refs = ToolTestSupport.Refs(cli.Requests[^1]);
             return calls++ == 0
-                ? Tracked(answers, [ToolTestSupport.Created(refs[0], "1001", "a"), ToolTestSupport.Failed(null, "rate-limited", CapDetail)])
+                ? Tracked(answers, [ToolTestSupport.Created(refs[0], "1001", "a"), ToolTestSupport.Failed(null, "payload-too-large", CapDetail)])
                 : Tracked(answers, [ToolTestSupport.Created(refs[0], "1002", "b")]);
         });
         string file = WriteRows(cli, 2);

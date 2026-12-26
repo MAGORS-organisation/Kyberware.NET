@@ -55,15 +55,13 @@ public sealed class ApiProblemTests
     }
 
     [Fact]
-    public void The_snake_case_trace_id_wins_over_the_framework_trace_id()
+    public void Only_the_trace_id_of_the_api_is_read()
     {
-        ApiProblem? both = ApiProblem.TryParse("""{"status":401,"traceId":"framework","trace_id":"kyberware"}""");
-        ApiProblem? camel = ApiProblem.TryParse("""{"status":401,"traceId":"framework"}""");
+        // Another program can answer with "traceId". Its document is no sign of a Kyberware server.
+        ApiProblem? problem = ApiProblem.TryParse("""{"status":401,"traceId":"framework"}""");
 
-        Assert.NotNull(both);
-        Assert.Equal("kyberware", both.TraceId);
-        Assert.Equal("framework", camel?.TraceId);
-        Assert.False(both.Extensions.TryGetValue("traceId", out _));
+        Assert.NotNull(problem);
+        Assert.Null(problem.TraceId);
     }
 
     [Fact]
