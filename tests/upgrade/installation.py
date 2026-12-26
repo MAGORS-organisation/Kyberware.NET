@@ -347,10 +347,9 @@ class Compose(Installation):
         file.write_text(text if count else f"{text}\n{name}={value}\n", encoding="utf-8", newline="\n")
 
     def install(self, release: str) -> None:
-        """The steps of the old release, from its own README.md."""
+        """The steps of the release, from its own README.md."""
         self.release = release
         self._extract(release)
-        old = Readme(self.work / "README.md")
         own = f"label=com.docker.compose.project={self._project}"
         line = "{{.Actor.Attributes.name}} {{.Action}} {{.Actor.Attributes.exitCode}}"
         filters = [part for wanted in ("event=die", "event=oom", own) for part in ("--filter", wanted)]
@@ -382,19 +381,20 @@ class Compose(Installation):
                 "/healthz does not answer 200",
             )
 
-        play(
-            old.steps("Option A: Single Server (Docker Compose)"),
-            [
-                ("Open the `deploy` directory", lambda _: None),
-                (
-                    "Copy `.env.example` to `.env`",
-                    lambda _: shutil.copy(self.deploy / ".env.example", self.deploy / ".env"),
-                ),
-                ("Set every `REQUIRED` variable", set_required),
-                ("Run `docker compose up -d`", lambda step: self._up(step.command("docker compose up"))),
-                ("**Verification:**", verify),
-            ],
-        )
+        steps = Readme(self.work / "README.md").steps("Option A: Single Server (Docker Compose)")
+        # This list is for the README.md of each release that the test installs, and for the one of this version. An old README.md
+        # does not have a new step, so add a new step only when `steps` has it.
+        known = [
+            ("Open the `deploy` directory", lambda _: None),
+            (
+                "Copy `.env.example` to `.env`",
+                lambda _: shutil.copy(self.deploy / ".env.example", self.deploy / ".env"),
+            ),
+            ("Set every `REQUIRED` variable", set_required),
+            ("Run `docker compose up -d`", lambda step: self._up(step.command("docker compose up"))),
+            ("**Verification:**", verify),
+        ]
+        play(steps, known)
 
     def _extract(self, release: str) -> None:
         """The folder `deploy` and README.md of the tag, or of the working tree when this is its version."""
@@ -516,7 +516,15 @@ class Compose(Installation):
 
         def restore_dump(step: Step) -> None:
             shutil.copy(copies / "kyberware.dump", self.deploy / "kyberware.dump")
-            self.command(step.command("docker compose exec"))
+            try:
+                self.command(step.command("docker compose exec"))
+            except CommandFailed as error:
+                # README.md: "If step 3 then ends with a connection error, wait some seconds and do step 3 again."
+                if "connection" not in str(error):
+                    raise
+                print("      again, because PostgreSQL was not ready", flush=True)
+                time.sleep(10)
+                self.command(step.command("docker compose exec"))
 
         def verify(_: Step) -> None:
             self.trust()
@@ -792,15 +800,15 @@ class Helm(Installation):
                 "/healthz does not answer 200",
             )
 
-        play(
-            Readme(old).steps("Option B: Kubernetes (Helm)"),
-            [
-                ("Create `my-values.yaml`", lambda _: self._write_values()),
-                ("Generate a bootstrap owner key", generate),
-                ("Install the chart", lambda step: self._helm(self._chart(step.command("helm install"), release))),
-                ("**Verification:**", verify),
-            ],
-        )
+        steps = Readme(old).steps("Option B: Kubernetes (Helm)")
+        # As in the class Compose: add a new step only when `steps` has it.
+        known = [
+            ("Create `my-values.yaml`", lambda _: self._write_values()),
+            ("Generate a bootstrap owner key", generate),
+            ("Install the chart", lambda step: self._helm(self._chart(step.command("helm install"), release))),
+            ("**Verification:**", verify),
+        ]
+        play(steps, known)
 
     def upgrade(self, readme: Readme, release: str) -> None:
         def back_up(_: Step) -> None:

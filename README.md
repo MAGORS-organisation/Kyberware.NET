@@ -342,7 +342,7 @@ The procedures in this section apply to the Docker Compose installation (Option 
 - `kyberware.dump` and `.env` from the same backup, and `docker-compose.override.yml` if the backup has it.
 
 1. Copy `.env` from the backup to `deploy/.env`. If the backup has a `docker-compose.override.yml`, copy it to `deploy` too.
-2. Start only PostgreSQL: `docker compose up -d --wait postgres`. The command ends when PostgreSQL is ready.
+2. Start only PostgreSQL: `docker compose up -d --wait postgres`. The command waits for PostgreSQL. On a slow server, it can end before the first start of PostgreSQL is complete. If step 3 then ends with a connection error, wait some seconds and do step 3 again.
 
    > **WARNING — Data Loss Risk:** With `--clean`, `pg_restore` deletes the current objects of the target database. Restore only into a new installation.
 3. Restore the dump: `docker compose exec -T postgres pg_restore -U kyberware -d kyberware --clean --if-exists --no-owner < kyberware.dump`.

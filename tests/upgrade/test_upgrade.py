@@ -7,6 +7,7 @@ A pull request that changes a procedure of README.md fails here when the upgrade
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -447,6 +448,10 @@ class PinTests(unittest.TestCase):
         tag = f"refs/tags/v{size.OLDEST_RELEASE}"
         self.assertIn(f"origin {tag}:{tag}\n", self.text(".github/workflows/upgrade.yml"))
 
+    def test_postgres_of_the_cluster_is_ready_after_its_first_start(self) -> None:
+        """During the first start, a temporary server answers on the Unix socket, and psql of prepare() then loses it."""
+        self.assertIn('command: ["pg_isready", "-h", "127.0.0.1", ', self.text(".github/helm/stores.yaml"))
+
     def test_the_cluster_is_the_one_of_helm_yml(self) -> None:
         """Two workflows and installation.py name the version of kind."""
         helm, own = (self.text(f".github/workflows/{name}.yml") for name in ("helm", "upgrade"))
@@ -494,6 +499,10 @@ class ProcedureTests(unittest.TestCase):
         found.verify = lambda *_: None  # type: ignore[method-assign]
         found.trust = lambda: None  # type: ignore[method-assign]
         return found
+
+    def test_install(self) -> None:
+        self.compose().install(installation.tree_version())
+        self.assertEqual(self.lines, ["docker compose up -d"])
 
     def test_the_images_of_this_computer_are_not_pulled(self) -> None:
         for built, line in (("1.0.0", "docker compose pull --policy missing"), ("", "docker compose pull")):
@@ -547,6 +556,29 @@ class ProcedureTests(unittest.TestCase):
         self.assertIn("docker compose up -d --wait postgres", self.lines)
         self.assertEqual(self.lines[-1], "docker compose up -d")
 
+    def test_a_restore_that_comes_too_early_runs_again(self) -> None:
+        """README.md asks for it after a connection error, and only then."""
+        (self.work / "first-backup").mkdir()
+        (self.work / "first-backup/kyberware.dump").write_bytes(b"")
+        for reason, count in (("connection to server on socket failed", 2), ("relation \"links\" does not exist", 1)):
+            with self.subTest(reason=reason):
+                found, answers = self.compose(), [installation.CommandFailed(reason)]
+                answer = found.command
+
+                def command(line: str, **options: object) -> str:
+                    result = answer(line, **options)
+                    if "pg_restore" in line and answers:
+                        raise answers.pop()
+                    return result
+
+                self.lines.clear()
+                found.command = command  # type: ignore[method-assign]
+                found._extract = lambda _: found.deploy.mkdir()  # type: ignore[method-assign]
+                with mock.patch("installation.time.sleep"), contextlib.suppress(installation.CommandFailed):
+                    found.restore(Readme(README), "1.0.0")
+                self.assertEqual(len([line for line in self.lines if "pg_restore" in line]), count)
+                self.assertEqual(self.lines[-1] == "docker compose up -d", count == 2)
+
     def test_a_service_that_docker_started_again(self) -> None:
         # The first two lines are from the move, which stops the old containers.
         events = ["edge-2 die 0", "control-1 die 143", "control-1 oom <no value>", "control-1 die 137"]
@@ -578,6 +610,17 @@ class ProcedureTests(unittest.TestCase):
         found._follow_logs = lambda *_: None  # type: ignore[method-assign]
         found._secrets = {"owner_key": "k", "master_secret": "m", "edge_secret": "e"}
         return found
+
+    def test_install_with_helm(self) -> None:
+        found = self.helm()
+        answers = {"owner_key=": "k m e", "kubectl get job": "1"}
+        found.command = lambda line, **_: self.lines.append(line) or next(  # type: ignore[method-assign]
+            (answer for start, answer in answers.items() if line.startswith(start)), ""
+        )
+        found.install("9.9.9")
+        installs = [line for line in self.lines if line.startswith("helm install")]
+        self.assertEqual(len(installs), 1)
+        self.assertIn("oci://ghcr.io/magors-organisation/charts/kyberware --version 9.9.9 \\\n", installs[0])
 
     def test_the_cluster_gets_the_images_of_this_computer(self) -> None:
         for built, count in (("1.0.0", 1), ("", 0)):
