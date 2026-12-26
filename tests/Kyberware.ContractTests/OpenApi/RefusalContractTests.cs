@@ -90,17 +90,22 @@ public sealed class RefusalContractTests(ControlApiFactory host) : IClassFixture
     [Theory]
     [InlineData("""{"url": 5, "reason": "spam"}""", "url", "The value does not have the correct type or form.")]
     [InlineData("""{"reason": "spam"}""", "url", "This member is required.")]
+    [InlineData("""{"url": "https://go.example/a", "url": "https://go.example/b", "reason": "spam"}""", "url", "This member is in the body more than once.")]
     [InlineData("""{"url" """, "body", "The body is not valid JSON.")]
     [InlineData("null", "body", "The route needs a JSON object as the body.")]
     [InlineData("", "body", "The route needs a JSON object as the body.")]
     public async Task AnUnreadableBody_NamesTheMember(string body, string member, string sentence)
     {
-        using HttpResponseMessage response = await SendAsync("POST", "/abuse-reports", body);
+        // The framework writes an error about a body only for a client that accepts JSON.
+        foreach (string accept in (string[])["application/json", "text/html", "application/x-ndjson"])
+        {
+            using HttpResponseMessage response = await SendAsync("POST", "/abuse-reports", body, headers: ("Accept", accept));
 
-        JsonObject document = await RefusalAsync(response, HttpStatusCode.BadRequest, ProblemCodes.ValidationFailed);
-        KeyValuePair<string, JsonNode?> error = Assert.Single(document["errors"] as JsonObject ?? []);
-        Assert.Equal(member, error.Key);
-        Assert.Equal(sentence, error.Value?[0]?.GetValue<string>());
+            JsonObject document = await RefusalAsync(response, HttpStatusCode.BadRequest, ProblemCodes.ValidationFailed);
+            KeyValuePair<string, JsonNode?> error = Assert.Single(document["errors"] as JsonObject ?? []);
+            Assert.Equal((accept, member), (accept, error.Key));
+            Assert.Equal((accept, sentence), (accept, error.Value?[0]?.GetValue<string>()));
+        }
     }
 
     [Fact]

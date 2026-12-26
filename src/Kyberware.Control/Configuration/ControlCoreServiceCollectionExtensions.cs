@@ -176,8 +176,9 @@ public static class ControlCoreServiceCollectionExtensions
         // problem-details fallback, which handles everything this one declines.
         services.AddExceptionHandler<DependencyUnavailableExceptionHandler>();
 
-        services.AddProblemDetails(static options => options.CustomizeProblemDetails =
-            static context => KyberwareProblem.Complete(context.HttpContext, context.ProblemDetails));
+        // Before the writer of the framework, which does not write for each client.
+        services.AddSingleton<IProblemDetailsWriter, KyberwareProblemWriter>();
+        services.AddProblemDetails();
     }
 
     /// <summary>Registers the services the feature slices share.</summary>

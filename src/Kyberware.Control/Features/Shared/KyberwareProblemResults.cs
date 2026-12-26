@@ -14,11 +14,7 @@ namespace Kyberware.Control.Features.Shared;
 /// that member, which makes it API surface.
 /// </para>
 /// <para>
-/// The document is written through <see cref="IProblemDetailsService"/> when the host registered
-/// one, so a deployment that customises problem documents once — adding a trace identifier, a
-/// support contact — customises them everywhere, including here. When no service is registered the
-/// result falls back to writing the same document directly, because an error path that depends on
-/// optional configuration is an error path that fails when it is needed most.
+/// <see cref="KyberwareProblem"/> writes the document, as it does for each other failure.
 /// </para>
 /// </remarks>
 internal static class KyberwareProblemResults

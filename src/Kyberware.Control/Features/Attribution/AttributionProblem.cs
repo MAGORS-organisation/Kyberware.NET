@@ -20,9 +20,8 @@ namespace Kyberware.Control.Features.Attribution;
 /// validation failure means the integration is wrong and retrying will not help.
 /// </para>
 /// <para>
-/// The documents are written through <see cref="KyberwareProblem"/> so that whatever the host
-/// configured — a trace identifier, an instance URI, a customisation callback — applies to these
-/// responses too.
+/// <see cref="KyberwareProblem"/> writes the documents, so they have the same members as each other
+/// failure, for example the trace identifier.
 /// </para>
 /// </remarks>
 public static class AttributionProblem
