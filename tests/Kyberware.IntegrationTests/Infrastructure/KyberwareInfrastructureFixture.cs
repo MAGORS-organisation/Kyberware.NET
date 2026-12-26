@@ -222,9 +222,17 @@ public sealed class KyberwareInfrastructureFixture : IAsyncLifetime
     public string DatabaseConnectionString(string database) =>
         new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = database }.ConnectionString;
 
-    /// <summary>Connection string of a service for a named database on the container.</summary>
+    /// <summary>
+    /// Connection string of a service for a named database on the container. An exception then has its command, for the
+    /// message of <see cref="RefusedStatements"/>.
+    /// </summary>
     private string ServiceConnectionString(string database, string role) =>
-        new NpgsqlConnectionStringBuilder(DatabaseConnectionString(database)) { Username = role, Password = role }.ConnectionString;
+        new NpgsqlConnectionStringBuilder(DatabaseConnectionString(database))
+        {
+            Username = role,
+            Password = role,
+            IncludeFailedBatchedCommand = true,
+        }.ConnectionString;
 
     /// <summary>The login of a service, as the migration bundle gets it. The password is the name of the role.</summary>
     private static string Login(string role) =>

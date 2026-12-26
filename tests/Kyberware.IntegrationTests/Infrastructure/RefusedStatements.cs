@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 
 using Npgsql;
 
@@ -23,27 +24,35 @@ public sealed class RefusedStatements : IDisposable
         + "bundle sets the rights of the list on each run, so a new right needs no migration. The rules are in docs/arch.md, "
         + "section 5, \"Database roles\".";
 
-    private readonly ConcurrentQueue<string> _refusals = new();
+    private readonly ConcurrentDictionary<PostgresException, string?> _refusals = new();
     private readonly ActivityListener _listener;
 
-    /// <summary>Starts to listen to the statements of this process.</summary>
+    /// <summary>Starts to look at the statements of this process.</summary>
     public RefusedStatements()
     {
-        // The exception of Npgsql does not have the statement, but its trace does.
+        // With a listener, Npgsql makes a trace of each command, and the trace has the text of the command.
         _listener = new ActivityListener
         {
             ShouldListenTo = static source => source.Name == "Npgsql",
             Sample = static (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = Collect,
         };
 
         ActivitySource.AddActivityListener(_listener);
+
+        // The trace alone is not sufficient. It ends with the first result of a command, and EF Core sends more than one
+        // statement in a command: a later one of them can be refused, and the trace does not show it.
+        AppDomain.CurrentDomain.FirstChanceException += Collect;
     }
 
     /// <summary>Fails the test when PostgreSQL refused a statement.</summary>
     public void AssertNone()
     {
-        string[] refusals = [.. _refusals.Distinct(StringComparer.Ordinal)];
+        string[] refusals =
+        [
+            .. _refusals
+                .Select(static refusal => $"{refusal.Key.MessageText}: {Text(refusal.Key) ?? refusal.Value ?? "(no text)"}")
+                .Distinct(StringComparer.Ordinal),
+        ];
 
         Assert.True(
             refusals.Length == 0,
@@ -52,20 +61,25 @@ public sealed class RefusedStatements : IDisposable
     }
 
     /// <inheritdoc />
-    public void Dispose() => _listener.Dispose();
-
-    private void Collect(Activity statement)
+    public void Dispose()
     {
-        if (statement.GetTagItem("db.response.status_code") is not PostgresErrorCodes.InsufficientPrivilege)
+        AppDomain.CurrentDomain.FirstChanceException -= Collect;
+        _listener.Dispose();
+    }
+
+    /// <summary>
+    /// The command, from Npgsql. The connections of the services ask for it (<c>Include Failed Batched Command</c>), but
+    /// there is none for a <c>COPY</c>, and it is empty for a command with parameters by position.
+    /// </summary>
+    private static string? Text(PostgresException refusal) =>
+        string.IsNullOrEmpty(refusal.BatchCommand?.CommandText) ? null : refusal.BatchCommand.CommandText;
+
+    /// <summary>Remembers an exception when it is thrown, thus also one that a worker catches. Each new throw comes here again.</summary>
+    private void Collect(object? sender, FirstChanceExceptionEventArgs arguments)
+    {
+        if (arguments.Exception is PostgresException { SqlState: PostgresErrorCodes.InsufficientPrivilege } refusal)
         {
-            return;
+            _ = _refusals.TryAdd(refusal, Activity.Current?.GetTagItem("db.query.text") as string);
         }
-
-        object? reason = statement.Events
-            .SelectMany(static e => e.Tags)
-            .FirstOrDefault(static tag => tag.Key == "exception.message")
-            .Value;
-
-        _refusals.Enqueue($"{reason}: {statement.GetTagItem("db.query.text") ?? statement.DisplayName}");
     }
 }
