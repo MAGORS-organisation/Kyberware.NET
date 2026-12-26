@@ -420,7 +420,7 @@ public static class LinkTemplates
         Tags = request.Tags,
     };
 
-    /// <summary>Checks the values that a template must not even store.</summary>
+    /// <summary>Checks the values that are refused in a template already, and not only in a link that is created from it.</summary>
     /// <param name="request">The request.</param>
     /// <param name="failure">The problem document when a value is unusable.</param>
     /// <returns><see langword="true"/> when the values may be stored.</returns>

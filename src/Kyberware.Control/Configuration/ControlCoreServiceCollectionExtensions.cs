@@ -176,7 +176,7 @@ public static class ControlCoreServiceCollectionExtensions
         // problem-details fallback, which handles everything this one declines.
         services.AddExceptionHandler<DependencyUnavailableExceptionHandler>();
 
-        // Before the writer of the framework, which does not write for each client.
+        // The first writer that accepts a request writes its document, so this one comes before the one of the framework.
         services.AddSingleton<IProblemDetailsWriter, KyberwareProblemWriter>();
         services.AddProblemDetails();
     }
