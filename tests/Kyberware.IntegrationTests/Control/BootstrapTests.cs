@@ -47,7 +47,7 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
     [RequiresDockerTheory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task BeforeTheMigration_TheControlPlaneIsReady_AndLaterTheFirstKeySignsIn_WithoutARestart(bool databaseExists)
+    public async Task BeforeTheMigration_TheControlPlaneStarts_AndLaterTheFirstKeySignsIn_WithoutARestart(bool databaseExists)
     {
         TestDatabase database = await NewDatabaseAsync(databaseExists);
         BootstrapLog log = new();
@@ -97,6 +97,9 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
 
         Assert.Equal((1L, 1L), await TenantsAndKeysAsync(database));
         _ = Assert.Single(log.Lines, line => line.Contains("Bootstrap provisioned tenant", StringComparison.Ordinal));
+
+        // EF Core would write this error with a stack trace for each try before the migration.
+        Assert.DoesNotContain(log.Everything, line => line.Contains("42P01: relation", StringComparison.Ordinal));
     }
 
     [RequiresDockerFact]
