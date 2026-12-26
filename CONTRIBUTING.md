@@ -89,7 +89,8 @@ release workflow runs it again on the tag:
   `deploy/helm/kyberware/values-production.yaml`;
 - the web SDK: `package.json`, the root version in `package-lock.json`, `src/index.ts` and its README;
 - the Android SDK: `gradle.properties` and its README; the iOS SDK: `Kyberware.swift` and its README;
-- the README: the notice at its top and the chart version;
+- the README: the notice at its top, the chart version, and the sentence in "Go Back to the Previous Release"
+  that says whether the release before works with the database of this one;
 - `SECURITY.md` (the current pre-release), `docs/clickhouse-sync.md` (the prerequisites) and the
   install snippets of `docs/cli.md`;
 - `CHANGELOG.md`: a dated section with its link, and the `[Unreleased]` link, which starts from the
@@ -106,6 +107,44 @@ Versions follow the phpBB-style scheme defined in [CHANGELOG.md](CHANGELOG.md#ve
 lowercase, `RC` in capitals without a dot; in-progress builds use `-dev` and are never released).
 In `sdk/web`, always pin pre-release versions by exact version or dist-tag because npm sorts
 `1.0.0-RC1` before `1.0.0-a1` in ASCII order.
+
+## Database migrations and upgrades
+
+An operator upgrades a running installation, and can go back. Thus each migration must obey these rules:
+
+- **The release before works with the new database.** In Kubernetes, its pods still serve while the migration
+  runs, and `helm rollback` runs no migration. Do not remove, rename or narrow a table or a column that the
+  release before reads or writes. Remove it one release later.
+- **A migration changes the schema, not the rows.** Do not write a table again, and do not fill a new column
+  of `links`, `link_versions`, `click_events` or `sdk_events`: with 1 million short links this takes 20 to 90
+  seconds. Let a worker fill it in small steps, or give an old row its value when it is read.
+- **A visitor does not wait.** If the migration changes `links`, `domains`, `tenants`, `apps` or `app_domains`,
+  start it with `SET LOCAL lock_timeout = '4s'`: the edge nodes end a lookup after 5 seconds. While PostgreSQL
+  makes an index on `click_events` or `sdk_events`, no service can store a click event or an SDK event.
+- **An upgraded installation does not get your changes of `deploy/Caddyfile` and `deploy/postgres`.** The
+  procedure in `README.md` replaces only `deploy/docker-compose.yml`. PostgreSQL runs the files in
+  `deploy/postgres/init` only once, for a new database.
+
+`tests/upgrade/upgrade.py` checks this on an installation of a published release that has test data. It plays
+the procedures "Upgrade", "Go Back to the Previous Release" and "Restore the Database" of `README.md`, and takes
+the commands from that file. If you change one of these procedures, `python3 tests/upgrade/test_upgrade.py` fails
+until the test plays the new one. [tests/upgrade/README.md](tests/upgrade/README.md) says what the tests need when
+you change a procedure, a setting, a route, the CLI client, or the database, and what to do when a run fails.
+
+The workflow `Upgrade` runs on pull requests that change the database, the keys, a route of the control plane or
+the deployment, every night on `develop`, and before a release is published. To run the tests on your computer,
+you need Linux (WSL 2 is enough) with Docker Engine, Python 3.12, bash, git with the tags of the releases, and
+openssl:
+
+| Command | What it tests |
+| :--- | :--- |
+| `python3 tests/upgrade/upgrade.py compose --build` | The last release with Docker Compose. It takes about 5 minutes. |
+| `python3 tests/upgrade/upgrade.py helm --build` | The last release with Helm. It takes about 6 minutes, and you also need kind, kubectl and helm. |
+| `python3 tests/upgrade/upgrade.py size --build` | Each migration on 1 million short links. It takes about 10 minutes and 12 GB of disk. |
+
+`--build` makes the images of your source. `--from` selects a different release. The tests use the ports `18088`
+and `18443` of `127.0.0.1`. At the end, they remove the installation and its data, but not the images. `--keep`
+leaves the installation running.
 
 ## Contracts
 

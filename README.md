@@ -191,7 +191,8 @@ Kyberware.sln
 │   ├── Kyberware.IntegrationTests       End-to-end tests against PostgreSQL 19 and Valkey 8 (Testcontainers)
 │   ├── Kyberware.Cli.Tests              CLI commands, credential stores, completion scripts, and exit codes
 │   ├── Kyberware.FuzzDriver             SharpFuzz driver for security fuzz targets
-│   └── load/                            k6 resolve load test profiles
+│   ├── load/                            k6 resolve load test profiles
+│   └── upgrade/                         Upgrade from the last releases and back, in Compose and in Kubernetes
 ├── deploy/
 │   ├── docker/                          Dockerfiles for edge, control, and PostgreSQL 19 with pg_partman
 │   ├── docker-compose.yml               Single-server stack behind Caddy
@@ -626,7 +627,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 
 **Target audience:** Contributors and Developers
 
-**Prerequisites:** .NET SDK 11 (`global.json` uses `Microsoft.Testing.Platform`), Node.js 22+ (for `sdk/web`), Python 3.12 (for the scripts in `.github/scripts/`), and Docker (only for `Kyberware.IntegrationTests`).
+**Prerequisites:** .NET SDK 11 (`global.json` uses `Microsoft.Testing.Platform`), Node.js 22+ (for `sdk/web`), Python 3.12 (for the scripts in `.github/scripts/` and `tests/upgrade/`), and Docker (only for `Kyberware.IntegrationTests` and `tests/upgrade/`).
 
 ```sh
 dotnet restore Kyberware.sln --locked-mode
@@ -642,6 +643,7 @@ dotnet run --project tests/Kyberware.IntegrationTests -c Release
 
 - **Run the CLI client from source:** `dotnet run --project src/Kyberware.Cli -- --help`
 - **Package the single-file CLI archive:** `python .github/scripts/cli-package.py package --rid win-x64 --out artifacts/cli --smoke always`
+- **Upgrade an installation of the last release to your source, and go back (Linux):** `python3 tests/upgrade/upgrade.py compose --build`. See [Database migrations and upgrades](CONTRIBUTING.md#database-migrations-and-upgrades).
 
 ---
 
