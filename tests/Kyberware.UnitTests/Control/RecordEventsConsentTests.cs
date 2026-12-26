@@ -168,6 +168,24 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.True((await RecordFromAsync("b", Open("open"))).DirectOpenAttributed);
     }
 
+    /// <summary>Batches that arrive together all pass the first check. The second one, after the look-up, stops them.</summary>
+    [Fact]
+    public async Task Record_WhenOtherBatchesSpendTheBudgetDuringTheLookUp_MakesNoMatch()
+    {
+        AddLink(77, "open", domain: null);
+        _store.DuringLookUp = async () =>
+        {
+            Assert.True(await _limiters.MayTellAsync("a", slugExists: false, TestContext.Current.CancellationToken));
+            Assert.True(await _limiters.MayTellAsync("a", slugExists: false, TestContext.Current.CancellationToken));
+        };
+
+        EventBatchOutcome outcome = await RecordFromAsync("a", Open("open"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 0, DirectOpenAttributed: false), outcome);
+        Assert.Null(Assert.Single(_writer.Events).LinkId);
+        Assert.Equal(["kyberware.attribution.rejected:network_rate_limited"], _metrics.Outcomes);
+    }
+
     [Fact]
     public async Task Record_FromAnAddressWithoutANetworkLimit_LooksEachSlugUp()
     {

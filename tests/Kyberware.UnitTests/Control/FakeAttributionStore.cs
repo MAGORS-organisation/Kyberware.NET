@@ -71,6 +71,9 @@ internal sealed class FakeAttributionStore : IAttributionStore
     /// <summary>The hosts whose short links somebody looked up.</summary>
     internal List<string> LookedUpHosts { get; } = [];
 
+    /// <summary>What other requests do while this one waits for the look-up of a short link.</summary>
+    internal Func<Task>? DuringLookUp { get; set; }
+
     public Task<OwnDomain?> FindDomainAsync(Guid tenantId, string host, CancellationToken cancellationToken) =>
         Task.FromResult(Domains.GetValueOrDefault((tenantId, host)));
 
@@ -331,10 +334,15 @@ internal sealed class FakeAttributionStore : IAttributionStore
     public Task<AttributedLink?> FindLinkAsync(long linkId, CancellationToken cancellationToken) =>
         Task.FromResult(_links.GetValueOrDefault(linkId));
 
-    public Task<AttributedLink?> FindLinkByHostAndSlugAsync(string host, string slug, CancellationToken cancellationToken)
+    public async Task<AttributedLink?> FindLinkByHostAndSlugAsync(string host, string slug, CancellationToken cancellationToken)
     {
         LookedUpHosts.Add(host);
 
-        return Task.FromResult(_linksByHostAndSlug.GetValueOrDefault($"{host}/{slug}"));
+        if (DuringLookUp is not null)
+        {
+            await DuringLookUp();
+        }
+
+        return _linksByHostAndSlug.GetValueOrDefault($"{host}/{slug}");
     }
 }

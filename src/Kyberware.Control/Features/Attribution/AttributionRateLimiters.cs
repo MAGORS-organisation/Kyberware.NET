@@ -259,30 +259,26 @@ public sealed class AttributionRateLimiters : IDisposable
     public ValueTask<bool> IsSlugGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken) =>
         IsSpentAsync(_unknownSlugs, UnknownSlugPrefix, _unknownSlugLimit, callerKey, cancellationToken);
 
-    /// <summary>Charges one unknown slug to a caller network.</summary>
-    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="false"/> when the budget of the current minute was spent before.</returns>
-    public async ValueTask<bool> RegisterUnknownSlugAsync(string callerKey, CancellationToken cancellationToken)
-    {
-        using RateLimitLease lease = await _unknownSlugs.AcquireAsync(callerKey, 1, cancellationToken);
-
-        return lease.IsAcquired;
-    }
-
-    /// <summary>Whether the result of a look-up may have an effect that the client can see. Charges an unknown slug.</summary>
+    /// <summary>Whether a client may see an effect of the look-up of a slug. A slug that does not exist is charged.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
     /// <param name="slugExists">Whether a link has the slug.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="false"/> when the budget of the current minute is spent.</returns>
+    /// <returns><see langword="false"/> when the budget of the current minute was spent before.</returns>
     /// <remarks>
     /// Asked after each look-up. Requests that arrive together all pass <see cref="IsSlugGuessingBlockedAsync"/> before the
     /// first of them is charged.
     /// </remarks>
-    public async ValueTask<bool> MayTellAsync(string callerKey, bool slugExists, CancellationToken cancellationToken) =>
-        slugExists
-            ? !await IsSlugGuessingBlockedAsync(callerKey, cancellationToken)
-            : await RegisterUnknownSlugAsync(callerKey, cancellationToken);
+    public async ValueTask<bool> MayTellAsync(string callerKey, bool slugExists, CancellationToken cancellationToken)
+    {
+        if (slugExists)
+        {
+            return !await IsSlugGuessingBlockedAsync(callerKey, cancellationToken);
+        }
+
+        using RateLimitLease lease = await _unknownSlugs.AcquireAsync(callerKey, 1, cancellationToken);
+
+        return lease.IsAcquired;
+    }
 
     /// <summary>Takes one permit from the resolve limit of an installation.</summary>
     /// <param name="installId">The installation identifier from the request body.</param>
