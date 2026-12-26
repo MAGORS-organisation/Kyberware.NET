@@ -137,7 +137,7 @@ export function judge(measured, accepted = {}) {
 export const inBoth = (first, second) =>
   first.filter(({ kind, name }) => second.some((other) => other.kind === kind && other.name === name));
 
-const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 60_000 });
 const random = (count) => Math.floor(Math.random() * count);
 
 class EdgeNode {

@@ -14,9 +14,9 @@
 #            ├─ helm    after gates + loadtest + compare + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
 #            ├─ gates   compose stack from the pushed images: Trivy (hard) → smoke (/healthz,
 #            │          /readyz, edge stays up with postgres stopped) → ZAP baseline (hard)
-#            ├─ loadtest k6 resolve profile on its own machine (KYBERWARE_LOADTEST_RUNNER, see below)
 #            ├─ compare  a visit at the released edge node and one at the previous release, side by side
 #            │          (tests/load/compare.sh): a slower or more expensive redirect fails the release
+#            ├─ loadtest k6 resolve profile on its own machine (KYBERWARE_LOADTEST_RUNNER, see below)
 #            ├─ promote plain tags whose k6 gate passed and whose CLI built and started:
 #            │          :MAJOR.MINOR and :latest → the gated digest
 #            └─ release CLI archives checked (collect) → checksum list → cosign sign-blob SBOM/CBOM/chart/CLI →
@@ -578,6 +578,55 @@ jobs:
         run: docker compose $COMPOSE_FILES down --volumes --remove-orphans
 
   # ---------------------------------------------------------------------------------------------
+  compare:
+    name: Compare with the previous release
+    needs: [version, images]
+    # Two nodes on one machine, so a standard runner is enough.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Login to GHCR (the packages may be private on first publish)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Compare
+        env:
+          GH_TOKEN: ${{ github.token }} # reads the list of releases
+          KYBERWARE_VERSION: ${{ needs.version.outputs.version }}
+          KYBERWARE_EDGE_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-edge:${{ needs.version.outputs.version }}
+          KYBERWARE_CONTROL_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-control:${{ needs.version.outputs.version }}
+        run: |
+          status=0
+          bash tests/load/compare.sh compare-out || status=$?
+          { echo "### Comparison with the previous release"; echo; cat compare-out/compare.md 2>/dev/null || echo "No result: the comparison was not possible. The log of this job says why."; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the comparison
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare
+          path: compare-out/
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------------------------
   loadtest:
     name: k6 resolve profile
     needs: [version, images]
@@ -705,55 +754,6 @@ jobs:
       - name: Tear down
         if: ${{ always() && env.HAS_LOADTEST_TARGET != 'true' }}
         run: docker compose $COMPOSE_FILES down --volumes --remove-orphans
-
-  # ---------------------------------------------------------------------------------------------
-  compare:
-    name: Compare with the previous release
-    needs: [version, images]
-    # Two nodes on one machine, so a standard runner is enough.
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Login to GHCR (the packages may be private on first publish)
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Set up Node 22
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-
-      - name: Compare
-        env:
-          GH_TOKEN: ${{ github.token }} # reads the list of releases
-          KYBERWARE_VERSION: ${{ needs.version.outputs.version }}
-          KYBERWARE_EDGE_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-edge:${{ needs.version.outputs.version }}
-          KYBERWARE_CONTROL_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-control:${{ needs.version.outputs.version }}
-        run: |
-          status=0
-          bash tests/load/compare.sh compare-out || status=$?
-          { echo "### Comparison with the previous release"; echo; cat compare-out/compare.md 2>/dev/null || echo "No result: the comparison was not possible. The log of this job says why."; } >> "$GITHUB_STEP_SUMMARY"
-          exit "$status"
-
-      - name: Upload the comparison
-        if: ${{ always() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: compare
-          path: compare-out/
-          if-no-files-found: ignore
-          retention-days: 90
 
   # ---------------------------------------------------------------------------------------------
   promote:

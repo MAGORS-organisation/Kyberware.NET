@@ -93,7 +93,8 @@ starts both versions on one machine and visits them in turn. It reports a regres
 This check is not a required one, because it runs only for these changes. But the release workflow makes
 the same comparison, and a regression stops the release. If a visit costs more for a good reason, write
 the change and the reason to `tests/load/accepted.json`, with the version of the previous release in
-`base`. The header of `tests/load/compare.mjs` has an example.
+`base`. If the file has an entry for this version already, add to its numbers and to its reason. The
+header of `tests/load/compare.mjs` has an example.
 
 To make the comparison on your computer, you need Linux (WSL 2 is enough) with Docker Engine, Node 22,
 git with the tags of the releases, curl, jq and openssl. It takes about five minutes:

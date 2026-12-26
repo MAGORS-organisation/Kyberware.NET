@@ -48,7 +48,7 @@ finish() {
   status=$?
   trap - ERR
   [ ! -d "$work/base" ] || down
-  rm -rf "$work"
+  rm -rf "$work" || true
   # Only a result says that the two were compared. A script or a program that stops too early can end with 0 or 1 too.
   [ -s "$out/compare.json" ] || { echo "compare: there is no result" >&2; status=2; }
   exit "$status"
@@ -107,4 +107,7 @@ done
 trap - ERR
 status=0
 node "$here/compare.mjs" "${arguments[@]}" --version "$base" --out "$out" || status=$?
+if [ "$status" -gt 1 ]; then # a wrong answer or none: the log of the node says why
+  for side in base head; do compose "$side" logs --no-color --tail 50 kyberware-edge || true; done
+fi
 exit "$status"
