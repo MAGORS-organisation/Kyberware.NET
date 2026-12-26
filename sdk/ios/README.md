@@ -6,7 +6,7 @@ It does three things:
 - reports Universal Link opens;
 - batches events.
 
-MIT-licensed. Version `1.0.0-a2`, an alpha. iOS 15 or later, Swift 6.
+MIT-licensed. Version `1.0.0-a3`, an alpha. iOS 15 or later, Swift 6.
 
 Xcode 16.4 or later builds the package. The App Store accepts only apps that are built with the iOS 26 SDK or later,
 so use Xcode 26 or later for your releases.
@@ -17,7 +17,7 @@ Add the package with Swift Package Manager. In Xcode use **File › Add Package 
 the repository URL, or in `Package.swift`:
 
 ```swift
-.package(url: "https://github.com/MAGORS-organisation/Kyberware.NET", exact: "1.0.0-a2"),
+.package(url: "https://github.com/MAGORS-organisation/Kyberware.NET", exact: "1.0.0-a3"),
 ```
 
 Then depend on the product `KyberwareSDK`. The manifest at the repository root builds only the SDK

@@ -38,7 +38,7 @@ Every release attaches one archive per system:
 archive and its Sigstore bundle:
 
 ```sh
-version=1.0.0-a2
+version=1.0.0-a3
 os=linux
 arch=x64
 archive="kyberware-cli-$version-$os-$arch.tar.gz"
@@ -81,7 +81,7 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
 `%LOCALAPPDATA%\Programs\Kyberware`, a folder that stays the same across upgrades:
 
 ```powershell
-$version = '1.0.0-a2'
+$version = '1.0.0-a3'
 $arch = 'x64'
 $archive = "kyberware-cli-$version-windows-$arch.zip"
 $base = "https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v$version"
