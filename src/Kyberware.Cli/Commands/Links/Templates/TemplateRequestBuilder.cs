@@ -85,7 +85,10 @@ internal sealed class TemplateRequestBuilder
     /// <summary>Whether an Open Graph option was given.</summary>
     private bool ChangesOg => Og.Any || ClearOg;
 
-    /// <summary>Reads <c>--name</c>: trimmed, 1 to 200 characters, as the server checks it.</summary>
+    /// <summary>
+    /// Reads <c>--name</c>: trimmed, 1 to 200 characters. The server also refuses control characters, and the CLI shows its
+    /// answer then.
+    /// </summary>
     /// <param name="value">The value as given.</param>
     /// <returns>The trimmed name.</returns>
     /// <exception cref="CliException">The name is empty or too long (exit code <see cref="ExitCodes.Usage"/>).</exception>

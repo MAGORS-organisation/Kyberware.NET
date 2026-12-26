@@ -32,16 +32,17 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-- **Limits of the edge nodes and of the management API:** compare them with your traffic. With several
-  replicas, one network and one API key now get the configured limit, and not a multiple of it. See "rate
-  limits with several replicas" in the section Changed.
+- **Limits of the edge nodes and of the management API:** compare them with your traffic, also if you have only
+  one replica. With Valkey, one network and one API key now get the configured limit. Before, one replica
+  permitted it two times, and each further replica permitted it one time more. See "exact rate limits" in the
+  section Changed.
 - **Your own server that relays calls of the SDKs:** `/v1/resolve-link` now has a limit for each network, as
   `/v1/resolve` and `/v1/events` have. Raise the three limits together. See "limits for each caller network"
   in the section Added.
 - **Helm:** if an `extra` map of your values sets `Kyberware__RateLimits__ResolvePerNetworkPerMinute` or
   `Kyberware__RateLimits__EventsPerNetworkPerMinute`, move the value to `control.config.rateLimits`.
-- **Your own client of the SDK routes:** send an `install_id` without white space and control characters. The SDKs
-  of Kyberware already do this.
+- **Your own client of the SDK routes:** send an `install_id` without white space, control characters and slashes.
+  The values `.` and `..` are not permitted either. The SDKs of Kyberware send a UUID, so they need no change.
 
 <!-- bootstrap -->
 
@@ -91,8 +92,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- db-roles -->
 
 - **Alerts:** check the ones that use the metrics `kyberware_resolve_duration` or `aspnetcore.rate_limiting`. Their
-  values change (see "rate limits with several replicas" in the section Changed). For revoked keys, the control
-  plane has the new log events 5904 and 5905 (see the section Fixed).
+  values change (see "exact rate limits" in the section Changed). For revoked keys, the control plane has the
+  new log events 5904 and 5905 (see the section Fixed).
 
 <!-- bootstrap -->
 
@@ -116,7 +117,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Limits of the SDK routes:** the Compose file of `1.0.0-a3` does not read the three new variables. If you changed
+  the limits, set `Kyberware__RateLimits__ResolvePerNetworkPerMinute` and
+  `Kyberware__RateLimits__EventsPerNetworkPerMinute` for `kyberware-control` in `docker-compose.override.yml`. With
+  Helm, `helm rollback` needs no step. If you install the old chart with your own values file, first remove
+  `control.config.rateLimits`, because the old chart does not accept it.
+- **Consent mode `off` of a domain:** `1.0.0-a3` again stores a `link_open` with a URL on this domain, without link and
+  URL, when no short link has the slug, when the domain is switched off, or when the URL has no slug.
 
 <!-- bootstrap -->
 
@@ -144,7 +151,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   network (`/24` or `/48`) are in the deployment files. With Docker Compose, set
   `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE` (600), `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE` (600), and
   `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` (6,000). With Helm, set `control.config.rateLimits`. The value 0
-  switches a limit off.
+  switches a limit off. For a server that relays calls, raise the values and do not use 0: without the limit of
+  `/v1/resolve-link`, each person who has an SDK key can test slugs as fast as they want.
 
 <!-- bootstrap -->
 
@@ -168,14 +176,20 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-- **Edge node and control plane, rate limits with several replicas:** all replicas together now permit the
-  configured number of requests. Before, each replica permitted this number, and Valkey permitted it one time
-  more. Thus two edge nodes answered 1,800 requests per minute from one network, and not 600. This change
-  applies to short links, QR codes, and the management API. It also applies to abuse reports, which each
-  replica counted for itself.
+- **Edge node and control plane, exact rate limits:** with Valkey, all replicas together now permit the configured
+  number of requests. Before, each replica permitted this number, and Valkey permitted it one time more. Thus the
+  two edge nodes of the Compose file answered 1,800 requests per minute from one network, and not 600. Its one
+  control plane answered 1,200 read requests per minute for one API key, and not 600. This change applies to
+  short links, QR codes, and the management API. It also applies to abuse reports, which each replica counted for
+  itself.
   - If many of your visitors share one address, for example behind the proxy of a company, raise
-    `Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow`. If a script of yours gets HTTP `429` from the
-    management API, raise `Kyberware:RateLimits:ReadPerMinute` or `Kyberware:RateLimits:WritePerMinute`.
+    `Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow` (600).
+  - If a script of yours gets HTTP `429` from the management API, raise the limit of its requests:
+    `Kyberware:RateLimits:ReadPerMinute` (600) or `Kyberware:RateLimits:WritePerMinute` (120).
+  - `POST /api/v1/links` has a lower limit of its own: `Kyberware:RateLimits:LinkCreatePerMinute` (60), and in the
+    first 7 days of a tenant `Kyberware:RateLimits:NewTenantLinkCreatePerMinute` (10). If a script of yours creates
+    many short links, raise these values, or use `POST /api/v1/links/bulk` or `kyberware links import`. The bulk
+    route does not have this limit.
   - The edge node counts each visit in Valkey. It asks for the limit and for the ban of a network at the same
     time, so a visit does not wait for one more answer. In our measurement, a visit takes 0.04 ms more, and
     Valkey needs about 30 % more processor time. Thus `KYBERWARE_VALKEY_CPUS` is now `0.5` by default. If your
@@ -189,6 +203,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   times per minute for each tenant. Before, a client that sent a new `install_id` with each call had no limit.
   When a network asks in one minute for 20 slugs that do not exist, each further call of this route gets HTTP
   `429` until the minute is over. The limits do not apply to private addresses.
+  - The `link_open` events of `POST /v1/events` count for the same 20 slugs, because an app can read the match of an
+    open with `/v1/resolve`. After 20 slugs, the control plane stores each `link_open` of this network without its
+    short link, and makes no `direct_open` attribution from it, until the minute is over. The answer to the app does
+    not change. The metric `kyberware.attribution.rejected` counts such a batch with the outcome
+    `network_rate_limited`.
 - **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
   exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The
@@ -196,8 +215,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Control plane (`kyberware-control`), display names:** the names of API keys and link templates have the rule of
   the names of tenants: 1 to 200 characters, without control characters. Other names get HTTP `400` with the name
   of the field. A stored name does not change.
-- **Control plane (`kyberware-control`), `install_id`:** the SDK routes refuse an `install_id` with white space or
-  control characters (HTTP `400`). Such an installation could not be erased.
+- **Control plane (`kyberware-control`), `install_id`:** the SDK routes refuse an `install_id` with white space,
+  control characters or a slash, and the values `.` and `..` (HTTP `400`). An installation with such an identifier
+  could not be erased, because `DELETE /api/v1/privacy/installs/{installId}` reads the identifier from the URL.
 
 <!-- bootstrap -->
 
@@ -273,13 +293,23 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   plane could accept a revoked key, or a key of a suspended tenant, for up to 60 seconds
   (`Kyberware:Identity:CredentialCacheSeconds`), and no log line said so. Now a replica drops all its cached keys
   when it is connected to Valkey again (log event 5905). When a replica cannot tell the others about a revoked
-  key, it writes a warning (log event 5904). For this, a revocation waits up to 5 seconds while Valkey is stopped.
+  key, it writes a warning (log event 5904). For this, some requests wait up to 5 seconds longer while Valkey is
+  stopped: the revocation of a key, the deletion of an app, and a change of the status of a tenant or its deletion.
 - **Control plane (`kyberware-control`), character U+0000:** a text with this character gets HTTP `400`. Before, most
   routes answered HTTP `500`. An SDK repeats a request after `500`, so one such event could hold back all later
   events of the installation. Now `POST /v1/events` rejects only this event and stores the others.
   - In a bulk import, only the row with this character fails. Before, the import ended there.
   - The public form for abuse reports gives the same answer for each URL. Before, it answered HTTP `500` only
     when the reported link existed.
+- **Control plane (`kyberware-control`), long texts with an emoji:** the SDK routes cut the name of an event after 128
+  characters and the version of an app after 64. When the cut divided an emoji, the request got HTTP `500`, and no
+  event of the batch was stored. Now the cut comes before the emoji.
+- **Control plane (`kyberware-control`) and CLI client (`kyberware`), erasure of an installation:** for an identifier
+  with a slash, `DELETE /api/v1/privacy/installs/{installId}` answered HTTP `200` with zeros, as if nothing was
+  stored. Now it answers HTTP `400`. The route and `kyberware privacy erase` accept up to 512 characters, because a
+  deployment can permit an `install_id` with this length. Before, they accepted 256.
+- **Edge node (`kyberware-edge`), consent form:** `POST /_dl/consent/`, with a slash at the end, had no request limit.
+  Now it has the limit of `POST /_dl/consent`.
 - **Edge node (`kyberware-edge`), memory and latency:** an edge node kept a counter with a timer for each
   network of the last minute. In our measurement with 2,000 visits per second from different networks, an
   edge node needed about 600 MB of memory, and now it needs about 180 MB. The slowest 5 % of the visits took
