@@ -415,6 +415,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: The rules of the load comparison (tests/load/compare.mjs)
+        run: node --test tests/load/compare.test.mjs
+
       - name: Test the check itself
         run: python3 .github/scripts/test_version_files.py
 

@@ -11,10 +11,12 @@
 #            │             has it) and, with KYBERWARE_ARM64_SMOKE (see below), the Arm64 ones
 #            ├─ images  [edge, control]  buildx linux/amd64+arm64 → ghcr.io as :VERSION only,
 #            │                           provenance + SBOM attestations, cosign keyless signature
-#            ├─ helm    after gates + loadtest + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
+#            ├─ helm    after gates + loadtest + compare + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
 #            ├─ gates   compose stack from the pushed images: Trivy (hard) → smoke (/healthz,
 #            │          /readyz, edge stays up with postgres stopped) → ZAP baseline (hard)
 #            ├─ loadtest k6 resolve profile on its own machine (KYBERWARE_LOADTEST_RUNNER, see below)
+#            ├─ compare  a visit at the released edge node and one at the previous release, side by side
+#            │          (tests/load/compare.sh): a slower or more expensive redirect fails the release
 #            ├─ promote plain tags whose k6 gate passed and whose CLI built and started:
 #            │          :MAJOR.MINOR and :latest → the gated digest
 #            └─ release CLI archives checked (collect) → checksum list → cosign sign-blob SBOM/CBOM/chart/CLI →
@@ -33,7 +35,8 @@
 # domain is active at once while Kyberware:Control:RequireDomainOwnershipVerification is off, its
 # default), points it at 127.0.0.1 and runs the profile straight against the edge. Stack and
 # generator share the machine, and the release notes say so. A standard runner (4 vCPU) holds the
-# steady scenario but cannot generate the 12 000/s spike next to the stack, so a GA tag needs a
+# steady scenario but cannot generate the 12 000/s spike next to the stack. So a pre-release leaves the
+# spike out there, and its notes say so. A GA tag needs the spike and stops in the version job without a
 # larger machine: set the repository variable KYBERWARE_LOADTEST_RUNNER to the runs-on label of a larger
 # GitHub-hosted runner or of a dedicated self-hosted one (Linux x64 with Docker, curl and jq, and
 # 127.0.0.1 link.kyberware.test in /etc/hosts or passwordless sudo; on a public repository with fork pull
@@ -42,9 +45,9 @@
 # later tag waits for a runner that no longer exists. A persistent staging instance takes the
 # stack's place when all four repository secrets are set:
 #   KYBERWARE_LOADTEST_CONTROL_URL, KYBERWARE_LOADTEST_API_KEY, KYBERWARE_LOADTEST_DOMAIN_ID, KYBERWARE_LOADTEST_LINK_HOST
-# The thresholds inside resolve.js decide. For a plain tag a miss fails the release; for a
-# pre-release tag it is reported and the release stays a pre-release. Only a plain tag whose run
-# passed becomes a full release and moves :MAJOR.MINOR and :latest.
+# The thresholds inside resolve.js decide, and a miss fails the release, also a pre-release. They are more
+# than ten times above the measured latency, so they do not see a redirect that became slower. The compare
+# job does. A change that costs more on purpose is in tests/load/accepted.json.
 #
 # Image names are ghcr.io/<owner lower-cased>/kyberware-edge and kyberware-control, matching the defaults in
 # deploy/docker-compose.yml and deploy/helm/kyberware/values.yaml.
@@ -120,6 +123,18 @@ jobs:
         run: |
           if grep -nE 'Version="[^"]*-(alpha|beta|preview|rc)[^"]*"' Directory.Packages.props; then
             echo "::error file=Directory.Packages.props::a plain release cannot depend on the prerelease packages listed above; tag a pre-release or move them to GA"
+            exit 1
+          fi
+
+      # Without a larger machine and without a staging target, the loadtest job leaves the spike out (see the
+      # header). A plain release needs it, so it stops here, before its images are public.
+      - name: A machine for the k6 spike of a plain release
+        if: ${{ steps.v.outputs.prerelease == 'false' && !vars.KYBERWARE_LOADTEST_RUNNER }}
+        env:
+          HAS_LOADTEST_TARGET: ${{ secrets.KYBERWARE_LOADTEST_CONTROL_URL != '' && secrets.KYBERWARE_LOADTEST_API_KEY != '' && secrets.KYBERWARE_LOADTEST_DOMAIN_ID != '' && secrets.KYBERWARE_LOADTEST_LINK_HOST != '' }}
+        run: |
+          if [ "$HAS_LOADTEST_TARGET" != "true" ]; then
+            echo "::error::a plain release needs the 12 000/s spike of tests/load/resolve.js, which a standard runner cannot generate; set the repository variable KYBERWARE_LOADTEST_RUNNER to a larger machine (see the header of release.yml), or tag a pre-release"
             exit 1
           fi
 
@@ -367,11 +382,9 @@ jobs:
   # ---------------------------------------------------------------------------------------------
   helm:
     name: Helm chart
-    # After the gates and the k6 gate: like the GitHub release, the chart is stable only for a plain
-    # tag whose load test passed. A failed job publishes no chart; a pre-release tag whose k6 run
-    # missed still publishes one, marked prerelease. A CLI that failed to build or start publishes no
-    # chart either.
-    needs: [version, ci, gates, loadtest, cli, cli-smoke]
+    # After all gates: when one of them fails, or a CLI did not build or start, there is no chart. Like the
+    # GitHub release, the chart is stable only for a plain tag.
+    needs: [version, ci, gates, loadtest, compare, cli, cli-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -382,7 +395,7 @@ jobs:
       CHART_DIR: deploy/helm/kyberware
       CHART_OCI: oci://ghcr.io/${{ needs.version.outputs.owner }}/charts
       VERSION: ${{ needs.version.outputs.version }}
-      PRERELEASE: ${{ needs.version.outputs.prerelease == 'true' || needs.loadtest.outputs.loadtest != 'ran' }}
+      PRERELEASE: ${{ needs.version.outputs.prerelease }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -409,8 +422,8 @@ jobs:
       - name: Package
         run: |
           mkdir -p chart
-          # Artifact Hub reads the prerelease flag from Chart.yaml; derive it from the tag and the
-          # k6 gate, exactly as the GitHub release does.
+          # Artifact Hub reads the prerelease flag from Chart.yaml; derive it from the tag, exactly as
+          # the GitHub release does.
           sed -i "s|^  artifacthub.io/prerelease: .*|  artifacthub.io/prerelease: \"$PRERELEASE\"|" "$CHART_DIR/Chart.yaml"
           grep -q "^  artifacthub.io/prerelease: \"$PRERELEASE\"$" "$CHART_DIR/Chart.yaml"
           helm package "$CHART_DIR" --version "$VERSION" --app-version "$VERSION" --destination chart
@@ -575,8 +588,6 @@ jobs:
       contents: read
       packages: read
     outputs:
-      # ran = the thresholds held; failed = they did not, which only a pre-release tag gets past.
-      loadtest: ${{ steps.k6.outcome == 'success' && 'ran' || 'failed' }}
       loadtest_target: ${{ steps.k6.outputs.target }}
     env:
       COMPOSE_FILES: -f deploy/docker-compose.yml -f deploy/docker-compose.dev.yml -f tests/load/compose.loadtest.yml
@@ -654,10 +665,9 @@ jobs:
 
       - name: k6 — resolve load profile
         id: k6
-        # A pre-release tag gets past a miss (reported, and the release stays a pre-release); a
-        # plain tag does not.
-        continue-on-error: ${{ needs.version.outputs.prerelease == 'true' }}
         env:
+          # Off only for a pre-release: the version job lets no plain tag pass without a machine for the spike.
+          KYBERWARE_LOADTEST_SPIKE: ${{ vars.KYBERWARE_LOADTEST_RUNNER && 'on' || 'off' }}
           KYBERWARE_CONTROL_URL: ${{ secrets.KYBERWARE_LOADTEST_CONTROL_URL }}
           KYBERWARE_API_KEY: ${{ secrets.KYBERWARE_LOADTEST_API_KEY }}
           KYBERWARE_DOMAIN_ID: ${{ secrets.KYBERWARE_LOADTEST_DOMAIN_ID }}
@@ -697,13 +707,62 @@ jobs:
         run: docker compose $COMPOSE_FILES down --volumes --remove-orphans
 
   # ---------------------------------------------------------------------------------------------
+  compare:
+    name: Compare with the previous release
+    needs: [version, images]
+    # Two nodes on one machine, so a standard runner is enough.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Login to GHCR (the packages may be private on first publish)
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Compare
+        env:
+          GH_TOKEN: ${{ github.token }} # reads the list of releases
+          KYBERWARE_VERSION: ${{ needs.version.outputs.version }}
+          KYBERWARE_EDGE_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-edge:${{ needs.version.outputs.version }}
+          KYBERWARE_CONTROL_IMAGE: ghcr.io/${{ needs.version.outputs.owner }}/kyberware-control:${{ needs.version.outputs.version }}
+        run: |
+          status=0
+          bash tests/load/compare.sh compare-out || status=$?
+          { echo "### Comparison with the previous release"; echo; cat compare-out/compare.md 2>/dev/null || echo "No result: the comparison was not possible. The log of this job says why."; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the comparison
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare
+          path: compare-out/
+          if-no-files-found: ignore
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------------------------
   promote:
     name: Promote kyberware-${{ matrix.image }} to MAJOR.MINOR and latest
-    # Only a plain tag whose k6 gate passed, and whose CLI built and started, moves the tags that
+    # Only a plain tag that passed all gates, and whose CLI built and started, moves the tags that
     # follow a release line (see the header). The index is re-tagged by digest, so the signature and
     # attestations made in `images` still apply.
-    needs: [version, images, gates, loadtest, cli, cli-smoke]
-    if: ${{ needs.version.outputs.prerelease == 'false' && needs.loadtest.outputs.loadtest == 'ran' }}
+    needs: [version, images, gates, loadtest, compare, cli, cli-smoke]
+    if: ${{ needs.version.outputs.prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -743,18 +802,17 @@ jobs:
   # ---------------------------------------------------------------------------------------------
   release:
     name: GitHub release
-    needs: [version, ci, sbom, cli, cli-smoke, images, helm, gates, loadtest, promote]
-    # Every need must succeed, except promote: it is skipped for a pre-release tag (and only a
-    # pre-release tag gets past a failed k6 gate), and neither must skip the release. Looking for
-    # 'failure' or 'cancelled' in needs.*.result is not enough: a matrix job whose legs never got a
-    # runner put neither into the list, while helm after it was skipped.
+    needs: [version, ci, sbom, cli, cli-smoke, images, helm, gates, loadtest, compare, promote]
+    # Every need must succeed, except promote: it is skipped for a pre-release tag, and that must not
+    # skip the release. Looking for 'failure' or 'cancelled' in needs.*.result is not enough: a matrix
+    # job whose legs never got a runner put neither into the list, while helm after it was skipped.
     if: >-
       ${{ !cancelled()
       && needs.version.result == 'success' && needs.ci.result == 'success'
       && needs.sbom.result == 'success' && needs.cli.result == 'success'
       && needs.cli-smoke.result == 'success' && needs.images.result == 'success'
       && needs.helm.result == 'success' && needs.gates.result == 'success'
-      && needs.loadtest.result == 'success'
+      && needs.loadtest.result == 'success' && needs.compare.result == 'success'
       && (needs.promote.result == 'success' || needs.promote.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -763,8 +821,7 @@ jobs:
       id-token: write # cosign sign-blob (keyless)
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      # A pre-release tag, or a plain tag whose k6 gate did not pass.
-      PUBLISH_AS_PRERELEASE: ${{ needs.version.outputs.prerelease == 'true' || needs.loadtest.outputs.loadtest != 'ran' }}
+      PUBLISH_AS_PRERELEASE: ${{ needs.version.outputs.prerelease }}
     steps:
       - name: Checkout (.github/scripts/cli-package.py)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -796,6 +853,12 @@ jobs:
         with:
           name: k6-summary
           path: assets/k6
+
+      - name: Download the comparison
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: compare
+          path: assets/compare
 
       # cli-release-* and cli-smoke-*, never cli-*: the reusable CI leaves cli-package-macos-input in
       # the same run.
@@ -874,7 +937,6 @@ jobs:
       # $env:… nor backticks expand; placeholders filled by sed) and the verify and gates part.
       - name: Release notes header
         env:
-          LOADTEST: ${{ needs.loadtest.outputs.loadtest }}
           LOADTEST_TARGET: ${{ needs.loadtest.outputs.loadtest_target }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
           REPO: ${{ github.repository }}
@@ -960,14 +1022,10 @@ jobs:
             echo "- Compose smoke and OWASP ZAP baseline against the released images: passed"
             echo "$GATES"
             if [ "$LOADTEST_TARGET" = "staging" ]; then where="against the staging target"; else where="on the release machine, against the compose stack from the released images"; fi
-            if [ "$LOADTEST" = "ran" ]; then
-              echo "- k6 resolve load profile: passed $where (thresholds in tests/load/resolve.js)"
-            elif [ -f assets/k6/k6-summary.json ]; then
-              echo "- k6 resolve load profile: **FAILED** $where — reported rather than blocking because this is a pre-release tag"
-            else
-              echo "- k6 resolve load profile: **did not complete** $where (stopped before k6; see the loadtest job log) — this is a pre-release tag"
-            fi
-            if [ -f assets/k6/report.md ]; then echo; sed 's/^/  /' assets/k6/report.md; fi
+            echo "- k6 resolve load profile: passed $where (thresholds in tests/load/resolve.js)"
+            if [ -f assets/k6/report.md ]; then echo; sed 's/^/  /' assets/k6/report.md; echo; fi
+            echo "- Cost and time of a visit, compared with the previous release on one machine (tests/load/compare.sh): passed"
+            echo; sed 's/^/  /' assets/compare/compare.md
             echo
           } >> notes.md
           cat notes.md

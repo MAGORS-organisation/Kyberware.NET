@@ -242,6 +242,9 @@ docker-compose.override.yml
 .helm/
 k6-results/
 *.k6.json
+# Default output of tests/load/run-on-compose.sh and tests/load/compare.sh.
+k6-out/
+compare-out/
 playwright-report/
 test-results/
 .playwright/
