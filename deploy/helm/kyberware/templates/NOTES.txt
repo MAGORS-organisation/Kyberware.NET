@@ -123,9 +123,22 @@ must run daily. A running control plane creates partitions ahead of time (the ro
 the retention job on every run) and drops expired ones itself at Kyberware:Privacy:Retention:RawDays,
 but only while both the rollup and the retention worker run and dry run is off. In any other
 case, and with control.config.analytics.provider=clickhouse, schedule
-"SELECT kyberware_click_events_maintain(), kyberware_sdk_events_maintain();" (pg_cron, cron or a CronJob);
+"SELECT kyberware_click_events_maintain(), kyberware_sdk_events_maintain();" (pg_cron, cron or a CronJob)
+with the role that owns the tables ({{ .Values.postgresql.auth.username }});
 with their defaults they keep 7 days ahead and drop partitions older than 180 days.
 {{- end }}
+{{- end }}
+{{- $owner := .Values.secrets.keys.postgresConnectionString }}
+{{- $edge := eq (include "kyberware.postgres.edgeKey" .) $owner }}
+{{- $control := eq (include "kyberware.postgres.controlKey" .) $owner }}
+{{- if or $edge $control }}
+
+NOTE — database roles: {{ if and $edge $control }}the edge node and the control plane use{{ else if $edge }}the edge node uses{{ else }}the control plane uses{{ end }} the PostgreSQL role that owns the tables.
+A role with only the necessary rights is safer: see
+{{- if .Values.postgresql.enabled }} postgresql.auth.controlPassword and .edgePassword
+{{- else if .Values.secrets.existingSecret }} secrets.keys.postgresControlConnectionString and .postgresEdgeConnectionString
+{{- else }} externalPostgres.controlConnectionString and .edgeConnectionString
+{{- end }} in values.yaml.
 {{- end }}
 {{- if .Values.geoIpUpdate.enabled }}
 

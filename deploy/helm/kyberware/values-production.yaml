@@ -22,13 +22,21 @@ image:
 #   master-secret                    Kyberware:Crypto:MasterSecret, control plane only (openssl rand -base64 48)
 #   edge-secret                      the edge's own secret, different from master-secret (openssl rand -base64 48)
 #   postgres-connection-string       Host=<primary>;Port=5432;Database=kyberware;Username=kyberware;Password=...;SSL Mode=Require
-#   postgres-read-connection-string  the same against the read-only service (edge only)
+#                                    (the role that owns the tables, for the migration job)
+#   postgres-control-connection-string  the same with the role of the control plane, for example kyberware_control
+#   postgres-edge-connection-string  the same with the role of the edge, for example kyberware_edge
+#   postgres-read-connection-string  the role of the edge against the read-only service (edge only)
 #   valkey-connection-string         node-0:6379,node-1:6379,node-2:6379,ssl=true,password=...
 #   bootstrap-owner-key              the first owner API key, "kyberware_" + 8 + "_" + 43 characters from
 #                                    A-Z a-z 0-9, read once on an empty database (see values.yaml)
 #   geoip-license-key                the MaxMind licence key, only with geoIpUpdate.accountId
 secrets:
   existingSecret: kyberware-secrets   # CHANGE ME
+  # Roles of their own for the two services (recommended). First create both roles in PostgreSQL (see externalPostgres in
+  # values.yaml) and add the two keys to the Secret. Then remove the comment signs.
+  # keys:
+  #   postgresControlConnectionString: postgres-control-connection-string
+  #   postgresEdgeConnectionString: postgres-edge-connection-string
 
 # Bundled data stores stay OFF in production (evaluation only — see Chart.yaml).
 postgresql:

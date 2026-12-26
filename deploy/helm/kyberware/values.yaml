@@ -94,8 +94,12 @@ secrets:
   keys:
     masterSecret: master-secret                          # required, control plane only
     edgeSecret: edge-secret                              # required, edge (+ three control keys)
-    postgresConnectionString: postgres-connection-string # required
-    postgresReadConnectionString: postgres-read-connection-string  # optional, edge only
+    postgresConnectionString: postgres-connection-string # required: the role that owns the tables, for the migration job
+    # The roles of the two services (see externalPostgres). Empty: the service uses the key above. With existingSecret,
+    # name the keys here when the Secret has them.
+    postgresControlConnectionString: ""                  # for example postgres-control-connection-string
+    postgresEdgeConnectionString: ""                     # for example postgres-edge-connection-string
+    postgresReadConnectionString: postgres-read-connection-string  # optional, edge only: the role of the edge
     valkeyConnectionString: valkey-connection-string     # optional (no L2 cache without it)
     clickHouseConnectionString: clickhouse-connection-string  # optional, control only
     metricsScrapeToken: metrics-scrape-token             # required when serviceMonitor.enabled
@@ -144,9 +148,17 @@ secrets:
 # postgresql.enabled is true (the subchart's service is used).
 
 externalPostgres:
+  # The role that owns the tables. Only the migration job uses it when the two services have roles of their own.
   connectionString: ""
+  # RECOMMENDED: a role for each service, with only the rights that it needs. Create both roles first, on the server:
+  #   CREATE ROLE kyberware_control LOGIN PASSWORD '...';
+  #   CREATE ROLE kyberware_edge LOGIN PASSWORD '...';
+  # They need no other right: the migration job gives them their rights, at each upgrade again. Empty = the service uses
+  # connectionString, as before 1.0.0-b1. A compromised edge pod can then read and change everything in the database.
+  controlConnectionString: ""
+  edgeConnectionString: ""
   # ConnectionStrings:PostgresRead — the edge moves link lookups and well-known reads to this
-  # replica. Empty = the edge reads the primary.
+  # replica. Empty = the edge reads the primary. Use the role of edgeConnectionString.
   # Point it at a read-only service (CloudNativePG `<cluster>-ro`, RDS reader endpoint, ...).
   # Monitor its delay: when it is more than 3 s behind, an old value can stay in use for up to
   # edge.config.cache.l2Minutes after a change.
@@ -177,7 +189,19 @@ postgresql:
     # values file (or use secrets.existingSecret with a matching connection string). Deliberately
     # absent here so that no default of this chart ever ships an empty password; the templates
     # refuse to render without it.
+    # Set controlPassword and edgePassword too, and the control plane and the edge node get the roles
+    # kyberware_control and kyberware_edge, with only the rights that they need. The first start of the
+    # PostgreSQL pod with these passwords creates the roles. A later change of a password needs ALTER ROLE.
+    # Letters and digits only.
+    controlPassword: ""
+    edgePassword: ""
   primary:
+    initdb:
+      # The script of postgres-roles-secret.yaml.
+      scriptsSecret: '{{ .Release.Name }}-postgresql-roles'
+    podAnnotations:
+      # Starts the pod again when the passwords of the roles are set later.
+      kyberware.net/service-roles: '{{ empty .Values.auth.edgePassword | ternary "off" "on" }}'
     persistence:
       size: 20Gi
     resources:

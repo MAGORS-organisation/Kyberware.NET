@@ -73,7 +73,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ include "kyberware.secretName" . }}
-                  key: {{ .Values.secrets.keys.postgresConnectionString }}
+                  key: {{ include "kyberware.postgres.controlKey" . }}
             - name: ConnectionStrings__Valkey
               valueFrom:
                 secretKeyRef:
