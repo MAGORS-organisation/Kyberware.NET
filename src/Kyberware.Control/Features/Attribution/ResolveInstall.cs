@@ -45,16 +45,17 @@ public sealed record ResolveOutcome(ResolveResponseDto? Response, ClaimCodeStatu
 ///     <b>Consent is an input, not a filter.</b> Cross-session linking of a click to an install is
 ///     what the <c>full</c> consent mode covers and what ePrivacy art. 5(3) puts behind documented
 ///     consent, so without it no click is looked up at all and the answer is <c>none</c> with the
-///     reason recorded. Device signals go further still: the only code that can read them is an
-///     instance method of <see cref="ProbabilisticConsent"/>, and without the grant no such
+///     reason recorded. A match that is stored already is not given out either, because the user can
+///     have withdrawn the consent. Device signals go further still: the only code that can read them
+///     is an instance method of <see cref="ProbabilisticConsent"/>, and without the grant no such
 ///     instance exists. Under the <c>off</c> consent mode not even the installation is stored.
 ///     </description>
 ///   </item>
 ///   <item>
 ///     <description>
-///     <b>One install, one attribution.</b> A repeated call finds the stored decision and returns
-///     it unchanged; it never writes a second row. The single exception is narrow and
-///     deliberate: a stored <c>none</c> may be replaced in place when the caller comes back with
+///     <b>One install, one attribution.</b> A repeated call finds the stored decision and, when the
+///     consent permits it, returns it unchanged; it never writes a second row. The single exception
+///     is narrow and deliberate: a stored <c>none</c> may be replaced in place when the caller comes back with
 ///     deterministic evidence it did not have before, which is what makes "ask for a new claim
 ///     code" a real remedy.
 ///     </description>
@@ -176,6 +177,7 @@ public sealed partial class ResolveInstall
 
         ConsentMode tenantMode = await _store.GetTenantConsentModeAsync(caller.TenantId, cancellationToken);
         ConsentDecision decision = ConsentGate.Evaluate(tenantMode, domainOverride: null, signal);
+        ConsentContext context = new(caller.TenantId, tenantMode, signal);
 
         // `off` stores no identifier at all, so the installation is neither read nor written. The answer is the one
         // for a missing consent. It is not final, because the tenant can change the mode.
@@ -243,7 +245,7 @@ public sealed partial class ResolveInstall
         // it is not stored.
         if (stored is not null && !string.Equals(stored.MatchType, MatchTypeNames.None, StringComparison.Ordinal))
         {
-            return new ResolveOutcome(await RespondAsync(stored, cancellationToken), ClaimCodeError: null);
+            return new ResolveOutcome(await RespondAsync(stored, context, cancellationToken), ClaimCodeError: null);
         }
 
         // Without attribution consent nothing is linked, but the answer is not final: the host
@@ -264,17 +266,12 @@ public sealed partial class ResolveInstall
             return new ResolveOutcome(Response: null, claimCodeError);
         }
 
-        // The domain of the clicked link can be stricter than the tenant. When the link is not found, because it is
-        // quarantined or deleted or because nothing names it, the strictest domain of the tenant decides.
         if (outcome.Result.Matched)
         {
             AttributedLink? matchedLink = outcome.Result.LinkId is long matchedLinkId
                 ? await _store.FindLinkAsync(matchedLinkId, cancellationToken)
                 : null;
-            ConsentMode? domainOverride = matchedLink is null
-                ? await _store.GetStrictestDomainConsentModeAsync(caller.TenantId, cancellationToken)
-                : matchedLink.DomainConsentMode;
-            ConsentDecision domainConsent = ConsentGate.Evaluate(tenantMode, domainOverride, signal);
+            ConsentDecision domainConsent = await DecideForLinkAsync(matchedLink, context, cancellationToken);
 
             if (!domainConsent.AllowClickIdLinking)
             {
@@ -293,8 +290,7 @@ public sealed partial class ResolveInstall
         bool keepReferrer = decision.AllowClickIdLinking;
         if (keepReferrer && consentedReferrer is not null && outcome.Result.MatchType != MatchType.InstallReferrer)
         {
-            ConsentMode? strictest = await _store.GetStrictestDomainConsentModeAsync(caller.TenantId, cancellationToken);
-            keepReferrer = ConsentGate.Evaluate(tenantMode, strictest, signal).AllowClickIdLinking;
+            keepReferrer = (await DecideForLinkAsync(link: null, context, cancellationToken)).AllowClickIdLinking;
         }
 
         await KeepReferrerAsync(install, keepReferrer ? consentedReferrer : null, cancellationToken);
@@ -302,8 +298,27 @@ public sealed partial class ResolveInstall
         AttributionResult result = Enrich(outcome.Result, decision);
 
         return new ResolveOutcome(
-            await PersistAsync(result, outcome, stored, install, caller, now, cancellationToken),
+            await PersistAsync(result, outcome, stored, install, caller, context, now, cancellationToken),
             ClaimCodeError: null);
+    }
+
+    /// <summary>
+    /// Decides for the domain of one link, which can be stricter than the tenant. When the link is not found, because it
+    /// is quarantined or deleted or because nothing names it, the strictest domain of the tenant decides.
+    /// </summary>
+    /// <param name="link">The link, or <see langword="null"/> when it is not known.</param>
+    /// <param name="context">The consent of this request.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    private async Task<ConsentDecision> DecideForLinkAsync(
+        AttributedLink? link,
+        ConsentContext context,
+        CancellationToken cancellationToken)
+    {
+        ConsentMode? domainOverride = link is null
+            ? await _store.GetStrictestDomainConsentModeAsync(context.TenantId, cancellationToken)
+            : link.DomainConsentMode;
+
+        return ConsentGate.Evaluate(context.TenantMode, domainOverride, context.Signal);
     }
 
     /// <summary>
@@ -757,6 +772,7 @@ public sealed partial class ResolveInstall
         AttributionRecord? stored,
         Install install,
         SdkCaller caller,
+        ConsentContext context,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -768,7 +784,7 @@ public sealed partial class ResolveInstall
             // may replace it, and it replaces the same row rather than adding one.
             if (!result.Matched || result.MatchType == MatchType.Probabilistic)
             {
-                return await RespondAsync(stored, cancellationToken);
+                return await RespondAsync(stored, context, cancellationToken);
             }
 
             record.Evidence = MergeEvidenceJson(record.Evidence, AttributionEvidence.UpgradedFromKey, MatchTypeNames.None);
@@ -792,13 +808,13 @@ public sealed partial class ResolveInstall
                 AttributionRecord? current = upgrade.Record
                     ?? await _store.FindAttributionByInstallAsync(install.Id, cancellationToken);
 
-                return await RespondAsync(current ?? stored, cancellationToken);
+                return await RespondAsync(current ?? stored, context, cancellationToken);
             }
 
             // attribution.created was written to the outbox inside the upgrade transaction.
             _metrics.Decision(upgrade.Record.MatchType, upgrade.Record.Confidence);
 
-            return await RespondAsync(upgrade.Record, cancellationToken);
+            return await RespondAsync(upgrade.Record, context, cancellationToken);
         }
 
         AttributionCommitResult createCommit = await _store.TryCreateAttributionAtomicAsync(
@@ -820,11 +836,12 @@ public sealed partial class ResolveInstall
                 // A match wrote attribution.created to the outbox inside the create transaction.
                 _metrics.Decision(write.Record.MatchType, write.Record.Confidence);
 
-                return await RespondAsync(write.Record, cancellationToken);
+                return await RespondAsync(write.Record, context, cancellationToken);
 
             case AttributionOutcome.AlreadyAttributed when write.Record is not null:
-                // Another call for the same installation won the race. Its answer is the answer.
-                return await RespondAsync(write.Record, cancellationToken);
+                // Another call for the same installation won the race, and its decision stands. The consent of this
+                // call still decides whether the answer can have the match.
+                return await RespondAsync(write.Record, context, cancellationToken);
 
             case AttributionOutcome.ClickAlreadyClaimed:
                 // One click is worth one install, and the first one wins. The loser is told
@@ -920,8 +937,16 @@ public sealed partial class ResolveInstall
         return JsonSerializer.Serialize(payload, AttributionJsonContext.Default.WebhookPayload);
     }
 
-    /// <summary>Turns a stored decision into the response body.</summary>
-    private async Task<ResolveResponseDto> RespondAsync(AttributionRecord record, CancellationToken cancellationToken)
+    /// <summary>
+    /// Turns a stored decision into the response body. Each answer with a match comes from here, and only when this
+    /// request permits a new match too. A stored one can be older than a withdrawal or than a stricter consent mode, and a
+    /// call with the consent can have made it a moment ago. It stays stored until the erasure, and the answer is not final,
+    /// because the user can agree again.
+    /// </summary>
+    private async Task<ResolveResponseDto> RespondAsync(
+        AttributionRecord record,
+        ConsentContext context,
+        CancellationToken cancellationToken)
     {
         MatchType matchType = MatchTypeNames.Parse(record.MatchType);
 
@@ -933,6 +958,11 @@ public sealed partial class ResolveInstall
         AttributedLink? link = record.LinkId is { } linkId
             ? await _store.FindLinkAsync(linkId, cancellationToken)
             : null;
+
+        if (!(await DecideForLinkAsync(link, context, cancellationToken)).AllowClickIdLinking)
+        {
+            return NoMatchResponse(ConsentRetryWindowSeconds());
+        }
 
         return new ResolveResponseDto
         {
@@ -1269,6 +1299,12 @@ public sealed partial class ResolveInstall
 
         return trimmed.Length <= maximum ? trimmed : trimmed[..maximum];
     }
+
+    /// <summary>What the consent decision of one request depends on, before a link and its domain are known.</summary>
+    /// <param name="TenantId">The tenant of the caller.</param>
+    /// <param name="TenantMode">The consent mode of the tenant.</param>
+    /// <param name="Signal">The consent of the user, or <see langword="null"/> when the request has none.</param>
+    private sealed record ConsentContext(Guid TenantId, ConsentMode TenantMode, ConsentSignal? Signal);
 
     /// <summary>The result of one strategy, plus what the persistence step needs from it.</summary>
     /// <param name="Result">The decision.</param>

@@ -120,6 +120,37 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
     }
 
     /// <summary>
+    /// The match stays stored, but the application gets it only while the tenant and the domain of the link permit it.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("UPDATE tenants SET consent_mode = 'aggregate_only'")]
+    [InlineData("UPDATE domains SET consent_mode_override = 'aggregate_only'")]
+    public async Task Resolve_AfterAChangeToAStricterMode_DoesNotGiveOutTheStoredMatch(string change)
+    {
+        Fixture fixture = await SeedAsync("full", domainMode: null);
+        string clickId = await ClickAsync(fixture, fixture.TenantId, fixture.LinkId);
+        string request =
+            $$"""
+              {
+                "install_id": "install-1",
+                "platform": "android",
+                "referrer": "dl_cid={{clickId}}",
+                "consent": { "analytics": true, "attribution": true }
+              }
+              """;
+
+        JsonElement before = await PostAsync(fixture, "/v1/resolve", request, HttpStatusCode.OK);
+        _ = await Sql.ExecuteAsync(Database.DataSource, change, cancellationToken: Ct);
+        JsonElement after = await PostAsync(fixture, "/v1/resolve", request, HttpStatusCode.OK);
+
+        Assert.Equal(clickId, before.GetProperty("click_id").GetString());
+        Assert.False(after.GetProperty("matched").GetBoolean());
+        Assert.False(after.TryGetProperty("click_id", out _));
+        Assert.True(after.GetProperty("expires_in").GetInt32() > 0);
+        Assert.Equal("1 1 0 1", await RowsAsync());
+    }
+
+    /// <summary>
     /// The look-up of a click works across tenants, so only the comparison after it keeps a click of another tenant out.
     /// </summary>
     [RequiresDockerTheory]

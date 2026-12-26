@@ -52,6 +52,9 @@ internal sealed class FakeAttributionStore : IAttributionStore
     /// </summary>
     internal List<(Guid TenantId, string EventType, string PayloadJson)> OutboxEvents { get; } = [];
 
+    /// <summary>Runs once, before the next new attribution is written: a second call that is faster.</summary>
+    internal Func<Task>? BeforeNextWrite { get; set; }
+
     internal void AddLink(AttributedLink link, string? host = null, string? slug = null)
     {
         ArgumentNullException.ThrowIfNull(link);
@@ -206,7 +209,7 @@ internal sealed class FakeAttributionStore : IAttributionStore
     /// Spends the claim code and writes the attribution, its outbox event or the refusal in one step,
     /// as <c>EfAttributionStore</c> does inside one transaction.
     /// </summary>
-    public Task<AttributionCommitResult> TryCreateAttributionAtomicAsync(
+    public async Task<AttributionCommitResult> TryCreateAttributionAtomicAsync(
         AttributionRecord record,
         AttributionRecord? refusal,
         ClaimCodeRecord? claimCode,
@@ -217,7 +220,13 @@ internal sealed class FakeAttributionStore : IAttributionStore
     {
         ArgumentNullException.ThrowIfNull(record);
 
-        return Task.FromResult(Decide(() => Create(record), refusal, claimCode, eventType, now, buildOutboxPayloadJson));
+        if (BeforeNextWrite is { } fasterCall)
+        {
+            BeforeNextWrite = null;
+            await fasterCall();
+        }
+
+        return Decide(() => Create(record), refusal, claimCode, eventType, now, buildOutboxPayloadJson);
     }
 
     /// <summary>The upgrade counterpart of <see cref="TryCreateAttributionAtomicAsync"/>.</summary>

@@ -36,7 +36,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Your own client of `POST /v1/resolve`:** if a server or an app of yours calls this route without an SDK of
+  Kyberware, let it send the consent of the user in each request (`consent.attribution`). Without this consent, the
+  answer has no match anymore, also when one is stored. The SDKs already do this.
 
 <!-- sdk-packages -->
 
@@ -156,7 +158,15 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Control plane (`kyberware-control`), `POST /v1/resolve`:** the answer has a stored match only when a new match is
+  permitted too. Thus a request without the attribution consent gets no match. The same is true when the tenant, or the
+  domain of the link, is in the consent mode `aggregate_only` or `off`. Before, an app got the match back after the user
+  withdrew the consent.
+  - The match stays stored until you erase the installation, and the answer is not final (`expires_in` is not zero). When
+    the user gives the consent again, the answer has the match again.
+  - The SDKs of `1.0.0-a1` to `1.0.0-a3` continue to work, because they know this answer. An app with one of these iOS
+    SDKs gets no match back after a withdrawal. The Android SDKs of these versions keep the match on the device, so
+    update them.
 
 <!-- sdk-packages -->
 
