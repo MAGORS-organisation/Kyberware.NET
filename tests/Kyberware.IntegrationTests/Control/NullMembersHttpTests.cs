@@ -124,4 +124,39 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
                 JsonNode.Parse(answer)!["errors"]?.ToJsonString());
         }
     }
+
+    [RequiresDockerFact]
+    public async Task AUtmParameterThatIsStoredWithNull_IsNotInAnAnswer()
+    {
+        // The control plane stored it until 1.0.0-a3.
+        const string utm = """{"utm_source": null, "utm_medium": "email"}""";
+        Guid tenantId = await TestSeed.TenantAsync(Database, "stored-null", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("stored-null"), cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(
+            Database, tenantId, domainId, "stored", "https://example.com/", utmJson: utm, linkId: 6000, cancellationToken: Ct);
+        Guid templateId = await Sql.ScalarAsync<Guid>(
+            Database.DataSource,
+            "INSERT INTO campaigns (tenant_id, name, utm) VALUES ($1, 'Stored', $2::jsonb) RETURNING id",
+            [tenantId, $$"""{"utm": {{utm}}, "routing_rules": [], "tags": []}"""],
+            Ct);
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl();
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
+        using HttpClient client = host.CreateDirectClient();
+
+        using HttpResponseMessage link = await key.GetAsync(client, "/api/v1/links/6000", Ct);
+        using HttpResponseMessage template = await key.GetAsync(client, "/api/v1/links/templates/" + templateId.ToString(), Ct);
+        using HttpResponseMessage fromTemplate = await key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            $$"""{"domain_id": "{{domainId}}", "target_url": "https://example.com/", "campaign_id": "{{templateId}}"}""",
+            Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[link, template, fromTemplate])
+        {
+            string answer = await response.Content.ReadAsStringAsync(Ct);
+
+            Assert.True(response.IsSuccessStatusCode, answer);
+            Assert.Equal("""{"utm_medium":"email"}""", JsonNode.Parse(answer)!["utm"]?.ToJsonString());
+        }
+    }
 }

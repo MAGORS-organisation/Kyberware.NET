@@ -181,12 +181,22 @@ internal static class ControlJson
 
         try
         {
-            return JsonSerializer.Deserialize(json, KyberwareDomainJsonContext.Default.DictionaryStringString)
-                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            return WithoutNulls(JsonSerializer.Deserialize(json, KyberwareDomainJsonContext.Default.DictionaryStringString));
         }
         catch (JsonException)
         {
             return new Dictionary<string, string>(StringComparer.Ordinal);
         }
     }
+
+    /// <summary>The entries of a stored map that have a value.</summary>
+    /// <param name="map">The entries, or <see langword="null"/>.</param>
+    /// <returns>The entries, never <see langword="null"/>.</returns>
+    /// <remarks>
+    /// <c>1.0.0-a3</c> stored a UTM parameter without a value, which <see cref="ValidateUtm"/> refuses now. An answer omits it.
+    /// </remarks>
+    internal static Dictionary<string, string> WithoutNulls(IReadOnlyDictionary<string, string>? map) =>
+        (map ?? ReadOnlyDictionary<string, string>.Empty)
+            .Where(static entry => entry.Value is not null)
+            .ToDictionary(StringComparer.Ordinal);
 }

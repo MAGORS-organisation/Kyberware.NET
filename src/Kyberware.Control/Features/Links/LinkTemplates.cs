@@ -194,8 +194,10 @@ public sealed class LinkTemplateStore
                 };
             }
 
-            return JsonSerializer.Deserialize<LinkTemplateDocument>(json, KyberwareJson.Default)
+            LinkTemplateDocument template = JsonSerializer.Deserialize<LinkTemplateDocument>(json, KyberwareJson.Default)
                 ?? new LinkTemplateDocument();
+
+            return template with { Utm = ControlJson.WithoutNulls(template.Utm) };
         }
         catch (JsonException)
         {

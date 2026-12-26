@@ -216,7 +216,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - an empty `Idempotency-Key`. Before, the control plane ignored it, so a repetition was not safe. A bulk import
     also refuses a key with more than 255 characters now, as each other route does. Send a shorter key;
   - `null` for `scopes` of a new API key, because a key without scopes can do all that its role permits;
-  - `null` for a UTM parameter. Before, the control plane stored it, and each answer had it too.
+  - `null` for a UTM parameter. Before, the control plane stored it, and each answer had it too. An answer omits a
+    parameter that is stored so.
 - **Control plane (`kyberware-control`), errors:** each cause has one problem type
   (`https://kyberware.net/problems/…`):
   - HTTP `401` is `unauthorized`, and `403` is `forbidden`. A body or a parameter that the control plane cannot
