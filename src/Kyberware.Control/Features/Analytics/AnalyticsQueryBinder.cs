@@ -56,6 +56,9 @@ public static class AnalyticsQueryBinder
     /// <summary>Default window applied when the caller supplies neither bound.</summary>
     public const int DefaultWindowDays = 30;
 
+    private const int FirstYear = 1970;
+    private const int LastYear = 9998;
+
     /// <summary>The platforms that a report can name.</summary>
     private static readonly string[] Platforms = ["ios", "android", "desktop", "other", "bot", "unknown"];
 
@@ -82,8 +85,8 @@ public static class AnalyticsQueryBinder
         KyberwareCaller caller = context.RequireKyberwareCaller();
 
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
-        DateTimeOffset to = (report.To ?? timeProvider.GetUtcNow()).ToUniversalTime();
-        DateTimeOffset from = (report.From ?? to.AddDays(-DefaultWindowDays)).ToUniversalTime();
+        DateTimeOffset to = ReadTime("to", report.To, timeProvider.GetUtcNow(), errors);
+        DateTimeOffset from = ReadTime("from", report.From, to.AddDays(-DefaultWindowDays), errors);
 
         if (from >= to)
         {
@@ -138,6 +141,29 @@ public static class AnalyticsQueryBinder
                 Limit = limit,
             },
             null);
+    }
+
+    /// <summary>Takes a time of the request, or the default when there is none.</summary>
+    /// <remarks>
+    /// The calendars of .NET and PostgreSQL end at different times, and the driver reads the first and the last instant of
+    /// .NET as an infinite time. No report has data there, so the years are limited before a calculation can fail.
+    /// </remarks>
+    private static DateTimeOffset ReadTime(
+        string name,
+        DateTimeOffset? given,
+        DateTimeOffset otherwise,
+        Dictionary<string, string[]> errors)
+    {
+        DateTimeOffset time = (given ?? otherwise).ToUniversalTime();
+
+        if (given is null || time.Year is >= FirstYear and <= LastYear)
+        {
+            return time;
+        }
+
+        errors[name] = [string.Create(CultureInfo.InvariantCulture, $"The year must be from {FirstYear} to {LastYear}.")];
+
+        return otherwise;
     }
 
     /// <summary>Reads the bucket size.</summary>

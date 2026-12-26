@@ -152,7 +152,8 @@ public sealed record CreateAppRequest
     public string? AppClipBundleId { get; init; }
 
     /// <summary>Domains this application is associated with.</summary>
-    public IReadOnlyList<Guid> DomainIds { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<Guid> DomainIds { get; init => field = value ?? []; } = [];
 }
 
 /// <summary>Representation of a registered application.</summary>
