@@ -76,8 +76,8 @@ jobs:
       - name: Which releases, and which version
         id: plan
         env:
-          VERSION: ${{ inputs.version }}
-        run: python3 tests/upgrade/upgrade.py plan --to "$VERSION" | tee -a "$GITHUB_OUTPUT"
+          TO: ${{ inputs.version }}
+        run: python3 tests/upgrade/upgrade.py plan --to "$TO" | tee -a "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------------------------
   build:
@@ -173,7 +173,8 @@ jobs:
       matrix:
         release: ${{ fromJSON(needs.plan.outputs.releases) }}
     env:
-      VERSION: ${{ needs.plan.outputs.version }}
+      # Empty for this commit: --to means that the images are in the registry. The job `build` made the ones of this commit.
+      TO: ${{ inputs.version }}
       RELEASE: ${{ matrix.release }}
       RESTORE: ${{ matrix.release == needs.plan.outputs.newest && '--restore' || '' }}
     steps:
@@ -206,7 +207,7 @@ jobs:
 
       - name: Upgrade, go back, and upgrade again
         run: |
-          python3 tests/upgrade/upgrade.py compose --from "$RELEASE" --to "$VERSION" ${RESTORE:+"$RESTORE"} \
+          python3 tests/upgrade/upgrade.py compose --from "$RELEASE" --to "$TO" ${RESTORE:+"$RESTORE"} \
             --cli in/cli --work "$RUNNER_TEMP/upgrade" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the report
@@ -225,7 +226,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      VERSION: ${{ needs.plan.outputs.version }}
+      TO: ${{ inputs.version }} # empty for this commit, as in the job `compose`
       RELEASE: ${{ needs.plan.outputs.newest }}
       # As in helm.yml. tests/upgrade/installation.py has the node image of this version of kind.
       KIND_VERSION: "0.33.0"
@@ -264,7 +265,7 @@ jobs:
 
       - name: Upgrade, go back, and upgrade again
         run: |
-          python3 tests/upgrade/upgrade.py helm --from "$RELEASE" --to "$VERSION" \
+          python3 tests/upgrade/upgrade.py helm --from "$RELEASE" --to "$TO" \
             --work "$RUNNER_TEMP/upgrade" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the report
@@ -283,7 +284,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      VERSION: ${{ needs.plan.outputs.version }}
+      TO: ${{ inputs.version }} # empty for this commit, as in the job `compose`
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -308,7 +309,7 @@ jobs:
       - name: Fill the database and migrate it
         run: |
           df -h /
-          python3 tests/upgrade/upgrade.py size --to "$VERSION" --work "$RUNNER_TEMP/upgrade" --summary "$GITHUB_STEP_SUMMARY"
+          python3 tests/upgrade/upgrade.py size --to "$TO" --work "$RUNNER_TEMP/upgrade" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the report
         if: ${{ failure() }}

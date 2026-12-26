@@ -349,6 +349,26 @@ class SizeTests(unittest.TestCase):
                 size.measure(mock.Mock(command=command), Checks(), 1, 1)
 
 
+class OptionTests(unittest.TestCase):
+    """Where the images of the new version are: "built" is empty when the registry has them."""
+
+    def built(self, *arguments: str, tree: str = "1.0.0-b1-dev") -> str:
+        with mock.patch("upgrade.tree_version", lambda: tree):
+            return upgrade.parse([*arguments]).built
+
+    def test_the_images_of_the_working_tree_are_only_here(self) -> None:
+        # Without -dev: the pull request of a release, before anybody has published it.
+        for tree in ("1.0.0-b1-dev", "1.0.0-b1"):
+            for line in ("compose", "size --build", f"compose --to {tree} --build"):
+                with self.subTest(tree=tree, line=line):
+                    self.assertEqual(self.built(*line.split(), tree=tree), tree)
+            self.assertEqual(self.built("helm", "--to", "", tree=tree), tree)  # as the workflow writes it
+
+    def test_the_images_of_a_published_release_are_in_the_registry(self) -> None:
+        self.assertEqual(self.built("compose", "--to", "1.0.0-b1", tree="1.0.0-b1"), "")
+        self.assertEqual(self.built("compose", "--from", "1.0.0-a2", "--to", "1.0.0-a3"), "")
+
+
 class ReleaseTests(unittest.TestCase):
     def test_the_workflow_takes_the_last_three_releases(self) -> None:
         found = upgrade.releases()
@@ -417,6 +437,12 @@ class PinTests(unittest.TestCase):
     def text(self, name: str) -> str:
         return (installation.ROOT / name).read_text(encoding="utf-8")
 
+    def test_the_workflow_names_a_version_only_when_the_registry_has_it(self) -> None:
+        own = self.text(".github/workflows/upgrade.yml")
+        ways = [(way, '"$TO"') for way in ("plan", "compose", "helm", "size")]
+        self.assertEqual(re.findall(r"upgrade\.py (\w+) .*?--to (\S+)", own), ways)
+        self.assertEqual(set(re.findall(r"^ +TO: (.*?)(?: #.*)?$", own, re.M)), {"${{ inputs.version }}"})
+
     def test_the_size_job_gets_the_tag_of_the_oldest_release(self) -> None:
         tag = f"refs/tags/v{size.OLDEST_RELEASE}"
         self.assertIn(f"origin {tag}:{tag}\n", self.text(".github/workflows/upgrade.yml"))
@@ -468,6 +494,15 @@ class ProcedureTests(unittest.TestCase):
         found.verify = lambda *_: None  # type: ignore[method-assign]
         found.trust = lambda: None  # type: ignore[method-assign]
         return found
+
+    def test_the_images_of_this_computer_are_not_pulled(self) -> None:
+        for built, line in (("1.0.0", "docker compose pull --policy missing"), ("", "docker compose pull")):
+            with self.subTest(built=built):
+                found = self.compose()
+                found.built = built
+                self.lines.clear()
+                found.upgrade(Readme(README), "1.0.0")
+                self.assertEqual([other for other in self.lines if other.startswith("docker compose pull")], [line])
 
     def test_upgrade(self) -> None:
         self.compose().upgrade(Readme(README), "1.0.0")
@@ -543,6 +578,16 @@ class ProcedureTests(unittest.TestCase):
         found._follow_logs = lambda *_: None  # type: ignore[method-assign]
         found._secrets = {"owner_key": "k", "master_secret": "m", "edge_secret": "e"}
         return found
+
+    def test_the_cluster_gets_the_images_of_this_computer(self) -> None:
+        for built, count in (("1.0.0", 1), ("", 0)):
+            with self.subTest(built=built):
+                self.lines.clear()
+                found = self.helm()
+                found.built = built
+                found.prepare()
+                images = "ghcr.io/magors-organisation/kyberware-edge:1.0.0 ghcr.io/magors-organisation/kyberware-control:1.0.0"
+                self.assertEqual(self.lines.count(f"kind load docker-image {images} --name t"), count)
 
     def test_a_pod_that_kubernetes_started_again(self) -> None:
         def pod(name: str, restarts: int, **state: object) -> dict:

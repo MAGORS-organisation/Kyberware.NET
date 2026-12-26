@@ -167,6 +167,7 @@ class Installation:
 
     context: ssl.SSLContext
     migrated = True  # The last move ran the migration bundle. With Compose, `docker compose up -d` always does.
+    built = ""  # The version whose images are only on this computer. The images of the others come from the registry.
 
     def __init__(self, work: Path, port: int) -> None:
         self.work, self.port, self.release = work, port, ""
@@ -545,8 +546,9 @@ class Compose(Installation):
         (self.deploy / "docker-compose.yml").write_text(text, encoding="utf-8", newline="\n")
 
     def _pull(self, line: str, release: str) -> None:
-        # The images of the working tree are only on this computer. For a release, the command is the one of README.md.
-        self.command(f"{line} --policy missing" if release.endswith("-dev") else line)
+        # The registry does not have the images that this computer built. For a published release, the command is the one of
+        # README.md.
+        self.command(f"{line} --policy missing" if release == self.built else line)
 
     def _no_backup_runs(self) -> None:
         wait_for(
@@ -741,13 +743,15 @@ class Helm(Installation):
             f"helm dependency update {copy} && helm package {copy} --version {release} --app-version {release} --destination {self.work}"
         )
 
-    def prepare(self, images: list[str]) -> None:
+    def prepare(self) -> None:
+        """The cluster with a PostgreSQL, a Valkey and a proxy, and with the images that only this computer has."""
         here = Path(__file__).parent
         self.command(
             f"kind create cluster --name {self._cluster} --image {KIND_NODE} --config {here / 'kind/cluster.yaml'} --wait 120s"
         )
-        if images:
-            self.command(f"kind load docker-image {' '.join(images)} --name {self._cluster}")
+        if self.built:
+            images = " ".join(f"ghcr.io/{OWNER}/kyberware-{name}:{self.built}" for name in ("edge", "control"))
+            self.command(f"kind load docker-image {images} --name {self._cluster}")
         # README.md permits PostgreSQL 16 or later. The Compose stack has 19, so this test takes the oldest one.
         stores = (ROOT / ".github/helm/stores.yaml").read_text(encoding="utf-8")
         assert "image: postgres:19-alpine" in stores

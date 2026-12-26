@@ -6,21 +6,22 @@ plays the new one, or it stops and says which step it does not know. After each 
 still there, that short links, apps, keys and webhooks behave as before, and that what one release started ends in the next.
 README.md in this folder says what the tests need when you change a procedure, a setting, a route or the database.
 
-    python3 tests/upgrade/upgrade.py compose --from 1.0.0-a3 --build
-    python3 tests/upgrade/upgrade.py helm    --from 1.0.0-a3
-    python3 tests/upgrade/upgrade.py size
+    python3 tests/upgrade/upgrade.py compose --from 1.0.0-a3 --build --restore --cli artifacts/cli
+    python3 tests/upgrade/upgrade.py helm    --from 1.0.0-a3 --build
+    python3 tests/upgrade/upgrade.py size    --build
     python3 tests/upgrade/upgrade.py plan
 
 compose  Option A of README.md with the tag of the old release: PostgreSQL 19, two edge nodes, one control plane. When
-         --from is the new version itself, only its first start.
+         --from is the new version itself, only its first start. With --restore, it also plays "Restore the Database". With
+         --cli <folder>, it compares the CLI clients of both versions.
 helm     Option B with the published chart of the old release, in a kind cluster: PostgreSQL 16, two pods of each service.
 size     Each migration since 1.0.0-a1 on 1 million short links and 5 million clicks, with the time that a visitor waits.
 plan     The versions for .github/workflows/upgrade.yml, as lines for GITHUB_OUTPUT.
 
-Without --to, the new version is this working tree. Its images must be on this computer: --build makes them. You need
-Linux (WSL 2 is enough) with Docker Engine: the containers reach the receiver of the webhooks at the address of the Docker
-network. You also need Python 3.12, bash, git with the tags of the releases, and openssl, and for `helm` also helm, kubectl
-and kind.
+Without --to, the new version is this working tree. Its images must be on this computer: --build makes them. With --to, it is
+a published release, and its images come from the registry. You need Linux (WSL 2 is enough) with Docker Engine: the
+containers reach the receiver of the webhooks at the address of the Docker network. You also need Python 3.12, bash, git with
+the tags of the releases, and openssl, and for `helm` also helm, kubectl and kind.
 Nothing leaves the computer except the downloads of the published images, charts and CLI clients. The ports are
 127.0.0.1:18088 and 127.0.0.1:18443. --keep leaves the installation running, and the end of the log says how to remove it.
 """
@@ -121,9 +122,7 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
     if isinstance(installation, Helm):
         if new == tree_version():
             installation.package_tree(new)
-        installation.prepare(
-            [f"ghcr.io/{OWNER}/kyberware-{name}:{new}" for name in ("edge", "control")] if new.endswith("-dev") else []
-        )
+        installation.prepare()
     installation.install(old)
     data = Data(installation, receiver, checks)
     data.seed(old)
@@ -160,12 +159,15 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
             first = data.tables
             installation.keep_backup()
 
-    if old != new and isinstance(installation, Compose) and (options.restore or by_backup):
+    if old != new and isinstance(installation, Compose):
         phase(f"restore the backup of {old}")
-        installation.restore(readme, old)
-        data.tables = first
-        # The settings too: without them, the retention worker deletes the old partitions some seconds later.
-        checks.group(data.settings_of_the_operator, data.stored_values, data.same_answers)
+        if options.restore or by_backup:
+            installation.restore(readme, old)
+            data.tables = first
+            # The settings too: without them, the retention worker deletes the old partitions some seconds later.
+            checks.group(data.settings_of_the_operator, data.stored_values, data.same_answers)
+        else:
+            print("   --    the restore of the backup: not played without --restore", flush=True)
 
     phase("the test itself")
     checks.group(data.the_comparison_finds_a_loss)
@@ -207,7 +209,7 @@ def report(options: argparse.Namespace, checks: Checks, problem: str | None, lin
     return 1 if failed else 0
 
 
-def main() -> int:
+def parse(arguments: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("way", choices=["compose", "helm", "size", "plan"])
     parser.add_argument("--from", dest="old", default="", help="a published release, the newest one by default")
@@ -228,20 +230,28 @@ def main() -> int:
     parser.add_argument("--work", type=Path, help="a folder that does not exist yet")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--keep", action="store_true")
-    options = parser.parse_args()
+    options = parser.parse_args(arguments)
+    # --to names a published release, so its images are in the registry. Without it, they are only on this computer. The version
+    # does not say this: on the pull request of a release, the working tree already has the one that nobody has published yet.
+    published = options.new != "" and not options.build and not options.new.endswith("-dev")  # a -dev version never is
     options.new = options.new or tree_version()
+    options.built = "" if published else options.new
+    if options.build and options.new != tree_version():
+        parser.error(f"--build makes the images of this working tree ({tree_version()}), not of {options.new}")
+    options.old = (options.old or releases(1)[0]) if options.way in ("compose", "helm") else ""
+    if options.way == "helm" and options.old == tree_version():
+        parser.error("helm: --from must be a release with a published chart")
+    return options
 
+
+def main() -> int:
+    options = parse()
     if options.way == "plan":
         known = releases()
         print(f"version={options.new}\nreleases={json.dumps([*known, options.new])}\nnewest={known[0]}")
         return 0
-    if options.build and options.new != tree_version():
-        parser.error(f"--build makes the images of this working tree ({tree_version()}), not of {options.new}")
     if options.build:
         build(options.new)
-    options.old = "" if options.way == "size" else options.old or releases(1)[0]
-    if options.way == "helm" and options.old == tree_version():
-        parser.error("helm: --from must be a release with a published chart")
     work = (options.work or Path(tempfile.mkdtemp(prefix="kyberware-upgrade-"))).resolve()
     work.mkdir(parents=True, exist_ok=True)
     installation: Installation = (
@@ -249,6 +259,7 @@ def main() -> int:
         if options.way == "helm"
         else Compose(work, project=NAME, http_port=18088, https_port=18443, subnet="172.28.44.0/24")
     )
+    installation.built = options.built
     checks, receiver, problem, lines = Checks(), Receiver(), None, []
     try:
         if options.way == "size":
