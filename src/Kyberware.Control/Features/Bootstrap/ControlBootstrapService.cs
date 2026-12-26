@@ -1,3 +1,5 @@
+using System.Data.Common;
+
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Identity;
 using Kyberware.Crypto;
@@ -43,12 +45,18 @@ namespace Kyberware.Control.Features.Bootstrap;
 /// unique violation, provisions nothing, prints nothing and just discovers the winner's tenant.
 /// </para>
 /// <para>
-/// <b>Failures are loud.</b> A database that cannot be reached is retried a few times and then
-/// reported at error level with what to do; it is never swallowed at debug level, which used to leave
-/// a fresh installation with no credential and no explanation.
+/// <b>A database that is not ready.</b> When the Helm chart brings its own PostgreSQL, the migration runs after the pods
+/// start, and with <c>helm install --wait</c> only after they are ready. So the start-up never waits for the tables, and
+/// it waits only some seconds for a PostgreSQL that does not answer. The service then continues in the background, with
+/// at most 30 seconds between two tries, until it worked or the host stops.
+/// </para>
+/// <para>
+/// <b>Failures are loud.</b> The log says once that the control plane waits, then every five minutes, and once more at
+/// the end. An error that a new try cannot solve ends the tries and is reported at error level with what to do. Nothing
+/// is swallowed at debug level, which used to leave a fresh installation with no credential and no explanation.
 /// </para>
 /// </remarks>
-public sealed class ControlBootstrapService : IHostedService
+public sealed class ControlBootstrapService : BackgroundService
 {
     /// <summary>The marker an operator greps for in the container output.</summary>
     public const string ConsoleMarker = "KYBERWARE BOOTSTRAP OWNER KEY";
@@ -60,13 +68,21 @@ public sealed class ControlBootstrapService : IHostedService
 
     private const string UniqueViolation = "23505";
 
+    /// <summary>The longest wait between two tries after the start-up.</summary>
+    private const int LongestDelaySeconds = 30;
+
+    /// <summary>The waits between the tries of the start-up, while PostgreSQL does not answer.</summary>
     private static readonly TimeSpan[] RetryDelays =
         [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(6)];
+
+    /// <summary>How often the log repeats that the bootstrap still waits.</summary>
+    private static readonly TimeSpan ReminderInterval = TimeSpan.FromMinutes(5);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly IOptionsMonitor<BootstrapOptions> _bootstrapOptions;
     private readonly IOptionsMonitor<KyberwareControlOptions> _controlOptions;
     private readonly KyberwareInstanceOperator _instanceOperator;
+    private readonly TimeProvider _timeProvider;
     private readonly ILogger<ControlBootstrapService> _logger;
     private readonly TextWriter _console;
 
@@ -75,14 +91,16 @@ public sealed class ControlBootstrapService : IHostedService
     /// <param name="bootstrapOptions">Bootstrap configuration.</param>
     /// <param name="controlOptions">Control-plane configuration (the configured operator tenant).</param>
     /// <param name="instanceOperator">Receives the operator tenant the bootstrap provisions or finds.</param>
+    /// <param name="timeProvider">Clock of the waits between two tries.</param>
     /// <param name="logger">Logger. Never receives the secret.</param>
     public ControlBootstrapService(
         IServiceScopeFactory scopeFactory,
         IOptionsMonitor<BootstrapOptions> bootstrapOptions,
         IOptionsMonitor<KyberwareControlOptions> controlOptions,
         KyberwareInstanceOperator instanceOperator,
+        TimeProvider timeProvider,
         ILogger<ControlBootstrapService> logger)
-        : this(scopeFactory, bootstrapOptions, controlOptions, instanceOperator, logger, Console.Out)
+        : this(scopeFactory, bootstrapOptions, controlOptions, instanceOperator, timeProvider, logger, Console.Out)
     {
     }
 
@@ -91,6 +109,7 @@ public sealed class ControlBootstrapService : IHostedService
     /// <param name="bootstrapOptions">Bootstrap configuration.</param>
     /// <param name="controlOptions">Control-plane configuration (the configured operator tenant).</param>
     /// <param name="instanceOperator">Receives the operator tenant the bootstrap provisions or finds.</param>
+    /// <param name="timeProvider">Clock of the waits between two tries.</param>
     /// <param name="logger">Logger. Never receives the secret.</param>
     /// <param name="console">Where the one-time key block is written.</param>
     internal ControlBootstrapService(
@@ -98,6 +117,7 @@ public sealed class ControlBootstrapService : IHostedService
         IOptionsMonitor<BootstrapOptions> bootstrapOptions,
         IOptionsMonitor<KyberwareControlOptions> controlOptions,
         KyberwareInstanceOperator instanceOperator,
+        TimeProvider timeProvider,
         ILogger<ControlBootstrapService> logger,
         TextWriter console)
     {
@@ -105,12 +125,13 @@ public sealed class ControlBootstrapService : IHostedService
         _bootstrapOptions = bootstrapOptions ?? throw new ArgumentNullException(nameof(bootstrapOptions));
         _controlOptions = controlOptions ?? throw new ArgumentNullException(nameof(controlOptions));
         _instanceOperator = instanceOperator ?? throw new ArgumentNullException(nameof(instanceOperator));
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _console = console ?? throw new ArgumentNullException(nameof(console));
     }
 
     /// <inheritdoc />
-    public async Task StartAsync(CancellationToken cancellationToken)
+    public override async Task StartAsync(CancellationToken cancellationToken)
     {
         BootstrapOptions options = _bootstrapOptions.CurrentValue;
 
@@ -140,22 +161,104 @@ public sealed class ControlBootstrapService : IHostedService
                     attempt + 1,
                     RetryDelays[attempt]);
 
-                await Task.Delay(RetryDelays[attempt], cancellationToken);
+                await Task.Delay(RetryDelays[attempt], _timeProvider, cancellationToken);
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
             {
-                _logger.LogError(
-                    exception,
-                    "Bootstrap could not run: the database is unreachable or not migrated. No tenant and "
-                    + "no owner key were provisioned, and the operator tenant is unknown until the next "
-                    + "start. Run the migration, make sure PostgreSQL is reachable, then restart kyberware-control.");
+                if (FindObstacle(exception) is not { } obstacle)
+                {
+                    LogFailure(exception);
+                    return;
+                }
+
+                _logger.LogWarning(
+                    "The bootstrap waits for the database: {Reason}. The control plane tries again by itself until "
+                    + "PostgreSQL answers and the migration has ended. Restart it only after a change of its configuration.",
+                    ReasonOf(obstacle));
+
+                await base.StartAsync(cancellationToken);
                 return;
             }
         }
     }
 
-    /// <inheritdoc />
-    public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    /// <summary>Tries again until it worked. Runs only when the database was not ready in the start-up.</summary>
+    /// <param name="stoppingToken">Cancelled when the host stops.</param>
+    /// <returns>A task that ends without an error in every case.</returns>
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        long started = _timeProvider.GetTimestamp();
+        long reported = started;
+
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                // 1, 2, 4, 8 and 16 seconds, and then the longest wait.
+                TimeSpan delay = TimeSpan.FromSeconds(Math.Min(LongestDelaySeconds, 1 << Math.Min(attempt, 5)));
+                await Task.Delay(delay, _timeProvider, stoppingToken);
+                await RunAsync(_bootstrapOptions.CurrentValue, stoppingToken);
+
+                if (_logger.IsEnabled(LogLevel.Information))
+                {
+                    _logger.LogInformation("The bootstrap waited {Elapsed} for the database and has ended.", ElapsedSince(started));
+                }
+
+                return;
+            }
+            catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
+            {
+                if (FindObstacle(exception) is not { } obstacle)
+                {
+                    LogFailure(exception);
+                    return;
+                }
+
+                if (_timeProvider.GetElapsedTime(reported) >= ReminderInterval)
+                {
+                    reported = _timeProvider.GetTimestamp();
+                    _logger.LogWarning(
+                        "The bootstrap still waits for the database after {Elapsed}: {Reason}. Make sure that PostgreSQL "
+                        + "answers and that the migration has ended. The control plane tries again by itself.",
+                        ElapsedSince(started),
+                        ReasonOf(obstacle));
+                }
+            }
+#pragma warning disable CA1031 // Whatever the stop of the host interrupts is not an error. The next start tries again.
+            catch (Exception)
+#pragma warning restore CA1031
+            {
+                return;
+            }
+        }
+    }
+
+    /// <summary>Finds out why the database cannot serve the bootstrap yet.</summary>
+    /// <param name="exception">The error that ended a try.</param>
+    /// <returns>
+    /// The error of PostgreSQL or of its connection, or <see langword="null"/> when a new try ends in the same way.
+    /// </returns>
+    /// <remarks>
+    /// Not only a missing table is an obstacle. The server starts, a migration creates a column, an administrator gives
+    /// the role its password or its rights: all this changes the database without a restart of the control plane. The
+    /// values of the first tenant do not change, so an answer about them (class 22 or 23) is not an obstacle.
+    /// </remarks>
+    internal static Exception? FindObstacle(Exception exception)
+    {
+        for (Exception? current = exception; current is not null; current = current.InnerException)
+        {
+            switch (current)
+            {
+                case PostgresException { SqlState: ['2', '2' or '3', ..] }:
+                    return null;
+
+                case NpgsqlException or TimeoutException:
+                    return current;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Writes the one-time key block in the form the documentation tells operators to grep for.</summary>
     /// <param name="console">Standard output.</param>
@@ -220,6 +323,7 @@ public sealed class ControlBootstrapService : IHostedService
     {
         using IServiceScope scope = _scopeFactory.CreateScope();
         KyberwareDbContext db = scope.ServiceProvider.GetRequiredService<KyberwareDbContext>();
+        await CheckDatabaseAsync(db, cancellationToken);
 
         string slug = string.IsNullOrWhiteSpace(options.DefaultTenantSlug)
             ? "default"
@@ -261,6 +365,31 @@ public sealed class ControlBootstrapService : IHostedService
         }
 
         await DiscoverOperatorAsync(db, slug, cancellationToken);
+    }
+
+    /// <summary>Makes sure that PostgreSQL answers and that the tables exist.</summary>
+    /// <remarks>
+    /// Not through EF Core: it writes two errors with a stack trace for each failure, and it repeats a connection that
+    /// fails three times. A database that is not ready is normal here.
+    /// </remarks>
+    private static async Task CheckDatabaseAsync(KyberwareDbContext db, CancellationToken cancellationToken)
+    {
+        DbConnection connection = db.Database.GetDbConnection();
+        await connection.OpenAsync(cancellationToken);
+
+        try
+        {
+            await using DbCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT 1 FROM tenants LIMIT 0";
+
+            // A migration that runs can hold the table, and the start-up must not wait for it.
+            command.CommandTimeout = 5;
+            _ = await command.ExecuteNonQueryAsync(cancellationToken);
+        }
+        finally
+        {
+            await connection.CloseAsync();
+        }
     }
 
     /// <summary>Where the first owner key comes from, decided from configuration alone.</summary>
@@ -497,8 +626,23 @@ public sealed class ControlBootstrapService : IHostedService
         && string.Equals(postgres.SqlState, UniqueViolation, StringComparison.Ordinal);
 
     private static bool IsTransient(Exception exception) =>
-        exception is NpgsqlException { IsTransient: true }
-        || exception is TimeoutException
-        || exception.InnerException is NpgsqlException { IsTransient: true }
-        || exception is InvalidOperationException { InnerException: NpgsqlException };
+        FindObstacle(exception) is NpgsqlException { IsTransient: true } or TimeoutException;
+
+    /// <summary>The obstacle in one line. Neither PostgreSQL nor Npgsql writes a password into it.</summary>
+    private static string ReasonOf(Exception obstacle) => obstacle switch
+    {
+        PostgresException refusal => refusal.MessageText + " (" + refusal.SqlState + ")",
+        { InnerException: { } cause } when cause.Message != obstacle.Message => obstacle.Message + " (" + cause.Message + ")",
+        _ => obstacle.Message,
+    };
+
+    private TimeSpan ElapsedSince(long started) =>
+        TimeSpan.FromSeconds(Math.Floor(_timeProvider.GetElapsedTime(started).TotalSeconds));
+
+    private void LogFailure(Exception exception) =>
+        _logger.LogError(
+            exception,
+            "The bootstrap ended with an error that a new try cannot solve. No tenant and no owner key were "
+            + "provisioned, and the operator tenant is unknown until the next start. Correct the cause, then restart "
+            + "kyberware-control.");
 }
