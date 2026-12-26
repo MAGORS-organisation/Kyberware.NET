@@ -40,7 +40,7 @@ public sealed class BootstrapWaitTests
         using Subject subject = new(static _ => NoTables);
 
         // Nobody moves the clock, so a wait in the start-up would not end.
-        await subject.Service.StartAsync(Ct);
+        await subject.StartAsync();
         Assert.Equal(1, subject.Tries);
 
         int[] seconds = await subject.Clock.EndWaitsAsync(8);
@@ -53,7 +53,7 @@ public sealed class BootstrapWaitTests
     public async Task WhilePostgreSqlDoesNotAnswer_TheStartUpTriesFourTimes_AndThenTheTriesGoOn()
     {
         using Subject subject = new(static _ => NoAnswer);
-        Task start = subject.Service.StartAsync(Ct);
+        Task start = subject.StartAsync();
 
         int[] inTheStartUp = await subject.Clock.EndWaitsAsync(3);
         await start;
@@ -70,7 +70,7 @@ public sealed class BootstrapWaitTests
     public async Task TheOperatorReadsOnce_ThatTheControlPlaneWaits_AndThenEveryFiveMinutes()
     {
         using Subject subject = new(static _ => NoTables);
-        await subject.Service.StartAsync(Ct);
+        await subject.StartAsync();
 
         (LogLevel level, string waits) = Assert.Single(subject.Log);
         Assert.Equal(LogLevel.Warning, level);
@@ -95,7 +95,7 @@ public sealed class BootstrapWaitTests
     public async Task AnErrorThatANewTryCannotSolve_EndsTheTries_InTheStartUpAndLater(int attempt)
     {
         using Subject subject = new(n => n == attempt ? new InvalidOperationException("No such service.") : NoTables);
-        await subject.Service.StartAsync(Ct);
+        await subject.StartAsync();
         _ = await subject.Clock.EndWaitsAsync(attempt - 1);
         await (subject.Service.ExecuteTask ?? Task.CompletedTask).WaitAsync(StepClock.Patience, Ct);
 
@@ -108,10 +108,10 @@ public sealed class BootstrapWaitTests
     public async Task AHostThatStops_EndsTheWait_AndNobodyReadsAnError()
     {
         using Subject subject = new(static _ => NoTables);
-        await subject.Service.StartAsync(Ct);
+        await subject.StartAsync();
         await subject.Clock.WaitedForAsync();
 
-        await subject.Service.StopAsync(Ct);
+        await subject.StopAsync();
 
         Assert.True(subject.Service.ExecuteTask?.IsCompletedSuccessfully);
         Assert.Equal(1, subject.Tries);
@@ -135,10 +135,10 @@ public sealed class BootstrapWaitTests
             return new ObjectDisposedException("the connection pool");
         });
 
-        await subject.Service.StartAsync(Ct);
+        await subject.StartAsync();
         Task ended = Task.Run(() => subject.Clock.EndWaitsAsync(1), Ct);
         await trying.Task.WaitAsync(StepClock.Patience, Ct);
-        Task stop = subject.Service.StopAsync(Ct);
+        Task stop = subject.StopAsync();
         stopping.Set();
         await Task.WhenAll(stop, ended);
 
@@ -218,6 +218,10 @@ public sealed class BootstrapWaitTests
         internal ConcurrentQueue<(LogLevel Level, string Text)> Log { get; } = new();
 
         internal int Tries => Volatile.Read(ref _tries);
+
+        internal Task StartAsync() => Service.StartAsync(Ct).WaitAsync(StepClock.Patience, Ct);
+
+        internal Task StopAsync() => Service.StopAsync(Ct).WaitAsync(StepClock.Patience, Ct);
 
         public IServiceScope CreateScope() => throw _error(Interlocked.Increment(ref _tries));
 
