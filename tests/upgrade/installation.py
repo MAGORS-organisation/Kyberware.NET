@@ -251,7 +251,7 @@ class Installation:
 
     def stop_following(self) -> None:
         for process in self._followers:
-            process.terminate()
+            process.kill()
             process.wait()
         self._followers.clear()
 

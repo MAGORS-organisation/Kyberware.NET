@@ -58,7 +58,7 @@ class Clients:
         program, archive = self._folder / f"kyberware-{release}", self._folder / f"{name}.tar.gz"
         if program.exists() and not (archive.exists() and archive.stat().st_mtime > program.stat().st_mtime):
             return program  # from an earlier call; a newer archive has a new build of the working tree
-        if not archive.exists() and release.endswith("-dev"):
+        if not archive.exists() and release == self._data.on.built:
             raise CommandFailed(f"{archive} is missing: .github/scripts/cli-package.py package --rid linux-x64 makes it")
         if not archive.exists():
             content = _download(f"{RELEASES}/v{release}/{archive.name}")

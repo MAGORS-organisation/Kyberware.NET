@@ -254,6 +254,14 @@ class ClientTests(unittest.TestCase):
         os.utime(folder / f"{name}.tar.gz", (time.time() + 60, time.time() + 60))
         self.assertEqual(clients.program("1.0.0").read_text(encoding="utf-8"), "echo new")
 
+    def test_a_missing_archive_of_the_working_tree_says_what_to_do(self) -> None:
+        """Also without -dev in the version: nobody can download the client of a release before its release."""
+        clients = self.client("echo old")
+        clients._data.on.built = "2.0.0"
+        with mock.patch("clients._download", side_effect=AssertionError("a download")):
+            with self.assertRaisesRegex(installation.CommandFailed, r"kyberware-cli-2\.0\.0-linux-\w+\.tar\.gz is missing"):
+                clients.program("2.0.0")
+
     def test_a_command_that_hangs_is_one_failure_with_its_message(self) -> None:
         checks = self.compare("echo '[]'; echo 'Retrying in 30 s' >&2; exec sleep 60", seconds=2)
         self.assertEqual(len(checks.results), 1)
