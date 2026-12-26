@@ -581,7 +581,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 - **Error Format:** The API returns errors as RFC 9457 Problem Details with a type under `https://kyberware.net/problems/`. For a value that is not valid, `errors` names the parameter or the member. `trace_id` finds the request in the log of the control plane.
 - **Lists:** A page of a list has 50 items if you do not send `limit` (at most 200). If the answer has `next_cursor`, send this value as `cursor` with the same filters to get the next page.
 - **Strict Requests:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and a time without `Z` and without an offset (HTTP `400`).
-- **Idempotency:** Mutation routes on links, templates, domains, apps, tenants, and keys accept an `Idempotency-Key` header. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, and privacy erasure do not accept `Idempotency-Key`.
+- **Idempotency:** Mutation routes on links, templates, domains, apps, tenants, and keys accept an `Idempotency-Key` header with 1 to 255 characters. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, and privacy erasure do not accept `Idempotency-Key`.
 
 ---
 
