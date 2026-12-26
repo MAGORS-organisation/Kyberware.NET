@@ -195,7 +195,8 @@ pre-install,pre-upgrade
 
 {{/*
 Roles of the two services. Empty: the service uses the connection string above, thus the role that owns the tables.
-With the bundled PostgreSQL, postgres-roles-secret.yaml creates the two roles.
+With the bundled PostgreSQL, postgres-roles-secret.yaml creates the two roles. A value can also be absent, for example
+with null in a values file. Without a default, `include` then returns the text "<no value>", which is not empty.
 */}}
 {{- define "kyberware.postgres.controlConnectionString" -}}
 {{- if .Values.postgresql.enabled -}}
@@ -203,7 +204,7 @@ With the bundled PostgreSQL, postgres-roles-secret.yaml creates the two roles.
 {{- printf "Host=%s;Port=5432;Database=%s;Username=kyberware_control;Password=%s" (include "kyberware.postgresql.primaryHost" $) $.Values.postgresql.auth.database . -}}
 {{- end -}}
 {{- else -}}
-{{- .Values.externalPostgres.controlConnectionString -}}
+{{- default "" .Values.externalPostgres.controlConnectionString -}}
 {{- end -}}
 {{- end -}}
 
@@ -213,7 +214,7 @@ With the bundled PostgreSQL, postgres-roles-secret.yaml creates the two roles.
 {{- printf "Host=%s;Port=5432;Database=%s;Username=kyberware_edge;Password=%s" (include "kyberware.postgresql.primaryHost" $) $.Values.postgresql.auth.database . -}}
 {{- end -}}
 {{- else -}}
-{{- .Values.externalPostgres.edgeConnectionString -}}
+{{- default "" .Values.externalPostgres.edgeConnectionString -}}
 {{- end -}}
 {{- end -}}
 

@@ -7,7 +7,7 @@
 #   external  — managed PostgreSQL and Valkey handed in as connection strings, one database role
 #   roles     — the same with a database role for each service
 #   bundled   — the bitnami sub-charts, for a single-node evaluation install
-#   production — values-production.yaml with an existing Secret
+#   production — values-production.yaml with an existing Secret, without and with the keys of the two roles
 #
 # The rendered manifests are then validated against the Kubernetes API schemas (and the CRD catalog
 # for ServiceMonitor) with kubeconform, pinned by version and checksum like every other tool here.
@@ -132,6 +132,15 @@ jobs:
             --set externalPostgres.readConnectionString='Host=pg-ro.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require' \
             --set externalValkey.connectionString='valkey.cache:6379,ssl=true' \
             > rendered/external.yaml
+          # A values file can take a default of the chart away with null. This must be the same as an empty value.
+          helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+            --set ingress.host="$RENDER_HOST" \
+            --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
+            --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
+            --set externalPostgres.connectionString='Host=pg-primary.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require' \
+            --set externalPostgres.controlConnectionString=null \
+            --set externalPostgres.edgeConnectionString=null \
+            > rendered/external-null.yaml
           helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
             --set ingress.host="$RENDER_HOST" \
             --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
@@ -156,6 +165,12 @@ jobs:
             -f "$CHART_DIR/values-production.yaml" \
             --set ingress.host="$RENDER_HOST" \
             > rendered/production.yaml
+          helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+            -f "$CHART_DIR/values-production.yaml" \
+            --set ingress.host="$RENDER_HOST" \
+            --set secrets.keys.postgresControlConnectionString=postgres-control-connection-string \
+            --set secrets.keys.postgresEdgeConnectionString=postgres-edge-connection-string \
+            > rendered/production-roles.yaml
           for f in rendered/*.yaml; do
             printf '%s: %s documents, kinds: %s\n' "$f" "$(grep -c '^kind:' "$f")" \
               "$(grep '^kind:' "$f" | sort | uniq -c | awk '{printf "%s×%s ", $3, $1}')"
@@ -171,10 +186,12 @@ jobs:
           done
           test "$(grep -c '^kind: Deployment$' rendered/external.yaml)" -eq 2 || { echo "::error::expected exactly two Deployments (edge, control)"; exit 1; }
           # The production profile hands secrets in, so it must not render one of its own.
-          if grep -q '^kind: Secret$' rendered/production.yaml; then echo "::error::production profile rendered a Secret despite secrets.existingSecret"; exit 1; fi
+          for f in rendered/production.yaml rendered/production-roles.yaml; do
+            if grep -q '^kind: Secret$' "$f"; then echo "::error::$f has a Secret despite secrets.existingSecret"; exit 1; fi
+          done
           # And in the profiles that are handed the placeholder secrets, no document other than a
           # Secret may carry them (a ConfigMap or a plain env value would publish them).
-          for f in rendered/external.yaml rendered/roles.yaml rendered/bundled.yaml; do
+          for f in rendered/external.yaml rendered/external-null.yaml rendered/roles.yaml rendered/bundled.yaml; do
             awk -v m="$RENDER_MASTER_SECRET" -v e="$RENDER_EDGE_SECRET" '
               BEGIN { RS = "\n---" }
               $0 !~ /(^|\n)kind: Secret(\n|$)/ && (index($0, m) || index($0, e)) { bad = 1 }
@@ -184,20 +201,32 @@ jobs:
           # that prints the value of a `required` check in front of it glues that value to the first
           # key ("<password>Host=…"), Npgsql rejects the string, the migration Job fails, and no
           # schema check above would notice.
-          for f in rendered/external.yaml rendered/roles.yaml rendered/bundled.yaml; do
+          for f in rendered/external.yaml rendered/external-null.yaml rendered/roles.yaml rendered/bundled.yaml; do
             grep -qE '^[[:space:]]+postgres-connection-string: "Host=' "$f" \
               || { echo "::error::$f renders no well-formed postgres-connection-string"; exit 1; }
             if grep -E '^[[:space:]]+postgres(-[a-z]+)?-connection-string:' "$f" | grep -qvE ': "Host='; then
               echo "::error::$f renders a PostgreSQL connection string that does not start with Host="; exit 1
             fi
           done
-          # With roles of their own, neither service may get the connection string of the role that owns the tables. Only
-          # the migration job reads it. Without them (external.yaml), all three read it.
-          for f in rendered/external.yaml rendered/roles.yaml rendered/bundled.yaml; do
-            readers="$(awk 'BEGIN { RS = "\n---" } $0 ~ /\nkind: (Deployment|Job)\n/ && $0 ~ /key: postgres-connection-string(\n|$)/ { n++ } END { print n + 0 }' "$f")"
-            expected=1; [ "$f" = rendered/external.yaml ] && expected=3
-            [ "$readers" -eq "$expected" ] || { echo "::error::$f: $readers workloads read postgres-connection-string, expected $expected"; exit 1; }
+          # Who reads which PostgreSQL connection string. With a role of its own, a service must not get the one of the role
+          # that owns the tables: only the migration job reads it.
+          one="control=postgres edge=postgres edge=postgres-read migrate=postgres"
+          three="control=postgres-control edge=postgres-edge edge=postgres-read migrate=postgres migrate=postgres-control migrate=postgres-edge"
+          for expected in "external $one" "external-null $one" "production $one" "roles $three" "bundled $three" "production-roles $three"; do
+            profile="${expected%% *}"
+            found="$(awk '
+              BEGIN { RS = "\n---" }
+              /\nkind: (Deployment|Job)\n/ {
+                match($0, /\n  name: kyberware-[a-z]+/); name = substr($0, RSTART + 19, RLENGTH - 19)
+                while (match($0, /key: postgres-[a-z-]*connection-string/)) {
+                  print name "=" substr($0, RSTART + 5, RLENGTH - 23); $0 = substr($0, RSTART + RLENGTH)
+                }
+              }' "rendered/$profile.yaml" | sort | paste -sd' ' -)"
+            [ "$profile $found" = "$expected" ] || { echo "::error::$profile: the workloads read \"$found\", expected \"${expected#* }\""; exit 1; }
           done
+          # The edge reads the replica with its own role too.
+          grep -qE '^[[:space:]]+postgres-read-connection-string: "Host=[^"]*;Username=kyberware_edge;' rendered/bundled.yaml \
+            || { echo "::error::bundled profile: the edge does not read the replica with its own role"; exit 1; }
           # The Bitnami subcharts default to the floating tag `latest`. values.yaml pins both images
           # by digest, so a new major version never reaches a bundled install unnoticed.
           for image in postgresql valkey; do
