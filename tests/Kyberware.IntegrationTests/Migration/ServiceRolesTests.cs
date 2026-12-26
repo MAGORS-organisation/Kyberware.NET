@@ -190,6 +190,10 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
             cancellationToken: Ct);
 
         Assert.Equal(0, await Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct));
+        Assert.Contains(
+            "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+            await MigrateAsync(control: Login("kyberware_control", "kyberware_control")),
+            StringComparison.Ordinal);
     }
 
     [RequiresDockerFact]
