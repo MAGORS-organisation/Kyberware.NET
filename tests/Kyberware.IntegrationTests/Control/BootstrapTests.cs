@@ -1,10 +1,13 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Bootstrap;
+using Kyberware.Persistence;
 
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -166,11 +169,40 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal((1L, 1L), await TenantsAndKeysAsync(Database));
     }
 
+    [RequiresDockerFact]
+    public async Task AnAnswerThatIsLostAfterTheCommit_DoesNotTakeTheOnlyCopyOfAGeneratedKey()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "kyberware-owner-" + Guid.NewGuid().ToString("N") + ".key");
+        LostAnswer lost = new();
+
+        try
+        {
+            using HttpClient client = StartControl(
+                Database,
+                new BootstrapLog(),
+                settings =>
+                {
+                    settings["Kyberware:Bootstrap:InitialApiKey"] = null;
+                    settings["Kyberware:Bootstrap:ExportKeyPath"] = path;
+                },
+                services => services.ConfigureDbContext<KyberwareDbContext>(options => options.AddInterceptors(lost))).CreateDirectClient();
+
+            Assert.True(lost.Commits > 0, "PostgreSQL stored the tenant, and the control plane did not get the answer.");
+            Assert.Equal((1L, 1L), await TenantsAndKeysAsync(Database));
+            string generated = (await File.ReadAllTextAsync(path, Ct)).Trim();
+            Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/api-keys", ControlCredentials.FromToken(generated, Guid.Empty)));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static async Task<HttpStatusCode> SignInAsync(HttpClient client) => await StatusAsync(client, "/api/v1/api-keys");
 
-    private static async Task<HttpStatusCode> StatusAsync(HttpClient client, string path)
+    private static async Task<HttpStatusCode> StatusAsync(HttpClient client, string path, ControlCredentials? key = null)
     {
-        using HttpResponseMessage response = await Owner.GetAsync(client, path, Ct);
+        using HttpResponseMessage response = await (key ?? Owner).GetAsync(client, path, Ct);
         return response.StatusCode;
     }
 
@@ -197,7 +229,8 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
     private KyberwareTestHost<KyberwareControlOptions> StartControl(
         TestDatabase database,
         BootstrapLog log,
-        Action<Dictionary<string, string?>>? configure = null)
+        Action<Dictionary<string, string?>>? configure = null,
+        Action<IServiceCollection>? replaceServices = null)
     {
         Dictionary<string, string?> settings = KyberwareTestSettings.Control(
             database.ConnectionString,
@@ -206,10 +239,30 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         settings["Logging:LogLevel:" + typeof(ControlBootstrapService).FullName] = "Information";
         configure?.Invoke(settings);
 
-        KyberwareTestHost<KyberwareControlOptions> host = new(settings, services => services.AddSingleton<ILoggerProvider>(log));
+        KyberwareTestHost<KyberwareControlOptions> host = new(settings, services =>
+        {
+            _ = services.AddSingleton<ILoggerProvider>(log);
+            replaceServices?.Invoke(services);
+        });
         DisposeWithTest(host);
 
         return host;
+    }
+
+    /// <summary>Breaks the connection when PostgreSQL has stored the first transaction and has not said so yet.</summary>
+    private sealed class LostAnswer : DbTransactionInterceptor
+    {
+        private int _commits;
+
+        internal int Commits => Volatile.Read(ref _commits);
+
+        public override Task TransactionCommittedAsync(
+            DbTransaction transaction,
+            TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default) =>
+            Interlocked.Increment(ref _commits) == 1
+                ? throw new NpgsqlException("Exception while reading from stream", new IOException("Connection reset by peer"))
+                : Task.CompletedTask;
     }
 
     /// <summary>What the operator reads. <see cref="Lines"/> are the ones of the bootstrap, without their exceptions.</summary>

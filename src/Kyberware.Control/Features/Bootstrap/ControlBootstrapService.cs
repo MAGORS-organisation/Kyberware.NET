@@ -525,17 +525,20 @@ public sealed class ControlBootstrapService : BackgroundService
         }
         catch (DbUpdateException exception) when (IsUniqueViolation(exception))
         {
-            // Another replica provisioned the instance a moment earlier. Nothing to print: its key is
-            // the key, and a file holding this replica's key would hold one that does not exist.
             db.ChangeTracker.Clear();
 
-            if (exported)
+            if (!await HasStoredAsync(db, credential, cancellationToken))
             {
-                TryDeleteExportedKey(options.ExportKeyPath!, credential.Token);
-            }
+                // Another replica provisioned the instance a moment earlier. Nothing to print: its key is
+                // the key, and a file holding this replica's key would hold one that does not exist.
+                if (exported)
+                {
+                    TryDeleteExportedKey(options.ExportKeyPath!, credential.Token);
+                }
 
-            _logger.LogInformation("Another control-plane replica provisioned the instance; nothing to do.");
-            return;
+                _logger.LogInformation("Another control-plane replica provisioned the instance; nothing to do.");
+                return;
+            }
         }
 
         string destination = hasPresetToken
@@ -557,6 +560,22 @@ public sealed class ControlBootstrapService : BackgroundService
         if (!hasPresetToken && !exported && options.AllowConsoleSecretOutput)
         {
             WriteKeyBlock(_console, tenant.Slug, tenant.Id, credential.Token);
+        }
+    }
+
+    /// <summary>
+    /// Whether the rows in the way of an insert are the ones of this replica. The connection can break after the commit
+    /// and before its answer, and EF Core then saves the same rows again.
+    /// </summary>
+    /// <remarks>The hash has a random salt, so it also differs between two replicas with the same supplied key.</remarks>
+    private static async Task<bool> HasStoredAsync(
+        KyberwareDbContext db,
+        ApiKeyCredential credential,
+        CancellationToken cancellationToken)
+    {
+        using (db.BeginCrossTenantScope("looking for the owner key that this replica stored"))
+        {
+            return await db.ApiKeys.AcrossTenants().AnyAsync(k => k.Hash == credential.Hash, cancellationToken);
         }
     }
 
