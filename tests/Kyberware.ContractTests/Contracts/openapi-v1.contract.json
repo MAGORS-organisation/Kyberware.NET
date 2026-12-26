@@ -4518,7 +4518,8 @@
         },
         "domain_ids": {
           "type": [
-            "array"
+            "array",
+            "null"
           ],
           "items": {
             "type": [
