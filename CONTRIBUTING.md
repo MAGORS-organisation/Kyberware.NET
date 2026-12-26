@@ -88,7 +88,9 @@ starts both versions on one machine and visits them in turn. It reports a regres
 
 - sends more commands to Valkey, or scans more tables in PostgreSQL;
 - allocates more than 10 % more memory;
-- takes more than 10 % more time.
+- takes clearly more time. The time is not exact, because other work on the machine disturbs it. The
+  workflow finds a median that is 20 % slower, and a p95 (the slow visits) that is 30 % slower. A smaller
+  difference can pass, and the workflow does not report one below 10 %.
 
 This check is not a required one, because it runs only for these changes. But the release workflow makes
 the same comparison, and a regression stops the release. If a visit costs more for a good reason, write
@@ -96,18 +98,18 @@ the change and the reason to `tests/load/accepted.json`, with the version of the
 `base`. If the file has an entry for this version already, add to its numbers and to its reason. The
 header of `tests/load/compare.mjs` has an example.
 
-To make the comparison on your computer, you need Linux (WSL 2 is enough) with Docker Engine, Node 22,
-git with the tags of the releases, curl, jq and openssl. It takes about five minutes:
+The previous release is the newest one in `CHANGELOG.md`. To make the comparison on your computer, you need
+Linux (WSL 2 is enough) with Docker Engine, Node 22, git with the tags of the releases, curl, jq and
+openssl. It takes about five minutes:
 
 ```sh
 docker build -f deploy/docker/Dockerfile.edge -t kyberware-edge:dev .
 docker build -f deploy/docker/Dockerfile.control -t kyberware-control:dev .
 KYBERWARE_EDGE_IMAGE=kyberware-edge:dev KYBERWARE_CONTROL_IMAGE=kyberware-control:dev \
-  KYBERWARE_COMPARE_BASE=1.0.0-a3 bash tests/load/compare.sh
+  bash tests/load/compare.sh
 ```
 
-`KYBERWARE_COMPARE_BASE` is the previous release. Without this variable, the script asks GitHub for it, with
-the program `gh`.
+To compare with a different release, set `KYBERWARE_COMPARE_BASE` to its version, for example to `1.0.0-a2`.
 
 ## Versions
 
