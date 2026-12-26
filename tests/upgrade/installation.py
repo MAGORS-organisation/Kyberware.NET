@@ -99,8 +99,12 @@ def run(
     return result.stdout
 
 
+# In WSL, the files can belong to a different user.
+GIT = ("git", "-c", f"safe.directory={ROOT}", "-C", str(ROOT))
+
+
 def git_show(release: str, path: str) -> str:
-    return run(["git", "-c", f"safe.directory={ROOT}", "-C", str(ROOT), "show", f"v{release}:{path}"])
+    return run([*GIT, "show", f"v{release}:{path}"])
 
 
 def tree_version() -> str:
@@ -357,23 +361,12 @@ class Compose(Installation):
             self._copy_tree()
             shutil.copy(ROOT / "README.md", self.work / "README.md")
             return
-        archive = subprocess.run(
-            [
-                "git",
-                "-c",
-                f"safe.directory={ROOT}",
-                "-C",
-                str(ROOT),
-                "archive",
-                "--format=tar",
-                f"v{release}",
-                "deploy",
-                "README.md",
-            ],
-            capture_output=True,
-            check=True,
-        ).stdout
-        with tarfile.open(fileobj=BytesIO(archive)) as tar:
+        files = ["archive", "--format=tar", f"v{release}", "deploy", "README.md"]
+        archive = subprocess.run([*GIT, *files], capture_output=True)
+        if archive.returncode != 0:
+            said = archive.stderr.decode("utf-8", "replace").strip()
+            raise CommandFailed(f"git cannot read the tag v{release} (`git fetch --tags` gets the tags): {said}")
+        with tarfile.open(fileobj=BytesIO(archive.stdout)) as tar:
             tar.extractall(self.work, filter="data")
 
     def _write_override_file(self) -> None:

@@ -10,12 +10,13 @@ import base64
 import hashlib
 import hmac
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -202,18 +203,29 @@ class ClientTests(unittest.TestCase):
         program.chmod(0o755)
         return Clients(Path(folder.name), mock.Mock(on=mock.Mock(port=1, work=program.parent), keys={"owner": "k"}))
 
-    def compare(self, script: str) -> Checks:
+    def compare(self, script: str, seconds: float = 60) -> Checks:
         checks = Checks()
-        with mock.patch("clients.SECONDS", 1), mock.patch("clients.READS", {"it": (["links", "list"], ("slug",))}):
+        reads = {"it": (["links", "list"], ("slug",))}
+        with mock.patch("clients.SECONDS", seconds), mock.patch("clients.READS", reads):
             with mock.patch("data.print", create=True):
                 self.client(script).compare(checks, "1.0.0", "1.0.0")
         return checks
 
+    def test_a_new_archive_replaces_the_program_of_an_earlier_run(self) -> None:
+        clients = self.client("echo old")
+        folder = clients.program("1.0.0").parent
+        name = f"kyberware-cli-1.0.0-linux-{'arm64' if platform.machine() == 'aarch64' else 'x64'}"
+        (folder / "kyberware").write_text("echo new", encoding="utf-8")
+        with tarfile.open(folder / f"{name}.tar.gz", "w:gz") as tar:
+            tar.add(folder / "kyberware", f"{name}/kyberware")
+        os.utime(folder / f"{name}.tar.gz", (time.time() + 60, time.time() + 60))
+        self.assertEqual(clients.program("1.0.0").read_text(encoding="utf-8"), "echo new")
+
     def test_a_command_that_hangs_is_one_failure_with_its_message(self) -> None:
-        checks = self.compare("echo '[]'; echo 'Retrying in 30 s' >&2; exec sleep 5")
+        checks = self.compare("echo '[]'; echo 'Retrying in 30 s' >&2; exec sleep 60", seconds=2)
         self.assertEqual(len(checks.results), 1)
         self.assertIn(
-            "kyberware 1.0.0 links list did not end after 1 s. It printed 2 characters, and it says: Retrying in 30 s",
+            "kyberware 1.0.0 links list did not end after 2 s. It printed 2 characters, and it says: Retrying in 30 s",
             checks.failed[0][1],
         )
 
@@ -274,30 +286,35 @@ class ReportTests(unittest.TestCase):
 
 class VisitorTests(unittest.TestCase):
     def longest(self, *answers: tuple[float, int]) -> float:
-        """The result for requests that take these seconds and end with these answers. Then each one is quick."""
-        waiting, done = list(answers), threading.Event()
+        """The result for requests that take these seconds and end with these answers. The clock moves only in this test."""
+        clock, waiting = [0.0], list(answers)
 
         def status(_: str) -> int:
-            if not waiting:
-                done.set()
-                return 302
             seconds, answer = waiting.pop(0)
-            time.sleep(seconds)
+            clock[0] += seconds
             return answer
 
-        visitor = upgrade.Visitor(mock.Mock(status=status))
-        visitor.start()
-        self.assertTrue(done.wait(10))
-        return visitor.stop()
+        def wait(seconds: float) -> bool:
+            clock[0] += seconds
+            return not waiting  # the move ends after the last request
+
+        with mock.patch("upgrade.time.monotonic", lambda: clock[0]):
+            visitor = upgrade.Visitor(mock.Mock(status=status))
+            visitor._end, visitor.join = mock.Mock(wait=wait), lambda: None  # type: ignore[method-assign]
+            visitor.run()
+            return visitor.stop()
 
     def test_a_request_that_hangs_is_a_wait(self) -> None:
-        self.assertGreater(self.longest((0, 302), (0.6, 302)), 0.6)
+        self.assertAlmostEqual(self.longest((0, 302), (6, 302), (0, 302)), 6.1)
 
     def test_requests_without_an_answer_are_a_wait(self) -> None:
-        self.assertGreater(self.longest((0, 302), (0, 0), (0, 502), (0, 503), (0, 0)), 0.45)
+        self.assertAlmostEqual(self.longest((0, 302), (0, 0), (5, 502), (0, 503), (0, 302), (0, 302)), 5.4)
+
+    def test_a_visitor_without_an_answer_at_the_end_waits_until_then(self) -> None:
+        self.assertAlmostEqual(self.longest((0, 302), (0, 0), (0, 0)), 0.3)
 
     def test_quick_answers_are_no_wait(self) -> None:
-        self.assertLess(self.longest((0, 302), (0, 302), (0, 302)), 0.4)
+        self.assertAlmostEqual(self.longest(*[(0, 302)] * 50), 0.1)
 
 
 class PinTests(unittest.TestCase):

@@ -54,20 +54,22 @@ class Clients:
 
     def program(self, release: str) -> Path:
         """The program from the archive in the folder. The archive of a published release is downloaded, as docs/cli.md says."""
-        program = self._folder / f"kyberware-{release}"
-        if not program.exists():
-            name = f"kyberware-cli-{release}-linux-{'arm64' if platform.machine() == 'aarch64' else 'x64'}"
-            archive = self._folder / f"{name}.tar.gz"
-            if not archive.exists():
-                content = _download(f"{RELEASES}/v{release}/{archive.name}")
-                sums = _download(f"{RELEASES}/v{release}/kyberware-cli-{release}-sha256sums.txt").decode()
-                if f"{hashlib.sha256(content).hexdigest()}  {archive.name}" not in sums.splitlines():
-                    raise ValueError(f"the checksum of {archive.name} is wrong")
-                self._folder.mkdir(parents=True, exist_ok=True)
-                archive.write_bytes(content)
-            with tarfile.open(archive) as tar:
-                program.write_bytes(tar.extractfile(f"{name}/kyberware").read())
-            program.chmod(0o755)
+        name = f"kyberware-cli-{release}-linux-{'arm64' if platform.machine() == 'aarch64' else 'x64'}"
+        program, archive = self._folder / f"kyberware-{release}", self._folder / f"{name}.tar.gz"
+        if program.exists() and not (archive.exists() and archive.stat().st_mtime > program.stat().st_mtime):
+            return program  # from an earlier call; a newer archive has a new build of the working tree
+        if not archive.exists() and release.endswith("-dev"):
+            raise CommandFailed(f"{archive} is missing: .github/scripts/cli-package.py package --rid linux-x64 makes it")
+        if not archive.exists():
+            content = _download(f"{RELEASES}/v{release}/{archive.name}")
+            sums = _download(f"{RELEASES}/v{release}/kyberware-cli-{release}-sha256sums.txt").decode()
+            if f"{hashlib.sha256(content).hexdigest()}  {archive.name}" not in sums.splitlines():
+                raise ValueError(f"the checksum of {archive.name} is wrong")
+            self._folder.mkdir(parents=True, exist_ok=True)
+            archive.write_bytes(content)
+        with tarfile.open(archive) as tar:
+            program.write_bytes(tar.extractfile(f"{name}/kyberware").read())
+        program.chmod(0o755)
         return program
 
     def _run(self, release: str, arguments: list[str]) -> subprocess.CompletedProcess[str]:
