@@ -40,7 +40,7 @@ public sealed class CoveringIndexTests(KyberwareInfrastructureFixture infrastruc
         SELECT l.id,
                l.tenant_id,
                l.domain_id,
-               l.slug,
+               l.slug::text                  AS slug,
                l.target_url,
                l.deeplink_path,
                l.routing_rules,

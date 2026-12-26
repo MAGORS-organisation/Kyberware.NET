@@ -9,6 +9,7 @@ using Kyberware.Persistence;
 
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
 using Npgsql;
@@ -51,17 +52,14 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
     {
         TestDatabase database = await NewDatabaseAsync(databaseExists);
         BootstrapLog log = new();
-        using HttpClient client = StartControl(database, log).CreateDirectClient();
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(database, log);
+        using HttpClient client = host.CreateDirectClient();
 
         // `helm install --wait` starts the migration job only when the control plane is ready.
-        using (HttpResponseMessage ready = await client.GetAsync(new Uri("/readyz", UriKind.Relative), Ct))
-        {
-            Assert.Equal(databaseExists ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, ready.StatusCode);
-        }
-
+        Assert.Equal(databaseExists ? HttpStatusCode.OK : HttpStatusCode.ServiceUnavailable, await VisitAsync(client, "/readyz"));
         Assert.NotEqual(HttpStatusCode.OK, await SignInAsync(client));
 
-        await KyberwareInfrastructureFixture.ApplyMigrationAsync(database.ConnectionString, Ct);
+        await MigrateAsync(database);
 
         await Eventually.TrueAsync(
             async () => await SignInAsync(client) == HttpStatusCode.OK, "the first key signs in", Ct, NextTry);
@@ -70,10 +68,69 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/tenants"));
 
         await log.HasAsync("The bootstrap waited");
+        await TheTriesEndAsync(host);
         _ = Assert.Single(log.Lines, line => line.Contains("waits for the database", StringComparison.Ordinal));
         _ = Assert.Single(log.Lines, line => line.Contains("Bootstrap provisioned tenant", StringComparison.Ordinal));
         _ = Assert.Single(log.Lines, line => line.Contains("The bootstrap waited", StringComparison.Ordinal));
         Assert.DoesNotContain(log.Everything, line => line.Contains(OwnerKey[^43..], StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Npgsql reads the types of a database when a pool opens its first connection, and then keeps them. A probe, a worker or
+    /// a request can open each pool before the migration creates citext, the type of each host and each slug.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ServicesThatConnectBeforeTheMigration_ServeTheFirstLinkAfterIt_WithoutARestart()
+    {
+        TestDatabase database = await NewDatabaseAsync(exists: true);
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(database, new BootstrapLog());
+        using HttpClient control = host.CreateDirectClient();
+        using HttpClient edge = StartEdge(settings => settings["ConnectionStrings:Postgres"] = database.ConnectionString)
+            .CreateDirectClient();
+
+        // Each of the three opens a pool of its own: EF Core, the plain statements of the control plane, and the edge node.
+        // The second one also needs a table, so its answer is an error for now.
+        Assert.Equal(HttpStatusCode.OK, await VisitAsync(control, "/readyz"));
+        _ = await VisitAsync(control, "/.well-known/jwks.json");
+        Assert.Equal(HttpStatusCode.OK, await VisitAsync(edge, "/readyz"));
+
+        await MigrateAsync(database);
+        await Eventually.TrueAsync(
+            async () => await SignInAsync(control) == HttpStatusCode.OK, "the first key signs in", Ct, NextTry);
+
+        string linkHost = TestSeed.UniqueHost("first-link");
+        using (HttpResponseMessage created = await Owner.PostRawAsync(
+            control, "/api/v1/domains", $$"""{"host": "{{linkHost}}"}""", Ct))
+        {
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(control, "/api/v1/domains"));
+
+        Guid domainId = await Sql.ScalarAsync<Guid>(database.DataSource, "SELECT id FROM domains", cancellationToken: Ct);
+        Guid tenantId = await Sql.ScalarAsync<Guid>(database.DataSource, "SELECT id FROM tenants", cancellationToken: Ct);
+        Guid appId = await TestSeed.AppAsync(database, tenantId, domainId, "ios", "sk.example.app", "TEAM123456", cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(
+            database,
+            tenantId,
+            domainId,
+            "promo",
+            "https://example.test/landing",
+            TestRules.IosAppOrStore("https://apps.apple.com/app/id123456789", "/promo"),
+            cancellationToken: Ct);
+        ControlCredentials app = await ControlCredentials.IssueSdkKeyAsync(host, database, tenantId, appId, Ct);
+
+        using HttpResponseMessage opened = await app.PostRawAsync(
+            control,
+            "/v1/resolve-link",
+            $$"""{"url": "https://{{linkHost}}/promo", "install_id": "install-1", "platform": "ios"}""",
+            Ct);
+
+        // An app opens the link, a visitor follows it, and somebody prints its QR code.
+        Assert.Equal(
+            (HttpStatusCode.OK, HttpStatusCode.Redirect, HttpStatusCode.OK),
+            (opened.StatusCode, await VisitAsync(edge, "/promo", linkHost), await VisitAsync(edge, "/promo/qr", linkHost)));
+        Assert.Contains("\"matched\":true", await opened.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
     [RequiresDockerFact]
@@ -84,7 +141,7 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         using HttpClient first = StartControl(database, log).CreateDirectClient();
         using HttpClient second = StartControl(database, log).CreateDirectClient();
 
-        await KyberwareInfrastructureFixture.ApplyMigrationAsync(database.ConnectionString, Ct);
+        await MigrateAsync(database);
 
         foreach (HttpClient replica in new[] { first, second })
         {
@@ -146,12 +203,14 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
     {
         TestDatabase database = await NewDatabaseAsync(exists: true);
         BootstrapLog log = new();
-        using HttpClient client = StartControl(
-            database, log, settings => settings["Kyberware:Bootstrap:InitialApiKey"] = "kyberware_too_short").CreateDirectClient();
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(
+            database, log, settings => settings["Kyberware:Bootstrap:InitialApiKey"] = "kyberware_too_short");
+        using HttpClient client = host.CreateDirectClient();
 
-        await KyberwareInfrastructureFixture.ApplyMigrationAsync(database.ConnectionString, Ct);
+        await MigrateAsync(database);
 
         await log.HasAsync("The bootstrap waited");
+        await TheTriesEndAsync(host);
         _ = Assert.Single(log.Lines, line => line.Contains("is not an API key this instance accepts", StringComparison.Ordinal));
         Assert.Equal((0L, 0L), await TenantsAndKeysAsync(database));
     }
@@ -201,6 +260,30 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         }
     }
 
+    /// <summary>
+    /// Applies the migrations as the migration job does: from another process. Without a pool of its own, EF Core would also
+    /// refresh the types that the pool of the control plane knows. A job cannot do that, and the tests would not see it.
+    /// </summary>
+    private static Task MigrateAsync(TestDatabase database) => KyberwareInfrastructureFixture.ApplyMigrationAsync(
+        new NpgsqlConnectionStringBuilder(database.ConnectionString) { Pooling = false }.ConnectionString,
+        cancellationToken: Ct);
+
+    /// <summary>The last line of the log does not prove that no further try comes.</summary>
+    private static Task TheTriesEndAsync(KyberwareTestHost<KyberwareControlOptions> host) =>
+        host.Services.GetServices<IHostedService>().OfType<ControlBootstrapService>().Single()
+            .ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+    /// <summary>A request without a key, as a probe or a visitor sends it.</summary>
+    private static async Task<HttpStatusCode> VisitAsync(HttpClient client, string path, string? host = null)
+    {
+        using HttpRequestMessage request = new(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Host = host;
+        request.Headers.UserAgent.ParseAdd(UserAgents.DesktopChrome);
+
+        using HttpResponseMessage response = await client.SendAsync(request, Ct);
+        return response.StatusCode;
+    }
+
     private static async Task<HttpStatusCode> SignInAsync(HttpClient client) => await StatusAsync(client, "/api/v1/api-keys");
 
     private static async Task<HttpStatusCode> StatusAsync(HttpClient client, string path, ControlCredentials? key = null)
@@ -239,7 +322,7 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
             database.ConnectionString,
             Infrastructure.ValkeyConnectionString);
         settings["Kyberware:Bootstrap:InitialApiKey"] = OwnerKey;
-        settings["Logging:LogLevel:" + typeof(ControlBootstrapService).FullName] = "Information";
+        settings["Logging:LogLevel:Kyberware.Control"] = "Information";
         configure?.Invoke(settings);
 
         KyberwareTestHost<KyberwareControlOptions> host = new(settings, services =>

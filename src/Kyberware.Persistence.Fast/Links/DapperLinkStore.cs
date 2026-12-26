@@ -60,11 +60,16 @@ public sealed partial class DapperLinkStore : ILinkStore
     // citext -> text as an implicit one, so `host = @host` with a text parameter resolves to text = text:
     // case sensitive, and unable to use the citext index. Casting the parameter instead keeps the
     // comparison citext = citext.
+    //
+    // l.slug::text costs nothing, and the statement then also works in a pool that does not know citext. Npgsql
+    // reads the types of the database when a pool opens its first connection, and then keeps them. On a new
+    // installation with the bundled PostgreSQL of the Helm chart, a request can open the pool before the migration
+    // creates the type. Without the cast, that replica would answer 503 for each link until its next start.
     private const string Sql = """
         SELECT l.id,
                l.tenant_id,
                l.domain_id,
-               l.slug,
+               l.slug::text                  AS slug,
                l.target_url,
                l.deeplink_path,
                l.routing_rules,

@@ -1,5 +1,3 @@
-using System.Data.Common;
-
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Identity;
 using Kyberware.Crypto;
@@ -367,24 +365,29 @@ public sealed class ControlBootstrapService : BackgroundService
         await DiscoverOperatorAsync(db, slug, cancellationToken);
     }
 
-    /// <summary>Makes sure that PostgreSQL answers and that the tables exist.</summary>
+    /// <summary>Makes sure that PostgreSQL answers, that the tables exist, and that EF Core knows their types.</summary>
     /// <remarks>
     /// Not through EF Core: it writes two errors with a stack trace for each failure, and it repeats a connection that
     /// fails three times. A database that is not ready is normal here.
     /// </remarks>
     private static async Task CheckDatabaseAsync(KyberwareDbContext db, CancellationToken cancellationToken)
     {
-        DbConnection connection = db.Database.GetDbConnection();
+        NpgsqlConnection connection = (NpgsqlConnection)db.Database.GetDbConnection();
         await connection.OpenAsync(cancellationToken);
 
         try
         {
-            await using DbCommand command = connection.CreateCommand();
+            await using NpgsqlCommand command = connection.CreateCommand();
             command.CommandText = "SELECT 1 FROM tenants LIMIT 0";
 
             // A migration that runs can hold the table, and the start-up must not wait for it.
             command.CommandTimeout = 5;
             _ = await command.ExecuteNonQueryAsync(cancellationToken);
+
+            // Npgsql reads the types of the database when a pool opens its first connection, and then keeps them. The first
+            // migration creates the type citext of the slugs and the hosts, and /readyz or a worker can open this pool
+            // before it. Without this line, each statement with such a column fails until the next start.
+            await connection.ReloadTypesAsync(cancellationToken);
         }
         finally
         {
