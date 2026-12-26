@@ -1,5 +1,6 @@
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Identity;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Crypto;
 using Kyberware.Domain.Entities;
 using Kyberware.Persistence;
@@ -65,9 +66,6 @@ public sealed class ControlBootstrapService : BackgroundService
         + "`restart`; Helm: `helm upgrade`, or `kubectl rollout restart` after editing an existing Secret).";
 
     private const string UniqueViolation = "23505";
-
-    /// <summary>The longest wait between two tries after the start-up.</summary>
-    private const int LongestDelaySeconds = 30;
 
     /// <summary>The waits between the tries of the start-up, while PostgreSQL does not answer.</summary>
     private static readonly TimeSpan[] RetryDelays =
@@ -195,9 +193,7 @@ public sealed class ControlBootstrapService : BackgroundService
         {
             try
             {
-                // 1, 2, 4, 8 and 16 seconds, and then the longest wait.
-                TimeSpan delay = TimeSpan.FromSeconds(Math.Min(LongestDelaySeconds, 1 << Math.Min(attempt, 5)));
-                await Task.Delay(delay, _timeProvider, stoppingToken);
+                await Task.Delay(DatabaseWait.After(attempt), _timeProvider, stoppingToken);
                 await RunAsync(_bootstrapOptions.CurrentValue, stoppingToken);
 
                 if (_logger.IsEnabled(LogLevel.Information))
@@ -385,7 +381,7 @@ public sealed class ControlBootstrapService : BackgroundService
         try
         {
             await using NpgsqlCommand command = connection.CreateCommand();
-            command.CommandText = "SELECT 1 FROM tenants LIMIT 0";
+            command.CommandText = DatabaseWait.Question;
 
             // A migration that runs can hold the table, and the start-up must not wait for it.
             command.CommandTimeout = 5;

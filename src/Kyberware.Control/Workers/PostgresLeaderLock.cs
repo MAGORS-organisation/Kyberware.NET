@@ -1,5 +1,7 @@
 using System.Text;
 
+using Kyberware.Control.Infrastructure;
+
 using Microsoft.Extensions.Logging;
 
 using Npgsql;
@@ -75,6 +77,32 @@ public sealed partial class PostgresLeaderLock
         }
 
         return unchecked((long)hash);
+    }
+
+    /// <summary>Whether a pass can work: PostgreSQL answers, and the migration has created the tables.</summary>
+    /// <param name="timeout">Upper bound on opening the connection and getting the answer.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="false"/> also when the answer does not come in time.</returns>
+    internal async Task<bool> DatabaseIsReadyAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(timeout);
+
+        try
+        {
+            await using NpgsqlCommand command = _dataSource.CreateCommand(DatabaseWait.Question);
+            _ = await command.ExecuteNonQueryAsync(bounded.Token);
+
+            return true;
+        }
+        catch (NpgsqlException)
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     /// <summary>

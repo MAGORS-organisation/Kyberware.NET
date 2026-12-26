@@ -135,6 +135,34 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         Assert.Contains("\"matched\":true", await opened.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Without the wait, the first pass fails and the next one comes after the interval: one hour here, and six hours for the
+    /// first download of the GeoIP database.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task TheFirstPassOfAWorker_ComesSoonAfterTheMigration_AndNoErrorBeforeIt()
+    {
+        TestDatabase database = await NewDatabaseAsync(exists: false);
+        BootstrapLog log = new();
+        using HttpClient client = StartControl(
+            database, log, settings => KyberwareTestSettings.RunOnly(settings, "KeyRotation")).CreateDirectClient();
+        await Eventually.TrueAsync(
+            () => Task.FromResult(log.Everything.Any(line => line.Contains("waits for the database. Its first pass", StringComparison.Ordinal))),
+            "the worker waits",
+            Ct);
+
+        await MigrateAsync(database);
+
+        // The pass writes the row of the first webhook signing key.
+        await Eventually.TrueAsync(
+            async () => await Sql.ScalarAsync<long>(database.DataSource, "SELECT count(*) FROM signing_keys", cancellationToken: Ct) == 1,
+            "the first pass",
+            Ct,
+            NextTry);
+        Assert.DoesNotContain(log.Everything, line => line.Contains("failed a pass", StringComparison.Ordinal));
+        Assert.DoesNotContain(log.Everything, line => line.Contains("this pass is skipped", StringComparison.Ordinal));
+    }
+
     [RequiresDockerFact]
     public async Task TwoReplicasThatWait_CreateOneTenant_AndBothKnowTheInstanceOperator()
     {
