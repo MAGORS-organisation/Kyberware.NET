@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 
@@ -103,6 +104,26 @@ internal static class ControlJson
 
         error = null;
         return true;
+    }
+
+    /// <summary>Names each UTM parameter of a request whose value is <c>null</c>.</summary>
+    /// <param name="utm">The parameters, or <see langword="null"/>.</param>
+    /// <param name="errors">The errors of the request. A parameter without a value adds one.</param>
+    /// <remarks>
+    /// Only the compiler knows that the values of the map cannot be <see langword="null"/>. The JSON reader accepts it, and an
+    /// answer would then have a member without a value.
+    /// </remarks>
+    internal static void ValidateUtm(IReadOnlyDictionary<string, string>? utm, Dictionary<string, string[]> errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+
+        foreach ((string name, string? value) in utm ?? ReadOnlyDictionary<string, string>.Empty)
+        {
+            if (value is null)
+            {
+                errors["utm." + name] = ["The value cannot be null. Leave this parameter out."];
+            }
+        }
     }
 
     /// <summary>Reads Open Graph metadata, treating a malformed document as none.</summary>

@@ -92,4 +92,36 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
                 : ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
         }
     }
+
+    [RequiresDockerFact]
+    public async Task NullForAUtmParameter_IsRefusedWithItsName()
+    {
+        // The document permits only a text there. If the control plane stored null, each answer would have it too.
+        const string utm = """ "utm": {"utm_source": null, "utm_medium": "email"} """;
+        Guid tenantId = await TestSeed.TenantAsync(Database, "null-utm", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("null-utm"), cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "changed", "https://example.com/", linkId: 6000, cancellationToken: Ct);
+        Guid templateId = await Sql.ScalarAsync<Guid>(
+            Database.DataSource, "INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Changed') RETURNING id", [tenantId], Ct);
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl();
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
+        using HttpClient client = host.CreateDirectClient();
+        string link = $$"""{"domain_id": "{{domainId}}", "target_url": "https://example.com/", {{utm}}}""";
+        string template = $$"""{"name": "Null", {{utm}}}""";
+
+        using HttpResponseMessage newLink = await key.PostRawAsync(client, "/api/v1/links", link, Ct);
+        using HttpResponseMessage changedLink = await key.PatchRawAsync(client, "/api/v1/links/6000", $$"""{{{utm}}}""", Ct);
+        using HttpResponseMessage newTemplate = await key.PostRawAsync(client, "/api/v1/links/templates", template, Ct);
+        using HttpResponseMessage changedTemplate = await key.PatchRawAsync(client, "/api/v1/links/templates/" + templateId.ToString(), template, Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[newLink, changedLink, newTemplate, changedTemplate])
+        {
+            string answer = await response.Content.ReadAsStringAsync(Ct);
+
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, response.RequestMessage?.RequestUri + ": " + answer);
+            Assert.Equal(
+                """{"utm.utm_source":["The value cannot be null. Leave this parameter out."]}""",
+                JsonNode.Parse(answer)!["errors"]?.ToJsonString());
+        }
+    }
 }

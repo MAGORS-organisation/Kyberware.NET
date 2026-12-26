@@ -466,6 +466,22 @@ public sealed class LinkImportDryRunTests
         Assert.Equal(["valid"], Statuses(results));
     }
 
+    [Fact]
+    public async Task A_utm_parameter_without_a_value_makes_the_row_invalid()
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+
+        (int exit, List<JsonObject> results) = await DryRunAsync(
+            cli,
+            """{"target_url":"https://a.example/1","utm":{"utm_medium":"email","utm_source":null}}""",
+            """{"target_url":"https://a.example/2","utm":null}""");
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal(["invalid", "valid"], Statuses(results));
+        Assert.Equal("The UTM parameter \"utm_source\" has no value. Leave it out.", Detail(results[0]));
+    }
+
     private static async Task SetUpAsync(CliHarness cli)
     {
         await cli.SeedSignedInAsync();

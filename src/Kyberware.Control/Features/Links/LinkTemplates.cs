@@ -275,9 +275,9 @@ public static class LinkTemplates
             return failure!;
         }
 
-        if (!ControlJson.TryValidateOgMeta(request.Og, out string? ogError))
+        if (!TryCheckValues(request, out failure))
         {
-            return KyberwareProblem.Validation("og.image_url", ogError);
+            return failure!;
         }
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
@@ -317,9 +317,9 @@ public static class LinkTemplates
             return failure!;
         }
 
-        if (!ControlJson.TryValidateOgMeta(request.Og, out string? ogError))
+        if (!TryCheckValues(request, out failure))
         {
-            return KyberwareProblem.Validation("og.image_url", ogError);
+            return failure!;
         }
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
@@ -417,6 +417,25 @@ public static class LinkTemplates
         Og = request.Og,
         Tags = request.Tags,
     };
+
+    /// <summary>Checks the values that a template must not even store.</summary>
+    /// <param name="request">The request.</param>
+    /// <param name="failure">The problem document when a value is unusable.</param>
+    /// <returns><see langword="true"/> when the values may be stored.</returns>
+    private static bool TryCheckValues(LinkTemplateRequest request, out IResult? failure)
+    {
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+
+        if (!ControlJson.TryValidateOgMeta(request.Og, out string? ogError))
+        {
+            errors["og.image_url"] = [ogError];
+        }
+
+        ControlJson.ValidateUtm(request.Utm, errors);
+        failure = errors.Count == 0 ? null : KyberwareProblem.Validation(errors);
+
+        return failure is null;
+    }
 
     /// <summary>Validates the template name.</summary>
     /// <param name="value">The supplied name.</param>

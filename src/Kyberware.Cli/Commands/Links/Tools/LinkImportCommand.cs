@@ -780,6 +780,11 @@ internal sealed class LinkImportCommand
             return string.Create(CultureInfo.InvariantCulture, $"A tag must be between 1 and {MaxTagLength} characters.");
         }
 
+        if (request.Utm.FirstOrDefault(parameter => parameter.Value is null).Key is { } withoutValue)
+        {
+            return "The UTM parameter \"" + withoutValue + "\" has no value. Leave it out.";
+        }
+
         if (request.StartsAt is DateTimeOffset startsAt && request.ExpiresAt is DateTimeOffset expiresAt && expiresAt <= startsAt)
         {
             return "The expiry must be later than the activation instant.";

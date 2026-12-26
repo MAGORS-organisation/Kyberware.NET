@@ -246,6 +246,7 @@ public sealed class LinkWriteService
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
         ValidateTags(tags, fieldErrors);
+        ControlJson.ValidateUtm(request.Utm, fieldErrors);
         ValidateWindow(request.StartsAt, request.ExpiresAt, fieldErrors);
         ValidateDeeplinkPath(deeplinkPath, "deeplink_path", fieldErrors);
 
@@ -422,6 +423,7 @@ public sealed class LinkWriteService
             ValidateTags(request.Tags, fieldErrors);
         }
 
+        ControlJson.ValidateUtm(request.Utm, fieldErrors);
         ValidateWindow(
             request.StartsAt ?? link.StartsAt,
             request.ExpiresAt ?? link.ExpiresAt,
