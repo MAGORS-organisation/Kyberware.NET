@@ -209,7 +209,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     short link.
   - After 20 slugs, the control plane makes no `direct_open` attribution from a `link_open` of this network until the
     minute is over. It stores the event with its short link as usual, and the answer to the app does not change. The
-    metric `kyberware.attribution.rejected` counts each such batch with the outcome `network_rate_limited`.
+    statistics count a direct open only by its attribution, so these opens are missing there. The metric
+    `kyberware.attribution.rejected` counts each such batch with the outcome `network_rate_limited`.
 - **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
   exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The

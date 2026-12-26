@@ -147,7 +147,7 @@ public sealed class RecordEventsConsentTests : IDisposable
 
     /// <summary>
     /// <c>/v1/resolve</c> can tell the match that an open made. So the third slug of this network makes none, although it
-    /// exists. The event keeps its link: one client that guesses must not take the opens of its network out of the statistics.
+    /// exists. The event keeps its link, because no answer tells it.
     /// </summary>
     [Fact]
     public async Task Record_AfterTooManyUnknownSlugs_StoresTheOpensWithTheirLink_AndMakesNoMatch()

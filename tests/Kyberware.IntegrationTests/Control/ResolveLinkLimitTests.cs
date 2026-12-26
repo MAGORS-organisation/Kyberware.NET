@@ -85,7 +85,7 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
 
     /// <summary>
     /// An open of a slug that exists makes a match, and <c>/v1/resolve</c> can tell the match to the client. So a batch of
-    /// opens is a test of slugs too, and it has the same budget. The event itself keeps its link for the statistics.
+    /// opens is a test of slugs too, and it has the same budget. The event itself keeps its link, because no answer tells it.
     /// </summary>
     [RequiresDockerTheory]
     [InlineData(9, true)]

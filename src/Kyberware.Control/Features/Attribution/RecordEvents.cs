@@ -54,9 +54,15 @@ public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool
 /// <para>
 /// <c>/v1/resolve</c> can tell the client the match that a <c>link_open</c> made, so an open is also a question whether a
 /// slug exists. For a caller network that has limits, each slug that does not exist is charged to the same budget as on
-/// <c>/v1/resolve-link</c>. When it is spent, an open makes no match, but its event keeps the link: no answer to an SDK tells
-/// it, and one client that guesses must not take the opens of its whole network out of the statistics. The batch is not
-/// refused: an SDK would send it again and again, and the later events would wait behind it.
+/// <c>/v1/resolve-link</c>. When it is spent, an open makes no match until the minute is over. The batch is not refused: an
+/// SDK would send it again and again, and the later events would wait behind it.
+/// </para>
+/// <para>
+/// The event of such an open keeps its link, because no answer to an SDK tells it. But the reports count a direct open only by
+/// its attribution, so they miss the direct opens of this network in this minute, and one client that guesses is enough for
+/// this. The outcome <c>network_rate_limited</c> is the only sign. A hidden match here would open the test of slugs again:
+/// <c>/v1/resolve</c> needs other writes for it than for a slug that does not exist, so the time of its answer would tell the
+/// slug.
 /// </para>
 /// <para>
 /// The batch is bounded, the events are validated one by one, and a bad event does not sink the

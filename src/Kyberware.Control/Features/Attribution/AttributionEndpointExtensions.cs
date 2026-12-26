@@ -136,7 +136,8 @@ public static class AttributionEndpointExtensions
                 + "own consent mode is off is rejected too, whatever the path is. An event with the character U+0000 in "
                 + "its name or its properties is rejected. A link_open whose slug does not exist counts for the limit of "
                 + "/v1/resolve-link. When a network has named too many of them, a link_open of this network makes no "
-                + "attribution until the minute is over. The event is stored as usual, and the answer does not change.")
+                + "attribution until the minute is over, so the reports do not count this open. The event is stored as "
+                + "usual, and the answer does not change.")
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
