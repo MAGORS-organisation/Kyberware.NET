@@ -135,8 +135,8 @@ public static class AttributionEndpointExtensions
                 + "is stored, and each event counts as rejected. A link_open with a URL on a domain of the tenant whose "
                 + "own consent mode is off is rejected too, whatever the path is. An event with the character U+0000 in "
                 + "its name or its properties is rejected. A link_open whose slug does not exist counts for the limit of "
-                + "/v1/resolve-link. When a network has named too many of them, each link_open of this network is stored "
-                + "without its link until the minute is over, and the answer does not change.")
+                + "/v1/resolve-link. When a network has named too many of them, a link_open of this network makes no "
+                + "attribution until the minute is over. The event is stored as usual, and the answer does not change.")
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)

@@ -54,8 +54,9 @@ public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool
 /// <para>
 /// <c>/v1/resolve</c> can tell the client the match that a <c>link_open</c> made, so an open is also a question whether a
 /// slug exists. For a caller network that has limits, each slug that does not exist is charged to the same budget as on
-/// <c>/v1/resolve-link</c>. When it is spent, no slug is looked up, and each open is stored like one of a slug that does not
-/// exist. The batch is not refused: an SDK would send it again and again, and the later events would wait behind it.
+/// <c>/v1/resolve-link</c>. When it is spent, an open makes no match, but its event keeps the link: no answer to an SDK tells
+/// it, and one client that guesses must not take the opens of its whole network out of the statistics. The batch is not
+/// refused: an SDK would send it again and again, and the later events would wait behind it.
 /// </para>
 /// <para>
 /// The batch is bounded, the events are validated one by one, and a bad event does not sink the
@@ -166,7 +167,7 @@ public sealed partial class RecordEvents
 
         List<SdkEvent> accepted = new(batch.Events.Count);
         Dictionary<string, OwnDomain?> domains = new(StringComparer.Ordinal);
-        Dictionary<ReportedLink, AttributedLink?> links = [];
+        Dictionary<ReportedLink, (AttributedLink? Link, bool MayTell)> links = [];
         ReportedLink? openedLink = null;
         long? openedLinkId = null;
         bool guessingIsBlocked = false;
@@ -223,7 +224,7 @@ public sealed partial class RecordEvents
                 // URL that is not ours. A domain that is switched off has no servable link.
                 if (domain is { IsActive: true }
                     && LinkUrlParser.TryParse(candidate.Url, out ReportedLink reported)
-                    && await LinkAsync(reported) is { IsServable: true } link)
+                    && await LinkAsync(reported) is ({ IsServable: true } link, var mayTell))
                 {
                     linkId = link.Id;
                     eventLink = reported;
@@ -231,8 +232,11 @@ public sealed partial class RecordEvents
                     // The first match in the batch is the one the attribution is made from: a batch
                     // flushed after an offline period is ordered oldest first, so the first link
                     // open is the one that actually brought the user in.
-                    openedLink ??= reported;
-                    openedLinkId ??= link.Id;
+                    if (mayTell)
+                    {
+                        openedLink ??= reported;
+                        openedLinkId ??= link.Id;
+                    }
                 }
             }
 
@@ -315,32 +319,22 @@ public sealed partial class RecordEvents
             return domain;
         }
 
-        async Task<AttributedLink?> LinkAsync(ReportedLink reported)
+        async Task<(AttributedLink? Link, bool MayTell)> LinkAsync(ReportedLink reported)
         {
-            if (!links.TryGetValue(reported, out AttributedLink? link))
+            if (!links.TryGetValue(reported, out (AttributedLink? Link, bool MayTell) found))
             {
-                link = await FindWithinBudgetAsync(reported);
-                links[reported] = link;
+                AttributedLink? link = await _store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
+
+                // After the look-up, because batches that arrive together would all pass a question before it.
+                guessingIsBlocked = guessingIsBlocked
+                    || (limitedNetwork is not null
+                        && !await _limiters.MayTellAsync(limitedNetwork, slugExists: link is not null, cancellationToken));
+
+                found = (link is not null && link.TenantId == caller.TenantId ? link : null, !guessingIsBlocked);
+                links[reported] = found;
             }
 
-            return link is not null && link.TenantId == caller.TenantId ? link : null;
-        }
-
-        async Task<AttributedLink?> FindWithinBudgetAsync(ReportedLink reported)
-        {
-            guessingIsBlocked = guessingIsBlocked
-                || (limitedNetwork is not null && await _limiters.IsSlugGuessingBlockedAsync(limitedNetwork, cancellationToken));
-
-            if (guessingIsBlocked)
-            {
-                return null;
-            }
-
-            AttributedLink? link = await _store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
-            guessingIsBlocked = limitedNetwork is not null
-                && !await _limiters.MayTellAsync(limitedNetwork, slugExists: link is not null, cancellationToken);
-
-            return guessingIsBlocked ? null : link;
+            return found;
         }
     }
 

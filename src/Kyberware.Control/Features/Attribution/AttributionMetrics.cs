@@ -29,8 +29,8 @@ public sealed class AttributionMetrics : IDisposable
 
     /// <summary>
     /// Outcome of an SDK call that a limit of the caller network refused, kept apart from the per-installation
-    /// <c>rate_limited</c>, so that an operator can tell which limit bites. A batch whose opens are not looked up
-    /// anymore has it too.
+    /// <c>rate_limited</c>, so that an operator can tell which limit bites. A batch whose opens make no match anymore,
+    /// because the network named too many unknown slugs, has it too.
     /// </summary>
     internal const string NetworkRateLimitedOutcome = "network_rate_limited";
 

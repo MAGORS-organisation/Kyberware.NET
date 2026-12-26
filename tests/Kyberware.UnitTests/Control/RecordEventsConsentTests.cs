@@ -146,20 +146,21 @@ public sealed class RecordEventsConsentTests : IDisposable
     }
 
     /// <summary>
-    /// <c>/v1/resolve</c> can tell the match that an open made. So the third slug of this network is not looked up, although
-    /// it exists, and the event is stored like one of a slug that does not exist.
+    /// <c>/v1/resolve</c> can tell the match that an open made. So the third slug of this network makes none, although it
+    /// exists. The event keeps its link: one client that guesses must not take the opens of its network out of the statistics.
     /// </summary>
     [Fact]
-    public async Task Record_AfterTooManyUnknownSlugs_LooksNoSlugUp_AndStoresTheOpensWithoutALink()
+    public async Task Record_AfterTooManyUnknownSlugs_StoresTheOpensWithTheirLink_AndMakesNoMatch()
     {
         AddLink(77, "open", domain: null);
 
         EventBatchOutcome outcome = await RecordFromAsync("a", Open("guess-1"), Open("guess-1"), Open("guess-2"), Open("open"), Open("guess-3"));
 
         Assert.Equal(new EventBatchOutcome(Accepted: 5, Rejected: 0, DirectOpenAttributed: false), outcome);
-        Assert.All(_writer.Events, static stored => Assert.Equal((null, null), (stored.LinkId, stored.Url)));
+        Assert.Equal([null, null, null, 77L, null], _writer.Events.Select(static stored => stored.LinkId));
+        Assert.Equal([null, null, null, "https://go.example.com/open", null], _writer.Events.Select(static stored => stored.Url));
         Assert.Empty(_store.Attributions);
-        Assert.Equal(2, _store.LookedUpHosts.Count);
+        Assert.Empty(_store.OutboxEvents);
         Assert.Equal(["kyberware.attribution.rejected:network_rate_limited"], _metrics.Outcomes);
 
         // It is the budget of /v1/resolve-link, it is over for the next batch too, and another network has its own.
@@ -168,7 +169,7 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.True((await RecordFromAsync("b", Open("open"))).DirectOpenAttributed);
     }
 
-    /// <summary>Batches that arrive together all pass the first check. The second one, after the look-up, stops them.</summary>
+    /// <summary>The budget is asked for after the look-up, so batches that arrive together find no more than batches one after the other.</summary>
     [Fact]
     public async Task Record_WhenOtherBatchesSpendTheBudgetDuringTheLookUp_MakesNoMatch()
     {
@@ -182,8 +183,23 @@ public sealed class RecordEventsConsentTests : IDisposable
         EventBatchOutcome outcome = await RecordFromAsync("a", Open("open"));
 
         Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 0, DirectOpenAttributed: false), outcome);
-        Assert.Null(Assert.Single(_writer.Events).LinkId);
+        Assert.Equal(77L, Assert.Single(_writer.Events).LinkId);
+        Assert.Empty(_store.Attributions);
         Assert.Equal(["kyberware.attribution.rejected:network_rate_limited"], _metrics.Outcomes);
+    }
+
+    /// <summary>An open before the budget is spent makes the match, also when later opens of the batch are guesses.</summary>
+    [Fact]
+    public async Task Record_AnOpenBeforeTheBudgetIsSpent_MakesTheMatch()
+    {
+        AddLink(77, "open", domain: null);
+        AddLink(78, "second", domain: null);
+
+        EventBatchOutcome outcome = await RecordFromAsync("a", Open("guess-1"), Open("open"), Open("guess-2"), Open("guess-3"), Open("second"), Open("open"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 6, Rejected: 0, DirectOpenAttributed: true), outcome);
+        Assert.Equal([null, 77L, null, null, 78L, 77L], _writer.Events.Select(static stored => stored.LinkId));
+        Assert.Equal(77L, Assert.Single(_store.Attributions).LinkId);
     }
 
     [Fact]

@@ -248,13 +248,13 @@ public sealed class AttributionRateLimiters : IDisposable
     public ValueTask<RateLimitLease> AcquireLinkResolveFromNetworkAsync(string callerKey, CancellationToken cancellationToken) =>
         _linkResolveNetwork.AcquireAsync(callerKey, 1, cancellationToken);
 
-    /// <summary>Whether a caller network named so many unknown slugs that no slug is looked up for it for some time.</summary>
+    /// <summary>Whether a caller network named so many unknown slugs that it learns nothing about a slug for some time.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when the budget of the current minute is spent.</returns>
     /// <remarks>
-    /// <c>/v1/resolve-link</c> and the opens in <c>/v1/events</c> share the budget. It is asked for before each look-up, also
-    /// for a slug that exists: a refusal only of the unknown ones would say which slugs exist.
+    /// <c>/v1/resolve-link</c> and the opens in <c>/v1/events</c> share the budget. It is asked for also when a slug exists: a
+    /// refusal only of the unknown ones would say which slugs exist.
     /// </remarks>
     public ValueTask<bool> IsSlugGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken) =>
         IsSpentAsync(_unknownSlugs, UnknownSlugPrefix, _unknownSlugLimit, callerKey, cancellationToken);

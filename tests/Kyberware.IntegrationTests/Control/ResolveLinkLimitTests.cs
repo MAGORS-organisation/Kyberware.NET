@@ -61,7 +61,7 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
 
     /// <summary>
     /// An open of a slug that exists makes a match, and <c>/v1/resolve</c> can tell the match to the client. So a batch of
-    /// opens is a test of slugs too, and it has the same budget.
+    /// opens is a test of slugs too, and it has the same budget. The event itself keeps its link for the statistics.
     /// </summary>
     [RequiresDockerTheory]
     [InlineData(9, true)]
@@ -73,15 +73,18 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
 
         Assert.Equal((100, 0), await SendOpensAsync(client, key, host, "install", campaignAt: position));
         Assert.Equal(found, await IsMatchedAsync(client, key, "install"));
-        Assert.Equal(
-            found ? 1L : 0L,
-            await Sql.ScalarAsync<long>(
-                Database.DataSource, "SELECT count(*) FROM sdk_events WHERE link_id IS NOT NULL OR url IS NOT NULL", cancellationToken: Ct));
+        Assert.Equal((1L, 1L, found ? 1L : 0L), await CountAsync());
 
         // The guesses of the batch closed this route too, and a new installation in the next batch finds nothing.
         Assert.Equal([HttpStatusCode.TooManyRequests], await AskAsync(client, key, 1, _ => ($"https://{host}/campaign", "install-2")));
         Assert.Equal((100, 0), await SendOpensAsync(client, key, host, "install-2", campaignAt: 0));
         Assert.False(await IsMatchedAsync(client, key, "install-2"));
+        Assert.Equal((2L, 2L, found ? 1L : 0L), await CountAsync());
+
+        async Task<(long Links, long Urls, long Matches)> CountAsync() => (
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM sdk_events WHERE link_id IS NOT NULL", cancellationToken: Ct),
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM sdk_events WHERE url IS NOT NULL", cancellationToken: Ct),
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM attributions WHERE match_type = 'direct_open'", cancellationToken: Ct));
     }
 
     [RequiresDockerFact]

@@ -205,9 +205,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   When a network asks in one minute for 20 slugs that do not exist, each further call of this route gets HTTP
   `429` until the minute is over. The limits do not apply to private addresses.
   - The `link_open` events of `POST /v1/events` count for the same 20 slugs, because an app can read the match of an
-    open with `/v1/resolve`. After 20 slugs, the control plane stores each `link_open` of this network without its
-    short link, and makes no `direct_open` attribution from it, until the minute is over. The answer to the app does
-    not change. The metric `kyberware.attribution.rejected` counts such a batch with the outcome
+    open with `/v1/resolve`. After 20 slugs, the control plane makes no `direct_open` attribution from a `link_open`
+    of this network until the minute is over. It stores the event with its short link as usual, and the answer to the
+    app does not change. The metric `kyberware.attribution.rejected` counts such a batch with the outcome
     `network_rate_limited`.
 - **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
