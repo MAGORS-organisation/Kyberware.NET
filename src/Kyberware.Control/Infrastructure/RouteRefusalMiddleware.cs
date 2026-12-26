@@ -12,7 +12,7 @@ internal sealed class RouteRefusalMiddleware
 {
     /// <summary>
     /// The start of the User-Agent of the CLI clients from before the API was stable. They read only the first page of
-    /// a list and take it for the full list.
+    /// a list and take it for the full list. Remove this check with the first release after <c>1.0.0</c>.
     /// </summary>
     private const string OldCli = "kyberware-cli/1.0.0-a";
 
