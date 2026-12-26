@@ -57,6 +57,10 @@ internal static class StreamErrors
     /// <see cref="AccessDenied.ReadAnalytics"/> for 403, E3 for a 400 that lists a field error under <c>from</c>,
     /// E4 for too many streams; any other failure as it is (the translator words an API failure).
     /// </summary>
+    /// <remarks>
+    /// A 404 about the path (<see cref="KyberwareApiException.IsUnknownPath"/>) has exit code 1, as for each other command:
+    /// the server does not have the operation.
+    /// </remarks>
     /// <param name="exception">The failure.</param>
     /// <param name="window">The moving window, which E3 names.</param>
     /// <returns>The exception to throw.</returns>
@@ -66,8 +70,11 @@ internal static class StreamErrors
 
         return exception switch
         {
-            KyberwareApiException { StatusCode: 404 } missing =>
-                new CliException(WatchTexts.NoStream, ExitCodes.NotFound, WatchTexts.NoStreamHint, missing),
+            KyberwareApiException { StatusCode: 404 } missing => new CliException(
+                WatchTexts.NoStream,
+                missing.IsUnknownPath ? ExitCodes.ServerError : ExitCodes.NotFound,
+                WatchTexts.NoStreamHint,
+                missing),
             KyberwareApiException { StatusCode: 403 } refused => AccessDenied.ReadAnalytics(refused),
             KyberwareApiException refused when IsFromError(refused) =>
                 new CliException(WatchTexts.ClockAhead(window), ExitCodes.InvalidData, WatchTexts.ClockAheadHint, refused),

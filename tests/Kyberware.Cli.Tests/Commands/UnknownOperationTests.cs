@@ -5,6 +5,7 @@ using Kyberware.Cli.Tests.Commands.Abuse;
 using Kyberware.Cli.Tests.Commands.Export;
 using Kyberware.Cli.Tests.Commands.Webhooks;
 using Kyberware.Cli.Tests.Commands.Workspaces;
+using Kyberware.Cli.Tests.Watch;
 
 namespace Kyberware.Cli.Tests.Commands;
 
@@ -43,13 +44,7 @@ public sealed class UnknownOperationTests
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerWorkspace(cli);
-        cli.AnswerWith(new HttpMethod(method), path, _ => CliHarness.JsonResponse(
-            HttpStatusCode.NotFound,
-            """
-            {"type":"https://kyberware.net/problems/not-found","title":"This server has no such path.","status":404,
-             "detail":"Look at the path, and at the form of each identifier in it.","reason":"unknown_path","trace_id":"00-trace"}
-            """,
-            "application/problem+json"));
+        cli.AnswerWith(new HttpMethod(method), path, _ => UnknownPath());
 
         int exit = await cli.RunAsync(command.Split(' '));
 
@@ -60,6 +55,31 @@ public sealed class UnknownOperationTests
             cli.StderrLines[^2..]);
         Assert.Single(cli.RequestsTo(new HttpMethod(method), path));
     }
+
+    [Fact]
+    public async Task A_live_stream_that_the_server_does_not_have_is_no_missing_object()
+    {
+        // The command has a sentence of its own for this, but the same exit code.
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerWorkspace(cli);
+        cli.AnswerWith(HttpMethod.Get, WatchTestData.StreamPath, _ => UnknownPath());
+
+        int exit = await cli.RunAsync("watch", "--json", "--stop-after", "10s");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Empty(cli.Stdout);
+        Assert.Equal("✗ This server has no live statistics stream.", cli.StderrLines[0]);
+        Assert.Single(cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath));
+    }
+
+    private static HttpResponseMessage UnknownPath() => CliHarness.JsonResponse(
+        HttpStatusCode.NotFound,
+        """
+        {"type":"https://kyberware.net/problems/not-found","title":"This server has no such path.","status":404,
+         "detail":"Look at the path, and at the form of each identifier in it.","reason":"unknown_path","trace_id":"00-trace"}
+        """,
+        "application/problem+json");
 
     /// <summary>Answers each list with one object, so that the commands find what they are about.</summary>
     private static void AnswerWorkspace(CliHarness cli)
