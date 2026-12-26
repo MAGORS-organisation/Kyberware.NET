@@ -33,7 +33,9 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     [InlineData("/api/v1/webhooks", LimitOfAWebhook, "key-1", true)]
     public async Task ABodyAboveTheLimit_IsPayloadTooLarge_WhateverCountsIt(string path, int limit, string? key, bool isChunked)
     {
-        (HttpClient client, ControlCredentials credentials) = await StartAsync();
+        KyberwareTestHost<KyberwareControlOptions> host = StartServer();
+        using HttpClient client = ClientOf(host);
+        ControlCredentials credentials = await IssueOwnerKeyAsync(host);
 
         using HttpResponseMessage tooLarge = await SendAsync(client, credentials, path, BodyOf(limit + 1), key, isChunked);
 
@@ -55,7 +57,9 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     public async Task AnIdempotencyKeyThatIsEmptyOrTooLong_IsRefused()
     {
         // If the control plane ignored the key, the client would believe that a repetition is safe.
-        (HttpClient client, ControlCredentials credentials) = await StartAsync();
+        KyberwareTestHost<KyberwareControlOptions> host = StartServer();
+        using HttpClient client = ClientOf(host);
+        ControlCredentials credentials = await IssueOwnerKeyAsync(host);
         Guid domainId = await TestSeed.DomainAsync(Database, credentials.TenantId, TestSeed.UniqueHost("real-server"), cancellationToken: Ct);
         string link = $$"""{"domain_id": "{{domainId}}", "target_url": "https://example.com/"}""";
 
@@ -77,16 +81,31 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
         Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links", cancellationToken: Ct));
     }
 
-    private async Task<(HttpClient Client, ControlCredentials Credentials)> StartAsync()
+    private KyberwareTestHost<KyberwareControlOptions> StartServer()
     {
-        Guid tenantId = await TestSeed.TenantAsync(Database, "real-server", cancellationToken: Ct);
         KyberwareTestHost<KyberwareControlOptions> host = StartControl();
         host.UseKestrel(0);
         host.StartServer();
 
-        // Only the client with the options of the host has the address of the server. The host disposes it.
-        return (host.CreateClient(), await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct));
+        return host;
     }
+
+    private async Task<ControlCredentials> IssueOwnerKeyAsync(KyberwareTestHost<KyberwareControlOptions> host)
+    {
+        Guid tenantId = await TestSeed.TenantAsync(Database, "real-server", cancellationToken: Ct);
+
+        return await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
+    }
+
+    /// <summary>
+    /// A client that waits for the server before it sends a body, however slow the computer is. When the length is too
+    /// large, the server answers and closes the connection, and a client that sends in that moment gets no answer.
+    /// </summary>
+    private static HttpClient ClientOf(KyberwareTestHost<KyberwareControlOptions> host) =>
+        new(new SocketsHttpHandler { Expect100ContinueTimeout = TimeSpan.FromMinutes(1) })
+        {
+            BaseAddress = host.ClientOptions.BaseAddress,
+        };
 
     private static async Task<HttpResponseMessage> SendAsync(
         HttpClient client,
@@ -101,7 +120,7 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
         request.Headers.Add("X-Api-Key", credentials.Token);
         request.Headers.TransferEncodingChunked = isChunked;
 
-        // With a length, the server answers before it reads the body. The client must not send it into a closed connection.
+        // With a length, the server answers before it reads the body. See ClientOf.
         request.Headers.ExpectContinue = !isChunked;
 
         if (key is not null)
