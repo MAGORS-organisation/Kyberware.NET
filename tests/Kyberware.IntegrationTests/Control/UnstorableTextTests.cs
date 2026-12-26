@@ -70,9 +70,15 @@ public sealed class UnstorableTextTests(KyberwareInfrastructureFixture infrastru
                 cancellationToken: Ct));
     }
 
-    /// <summary>The write of a batch fails as a whole, so one such event must not reach the database.</summary>
-    [RequiresDockerFact]
-    public async Task AnEventWithTheCharacterZero_IsRejected_AndTheOthersOfItsBatchAreStored()
+    /// <summary>
+    /// The write of a batch fails as a whole, so one such event must not reach the database. An app that cuts a title itself
+    /// can send half of an emoji. JSON can carry it as an escape, but no text can have it.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(@"\u0000")]
+    [InlineData(@"\ud83d")]
+    [InlineData(@"\ude00")]
+    public async Task AnEventWithATextThatCannotBeStored_IsRejected_AndTheOthersOfItsBatchAreStored(string unstorable)
     {
         Fixture fixture = await SeedAsync();
         using HttpClient client = fixture.Host.CreateDirectClient();
@@ -80,15 +86,16 @@ public sealed class UnstorableTextTests(KyberwareInfrastructureFixture infrastru
         using HttpResponseMessage response = await fixture.SdkKey.PostRawAsync(
             client,
             "/v1/events",
-            """
+            $$$"""
             {
               "install_id": "i-1",
               "platform": "ios",
               "events": [
                 {"type": "session"},
-                {"type": "custom", "name": "a\u0000b"},
-                {"type": "custom", "name": "c", "properties": {"k": "\u0000"}},
-                {"type": "custom", "name": "c", "properties": {"\u0000": "v"}}
+                null,
+                {"type": "custom", "name": "a{{{unstorable}}}b"},
+                {"type": "custom", "name": "c", "properties": {"k": "{{{unstorable}}}"}},
+                {"type": "custom", "name": "c", "properties": {"{{{unstorable}}}": "v"}}
               ]
             }
             """,
@@ -97,7 +104,7 @@ public sealed class UnstorableTextTests(KyberwareInfrastructureFixture infrastru
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         using JsonDocument counters = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
         Assert.Equal(
-            (1, 3), (counters.RootElement.GetProperty("accepted").GetInt32(), counters.RootElement.GetProperty("rejected").GetInt32()));
+            (1, 4), (counters.RootElement.GetProperty("accepted").GetInt32(), counters.RootElement.GetProperty("rejected").GetInt32()));
         Assert.Equal(1L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM sdk_events", cancellationToken: Ct));
     }
 

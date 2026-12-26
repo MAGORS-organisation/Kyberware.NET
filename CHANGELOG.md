@@ -301,6 +301,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Control plane (`kyberware-control`), character U+0000:** a text with this character gets HTTP `400`. Before, most
   routes answered HTTP `500`. An SDK repeats a request after `500`, so one such event could hold back all later
   events of the installation. Now `POST /v1/events` rejects only this event and stores the others.
+  - It does the same with an event that has half of an emoji in a text. An app can make such a text when it cuts a
+    title itself. Before, the whole batch got HTTP `400`, and the SDK dropped it.
+  - It also rejects only the event that is `null`. Before, the whole batch got HTTP `500`.
   - In a bulk import, only the row with this character fails. Before, the import ended there.
   - The public form for abuse reports gives the same answer for each URL. Before, it answered HTTP `500` only
     when the reported link existed.

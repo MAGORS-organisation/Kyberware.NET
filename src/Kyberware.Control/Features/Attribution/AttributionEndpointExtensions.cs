@@ -134,10 +134,11 @@ public static class AttributionEndpointExtensions
                 + "limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing "
                 + "is stored, and each event counts as rejected. A link_open with a URL on a domain of the tenant whose "
                 + "own consent mode is off is rejected too, whatever the path is. An event with the character U+0000 in "
-                + "its name or its properties is rejected. A link_open whose slug does not exist counts for the limit of "
-                + "/v1/resolve-link. When a network has named too many of them, a link_open of this network makes no "
-                + "attribution until the minute is over, so the reports do not count this open. The event is stored as "
-                + "usual, and the answer does not change.")
+                + "its name or its properties is rejected, and so is an event with half of a character (one UTF-16 "
+                + "surrogate) in a text. A link_open whose slug does not exist counts for the limit of /v1/resolve-link. "
+                + "When a network has named too many of them, a link_open of this network makes no attribution until the "
+                + "minute is over, so the reports do not count this open. The event is stored as usual, and the answer does "
+                + "not change.")
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -337,7 +338,7 @@ public static class AttributionEndpointExtensions
         BodyResult<EventBatchDto> body = await ReadBodyAsync(
             context,
             current.MaxRequestBytes,
-            AttributionJsonContext.Default.EventBatchDto,
+            EventConverter.Batch,
             cancellationToken);
 
         if (body.Problem is { } problem)
