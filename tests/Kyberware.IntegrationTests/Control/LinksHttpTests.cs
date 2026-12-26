@@ -410,7 +410,7 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     }
 
     [RequiresDockerFact]
-    public async Task List_FiltersBySearchTagsAndActivity_AndPagesWithACursor()
+    public async Task List_FiltersByEachParameter_AndPagesWithACursor()
     {
         Fixture fixture = await SeedAsync("links-list");
         long alpha = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "alpha-one", SafeTarget, title: "Alpha launch", cancellationToken: Ct);
@@ -427,6 +427,18 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         Assert.Equal([alpha], await IdsOf(fixture.Key, client, "/api/v1/links?tags=spring,print"));
         Assert.Equal([alpha, beta], await IdsOf(fixture.Key, client, "/api/v1/links?tags=spring"));
         Assert.Empty(await IdsOf(fixture.Key, client, "/api/v1/links?domain_id=" + Guid.NewGuid().ToString()));
+        Assert.Empty(await IdsOf(fixture.Key, client, "/api/v1/links?campaign_id=" + Guid.NewGuid().ToString()));
+
+        // A short link of a second domain, which is also in a campaign.
+        Guid domainId = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("links-list-second"), cancellationToken: Ct);
+        long delta = await TestSeed.LinkAsync(Database, fixture.TenantId, domainId, "delta", SafeTarget, cancellationToken: Ct);
+        Guid campaignId = await Sql.ScalarAsync<Guid>(
+            Database.DataSource, "INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Autumn') RETURNING id", [fixture.TenantId], Ct);
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET campaign_id = $1 WHERE id = $2", [campaignId, delta], Ct);
+        Assert.Equal([alpha, beta, paused], await IdsOf(fixture.Key, client, "/api/v1/links?domain_id=" + fixture.DomainId.ToString()));
+        Assert.Equal([delta], await IdsOf(fixture.Key, client, "/api/v1/links?domain_id=" + domainId.ToString()));
+        Assert.Equal([delta], await IdsOf(fixture.Key, client, "/api/v1/links?campaign_id=" + campaignId.ToString()));
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DELETE FROM links WHERE id = $1", [delta], Ct);
 
         // Keyset paging: one item per page, the cursor carries the reader to the next.
         using HttpResponseMessage firstPage = await fixture.Key.GetAsync(client, "/api/v1/links?limit=1", Ct);

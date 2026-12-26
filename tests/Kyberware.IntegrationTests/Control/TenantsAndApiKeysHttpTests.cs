@@ -337,6 +337,19 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using HttpResponseMessage again = await fixture.Key.DeleteAsync(client, path, Ct);
         Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
 
+        // The list has it only when the operator asks for the deleted tenants.
+        foreach ((string query, string[] slugs) in new (string, string[])[]
+        {
+            (string.Empty, ["tenants-delete"]),
+            ("?include_deleted=false", ["tenants-delete"]),
+            ("?include_deleted=true", ["tenants-delete", "tenants-delete-customer"]),
+        })
+        {
+            using HttpResponseMessage list = await fixture.Key.GetAsync(client, "/api/v1/tenants" + query, Ct);
+            using JsonDocument page = JsonDocument.Parse(await list.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(slugs, page.RootElement.GetProperty("items").EnumerateArray().Select(tenant => tenant.GetProperty("slug").GetString()));
+        }
+
         using HttpResponseMessage lockedOut = await customerKey.GetAsync(client, "/api/v1/links", Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, lockedOut.StatusCode);
 
@@ -661,6 +674,10 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
 
         using HttpResponseMessage editorList = await editor.GetAsync(client, "/api/v1/api-keys", Ct);
         Assert.Equal(HttpStatusCode.Forbidden, editorList.StatusCode);
+
+        // The right comes before the parameters: this key does not learn that the name is wrong.
+        using HttpResponseMessage editorListWithAWrongName = await editor.GetAsync(client, "/api/v1/api-keys?includeRevoked=true", Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, editorListWithAWrongName.StatusCode);
 
         // An owner issuing an owner key is allowed; nothing can issue a key above its own rank, and
         // the owner rank is the top, so the refusal is exercised through the role catalogue instead.

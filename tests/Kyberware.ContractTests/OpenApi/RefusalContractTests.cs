@@ -58,10 +58,12 @@ public sealed class RefusalContractTests(ControlApiFactory host) : IClassFixture
         await RefusalAsync(response, HttpStatusCode.UnsupportedMediaType, ProblemCodes.UnsupportedMediaType);
     }
 
-    [Fact]
-    public async Task ARequestWithoutAKey_IsUnauthorized()
+    [Theory]
+    [InlineData("/api/v1/links")]
+    [InlineData("/api/v1/links?domainId=1&limit=0")] // Only a caller with a key learns what is wrong with its request.
+    public async Task ARequestWithoutAKey_IsUnauthorized(string path)
     {
-        using HttpResponseMessage response = await SendAsync("GET", "/api/v1/links");
+        using HttpResponseMessage response = await SendAsync("GET", path);
 
         await RefusalAsync(response, HttpStatusCode.Unauthorized, ProblemCodes.Unauthorized);
         Assert.Equal("Bearer", response.Headers.WwwAuthenticate.ToString());
