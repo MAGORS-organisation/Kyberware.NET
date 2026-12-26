@@ -228,7 +228,7 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 <!-- sdk-packages -->
 

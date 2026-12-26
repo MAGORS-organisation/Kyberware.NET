@@ -16,7 +16,7 @@ import pkg from './package.json';
  * would end up inside the IIFE once terser has rewritten it), and terser keeps `/*!` comments.
  */
 const licenceBanner =
-  `/*! ${pkg.name} v${pkg.version} | MIT License | Copyright (c) 2026 MAGØRS, organisation,. */`;
+  `/*! ${pkg.name} v${pkg.version} | MIT License | Copyright (c) 2026 MAGØRS, organisation. */`;
 
 export default defineConfig([
   {
