@@ -104,7 +104,7 @@ final class EventQueue: Sendable {
 
     /// Appends an event, stamping it with the current time when it has no timestamp, and
     /// schedules a debounced flush.
-    /// - Returns: `false` when the consent does not permit the event.
+    /// - Returns: `false` when the queue refuses the event: the consent does not permit it, or the queue is shut down.
     @discardableResult
     func enqueue(_ event: KyberwareEvent) -> Bool {
         var stamped = event
@@ -113,9 +113,8 @@ final class EventQueue: Sendable {
         }
         let entry = QueuedEvent(id: UUID().uuidString, event: stamped)
         var dropped = 0
-        let isPermitted = change { s -> Bool in
-            guard permits(event) else { return false }
-            guard !s.isShutDown else { return true }
+        let isAccepted = change { s -> Bool in
+            guard !s.isShutDown, permits(event) else { return false }
             s.items.append(entry)
             if s.items.count > options.maxSize {
                 dropped = s.items.count - options.maxSize
@@ -124,7 +123,7 @@ final class EventQueue: Sendable {
             persist(&s)
             return true
         }
-        guard isPermitted else { return false }
+        guard isAccepted else { return false }
         if dropped > 0 {
             KyberwareLog.warning("event queue full (\(options.maxSize)); dropped \(dropped) oldest event(s)")
         }
@@ -157,7 +156,7 @@ final class EventQueue: Sendable {
         return done
     }
 
-    /// Cancels the worker and refuses further events. An in-flight request completes.
+    /// Cancels the worker, refuses further events and sends no further batch. An in-flight request completes.
     func shutdown() {
         let worker: Task<Void, Never>? = state.withLock { (s: inout State) in
             s.isShutDown = true
@@ -229,6 +228,8 @@ final class EventQueue: Sendable {
             let now = clock.now
             var discarded = 0
             let batch = change { s -> [QueuedEvent] in
+                // A new queue can have the same events.
+                if s.isShutDown { return [] }
                 if let at = s.nextAttemptAt, at > now { return [] }
                 let cutoff = now.addingTimeInterval(-options.maxAge)
                 discarded = delete(from: &s) { ($0.timestamp ?? now) < cutoff || !permits($0) }

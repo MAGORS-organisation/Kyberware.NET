@@ -49,6 +49,36 @@ final class StateStoreTests: XCTestCase {
         XCTAssertFalse(store.current.firstOpenTracked)
     }
 
+    func testAnAnswerIsAskedForAgainOnlyWhenItIsOneWithoutTheConsent() throws {
+        let match = try TestSupport.decode(DeferredLink.self, TestSupport.matchedClaimCodeResponse)
+        let notFinal = DeferredLink(matched: false, matchType: .none, confidence: 0, expiresIn: 3600)
+        // 1.0.0-a1 to 1.0.0-a3 did not note whether they had the consent.
+        let cases: [(answer: DeferredLink, hadConsent: Bool?, stays: Bool)] = [
+            (notFinal, true, true), (notFinal, false, false), (.unmatched, false, false),
+            (notFinal, nil, false), (.unmatched, nil, true), (match, nil, true),
+        ]
+        for (answer, hadConsent, stays) in cases {
+            let storage = try TestSupport.makeStorage()
+            StateStore(storage: storage).update {
+                $0.deferredLink = answer
+                $0.hadConsent = hadConsent
+            }
+
+            StateStore(storage: storage).applyConsent { true }
+
+            XCTAssertEqual(StateStore(storage: storage).deferredLink, stays ? answer : nil, "\(answer) \(String(describing: hadConsent))")
+        }
+    }
+
+    func testAStartWritesNoFileWhenEverythingAgreesWithTheConsent() throws {
+        // The file is also the install marker, and only the store of the installation ID writes the first one.
+        let storage = try TestSupport.makeStorage()
+
+        StateStore(storage: storage).applyConsent { false }
+
+        XCTAssertFalse(storage.exists(StateStore.fileName))
+    }
+
     func testWorksInMemoryWithoutStorage() {
         let store = StateStore(storage: nil)
         XCTAssertFalse(store.isAvailable)

@@ -9,6 +9,9 @@ struct PersistedState: Codable, Sendable, Equatable {
     var deferredLink: DeferredLink?
     /// When ``deferredLink`` was obtained.
     var resolvedAt: Date?
+    /// Whether the attribution consent has been in force since the request of ``deferredLink``. `1.0.0-a1` to
+    /// `1.0.0-a3` did not note this.
+    var hadConsent: Bool?
     /// Whether the `first_open` event has been queued for this installation.
     var firstOpenTracked: Bool = false
     /// The last consent explicitly recorded by the host app.
@@ -18,6 +21,7 @@ struct PersistedState: Codable, Sendable, Equatable {
         case schema
         case deferredLink = "deferred_link"
         case resolvedAt = "resolved_at"
+        case hadConsent = "had_consent"
         case firstOpenTracked = "first_open_tracked"
         case consent
     }
@@ -29,12 +33,25 @@ struct PersistedState: Codable, Sendable, Equatable {
     mutating func forgetAnswer() {
         deferredLink = nil
         resolvedAt = nil
+        hadConsent = nil
     }
 
-    /// Forgets what the attribution consent permitted: a match. An answer without a match stays, because it names no
-    /// click, and without it the next resolve would send one more request.
-    mutating func forgetMatch() {
-        if deferredLink?.matched == true { forgetAnswer() }
+    /// Forgets an answer that does not agree with the attribution consent, at a start and with each decision.
+    ///
+    /// * Without it, a match goes. An answer without a match stays, because it names no click, and without it the next
+    ///   resolve would send one more request.
+    /// * With it, an answer from a time without it goes: the engine could not link a click then, not because there was
+    ///   none.
+    mutating func applyConsent(attribution isGiven: Bool) {
+        guard let answer = deferredLink else { return }
+        if !isGiven {
+            hadConsent = false
+            if answer.matched { forgetAnswer() }
+        } else if !(hadConsent ?? (answer.matched || answer.isFinal)) {
+            // Without the note, a final answer needs no new question: the engine had the consent, or the time for a
+            // match was over.
+            forgetAnswer()
+        }
     }
 
     /// Decodes leniently; a corrupt member is treated as absent.
@@ -45,6 +62,7 @@ struct PersistedState: Codable, Sendable, Equatable {
         if let raw = (try? c.decodeIfPresent(String.self, forKey: .resolvedAt)) ?? nil {
             resolvedAt = KyberwareWireDate.date(from: raw)
         }
+        hadConsent = (try? c.decodeIfPresent(Bool.self, forKey: .hadConsent)) ?? nil
         firstOpenTracked = (try? c.decodeIfPresent(Bool.self, forKey: .firstOpenTracked)) ?? nil ?? false
         consent = (try? c.decodeIfPresent(KyberwareConsent.self, forKey: .consent)) ?? nil
     }
@@ -56,6 +74,7 @@ struct PersistedState: Codable, Sendable, Equatable {
         if let resolvedAt {
             try c.encode(KyberwareWireDate.string(from: resolvedAt), forKey: .resolvedAt)
         }
+        try c.encodeIfPresent(hadConsent, forKey: .hadConsent)
         try c.encode(firstOpenTracked, forKey: .firstOpenTracked)
         try c.encodeIfPresent(consent, forKey: .consent)
     }
@@ -119,11 +138,22 @@ final class StateStore: Sendable {
         })
     }
 
-    /// Deletes a file that could not be written, and tries once more, because there can be room for it now.
-    /// - Returns: `false` when there is no file.
+    /// Applies the consent in force at a start. The app can give a decision only in its configuration, and then nothing
+    /// else reports the change. When everything agrees, this writes no file: the file is also the install marker.
+    func applyConsent(attribution isGiven: () -> Bool) {
+        _ = report(state.withLock { s in
+            let before = s.value
+            s.value.applyConsent(attribution: isGiven())
+            return s.value == before ? nil : save(s)
+        })
+    }
+
+    /// Empties a file that could not be written, and tries once more, because there can be room for it now. The empty
+    /// file reads as an empty state, and it stays as the install marker.
+    /// - Returns: `false` when the state is not in the file.
     func replaceFile() -> Bool {
         report(state.withLock { s in
-            if !s.isClosed { storage?.remove(Self.fileName) }
+            if !s.isClosed { storage?.empty(Self.fileName) }
             return save(s)
         })
     }

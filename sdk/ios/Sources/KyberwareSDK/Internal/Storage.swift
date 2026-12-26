@@ -89,6 +89,17 @@ struct KyberwareStorage: Sendable {
         return !FileManager.default.fileExists(atPath: directory.path)
     }
 
+    /// Deletes the content of a file but not the file. This needs no space on the disk.
+    func empty(_ name: String) {
+        do {
+            let file = try FileHandle(forWritingTo: directory.appendingPathComponent(name, isDirectory: false))
+            defer { try? file.close() }
+            try file.truncate(atOffset: 0)
+        } catch {
+            remove(name)
+        }
+    }
+
     /// Deletes a file, ignoring a missing one.
     func remove(_ name: String) {
         try? FileManager.default.removeItem(at: directory.appendingPathComponent(name, isDirectory: false))

@@ -62,7 +62,8 @@ public final class Kyberware: Sendable {
     /// Calling it again replaces the previous instance: its queue is shut down (an in-flight
     /// request completes) and its foreground observers are removed. With the same
     /// ``KyberwareConfig/storageNamespace``, the new instance goes on with the installation id, the consent
-    /// decision and the stored answer of the previous one.
+    /// decision, the stored answer and the waiting events of the previous one. If your app still holds the previous
+    /// one, a decision that it passes to ``setConsent(_:)`` there is in force in the new one too.
     ///
     /// - Throws: ``KyberwareError/invalidConfiguration(_:)`` naming the first unusable field.
     /// - Returns: The configured instance, also available as ``shared``.
@@ -79,6 +80,7 @@ public final class Kyberware: Sendable {
                 storage: KyberwareStorage.standard(namespace: validated.storageNamespace),
                 clock: KyberwareSystemClock(),
                 random: KyberwareSystemRandomSource(),
+                signals: { await MainActor.run { DeviceSignalsCollector.collect() } },
                 replacing: previous?.config.storageNamespace == validated.storageNamespace ? previous : nil)
             install(instance)
             return instance
@@ -169,15 +171,20 @@ public final class Kyberware: Sendable {
     let clock: KyberwareClock
     private let installIdLoaded: InstallIdStore.Loaded
     private let consentState: Locked<ConsentState>
+    private let collectSignals: @Sendable () async -> DeviceSignalsBody
     private let resolves = ResolveSerializer()
     private let observers = Locked<[any NSObjectProtocol]>([])
+    /// The instance over the same files that replaced this one.
+    private let successor = Locked<Kyberware?>(nil)
 
     /// Creates an instance over explicit dependencies. ``configure(_:)`` supplies the
     /// production ones; tests supply fakes.
     ///
-    /// - Parameter previous: The instance over the same files that this one replaces. They share the state in memory:
-    ///   a request of the previous one can still be running, and a second copy of the state could write an old consent
-    ///   decision over a new one.
+    /// - Parameters:
+    ///   - signals: Collects the device signals of a resolve that may have them.
+    ///   - previous: The instance over the same files that this one replaces. They share the state in memory: a request
+    ///     of the previous one can still be running, and a second copy of the state could write an old consent decision
+    ///     over a new one.
     init(
         config: KyberwareConfig,
         transport: KyberwareTransport,
@@ -185,12 +192,14 @@ public final class Kyberware: Sendable {
         storage: KyberwareStorage?,
         clock: KyberwareClock,
         random: KyberwareRandomSource,
+        signals: @escaping @Sendable () async -> DeviceSignalsBody,
         replacing previous: Kyberware? = nil
     ) throws {
         let validated = try config.validated()
         KyberwareLog.level = validated.logLevel
         self.config = validated
         self.clock = clock
+        self.collectSignals = signals
 
         let stateStore = previous?.stateStore ?? StateStore(storage: storage)
         self.stateStore = stateStore
@@ -224,6 +233,8 @@ public final class Kyberware: Sendable {
         let platform = KyberwarePlatform.wireName
         let appVersion = validated.appVersion
         let isGated = validated.gateEventsOnAnalyticsConsent
+        // Two queues that write the same file would lose events. This one goes on with the file.
+        previous?.queue.shutdown()
         let queue = EventQueue(
             storage: storage,
             // `link_open` is never gated (see `KyberwareConfig.gateEventsOnAnalyticsConsent`).
@@ -244,10 +255,13 @@ public final class Kyberware: Sendable {
             queue.enqueue(event)
         }
 
-        // An earlier start can have stored a match under a consent that is not in force anymore, when the app passes the
-        // decision with the configuration and never calls `setConsent`. The queue does the same with its events.
-        if !consent.attribution, stateStore.deferredLink?.matched == true {
-            stateStore.update { $0.forgetMatch() }
+        // An earlier start can have had a different decision, when the app passes it with the configuration and never calls
+        // `setConsent`. The queue does the same with its events.
+        stateStore.applyConsent { consentState.current.consent.attribution }
+        if let previous {
+            previous.successor.withLock { $0 = self }
+            // A decision that the previous instance got until now did not reach this queue.
+            queue.applyConsent()
         }
         emitFirstOpenIfNeeded()
         startForegroundFlushing()
@@ -266,7 +280,8 @@ public final class Kyberware: Sendable {
     }
 
     /// The persisted answer of the once-per-installation resolve, or `nil` before it happened. Also `nil` when the user
-    /// gave the attribution consent after it, or withdrew this consent and the answer was a match.
+    /// gave the attribution consent after it, or withdrew this consent and the answer was a match, and after
+    /// ``deleteLocalData(storageNamespace:)``.
     public var deferredLink: DeferredLink? {
         stateStore.deferredLink
     }
@@ -281,9 +296,13 @@ public final class Kyberware: Sendable {
     /// Recovers the context of the click that led to this installation.
     ///
     /// * The first call posts `POST /v1/resolve` and persists the answer; later calls return
-    ///   the persisted answer without a request, for the life of the installation. The
-    ///   one exception: a non-final answer (`expires_in > 0`) may be requested again after it
-    ///   has expired.
+    ///   the persisted answer without a request, for the life of the installation. There are two
+    ///   exceptions: a non-final answer (`expires_in > 0`) may be requested again after it
+    ///   has expired, and the next call asks again after the user gave the attribution consent.
+    /// * A match comes back on every later call, so route on it only when ``deferredLink`` was not
+    ///   already a match before the call. After the user withdraws the attribution consent and agrees
+    ///   again, the same match comes back while ``deferredLink`` is `nil`. If your app must not act
+    ///   two times on one match, keep a note of your own.
     /// * A `claimCode` or `loginKey` is a deterministic supplement (S3, S2): it is sent even
     ///   after the first resolve, unless the persisted answer is already deterministic. The code
     ///   is normalised with ``KyberwareClaimCode/normalize(_:)`` and checked locally first.
@@ -367,7 +386,7 @@ public final class Kyberware: Sendable {
 
         var signals: DeviceSignalsBody?
         if Self.shouldAttachSignals(strategies: config.deferredStrategies, consent: start.consent) {
-            signals = await MainActor.run { DeviceSignalsCollector.collect() }
+            signals = await collectSignals()
         }
         guard consentState.current.attributionChanges == start.attributionChanges else { return .withoutConsent }
 
@@ -404,6 +423,7 @@ public final class Kyberware: Sendable {
             // asks again.
             s.deferredLink = answer.matched ? link : answer
             s.resolvedAt = now
+            s.hadConsent = start.consent.attribution
         }
         return isCurrent ? link : .withoutConsent
     }
@@ -453,7 +473,7 @@ public final class Kyberware: Sendable {
     /// on. `link_open` is never gated. Keep `properties` free of personal data.
     public func track(_ event: KyberwareEvent) {
         if !queue.enqueue(event) {
-            KyberwareLog.debug("dropping \(event.type.rawValue) event: analytics consent not granted")
+            KyberwareLog.debug("dropping \(event.type.rawValue) event: analytics consent not granted, or the instance is replaced")
         }
     }
 
@@ -479,7 +499,11 @@ public final class Kyberware: Sendable {
             isFirst = !s.firstOpenTracked
             s.firstOpenTracked = true
         }
-        if isFirst { queue.enqueue(KyberwareEvent(type: .firstOpen)) }
+        // The queue refuses the event when the user withdrew the consent a moment ago, or when the instance is replaced.
+        // It is then for a later chance.
+        if isFirst, !queue.enqueue(KyberwareEvent(type: .firstOpen)) {
+            stateStore.update { $0.firstOpenTracked = false }
+        }
     }
 
     // MARK: - Links
@@ -572,12 +596,7 @@ public final class Kyberware: Sendable {
                 return state.consent
             }
             s.consent = consent
-            if !consent.attribution {
-                s.forgetMatch()
-            } else if !previous.attribution {
-                // This answer is one without the consent: the engine could not link a click, not because there was none.
-                s.forgetAnswer()
-            }
+            s.applyConsent(attribution: consent.attribution)
             isWithdrawal = previous.attribution && !consent.attribution || previous.analytics && !consent.analytics
         }
         // The file still has the old decision and the data that it permitted, and the next start would use both. No
@@ -585,9 +604,16 @@ public final class Kyberware: Sendable {
         if isWithdrawal, !isStored, !stateStore.replaceFile() {
             KyberwareLog.error("the consent decision could not be stored; the next start uses KyberwareConfig.consent")
         }
-        queue.applyConsent()
+        // The events wait in the queue of the newest instance.
+        let current = newest
+        current.queue.applyConsent()
         KyberwareLog.info("consent recorded: analytics=\(consent.analytics) attribution=\(consent.attribution)")
-        emitFirstOpenIfNeeded()
+        current.emitFirstOpenIfNeeded()
+    }
+
+    /// This instance, or the one that replaced it.
+    private var newest: Kyberware {
+        successor.current?.newest ?? self
     }
 
     /// The name of ``setConsent(_:)`` before 1.0.0-b1.

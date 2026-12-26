@@ -178,7 +178,7 @@ enum TestSupport {
             logLevel: .off)
     }
 
-    /// A facade over fakes.
+    /// A facade over fakes. `whileCollecting` runs when a resolve collects the device signals.
     static func makeKyberware(
         transport: KyberwareTransport,
         storage: KyberwareStorage?,
@@ -187,16 +187,41 @@ enum TestSupport {
         consent: KyberwareConsent = .denied(at: TestDates.moment),
         strategies: KyberwareDeferredStrategies = .deterministic,
         linkHosts: [String] = ["links.example.test"],
+        gateEvents: Bool = true,
+        whileCollecting: @escaping @Sendable () -> Void = {},
         replacing previous: Kyberware? = nil
     ) throws -> Kyberware {
-        try Kyberware(
-            config: makeConfig(consent: consent, strategies: strategies, linkHosts: linkHosts),
+        var config = makeConfig(consent: consent, strategies: strategies, linkHosts: linkHosts)
+        config.gateEventsOnAnalyticsConsent = gateEvents
+        return try Kyberware(
+            config: config,
             transport: transport,
             keychain: keychain,
             storage: storage,
             clock: clock,
             random: FakeRandom(),
+            signals: {
+                whileCollecting()
+                return await MainActor.run { DeviceSignalsCollector.collect() }
+            },
             replacing: previous)
+    }
+
+    /// The lines that the SDK logs while `body` runs, from warnings on. `sink` gets each of them too.
+    static func log(sink: @escaping @Sendable () -> Void = {}, of body: () async throws -> Void) async rethrows -> [String] {
+        let lines = Locked<[String]>([])
+        let level = KyberwareLog.level
+        KyberwareLog.level = .warning
+        KyberwareLog.setSink { _, line in
+            lines.withLock { $0.append(line) }
+            sink()
+        }
+        defer {
+            KyberwareLog.setSink(nil)
+            KyberwareLog.level = level
+        }
+        try await body()
+        return lines.current
     }
 
     /// Re-serialises JSON with sorted keys so two documents can be compared byte for byte

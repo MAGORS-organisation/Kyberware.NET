@@ -25,7 +25,7 @@ public enum KyberwareLogLevel: Int, Sendable, Comparable, CaseIterable, Codable 
 
 /// The SDK's logger.
 ///
-/// Hard rules, enforced by review and by `KyberwareLog.redact(_:)`:
+/// Hard rules, enforced by review:
 /// * never log the SDK key or any `Authorization` value,
 /// * never log a full URL including its query string,
 /// * never log the raw `install_id` — only its short prefix.
