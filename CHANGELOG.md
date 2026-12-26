@@ -387,7 +387,19 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   edge node needed about 600 MB of memory, and now it needs about 180 MB. The slowest 5 % of the visits took
   more than 4 ms, and now they take about 1 ms.
 
-<!-- bootstrap -->
+- **Control plane (`kyberware-control`), bootstrap owner key on a database that is not ready** (#67):
+  - On a new Helm installation with the bundled PostgreSQL (`postgresql.enabled=true`), the bootstrap owner key
+    signs in without a restart of the control plane. The control plane creates the first tenant and its key by
+    itself, within about 30 seconds after the migration job has ended. Before, it started on a database without
+    tables, wrote one error and gave up. Nobody could sign in until somebody restarted it.
+  - When PostgreSQL does not answer at the start, the control plane tries again until it does. Before, it gave up
+    after about 30 seconds. It then also did not know the instance operator until the next start, unless
+    `KYBERWARE_INSTANCE_TENANT_ID` names it, and the owners of the tenant `default` could not manage the tenants.
+  - While the control plane waits, its log gives the reason once, and then every 5 minutes. You do not have to
+    restart it. Only a change of the configuration needs a new start, for example a new value of
+    `secrets.bootstrapOwnerKey` or `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`.
+  - With a generated key (`Kyberware:Bootstrap:ExportKeyPath`), the control plane keeps the file when the connection
+    to PostgreSQL breaks while it stores the first tenant. Before, it could delete the only copy of the key.
 
 - **Android SDK:** when the user withdraws the attribution consent, the SDK now deletes the stored match and the install
   referrer. Before, it kept both, and `resolve()` continued to give the match.

@@ -43,7 +43,8 @@ Ingress is disabled: expose the Services yourself and keep /.well-known/* free o
 
 3. First credential: on an empty database the control plane creates the tenant "default" with the
    owner API key "root-bootstrap" you supplied in secrets.bootstrapOwnerKey (or, with
-   secrets.existingSecret, under the "{{ .Values.secrets.keys.bootstrapOwnerKey }}" key of that Secret). The key is
+   secrets.existingSecret, under the "{{ .Values.secrets.keys.bootstrapOwnerKey }}" key of that Secret). When the
+   migration job runs after the pods start, this can take about 30 seconds after the job has ended. The key is
    never printed or logged. Sign in with `kyberware login`, create a named owner key with
    `kyberware keys create` and revoke "root-bootstrap"; the value is unused from then on.
 {{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.bootstrapOwnerKey) }}
