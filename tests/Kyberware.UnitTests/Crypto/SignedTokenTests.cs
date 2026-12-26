@@ -202,7 +202,5 @@ public sealed class SignedTokenTests
 
             return new JwksDocument(key is null ? [] : [key]);
         }
-
-        public ValueTask RotateAsync(CancellationToken ct) => ValueTask.CompletedTask;
     }
 }

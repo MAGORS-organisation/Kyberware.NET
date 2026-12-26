@@ -230,8 +230,8 @@ public static class SigningKeyFactory
     /// <see cref="SignatureAlgorithms.SlhDsa128s"/> is the exception. Its private key is a
     /// structured 64 byte encoding whose last half is computed by the key generation procedure, so
     /// random or derived bytes do not form a usable key; an SLH-DSA deployment has to supply a
-    /// generated key through configuration or a key store. That is not a real limitation: SLH-DSA
-    /// is meant for release artefacts, which are signed offline anyway.
+    /// generated key through configuration. That is not a real limitation: SLH-DSA is meant for
+    /// release artefacts, which are signed offline anyway.
     /// </para>
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
@@ -304,7 +304,7 @@ public static class SigningKeyFactory
             case SignatureAlgorithms.SlhDsa128s:
                 throw new InvalidOperationException(
                     "SLHDSA128s keys cannot be derived from the master secret. Configure a generated key under " +
-                    "Kyberware:Crypto:Keys or register a durable ISigningKeyStore that already holds one.");
+                    "Kyberware:Crypto:Keys.");
 
             default:
                 throw new InvalidOperationException(

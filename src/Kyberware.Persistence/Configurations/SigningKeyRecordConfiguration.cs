@@ -32,11 +32,11 @@ public sealed class SigningKeyRecordConfiguration : IEntityTypeConfiguration<Sig
             .HasColumnName("public_key")
             .IsRequired();
 
-        // Encrypted at rest, and never read by the edge: the resolver verifies but does not sign.
+        // Encrypted at rest. Only the control plane reads it.
         builder.Property(k => k.PrivateKeyEncrypted)
             .HasColumnName("private_key_encrypted");
 
-        // webhook|click_id|slug|token, as text.
+        // As text. The control plane stores only webhook.
         builder.Property(k => k.Purpose)
             .HasColumnName("purpose")
             .IsRequired();

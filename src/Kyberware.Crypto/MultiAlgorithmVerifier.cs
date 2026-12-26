@@ -15,9 +15,8 @@ namespace Kyberware.Crypto;
 /// weak, or to <c>none</c>, and hope the verifier follows the token instead of its own policy.
 /// </para>
 /// <para>
-/// Instances are immutable. <see cref="KeyRing"/> builds a new one whenever the set of keys
-/// changes, rather than mutating a shared one, so a verification in flight never sees half a
-/// rotation.
+/// Instances are immutable. <see cref="KeyRing"/> builds one when the service starts, and a key
+/// leaves its window by the clock.
 /// </para>
 /// </remarks>
 public sealed class MultiAlgorithmVerifier : IVerifier

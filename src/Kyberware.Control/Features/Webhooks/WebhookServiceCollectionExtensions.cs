@@ -66,8 +66,7 @@ public static class WebhookServiceCollectionExtensions
         services.TryAddSingleton<WebhookSigningKeys>();
         services.TryAddSingleton<WebhookKeyRotation>();
 
-        // In the table instead of the memory of one process, which is the default of AddKyberwareCrypto.
-        services.Replace(ServiceDescriptor.Singleton<ISigningKeyStore, PostgresSigningKeyStore>());
+        services.TryAddSingleton<ISigningKeyStore, PostgresSigningKeyStore>();
 
         // The same instance the dispatcher signs with is the instance the JWKS endpoint publishes.
         services.AddSingleton<IJwksContributor>(
