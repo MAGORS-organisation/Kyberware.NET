@@ -17,10 +17,13 @@
 //            effect on these numbers.
 //   time     Each node gets one visit, in a random order, again and again. So what disturbs the machine disturbs both
 //            nodes. The median and the p95 are compared block by block, and a regression must show in almost all of
-//            the blocks.
+//            the blocks. This finds a median that is 20 % slower, and a p95 that is 30 % slower. A smaller difference
+//            can pass.
 //
-// A finding counts only when a second measurement has it too. The request limits of the nodes stay on, because their
-// cost is a part of a visit. Each visit comes from a different client network, so no network reaches its limit.
+// It measures twice, and a third time when the two measurements do not agree. A regression is what two of them have.
+//
+// The request limits of the nodes stay on, because their cost is a part of a visit. Each visit comes from a different
+// client network, so no network reaches its limit.
 //
 // If a visit costs more on purpose, the change goes to accepted.json, with the version of the base. The entry has no
 // effect when the base is a different version, thus it ends with the next release:
@@ -47,7 +50,7 @@ export const KINDS = ['hot', 'first', 'unknown'];
 const COSTS = ['valkey', 'postgres', 'allocated'];
 const TIMES = { median: 0.5, p95: 0.95 }; // the usual visit, and the slow ones
 
-export const LIMITS = {
+const LIMITS = {
   // More commands in Valkey (those of a script count too) and more scans of a table or an index, for each visit. The
   // node sends some commands on a clock, and it reads an entry of its memory again after 30 s. The rest is exact.
   valkey: { hot: 0.05, first: 0.5, unknown: 0.5 },
@@ -58,10 +61,11 @@ export const LIMITS = {
   time: 0.1,
 };
 
-export const BLOCKS = 12;
+const BLOCKS = 12;
 // Without a change, a block is slower or faster with the same probability. Then 10 or more slower blocks of 12 have a
-// probability of 2 % at most, whatever the noise of the machine is, and the same result in two measurements has 0.04 %.
-export const SLOWER_BLOCKS = 10;
+// probability of 2 % at most, whatever the noise of the machine is. In two of three measurements, it is 0.11 %.
+const SLOWER_BLOCKS = 10;
+const MEASUREMENTS = 3; // at most
 const PAIRS = { hot: 250, first: 40, unknown: 40 }; // visits to each node in one block
 // A new node is a third slower until the runtime has compiled the code of a visit for the last time. In a test, that
 // took 4,500 visits.
@@ -116,7 +120,10 @@ function permitted(kind, base, accepted) {
 const slowerBlocks = (blocks, time, most) =>
   blocks.filter(({ base, head }) => head[time] / base[time] > most.time).length;
 
-/** The findings of one measurement. It must be complete, because a gate that did not measure must not pass. */
+/**
+ * The findings of one measurement, such as "hot valkey". The measurement must be complete, because a gate that did not
+ * measure must not pass.
+ */
 export function judge(measured, accepted = {}) {
   const findings = [];
   for (const kind of KINDS) {
@@ -136,14 +143,23 @@ export function judge(measured, accepted = {}) {
       ...COSTS.filter((name) => head[name] > most[name]),
       ...Object.keys(TIMES).filter((time) => slowerBlocks(blocks, time, most) >= SLOWER_BLOCKS),
     ];
-    findings.push(...names.map((name) => ({ kind, name })));
+    findings.push(...names.map((name) => `${kind} ${name}`));
   }
   return findings;
 }
 
-/** The findings that two measurements have in common. */
-export const inBoth = (first, second) =>
-  first.filter(({ kind, name }) => second.some((other) => other.kind === kind && other.name === name));
+/** Measures twice, and once more when the two do not agree. A regression is what two measurements found. */
+export async function compare(measure, accepted) {
+  const measurements = [];
+  const found = {}; // how many measurements have a finding
+  do {
+    const measured = await measure();
+    const findings = judge(measured, accepted);
+    measurements.push({ findings, ...measured });
+    for (const finding of findings) found[finding] = (found[finding] ?? 0) + 1;
+  } while (measurements.length < 2 || (measurements.length < MEASUREMENTS && Object.values(found).includes(1)));
+  return { measurements, regressions: Object.keys(found).filter((finding) => found[finding] > 1) };
+}
 
 const docker = (...args) =>
   execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], timeout: 60_000 });
@@ -166,6 +182,9 @@ class EdgeNode {
     this.host = host;
     this.hot = hot;
     this.cold = all.filter((slug) => !this.hot.includes(slug));
+    // Each first visit takes a link. A third measurement is rare, so a lack of links must show at once.
+    const needed = WARM_UP.first + MEASUREMENTS * BLOCKS * PAIRS.first;
+    if (this.cold.length < needed) fail(`${name} has ${this.cold.length} links for ${needed} first visits`);
     this.unknown = 0;
     this.agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
   }
@@ -274,31 +293,43 @@ const TITLES = {
 };
 
 /** The result as Markdown, for the summary of a workflow run and for the release notes. */
-export function report(version, measured, findings, accepted) {
-  const rows = KINDS.flatMap((kind) => {
-    const { base, head, blocks } = measured[kind];
+export function report(version, { measurements, regressions }, accepted) {
+  const numbers = (kind, name) => {
+    // The last measurement. But a finding has the numbers of a measurement that found it.
+    const shown = measurements.findLast(({ findings }) => findings.includes(`${kind} ${name}`)) ?? measurements.at(-1);
+    const { base, head, blocks } = shown[kind];
     const most = permitted(kind, base, accepted);
-    const row = (name, digits, numbers, note = '') =>
-      `| ${TITLES[kind]} | ${TITLES[name]} | ${numbers.map((number) => number.toFixed(digits)).join(' | ')}${note} |`;
-    return [
-      ...COSTS.map((name) => row(name, name === 'allocated' ? 0 : 2, [base[name], head[name], most[name]])),
-      ...Object.keys(TIMES).map((time) => {
-        const [from, to] = ['base', 'head'].map((side) => quantile(blocks.map((block) => block[side][time]), 0.5));
-        const note = `, slower in ${slowerBlocks(blocks, time, most)} of ${BLOCKS} blocks`;
-        return row(time, 3, [from, to, from * most.time], note);
-      }),
-    ];
-  });
-  const found = findings.map(({ kind, name }) => `${TITLES[kind]}, ${TITLES[name]}`).join('; ');
+    if (!(name in TIMES)) {
+      return [base, head, most].map((side) => side[name].toFixed(name === 'allocated' ? 0 : 2));
+    }
+    const [from, to] = ['base', 'head'].map((side) => quantile(blocks.map((block) => block[side][name]), 0.5));
+    const slower = measurements.map((measured) => slowerBlocks(measured[kind].blocks, name, most));
+    const limit = `${(from * most.time).toFixed(3)}, slower in ${slower.join(', ')} of ${BLOCKS} blocks`;
+    return [from.toFixed(3), to.toFixed(3), limit];
+  };
+  const rows = KINDS.flatMap((kind) =>
+    [...COSTS, ...Object.keys(TIMES)].map(
+      (name) => `| ${[TITLES[kind], TITLES[name], ...numbers(kind, name)].join(' | ')} |`,
+    ),
+  );
+  const list = (findings) =>
+    findings.map((finding) => finding.split(' ').map((part) => TITLES[part]).join(', ')).join('; ');
+  const all = new Set(measurements.flatMap(({ findings }) => findings));
+  const once = [...all].filter((finding) => !regressions.includes(finding));
   return [
-    found ? `**Regression** against ${version}: ${found}.` : `No regression against ${version}.`,
+    regressions.length
+      ? `**Regression** against ${version}: ${list(regressions)}.`
+      : `No regression against ${version}.`,
+    ...(once.length
+      ? ['', `Only one of ${measurements.length} measurements found this, so it is not a regression: ${list(once)}.`]
+      : []),
     '',
     `| Visit | For each visit | ${version} | This version | At most |`,
     '| :--- | :--- | ---: | ---: | :--- |',
     ...rows,
     '',
-    `A slower time is a regression when it shows in ${SLOWER_BLOCKS} of ${BLOCKS} blocks. ` +
-      'Each finding must repeat in a second measurement.',
+    `There were ${measurements.length} measurements with ${BLOCKS} blocks of visits each. A slower time counts when it ` +
+      `shows in ${SLOWER_BLOCKS} of the ${BLOCKS} blocks. A regression is what two measurements found.`,
     ...(accepted.reason ? ['', `Accepted in tests/load/accepted.json: ${accepted.reason}`] : []),
     '',
   ].join('\n');
@@ -318,21 +349,15 @@ async function main() {
   for (const kind of KINDS) {
     for (let i = 0; i < WARM_UP[kind]; i++) for (const node of nodes) await node.visit(kind);
   }
-  const measurements = [await measure(nodes)];
-  let findings = judge(measurements[0], accepted);
-  if (findings.length) {
-    console.log(`Measures again, because of: ${findings.map(({ kind, name }) => `${kind} ${name}`).join(', ')}`);
-    measurements.push(await measure(nodes));
-    findings = inBoth(findings, judge(measurements[1], accepted));
-  }
+  const result = await compare(() => measure(nodes), accepted);
   for (const node of nodes) node.agent.destroy();
 
-  const text = report(version, measurements.at(-1), findings, accepted);
+  const text = report(version, result, accepted);
   console.log(text);
   mkdirSync(out, { recursive: true });
   writeFileSync(`${out}/compare.md`, text);
-  writeFileSync(`${out}/compare.json`, `${JSON.stringify({ version, findings, accepted, measurements }, null, 2)}\n`);
-  return findings.length ? 1 : 0;
+  writeFileSync(`${out}/compare.json`, `${JSON.stringify({ version, accepted, ...result }, null, 2)}\n`);
+  return result.regressions.length ? 1 : 0;
 }
 
 if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {

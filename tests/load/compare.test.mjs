@@ -1,25 +1,26 @@
-// The rules of compare.mjs and the exit status of compare.sh, without a stack:
+// The rules of compare.mjs, and what compare.sh compares, without a stack:
 //
 //   node --test tests/load/compare.test.mjs
 
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { acceptedFor, BLOCKS, inBoth, judge, KINDS, quantile, report, SLOWER_BLOCKS } from './compare.mjs';
+import { acceptedFor, compare, judge, KINDS, quantile, report } from './compare.mjs';
 
 const COST = {
   hot: { valkey: 1, postgres: 0, allocated: 16_000 },
   first: { valkey: 7, postgres: 7, allocated: 62_000 },
   unknown: { valkey: 12, postgres: 2, allocated: 61_000 },
 };
-/** How much longer the head takes in each block. */
+/** How much longer the head takes in each of the 12 blocks. */
 const slower = (count, ratio, time = 'median') =>
-  [...Array(BLOCKS)].map((_, block) => ({ [time]: block < count ? ratio : 1 }));
+  [...Array(12)].map((_, block) => ({ [time]: block < count ? ratio : 1 }));
 
 /** A measurement of two equal nodes, except for what `head` and `ratios` say about one kind of visit. */
 const measured = (kind, head = {}, ratios = slower(0)) =>
@@ -36,53 +37,73 @@ const measured = (kind, head = {}, ratios = slower(0)) =>
       },
     ]),
   );
-const names = (findings) => findings.map(({ kind, name }) => `${kind} ${name}`);
+/** What the program makes of these measurements. It must not ask for more of them. */
+const compared = (measurements, accepted = {}) => {
+  const left = [...measurements];
+  return compare(async () => left.shift() ?? assert.fail('one measurement too many'), accepted);
+};
 
 test('equal nodes have no finding, and a cheaper node has none', () => {
   assert.deepEqual(judge(measured()), []);
-  assert.deepEqual(judge(measured('unknown', { valkey: 3, postgres: 1, allocated: 9_000 }, slower(BLOCKS, 0.5))), []);
+  assert.deepEqual(judge(measured('unknown', { valkey: 3, postgres: 1, allocated: 9_000 }, slower(12, 0.5))), []);
 });
 
 for (const kind of KINDS) {
   test(`one more command in Valkey is a finding (${kind})`, () => {
-    assert.deepEqual(names(judge(measured(kind, { valkey: COST[kind].valkey + 1 }))), [`${kind} valkey`]);
+    assert.deepEqual(judge(measured(kind, { valkey: COST[kind].valkey + 1 })), [`${kind} valkey`]);
     assert.deepEqual(judge(measured(kind, { valkey: COST[kind].valkey + 0.04 })), []);
   });
 
   test(`one more scan in PostgreSQL is a finding (${kind})`, () => {
-    assert.deepEqual(names(judge(measured(kind, { postgres: COST[kind].postgres + 1 }))), [`${kind} postgres`]);
+    assert.deepEqual(judge(measured(kind, { postgres: COST[kind].postgres + 1 })), [`${kind} postgres`]);
     assert.deepEqual(judge(measured(kind, { postgres: COST[kind].postgres + 0.04 })), []);
   });
 
   test(`more than a tenth more memory is a finding (${kind})`, () => {
-    assert.deepEqual(names(judge(measured(kind, { allocated: COST[kind].allocated * 1.11 }))), [`${kind} allocated`]);
+    assert.deepEqual(judge(measured(kind, { allocated: COST[kind].allocated * 1.11 })), [`${kind} allocated`]);
     assert.deepEqual(judge(measured(kind, { allocated: COST[kind].allocated * 1.09 })), []);
   });
 
   for (const time of ['median', 'p95']) {
-    test(`a slower ${time} is a finding only in almost all blocks (${kind})`, () => {
-      assert.deepEqual(names(judge(measured(kind, {}, slower(SLOWER_BLOCKS, 1.3, time)))), [`${kind} ${time}`]);
-      assert.deepEqual(judge(measured(kind, {}, slower(SLOWER_BLOCKS - 1, 1.3, time))), []);
-      assert.deepEqual(judge(measured(kind, {}, slower(BLOCKS, 1.09, time))), []);
+    test(`a slower ${time} is a finding in 10 of 12 blocks and not in 9 (${kind})`, () => {
+      assert.deepEqual(judge(measured(kind, {}, slower(10, 1.11, time))), [`${kind} ${time}`]);
+      assert.deepEqual(judge(measured(kind, {}, slower(9, 3, time))), []);
+      assert.deepEqual(judge(measured(kind, {}, slower(12, 1.09, time))), []);
     });
   }
 }
 
-test('only what two measurements have in common is a finding', () => {
-  const first = judge(measured('hot', { valkey: 2, allocated: 20_000 }));
-  const second = judge(measured('hot', { valkey: 2 }, slower(BLOCKS, 1.3)));
-  assert.deepEqual(names(inBoth(first, second)), ['hot valkey']);
+test('two measurements must have a regression, and a third one decides when they do not agree', async () => {
+  const equal = measured();
+  const slow = measured('hot', {}, slower(12, 1.3));
+  const dear = measured('hot', { valkey: 2 });
+  const both = measured('hot', { valkey: 2 }, slower(12, 1.3));
+  for (const [measurements, regressions] of [
+    [[equal, equal], []],
+    [[slow, slow], ['hot median']],
+    [[slow, equal, slow], ['hot median']],
+    [[equal, slow, slow], ['hot median']],
+    [[slow, equal, equal], []],
+    [[equal, slow, equal], []],
+    [[slow, dear, equal], []],
+    [[both, dear, dear], ['hot valkey']],
+    [[both, both], ['hot valkey', 'hot median']],
+  ]) {
+    const result = await compared(measurements);
+    assert.deepEqual(result.regressions, regressions);
+    assert.equal(result.measurements.length, measurements.length);
+  }
 });
 
 test('an accepted change counts for its base only, and only as far as it goes', () => {
   const file = { base: '1.0.0-a3', reason: 'Because.', hot: { valkey: 1 }, time: 0.05 };
-  const change = measured('hot', { valkey: 2 }, slower(BLOCKS, 1.13));
+  const change = measured('hot', { valkey: 2 }, slower(12, 1.13));
   assert.deepEqual(judge(change, acceptedFor(file, '1.0.0-a3')), []);
-  assert.deepEqual(names(judge(change, acceptedFor(file, '1.0.0-b1'))), ['hot valkey', 'hot median']);
-  const more = measured('hot', { valkey: 3 }, slower(BLOCKS, 1.2));
-  assert.deepEqual(names(judge(more, acceptedFor(file, '1.0.0-a3'))), ['hot valkey', 'hot median']);
+  assert.deepEqual(judge(change, acceptedFor(file, '1.0.0-b1')), ['hot valkey', 'hot median']);
+  const more = measured('hot', { valkey: 3 }, slower(12, 1.2));
+  assert.deepEqual(judge(more, acceptedFor(file, '1.0.0-a3')), ['hot valkey', 'hot median']);
   const elsewhere = measured('first', { valkey: 8 });
-  assert.deepEqual(names(judge(elsewhere, acceptedFor(file, '1.0.0-a3'))), ['first valkey']);
+  assert.deepEqual(judge(elsewhere, acceptedFor(file, '1.0.0-a3')), ['first valkey']);
 });
 
 test('a mistake in accepted.json is an error, for each base', () => {
@@ -115,25 +136,37 @@ test('a measurement that is not complete is an error and not a pass', () => {
   assert.throws(() => judge(measured('first', { valkey: 0 })), /first valkey does not count/);
 });
 
-test('the report has each number, the findings, and the reason of an accepted change', () => {
-  const change = measured('hot', { valkey: 6 }, slower(BLOCKS, 1.3));
-  const text = report('1.0.0-a3', change, judge(change), {});
+test('the report has each number, the regressions, and the reason of an accepted change', async () => {
+  const change = measured('hot', { valkey: 6 }, slower(12, 1.3));
   const hot = 'Short link in the memory of the edge node';
+  const text = report('1.0.0-a3', await compared([change, change]), {}).split('\n');
   for (const line of [
     `**Regression** against 1.0.0-a3: ${hot}, commands in Valkey; ${hot}, median of the time (ms).`,
     `| ${hot} | commands in Valkey | 1.00 | 6.00 | 1.05 |`,
-    `| ${hot} | median of the time (ms) | 0.500 | 0.650 | 0.550, slower in 12 of 12 blocks |`,
-    '| First visit of a short link | p95 of the time (ms) | 2.000 | 2.000 | 2.200, slower in 0 of 12 blocks |',
+    `| ${hot} | median of the time (ms) | 0.500 | 0.650 | 0.550, slower in 12, 12 of 12 blocks |`,
+    '| First visit of a short link | p95 of the time (ms) | 2.000 | 2.000 | 2.200, slower in 0, 0 of 12 blocks |',
     '| Unknown slug | allocated bytes | 61000 | 61000 | 67100 |',
   ]) {
-    assert.ok(text.split('\n').includes(line), `${line}\n\nis not in\n\n${text}`);
+    assert.ok(text.includes(line), `${line}\n\nis not in\n\n${text.join('\n')}`);
   }
 
   const accepted = { base: '1.0.0-a3', reason: 'Because.', hot: { valkey: 5 }, time: 0.3 };
-  const passed = report('1.0.0-a3', change, judge(change, accepted), accepted).split('\n');
+  const passed = report('1.0.0-a3', await compared([change, change], accepted), accepted).split('\n');
   assert.ok(passed.includes('No regression against 1.0.0-a3.'));
   assert.ok(passed.includes(`| ${hot} | commands in Valkey | 1.00 | 6.00 | 6.05 |`));
   assert.ok(passed.includes('Accepted in tests/load/accepted.json: Because.'));
+});
+
+test('the report names a finding of only one measurement, with the numbers of this measurement', async () => {
+  const slow = measured('unknown', {}, slower(11, 2, 'p95'));
+  const text = report('1.0.0-a3', await compared([slow, measured(), measured()]), {});
+  for (const line of [
+    'No regression against 1.0.0-a3.',
+    'Only one of 3 measurements found this, so it is not a regression: Unknown slug, p95 of the time (ms).',
+    '| Unknown slug | p95 of the time (ms) | 2.000 | 4.000 | 2.200, slower in 11, 0, 0 of 12 blocks |',
+  ]) {
+    assert.ok(text.split('\n').includes(line), `${line}\n\nis not in\n\n${text}`);
+  }
 });
 
 test('a quantile lies between its two neighbours', () => {
@@ -142,9 +175,11 @@ test('a quantile lies between its two neighbours', () => {
   assert.equal(quantile([...Array(101).keys()], 0.95), 95);
 });
 
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '../..');
+
 test('the workflow compares each change of what a visit goes through', () => {
-  const root = new URL('../../', import.meta.url);
-  const read = (path) => readFileSync(new URL(path, root), 'utf8');
+  const read = (path) => readFileSync(join(ROOT, path), 'utf8');
   const workflow = read('.github/workflows/loadtest.yml');
   const projects = new Set(['Kyberware.Edge']); // and what it references
   for (const project of projects) {
@@ -156,50 +191,239 @@ test('the workflow compares each change of what a visit goes through', () => {
   }
 });
 
-const SKIP = process.platform === 'win32' && 'compare.sh needs Linux';
-const WRITES_A_RESULT = 'echo {} > "$out/compare.json"';
+// ---------------------------------------------------------------------------------------------------------------------
+// compare.sh, with stand-ins for the programs that need a stack or a network
+// ---------------------------------------------------------------------------------------------------------------------
 
-for (const [name, status, message, { refused = 'nothing', program = WRITES_A_RESULT } = {}] of [
+const SKIP = process.platform === 'win32' && 'compare.sh needs Linux';
+
+const folderFor = (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'compare-test-'));
+  t.after(() => rmSync(folder, { recursive: true }));
+  return folder;
+};
+
+/** Runs a compare.sh. Each stand-in is a Bash script, and `calls` has what docker, git and node were called with. */
+async function run(folder, standIns, { script = join(HERE, 'compare.sh'), ...env } = {}) {
+  for (const [name, body] of Object.entries(standIns)) {
+    writeFileSync(join(folder, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  }
+  const log = join(folder, 'calls.log');
+  writeFileSync(log, '');
+  const options = {
+    encoding: 'utf8',
+    env: {
+      PATH: `${folder}:${process.env.PATH}`,
+      LOG: log,
+      KYBERWARE_EDGE_IMAGE: 'new-edge',
+      KYBERWARE_CONTROL_IMAGE: 'new-control',
+      ...env,
+    },
+  };
+  const result = await new Promise((resolve) => {
+    execFile('bash', [script, folder], options, (error, stdout, stderr) =>
+      resolve({ status: error ? error.code : 0, stdout, stderr }));
+  });
+  return { ...result, calls: readFileSync(log, 'utf8').trim().split('\n') };
+}
+
+const LOG_IMAGES =
+  'echo "${KYBERWARE_EDGE_IMAGE-none} ${KYBERWARE_CONTROL_IMAGE-none} ${KYBERWARE_VERSION-none} $*" >> "$LOG"';
+const DOCKER = `${LOG_IMAGES}; echo 127.0.0.1:1`;
+const GIT = 'echo "git $*" >> "$LOG"; case "$*" in *archive*) tar -c -T /dev/null ;; esac';
+const CURL = `echo '{"id": "1"}'`;
+const WRITES_A_RESULT = 'echo {} > "$out/compare.json"';
+/** Does nothing in the place of the seeder, and `body` in the place of compare.mjs. */
+const node = (body) => `echo "node $1" >> "$LOG"; out=$(printf '%s\\n' "$@" | sed -n '/^--out$/{n;p}')
+  case "$1" in *compare.mjs) ${body} ;; esac`;
+const refuses = (call) => `case "$*" in ${call.replaceAll(' ', '\\ ')}) exit 1 ;; esac; ${DOCKER}`;
+
+for (const [name, status, message, standIns = {}] of [
   ['no regression', 0, /^$/],
-  ['a regression', 1, /^$/, { program: `${WRITES_A_RESULT}; exit 1` }],
-  ['a stack does not start', 2, /the stack of head did not start/, { refused: 'compare-head * up *' }],
-  ['a database does not answer', 2, /stopped at line \d+/, { refused: 'compare-base * exec *' }],
-  ['the program crashes, and Node ends with 1 too', 2, /there is no result/, { program: 'exit 1' }],
-  ['the program ends without a result', 2, /there is no result/, { program: 'exit 0' }],
+  ['a regression', 1, /^$/, { node: node(`${WRITES_A_RESULT}; exit 1`) }],
+  ['a stack does not start', 2, /the stack of head did not start/, { docker: refuses('*compare-head * up *') }],
+  ['a database does not answer', 2, /stopped at line \d+/, { docker: refuses('*compare-base * exec *') }],
+  ['the program crashes, and Node ends with 1 too', 2, /there is no result/, { node: node('exit 1') }],
+  ['the program ends without a result', 2, /there is no result/, { node: node('exit 0') }],
 ]) {
-  test(`compare.sh ends with ${status}: ${name}`, { skip: SKIP }, (t) => {
-    const folder = mkdtempSync(join(tmpdir(), 'compare-test-'));
-    t.after(() => rmSync(folder, { recursive: true }));
-    // Stand-ins for the programs that need a stack, a release or a network.
-    for (const [command, script] of Object.entries({
-      docker: `echo "$*" >> "${folder}/docker.log"
-        case "$*" in *${refused.replaceAll(' ', '\\ ')}*) exit 1 ;; esac
-        echo 127.0.0.1:1`,
-      git: 'case "$*" in *archive*) tar -c -T /dev/null ;; esac',
-      curl: `echo '{"id": "1"}'`,
-      node: `out=$(printf '%s\\n' "$@" | sed -n '/^--out$/{n;p}')
-        case "$1" in *compare.mjs) ${program} ;; esac`,
-    })) {
-      writeFileSync(join(folder, command), `#!/bin/bash\n${script}\n`, { mode: 0o755 });
-    }
+  test(`compare.sh ends with ${status}: ${name}`, { skip: SKIP }, async (t) => {
+    const folder = folderFor(t);
     // The result of an earlier run must not count.
     writeFileSync(join(folder, 'compare.json'), 'old');
-
-    const run = spawnSync('bash', [fileURLToPath(new URL('compare.sh', import.meta.url)), folder], {
-      encoding: 'utf8',
-      env: {
-        PATH: `${folder}:${process.env.PATH}`,
-        KYBERWARE_COMPARE_BASE: '1.0.0-a3',
-        KYBERWARE_EDGE_IMAGE: 'edge',
-        KYBERWARE_CONTROL_IMAGE: 'control',
-      },
-    });
-    assert.equal(run.status, status, run.stderr);
-    assert.match(run.stderr, message);
+    const { stderr, calls, ...ended } = await run(
+      folder,
+      { docker: DOCKER, git: GIT, curl: CURL, node: node(WRITES_A_RESULT), ...standIns },
+      { KYBERWARE_COMPARE_BASE: '1.0.0-a3' },
+    );
+    assert.equal(ended.status, status, stderr);
+    assert.match(stderr, message);
     assert.equal(existsSync(join(folder, 'compare.json')), status !== 2);
     // Both stacks are removed at the end, whatever happened.
-    const last = readFileSync(join(folder, 'docker.log'), 'utf8').trim().split('\n').slice(-2);
-    assert.match(last[0], /compare-base .* down --volumes/);
-    assert.match(last[1], /compare-head .* down --volumes/);
+    assert.match(calls.at(-2), /compare-base .* down --volumes/);
+    assert.match(calls.at(-1), /compare-head .* down --volumes/);
   });
 }
+
+/** A source tree with only what compare.sh reads. */
+function treeWith(folder, version, releases) {
+  const [prefix, suffix] = version.split(/-(.*)/);
+  const properties = [`    <VersionPrefix>${prefix}</VersionPrefix>`];
+  if (suffix) properties.push(`    <VersionSuffix>${suffix}</VersionSuffix>`);
+  mkdirSync(join(folder, 'tree/tests/load'), { recursive: true });
+  writeFileSync(join(folder, 'tree/Directory.Build.props'), properties.map((line) => `${line}\r\n`).join(''));
+  const headings = releases.map((release) => `## [${release}] - 2026-12-26\n\n- A change of [a link](README.md).\n`);
+  writeFileSync(join(folder, 'tree/CHANGELOG.md'), ['# Changelog\n', '## [Unreleased]\n', ...headings].join('\n'));
+  copyFileSync(join(HERE, 'compare.sh'), join(folder, 'tree/tests/load/compare.sh'));
+  return join(folder, 'tree/tests/load/compare.sh');
+}
+
+for (const [name, version, releases, base, env = {}] of [
+  ['between two releases', '1.0.0-b1-dev', ['1.0.0-a3', '1.0.0-a2'], '1.0.0-a3'],
+  ['on a release branch, and on its tag', '1.0.0-b1', ['1.0.0-b1', '1.0.0-a3', '1.0.0-a2'], '1.0.0-a3'],
+  ['for a stable release', '1.0.0', ['1.0.0', '1.0.0-RC1'], '1.0.0-RC1'],
+  // Its branch comes from 1.0.0, so its changelog does not have 1.1.0-a1.
+  ['for a correction of 1.0.0', '1.0.1', ['1.0.1', '1.0.0'], '1.0.0'],
+  ['by hand', '1.0.0-b1-dev', ['1.0.0-a3', '1.0.0-a2'], '1.0.0-a2', { KYBERWARE_COMPARE_BASE: 'v1.0.0-a2' }],
+]) {
+  test(`compare.sh compares with the previous release: ${name}`, { skip: SKIP }, async (t) => {
+    const folder = folderFor(t);
+    const script = treeWith(folder, version, releases);
+    const { status, stderr, calls } = await run(
+      folder, { docker: DOCKER, git: GIT, curl: CURL, node: node(WRITES_A_RESULT) }, { script, ...env });
+    assert.equal(status, 0, stderr);
+    assert.ok(calls.some((call) => call.endsWith(` archive v${base} deploy tests/load`)), calls.join('\n'));
+
+    // The base has the images and the files of its release, and the head has the ones of this tree.
+    const [ofBase, ofHead] = ['base', 'head'].map((side) =>
+      calls.filter((call) => call.includes(` kyberware-compare-${side} `)));
+    assert.ok(ofBase.length > 5 && ofHead.length > 5);
+    for (const call of ofBase) {
+      assert.ok(call.startsWith(`none none ${base} `), call);
+      assert.match(call, / -f \/\S+\/base\/deploy\/docker-compose\.yml /);
+    }
+    for (const call of ofHead) {
+      assert.ok(call.startsWith('new-edge new-control '), call);
+      assert.ok(call.includes(` -f ${folder}/tree/deploy/docker-compose.yml `), call);
+    }
+    const [seederOfBase, seederOfHead] = calls.filter((call) => call.endsWith('/tests/load/seed.js'));
+    assert.match(seederOfBase, /^node \/\S+\/base\/tests\/load\/seed\.js$/);
+    assert.equal(seederOfHead, `node ${folder}/tree/tests/load/seed.js`);
+  });
+}
+
+test('compare.sh stops without a previous release, and without its tag', { skip: SKIP }, async (t) => {
+  const folder = folderFor(t);
+  const standIns = { docker: DOCKER, git: 'exit 1', curl: CURL, node: node(WRITES_A_RESULT) };
+  const first = await run(folder, standIns, { script: treeWith(folder, '1.0.0-a1', ['1.0.0-a1']) });
+  assert.equal(first.status, 2);
+  assert.match(first.stderr, /CHANGELOG\.md has no release before 1\.0\.0-a1/);
+  const second = await run(folder, standIns, { script: treeWith(folder, '1.0.0-a2', ['1.0.0-a2', '1.0.0-a1']) });
+  assert.equal(second.status, 2);
+  assert.match(second.stderr, /there is no tag v1\.0\.0-a1/);
+});
+
+test('compare.sh gets a missing tag, and the clone keeps its history', { skip: SKIP }, async (t) => {
+  const folder = folderFor(t);
+  const script = treeWith(folder, '1.0.0-b1-dev', ['1.0.0-a3']);
+  mkdirSync(join(folder, 'tree/deploy'));
+  writeFileSync(join(folder, 'tree/deploy/docker-compose.yml'), '');
+  const author = ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid'];
+  const git = (...args) => execFileSync('git', [...author, ...args], { encoding: 'utf8' }).trim();
+  const tree = join(folder, 'tree');
+  git('init', '-q', '-b', 'develop', tree);
+  for (const message of ['1', '2', '3']) git('-C', tree, 'commit', '-q', '--allow-empty', '-m', message);
+  git('-C', tree, 'add', '.');
+  git('-C', tree, 'commit', '-q', '-m', 'release');
+  git('-C', tree, 'tag', 'v1.0.0-a3');
+  const clone = join(folder, 'clone');
+  git('clone', '-q', '--no-tags', `file://${tree}`, clone);
+
+  const { status, stderr } = await run(
+    folder,
+    { docker: DOCKER, curl: CURL, node: node(WRITES_A_RESULT) },
+    { script: script.replace(tree, clone) },
+  );
+  assert.equal(status, 0, stderr);
+  assert.equal(git('-C', clone, 'tag'), 'v1.0.0-a3');
+  assert.equal(git('-C', clone, 'rev-list', '--count', 'HEAD'), '4');
+});
+
+/** An edge node with its control plane and its stores. It counts its visits. Each one costs more on a dearer node. */
+async function standInNode(t, { dearer = false, status = 302 }) {
+  let visits = 0;
+  const server = http.createServer((request, response) => {
+    const answers = {
+      '/api/v1/domains': () => '{"id": "1"}',
+      '/metrics': () => `dotnet_gc_heap_total_allocated_total ${visits * (dearer ? 1500 : 1000)}`,
+      '/valkey': () =>
+        // The second connection is the one of a different client.
+        `id=1 addr=10.0.0.2:7 tot-cmds=${visits * (dearer ? 4 : 3)}\nid=2 addr=10.0.0.3:7 tot-cmds=${visits ** 2}`,
+      '/postgres': () => `${visits * 2}`,
+    };
+    if (request.url === '/api/v1/links/bulk') {
+      let body = '';
+      request.on('data', (part) => (body += part));
+      request.on('end', () => response.end(body.replace(/^{"ref":"(\d+)".*$/gm, '{"ref":"$1","ok":true}')));
+    } else if (request.url in answers) {
+      response.end(answers[request.url]());
+    } else {
+      visits++;
+      for (const end = performance.now() + (dearer ? 0.2 : 0); performance.now() < end; );
+      response.writeHead(request.url.startsWith('/zz') ? 404 : status).end();
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  return server.address().port;
+}
+
+/** Runs the complete comparison. Only docker and git are stand-ins. The id of a container is the port of its node. */
+async function compareNodes(t, base, head) {
+  const folder = folderFor(t);
+  const [basePort, headPort] = [await standInNode(t, base), await standInNode(t, head)];
+  // The seconds that the statistics of PostgreSQL need have no use here.
+  const noWait = `import timers from 'node:timers/promises'; import { syncBuiltinESMExports } from 'node:module';
+    timers.setTimeout = async () => {}; syncBuiltinESMExports();`;
+  const ended = await run(
+    folder,
+    {
+      docker: `${LOG_IMAGES}
+        port=${basePort}; case "$*" in *compare-head*) port=${headPort} ;; esac
+        case "$*" in
+          *" port "*) echo "127.0.0.1:$port" ;;
+          *" ps "*) echo "$port" ;;
+          inspect*) echo 10.0.0.2 ;;
+          exec*client\\ list) curl -s "http://127.0.0.1:$2/valkey" ;;
+          exec*) curl -s "http://127.0.0.1:$2/postgres" ;;
+        esac`,
+      git: `case "$*" in *archive*) tar -c -C "${ROOT}" tests/load ;; esac`,
+    },
+    { KYBERWARE_COMPARE_BASE: '1.0.0-a3', NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(noWait)}` },
+  );
+  const read = (name) => existsSync(join(folder, name)) && readFileSync(join(folder, name), 'utf8');
+  return { ...ended, text: read('compare.md'), result: JSON.parse(read('compare.json') || 'null') };
+}
+
+test('a complete run finds a more expensive and slower visit', { skip: SKIP }, async (t) => {
+  const { status, stderr, text, result } = await compareNodes(t, {}, { dearer: true });
+  assert.equal(status, 1, stderr);
+  assert.match(text, /^\*\*Regression\*\* against 1\.0\.0-a3: /);
+  for (const kind of KINDS) {
+    assert.deepEqual(result.measurements[0][kind].base, { valkey: 3, postgres: 2, allocated: 1000 });
+    assert.deepEqual(result.measurements[0][kind].head, { valkey: 4, postgres: 2, allocated: 1500 });
+    for (const [name, found] of [['valkey', true], ['postgres', false], ['allocated', true], ['median', true]]) {
+      assert.equal(result.regressions.includes(`${kind} ${name}`), found, `${kind} ${name}\n\n${text}`);
+    }
+    assert.ok(result.measurements[0][kind].blocks.every(({ base }) => base.p95 > base.median));
+  }
+});
+
+test('a complete run stops at a wrong answer', { skip: SKIP }, async (t) => {
+  const { status, stderr, result } = await compareNodes(t, {}, { status: 503 });
+  assert.equal(status, 2);
+  assert.match(stderr, /head answered 503 and not 302/);
+  assert.equal(result, null);
+});

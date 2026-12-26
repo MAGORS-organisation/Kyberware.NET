@@ -7,9 +7,10 @@
 #
 #   KYBERWARE_EDGE_IMAGE=<this tree> KYBERWARE_CONTROL_IMAGE=<this tree> bash tests/load/compare.sh [output-dir]
 #
-# Optional: KYBERWARE_COMPARE_BASE, a version such as 1.0.0-b1. The default is the newest release on GitHub that is not
-# KYBERWARE_VERSION, and the script needs gh for it. It also needs Docker with Compose, git, Node 22, curl, jq and openssl.
-# The output directory (default compare-out) receives compare.md and compare.json.
+# Optional: KYBERWARE_COMPARE_BASE, a version such as 1.0.0-b1. The default is the newest release in CHANGELOG.md that is
+# not the version of this tree. If the tag of this release is not here, the script gets it from origin. It needs Docker
+# with Compose, git, Node 22, curl, jq and openssl. The output directory (default compare-out) receives compare.md and
+# compare.json.
 #
 # Exit status: 0 no regression, 1 regression, 2 the comparison was not possible.
 # =============================================================================
@@ -63,17 +64,18 @@ for tool in docker git node curl jq openssl; do
   command -v "$tool" >/dev/null || die "$tool is required"
 done
 
-# 1. The files of the base.
+# 1. The files of the base. CHANGELOG.md has a heading for each release, the newest one first. On a release branch and on its
+# tag, the first one is this version.
 base=${KYBERWARE_COMPARE_BASE:-}
 if [ -z "$base" ]; then
-  releases=$(cd "$root" && gh release list --exclude-drafts --limit 10 --json tagName --jq '.[].tagName') ||
-    die "gh cannot list the releases; name the version to compare with in KYBERWARE_COMPARE_BASE"
-  base=$(grep -m 1 -vxF "v${KYBERWARE_VERSION:-}" <<<"$releases") || die "GitHub has no other release"
+  version=$(sed -nE 's#^ *<Version(Prefix|Suffix)>([^<]+)<.*#\2#p' "$root/Directory.Build.props" | paste -sd -)
+  base=$(awk -F '[][]' -v version="$version" '/^## \[[0-9]/ && $2 != version { print $2; exit }' "$root/CHANGELOG.md")
+  [ -n "$base" ] || die "CHANGELOG.md has no release before $version"
 fi
 base=${base#v}
 echo "base: $base"
-git -C "$root" rev-parse -q --verify "refs/tags/v$base" >/dev/null ||
-  git -C "$root" fetch -q --no-tags --depth 1 origin "refs/tags/v$base:refs/tags/v$base" || die "there is no tag v$base"
+git -C "$root" rev-parse -q --verify "refs/tags/v$base" >/dev/null || # no --depth: it would cut the history of a clone
+  git -C "$root" fetch -q --no-tags origin "refs/tags/v$base:refs/tags/v$base" || die "there is no tag v$base"
 mkdir "$work/base"
 git -C "$root" archive "v$base" deploy tests/load | tar -x -C "$work/base"
 
