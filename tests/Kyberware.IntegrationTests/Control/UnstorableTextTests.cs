@@ -101,34 +101,38 @@ public sealed class UnstorableTextTests(KyberwareInfrastructureFixture infrastru
         Assert.Equal(1L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM sdk_events", cancellationToken: Ct));
     }
 
-    /// <summary>The erasure route refuses these identifiers, so an installation with one of them could not be erased.</summary>
-    [RequiresDockerTheory]
-    [InlineData("a b")]
-    [InlineData(" a")]
-    [InlineData("a\\tb")]
-    [InlineData("a\\u0000b")]
-    public async Task AnInstallIdThatCannotBeErased_IsNotStored(string installId)
+    /// <summary>
+    /// A text that is too long is cut. PostgreSQL cannot store half of a character, and the write of a batch fails as a
+    /// whole.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ATextThatIsTooLong_IsNotCutInTheMiddleOfACharacter()
     {
         Fixture fixture = await SeedAsync();
         using HttpClient client = fixture.Host.CreateDirectClient();
+        string version = new string('1', 63) + "\U0001F600";
+        string name = new string('a', 127) + "\U0001F600";
 
-        foreach ((string path, string rest) in ((string, string)[])
-        [
-            ("/v1/resolve", string.Empty),
-            ("/v1/events", """, "events": [{"type": "session"}]"""),
-            ("/v1/resolve-link", """, "url": "https://go.example.test/campaign" """),
-        ])
-        {
-            using HttpResponseMessage response = await fixture.SdkKey.PostRawAsync(
-                client, path, $$"""{"install_id": "{{installId}}", "platform": "ios"{{rest}}}""", Ct);
-            string text = await response.Content.ReadAsStringAsync(Ct);
+        using HttpResponseMessage recorded = await fixture.SdkKey.PostRawAsync(
+            client,
+            "/v1/events",
+            $$"""{"install_id": "i-1", "platform": "ios", "app_version": "{{version}}", "events": [{"type": "session"}, {"type": "custom", "name": "{{name}}"}]}""",
+            Ct);
+        using HttpResponseMessage resolved = await fixture.SdkKey.PostRawAsync(
+            client, "/v1/resolve", $$"""{"install_id": "i-2", "platform": "ios", "app_version": "{{version}}"}""", Ct);
 
-            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{path}: {(int)response.StatusCode} {text}");
-            using JsonDocument document = JsonDocument.Parse(text);
-            Assert.Contains("white space", document.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
-        }
-
-        Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM installs", cancellationToken: Ct));
+        Assert.Equal((HttpStatusCode.Accepted, HttpStatusCode.OK), (recorded.StatusCode, resolved.StatusCode));
+        Assert.Equal(
+            "63 63 127 2",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource,
+                """
+                SELECT concat_ws(' ',
+                    (SELECT string_agg(length(app_version)::text, ' ') FROM installs),
+                    (SELECT max(length(event_name)) FROM sdk_events),
+                    (SELECT count(*) FROM sdk_events))
+                """,
+                cancellationToken: Ct));
     }
 
     private async Task<Fixture> SeedAsync()

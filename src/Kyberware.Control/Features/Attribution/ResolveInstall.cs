@@ -198,9 +198,9 @@ public sealed partial class ResolveInstall
             : null;
 
         string normalizedPlatform = PlatformName(platform);
-        string? clippedAppVersion = Clip(request.AppVersion, 64);
+        string? clippedAppVersion = ClippedText.Of(request.AppVersion, 64);
         string? consentedReferrer = decision.AllowClickIdLinking
-            ? Clip(request.Referrer, InstallReferrerParser.MaxReferrerLength)
+            ? ClippedText.Of(request.Referrer, InstallReferrerParser.MaxReferrerLength)
             : null;
 
         Install install = await _store.GetOrCreateInstallAsync(
@@ -1257,18 +1257,6 @@ public sealed partial class ResolveInstall
         "android" => "Android",
         _ => null,
     };
-
-    private static string? Clip(string? value, int maximum)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        string trimmed = value.Trim();
-
-        return trimmed.Length <= maximum ? trimmed : trimmed[..maximum];
-    }
 
     /// <summary>The result of one strategy, plus what the persistence step needs from it.</summary>
     /// <param name="Result">The decision.</param>

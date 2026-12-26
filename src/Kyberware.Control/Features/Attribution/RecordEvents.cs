@@ -229,7 +229,7 @@ public sealed partial class RecordEvents
                 AppId = caller.AppId,
                 InstallId = batch.InstallId,
                 Type = type,
-                Name = Clip(candidate.Name, 128),
+                Name = ClippedText.Of(candidate.Name, 128),
 
                 // The URL is kept only when it resolved to one of our links, and then only as the
                 // canonical short form. A URL that is not ours is not our data to store.
@@ -256,7 +256,7 @@ public sealed partial class RecordEvents
                 InstallId = batch.InstallId,
                 FirstOpenAt = now,
                 Platform = NormalizePlatform(batch.Platform),
-                AppVersion = Clip(batch.AppVersion, 64),
+                AppVersion = ClippedText.Of(batch.AppVersion, 64),
 
                 // No referrer here. This endpoint is not the deferred path, and storing a referrer
                 // the caller happened to attach would put a click identifier on the row without
@@ -520,18 +520,6 @@ public sealed partial class RecordEvents
         }
 
         return trimmed.ToUpperInvariant();
-    }
-
-    private static string? Clip(string? value, int maximum)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        string trimmed = value.Trim();
-
-        return trimmed.Length <= maximum ? trimmed : trimmed[..maximum];
     }
 
     /// <summary>Largest event batch this use case will look at, from configuration.</summary>

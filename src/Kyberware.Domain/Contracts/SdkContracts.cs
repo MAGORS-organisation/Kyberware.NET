@@ -177,7 +177,8 @@ public sealed record EventDto
     /// or <c>custom</c>.</summary>
     public required string Type { get; init; }
 
-    /// <summary>Name of a conversion or custom event, for example <c>purchase</c>.</summary>
+    /// <summary>Name of a conversion or custom event, for example <c>purchase</c>. Only the first 128 characters are
+    /// stored.</summary>
     public string? Name { get; init; }
 
     /// <summary>URL that opened the application, for a <c>link_open</c> event.</summary>
