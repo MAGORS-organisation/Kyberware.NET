@@ -112,8 +112,8 @@ and deletes when the visitor gives or withdraws a consent.
   | `kyberware.resolve` | `sessionStorage` | with attribution consent: the last answer of `resolve()` |
   | `kyberware.banner.dismissed_until` | `localStorage` | after the visitor closes the smart banner |
 
-  At each start, the SDK also writes and deletes the entry `__kyberware_probe__`, to see if the storage
-  works. If it does not work, the SDK keeps its state in memory until the page closes.
+  When the browser does not permit this storage, or when it is full, the SDK keeps its state in memory
+  until the page closes.
 
 ## Develop
 

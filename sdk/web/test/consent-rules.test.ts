@@ -6,9 +6,11 @@ import type { KyberwareClient, ResolveResult } from '../src/types';
 import { WIRE, createFetchMock, jsonResponse } from './helpers';
 
 /**
- * The consent rules of docs/sdk-consent.md. Each SDK has the same cases, with the same numbers.
+ * The consent rules of docs/sdk-consent.md. Each SDK has the same cases, with the same numbers. After them come the
+ * cases that only a browser has.
  */
 const MATCH = JSON.parse(WIRE.RESOLVE_RESPONSE) as Record<string, unknown>;
+const FINAL_NO_MATCH = JSON.parse(WIRE.RESOLVE_RESPONSE_UNMATCHED) as Record<string, unknown>;
 const NO_MATCH: ResolveResult = { matched: false, matchType: 'none', confidence: 0, params: {}, expiresIn: 2592000 };
 
 describe('consent rules', () => {
@@ -32,6 +34,29 @@ describe('consent rules', () => {
   }
 
   const waiting = (): string | null => localStorage.getItem('kyberware.queue');
+  const storedId = (): string | null => localStorage.getItem('kyberware.install_id');
+
+  /** A page with both consents that has an ID, a match and an event. */
+  async function pageWithData() {
+    const page = start();
+    page.kyberware.setConsent({ analytics: true, attribution: true });
+    await page.kyberware.resolve();
+    page.kyberware.track({ type: 'session' });
+    expect(Object.keys(localStorage)).toHaveLength(3);
+    return page;
+  }
+
+  /** The browser refuses each write, but reads and deletes. */
+  function fillTheStorage() {
+    return vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('no space', 'QuotaExceededError');
+    });
+  }
+
+  /** The browser shows the page again from its back/forward cache. */
+  function showAgain(): void {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+  }
 
   beforeEach(() => {
     localStorage.clear();
@@ -120,6 +145,20 @@ describe('consent rules', () => {
     expect(sessionStorage).toHaveLength(1);
   });
 
+  it.each([
+    ['refused at first', [false]],
+    ['agreed, refused', [true, false]],
+  ])('6: the server is asked also when the consent comes only with the configuration (%s)', async (_, earlier) => {
+    for (const attribution of earlier) {
+      const page = start({ consent: { attribution } }, () => jsonResponse(200, FINAL_NO_MATCH));
+      expect((await page.kyberware.resolve()).matched).toBe(false);
+    }
+
+    const { kyberware } = start({ consent: { attribution: true } });
+
+    expect((await kyberware.resolve()).matched).toBe(true);
+  });
+
   it('7: without the analytics consent no event is kept, and the withdrawal deletes the events that wait', () => {
     const { kyberware } = start();
     kyberware.track({ type: 'session' });
@@ -141,6 +180,7 @@ describe('consent rules', () => {
 
     kyberware.setConsent({ analytics: false });
     expect(sessionStorage.getItem('kyberware.resolve')).not.toBeNull();
+    expect(storedId()).not.toBeNull();
 
     kyberware.setConsent({ analytics: true });
     kyberware.track({ type: 'session' });
@@ -151,10 +191,7 @@ describe('consent rules', () => {
   // The cases below are about the browser only.
 
   it('a withdrawal deletes the data also when the client was destroyed before', async () => {
-    const { kyberware } = start();
-    kyberware.setConsent({ analytics: true, attribution: true });
-    await kyberware.resolve();
-    kyberware.track({ type: 'session' });
+    const { kyberware } = await pageWithData();
     kyberware.destroy();
 
     kyberware.setConsent({ analytics: false, attribution: false });
@@ -163,14 +200,17 @@ describe('consent rules', () => {
     expect(sessionStorage).toHaveLength(0);
   });
 
-  it('a withdrawal is not forgotten at the next page load when the storage is full', async () => {
-    const { kyberware } = start();
-    kyberware.setConsent({ analytics: true, attribution: true });
-    await kyberware.resolve();
-    kyberware.track({ type: 'session' });
-    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-      throw new DOMException('no space', 'QuotaExceededError');
-    });
+  it.each([
+    ['at the withdrawal', false],
+    ['at the page load already', true],
+  ])('a withdrawal is not forgotten at the next page load when the storage is full %s', async (_, isNewPage) => {
+    let { kyberware } = await pageWithData();
+    const full = fillTheStorage();
+    if (isNewPage) {
+      kyberware.destroy();
+      ({ kyberware } = start());
+      expect(kyberware.getConsent()).toMatchObject({ analytics: true, attribution: true });
+    }
 
     kyberware.setConsent({ analytics: false, attribution: false });
 
@@ -178,6 +218,88 @@ describe('consent rules', () => {
     expect(localStorage, 'the old decision is gone too').toHaveLength(0);
     expect(sessionStorage).toHaveLength(0);
     expect(start().kyberware.getConsent()).toMatchObject({ analytics: false, attribution: false });
+  });
+
+  it('a refusal deletes the data of a different tab, also when this tab did not know the consent', async () => {
+    const thisTab = start();
+    await pageWithData();
+
+    thisTab.kyberware.setConsent({ analytics: false, attribution: false });
+
+    expect(Object.keys(localStorage)).toEqual(['kyberware.consent']);
+  });
+
+  it('a page from the back/forward cache uses the decision that a different page stored', async () => {
+    const { kyberware, calls } = await pageWithData();
+    const before = calls.length;
+    start().kyberware.setConsent({ analytics: false, attribution: false });
+
+    showAgain();
+
+    expect(kyberware.getConsent()).toMatchObject({ analytics: false, attribution: false });
+    kyberware.track({ type: 'session' });
+    expect(await kyberware.resolve({ force: true })).toEqual(NO_MATCH);
+    await kyberware.flush();
+    expect(calls).toHaveLength(before);
+    expect(Object.keys(localStorage)).toEqual(['kyberware.consent']);
+  });
+
+  it('data that a different page deleted does not come back with a page from the back/forward cache', async () => {
+    const { kyberware } = await pageWithData();
+    const id = storedId();
+    const other = start().kyberware;
+    other.setConsent({ analytics: false, attribution: false });
+    other.setConsent({ analytics: true, attribution: true });
+
+    showAgain();
+
+    expect(kyberware.getInstallId()).toBeNull();
+    await kyberware.resolve();
+    expect(storedId()).not.toBeNull();
+    expect(storedId()).not.toBe(id);
+    kyberware.track({ type: 'custom', name: 'later' });
+    expect(waiting()).toContain('later');
+    expect(waiting()).not.toContain('session');
+  });
+
+  it('a page from the back/forward cache keeps its events when nobody made a decision in the meantime', async () => {
+    const { kyberware } = await pageWithData();
+    const id = kyberware.getInstallId();
+
+    showAgain();
+
+    expect(kyberware.getInstallId()).toBe(id);
+    expect(waiting()).toContain('session');
+  });
+
+  it('with the analytics consent alone, one page has one temporary ID, and the attribution consent makes it the lasting one', async () => {
+    const { kyberware, calls } = start({}, () => jsonResponse(202, { accepted: 1, rejected: 0 }));
+    for (let i = 0; i < 2; i++) {
+      // Some consent tools give the same decision more than one time.
+      kyberware.setConsent({ analytics: true, attribution: false });
+      kyberware.track({ type: 'session' });
+      await kyberware.flush();
+    }
+    const id = kyberware.getInstallId();
+    expect(calls.map((call) => call.body?.install_id)).toEqual([id, id]);
+    expect(storedId()).toBeNull();
+
+    kyberware.setConsent({ attribution: true });
+
+    expect(storedId()).toBe(id);
+  });
+
+  it('the withdrawal of the analytics consent ends the temporary ID', async () => {
+    const { kyberware, calls } = start({}, () => jsonResponse(202, { accepted: 1, rejected: 0 }));
+    for (let i = 0; i < 2; i++) {
+      kyberware.setConsent({ analytics: true });
+      kyberware.track({ type: 'session' });
+      await kyberware.flush();
+      kyberware.setConsent({ analytics: false });
+      expect(kyberware.getInstallId()).toBeNull();
+    }
+
+    expect(new Set(calls.map((call) => call.body?.install_id)).size).toBe(2);
   });
 
   it('a batch of a hidden page does not come back when the consent was withdrawn and given again', async () => {

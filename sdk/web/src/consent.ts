@@ -20,8 +20,10 @@ export interface ConsentWire {
 export interface ConsentManager {
   /** Current consent state. */
   get(): KyberwareConsent;
-  /** Merge a partial update, stamp it, persist it and notify listeners. */
-  set(patch: Partial<KyberwareConsent>): KyberwareConsent;
+  /** Merge a partial update, stamp it and persist it. */
+  set(patch: Partial<KyberwareConsent>): void;
+  /** Read the recorded decision again. Returns `true` when a different page recorded a new one. */
+  reload(): boolean;
   /** `true` when behavioural events may be reported. */
   canSendEvents(): boolean;
   /** `true` when a persistent identifier may be stored. */
@@ -36,8 +38,6 @@ export interface ConsentManager {
   canSendDeviceSignals(probabilisticOptIn: boolean): boolean;
   /** Serialise for `ResolveRequestDto.consent`, or `undefined` when nothing was recorded. */
   toWire(): ConsentWire | undefined;
-  /** Subscribe to changes, for the life of the manager. */
-  onChange(listener: (consent: KyberwareConsent) => void): void;
 }
 
 export interface ConsentOptions {
@@ -58,31 +58,27 @@ function normalise(value: Partial<KyberwareConsent> | null | undefined, ts?: str
 export function createConsent(options: ConsentOptions): ConsentManager {
   const { store, logger } = options;
   const now = options.now ?? ((): Date => new Date());
-  const listeners = new Set<(consent: KyberwareConsent) => void>();
 
   // A previously recorded decision wins over the config default: the user's last explicit
   // answer must survive a page reload, otherwise every navigation silently re-denies (or
   // worse, re-grants) consent. The stored record holds no identifier — only two booleans
   // and a timestamp — so keeping it is itself consistent with the "no persistent id
   // without consent" rule.
-  const stored = readJson<Partial<KyberwareConsent>>(store, CONSENT_KEY);
-  let state: KyberwareConsent = stored !== null ? normalise(stored) : normalise(options.initial);
-
-  const notify = (): void => {
-    for (const listener of listeners) {
-      try {
-        listener(state);
-      } catch (error) {
-        logger?.error('consent listener threw', error);
-      }
-    }
-  };
+  const load = (): KyberwareConsent =>
+    normalise(readJson<Partial<KyberwareConsent>>(store, CONSENT_KEY) ?? options.initial);
+  let state = load();
 
   return {
     get: () => state,
 
-    set(patch: Partial<KyberwareConsent>): KyberwareConsent {
-      const next = normalise(
+    reload(): boolean {
+      const { ts } = state;
+      state = load();
+      return state.ts !== ts;
+    },
+
+    set(patch: Partial<KyberwareConsent>): void {
+      state = normalise(
         {
           analytics: patch.analytics ?? state.analytics,
           attribution: patch.attribution ?? state.attribution,
@@ -90,12 +86,8 @@ export function createConsent(options: ConsentOptions): ConsentManager {
         },
         now().toISOString(),
       );
-      const changed = next.analytics !== state.analytics || next.attribution !== state.attribution;
-      state = next;
       writeJson(store, CONSENT_KEY, state);
       logger?.debug('consent set', { analytics: state.analytics, attribution: state.attribution });
-      if (changed) notify();
-      return state;
     },
 
     canSendEvents: () => state.analytics,
@@ -112,10 +104,6 @@ export function createConsent(options: ConsentOptions): ConsentManager {
       return state.ts === undefined
         ? { analytics: state.analytics, attribution: state.attribution }
         : { analytics: state.analytics, attribution: state.attribution, ts: state.ts };
-    },
-
-    onChange(listener) {
-      listeners.add(listener);
     },
   };
 }

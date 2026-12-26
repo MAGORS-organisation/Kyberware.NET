@@ -268,13 +268,17 @@ export interface KyberwareClient {
   flush(): Promise<boolean>;
   /**
    * Replace part of the consent state and apply it at once. When this call returns, the data of a
-   * withdrawn consent is deleted: the events that wait (`analytics`), or the install id and the stored
-   * answer of {@link resolve} (`attribution`). It works also after {@link destroy}.
+   * missing consent is deleted, also when a different page stored it: the events that wait
+   * (`analytics`), or the install id and the stored answer of {@link resolve} (`attribution`). It works
+   * also after {@link destroy}.
    */
   setConsent(consent: Partial<KyberwareConsent>): KyberwareConsent;
   /** Read the current consent state. */
   getConsent(): KyberwareConsent;
-  /** The install id, or `null` when there is none (no attribution consent, no id). */
+  /**
+   * The install id, or `null` when there is none. With the attribution consent, it is the stored id. With
+   * the analytics consent alone, it is the temporary id that the events of this page have.
+   */
   getInstallId(): string | null;
   /** Detected platform and channel for this browser. */
   getPlatform(): PlatformInfo;
@@ -282,7 +286,10 @@ export interface KyberwareClient {
   showSmartBanner(options?: SmartBannerOptions): SmartBannerHandle | null;
   /** Remove the banner without recording a dismissal. */
   hideSmartBanner(): void;
-  /** Detach every listener and timer. The client is unusable afterwards. */
+  /**
+   * Detach every listener and timer, and remove the smart banner. After it, {@link resolve} fails, and the
+   * client drops each event. {@link setConsent} still works, so that a withdrawal deletes the data.
+   */
   destroy(): void;
 }
 

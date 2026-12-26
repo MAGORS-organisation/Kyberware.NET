@@ -121,24 +121,30 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   let banner: SmartBannerHandle | null = null;
   let destroyed = false;
 
-  /** Delete what the consent in force does not permit. */
-  const applyMissingConsent = (): void => {
-    if (!consent.canSendEvents()) queue.clear();
-    if (!consent.canPersistInstallId()) {
-      installId.clear();
-      session.remove(RESOLVE_CACHE_KEY);
+  /**
+   * Delete what the consent in force does not permit. A different page can have stored it, so this runs
+   * also when the decision is not new for this page.
+   */
+  const applyConsent = (): void => {
+    if (!consent.canSendEvents()) {
+      queue.clear();
+      installId.forget();
     }
-  };
-
-  // destroy() does not end this: a withdrawal after it must still delete the data.
-  consent.onChange(() => {
+    if (!consent.canPersistInstallId()) session.remove(RESOLVE_CACHE_KEY);
     installId.reconcile();
-    applyMissingConsent();
-  });
+  };
+  applyConsent();
 
-  // An earlier page can have stored data, and no change of the consent reports it here: the site
-  // passes the decision of its own consent tool, or a second tab still had the old decision.
-  applyMissingConsent();
+  // The browser can show this page again from its back/forward cache, without a page load. When the
+  // visitor made a new decision on a different page, this page must not go on with what it has in memory.
+  const onPageShow = (event: Event): void => {
+    if (!(event as PageTransitionEvent).persisted || !consent.reload()) return;
+    queue.reload();
+    installId.forget();
+    applyConsent();
+  };
+  const page = globalThis as Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>;
+  page.addEventListener?.('pageshow', onPageShow);
 
   const readCache = (id: string): ResolveResult | null => {
     const entry = readJson<ResolveCacheEntry>(session, RESOLVE_CACHE_KEY);
@@ -274,7 +280,12 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     recordLoginHint,
     track,
     flush: () => queue.flush(),
-    setConsent: (patch) => consent.set(patch),
+    // Works also after destroy(): a withdrawal must still delete the data.
+    setConsent(patch) {
+      consent.set(patch);
+      applyConsent();
+      return consent.get();
+    },
     getConsent: () => consent.get(),
     getInstallId: () => installId.peek(),
     getPlatform: () => platformInfo,
@@ -282,6 +293,7 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     hideSmartBanner,
     destroy() {
       destroyed = true;
+      page.removeEventListener?.('pageshow', onPageShow);
       queue.destroy();
       hideSmartBanner();
     },

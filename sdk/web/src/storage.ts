@@ -8,6 +8,8 @@
  *  - **Never throws.** Safari in private mode, storage-partitioned third-party frames and
  *    "block all cookies" settings all make `localStorage` access throw. Every accessor is
  *    wrapped and degrades to an in-memory map that lives only for this page view.
+ *  - **A full storage is still read.** It can have an old consent decision and the data that this
+ *    decision permitted, and a withdrawal must delete both.
  *  - **No fallback identifiers.** When persistence is unavailable the SDK loses continuity.
  *    It does not reach for IndexedDB, cache probes, ETags or anything else that would
  *    reconstruct an identifier behind the user's back.
@@ -17,21 +19,15 @@ export interface KeyValueStore {
   get(key: string): string | null;
   set(key: string, value: string): void;
   remove(key: string): void;
-  /** `false` when the backing store is the in-memory fallback. */
-  readonly persistent: boolean;
 }
 
 type WebStorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
+/** The storage when it can be read. {@link wrap} handles each write that fails. */
 function probe(candidate: WebStorageLike | null | undefined): WebStorageLike | null {
-  if (candidate === null || candidate === undefined) return null;
-  // A read/write round trip is the only reliable probe: Safari private mode exposes the
-  // object and throws on write, Firefox with storage disabled throws on read.
-  const probeKey = '__kyberware_probe__';
   try {
-    candidate.setItem(probeKey, '1');
-    candidate.removeItem(probeKey);
-    return candidate;
+    candidate?.getItem('');
+    return candidate ?? null;
   } catch {
     return null;
   }
@@ -40,7 +36,6 @@ function probe(candidate: WebStorageLike | null | undefined): WebStorageLike | n
 function memoryStore(namespace: string): KeyValueStore {
   const map = new Map<string, string>();
   return {
-    persistent: false,
     get: (key) => map.get(`${namespace}.${key}`) ?? null,
     set: (key, value) => {
       map.set(`${namespace}.${key}`, value);
@@ -54,13 +49,11 @@ function memoryStore(namespace: string): KeyValueStore {
 function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
   const fullKey = (key: string): string => `${namespace}.${key}`;
   const fallback = memoryStore(namespace);
-  const degradedKeys = new Set<string>();
   return {
-    persistent: true,
     get: (key) => {
-      if (degradedKeys.has(key)) return fallback.get(key);
       try {
-        return backing.getItem(fullKey(key));
+        // A value in the storage is newer than one in memory: a different page wrote it.
+        return backing.getItem(fullKey(key)) ?? fallback.get(key);
       } catch {
         return fallback.get(key);
       }
@@ -68,12 +61,9 @@ function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
     set: (key, value) => {
       try {
         backing.setItem(fullKey(key), value);
-        degradedKeys.delete(key);
         fallback.remove(key);
       } catch {
-        // Quota exceeded mid-session, or storage revoked after the probe succeeded.
-        // Mark the key degraded so reads never return a stale value from backing.
-        degradedKeys.add(key);
+        // The storage is full, or it was revoked. The old value must not stay in it.
         fallback.set(key, value);
         try {
           backing.removeItem(fullKey(key));
@@ -83,7 +73,6 @@ function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
       }
     },
     remove: (key) => {
-      degradedKeys.delete(key);
       try {
         backing.removeItem(fullKey(key));
       } catch {

@@ -38,12 +38,10 @@ export interface InstallIdManager {
   get(): string;
   /** Current id without creating one. */
   peek(): string | null;
-  /** Forget the id, in storage and in memory. Called when attribution consent is revoked, or missing at the start. */
-  clear(): void;
-  /** Re-evaluate persistence after a consent change. */
+  /** Make the stored id agree with the consent: at the start and with each decision. */
   reconcile(): void;
-  /** `true` when the current id is written to durable storage. */
-  readonly persisted: boolean;
+  /** Forget the temporary id of this page. */
+  forget(): void;
 }
 
 export interface InstallIdOptions {
@@ -58,66 +56,41 @@ export interface InstallIdOptions {
 
 export function createInstallId(options: InstallIdOptions): InstallIdManager {
   const { store, mayPersist, logger } = options;
-  let memory: string | null = null;
-  let persisted = false;
+
+  /**
+   * The id of a page without the attribution consent. With this consent, the id is only in the store,
+   * so an id that a different page deleted does not come back from the memory of this one.
+   */
+  let temporary: string | null = null;
 
   const readStored = (): string | null => {
     const raw = store.get(INSTALL_ID_KEY);
     return raw !== null && UUID_V4.test(raw) ? raw : null;
   };
 
-  const dropStored = (): void => {
-    if (readStored() !== null) {
-      store.remove(INSTALL_ID_KEY);
-      logger?.debug('install id removed from storage (no attribution consent)');
-    }
-    persisted = false;
-  };
-
-  const write = (id: string): void => {
+  const write = (id: string): string => {
     store.set(INSTALL_ID_KEY, id);
-    persisted = store.persistent && readStored() !== null;
+    logger?.debug('install id created', redact(id, 8));
+    return id;
   };
 
   return {
-    get persisted() {
-      return persisted;
-    },
+    peek: () => (mayPersist() ? readStored() : temporary),
 
-    peek(): string | null {
-      if (!mayPersist()) return memory;
-      return memory ?? readStored();
-    },
-
-    get(): string {
-      if (!mayPersist()) {
-        dropStored();
-        memory ??= generateInstallId();
-        return memory;
-      }
-      const stored = readStored();
-      if (stored !== null) {
-        memory = stored;
-        persisted = store.persistent;
-        return stored;
-      }
-      memory ??= generateInstallId();
-      write(memory);
-      logger?.debug('install id created', redact(memory, 8), persisted ? '(persisted)' : '(memory only)');
-      return memory;
-    },
-
-    clear(): void {
-      dropStored();
-      memory = null;
-    },
+    get: () => (mayPersist() ? (readStored() ?? write(generateInstallId())) : (temporary ??= generateInstallId())),
 
     reconcile(): void {
       if (!mayPersist()) {
-        dropStored();
+        store.remove(INSTALL_ID_KEY);
         return;
       }
-      if (memory !== null && readStored() === null) write(memory);
+      // The events of this page already have the temporary id. The first consent makes it the lasting one.
+      if (temporary !== null && readStored() === null) write(temporary);
+      temporary = null;
+    },
+
+    forget(): void {
+      temporary = null;
     },
   };
 }

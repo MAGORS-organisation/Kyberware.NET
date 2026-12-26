@@ -83,6 +83,8 @@ export interface EventQueue {
   size(): number;
   /** Discard everything, in memory and in storage. */
   clear(): void;
+  /** Discard what is in memory and read the storage again. */
+  reload(): void;
   /** Stop timers and listeners. */
   destroy(): void;
 }
@@ -121,7 +123,7 @@ export function createQueue(options: QueueOptions): EventQueue {
   let batchLimit = MAX_EVENTS_PER_BATCH;
   let nextAttemptAt = 0;
   let destroyed = false;
-  /** Grows with each `clear()`: the visitor withdrew the consent, so a batch from before it must not come back. */
+  /** Grows when the visitor withdrew the consent, so that a batch from before it does not come back. */
   let clears = 0;
 
   const persist = (): void => {
@@ -286,6 +288,11 @@ export function createQueue(options: QueueOptions): EventQueue {
       clears += 1;
       items = [];
       persist();
+    },
+    reload() {
+      clears += 1;
+      items = [];
+      load();
     },
     destroy() {
       destroyed = true;
