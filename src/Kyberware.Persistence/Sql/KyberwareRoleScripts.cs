@@ -31,8 +31,8 @@ internal static class KyberwareRoleScripts
 
     /// <summary>
     /// Gives the roles <c>kyberware.edge_role</c> and <c>kyberware.control_role</c> exactly the rights that the services
-    /// use, and takes each other right on a table of the schema <c>public</c> away. A service with an empty setting uses
-    /// the owner of the tables, and the script leaves it out.
+    /// use. It takes each other right on a table of the schema <c>public</c> away, and the right to create an object in
+    /// the database. A service with an empty setting uses the owner of the tables, and the script leaves it out.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -50,19 +50,49 @@ internal static class KyberwareRoleScripts
     internal const string SetRights = """
         DO $kyberware_rights$
         DECLARE
-            edge_role    text := nullif(current_setting('kyberware.edge_role', true), '');
-            control_role text := nullif(current_setting('kyberware.control_role', true), '');
-            role_name    text;
-            entry        record;
+            edge_role     text := nullif(current_setting('kyberware.edge_role', true), '');
+            control_role  text := nullif(current_setting('kyberware.control_role', true), '');
+            has_functions boolean := to_regprocedure('public.kyberware_event_partitions_create()') IS NOT NULL;
+            -- Only the control plane calls them.
+            functions     text := 'public.kyberware_uuidv7(), public.kyberware_platform_of(text, text), '
+                                  'public.kyberware_event_partitions_create(), public.kyberware_event_partition_drop(text, text)';
+            role_name     text;
+            entry         record;
         BEGIN
             -- A dump without privileges loses this, and everybody can call a function without it.
-            IF to_regprocedure('public.kyberware_event_partitions_create()') IS NOT NULL THEN
+            IF has_functions THEN
                 REVOKE ALL ON FUNCTION public.kyberware_event_partitions_create(),
                                        public.kyberware_event_partition_drop(text, text) FROM PUBLIC;
             END IF;
 
             FOREACH role_name IN ARRAY array_remove(ARRAY[edge_role, control_role], NULL)
             LOOP
+                -- An owner can do everything, whatever this script takes away. Before 1.0.0-b1, a control plane with a role
+                -- of its own made the analytics tables itself, so they belong to this role.
+                SELECT part.name, quote_ident(pg_get_userbyid(part.owner)) AS owner
+                  INTO entry
+                  FROM (SELECT format('database %I', datname), datdba FROM pg_database WHERE datname = current_database()
+                        UNION ALL
+                        SELECT 'schema public', nspowner FROM pg_namespace WHERE nspname = 'public'
+                        UNION ALL
+                        SELECT format('table %I', relname), relowner
+                          FROM pg_class
+                         WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
+                        UNION ALL
+                        SELECT format('function %I', proname), proowner
+                          FROM pg_proc
+                         WHERE pronamespace = 'public'::regnamespace) AS part (name, owner)
+                 WHERE pg_has_role(role_name, part.owner, 'MEMBER')
+                 ORDER BY part.name
+                 LIMIT 1;
+
+                IF FOUND THEN
+                    RAISE EXCEPTION
+                        'The role % can change the %, because this belongs to the role %. Ask an administrator of the PostgreSQL '
+                        'server to run in the database %: REASSIGN OWNED BY % TO %;',
+                        role_name, entry.name, entry.owner, current_database(), entry.owner, quote_ident(current_user);
+                END IF;
+
                 IF NOT has_database_privilege(role_name, current_database(), 'CONNECT') THEN
                     EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), role_name);
                 END IF;
@@ -71,12 +101,28 @@ internal static class KyberwareRoleScripts
                     EXECUTE format('GRANT USAGE ON SCHEMA public TO %I', role_name);
                 END IF;
 
-                IF has_schema_privilege(role_name, 'public', 'CREATE') THEN
-                    RAISE WARNING
-                        'The role % can create tables in the schema public, because PostgreSQL 14 and earlier gave this '
-                        'right to everybody. Ask the owner of the schema to run: REVOKE CREATE ON SCHEMA public FROM PUBLIC;',
-                        role_name;
-                END IF;
+                -- A role that can create an object can put it in front of one that the owner uses. An operator can have given
+                -- this right to the role, for example for the analytics tables. In a database from PostgreSQL 14 or earlier,
+                -- everybody has it.
+                FOR entry IN
+                    SELECT place.name, place.owner, held.grantor,
+                           CASE held.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(held.grantee)) END AS holder
+                      FROM (SELECT format('DATABASE %I', datname), datdba, datacl FROM pg_database WHERE datname = current_database()
+                            UNION ALL
+                            SELECT 'SCHEMA public', nspowner, nspacl FROM pg_namespace WHERE nspname = 'public') AS place (name, owner, acl)
+                     CROSS JOIN aclexplode(place.acl) AS held
+                     WHERE held.privilege_type = 'CREATE'
+                       AND (held.grantee = 0 OR pg_has_role(role_name, held.grantee, 'MEMBER'))
+                LOOP
+                    IF entry.holder = quote_ident(role_name) AND entry.grantor = entry.owner AND pg_has_role(entry.owner, 'USAGE') THEN
+                        EXECUTE format('REVOKE CREATE ON %s FROM %s', entry.name, entry.holder);
+                    ELSE
+                        RAISE WARNING
+                            'The role % can create objects of its own, because % has this right. Ask an administrator of the '
+                            'PostgreSQL server to run in the database %: REVOKE CREATE ON % FROM %;',
+                            role_name, entry.holder, current_database(), entry.name, entry.holder;
+                    END IF;
+                END LOOP;
 
                 -- Partitions too: a service reaches them only through their parent.
                 FOR entry IN
@@ -92,6 +138,10 @@ internal static class KyberwareRoleScripts
                 LOOP
                     EXECUTE format('REVOKE ALL ON TABLE public.%I FROM %I', entry.relname, role_name);
                 END LOOP;
+
+                IF has_functions THEN
+                    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM %I', functions, role_name);
+                END IF;
             END LOOP;
 
             FOR entry IN
@@ -167,13 +217,8 @@ internal static class KyberwareRoleScripts
                     role_name;
             END LOOP;
 
-            IF control_role IS NOT NULL
-               AND to_regprocedure('public.kyberware_event_partitions_create()') IS NOT NULL
-            THEN
-                EXECUTE format(
-                    'GRANT EXECUTE ON FUNCTION public.kyberware_uuidv7(), public.kyberware_platform_of(text, text), '
-                    'public.kyberware_event_partitions_create(), public.kyberware_event_partition_drop(text, text) TO %I',
-                    control_role);
+            IF control_role IS NOT NULL AND has_functions THEN
+                EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO %I', functions, control_role);
             END IF;
         END;
         $kyberware_rights$;

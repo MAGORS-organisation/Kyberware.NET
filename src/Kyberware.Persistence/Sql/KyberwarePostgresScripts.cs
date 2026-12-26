@@ -243,19 +243,26 @@ internal static class KyberwarePostgresScripts
                     p_parent);
             END IF;
 
-            -- The days to cover: yesterday through p_days_ahead, plus every day that already has
-            -- rows in the default partition. Rows land there whenever a day arrives before its
+            -- The days to cover: yesterday through p_days_ahead, plus every earlier day that already
+            -- has rows in the default partition. Rows land there whenever a day arrives before its
             -- partition exists (this function was not run for longer than p_days_ahead days), and
             -- PostgreSQL then refuses to create that day's partition while the rows stay where they
             -- are. Enumerating those days makes the function self-healing instead of wedging on
             -- the first of them forever.
+            --
+            -- The writer of an event sends its time, so a row can have any time. 'infinity' has no day,
+            -- and each day more makes the call slower. Therefore a call takes the earlier days only
+            -- since 1970 and at most 100 of them, the newest first. The next call takes the next ones.
+            -- A row of a later day waits in the default partition until p_days_ahead reaches its day.
             FOR partition_day IN EXECUTE format(
-                'SELECT d::date FROM generate_series(%L::date, %L::date, interval ''1 day'') AS g(d) '
-                'UNION SELECT DISTINCT (occurred_at AT TIME ZONE ''UTC'')::date FROM public.%I '
+                'SELECT d::date FROM generate_series(%1$L::date, %2$L::date, interval ''1 day'') AS g(d) '
+                'UNION (SELECT DISTINCT (occurred_at AT TIME ZONE ''UTC'')::date FROM public.%3$I '
+                       'WHERE occurred_at >= ''1970-01-01Z'' AND occurred_at < %4$L ORDER BY 1 DESC LIMIT 100) '
                 'ORDER BY 1',
                 today_utc - 1,
                 today_utc + p_days_ahead,
-                default_name)
+                default_name,
+                (today_utc - 1)::timestamp AT TIME ZONE 'UTC')
             LOOP
                 part_name := p_parent || '_p' || to_char(partition_day, 'YYYYMMDD');
 
@@ -316,8 +323,9 @@ internal static class KyberwarePostgresScripts
 
         COMMENT ON FUNCTION kyberware_partitions_maintain(text, int, int) IS
             'Daily partition maintenance for click_events and sdk_events: creates partitions
-             p_days_ahead days ahead, adopts any day whose rows landed in the default partition,
-             and (unless p_retention_days is NULL) drops partitions older than p_retention_days.
+             p_days_ahead days ahead, adopts the earlier days since 1970 whose rows landed in the
+             default partition (at most 100 in one call), and (unless p_retention_days is NULL)
+             drops partitions older than p_retention_days.
              Called by the control plane retention job; the fallback when pg_partman is absent.';
 
         CREATE OR REPLACE FUNCTION kyberware_click_events_maintain(

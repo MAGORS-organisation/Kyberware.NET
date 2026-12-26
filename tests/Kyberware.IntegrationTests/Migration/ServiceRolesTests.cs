@@ -93,12 +93,20 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
     [RequiresDockerFact]
     public async Task AStatementWithoutARight_FailsItsTest_AndTellsTheAuthorWhatToDo()
     {
+        // EF Core sends more than one statement in a command, and the first one can have its result already.
+        const string single = "DELETE FROM tenants WHERE name = $1", second = "SELECT count(*) FROM links; DELETE FROM audit_log";
+        const string copy = "COPY api_keys (name) FROM STDIN (FORMAT BINARY)";
         using RefusedStatements refused = new();
-        await AssertRefusedAsync(Database.ControlSource, "DELETE FROM tenants WHERE name = $1", "nobody");
+        await AssertRefusedAsync(Database.ControlSource, single, "nobody");
+        await AssertRefusedAsync(Database.ControlSource, second);
+        await using NpgsqlConnection edge = await Database.EdgeSource.OpenConnectionAsync(Ct);
+        _ = await Assert.ThrowsAsync<PostgresException>(() => edge.BeginBinaryImportAsync(copy, Ct));
 
         string message = Assert.ThrowsAny<Exception>(refused.AssertNone).Message;
 
-        Assert.Contains("permission denied for table tenants: DELETE FROM tenants WHERE name = $1", message, StringComparison.Ordinal);
+        Assert.Contains("permission denied for table tenants: " + single, message, StringComparison.Ordinal);
+        Assert.Contains("permission denied for table audit_log: " + second, message, StringComparison.Ordinal);
+        Assert.Contains("permission denied for table api_keys: " + copy, message, StringComparison.Ordinal);
         Assert.Contains("add the right to the list in KyberwareRoleScripts.SetRights", message, StringComparison.Ordinal);
     }
 
@@ -153,53 +161,97 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
         Assert.True(await Sql.RelationExistsAsync(Database.DataSource, today, Ct));
     }
 
-    /// <summary>A function of the caller must not run with the rights of the owner.</summary>
+    /// <summary>An edge node sends the time of a click, so a click of any time can be in the table.</summary>
     [RequiresDockerFact]
-    public async Task ThePartitionFunctions_IgnoreObjectsInTheTemporarySchemaOfTheirCaller()
+    public async Task AClickOfAnyTime_DoesNotStopTheMaintenanceOfThePartitions()
     {
-        await using NpgsqlConnection connection = await Database.ControlSource.OpenConnectionAsync(Ct);
-        await using NpgsqlCommand command = connection.CreateCommand();
-        command.CommandText = """
-            CREATE FUNCTION pg_temp.quote_ident(text) RETURNS text LANGUAGE sql AS 'SELECT ''hijacked''';
-            CREATE FUNCTION pg_temp.to_char(date, text) RETURNS text LANGUAGE sql AS 'SELECT ''hijacked''';
-            CREATE TEMP TABLE pg_class (relname text);
-            SET search_path = pg_temp, public;
-            SELECT public.kyberware_event_partitions_create();
-            """;
-        _ = await command.ExecuteNonQueryAsync(Ct);
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE " + await LastPartitionAsync("click_events"), cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.EdgeSource,
+            """
+            INSERT INTO click_events (occurred_at, tenant_id, link_id, click_id, decision, consent_mode)
+            SELECT clicked_at, gen_random_uuid(), 1, 'c', 'web', 'off'
+            FROM (SELECT unnest('{infinity,-infinity,0044-03-15 BC,2300-01-01,1970-01-01 12:00Z}'::timestamptz[])
+                  UNION ALL
+                  SELECT now() - generate_series(10, 129) * interval '1 day') AS clicks (clicked_at)
+            """,
+            cancellationToken: Ct);
 
-        Assert.False(await Sql.RelationExistsAsync(Database.DataSource, "click_events_phijacked", Ct));
+        // The missing day, and in each call at most 100 of the 121 days of the past.
+        foreach (int created in (int[])[101, 21, 0])
+        {
+            Assert.Equal(created, await Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct));
+        }
+
+        Assert.Equal(
+            "-infinity, 0044-03-15 BC, 2300-01-01, infinity",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource,
+                "SELECT string_agg(occurred_at::date::text, ', ' ORDER BY occurred_at) FROM click_events_default",
+                cancellationToken: Ct));
     }
 
     /// <summary>
-    /// In a database from PostgreSQL 14 or earlier, everybody can create a function in the schema <c>public</c>, thus also
-    /// one with the name of a function that runs with the rights of the owner.
+    /// PostgreSQL looks for a table in the temporary schema of the session first. A function with the rights of the owner
+    /// must not find a catalog there in which the partition of an old day has the name of today.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ThePartitionFunction_DoesNotReadATableThatItsCallerMade()
+    {
+        string today = await PartitionOfAsync(0);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "CREATE TABLE click_events_p20200101 PARTITION OF click_events FOR VALUES FROM ('2020-01-01Z') TO ('2020-01-02Z')",
+            cancellationToken: Ct);
+
+        PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(() => Sql.ExecuteAsync(
+            Database.ControlSource,
+            $"""
+            CREATE TEMP TABLE pg_class AS
+                SELECT oid, CASE relname WHEN 'click_events_p20200101' THEN '{today}' ELSE relname END AS relname, relnamespace, relpartbound
+                FROM pg_catalog.pg_class
+                WHERE relname <> '{today}';
+            SELECT kyberware_event_partition_drop('click_events', '{today}')
+            """,
+            cancellationToken: Ct));
+
+        Assert.Contains(today + " can have events of the last day", refusal.MessageText, StringComparison.Ordinal);
+        Assert.True(await Sql.RelationExistsAsync(Database.DataSource, today, Ct));
+    }
+
+    /// <summary>
+    /// In a database from PostgreSQL 14 or earlier, everybody can create a function in the schema <c>public</c>. PostgreSQL
+    /// prefers a function with the exact types of the arguments, also to one of its own.
     /// </summary>
     [RequiresDockerFact]
     public async Task ThePartitionFunctions_DoNotCallAFunctionThatTheirCallerMade()
     {
+        const string body = "LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'the function of the caller runs as %', current_user; END $$";
         _ = await Sql.ExecuteAsync(Database.DataSource, "GRANT CREATE ON SCHEMA public TO PUBLIC", cancellationToken: Ct);
         _ = await Sql.ExecuteAsync(
             Database.ControlSource,
-            """
-            CREATE FUNCTION public.kyberware_partitions_maintain(text, int, text) RETURNS int LANGUAGE plpgsql AS $$
-            BEGIN
-                RAISE EXCEPTION 'the function of the caller runs as %', current_user;
-            END $$
+            $"""
+            CREATE FUNCTION public.kyberware_partitions_maintain(text, int, text) RETURNS int {body};
+            CREATE FUNCTION public.to_char(date, text) RETURNS text {body};
             """,
             cancellationToken: Ct);
 
         Assert.Equal(0, await Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct));
+
+        // The bundle finds such a function.
+        PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(
+            () => MigrateAsync(control: Login("kyberware_control", "kyberware_control")));
         Assert.Contains(
-            "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
-            await MigrateAsync(control: Login("kyberware_control", "kyberware_control")),
-            StringComparison.Ordinal);
+            "The role kyberware_control can change the function kyberware_partitions_maintain", refusal.MessageText, StringComparison.Ordinal);
     }
 
     [RequiresDockerFact]
     public async Task ANewRole_IsCreated_KeepsItsVerifier_AndGetsANewPassword()
     {
         string role = Name();
+
+        // A server that gets the password itself computes the verifier with this number of iterations.
+        _ = await Sql.ExecuteAsync(Database.DataSource, $"ALTER DATABASE {Database.Name} SET scram_iterations = 5000", cancellationToken: Ct);
 
         string log = await MigrateAsync(edge: Login(role, "first password; with = signs"));
         Assert.Contains($"The edge node uses the role {role}.", log, StringComparison.Ordinal);
@@ -212,6 +264,7 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
         Assert.Equal(verifier, await VerifierAsync(role));
 
         _ = await MigrateAsync(edge: Login(role, "second"));
+        Assert.StartsWith("SCRAM-SHA-256$4096:", await VerifierAsync(role), StringComparison.Ordinal);
         await SignInAsync(role, "second");
         _ = await Assert.ThrowsAsync<PostgresException>(() => SignInAsync(role, "first password; with = signs"));
     }
@@ -286,6 +339,81 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
         Assert.False(await MayAsync(role, partition, "DELETE"));
         await using NpgsqlDataSource service = NpgsqlDataSource.Create(As(role, "theirs", Database.Name));
         Assert.Equal(0, await Sql.ScalarAsync<long>(service, "SELECT count(*) FROM links", cancellationToken: Ct));
+    }
+
+    /// <summary>
+    /// Before 1.0.0-b1, a control plane with a role of its own made the analytics tables itself, so an operator gave it this
+    /// right. A role can also have it through another one, and in a database from PostgreSQL 14 or earlier, everybody has it.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ARoleThatCanCreateObjects_LosesThisRight_OrTheBundleSaysWhoElseHasIt()
+    {
+        string role = Name(), group = Name();
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            $"""
+            CREATE ROLE {role} LOGIN PASSWORD 'p';
+            GRANT CREATE ON SCHEMA public TO {role};
+            GRANT CREATE ON DATABASE {Database.Name} TO {role};
+            """,
+            cancellationToken: Ct);
+
+        Assert.DoesNotContain("WARNING", await MigrateAsync(control: Login(role, "p")), StringComparison.Ordinal);
+
+        await using NpgsqlDataSource service = NpgsqlDataSource.Create(As(role, "p", Database.Name));
+        await AssertRefusedAsync(service, "CREATE TABLE intruder (id int)");
+        await AssertRefusedAsync(service, "CREATE SCHEMA intruder");
+
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            $"CREATE ROLE {group}; GRANT {group} TO {role}; GRANT CREATE ON SCHEMA public TO {group}, PUBLIC",
+            cancellationToken: Ct);
+        string log = await MigrateAsync(control: Login(role, "p"));
+
+        Assert.All(
+            (string[])[group, "PUBLIC"],
+            holder => Assert.Contains($"REVOKE CREATE ON SCHEMA public FROM {holder};", log, StringComparison.Ordinal));
+    }
+
+    /// <summary>An owner can do everything with its table, whatever the list of the rights says.</summary>
+    [RequiresDockerTheory]
+    [InlineData("TABLE click_rollup_daily", false)] // the control plane of an earlier release made it
+    [InlineData("FUNCTION kyberware_platform_of(text, text)", false)]
+    [InlineData("SCHEMA public", false)]
+    [InlineData("DATABASE {0}", false)]
+    [InlineData("TABLE links", true)]
+    public async Task ARoleThatOwnsAPartOfTheDatabase_StopsTheBundle_UntilTheMigrationOwnsIt(string part, bool throughAnotherRole)
+    {
+        string group = Name(), role = Name(), owner = throughAnotherRole ? group : role;
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            $"""
+            CREATE ROLE {group};
+            CREATE ROLE {role} LOGIN PASSWORD 'p' IN ROLE {group};
+            ALTER {part.Replace("{0}", Database.Name, StringComparison.Ordinal)} OWNER TO {owner};
+            """,
+            cancellationToken: Ct);
+
+        PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(() => MigrateAsync(control: Login(role, "p")));
+
+        string statement = $"REASSIGN OWNED BY {owner} TO postgres;";
+        Assert.EndsWith($"run in the database {Database.Name}: {statement}", refusal.MessageText, StringComparison.Ordinal);
+        _ = await Sql.ExecuteAsync(Database.DataSource, statement, cancellationToken: Ct);
+        Assert.Contains($"The control plane uses the role {role}.", await MigrateAsync(control: Login(role, "p")), StringComparison.Ordinal);
+    }
+
+    /// <summary>The names in the wrong order give the edge node the rights of the control plane. The next run takes them away.</summary>
+    [RequiresDockerFact]
+    public async Task ExchangedNames_LeaveNoRightBehind()
+    {
+        string before = await RightsAsync(), control = Login("kyberware_control", "kyberware_control"), edge = Login("kyberware_edge", "kyberware_edge");
+
+        _ = await MigrateAsync(control: edge, edge: control);
+        Assert.NotEqual(before, await RightsAsync());
+        _ = await MigrateAsync(control, edge);
+
+        Assert.Equal(before, await RightsAsync());
+        await AssertRefusedAsync(Database.EdgeSource, "SELECT kyberware_event_partition_drop('click_events', 'click_events_default')");
     }
 
     /// <summary>A managed service can make each new role a member of a role of its own.</summary>
@@ -476,7 +604,12 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
     private async Task<string> RightsAsync() =>
         string.Join('\n', await Sql.StringsAsync(
             Database.DataSource,
-            "SELECT relname || ' ' || coalesce(relacl::text, '') FROM pg_class WHERE relnamespace = 'public'::regnamespace ORDER BY relname",
+            """
+            SELECT relname || ' ' || coalesce(relacl::text, '') FROM pg_class WHERE relnamespace = 'public'::regnamespace
+            UNION ALL
+            SELECT proname || ' ' || coalesce(proacl::text, '') FROM pg_proc WHERE pronamespace = 'public'::regnamespace
+            ORDER BY 1
+            """,
             cancellationToken: Ct));
 
     private async Task<string> LastPartitionAsync(string parent) =>

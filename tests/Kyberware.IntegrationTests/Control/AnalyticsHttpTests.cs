@@ -534,6 +534,37 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events WHERE click_id = $1", [clickId], Ct));
     }
 
+    /// <summary>The ledger proves what a run deleted. For example, pg_partman can drop a partition of the list first.</summary>
+    [RequiresDockerFact]
+    public async Task Retention_DoesNotRecordAPartitionThatWasGoneAlready()
+    {
+        Fixture fixture = await SeedAsync(
+            "analytics-retention-gone",
+            settings => settings["Kyberware:Privacy:Retention:RawDays"] = "30");
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "gone", "https://example.com/", cancellationToken: Ct);
+        DateTimeOffset expired = DateTimeOffset.UtcNow.AddDays(-45);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, fixture.Tag + "-gone", expired, cancellationToken: Ct);
+        _ = await fixture.Host.Services.GetRequiredService<IRollupService>().RunAsync(Ct);
+
+        // The answer of the function for a partition that does not exist.
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            CREATE TABLE asked (partition_name text);
+            CREATE OR REPLACE FUNCTION kyberware_event_partition_drop(p_parent text, p_partition text) RETURNS boolean LANGUAGE sql
+            SECURITY DEFINER AS 'INSERT INTO asked VALUES (p_partition); SELECT false';
+            """,
+            cancellationToken: Ct);
+
+        RetentionRunResult run = await fixture.Host.Services.GetRequiredService<IRetentionService>().RunAsync(Ct);
+
+        Assert.Equal(RetentionRunResult.StatusOk, run.Status);
+        Assert.Empty(run.PartitionsDropped);
+        Assert.Contains(
+            string.Create(CultureInfo.InvariantCulture, $"click_events_p{expired:yyyyMMdd}"),
+            await Sql.StringsAsync(Database.DataSource, "SELECT partition_name FROM asked", cancellationToken: Ct));
+    }
+
     [RequiresDockerFact]
     public async Task Retention_InDryRun_ReportsWithoutChangingAnything()
     {
