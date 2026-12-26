@@ -623,7 +623,10 @@ internal sealed class CliHarness : IDisposable
     public List<CapturedRequest> RequestsTo(HttpMethod method, string path) =>
         Requests.Where(request => request.Method == method && string.Equals(request.Uri.AbsolutePath, path, StringComparison.Ordinal)).ToList();
 
-    /// <summary>Runs one command line and returns its exit code.</summary>
+    /// <summary>
+    /// Runs one command line and returns its exit code. A request that the management API does not have fails the test
+    /// (<see cref="ApiDocument"/>).
+    /// </summary>
     public async Task<int> RunAsync(params string[] args)
     {
         using StringReader stdin = new(StandardInput);
@@ -632,7 +635,17 @@ internal sealed class CliHarness : IDisposable
         using CancellationTokenSource run = CancellationTokenSource.CreateLinkedTokenSource(
             TestContext.Current.CancellationToken,
             Cancellation?.Token ?? CancellationToken.None);
-        return await CliApplication.RunAsync(args, services, run.Token);
+        int exitCode = await CliApplication.RunAsync(args, services, run.Token);
+
+        // Locked, as in the handler: a background read of watch can still be there.
+        CapturedRequest[] sent;
+        lock (Requests)
+        {
+            sent = [.. Requests];
+        }
+
+        ApiDocument.AssertHas(sent);
+        return exitCode;
     }
 
     /// <summary>

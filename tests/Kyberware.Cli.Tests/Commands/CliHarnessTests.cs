@@ -4,6 +4,7 @@ using System.Text;
 using Kyberware.Cli.Http;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Infrastructure.Editing;
+using Kyberware.Cli.Tests.Http;
 using Kyberware.Cli.Tests.Infrastructure;
 using Kyberware.Cli.Tests.Links;
 using Kyberware.Domain.Contracts;
@@ -31,6 +32,23 @@ public sealed class CliHarnessTests
         await api.SendAsync(HttpMethod.Post, "/api/v1/links", null, TestContext.Current.CancellationToken);
 
         Assert.Equal(4, cli.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData("GET", "/api/v1/links?include_quarantined=true&limit=200", true)]
+    [InlineData("DELETE", "/base/api/v1/apps/0193a7c2-5b1e-7c3d-9f00-1234567890ab/sdk-keys/0193a7c2-5b1e-7c3d-9f00-1234567890ac", true)]
+    [InlineData("GET", "/openid/authorize?anything=1", true)] // Not a request to the management API.
+    [InlineData("GET", "/api/v1/links?includeArchived=true", false)]
+    [InlineData("GET", "/api/v1/analytics/funnels?grain=day", false)]
+    [InlineData("PUT", "/api/v1/links", false)]
+    [InlineData("GET", "/api/v1/campaign", false)]
+    public void A_request_that_the_management_api_does_not_have_fails_the_run(string method, string path, bool isKnown)
+    {
+        CapturedRequest request = new(new HttpMethod(method), new Uri(CliHarness.Server + path), [], ContentType: null, Body: null);
+
+        Exception? failure = Record.Exception(() => ApiDocument.AssertHas([request]));
+
+        Assert.Equal(isKnown, failure is null);
     }
 
     [Fact]
