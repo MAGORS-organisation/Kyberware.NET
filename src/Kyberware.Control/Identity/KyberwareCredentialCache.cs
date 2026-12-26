@@ -6,6 +6,7 @@ using Kyberware.Control.Configuration;
 
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 using StackExchange.Redis;
@@ -33,7 +34,7 @@ namespace Kyberware.Control.Identity;
 /// verification-vs-revocation races.
 /// </para>
 /// </remarks>
-public sealed class KyberwareCredentialCache : IDisposable
+public sealed partial class KyberwareCredentialCache : IDisposable
 {
     /// <summary>How many verified decisions the cache holds before evicting the least recent.</summary>
     private const long Capacity = 10_000;
@@ -51,9 +52,10 @@ public sealed class KyberwareCredentialCache : IDisposable
     private readonly TimeSpan _lifetime;
     private readonly TimeProvider _timeProvider;
     private readonly IConnectionMultiplexer? _redis;
-    private readonly ILogger<KyberwareCredentialCache>? _logger;
+    private readonly ILogger<KyberwareCredentialCache> _logger;
     private readonly byte[] _pepper = RandomNumberGenerator.GetBytes(32);
     private long _generation;
+    private long _allInvalidatedAt;
     private long _nextEntryId;
     private bool _disposed;
 
@@ -78,7 +80,7 @@ public sealed class KyberwareCredentialCache : IDisposable
         _lifetime = TimeSpan.FromSeconds(options.Value.CredentialCacheSeconds);
         _timeProvider = timeProvider ?? TimeProvider.System;
         _redis = redis;
-        _logger = logger;
+        _logger = logger ?? NullLogger<KyberwareCredentialCache>.Instance;
         _cache = CreateBoundedCache();
         _keyInvalidations = CreateBoundedCache();
         _tenantInvalidations = CreateBoundedCache();
@@ -242,11 +244,10 @@ public sealed class KyberwareCredentialCache : IDisposable
     /// across replicas via Valkey Pub/Sub when configured.
     /// </summary>
     /// <param name="keyId">Revoked key identifier.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    public ValueTask InvalidateKeyAsync(Guid keyId, CancellationToken cancellationToken = default)
+    public ValueTask InvalidateKeyAsync(Guid keyId)
     {
         InvalidateKey(keyId);
-        return PublishInvalidationAsync("key", keyId, cancellationToken);
+        return PublishInvalidationAsync("key", keyId);
     }
 
     /// <summary>Invalidates all cached credentials belonging to a tenant locally.</summary>
@@ -266,11 +267,10 @@ public sealed class KyberwareCredentialCache : IDisposable
     /// Invalidates all cached credentials for a tenant locally and broadcasts across replicas.
     /// </summary>
     /// <param name="tenantId">Tenant identifier.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    public ValueTask InvalidateTenantAsync(Guid tenantId, CancellationToken cancellationToken = default)
+    public ValueTask InvalidateTenantAsync(Guid tenantId)
     {
         InvalidateTenant(tenantId);
-        return PublishInvalidationAsync("tenant", tenantId, cancellationToken);
+        return PublishInvalidationAsync("tenant", tenantId);
     }
 
     /// <summary>Invalidates all cached SDK keys belonging to a deleted application locally.</summary>
@@ -290,11 +290,25 @@ public sealed class KyberwareCredentialCache : IDisposable
     /// Invalidates all cached SDK keys for a deleted application locally and across replicas.
     /// </summary>
     /// <param name="appId">Application identifier.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    public ValueTask InvalidateAppAsync(Guid appId, CancellationToken cancellationToken = default)
+    public ValueTask InvalidateAppAsync(Guid appId)
     {
         InvalidateApp(appId);
-        return PublishInvalidationAsync("app", appId, cancellationToken);
+        return PublishInvalidationAsync("app", appId);
+    }
+
+    /// <summary>
+    /// Invalidates every cached credential of this replica, and every verification that is running. For the time after
+    /// an interruption, when nobody knows which invalidations were lost.
+    /// </summary>
+    public void InvalidateAll()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        Volatile.Write(ref _allInvalidatedAt, Interlocked.Increment(ref _generation));
+        _cache.Clear();
     }
 
     private static MemoryCache CreateBoundedCache() =>
@@ -318,7 +332,8 @@ public sealed class KyberwareCredentialCache : IDisposable
     }
 
     private bool WasInvalidatedAfter(Guid keyId, Guid tenantId, Guid? appId, long snapshotGeneration) =>
-        (keyId != Guid.Empty && WasTargetInvalidatedAfter(_keyInvalidations, keyId, snapshotGeneration))
+        Volatile.Read(ref _allInvalidatedAt) > snapshotGeneration
+        || (keyId != Guid.Empty && WasTargetInvalidatedAfter(_keyInvalidations, keyId, snapshotGeneration))
         || (tenantId != Guid.Empty && WasTargetInvalidatedAfter(_tenantInvalidations, tenantId, snapshotGeneration))
         || (appId is Guid aid && aid != Guid.Empty && WasTargetInvalidatedAfter(_appInvalidations, aid, snapshotGeneration));
 
@@ -377,31 +392,33 @@ public sealed class KyberwareCredentialCache : IDisposable
         }
     }
 
-    private async ValueTask PublishInvalidationAsync(string kind, Guid id, CancellationToken cancellationToken)
+    /// <summary>Tells the other replicas. The caller has stored the change, so a failure is only a warning.</summary>
+    private async ValueTask PublishInvalidationAsync(string kind, Guid id)
     {
-        if (_redis is null || !_redis.IsConnected || id == Guid.Empty)
+        if (_redis is null || id == Guid.Empty)
         {
             return;
         }
 
         try
         {
-            string payload = string.Create(
-                System.Globalization.CultureInfo.InvariantCulture,
-                $"{kind}:{id:D}");
-            ISubscriber subscriber = _redis.GetSubscriber();
-            await subscriber.PublishAsync(RedisChannel.Literal(InvalidationChannel), payload);
+            // Also without a connection: the client then keeps the message until its connection is back, or until its
+            // time limit.
+            string payload = string.Create(CultureInfo.InvariantCulture, $"{kind}:{id:D}");
+            _ = await _redis.GetSubscriber().PublishAsync(RedisChannel.Literal(InvalidationChannel), payload);
         }
-        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception exception)
         {
-            _logger?.LogWarning(
-                ex,
-                "Failed to publish credential cache invalidation for {Kind} {Id} to {Channel}.",
-                kind,
-                id,
-                InvalidationChannel);
+            LogNotTold(_logger, exception, kind, id, (long)_lifetime.TotalSeconds);
         }
     }
+
+    [LoggerMessage(
+        EventId = 5904,
+        Level = LogLevel.Warning,
+        Message = "The change is stored, but the other replicas could not be told about the credentials of the {Kind} {Id}. "
+            + "They can accept them for {Seconds} s at most.")]
+    private static partial void LogNotTold(ILogger logger, Exception exception, string kind, Guid id, long seconds);
 
     /// <summary>
     /// Derives the cache key: HMAC-SHA-256 of the presented value under a per-process random pepper.

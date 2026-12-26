@@ -196,6 +196,38 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
         Assert.True(longest < Patience, string.Create(CultureInfo.InvariantCulture, $"A request took {longest.TotalSeconds:0.0} s."));
     }
 
+    [RequiresDockerFact]
+    public async Task AKeyThatWasRevokedDuringTheInterruption_StopsWorking_WhenTheControlPlaneListensAgain()
+    {
+        KyberwareTestHost<KyberwareControlOptions> replica = StartControl(valkey: _connectionString);
+        Guid tenantId = await TestSeed.TenantAsync(Database, "revoked", cancellationToken: Ct);
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(replica, Database, tenantId, KyberwareRoles.Owner, Ct);
+        using HttpClient client = replica.CreateDirectClient();
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync());
+
+        await Valkey.StopAsync(Ct);
+
+        // Another replica revoked the key, and its message found no subscriber.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE api_keys SET revoked_at = now()", cancellationToken: Ct);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync());
+
+        await Valkey.StartAsync(Ct);
+
+        // The cache keeps a verified key for 60 s.
+        await Eventually.TrueAsync(
+            async () => await StatusAsync() == HttpStatusCode.Unauthorized,
+            "the control plane to refuse the revoked key",
+            Ct,
+            TimeSpan.FromSeconds(20));
+
+        async Task<HttpStatusCode> StatusAsync()
+        {
+            using HttpResponseMessage response = await key.GetAsync(client, "/api/v1/tenants/me", Ct);
+
+            return response.StatusCode;
+        }
+    }
+
     [RequiresDockerTheory]
     [InlineData(false)]
     [InlineData(true)]

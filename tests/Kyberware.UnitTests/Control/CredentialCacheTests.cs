@@ -1,8 +1,11 @@
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Identity;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+
+using NSubstitute;
 
 using StackExchange.Redis;
 
@@ -47,16 +50,16 @@ public sealed class CredentialCacheTests
         cache.Set("api", "k-a2", "a2", keyA2, tenantA, expiresAt: Now.AddHours(1));
         cache.Set("sdk", "k-b1", "b1", keyB1, tenantB, expiresAt: Now.AddHours(1), appId: appB1);
 
-        await cache.InvalidateKeyAsync(keyA1, TestContext.Current.CancellationToken);
+        await cache.InvalidateKeyAsync(keyA1);
         Assert.False(cache.TryGet("api", "k-a1", out string? _));
         Assert.True(cache.TryGet("api", "k-a2", out string? _));
         Assert.True(cache.TryGet("sdk", "k-b1", out string? _));
 
-        await cache.InvalidateTenantAsync(tenantA, TestContext.Current.CancellationToken);
+        await cache.InvalidateTenantAsync(tenantA);
         Assert.False(cache.TryGet("api", "k-a2", out string? _));
         Assert.True(cache.TryGet("sdk", "k-b1", out string? _));
 
-        await cache.InvalidateAppAsync(appB1, TestContext.Current.CancellationToken);
+        await cache.InvalidateAppAsync(appB1);
         Assert.False(cache.TryGet("sdk", "k-b1", out string? _));
     }
 
@@ -76,6 +79,59 @@ public sealed class CredentialCacheTests
         Assert.False(cache.TryGet("api", "revoked-secret", out string? _));
     }
 
+    /// <summary>After an interruption, nobody knows which keys were revoked. A verification that is running is one of them.</summary>
+    [Fact]
+    public void InvalidateAll_DropsEachCredential_AndTheResultOfARunningVerification()
+    {
+        using KyberwareCredentialCache cache = CreateCache(new ControlTestClock(Now));
+        cache.Set("api", "cached", "identity", Guid.NewGuid(), Guid.NewGuid());
+        long captured = cache.CaptureGeneration();
+
+        cache.InvalidateAll();
+
+        Assert.False(cache.TryGet<string>("api", "cached", out _));
+        cache.Set("api", "running", "identity", Guid.NewGuid(), Guid.NewGuid(), snapshotGeneration: captured);
+        Assert.False(cache.TryGet<string>("api", "running", out _));
+        cache.Set("api", "later", "identity", Guid.NewGuid(), Guid.NewGuid(), snapshotGeneration: cache.CaptureGeneration());
+        Assert.True(cache.TryGet<string>("api", "later", out _));
+    }
+
+    /// <summary>The client keeps a message while its connection is away, so nobody looks at the connection first.</summary>
+    [Fact]
+    public async Task ARevocation_IsPublished_AlsoWhileTheConnectionIsAway()
+    {
+        (IConnectionMultiplexer valkey, ISubscriber subscriber) = Valkey();
+        _ = valkey.IsConnected.Returns(false);
+        using KyberwareCredentialCache cache = CreateCache(new ControlTestClock(Now), valkey);
+        Guid keyId = Guid.NewGuid();
+
+        await cache.InvalidateKeyAsync(keyId);
+
+        _ = await subscriber.Received(1).PublishAsync(
+            RedisChannel.Literal(KyberwareCredentialCache.InvalidationChannel), "key:" + keyId.ToString("D"), Arg.Any<CommandFlags>());
+    }
+
+    /// <summary>The revocation is stored by then, so the caller gets no error. The operator gets a warning with the reason.</summary>
+    [Fact]
+    public async Task ARevocationThatNobodyCanBeToldAbout_IsAWarning_AndThisReplicaRefusesTheKeyAtOnce()
+    {
+        (IConnectionMultiplexer valkey, ISubscriber subscriber) = Valkey();
+        _ = subscriber.PublishAsync(default, default, default).ReturnsForAnyArgs(
+            Task.FromException<long>(new RedisConnectionException(ConnectionFailureType.UnableToConnect, "No connection.")));
+        CollectingLogger log = new();
+        using KyberwareCredentialCache cache = CreateCache(new ControlTestClock(Now), valkey, log);
+        Guid keyId = Guid.NewGuid();
+        cache.Set("api", "revoked", "identity", keyId, Guid.NewGuid());
+
+        await cache.InvalidateKeyAsync(keyId);
+
+        Assert.False(cache.TryGet<string>("api", "revoked", out _));
+        (int id, string text) = Assert.Single(log.Entries);
+        Assert.Equal(5904, id);
+        Assert.Contains($"key {keyId}", text, StringComparison.Ordinal);
+        Assert.Contains("60 s", text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void SubscriberApplyMessage_InvalidatesTargetAndIgnoresMalformedPayloads()
     {
@@ -83,6 +139,7 @@ public sealed class CredentialCacheTests
         using KyberwareCredentialCache cache = CreateCache(clock);
         using var subscriber = new CredentialCacheInvalidationSubscriber(
             cache,
+            TimeProvider.System,
             NullLogger<CredentialCacheInvalidationSubscriber>.Instance);
 
         Guid keyId = Guid.NewGuid();
@@ -124,6 +181,7 @@ public sealed class CredentialCacheTests
         await using ConnectionMultiplexer redis = await ConnectionMultiplexer.ConnectAsync(options);
         using CredentialCacheInvalidationSubscriber subscriber = new(
             cache,
+            TimeProvider.System,
             NullLogger<CredentialCacheInvalidationSubscriber>.Instance,
             redis);
 
@@ -135,7 +193,35 @@ public sealed class CredentialCacheTests
         Assert.Null(await Record.ExceptionAsync(() => subscriber.ExecuteTask!));
     }
 
-    private static KyberwareCredentialCache CreateCache(TimeProvider clock) => new(
+    private static KyberwareCredentialCache CreateCache(
+        TimeProvider clock,
+        IConnectionMultiplexer? valkey = null,
+        ILogger<KyberwareCredentialCache>? logger = null) => new(
         Options.Create(new KyberwareIdentityOptions { CredentialCacheSeconds = 60 }),
-        clock);
+        clock,
+        valkey,
+        logger);
+
+    private static (IConnectionMultiplexer Valkey, ISubscriber Subscriber) Valkey()
+    {
+        IConnectionMultiplexer valkey = Substitute.For<IConnectionMultiplexer>();
+        ISubscriber subscriber = Substitute.For<ISubscriber>();
+        _ = valkey.GetSubscriber(Arg.Any<object?>()).Returns(subscriber);
+
+        return (valkey, subscriber);
+    }
+
+    private sealed class CollectingLogger : ILogger<KyberwareCredentialCache>
+    {
+        internal List<(int Id, string Text)> Entries { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((eventId.Id, formatter(state, exception)));
+    }
 }

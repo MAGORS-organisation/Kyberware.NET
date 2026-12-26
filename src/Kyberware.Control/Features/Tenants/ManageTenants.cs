@@ -363,7 +363,7 @@ public static class ManageTenants
         // tenant must not work in the meantime.
         if (change.Status is not null)
         {
-            await credentialCache.InvalidateTenantAsync(tenant.Id, CancellationToken.None);
+            await credentialCache.InvalidateTenantAsync(tenant.Id);
         }
 
         await DropCachesAsync(tenant.Id, change, tenants, cache);
@@ -422,7 +422,7 @@ public static class ManageTenants
         TenantChange deletion = new(Name: null, ConsentMode: null, TenantStatuses.Deleted);
 
         // As for a suspension. A repeated call does not find the tenant anymore, so it could not do this later.
-        await credentialCache.InvalidateTenantAsync(id, CancellationToken.None);
+        await credentialCache.InvalidateTenantAsync(id);
         await DropCachesAsync(id, deletion, tenants, cache);
 
         return TypedResults.NoContent();

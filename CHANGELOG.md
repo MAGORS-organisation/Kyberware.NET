@@ -266,6 +266,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
+- **Control plane (`kyberware-control`), revoked keys:** after an interruption of Valkey, a replica of the control
+  plane could accept a revoked key, or a key of a suspended tenant, for up to 60 seconds
+  (`Kyberware:Identity:CredentialCacheSeconds`), and no log line said so. Now a replica drops all its cached keys
+  when it is connected to Valkey again (log event 5905). When a replica cannot tell the others about a revoked
+  key, it writes a warning (log event 5904). For this, a revocation waits up to 5 seconds while Valkey is stopped.
 - **Control plane (`kyberware-control`), character U+0000:** a text with this character gets HTTP `400`. Before, most
   routes answered HTTP `500`. An SDK repeats a request after `500`, so one such event could hold back all later
   events of the installation. Now `POST /v1/events` rejects only this event and stores the others.
