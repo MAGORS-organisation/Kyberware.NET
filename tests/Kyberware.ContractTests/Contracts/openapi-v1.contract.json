@@ -4676,7 +4676,8 @@
         },
         "routing_rules": {
           "type": [
-            "array"
+            "array",
+            "null"
           ],
           "items": {
             "$ref": "#/components/schemas/RoutingRule"
@@ -4719,6 +4720,7 @@
         },
         "utm": {
           "type": [
+            "null",
             "object"
           ],
           "additionalProperties": {
@@ -5525,7 +5527,8 @@
         },
         "routing_rules": {
           "type": [
-            "array"
+            "array",
+            "null"
           ],
           "items": {
             "$ref": "#/components/schemas/RoutingRule"
@@ -5533,7 +5536,8 @@
         },
         "tags": {
           "type": [
-            "array"
+            "array",
+            "null"
           ],
           "items": {
             "type": [
@@ -5549,6 +5553,7 @@
         },
         "utm": {
           "type": [
+            "null",
             "object"
           ],
           "additionalProperties": {

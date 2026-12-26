@@ -26,13 +26,16 @@ public sealed record CreateLinkRequest
     public string? DeeplinkPath { get; init; }
 
     /// <summary>Routing rules. Must contain exactly one default rule and it must be last.</summary>
-    public IReadOnlyList<RoutingRule> RoutingRules { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<RoutingRule> RoutingRules { get; init => field = value ?? []; } = [];
 
     /// <summary>Open Graph metadata for crawler previews. Falls back to the domain default.</summary>
     public OgMeta? Og { get; init; }
 
     /// <summary>UTM parameters appended to the web target.</summary>
-    public IReadOnlyDictionary<string, string> Utm { get; init; } = ReadOnlyDictionary<string, string>.Empty;
+    [AllowNull]
+    public IReadOnlyDictionary<string, string> Utm { get; init => field = value ?? ReadOnlyDictionary<string, string>.Empty; } =
+        ReadOnlyDictionary<string, string>.Empty;
 
     /// <summary>Campaign this link belongs to.</summary>
     public Guid? CampaignId { get; init; }

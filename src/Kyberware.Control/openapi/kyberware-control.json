@@ -5845,7 +5845,10 @@
             "description": "Path handed to the application, for example `/product/123`."
           },
           "routing_rules": {
-            "type": "array",
+            "type": [
+              "null",
+              "array"
+            ],
             "items": {
               "$ref": "#/components/schemas/RoutingRule"
             },
@@ -5863,7 +5866,10 @@
             ]
           },
           "utm": {
-            "type": "object",
+            "type": [
+              "null",
+              "object"
+            ],
             "additionalProperties": {
               "type": "string"
             },
@@ -6647,14 +6653,20 @@
             "description": "Template name, unique within the tenant by convention rather than by constraint."
           },
           "utm": {
-            "type": "object",
+            "type": [
+              "null",
+              "object"
+            ],
             "additionalProperties": {
               "type": "string"
             },
             "description": "UTM parameters copied into links created from this template."
           },
           "routing_rules": {
-            "type": "array",
+            "type": [
+              "null",
+              "array"
+            ],
             "items": {
               "$ref": "#/components/schemas/RoutingRule"
             },
@@ -6686,7 +6698,10 @@
             ]
           },
           "tags": {
-            "type": "array",
+            "type": [
+              "null",
+              "array"
+            ],
             "items": {
               "type": "string"
             },
