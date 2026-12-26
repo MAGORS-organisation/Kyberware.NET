@@ -350,7 +350,7 @@ An installation from before `1.0.0-b1` uses only the first role, for all service
    ```
 2. Run `docker compose run --rm migrate`. The services continue to run during this command. Its output must have the line `The edge node uses the role kyberware_edge.` If the command ends with an error, correct `deploy/.env` and run it again.
 3. Run `docker compose up -d`. The short links do not answer until `kyberware-edge` is ready again, usually for some seconds.
-4. **Verification:** Open `https://<your-domain>/readyz`, so that an edge node signs in to PostgreSQL. Then run `docker compose exec -T postgres psql -U kyberware -d kyberware -c "SELECT DISTINCT usename, application_name FROM pg_stat_activity WHERE application_name LIKE 'kyberware-%'"`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values. The application `kyberware-edge` must have the role `kyberware_edge`, and `kyberware-control` must have the role `kyberware_control`.
+4. **Verification:** Open `https://<your-domain>/readyz`, so that an edge node signs in to PostgreSQL. Then run `docker compose exec -T postgres psql -U kyberware -d kyberware -c "SELECT DISTINCT usename, application_name FROM pg_stat_activity WHERE application_name LIKE 'kyberware-%'"`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values. The application `kyberware-edge` must have the role `kyberware_edge`, and `kyberware-control` must have the role `kyberware_control`. The list can also have `kyberware-analytics`: this is a part of the control plane, and it must have the role `kyberware_control` too.
 
 To change one of the two passwords, set the new value in `deploy/.env` and do steps 2 to 4 again. Do step 3 immediately after step 2, because the services still have the old password.
 
