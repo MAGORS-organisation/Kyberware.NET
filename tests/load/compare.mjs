@@ -243,11 +243,13 @@ class EdgeNode {
   }
 }
 
-/** Visits both nodes and returns the cost and the times of each kind of visit. */
-async function measure(nodes) {
+/**
+ * Visits both nodes and returns the cost and the times of each kind of visit. The pause comes before each look at the
+ * counters, because an idle connection of PostgreSQL reports its scans after 10 s.
+ */
+export async function measure(nodes, pause = 12_000) {
   const counters = async () => {
-    // An idle connection of PostgreSQL reports its scans after 10 s.
-    await sleep(12_000);
+    await sleep(pause);
     const both = {};
     for (const node of nodes) both[node.name] = await node.counters();
     return both;

@@ -11,7 +11,7 @@ import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { acceptedFor, compare, judge, KINDS, quantile, report } from './compare.mjs';
+import { acceptedFor, compare, judge, KINDS, measure, quantile, report } from './compare.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '../..');
@@ -90,13 +90,45 @@ test('two measurements must have a regression, and a third one decides when they
     [[slow, equal, equal], []],
     [[equal, slow, equal], []],
     [[slow, dear, equal], []],
+    [[slow, equal, dear], []],
     [[both, dear, dear], ['hot valkey']],
+    [[both, slow, equal], ['hot median']],
     [[both, both], ['hot valkey', 'hot median']],
   ]) {
     const result = await compared(measurements);
     assert.deepEqual(result.regressions, regressions);
     assert.equal(result.measurements.length, measurements.length);
   }
+});
+
+test('a measurement has the cost and the times of each node', async () => {
+  // Each tenth visit takes longer, and a visit to the head needs twice as much of everything but PostgreSQL.
+  const nodeWith = (name, factor, connections = () => '7') => {
+    let visits = 0;
+    return {
+      name,
+      visit: async () => (++visits % 10 ? 1 : 5) * factor,
+      counters: async () => ({
+        connections: connections(visits),
+        valkey: visits * 3 * factor,
+        postgres: visits * 2,
+        allocated: visits * 1000 * factor,
+      }),
+    };
+  };
+  const result = await measure([nodeWith('base', 1), nodeWith('head', 2)], 0);
+  for (const kind of KINDS) {
+    assert.deepEqual(result[kind].base, { valkey: 3, postgres: 2, allocated: 1000 });
+    assert.deepEqual(result[kind].head, { valkey: 6, postgres: 2, allocated: 2000 });
+    assert.equal(result[kind].blocks.length, 12);
+    for (const block of result[kind].blocks) {
+      assert.deepEqual(block, { base: { median: 1, p95: 5 }, head: { median: 2, p95: 10 } });
+    }
+  }
+
+  // A new connection starts to count at zero, so the cost would be too low.
+  const again = measure([nodeWith('base', 1), nodeWith('head', 1, (visits) => `${visits}`)], 0);
+  await assert.rejects(again, /head has no connection to Valkey, or a new one/);
 });
 
 test('an accepted change counts for its base only, and only as far as it goes', () => {
@@ -384,7 +416,6 @@ async function standInNode(t, { dearer = false, status = 302 }) {
       response.end(answers[request.url]());
     } else {
       visits++;
-      for (const end = performance.now() + (dearer ? 0.2 : 0); performance.now() < end; );
       response.writeHead(request.url.startsWith('/zz') ? 404 : status).end();
     }
   });
@@ -423,17 +454,17 @@ async function compareNodes(t, base, head) {
   return { ...ended, text: written('compare.md'), result: JSON.parse(written('compare.json') || 'null') };
 }
 
-test('a complete run finds a more expensive and slower visit', { skip: SKIP }, async (t) => {
+test('a complete run finds a more expensive visit', { skip: SKIP }, async (t) => {
   const { status, stderr, text, result } = await compareNodes(t, {}, { dearer: true });
   assert.equal(status, 1, stderr);
   assert.match(text, /^\*\*Regression\*\* against 1\.0\.0-a3: /);
   for (const kind of KINDS) {
     assert.deepEqual(result.measurements[0][kind].base, { valkey: 3, postgres: 2, allocated: 1000 });
     assert.deepEqual(result.measurements[0][kind].head, { valkey: 4, postgres: 2, allocated: 1500 });
-    for (const [name, found] of [['valkey', true], ['postgres', false], ['allocated', true], ['median', true]]) {
+    // The times are real ones, so the test does not say anything about them.
+    for (const [name, found] of [['valkey', true], ['postgres', false], ['allocated', true]]) {
       assert.equal(result.regressions.includes(`${kind} ${name}`), found, `${kind} ${name}\n\n${text}`);
     }
-    assert.ok(result.measurements[0][kind].blocks.every(({ base }) => base.p95 > base.median));
   }
 });
 
