@@ -136,24 +136,17 @@ internal class StateStore(
         return CachedResolve(link, at)
     }
 
-    /** Remembers a completed resolve. */
-    fun saveResolve(link: DeferredLink, atMillis: Long) = write {
+    /**
+     * Remembers a completed resolve.
+     *
+     * @param withConsent whether the attribution consent was in force for it, see [applyAttribution].
+     */
+    fun saveResolve(link: DeferredLink, atMillis: Long, withConsent: Boolean) = write {
         putBoolean(KEY_RESOLVE_DONE, true)
         putString(KEY_RESOLVE_LINK, json.encodeToString(ResolveResponse.serializer(), link.toWire()))
         putLong(KEY_RESOLVE_AT, atMillis)
+        putBoolean(KEY_RESOLVE_CONSENT, withConsent)
     }
-
-    /**
-     * Deletes what the attribution consent permitted, see [saveConsent]. Writes nothing when there is
-     * nothing to delete, so it is safe to call at each start.
-     */
-    fun clearAttribution() {
-        if (hasMatch || isReferrerAttempted) write { removeAttribution() }
-    }
-
-    /** Whether the stored answer is a match. One that this version cannot read can be a match too. */
-    private val hasMatch: Boolean
-        get() = prefs.contains(KEY_RESOLVE_LINK) && cachedResolve()?.link?.matched != false
 
     /**
      * Removes the answer but not the fact that a resolve happened, so the next resolve asks the engine
@@ -162,15 +155,7 @@ internal class StateStore(
     private fun SharedPreferences.Editor.removeResolve() {
         remove(KEY_RESOLVE_LINK)
         remove(KEY_RESOLVE_AT)
-    }
-
-    /**
-     * Removes a match and the Install Referrer. An answer without a match stays, because it names no
-     * click, and without it the next resolve would send one more request.
-     */
-    private fun SharedPreferences.Editor.removeAttribution() {
-        remove(KEY_REFERRER)
-        if (hasMatch) removeResolve()
+        remove(KEY_RESOLVE_CONSENT)
     }
 
     // -------------------------------------------------------------------------------------------
@@ -222,24 +207,55 @@ internal class StateStore(
     }
 
     /**
-     * Remembers a consent decision. It must carry a timestamp; the caller stamps one.
-     *
-     * The same write deletes what does not agree with the decision, so a process that ends in the middle leaves
-     * the old state or the new one. Without the attribution consent this is a match and the Install Referrer. When
-     * the user gives this consent, it is the answer from before: the engine could not link a click then, not
-     * because there was none.
-     *
-     * @param givesAttribution whether the attribution consent was missing before this decision.
+     * Remembers a consent decision. It must carry a timestamp; the caller stamps one. The same write deletes
+     * what does not agree with the decision, so a process that ends in the middle leaves the old state or the
+     * new one.
      */
-    fun saveConsent(consent: KyberwareConsent, givesAttribution: Boolean = false) {
+    fun saveConsent(consent: KyberwareConsent) {
         val ts = consent.timestampMillis ?: return
         write {
             putBoolean(KEY_CONSENT_ANALYTICS, consent.analytics)
             putBoolean(KEY_CONSENT_ATTRIBUTION, consent.attribution)
             putLong(KEY_CONSENT_TS, ts)
-            if (!consent.attribution) removeAttribution() else if (givesAttribution) removeResolve()
+            applyAttribution(consent.attribution)
         }
     }
+
+    /**
+     * Deletes what does not agree with the consent in force at a start. The application can give a decision only in
+     * its configuration, and then nothing else reports the change.
+     */
+    fun applyConsent(consent: KyberwareConsent) {
+        if (prefs.contains(KEY_RESOLVE_LINK) || isReferrerAttempted) write { applyAttribution(consent.attribution) }
+    }
+
+    /**
+     * - Without the attribution consent, a match and the Install Referrer go. An answer without a match stays, because
+     *   it names no click, and without it the next resolve would send one more request.
+     * - With it, an answer from a time without it goes: the engine could not link a click then, not because there
+     *   was none.
+     */
+    private fun SharedPreferences.Editor.applyAttribution(isGiven: Boolean) {
+        if (isGiven) {
+            if (!hasAnswerWithConsent) removeResolve()
+            return
+        }
+        remove(KEY_REFERRER)
+        // An answer that this version cannot read can be a match too.
+        if (cachedResolve()?.link?.matched != false) removeResolve() else putBoolean(KEY_RESOLVE_CONSENT, false)
+    }
+
+    /**
+     * Whether the attribution consent has been in force since the request of the stored answer. 1.0.0-a1 to 1.0.0-a3
+     * did not note this. A final answer of theirs needs no new question: the engine had the consent, or the time for
+     * a match was over.
+     */
+    private val hasAnswerWithConsent: Boolean
+        get() = if (prefs.contains(KEY_RESOLVE_CONSENT)) {
+            prefs.getBoolean(KEY_RESOLVE_CONSENT, false)
+        } else {
+            cachedResolve()?.link?.let { it.matched || it.isFinal } == true
+        }
 
     /** Forgets everything. Used by tests and when a backup restored another installation's state. */
     fun clear() = write { clear() }
@@ -249,6 +265,7 @@ internal class StateStore(
         const val KEY_RESOLVE_DONE: String = "resolve_done"
         const val KEY_RESOLVE_LINK: String = "resolve_link"
         const val KEY_RESOLVE_AT: String = "resolve_at"
+        const val KEY_RESOLVE_CONSENT: String = "resolve_consent"
         const val KEY_REFERRER: String = "referrer_outcome"
         const val KEY_FIRST_OPEN: String = "first_open_tracked"
         const val KEY_CONSENT_ANALYTICS: String = "consent_analytics"

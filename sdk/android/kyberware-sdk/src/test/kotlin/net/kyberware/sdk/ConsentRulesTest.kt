@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import net.kyberware.sdk.internal.EventQueue
+import net.kyberware.sdk.internal.InstallIdStore
 import net.kyberware.sdk.internal.ReferrerOutcome
 import net.kyberware.sdk.internal.ReferrerSource
 import net.kyberware.sdk.internal.ReferrerStatus
@@ -30,7 +31,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The consent rules of docs/sdk-consent.md. Each SDK has the same cases, with the same numbers. After them come the
- * cases of storage that fails and of [Kyberware.deleteLocalData].
+ * cases of storage that fails, of the logger, and of [Kyberware.deleteLocalData].
  */
 class ConsentRulesTest {
     @TempDir
@@ -72,15 +73,17 @@ class ConsentRulesTest {
     private fun client(
         consent: KyberwareConsent = KyberwareConsent.denied(),
         referrer: ReferrerSource = ReferrerSource { ReferrerOutcome(ReferrerStatus.OK, REFERRER) },
-    ): KyberwareClient = KyberwareClient.create(app, config(consent), referrer)
+        options: KyberwareConfig.Builder.() -> Unit = {},
+    ): KyberwareClient = KyberwareClient.create(app, config(consent, options), referrer)
 
-    private fun config(consent: KyberwareConsent): KyberwareConfig =
-        KyberwareConfig.builder("http://127.0.0.1:${server.port}", "kybsdk_test")
-            .consent(consent)
-            .probabilisticSignals(true)
-            .flushDelayMillis(600_000L)
-            .logLevel(KyberwareLogLevel.OFF)
-            .build()
+    private fun config(consent: KyberwareConsent, options: KyberwareConfig.Builder.() -> Unit = {}): KyberwareConfig =
+        kyberwareConfig("http://127.0.0.1:${server.port}", "kybsdk_test") {
+            consent(consent)
+            probabilisticSignals(true)
+            flushDelayMillis(600_000L)
+            logLevel(KyberwareLogLevel.OFF)
+            options()
+        }
 
     /** What the next process finds. */
     private val stored: StateStore
@@ -122,6 +125,18 @@ class ConsentRulesTest {
         for (member in listOf("claim_code", "login_key", "referrer", "signals")) {
             assertFalse(requests.single().contains(member), "$member in ${requests.single()}")
         }
+    }
+
+    @Test
+    fun rule2_evidenceThatIsNotSent_givesAWarning_andNoFurtherRequest() = runBlocking {
+        val logger = RecordingLogger()
+        val client = client { logger(logger).logLevel(KyberwareLogLevel.WARN) }
+
+        client.resolve(ResolveOptions.claimCode("ACDEFG"))
+        client.resolve(ResolveOptions.loginKey("hashed"))
+
+        assertEquals(2, logger.lines.count { it.contains("no attribution consent") }, "${logger.lines}")
+        assertEquals(1, requests.size, "without the evidence, the stored answer is still the answer")
     }
 
     @Test
@@ -232,6 +247,44 @@ class ConsentRulesTest {
     }
 
     @Test
+    fun rule6_theServerIsAskedAlso_whenTheConsentComesOnlyWithTheConfiguration() = runBlocking {
+        // The decisions of three starts, and the answer to a request without the consent. It is final when the time for
+        // a match is over.
+        val granted = KyberwareConsent.granted()
+        val denied = KyberwareConsent.denied()
+        for ((earlier, noMatch) in listOf(
+            listOf(denied) to NOT_FINAL_NO_MATCH,
+            listOf(denied) to FINAL_NO_MATCH,
+            listOf(granted, denied) to FINAL_NO_MATCH,
+        )) {
+            app = FakeApp(dir)
+            answer = noMatch
+            for (consent in earlier) {
+                assertFalse(client(consent).resolve().matched)
+                app.endProcess()
+            }
+            answer = MATCH
+
+            val client = client(granted)
+
+            assertNull(client.cachedLink, "$earlier $noMatch")
+            assertTrue(client.resolve().matched, "$earlier $noMatch")
+        }
+    }
+
+    @Test
+    fun rule6_anAnswerWithTheConsentStays_soAStartDoesNotAskAgain() = runBlocking {
+        // In the consent mode aggregate_only, each answer is like this one.
+        answer = NOT_FINAL_NO_MATCH
+        client(KyberwareConsent.granted()).resolve()
+        app.endProcess()
+
+        assertFalse(client(KyberwareConsent.granted()).resolve().matched)
+
+        assertEquals(1, requests.size)
+    }
+
+    @Test
     fun rule7_withoutTheAnalyticsConsentNoEventIsKept_andTheWithdrawalDeletesTheEventsThatWait() {
         val client = client()
         client.track(KyberwareEvent.session())
@@ -245,6 +298,34 @@ class ConsentRulesTest {
 
         assertFalse(waiting.contains("session"))
         assertTrue(waiting.contains("link_open"), "an open of a link is not behaviour")
+    }
+
+    @Test
+    fun rule7_anAppCanSwitchItOff() {
+        val client = client { requireAnalyticsConsentForEvents(false) }
+        client.track(KyberwareEvent.session())
+        client.setConsent(KyberwareConsent.granted())
+
+        client.setConsent(KyberwareConsent.denied())
+        assertTrue(waiting.contains("session"), "the withdrawal keeps the event")
+        app.endProcess()
+
+        client { requireAnalyticsConsentForEvents(false) }
+        assertTrue(waiting.contains("session"), "a start without the consent keeps it too")
+    }
+
+    @Test
+    fun rule7_theFirstOpenThatAWithdrawalDeleted_isNotSentLater() = runBlocking {
+        val client = client(KyberwareConsent.granted())
+        client.resolve()
+        assertTrue(waiting.contains("first_open"))
+        client.setConsent(KyberwareConsent.denied())
+        assertEquals("", waiting)
+
+        client.setConsent(KyberwareConsent.granted())
+        client.resolve()
+
+        assertFalse(waiting.contains("first_open"))
     }
 
     @Test
@@ -321,6 +402,31 @@ class ConsentRulesTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // The logger
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun theLoggerCanCallTheSdkFromEachThread() {
+        var started: KyberwareClient? = null
+        val logger = CallingLogger { started?.track(KyberwareEvent.linkOpen("https://links.example.test/aB3xK9pQ")) }
+        val client = client(KyberwareConsent.granted()) { maxQueueSize(1).logLevel(KyberwareLogLevel.DEBUG).logger(logger) }
+        started = client
+        // A folder in the place of the temporary file makes each write of the events fail.
+        assertTrue(File(dir, "net.kyberware.sdk/${EventQueue.FILE_NAME}.tmp/folder").mkdirs())
+
+        client.track(KyberwareEvent.session())
+        client.track(KyberwareEvent.session())
+        app.isDiskFull = true
+        client.setConsent(KyberwareConsent.denied())
+        client.track(KyberwareEvent.session())
+
+        for (line in listOf("event buffer could not be persisted", "event buffer full", "could not be stored", "session dropped")) {
+            assertTrue(logger.lines.any { it.contains(line) }, "$line in ${logger.lines}")
+        }
+        assertEquals(emptyList<String>(), logger.stuck)
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // deleteLocalData
     // ---------------------------------------------------------------------------------------------
 
@@ -331,6 +437,8 @@ class ConsentRulesTest {
         client.track(KyberwareEvent.session())
         val installId = client.installId
         assertEquals(1, app.watchers.size)
+        // An app that has androidx.security keeps the installation ID in this file.
+        app.getSharedPreferences(InstallIdStore.ENCRYPTED_FILE, Context.MODE_PRIVATE).edit().putString("install_id", installId).commit()
 
         client.close()
         assertTrue(KyberwareClient.deleteLocalData(app))
@@ -338,7 +446,9 @@ class ConsentRulesTest {
         client.setConsent(KyberwareConsent.granted())
         client.flush()
         assertThrows<KyberwareException.Configuration> { runBlocking { client.resolve() } }
+        assertThrows<KyberwareException.Configuration> { runBlocking { client.resolveLink(OPEN) } }
 
+        assertNull(client.cachedLink, "an app can still hold the client")
         assertEquals(emptyList<String>(), app.leftovers())
         assertEquals(0, app.watchers.size, "the SDK does not report the opens of links anymore")
         assertNotEquals(installId, client().installId)
@@ -418,6 +528,8 @@ class ConsentRulesTest {
         const val REFERRER = "dl_cid%3DaB3xK9pQ%26utm_source%3Dfb"
         const val MATCH = WireModelsTest.RESOLVE_RESPONSE_LITERAL
         const val FINAL_NO_MATCH = """{"matched":false,"match_type":"none","confidence":0,"params":{},"expires_in":0}"""
+        const val NOT_FINAL_NO_MATCH = """{"matched":false,"match_type":"none","confidence":0,"params":{},"expires_in":2592000}"""
         val NO_MATCH = DeferredLink(matched = false, matchType = MatchType.NONE, confidence = 0.0, expiresIn = 2_592_000)
+        val OPEN = AppLinkOpen(url = "https://links.example.test/aB3xK9pQ", reportedUrl = "https://links.example.test/aB3xK9pQ")
     }
 }

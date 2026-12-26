@@ -10,6 +10,9 @@ import java.util.Calendar
 import java.util.GregorianCalendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /** The install id used by every literal in `tests/Kyberware.ContractTests/Wire/SdkWireContractTests.cs`. */
 internal const val CONTRACT_INSTALL_ID: String = "9f2c1b64-0c3f-4a8e-9c2d-8f4c1f0a77b1"
@@ -35,6 +38,29 @@ internal class RecordingLogger : KyberwareLogger {
 
     override fun log(level: KyberwareLogLevel, message: String, throwable: Throwable?) {
         lines += "$level $message"
+    }
+}
+
+/**
+ * A logger as an application can write it: for each line, it calls the SDK on a different thread and waits for the end of
+ * this call.
+ */
+internal class CallingLogger(private val call: () -> Unit) : KyberwareLogger {
+    val lines = CopyOnWriteArrayList<String>()
+
+    /** The lines at which the call did not end, because the SDK held a lock. */
+    val stuck = CopyOnWriteArrayList<String>()
+
+    /** `true` while a call runs. The lines of the call itself start no further one. */
+    private val isCalling = AtomicBoolean()
+
+    override fun log(level: KyberwareLogLevel, message: String, throwable: Throwable?) {
+        lines += message
+        if (!isCalling.compareAndSet(false, true)) return
+        val other = thread(isDaemon = true) { call() }
+        other.join(3_000L)
+        if (other.isAlive) stuck += message
+        isCalling.set(false)
     }
 }
 

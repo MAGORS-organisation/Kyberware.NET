@@ -30,6 +30,7 @@ import net.kyberware.sdk.internal.PLATFORM_ANDROID
 import net.kyberware.sdk.internal.ReferrerOutcome
 import net.kyberware.sdk.internal.ReferrerSource
 import net.kyberware.sdk.internal.ResolveLinkRequest
+import net.kyberware.sdk.internal.SdkLock
 import net.kyberware.sdk.internal.SdkLog
 import net.kyberware.sdk.internal.SignalsWire
 import net.kyberware.sdk.internal.StateStore
@@ -215,11 +216,12 @@ public class KyberwareClient internal constructor(
     private val resolveLock = Mutex()
 
     /** Guards the consent and everything that depends on it: the stored answer, the referrer and the event gate. */
-    private val consentLock = Any()
+    private val consentLock = SdkLock(log)
 
     /** Grows when the attribution consent is given or withdrawn, so a running resolve can see that it is outdated. */
     private var attributionChanges = 0
 
+    @Volatile
     private var closed = false
     private val openReporter = OpenReporter()
     private val mainHandler: Handler? = try {
@@ -245,17 +247,19 @@ public class KyberwareClient internal constructor(
 
     /**
      * The cached resolve answer, without any request. `null` until the first resolve completes, and again when the user
-     * gave the attribution consent after it, or withdrew this consent and the answer was a match.
+     * gave the attribution consent after it, or withdrew this consent and the answer was a match. Also `null` after
+     * [Kyberware.deleteLocalData].
      */
     public val cachedLink: DeferredLink?
-        get() = state.cachedResolve()?.link
+        // The preferences of a deleted file keep their values in memory.
+        get() = if (closed) null else state.cachedResolve()?.link
 
     private val osVersion: String? = Build.VERSION.RELEASE?.takeIf { it.isNotBlank() }
 
     init {
-        // An earlier start can have stored data under a consent that is not in force anymore: the app passes the
-        // decision with the configuration and never calls setConsent, or the process ended in the middle of a withdrawal.
-        if (!consent.attribution) state.clearAttribution()
+        // An earlier start can have had a different decision: the app passes it with the configuration and never calls
+        // setConsent, or the process ended in the middle of a withdrawal.
+        state.applyConsent(consent)
         clearEventsWithoutConsent()
     }
 
@@ -269,7 +273,9 @@ public class KyberwareClient internal constructor(
      * ([ResolveOptions.hasExplicitEvidence]) while the stored answer is not deterministic. An
      * organic installation is not a failure: the engine answers [MatchType.NONE].
      * Because a match comes back on every later call, route on it only when [cachedLink] was
-     * not already a match before the call.
+     * not already a match before the call. After the user withdraws the attribution consent and agrees again, the same
+     * match comes back while [cachedLink] is `null`. If your app must not act two times on one match, keep a note of
+     * your own.
      *
      * Without the attribution consent, the answer has no match and is not final, and neither the referrer nor the
      * evidence in [options] is sent. The answer is the same when this consent changes while the request runs: call
@@ -308,7 +314,7 @@ public class KyberwareClient internal constructor(
     )
 
     private fun begin(given: ResolveOptions): ResolveStart {
-        val start = synchronized(consentLock) {
+        val start = consentLock.withLock {
             checkOpen()
             // Without attribution consent, a claim code or a login key is no evidence, and it is not sent.
             val evidence = if (consent.attribution) given else ResolveOptions.NONE
@@ -359,21 +365,21 @@ public class KyberwareClient internal constructor(
     private suspend fun referrer(start: ResolveStart): ReferrerOutcome {
         state.referrerOutcome()?.takeIf { it.status.isTerminal }?.let { return it }
         val outcome = referrerSource.read()
-        synchronized(consentLock) { if (start.changes == attributionChanges) state.saveReferrerOutcome(outcome) }
+        consentLock.withLock { if (start.changes == attributionChanges) state.saveReferrerOutcome(outcome) }
         return outcome
     }
 
-    private fun isCurrent(start: ResolveStart): Boolean = synchronized(consentLock) { start.changes == attributionChanges }
+    private fun isCurrent(start: ResolveStart): Boolean = consentLock.withLock { start.changes == attributionChanges }
 
     /**
      * Stores the answer and returns what the application gets. When the consent changed while the request ran, nothing is
      * stored, so the next resolve asks again under the consent that is then in force.
      */
-    private fun keep(answer: DeferredLink?, start: ResolveStart): DeferredLink = synchronized(consentLock) {
+    private fun keep(answer: DeferredLink?, start: ResolveStart): DeferredLink = consentLock.withLock {
         if (answer == null || start.changes != attributionChanges) return NO_MATCH
         val link = permitted(answer, start.consent)
         // An answer without a match is stored as it came: when the engine says that it is final, no later start asks again.
-        state.saveResolve(if (answer.matched) link else answer, clock.nowMillis())
+        state.saveResolve(if (answer.matched) link else answer, clock.nowMillis(), withConsent = start.consent.attribution)
         link
     }
 
@@ -453,7 +459,7 @@ public class KyberwareClient internal constructor(
      * @throws KyberwareException on network, timeout, HTTP and malformed body failures.
      */
     public suspend fun resolveLink(open: AppLinkOpen): DeferredLink = withContext(Dispatchers.IO) {
-        synchronized(consentLock) { checkOpen() }
+        consentLock.withLock { checkOpen() }
         api.resolveLink(
             ResolveLinkRequest(
                 url = open.reportedUrl,
@@ -505,12 +511,12 @@ public class KyberwareClient internal constructor(
      */
     public fun setConsent(consent: KyberwareConsent) {
         val stamped = if (consent.timestampMillis == null) consent.copy(timestampMillis = clock.nowMillis()) else consent
-        synchronized(consentLock) {
+        consentLock.withLock {
             if (closed) return
             val previous = this.consent
             this.consent = stamped
             if (previous.attribution != stamped.attribution) attributionChanges++
-            state.saveConsent(stamped, givesAttribution = !previous.attribution)
+            state.saveConsent(stamped)
             val isWithdrawal = previous.attribution && !stamped.attribution || previous.analytics && !stamped.analytics
             if (isWithdrawal && !state.isWritten) replaceStateFile()
             clearEventsWithoutConsent()
@@ -559,7 +565,7 @@ public class KyberwareClient internal constructor(
     }
 
     /** Queues `first_open` once per installation; a consent drop leaves it for a later chance. */
-    private fun emitFirstOpenOnce(): Unit = synchronized(consentLock) {
+    private fun emitFirstOpenOnce(): Unit = consentLock.withLock {
         if (!state.isFirstOpenTracked && enqueueGated(KyberwareEvent.firstOpen())) state.isFirstOpenTracked = true
     }
 
@@ -567,7 +573,7 @@ public class KyberwareClient internal constructor(
      * Applies the consent gate and buffers the event, both under the lock, so that a withdrawal finds either no event or
      * the buffered one. Returns whether it was buffered.
      */
-    private fun enqueueGated(event: KyberwareEvent): Boolean = synchronized(consentLock) {
+    private fun enqueueGated(event: KyberwareEvent): Boolean = consentLock.withLock {
         if (closed) return false
         if (config.requireAnalyticsConsentForEvents && event.type.requiresAnalyticsConsent && !consent.analytics) {
             log.debug("${event.type.wireName} dropped: no analytics consent")
@@ -582,7 +588,7 @@ public class KyberwareClient internal constructor(
      * callbacks stays, because each of them must still get its one answer.
      */
     internal fun close() {
-        synchronized(consentLock) {
+        consentLock.withLock {
             closed = true
             attributionChanges++
             queue.close()

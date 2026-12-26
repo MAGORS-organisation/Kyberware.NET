@@ -54,7 +54,7 @@ internal class EventQueue(
 ) {
     private val file = File(directory, FILE_NAME)
     private val tmp = File(directory, "$FILE_NAME.tmp")
-    private val lock = Any()
+    private val lock = SdkLock(log)
     private val events = ArrayList<EventWire>()
     private val drainLock = Mutex()
     private var closed = false
@@ -73,10 +73,10 @@ internal class EventQueue(
 
     /** Number of buffered events. */
     val size: Int
-        get() = synchronized(lock) { events.size }
+        get() = lock.withLock { events.size }
 
     /** A copy of the buffered events, oldest first. */
-    fun snapshot(): List<EventWire> = synchronized(lock) { ArrayList(events) }
+    fun snapshot(): List<EventWire> = lock.withLock { ArrayList(events) }
 
     /**
      * Buffers one event and schedules a flush. Drops the oldest event when the buffer is full.
@@ -84,7 +84,7 @@ internal class EventQueue(
     fun enqueue(event: KyberwareEvent) {
         try {
             val wire = event.toWire(clock.nowMillis())
-            synchronized(lock) {
+            lock.withLock {
                 if (closed) return
                 while (events.size >= maxSize) {
                     events.removeAt(0)
@@ -117,7 +117,7 @@ internal class EventQueue(
      * the file can belong to a new queue. Used when the data of the SDK is deleted.
      */
     fun close() {
-        synchronized(lock) {
+        lock.withLock {
             events.clear()
             persistLocked()
             closed = true
@@ -127,7 +127,7 @@ internal class EventQueue(
 
     /** Drops queued behavioural events while keeping first-party `link_open` events. */
     fun clearBehavioural() {
-        synchronized(lock) {
+        lock.withLock {
             if (!events.removeAll { it.type != "link_open" }) return
             // A file that cannot be replaced still has the dropped events, so it must not stay.
             if (!persistLocked()) file.delete()
@@ -156,7 +156,7 @@ internal class EventQueue(
         if (!drainLock.tryLock()) return
         try {
             while (true) {
-                val batch = synchronized(lock) { ArrayList(events.take(MAX_EVENTS_PER_BATCH)) }
+                val batch = lock.withLock { ArrayList(events.take(MAX_EVENTS_PER_BATCH)) }
                 if (batch.isEmpty()) return
                 try {
                     sender(batch)
@@ -206,7 +206,7 @@ internal class EventQueue(
     }
 
     private fun removeDelivered(batch: List<EventWire>) {
-        synchronized(lock) {
+        lock.withLock {
             // The batch was a prefix of the buffer by identity. Since then enqueue may have appended,
             // and evicted from the front on overflow, so what is left of the batch is still a prefix,
             // minus the evicted head: skip a member that is gone instead of stopping at it.
@@ -218,7 +218,7 @@ internal class EventQueue(
     }
 
     private fun load() {
-        synchronized(lock) {
+        lock.withLock {
             if (!file.exists()) return
             try {
                 val text = file.readText(Charsets.UTF_8)

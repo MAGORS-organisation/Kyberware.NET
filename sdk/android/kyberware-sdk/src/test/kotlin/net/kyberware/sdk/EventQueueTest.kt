@@ -16,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir
 import net.kyberware.sdk.internal.EventQueue
 import net.kyberware.sdk.internal.EventWire
 import net.kyberware.sdk.internal.MAX_EVENTS_PER_BATCH
+import net.kyberware.sdk.internal.SdkLog
 import java.io.File
 import kotlin.random.Random
 
@@ -262,6 +263,33 @@ class EventQueueTest {
 
         assertEquals(listOf("link_open"), queue.snapshot().map { it.type })
         assertFalse(File(dir, EventQueue.FILE_NAME).exists())
+    }
+
+    @Test
+    fun theLoggerRunsWithoutTheLockOfTheQueue() = runTest {
+        lateinit var queue: EventQueue
+        val logger = CallingLogger { queue.size }
+        queue = EventQueue(
+            directory = dir,
+            maxSize = 1,
+            flushDelayMillis = 60_000L,
+            // One more event waits after the delivery, so the queue writes the file again.
+            sender = { batch -> if (batch.single().type == "session") queue.enqueue(KyberwareEvent.custom("next")) },
+            scope = this,
+            log = SdkLog(KyberwareLogLevel.WARN, logger),
+            clock = clock,
+        )
+        // A folder in the place of the temporary file makes each write fail.
+        assertTrue(File(dir, "${EventQueue.FILE_NAME}.tmp/folder").mkdirs())
+        queue.enqueue(KyberwareEvent.session())
+        assertEquals(listOf("event buffer could not be persisted"), logger.lines)
+
+        queue.flush()
+        advanceUntilIdle()
+
+        assertTrue(logger.lines.any { it.startsWith("event buffer full") }, "${logger.lines}")
+        assertTrue(logger.lines.size > 3, "the write after the delivery failed too: ${logger.lines}")
+        assertEquals(emptyList<String>(), logger.stuck)
     }
 
     @Test

@@ -5,7 +5,8 @@ package net.kyberware.sdk
  *
  * A plain `resolve()` happens once per installation and its result is persisted. A call
  * that carries new evidence is a new question and goes to the server again, unless a
- * deterministic match is already stored.
+ * deterministic match is already stored. Without the attribution consent, the SDK does not send
+ * the evidence, and the call is the same as a plain one.
  *
  * @property claimCode the six characters the user read off the interstitial page and typed in
  * (S3). Normalised like the server does: whitespace and hyphens removed, upper cased.
