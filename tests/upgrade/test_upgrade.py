@@ -309,6 +309,7 @@ class ProcedureTests(unittest.TestCase):
         self.lines: list[str] = []
         for target, value in {
             "installation.Compose.command": self.record,
+            "installation.Helm.command": self.record,
             "installation.wait_for": lambda *_: "",
             "installation.git_show": lambda *_: README.read_text(encoding="utf-8"),
             "installation.print": lambda *_, **__: None,
@@ -375,6 +376,43 @@ class ProcedureTests(unittest.TestCase):
         found.restore(Readme(README), "1.0.0")
         self.assertIn("docker compose up -d --wait postgres", self.lines)
         self.assertEqual(self.lines[-1], "docker compose up -d")
+
+    def helm(self) -> installation.Helm:
+        found = installation.Helm(self.work, cluster="t", https_port=2)
+        found.trust = lambda: None  # type: ignore[method-assign]
+        found.verify = lambda *_: None  # type: ignore[method-assign]
+        found._follow_logs = lambda: None  # type: ignore[method-assign]
+        found._secrets = {"owner_key": "k", "master_secret": "m", "edge_secret": "e"}
+        return found
+
+    def test_upgrade_with_helm(self) -> None:
+        self.helm().upgrade(Readme(README), "9.9.9")
+        self.assertTrue(
+            self.lines[-1].startswith(
+                "helm upgrade kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 9.9.9 \\\n"
+            )
+        )
+        self.assertNotIn("bootstrapOwnerKey", self.lines[-1])
+
+    def test_a_chart_that_is_not_published_is_the_packaged_one(self) -> None:
+        (self.work / "kyberware-9.9.9.tgz").write_bytes(b"")
+        self.helm().upgrade(Readme(README), "9.9.9")
+        self.assertIn(f"helm upgrade kyberware {self.work / 'kyberware-9.9.9.tgz'}", self.lines[-1])
+
+    def test_go_back_with_helm_takes_the_last_superseded_revision(self) -> None:
+        history = "\n".join(
+            [
+                "REVISION\tUPDATED\tSTATUS\tCHART\tAPP VERSION\tDESCRIPTION",
+                "1\tx\tsuperseded\tc\t1.0.0\tInstall complete",
+                "2\tx\tsuperseded\tc\t1.0.0\tUpgrade complete",
+                "3\tx\tfailed\tc\t1.0.0\tUpgrade failed",
+                "4\tx\tdeployed\tc\t9.9.9\tUpgrade complete",
+            ]
+        )
+        found = self.helm()
+        found.command = lambda line, **_: self.lines.append(line) or history  # type: ignore[method-assign]
+        found.go_back(Readme(README), "1.0.0")
+        self.assertEqual(self.lines[-1], "helm rollback kyberware 2 --wait --timeout 20m")
 
 
 if __name__ == "__main__":

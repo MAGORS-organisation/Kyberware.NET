@@ -1,4 +1,4 @@
-"""The installation with Docker Compose that README.md describes, with the steps of an operator."""
+"""The two ways to run Kyberware that README.md describes, with the steps of an operator: Docker Compose and Helm."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ OWN_SETTINGS = {
 }
 
 
-# As the superuser. One line for each row, with | between the values.
+# As the superuser of both ways. One line for each row, with | between the values.
 PSQL = ("psql", "-U", "kyberware", "-v", "ON_ERROR_STOP=1", "-qAtF", "|")
 
 
@@ -148,11 +148,12 @@ class Answer:
 
 
 class Installation:
-    """What the checks need."""
+    """What the checks need, the same for Compose and Helm."""
 
     work: Path
     port: int
     context: ssl.SSLContext
+    migrated = True  # The last move ran the migration bundle. With Compose, `docker compose up -d` always does.
 
     def save(self, name: str, text: str) -> None:
         """A file for the person who reads a failure. The workflow keeps the folder `report`, so no secret goes there."""
@@ -633,3 +634,322 @@ class Compose(Installation):
     def remove(self) -> None:
         if (self.deploy / "docker-compose.yml").exists():
             self.command("docker compose down --volumes --remove-orphans")
+
+
+class Helm(Installation):
+    """README.md, Option B, in a kind cluster, with a PostgreSQL that does not belong to the chart."""
+
+    REGISTRY = f"oci://ghcr.io/{OWNER}/charts/kyberware"
+
+    def __init__(self, work: Path, *, cluster: str, https_port: int) -> None:
+        self.work, self.port, self._cluster = work, https_port, cluster
+        self._env = {"KUBECONFIG": str(work / "kubeconfig")}
+        self._days, self._tag, self.release = 90, "", ""
+        self._secrets: dict[str, str] = {}
+        self._followers: list[subprocess.Popen] = []
+
+    def command(self, line: str, **options) -> str:
+        return run(line, cwd=self.work, env={**self._env, **self._secrets}, **options)
+
+    # ---- the commands of an operator -----------------------------------------------------------
+
+    def _write_values(self) -> None:
+        text = (Path(__file__).parent / "kind/my-values.yaml").read_text(encoding="utf-8")
+        for service, settings in OWN_SETTINGS.items():
+            text = text.replace(
+                f"@{service.upper()}@", "\n".join(f'      {name}: "{value}"' for name, value in settings.items())
+            )
+        text = text.replace("@TAG@", self._tag).replace("@DAYS@", str(self._days))
+        (self.work / "my-values.yaml").write_text(text, encoding="utf-8", newline="\n")
+
+    def _chart(self, line: str, release: str) -> str:
+        """The command of README.md with the chart of `release`. A chart that is not published comes from the working tree."""
+        published = re.compile(re.escape(self.REGISTRY) + r" --version \S+")
+        if not published.search(line):
+            raise CommandFailed(f"the command does not install {self.REGISTRY}: {line}")
+        packaged = self.work / f"kyberware-{release}.tgz"
+        chart = str(packaged) if packaged.exists() else f"{self.REGISTRY} --version {release}"
+        return published.sub(lambda _: chart, line)
+
+    def package_tree(self, release: str) -> None:
+        """As the job `helm` of .github/workflows/release.yml makes the chart."""
+        copy = self.work / "chart"
+        shutil.copytree(ROOT / "deploy/helm/kyberware", copy, dirs_exist_ok=True)
+        self.command(
+            f"helm dependency update {copy} && helm package {copy} --version {release} --app-version {release} --destination {self.work}"
+        )
+
+    def prepare(self, images: list[str]) -> None:
+        here = Path(__file__).parent
+        self.command(
+            f"kind create cluster --name {self._cluster} --image {KIND_NODE} --config {here / 'kind/cluster.yaml'} --wait 120s"
+        )
+        if images:
+            self.command(f"kind load docker-image {' '.join(images)} --name {self._cluster}")
+        # README.md permits PostgreSQL 16 or later. The Compose stack has 19, so this test takes the oldest one.
+        stores = (ROOT / ".github/helm/stores.yaml").read_text(encoding="utf-8")
+        assert "image: postgres:19-alpine" in stores
+        (self.work / "stores.yaml").write_text(
+            stores.replace("image: postgres:19-alpine", "image: postgres:16-alpine"), encoding="utf-8", newline="\n"
+        )
+        self.command(f"kubectl apply -f stores.yaml -f {here / 'kind/front.yaml'}")
+        for target in ("deploy/kyberware-postgres", "deploy/kyberware-valkey", "deploy/front -n ingress-nginx"):
+            self.command(f"kubectl rollout status {target} --timeout=180s")
+        # A managed PostgreSQL gives the operator no superuser. The user of the chart owns the database, and nothing more.
+        self.command(
+            "kubectl exec -i deploy/kyberware-postgres -- psql -U kyberware -v ON_ERROR_STOP=1",
+            stdin="CREATE ROLE operator LOGIN PASSWORD 'kind-ci-postgres';\nCREATE DATABASE links OWNER operator;\n",
+        )
+
+    def install(self, release: str) -> None:
+        self.release = self._tag = release
+        old = self.work / "README.md"
+        old.write_text(git_show(release, "README.md"), encoding="utf-8", newline="\n")
+
+        def generate(step: Step) -> None:
+            block = step.commands[0]
+            values = self.command(block + '\nprintf "%s\\n" "$owner_key" "$master_secret" "$edge_secret"').split()
+            hide(*values)
+            self._secrets = dict(zip(("owner_key", "master_secret", "edge_secret"), values))
+            self.owner_key = values[0]
+
+        def verify(step: Step) -> None:
+            self.command(step.command("kubectl get pods"))
+            wait_for(  # `helm install` of README.md has no --wait, so the images are not in the cluster yet
+                self.pods,
+                lambda rows: len(rows) == 4 and all(state == "ready" for _, _, state in rows),
+                240,
+                "a pod is not ready",
+            )
+            if "1" != self.command("kubectl get job kyberware-migrate -o jsonpath='{.status.succeeded}'"):
+                raise CommandFailed("the migration job did not complete")
+            self.trust()
+            wait_for(
+                lambda: self.status("/healthz"),
+                lambda status: status == 200,
+                60,
+                "/healthz does not answer 200",
+            )
+
+        play(
+            Readme(old).steps("Option B: Kubernetes (Helm)"),
+            [
+                ("Create `my-values.yaml`", lambda _: self._write_values()),
+                ("Generate a bootstrap owner key", generate),
+                ("Install the chart", lambda step: self._helm(self._chart(step.command("helm install"), release))),
+                ("**Verification:**", verify),
+            ],
+        )
+
+    def upgrade(self, readme: Readme, release: str) -> None:
+        def back_up(_: Step) -> None:
+            self.command("kubectl exec deploy/kyberware-postgres -- pg_dump -U kyberware -Fc links > kyberware.dump")
+
+        def remove_tags(_: Step) -> None:
+            self._tag = ""
+            self._write_values()
+
+        self._follow_logs()
+        self.migrated = True
+        play(
+            readme.steps("Upgrade a Helm Installation"),
+            [
+                ("Back up your external PostgreSQL server", back_up),
+                ("In every values file that has them, set `image.edge.tag`", remove_tags),
+                (
+                    "Set the shell variables `master_secret` and `edge_secret`",
+                    lambda _: self._secrets.pop("owner_key", None),
+                ),
+                (
+                    "Run `helm upgrade`",
+                    lambda step: self._helm(self._chart(step.command("helm upgrade kyberware"), release)),
+                ),
+                ("**Verification:**", lambda step: self.verify(step, release)),
+            ],
+        )
+
+    def go_back(self, readme: Readme, release: str) -> None:
+        def find(step: Step) -> None:
+            history = self.command(step.command("helm history")).splitlines()
+            names, *rows = [[cell.strip() for cell in line.split("\t")] for line in history]
+            version, status = names.index("APP VERSION"), names.index("STATUS")
+            found = [row[0] for row in rows if row[version] == release and row[status] == "superseded"]
+            if not found:
+                raise CommandFailed("helm history has no superseded revision of " + release + "\n" + "\n".join(history))
+            self._revision = found[-1]
+
+        self._follow_logs()
+        self.migrated = False  # README.md: "The migration job does not run."
+        play(
+            readme.steps("Go Back to the Previous Release", "Helm"),
+            [
+                ("Run `helm history kyberware`", find),
+                (
+                    "Run `helm rollback kyberware <revision>",
+                    lambda step: self._helm(step.command("helm rollback").replace("<revision>", self._revision)),
+                ),
+                (
+                    "**Verification:** Do the last step of [Upgrade a Helm Installation]",
+                    lambda _: self.verify(readme.steps("Upgrade a Helm Installation")[-1], release),
+                ),
+            ],
+        )
+
+    def _helm(self, line: str) -> None:
+        started = time.monotonic()
+        try:
+            self.command(line, timeout=1500)
+        except CommandFailed as error:
+            seen = self.command(
+                "kubectl get pods,jobs -o wide; kubectl get events --sort-by=.lastTimestamp | tail -20; "
+                "kubectl logs job/kyberware-migrate --tail 40; kubectl logs -l app.kubernetes.io/component=control --tail 30",
+                check=False,
+            )
+            raise CommandFailed(f"{error}\n--- the cluster:\n{seen[-6000:]}") from None
+        print(f"      {time.monotonic() - started:.0f} s", flush=True)
+
+    def verify(self, step: Step, release: str) -> None:
+        def current() -> bool:
+            lines = self.command(step.command("kubectl get pods")).splitlines()[1:]
+            ours = [line.split()[1] for line in lines if "/kyberware-" in line and "migrate" not in line]
+            return len(ours) == 4 and all(image.endswith(f":{release}") for image in ours)
+
+        wait_for(current, bool, 90, f"a pod does not have the image of {release}")
+        wait_for(
+            self.pods,
+            lambda rows: len(rows) == 4 and all(state == "ready" for _, _, state in rows),
+            60,
+            "a pod is not ready",
+        )
+        wait_for(
+            lambda: self.status("/healthz"),
+            lambda status: status == 200,
+            40,
+            "/healthz does not answer 200",
+        )
+        self.release = release
+
+    # ---- what the checks need ------------------------------------------------------------------
+
+    def trust(self) -> None:
+        path = "/data/caddy/pki/authorities/local/root.crt"
+        certificate = wait_for(
+            lambda: self.command(f"kubectl exec -n ingress-nginx deploy/front -- cat {path}", check=False),
+            lambda text: "END CERTIFICATE" in text,
+            60,
+            "Caddy has no certificate authority",
+        )
+        (self.work / "ca.crt").write_text(certificate, encoding="utf-8", newline="\n")
+        self.context = ssl.create_default_context(cadata=certificate)
+
+    def pods(self) -> list[tuple[str, str, str]]:
+        items = json.loads(
+            self.command("kubectl get pods -l 'app.kubernetes.io/component in (edge, control)' -o json")
+        )["items"]
+        return [
+            (
+                item["metadata"]["labels"]["app.kubernetes.io/component"],
+                item["spec"]["containers"][0]["image"],
+                (
+                    "ready"
+                    if any(c["type"] == "Ready" and c["status"] == "True" for c in item["status"].get("conditions", []))
+                    and "deletionTimestamp" not in item["metadata"]
+                    else "stopping" if "deletionTimestamp" in item["metadata"] else "not ready"
+                ),
+            )
+            for item in items
+        ]
+
+    def sql(self, query: str) -> str:
+        server = ["kubectl", "exec", "-i", "deploy/kyberware-postgres", "--"]
+        return run([*server, *PSQL, "-d", "links", "-f", "-"], env=self._env, stdin=query).strip()
+
+    def inside(self, service: str, command: list[str], node: int = 1) -> str:
+        pods = sorted(self.command(f"kubectl get pods -l app.kubernetes.io/component={service} -o name").split())
+        return run(["kubectl", "exec", pods[node - 1], "--", *command], env=self._env)
+
+    def restart_control(self) -> None:
+        self.command(
+            "kubectl rollout restart deploy/kyberware-control && kubectl rollout status deploy/kyberware-control --timeout=180s"
+        )
+        wait_for(
+            self.pods,
+            lambda rows: len(rows) == 4 and all(state == "ready" for _, _, state in rows),
+            120,
+            "a pod is not ready",
+        )
+
+    def set_rotation_days(self, days: int) -> None:
+        self._days = days
+        self._write_values()
+        self._helm(
+            f'helm upgrade kyberware {self.REGISTRY} --version {self.release} -f my-values.yaml --set secrets.masterSecret="$master_secret" '
+            '--set secrets.edgeSecret="$edge_secret" --set secrets.bootstrapOwnerKey="$owner_key" --wait --timeout 10m'
+        )
+
+    def _follow_logs(self) -> None:
+        """The logs of the pods that the move removes. Kubernetes deletes them with the pod."""
+        for name in self.command(
+            "kubectl get pods -l 'app.kubernetes.io/component in (edge, control)' -o name"
+        ).split():
+            file = (self.work / f"old-{name.split('/')[1]}.log").open("w", encoding="utf-8")
+            self._followers.append(
+                subprocess.Popen(
+                    ["kubectl", "logs", "-f", "--since=1s", name],
+                    stdout=file,
+                    stderr=subprocess.STDOUT,
+                    env={**os.environ, **self._env},
+                )
+            )
+
+    def logs(self, service: str, since: float) -> str:
+        if service == "postgres":
+            return self.command(f"kubectl logs deploy/kyberware-postgres --since={int(time.time() - since) + 1}s")
+        if service == "migrate":
+            return self.command("kubectl logs job/kyberware-migrate")
+        new = self.command(
+            f"kubectl logs -l app.kubernetes.io/component={service} --since={int(time.time() - since) + 1}s --tail=-1"
+        )
+        old = [
+            path.read_text(encoding="utf-8", errors="replace")
+            for path in self.work.glob(f"old-kyberware-{service}-*.log")
+            if path.stat().st_mtime >= since
+        ]
+        return "\n".join([new, *old])
+
+    def host_address(self) -> str:
+        found = run(
+            ["docker", "network", "inspect", "kind", "-f", "{{range .IPAM.Config}}{{.Gateway}} {{end}}"]
+        ).split()
+        return next(address for address in found if ":" not in address)
+
+    @property
+    def removal(self) -> str:
+        return f"kind delete cluster --name {self._cluster}, and delete {self.work}"
+
+    def keep_logs(self) -> None:
+        self.keep_sessions()
+        self.save(
+            "cluster.txt",
+            self.command(
+                "kubectl get pods,jobs,deploy,networkpolicy -A -o wide; kubectl get events --sort-by=.lastTimestamp; "
+                "kubectl describe pods; helm history kyberware",
+                check=False,
+            ),
+        )
+        for name in self.command("kubectl get pods -o name", check=False).split():
+            self.save(
+                f"{name.split('/')[1]}.log",
+                self.command(f"kubectl logs {name} --all-containers --timestamps", check=False),
+            )
+        for path in self.work.glob("old-*.log"):
+            self.save(path.name, path.read_text(encoding="utf-8", errors="replace"))
+
+    def remove(self) -> None:
+        for follower in self._followers:
+            follower.terminate()
+        self.command(f"kind delete cluster --name {self._cluster}")
+
+
+# kind v0.33.0 and its node image, as in .github/workflows/helm.yml.
+KIND_NODE = "kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d"

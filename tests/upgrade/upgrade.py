@@ -7,16 +7,19 @@ still there, that short links, apps, keys and webhooks behave as before, and tha
 README.md in this folder says what the tests need when you change a procedure, a setting, a route or the database.
 
     python3 tests/upgrade/upgrade.py compose --from 1.0.0-a3 --build
+    python3 tests/upgrade/upgrade.py helm    --from 1.0.0-a3
     python3 tests/upgrade/upgrade.py plan
 
 compose  Option A of README.md with the tag of the old release: PostgreSQL 19, two edge nodes, one control plane. When
          --from is the new version itself, only its first start.
+helm     Option B with the published chart of the old release, in a kind cluster: PostgreSQL 16, two pods of each service.
 plan     The versions for .github/workflows/upgrade.yml, as lines for GITHUB_OUTPUT.
 
 Without --to, the new version is this working tree. Its images must be on this computer: --build makes them. You need
 Linux (WSL 2 is enough) with Docker Engine: the containers reach the receiver of the webhooks at the address of the Docker
-network. You also need Python 3.12, bash, git with the tags of the releases, and openssl.
-Nothing leaves the computer except the downloads of the published images and CLI clients. The ports are
+network. You also need Python 3.12, bash, git with the tags of the releases, and openssl, and for `helm` also helm, kubectl
+and kind.
+Nothing leaves the computer except the downloads of the published images, charts and CLI clients. The ports are
 127.0.0.1:18088 and 127.0.0.1:18443. --keep leaves the installation running, and the end of the log says how to remove it.
 """
 
@@ -40,12 +43,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from clients import Clients
 from data import Checks, Data
 from hooks import Receiver
-from installation import OWNER, ROOT, CommandFailed, Compose, Installation, run, tree_version
+from installation import OWNER, ROOT, CommandFailed, Compose, Helm, Installation, run, tree_version
 from readme import ProcedureChanged, Readme
 
 NAME = "kyberware-upgrade-test"
-# The longest time without an answer for a visitor, in seconds. README.md says "usually for some seconds" for Compose.
-LONGEST_BREAK = {Compose: 60.0}
+# The longest time without an answer for a visitor, in seconds. README.md says "usually for some seconds" for Compose. In
+# Kubernetes, the old pods serve until the new ones are ready.
+LONGEST_BREAK = {Compose: 60.0, Helm: 2.0}
 
 # A release whose services cannot use the database of this version, and where CHANGELOG.md says so. Its way back is the backup
 # from before the upgrade. The newest release never belongs here: in Kubernetes its pods serve while the migration runs.
@@ -111,6 +115,12 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
 
     phase(f"install {old}")
     started = time.time()
+    if isinstance(installation, Helm):
+        if new == tree_version():
+            installation.package_tree(new)
+        installation.prepare(
+            [f"ghcr.io/{OWNER}/kyberware-{name}:{new}" for name in ("edge", "control")] if new.endswith("-dev") else []
+        )
     installation.install(old)
     data = Data(installation, receiver, checks)
     data.seed(old)
@@ -196,7 +206,7 @@ def report(options: argparse.Namespace, checks: Checks, problem: str | None) -> 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("way", choices=["compose", "plan"])
+    parser.add_argument("way", choices=["compose", "helm", "plan"])
     parser.add_argument("--from", dest="old", default="", help="a published release, the newest one by default")
     parser.add_argument("--to", dest="new", default="", help="a published release, this working tree by default")
     parser.add_argument("--build", action="store_true", help="first build both images from this working tree")
@@ -225,9 +235,15 @@ def main() -> int:
     if options.build:
         build(options.new)
     options.old = options.old or releases(1)[0]
+    if options.way == "helm" and options.old == tree_version():
+        parser.error("helm: --from must be a release with a published chart")
     work = (options.work or Path(tempfile.mkdtemp(prefix="kyberware-upgrade-"))).resolve()
     work.mkdir(parents=True, exist_ok=True)
-    installation = Compose(work, project=NAME, http_port=18088, https_port=18443, subnet="172.28.44.0/24")
+    installation: Installation = (
+        Helm(work, cluster=NAME, https_port=18443)
+        if options.way == "helm"
+        else Compose(work, project=NAME, http_port=18088, https_port=18443, subnet="172.28.44.0/24")
+    )
     checks, receiver, problem = Checks(), Receiver(), None
     try:
         upgrade(options, installation, checks, receiver)

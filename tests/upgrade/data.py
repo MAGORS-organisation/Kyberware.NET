@@ -686,9 +686,10 @@ class Data:
         for service in ("edge", "control"):
             bad = errors_in(self.on.logs(service, self.started))
             self.check(not bad, f"the log of {service} has no error", bad)
-        # The migration bundle writes no levels. This is its last word when each migration is applied.
-        log = self.on.logs("migrate", self.started).strip()
-        self.check(log.endswith("\nDone."), "the log of migrate ends with Done.", log[-600:])
+        if self.on.migrated:
+            # The migration bundle writes no levels. This is its last word when each migration is applied.
+            log = self.on.logs("migrate", self.started).strip()
+            self.check(log.endswith("\nDone."), "the log of migrate ends with Done.", log[-600:])
         self.on.sql(f"do $$ begin raise log 'upgrade test, move {self.run}'; end $$")
         lines = self.on.logs("postgres", self.started).splitlines()
         assert any(f"LOG:  upgrade test, move {self.run}" in line for line in lines), "PostgreSQL has a different log"

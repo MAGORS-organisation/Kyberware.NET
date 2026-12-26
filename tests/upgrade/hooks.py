@@ -84,7 +84,7 @@ def signature_problem(delivery: Delivery, secret: str, key_set: dict) -> str | N
 
 
 def ed25519_is_valid(x: str, message: bytes, signature: bytes) -> bool:
-    """Python has no Ed25519, and openssl is on each Linux computer."""
+    """Python has no Ed25519, and openssl is on each computer that can do the Helm steps of README.md."""
     raw = base64.urlsafe_b64decode(x + "=" * (-len(x) % 4))
     der = bytes.fromhex("302a300506032b6570032100") + raw
     with tempfile.TemporaryDirectory() as folder:
