@@ -192,8 +192,8 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
 
             Assert.True(lost.Commits > 0, "PostgreSQL stored the tenant, and the control plane did not get the answer.");
             Assert.Equal((1L, 1L), await TenantsAndKeysAsync(Database));
-            string generated = (await File.ReadAllTextAsync(path, Ct)).Trim();
-            Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/api-keys", ControlCredentials.FromToken(generated, Guid.Empty)));
+            ControlCredentials generated = ControlCredentials.FromToken((await File.ReadAllTextAsync(path, Ct)).Trim(), Guid.Empty);
+            Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/api-keys", generated));
         }
         finally
         {
