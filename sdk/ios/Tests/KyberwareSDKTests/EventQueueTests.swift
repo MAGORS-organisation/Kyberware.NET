@@ -253,14 +253,17 @@ final class EventQueueTests: XCTestCase {
             KyberwareLog.setSink(nil)
             KyberwareLog.level = level
         }
-        let returned = expectation(description: "the lock of the queue is free while the sink runs")
+        let hasReturned = Locked(false)
 
-        DispatchQueue.global().async {
+        // On a thread of its own, because a lock that the sink waits for would stop the test here.
+        Thread.detachNewThread {
             queue.enqueue(.session())
-            returned.fulfill()
+            hasReturned.withLock { $0 = true }
         }
 
-        wait(for: [returned], timeout: 5)
+        let deadline = Date().addingTimeInterval(5)
+        while !hasReturned.current, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertTrue(hasReturned.current, "the lock of the queue must be free while the sink runs")
         XCTAssertEqual(counts.current, [1])
     }
 
