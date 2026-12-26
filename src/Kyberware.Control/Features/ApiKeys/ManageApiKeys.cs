@@ -123,7 +123,18 @@ public static class ManageApiKeys
 
         List<string> scopes = [];
 
-        foreach (string scope in request.Scopes)
+        // Without scopes, a key can do all that its role permits. A client that sends null by mistake must not get
+        // that. An absent member and an empty list say it on purpose.
+        if (request.Scopes is null)
+        {
+            errors["scopes"] =
+            [
+                "The value cannot be null. Leave the member out, or send an empty list, for a key that can do all "
+                + "that its role permits.",
+            ];
+        }
+
+        foreach (string scope in request.Scopes ?? [])
         {
             string candidate = scope?.Trim().ToLowerInvariant() ?? string.Empty;
 

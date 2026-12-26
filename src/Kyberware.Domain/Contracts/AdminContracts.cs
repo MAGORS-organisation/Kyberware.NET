@@ -1,5 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
-
 using System.Collections.ObjectModel;
 
 namespace Kyberware.Domain.Contracts;
@@ -50,9 +48,9 @@ public sealed record CreateApiKeyRequest
     /// <summary>Role: <c>owner</c>, <c>admin</c>, <c>editor</c> or <c>viewer</c>.</summary>
     public required string Role { get; init; }
 
-    /// <summary>Optional narrower scopes within the role.</summary>
-    [AllowNull]
-    public IReadOnlyList<string> Scopes { get; init => field = value ?? []; } = [];
+    /// <summary>Optional narrower scopes within the role. Without this member, the key can do all that its role permits,
+    /// but never more than the credential that issues it. <c>null</c> is refused.</summary>
+    public IReadOnlyList<string> Scopes { get; init; } = [];
 
     /// <summary>Expiry instant. Keys without one never expire, which is discouraged.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
@@ -215,7 +213,11 @@ public sealed record WebhookPayload
     public IReadOnlyDictionary<string, string> Data { get; init; } = ReadOnlyDictionary<string, string>.Empty;
 }
 
-/// <summary>Body of <c>POST /api/v1/abuse-reports</c>. Public and rate limited.</summary>
+/// <summary>Body of <c>POST /abuse-reports</c>. Public and rate limited.</summary>
+/// <remarks>
+/// The bodies of the management API refuse an unknown member. This one ignores it: a notice with one member too many is
+/// still a notice.
+/// </remarks>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 public sealed record CreateAbuseReportRequest
 {

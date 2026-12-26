@@ -1,6 +1,4 @@
-using Kyberware.Persistence.Paging;
 using System.Text.Json;
-
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
 using Kyberware.Domain.Links;
@@ -8,6 +6,7 @@ using Kyberware.Domain.Ports;
 using Kyberware.Domain.Privacy;
 using Kyberware.Domain.Routing;
 using Kyberware.Domain.Serialization;
+using Kyberware.Persistence.Paging;
 using Kyberware.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 

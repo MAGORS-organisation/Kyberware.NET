@@ -1,6 +1,6 @@
-using Kyberware.Persistence.Paging;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
+using Kyberware.Persistence.Paging;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
