@@ -10,9 +10,9 @@
 //   p(95) < 25 ms and p(99) < 50 ms on the steady scenario
 //   http_req_failed rate < 0.001 across the whole run
 //
-// `-e SPIKE=off` leaves the spike out, for a machine that cannot generate it. A standard GitHub runner (4 vCPU) starts
-// one of six to one of three arrivals of the spike too late, so its latency is then the one of the generator. Only a
-// pre-release can go out without the spike: release.yml stops a plain release that has no machine for it.
+// `-e SPIKE=off` leaves the spike out, for a machine that cannot generate it. A standard GitHub runner (4 vCPU) could
+// not start one of six to one of three arrivals of the spike on time, so its latency was the one of the generator. Only
+// a pre-release can go out without the spike: release.yml stops a plain release that has no machine for it.
 //
 // These budgets find a disaster. compare.sh finds a redirect that became slower than in the previous release.
 //

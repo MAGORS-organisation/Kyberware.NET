@@ -3,9 +3,9 @@
 // Kyberware — compares a visit of a short link at two edge nodes: the one of the previous release (base) and the one
 // of this tree (head). compare.sh starts the two and runs this program.
 //
-// The budgets of resolve.js are more than ten times above what a redirect needs, and two rented machines differ by
-// 40 %. So a budget finds a disaster and no regression. This program finds a regression, because both nodes run on one
-// machine at the same time. It makes three kinds of visits:
+// The budgets of resolve.js are more than ten times above what a redirect needs, and two rented machines differ by up
+// to 40 %. So a budget finds a disaster and no regression. This program finds a regression, because both nodes run on
+// one machine at the same time. It makes three kinds of visits:
 //
 //   hot      the node has the link in its memory
 //   first    nobody visited the link before, so the node reads it from PostgreSQL and writes it to Valkey
