@@ -4,6 +4,7 @@ using System.Text.Json;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Serialization;
 using Kyberware.Persistence.Repositories;
 
 using Microsoft.AspNetCore.Builder;

@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -10,18 +9,12 @@ using Kyberware.Domain.Serialization;
 namespace Kyberware.Cli.Commands.Links.Tools;
 
 /// <summary>
-/// Reads the link of a row for a dry run, as strictly as the server reads a row of an import: at each level, a member that
-/// the API does not have or that appears twice, an enumeration value that is a number, and a time without <c>Z</c> and
-/// without an offset are refused.
+/// Reads the link of a row for a dry run with the rules of the server (<see cref="KyberwareJson.AddRequestRules"/>): at each
+/// level, a member that the API does not have or that appears twice, an enumeration value that is a number, and a time
+/// without <c>Z</c> and without an offset are refused.
 /// </summary>
 internal static class StrictLinkReader
 {
-    /// <summary>What a time must have.</summary>
-    private const string TimeRule = "must be a time with Z or an offset, for example 2026-12-24T18:00:00Z.";
-
-    /// <summary>The form of a time, without and with a fraction of a second.</summary>
-    private static readonly string[] TimeFormats = ["yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK"];
-
     /// <summary>Checks the values, but not the names of the members.</summary>
     private static readonly JsonSerializerOptions Values = CreateOptions(strictNames: false);
 
@@ -40,7 +33,7 @@ internal static class StrictLinkReader
         request = null;
         if (Failure(link, Values, out _) is { } value)
         {
-            string text = value.Message.EndsWith(TimeRule, StringComparison.Ordinal) ? TimeRule : "is not complete or does not have the correct type.";
+            string text = value.Message == Rfc3339.Expected ? Rfc3339.Rule : "is not complete or does not have the correct type.";
             problem = "The row is not a valid link: the value of \"" + Field(value) + "\" " + text;
             return false;
         }
@@ -85,33 +78,15 @@ internal static class StrictLinkReader
     /// <returns>The options.</returns>
     private static JsonSerializerOptions CreateOptions(bool strictNames)
     {
-        JsonSerializerOptions options = new(KyberwareJson.Default)
-        {
-            UnmappedMemberHandling = strictNames ? JsonUnmappedMemberHandling.Disallow : JsonUnmappedMemberHandling.Skip,
-            AllowDuplicateProperties = !strictNames,
-        };
+        JsonSerializerOptions options = new(KyberwareJson.Default);
         options.Converters.Clear();
-        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false));
-        options.Converters.Add(new TimeConverter());
-        return options;
-    }
-
-    /// <summary>Reads a time that names one instant everywhere.</summary>
-    private sealed class TimeConverter : JsonConverter<DateTimeOffset>
-    {
-        /// <inheritdoc />
-        public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        KyberwareJson.AddRequestRules(options);
+        if (!strictNames)
         {
-            string? text = reader.TokenType == JsonTokenType.String ? reader.GetString() : null;
-
-            // The format also takes a text that ends after the seconds, so the end is checked here.
-            bool hasOffset = text is { Length: > 6 } && (text[^1] == 'Z' || text[^6] is '+' or '-');
-            return hasOffset && DateTimeOffset.TryParseExact(text, TimeFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out DateTimeOffset time)
-                ? time
-                : throw new JsonException(TimeRule);
+            options.UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip;
+            options.AllowDuplicateProperties = true;
         }
 
-        /// <inheritdoc />
-        public override void Write(Utf8JsonWriter writer, DateTimeOffset value, JsonSerializerOptions options) => writer.WriteStringValue(value);
+        return options;
     }
 }

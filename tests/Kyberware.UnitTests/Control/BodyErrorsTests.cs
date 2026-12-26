@@ -2,6 +2,7 @@ using System.Text.Json;
 
 using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Serialization;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;

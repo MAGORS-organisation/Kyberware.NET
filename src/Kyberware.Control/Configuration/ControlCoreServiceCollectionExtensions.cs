@@ -145,10 +145,10 @@ public static class ControlCoreServiceCollectionExtensions
     /// </para>
     /// <para>
     /// Reading is strict. Property matching is case sensitive, trailing commas and comments are refused
-    /// and the depth is capped, so a hostile payload cannot exhaust the stack. An unknown member, a
-    /// member that is there two times, and a time without an offset are refused too, because each of them
-    /// would change the result without a sign. The SDK routes have a reader of their own: it ignores an
-    /// unknown member, because an app can be newer than the server.
+    /// and the depth is capped, so a hostile payload cannot exhaust the stack.
+    /// <see cref="KyberwareJson.AddRequestRules"/> refuses, for example, an unknown member and a time
+    /// without an offset. The SDK routes have a reader of their own: it ignores an unknown member, because
+    /// an app can be newer than the server.
     /// </para>
     /// </remarks>
     private static void AddWireFormat(IServiceCollection services)
@@ -166,10 +166,7 @@ public static class ControlCoreServiceCollectionExtensions
             json.NumberHandling = JsonNumberHandling.Strict;
             json.WriteIndented = false;
             json.MaxDepth = 32;
-            json.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
-            json.AllowDuplicateProperties = false;
-            json.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false));
-            json.Converters.Add(new Rfc3339Converter());
+            KyberwareJson.AddRequestRules(json);
         });
 
         // A body that cannot be read is an answer and not an exception, in Development too.

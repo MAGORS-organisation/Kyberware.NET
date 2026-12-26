@@ -13,9 +13,10 @@ public static class KyberwareJson
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Reading is deliberately strict. Property matching is case sensitive, trailing commas and
+    /// Reading is strict about the syntax. Property matching is case sensitive, trailing commas and
     /// comments are rejected and the depth is capped at 32, so a hostile payload cannot exhaust the
-    /// stack and a typo in a client integration fails loudly instead of silently dropping a field.
+    /// stack. An unknown member is ignored, because an answer can come from a newer release. The body of
+    /// a management request has more rules: <see cref="AddRequestRules"/>.
     /// </para>
     /// <para>
     /// Dictionary keys keep their original spelling: UTM parameters, query parameters and
@@ -38,6 +39,25 @@ public static class KyberwareJson
     /// a snake_case policy here would produce a file that both operating systems silently ignore.
     /// </remarks>
     public static JsonSerializerOptions WellKnown { get; } = CreateWellKnown();
+
+    /// <summary>
+    /// Adds the rules for the body of a management request: a member that the contract does not have, a member that is
+    /// there two times, a number in place of the name of an enumeration value, and a time without an offset
+    /// (<see cref="Rfc3339"/>) are refused, because each of them would change the result without a sign.
+    /// </summary>
+    /// <remarks>
+    /// The control plane reads the bodies with these rules, and the CLI client checks the rows of an import with them.
+    /// </remarks>
+    /// <param name="options">Options with the wire format of <see cref="Default"/> and without its converters.</param>
+    public static void AddRequestRules(JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        options.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+        options.AllowDuplicateProperties = false;
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false));
+        options.Converters.Add(new Rfc3339Converter());
+    }
 
     /// <summary>Builds the shared wire format options.</summary>
     private static JsonSerializerOptions CreateDefault()

@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-using Kyberware.Control.Infrastructure;
+using Kyberware.Domain.Serialization;
 
 using Xunit;
 
