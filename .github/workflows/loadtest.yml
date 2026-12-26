@@ -92,7 +92,6 @@ jobs:
 
       - name: Compare
         env:
-          GH_TOKEN: ${{ github.token }} # reads the list of releases
           KYBERWARE_EDGE_IMAGE: kyberware-edge:loadtest
           KYBERWARE_CONTROL_IMAGE: kyberware-control:loadtest
         run: |
