@@ -13,10 +13,11 @@ public static class KyberwareJson
     /// </summary>
     /// <remarks>
     /// <para>
-    /// Reading is strict about the syntax. Property matching is case sensitive, trailing commas and
-    /// comments are rejected and the depth is capped at 32, so a hostile payload cannot exhaust the
-    /// stack. An unknown member is ignored, because an answer can come from a newer release. The body of
-    /// a management request has more rules: <see cref="AddRequestRules"/>.
+    /// Reading is strict about the form: property matching is case sensitive, trailing commas and
+    /// comments are rejected, and the depth is capped at 32, so a hostile payload cannot exhaust the
+    /// stack. An unknown member is not an error here, because the reader can be older than the writer,
+    /// for example a CLI that reads the answer of a newer server. A route that refuses unknown members
+    /// says so for its own body.
     /// </para>
     /// <para>
     /// Dictionary keys keep their original spelling: UTM parameters, query parameters and
@@ -41,9 +42,9 @@ public static class KyberwareJson
     public static JsonSerializerOptions WellKnown { get; } = CreateWellKnown();
 
     /// <summary>
-    /// Adds the rules for the body of a management request: a member that the contract does not have, a member that is
-    /// there two times, a number in place of the name of an enumeration value, and a time without an offset
-    /// (<see cref="Rfc3339"/>) are refused, because each of them would change the result without a sign.
+    /// Adds the rules for the body of a management request to the ones of <see cref="Default"/>: a member that the contract
+    /// does not have, a member that is there two times, a number in place of the name of an enumeration value, and a time
+    /// without an offset (<see cref="Rfc3339"/>) are refused, because each of them would change the result without a sign.
     /// </summary>
     /// <remarks>
     /// The control plane reads the bodies with these rules, and the CLI client checks the rows of an import with them.

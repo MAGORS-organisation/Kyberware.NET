@@ -745,7 +745,7 @@ internal static class WorkspaceFixtures
         return CliHarness.JsonResponse(HttpStatusCode.Conflict, problem.ToJsonString(), "application/problem+json");
     }
 
-    /// <summary>A framework problem document for a status, as the server writes for 401 and 403.</summary>
+    /// <summary>A problem document whose type is not one of Kyberware, as a proxy in front of the server writes for 401 and 403.</summary>
     public static HttpResponseMessage StatusResponse(HttpStatusCode status) =>
         CliHarness.JsonResponse(
             status,

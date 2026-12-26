@@ -553,7 +553,10 @@ internal sealed class CliHarness : IDisposable
         _routes[path] = () => DownloadResponse(body, mediaType, fileName, stallAfter, breakAfter, () => OnBodyEnd?.Invoke());
     }
 
-    /// <summary>Answers a path with a framework problem document, as the server does for 401 and 403.</summary>
+    /// <summary>
+    /// Answers a path with a problem document whose type is not one of Kyberware, as a proxy in front of the server does for
+    /// 401 and 403.
+    /// </summary>
     public void AnswerStatus(string path, HttpStatusCode status) =>
         Answer(
             path,

@@ -11,7 +11,7 @@ namespace Kyberware.Cli.Commands.Apps.SdkKeys;
 
 /// <summary>
 /// <c>kyberware apps sdk-keys revoke &lt;app&gt; &lt;key&gt;</c>: revokes an SDK key
-/// (<c>DELETE /api/v1/apps/{id}/sdk-keys/{keyId}</c>). Apps that ship the key can no longer use the
+/// (<c>DELETE /api/v1/apps/{id}/sdk-keys/{key_id}</c>). Apps that ship the key can no longer use the
 /// SDK endpoints and this cannot be undone, so in a terminal the user types the prefix to confirm;
 /// <c>--yes</c> skips the question, and without a terminal <c>--yes</c> is required.
 /// </summary>
