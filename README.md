@@ -369,7 +369,7 @@ To go back to one role for all services, remove the four variables from `deploy/
    CREATE ROLE kyberware_control LOGIN PASSWORD 'REPLACE_ME';
    CREATE ROLE kyberware_edge LOGIN PASSWORD 'REPLACE_ME';
    ```
-   On a managed service, use these SQL statements and not its web console: a console can give more rights to a new user.
+   On a managed service, use these SQL statements and not its web console: a console can give more rights to a new user. If more than one Kyberware installation uses this server, give each one roles with names of its own.
 3. Tell Kyberware the three roles:
    - **Helm:** set `externalPostgres.connectionString`, `externalPostgres.controlConnectionString`, and `externalPostgres.edgeConnectionString`. If you set `externalPostgres.readConnectionString`, use the role `kyberware_edge` in it. With an existing Kubernetes Secret, add two keys to the Secret, and set `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString` to their names. Then run `helm upgrade`.
    - **Docker Compose:** set the four variables above in `deploy/.env` to the two roles and their passwords. In `deploy/docker-compose.override.yml`, give each service its role:

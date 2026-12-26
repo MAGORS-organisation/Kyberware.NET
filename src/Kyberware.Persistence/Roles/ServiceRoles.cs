@@ -35,9 +35,6 @@ public sealed class ServiceRoles
     /// <summary>Variable with the login of the edge node, in the same form.</summary>
     public const string EdgeVariable = "ConnectionStrings__PostgresEdge";
 
-    /// <summary>The start of the comment on a role that the bundle created. Only the password of such a role changes.</summary>
-    private const string Note = "Kyberware: ";
-
     private readonly NpgsqlConnectionStringBuilder _owner;
     private readonly Login? _control;
     private readonly Login? _edge;
@@ -207,9 +204,15 @@ public sealed class ServiceRoles
     {
         await SetAsync(connection, "kyberware.role", login.Role, cancellationToken);
         await SetAsync(connection, "kyberware.role_verifier", ScramVerifier(login.Password!), cancellationToken);
-        await SetAsync(connection, "kyberware.role_note", $"{Note}role of the {login.Service}. The migration created it and sets its password.", cancellationToken);
+        await SetAsync(connection, "kyberware.role_note", $"{Mark(connection)}role of the {login.Service}. The migration created it and sets its password.", cancellationToken);
         await ExecuteAsync(connection, KyberwareRoleScripts.CreateRole, cancellationToken);
     }
+
+    /// <summary>
+    /// The start of the comment on a role that the bundle created. Only the password of such a role changes. A role belongs to
+    /// the whole server, so the mark names the database: another installation on this server can have a role with the same name.
+    /// </summary>
+    private static string Mark(NpgsqlConnection connection) => $"Kyberware (database {connection.Database}): ";
 
     private static async Task<RoleState> ReadStateAsync(NpgsqlConnection connection, string role, CancellationToken cancellationToken)
     {
@@ -229,7 +232,7 @@ public sealed class ServiceRoles
              WHERE me.rolname = current_user
             """;
         command.Parameters.Add(new NpgsqlParameter { Value = role, NpgsqlDbType = NpgsqlDbType.Text });
-        command.Parameters.Add(new NpgsqlParameter { Value = Note, NpgsqlDbType = NpgsqlDbType.Text });
+        command.Parameters.Add(new NpgsqlParameter { Value = Mark(connection), NpgsqlDbType = NpgsqlDbType.Text });
 
         await using NpgsqlDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         _ = await reader.ReadAsync(cancellationToken);
@@ -288,7 +291,7 @@ public sealed class ServiceRoles
     /// <param name="Exists">The server has the role.</param>
     /// <param name="MaySignIn">It has <c>LOGIN</c>.</param>
     /// <param name="IsPrivileged">It has an attribute or a membership that no service needs, for example <c>SUPERUSER</c>.</param>
-    /// <param name="IsManaged">The bundle created it, and its comment says so.</param>
+    /// <param name="IsManaged">The bundle created it for this database, and its comment says so.</param>
     private sealed record RoleState(
         bool IsOwner, bool MayCreateRoles, bool Exists, bool MaySignIn, bool IsPrivileged, bool IsManaged);
 

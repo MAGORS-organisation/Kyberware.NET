@@ -230,6 +230,21 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
         await SignInAsync(role, "theirs");
     }
 
+    /// <summary>A second installation on the same server has the same names for its roles by default.</summary>
+    [RequiresDockerFact]
+    public async Task ARoleOfAnotherInstallation_KeepsItsPassword()
+    {
+        string role = Name();
+        _ = await MigrateAsync(edge: Login(role, "first installation"));
+        await using TestDatabase second = await Infrastructure.CreateDatabaseAsync(Ct);
+
+        InvalidOperationException refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => MigrateAsync(second.ConnectionString, control: null, edge: Login(role, "second installation")));
+
+        Assert.Contains("PostgreSQL refuses the password", refusal.Message, StringComparison.Ordinal);
+        await SignInAsync(role, "first installation");
+    }
+
     /// <summary>Two roles that an administrator made: one signs in without a password, and one only from other addresses.</summary>
     [RequiresDockerFact]
     public async Task ASignInThatTheBundleCannotCheck_IsNoError_ButARoleThatMayNotSignInIs()
