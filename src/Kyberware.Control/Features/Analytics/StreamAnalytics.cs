@@ -67,7 +67,7 @@ public static class StreamAnalytics
     private static readonly Dictionary<Guid, int> ActiveStreamsByTenant = [];
 
     /// <summary>
-    /// Opens the stream.
+    /// A live view of the window over Server-Sent Events.
     /// </summary>
     /// <param name="report">The period and the filters. Without an end, the period moves with the clock.</param>
     /// <param name="intervalSeconds">How often the server counts again, in seconds.</param>

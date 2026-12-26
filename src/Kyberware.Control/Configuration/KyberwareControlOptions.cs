@@ -7,9 +7,10 @@ namespace Kyberware.Control.Configuration;
 /// </summary>
 /// <remarks>
 /// Everything here is a policy decision an operator may reasonably want to change without a
-/// rebuild: how a short URL is composed and how large a page or a bulk batch may be. Validation runs
-/// at startup (<c>ValidateOnStart</c>), so a mistyped value refuses to boot rather than surfacing as
-/// a malformed short URL a week later.
+/// rebuild: how a short URL is composed and how large a bulk batch may be. The size of a page is not:
+/// each client must know it (<see cref="PageLimits"/>). Validation runs at startup
+/// (<c>ValidateOnStart</c>), so a mistyped value refuses to boot rather than surfacing as a malformed
+/// short URL a week later.
 /// </remarks>
 public sealed class KyberwareControlOptions
 {

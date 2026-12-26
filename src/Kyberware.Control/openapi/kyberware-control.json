@@ -3069,7 +3069,7 @@
         "tags": [
           "Analytics"
         ],
-        "summary": "Handles a dimensional breakdown.",
+        "summary": "One dimension of the window, grouped and ranked.",
         "description": "The dimension is resolved against a fixed allowlist before any query is built, so an unknown name is a validation error rather than a failed query.",
         "operationId": "GetAnalyticsBreakdown",
         "parameters": [
@@ -3352,7 +3352,7 @@
         "tags": [
           "Analytics"
         ],
-        "summary": "Handles an export.",
+        "summary": "A report as a CSV or Parquet download.",
         "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage. The report is timeseries, breakdown or attribution_quality, and the format is csv or parquet. The default is timeseries as csv; an unknown name is a validation error.",
         "operationId": "ExportAnalytics",
         "parameters": [
@@ -3482,7 +3482,7 @@
         "tags": [
           "Analytics"
         ],
-        "summary": "Opens the stream.",
+        "summary": "A live view of the window over Server-Sent Events.",
         "description": "Emits a snapshot whenever the totals move and a heartbeat when they do not. The click stream is written by the edge process, so this polls the analytics store rather than forwarding an in-process event; the shape is already a stream of snapshots, so replacing the poll with a subscription later changes nothing a client can see.",
         "operationId": "StreamAnalytics",
         "parameters": [
@@ -4547,14 +4547,14 @@
         "tags": [
           "Webhooks"
         ],
-        "summary": "Lists the subscriptions of the tenant in scope.",
+        "summary": "Lists the tenant's webhook subscriptions.",
         "description": "The shared secret is never returned; it is shown once, at creation.",
         "operationId": "ListWebhooks",
         "parameters": [
           {
             "name": "include_deleted",
             "in": "query",
-            "description": "Whether the removed subscriptions are in the list too.",
+            "description": "Whether the list also has the subscriptions that are not active: the removed ones, and the ones that were registered with `is_active` `false`.",
             "schema": {
               "type": "boolean"
             }
@@ -4627,7 +4627,7 @@
         "tags": [
           "Webhooks"
         ],
-        "summary": "Handles a registration.",
+        "summary": "Registers a postback endpoint.",
         "description": "The destination is resolved and checked against the same target policy a link is checked against, so a webhook cannot be aimed at a private, loopback or cloud metadata address. The response carries the shared secret exactly once.",
         "operationId": "CreateWebhook",
         "requestBody": {
@@ -4819,7 +4819,7 @@
         "tags": [
           "Webhooks"
         ],
-        "summary": "Lists the deliveries of the tenant in scope.",
+        "summary": "Lists recent delivery attempts.",
         "description": "The integrator's debugger: status, attempt count, response code and error for the recent deliveries, optionally with the exact body that was signed and sent.",
         "operationId": "ListWebhookDeliveries",
         "parameters": [
@@ -4983,7 +4983,7 @@
         "tags": [
           "Webhooks"
         ],
-        "summary": "Re-queues dead-letter webhook deliveries for active subscriptions in scope.",
+        "summary": "Re-queues dead-letter webhook deliveries for active subscriptions.",
         "description": "Transitions exhausted ('dead') deliveries for active tenant subscriptions back to pending in bounded batches.",
         "operationId": "ReplayDeadWebhookDeliveries",
         "parameters": [
@@ -5973,7 +5973,7 @@
               "null",
               "boolean"
             ],
-            "description": "Whether the subscription is active on creation. Omitted means active; only an explicit\r\n`false` registers a subscription that receives nothing until it is enabled."
+            "description": "Whether the subscription is active. Default: `true`. A subscription with `false` receives nothing, and no\r\nrequest can activate it later. The list has it only with `include_deleted=true`, as a removed one."
           }
         },
         "additionalProperties": false,
@@ -7786,7 +7786,7 @@
               "null",
               "string"
             ],
-            "description": "Platform override: `ios`, `android`, `desktop` or `other`."
+            "description": "Platform override: `ios`, `android`, `desktop`, `other` or `unknown`."
           },
           "country": {
             "type": [
@@ -8675,7 +8675,7 @@
           },
           "is_active": {
             "type": "boolean",
-            "description": "Whether the subscription is active."
+            "description": "Whether the subscription is active. A removed subscription is not."
           },
           "created_at": {
             "type": "string",

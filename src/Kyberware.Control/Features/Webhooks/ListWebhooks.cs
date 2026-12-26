@@ -28,8 +28,8 @@ namespace Kyberware.Control.Features.Webhooks;
 /// </remarks>
 public static class ListWebhooks
 {
-    /// <summary>Lists the subscriptions of the tenant in scope.</summary>
-    /// <param name="includeDeleted">Whether the removed subscriptions are in the list too.</param>
+    /// <summary>Lists the tenant's webhook subscriptions.</summary>
+    /// <param name="includeDeleted">Whether the list also has the subscriptions that are not active: the removed ones, and the ones that were registered with <c>is_active</c> <c>false</c>.</param>
     /// <param name="page">Which page.</param>
     /// <param name="webhooks">Subscription storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -56,7 +56,7 @@ public static class ListWebhooks
         }));
     }
 
-    /// <summary>Lists the deliveries of the tenant in scope.</summary>
+    /// <summary>Lists recent delivery attempts.</summary>
     /// <param name="subscriptionId">Only the deliveries of this subscription.</param>
     /// <param name="includePayload">Whether each delivery has the body that was sent.</param>
     /// <param name="page">Which page.</param>

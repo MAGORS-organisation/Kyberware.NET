@@ -168,8 +168,8 @@ public sealed record CreateWebhookRequest
     public required IReadOnlyList<string> EventTypes { get; init; }
 
     /// <summary>
-    /// Whether the subscription is active on creation. Omitted means active; only an explicit
-    /// <see langword="false"/> registers a subscription that receives nothing until it is enabled.
+    /// Whether the subscription is active. Default: <c>true</c>. A subscription with <c>false</c> receives nothing, and no
+    /// request can activate it later. The list has it only with <c>include_deleted=true</c>, as a removed one.
     /// </summary>
     public bool? IsActive { get; init; }
 }
@@ -186,7 +186,7 @@ public sealed record WebhookResponse
     /// <summary>Subscribed event types.</summary>
     public IReadOnlyList<string> EventTypes { get; init; } = [];
 
-    /// <summary>Whether the subscription is active.</summary>
+    /// <summary>Whether the subscription is active. A removed subscription is not.</summary>
     public required bool IsActive { get; init; }
 
     /// <summary>Creation instant.</summary>

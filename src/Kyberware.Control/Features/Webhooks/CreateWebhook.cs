@@ -33,7 +33,7 @@ public static class CreateWebhook
     public const string AuditAction = "webhook.created";
 
     /// <summary>
-    /// Handles a registration.
+    /// Registers a postback endpoint.
     /// </summary>
     /// <param name="request">The requested subscription.</param>
     /// <param name="context">The request, for the authenticated caller.</param>

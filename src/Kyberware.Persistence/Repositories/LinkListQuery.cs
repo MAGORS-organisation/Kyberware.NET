@@ -1,13 +1,6 @@
 namespace Kyberware.Persistence.Repositories;
 
-/// <summary>
-/// Filter and page for <see cref="LinkRepository.ListAsync"/>.
-/// </summary>
-/// <remarks>
-/// Paging is keyset, not offset. A link list is ordered newest first and is written to constantly,
-/// so an offset page would skip and repeat rows as the table shifts under it, and the cost of
-/// <c>OFFSET n</c> grows with <c>n</c>. The cursor names the last row seen instead.
-/// </remarks>
+/// <summary>The filters of <see cref="LinkRepository.ListAsync"/>.</summary>
 public sealed record LinkListQuery
 {
     /// <summary>Restrict to one domain of the tenant.</summary>

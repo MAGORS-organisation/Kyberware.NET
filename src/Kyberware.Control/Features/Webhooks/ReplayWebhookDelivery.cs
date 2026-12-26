@@ -79,7 +79,7 @@ public static class ReplayWebhookDelivery
         return TypedResults.Json(response, WebhookJsonContext.Default.WebhookDeliveryReplayResponse);
     }
 
-    /// <summary>Re-queues dead-letter webhook deliveries for active subscriptions in scope.</summary>
+    /// <summary>Re-queues dead-letter webhook deliveries for active subscriptions.</summary>
     /// <param name="subscriptionId">Only the deliveries of this subscription.</param>
     /// <param name="limit">The most deliveries that one request queues again.</param>
     /// <param name="context">The HTTP request, for caller identity.</param>

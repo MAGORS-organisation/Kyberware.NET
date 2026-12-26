@@ -239,7 +239,7 @@ public sealed record SimulateRequest
     /// <summary>User agent string to classify. Alternative to the explicit fields below.</summary>
     public string? UserAgent { get; init; }
 
-    /// <summary>Platform override: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
+    /// <summary>Platform override: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c> or <c>unknown</c>.</summary>
     public string? Platform { get; init; }
 
     /// <summary>ISO 3166-1 alpha-2 country code.</summary>

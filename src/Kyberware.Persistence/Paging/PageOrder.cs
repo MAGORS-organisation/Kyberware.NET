@@ -109,7 +109,8 @@ public static class PageOrder
 /// <remarks>
 /// <para>
 /// A page starts after the keys of the last row that the client has, and not at a number of rows. Thus a row that
-/// is added or removed between two requests does not move the other rows to a different page.
+/// is added or removed between two requests does not move the other rows to a different page, and a later page costs
+/// the database no more than the first one.
 /// </para>
 /// <para>
 /// A cursor is the name of the list and these keys, as a JSON array in base64url. It says nothing more than the row

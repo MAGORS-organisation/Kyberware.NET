@@ -46,7 +46,7 @@ public static class ExportAnalytics
     ];
 
     /// <summary>
-    /// Handles an export.
+    /// A report as a CSV or Parquet download.
     /// </summary>
     /// <param name="report">The report: <c>timeseries</c>, <c>breakdown</c> or <c>attribution_quality</c>. Default: <c>timeseries</c>.</param>
     /// <param name="format">The format of the file: <c>csv</c> or <c>parquet</c>. Default: <c>csv</c>.</param>

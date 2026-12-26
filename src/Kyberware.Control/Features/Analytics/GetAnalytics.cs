@@ -75,7 +75,7 @@ public static class GetAnalytics
     }
 
     /// <summary>
-    /// Handles a dimensional breakdown.
+    /// One dimension of the window, grouped and ranked.
     /// </summary>
     /// <param name="report">The period and the filters.</param>
     /// <param name="dimension">The dimension to group by, for example <c>country</c>. The error for a wrong name lists all names.</param>
