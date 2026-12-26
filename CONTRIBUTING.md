@@ -82,6 +82,29 @@ Two thresholds apply to coverage:
 
 A change in behaviour comes with a test that fails without it.
 
+A redirect must not become slower. When your pull request changes what a visit of a short link goes
+through, the workflow `Load test` compares it with the previous release (`tests/load/compare.sh`): it
+starts both versions on one machine and visits them in turn. It reports a regression when a visit
+
+- sends more commands to Valkey, or scans more tables in PostgreSQL;
+- allocates more than 10 % more memory;
+- takes more than 10 % more time.
+
+This check is not a required one, because it runs only for these changes. But the release workflow makes
+the same comparison, and a regression stops the release. If a visit costs more for a good reason, write
+the change and the reason to `tests/load/accepted.json`, with the version of the previous release in
+`base`. The header of `tests/load/compare.mjs` has an example.
+
+To make the comparison on your computer, you need Linux (WSL 2 is enough) with Docker Engine, Node 22,
+git with the tags of the releases, curl, jq and openssl. It takes about five minutes:
+
+```sh
+docker build -f deploy/docker/Dockerfile.edge -t kyberware-edge:dev .
+docker build -f deploy/docker/Dockerfile.control -t kyberware-control:dev .
+KYBERWARE_EDGE_IMAGE=kyberware-edge:dev KYBERWARE_CONTROL_IMAGE=kyberware-control:dev \
+  KYBERWARE_COMPARE_BASE=1.0.0-a3 bash tests/load/compare.sh
+```
+
 ## Versions
 
 A release branch bumps every version file to the same version at once, and the check
