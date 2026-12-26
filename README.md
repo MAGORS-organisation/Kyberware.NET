@@ -363,7 +363,7 @@ The procedures in this section apply to the Docker Compose installation (Option 
 5. Run `docker compose pull`.
 6. Make sure that no backup (`pg_dump`) runs. The migrations wait for a running backup, and the short links do not answer during this time.
 7. Run `docker compose up -d`. The `migrate` service applies the database migrations before `kyberware-control` and `kyberware-edge` start. The short links do not answer until `kyberware-edge` is ready again, usually for some seconds.
-8. **Verification:** Run `docker compose ps -a`. The image of `migrate`, `kyberware-control`, and `kyberware-edge` must have the new release. The `migrate` service must show `Exited (0)`, and the other two services must show `healthy`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`. Run `kyberware links list`. The list must show your short links.
+8. **Verification:** Run `docker compose ps -a`. The image of `migrate`, `kyberware-control`, and `kyberware-edge` must have the new release. The `migrate` service must show `Exited (0)`, and the other two services must show `healthy`. Open `https://<your-domain>/healthz`. The response must be HTTP `200`. Install the CLI client of the new release ([docs/cli.md](docs/cli.md#upgrade)). A CLI client of a different release can stop with the message `This CLI client is too old for this server.` Run `kyberware links list`. The list must show your short links.
 
 ### Upgrade a Helm Installation
 
@@ -385,7 +385,7 @@ The procedures in this section apply to the Docker Compose installation (Option 
      --wait --timeout 20m
    ```
    The migration job applies the database migrations before the new pods start. With `--wait`, the command ends when the new pods are ready, or with an error when one operation takes longer than `--timeout`. The chart can then warn that `secrets.bootstrapOwnerKey` is empty. Ignore this warning: the control plane uses this key only while the database has no tenant.
-5. **Verification:** Run `kubectl get pods --output=custom-columns="NAME:.metadata.name,IMAGE:.spec.containers[*].image"` in the same namespace. The image tag of each `edge` and `control` pod must be the new release. A pod that still stops can show the old release for up to one minute. Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
+5. **Verification:** Run `kubectl get pods --output=custom-columns="NAME:.metadata.name,IMAGE:.spec.containers[*].image"` in the same namespace. The image tag of each `edge` and `control` pod must be the new release. A pod that still stops can show the old release for up to one minute. Open `https://<your-domain>/healthz`. The response must be HTTP `200`. Install the CLI client of the new release ([docs/cli.md](docs/cli.md#upgrade)). A CLI client of a different release can stop with the message `This CLI client is too old for this server.` Run `kyberware links list`. The list must show your short links.
 
 ### Go Back to the Previous Release
 
@@ -397,13 +397,13 @@ The procedures in this section apply to the Docker Compose installation (Option 
 2. Replace `deploy/docker-compose.yml` with the file from the Git tag of the previous release (`v<release>`). Keep your `docker-compose.override.yml`.
 3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release.
 4. Run `docker compose pull`, and then `docker compose up -d`.
-5. **Verification:** Do the last step of [Upgrade](#upgrade) with the previous release.
+5. **Verification:** Do the last step of [Upgrade](#upgrade) with the previous release. Use the CLI client of the previous release.
 
 **Helm:**
 
 1. Run `helm history kyberware` in the namespace of the installation. Find the last revision that has the previous release in the column `APP VERSION` and the status `superseded`.
 2. Run `helm rollback kyberware <revision> --wait --timeout 20m`. The migration job does not run.
-3. **Verification:** Do the last step of [Upgrade a Helm Installation](#upgrade-a-helm-installation) with the previous release.
+3. **Verification:** Do the last step of [Upgrade a Helm Installation](#upgrade-a-helm-installation) with the previous release. Use the CLI client of the previous release.
 
 ### Supply and Refresh the GeoIP Database
 
@@ -578,7 +578,9 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 - **Interactive Reference:** The control plane serves `/openapi/v1.json` and `/scalar/v1` on port `8081` in the `Development` environment. In other environments, it serves them only when `Kyberware:Control:ExposeApiDocs` is `true`. By default, the public custom domain does not expose them.
 - **Stability:** [docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking changes that are planned before the API becomes stable in `1.0.0-b1`.
 - **Authentication:** Send `Authorization: Bearer kyberware_...` with a scoped API key, or sign in through OIDC SSO in the CLI client (`kyberware login --sso`).
-- **Error Format:** The API returns errors as RFC 9457 Problem Details. Most types are under `https://kyberware.net/problems/`. Until `1.0.0-b1`, some errors, for example `401` and `403`, have a type of RFC 9110 (see change 6 in [docs/api-stability.md](docs/api-stability.md#41-management-api)).
+- **Error Format:** The API returns errors as RFC 9457 Problem Details with a type under `https://kyberware.net/problems/`. For a value that is not valid, `errors` names the parameter or the member. `trace_id` finds the request in the log of the control plane.
+- **Lists:** A page of a list has 50 items if you do not send `limit` (at most 200). If the answer has `next_cursor`, send this value as `cursor` with the same filters to get the next page.
+- **Strict Requests:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and a time without `Z` and without an offset (HTTP `400`).
 - **Idempotency:** Mutation routes on links, templates, domains, apps, tenants, and keys accept an `Idempotency-Key` header. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, and privacy erasure do not accept `Idempotency-Key`.
 
 ---
@@ -594,7 +596,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 - **IP Address Storage:** `KYBERWARE_IP_STORAGE` restricts client IP derivation (`none`, `hash_only` [default, daily rotated salt], `prefix`, or `full`). By default, Kyberware does not store raw IP addresses.
 - **SDK Consent Enforcement:** Without analytics consent, the Web SDK drops each event, and the iOS and Android SDKs drop each event except `link_open`. This is the default, and an iOS or Android app can switch it off. Without attribution consent, `/v1/resolve` makes no new match, and the SDKs send no device signals. The Web SDK then does not call `/v1/resolve` at all. `/v1/resolve` still returns a match that is already stored, for example the `direct_open` of a `link_open`. In `aggregate_only` and `full`, the control plane stores the events that an app sends. In `off`, it stores none of them, and `/v1/resolve` returns no match.
 - **Installation ID on the Device:** The iOS and Android SDKs create a random installation ID (`install_id`) when your app starts them, and keep it on the device. The consent mode does not change this. If you need the consent of the user for it, start the SDK only after the user agrees (see the [SDK guides](#sdk-integration)).
-- **Data Erasure:** `kyberware privacy erase <install-id>` (`DELETE /api/v1/privacy/installs/{installId}`) deletes the `installs`, `attributions`, and `sdk_events` rows of that `install_id` in PostgreSQL. It also replaces `install_id` with `[erased]` in the stored `webhook_deliveries` payloads. The erasure does not reach copies outside PostgreSQL: payloads that external webhook endpoints received, and data that you copied to ClickHouse. It also leaves claim codes, login hints, and click events, because they have no `install_id`. By default, a claim code expires after 60 minutes and a login hint after 24 hours. The retention worker deletes both one day later, and click events after 30 days.
+- **Data Erasure:** `kyberware privacy erase <install-id>` (`DELETE /api/v1/privacy/installs/{install_id}`) deletes the `installs`, `attributions`, and `sdk_events` rows of that `install_id` in PostgreSQL. It also replaces `install_id` with `[erased]` in the stored `webhook_deliveries` payloads. The erasure does not reach copies outside PostgreSQL: payloads that external webhook endpoints received, and data that you copied to ClickHouse. It also leaves claim codes, login hints, and click events, because they have no `install_id`. By default, a claim code expires after 60 minutes and a login hint after 24 hours. The retention worker deletes both one day later, and click events after 30 days.
 - **Data Export:** `kyberware export` (`GET /api/v1/exports/tenant`) downloads a ZIP archive with the tenant configuration, attribution records, abuse reports, and audit logs.
 
 ---

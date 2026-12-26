@@ -24,7 +24,25 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 **Before the upgrade:**
 
-<!-- api-conventions -->
+- **Your own clients of the management API (`/api/v1/*`):** prepare these changes now, and use the changed clients
+  only with the new control plane. `1.0.0-a3` ignores the new names without an error, and this release refuses
+  the old names. A client that calls only the SDK routes (`/v1/*`) needs no change.
+  1. Rename the query parameters: `domainId` to `domain_id`, `campaignId` to `campaign_id`, `isActive` to
+     `is_active`, `includeArchived` to `include_quarantined`, `includeDeleted` to `include_deleted`,
+     `includeRevoked` to `include_revoked`, `subscriptionId` to `subscription_id`, `includePayload` to
+     `include_payload`, and `intervalSeconds` to `interval_seconds`. Do not send `onlyActive=true` anymore. In
+     place of `onlyActive=false`, send `include_deleted=true`.
+  2. Read each list to its end. A page has 50 items if you do not send `limit` (at most 200). If the answer has
+     `next_cursor`, send this value as `cursor` with the same filters. Do not use `total`: it does not exist
+     anymore.
+  3. Read `items` in the answers of `GET /api/v1/webhooks` and `GET /api/v1/webhooks/deliveries`. Before, these
+     answers were arrays.
+  4. Send only parameters and members that the OpenAPI document has. For example, do not send a full answer back
+     in a `PATCH`.
+  5. Write `Z` or an offset in each time, for example `2026-12-24T18:00:00Z`.
+  6. If a client reads the `type` of an error, compare it with "errors" in the section Changed.
+- **Proxy in front of the control plane:** if your proxy removes answer headers that it does not know, let
+  `Kyberware-Api-Version` pass. The CLI client needs this header.
 
 <!-- api-resources -->
 
@@ -48,7 +66,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 **During the upgrade:**
 
-<!-- api-conventions -->
+- **Helm:** while the pods of the control plane change, the old release and the new one answer at the same time. A
+  CLI client can then stop with a message about a different release. Run the command again after the upgrade.
 
 <!-- api-resources -->
 
@@ -72,7 +91,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 **After the upgrade:**
 
-<!-- api-conventions -->
+- **CLI client:** install the CLI client `1.0.0-b1` before you run the first command. The control plane refuses
+  the CLI clients `1.0.0-a1`, `1.0.0-a2`, and `1.0.0-a3`, and the new CLI client refuses an older control plane.
+  Both messages say what to install. If you have scripts with the CLI client, also read "CLI client" in the
+  section Changed.
+- **Alerts:** a request for a path that does not exist gets HTTP `404` now, and not `401` or `403`. Check the
+  alerts that count these answers.
+- **Removed configuration keys:** delete the six keys that the section Removed names. They have no effect
+  anymore.
 
 <!-- api-resources -->
 
@@ -96,7 +122,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 **If you go back to `1.0.0-a3`:**
 
-<!-- api-conventions -->
+- **Clients of the management API:** also go back to your old clients, and to the CLI client `1.0.0-a3`. The old
+  control plane ignores the new names without an error. For example, it answers
+  `GET /api/v1/links?domain_id=…` with the short links of all domains. The CLI client `1.0.0-b1` notices this
+  and stops.
 
 <!-- api-resources -->
 
@@ -120,7 +149,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Added
 
-<!-- api-conventions -->
+- **Management API, version:** each answer of `/api/v1/*` has the header `Kyberware-Api-Version: 1`. The value is
+  the major version of this API.
+- **Management API, OpenAPI document:** it has the query parameters of the analytics routes, the range of each
+  `limit`, and all problem types.
+- **CLI client (`kyberware`):** `domains history` has the option `--limit`, for up to 5,000 results.
 
 <!-- api-resources -->
 
@@ -144,7 +177,58 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Changed
 
-<!-- api-conventions -->
+- **Management API, names:** all query and path parameters are in snake_case. "Before the upgrade" has the list.
+  `include_quarantined` replaces `includeArchived`, because it adds the quarantined short links and not the
+  archived ones. The spelling must be exact.
+- **Management API, strict requests:** `/api/v1/*` refuses a query parameter or a member that the route does not
+  have. It also refuses a name that is there two times, and a parameter that has no effect on the requested
+  report. The answer is HTTP `400` with the type `validation-failed`, and `errors` has each name. Before, a typing
+  error gave a wrong result without a sign. The SDK routes and `POST /abuse-reports` ignore an unknown member as
+  before.
+- **Management API, lists:** each list has pages, with `limit` (1 to 200, 50 by default), `cursor`, and
+  `next_cursor`. Before, most lists had no pages, and some of them ended at a fixed size and did not say so.
+  `GET /api/v1/webhooks` has the removed webhooks only with `include_deleted=true`.
+- **Management API, values that are not valid:** each of these values gets HTTP `400` with the name of the
+  parameter or of the member:
+  - a `limit` or an `interval_seconds` outside its range, and a `cursor` that is not from this list. Before, you
+    got the nearest permitted value, or the first page again;
+  - a time without `Z` and without an offset. Before, the control plane read it in the time zone of its server;
+  - a value of `include_bots` that is not `true` or `false`, for example `1`;
+  - a `country` of a report that is not a code of two letters, and an unknown `platform`. Before, the report was
+    empty;
+  - a time of a report outside the years 1970 to 9998;
+  - an unknown `platform` or `channel` of a simulation. Before, it was the same as `unknown`;
+  - an empty `Idempotency-Key`, and for a bulk import also a key with more than 255 characters. Before, the
+    control plane ignored the key, so a repetition was not safe;
+  - `null` for `scopes` of a new API key, because a key without scopes can do all that its role permits.
+- **Control plane (`kyberware-control`), errors:** each cause has one problem type
+  (`https://kyberware.net/problems/…`):
+  - HTTP `401` is `unauthorized`, and `403` is `forbidden`. A body or a parameter that the control plane cannot
+    read is `validation-failed` with `errors`. Before, these errors had a type of RFC 9110.
+  - A body that is too large is `payload-too-large` (`413`), also on the SDK routes. A row above the maximum of a
+    bulk import has this type too. The quota of webhooks is `quota-exceeded` (`409`), and not `rate-limited`.
+  - A path that does not exist is `not-found` (`404`) with the `reason` `unknown_path`. A wrong method is
+    `method-not-allowed` (`405`), and a wrong `Content-Type` is `unsupported-media-type` (`415`). Before, all of
+    them were `401` or `403`. This is also true for `/openapi/v1.json` and `/scalar/v1` when they are off.
+  - A failure of the control plane is `internal-error` (`500`). An error has only `trace_id`, and not `traceId`.
+  - A client that does not accept JSON, for example a browser, gets the same document.
+- **Management API, short links:** a new short link without a target and without rules gets the type
+  `validation-failed` for `target_url`. Before, the error was about a rule that the client did not send.
+- **Management API, analytics:** a breakdown has at most 5,000 rows, and an export at most 100,000. No setting
+  changes these numbers.
+- **CLI client (`kyberware`):**
+  - Each command reads all pages of a list. Before, `links templates list` ended at 200 templates, and
+    `workspaces list` at 500 workspaces. A command also finds an object by its name, prefix, or short id on each
+    page.
+  - More options read more than one page: `links versions --limit` (up to 500), and `--limit` of
+    `webhooks deliveries list`, `abuse reports`, and `abuse queue` (up to 10,000). `links versions --version <n>`
+    finds each version. Without `--limit`, `domains history` reads 200 results, not 50.
+  - `stats export` of a breakdown has up to 100,000 rows without `--limit`.
+  - `links import --dry-run` finds more rows that the control plane refuses. Examples are an unknown field inside
+    `og` or a rule, and a time without an offset in an NDJSON file.
+  - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
+    client, or that does not have the operation, gives exit code `1`.
+  - The form of the output with `--json` does not change.
 
 <!-- api-resources -->
 
@@ -192,7 +276,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Removed
 
-<!-- api-conventions -->
+- **Control plane (`kyberware-control`), configuration:** `Kyberware:Control:DefaultPageSize`,
+  `Kyberware:Control:MaxPageSize`, `Kyberware:Control:MaxLinkVersions`, `Kyberware:Webhooks:MaxDeliveryPageSize`,
+  `Kyberware:Abuse:MaxTriagePageSize`, and `Kyberware:Analytics:MaxBreakdownRows`. The limits are now fixed, so
+  each client can rely on them.
+- **Management API:** `total` in the answers of the lists. It was the number of the items in the answer, and not
+  of all items.
 
 <!-- api-resources -->
 
@@ -216,7 +305,21 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ### Fixed
 
-<!-- api-conventions -->
+- **Management API, short links:** a later page of `GET /api/v1/links` read all short links of the pages before it.
+  It is now as fast as the first page, and the last page is not empty anymore.
+- **Management API, `null` in a new object:** `null` for `tags` of a short link, and for `cert_fingerprints` or
+  `domain_ids` of an application, gave HTTP `500`. It is now the same as an absent member.
+- **Management API, abuse reports:** a `status` in capital letters gave an empty list.
+- **Management API, `Idempotency-Key`:** a repeated request that got an error has the media type
+  `application/problem+json` now. A body above 1 MiB without a `Content-Length` gets HTTP `413`. A key does not
+  raise the limit of `POST /api/v1/webhooks` from 32 KB to 1 MiB anymore.
+- **Management API, analytics:** an export of a breakdown ended at 5,000 rows and did not say so. A report with a
+  time at the end of the calendar gave HTTP `500` or `503`.
+- **Control plane (`kyberware-control`), answers:** `500` and `503` have the security headers. A client that does
+  not accept JSON gets a problem document for a `500` too. On an SDK route, it got a `500` in place of a `400`,
+  `401`, or `429`.
+- **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
+  all tenants. The migration makes this index in less than one second.
 
 <!-- api-resources -->
 
