@@ -309,6 +309,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   It is now as fast as the first page, and the last page is not empty anymore.
 - **Management API, `null` in a new object:** `null` for `tags` of a short link, and for `cert_fingerprints` or
   `domain_ids` of an application, gave HTTP `500`. It is now the same as an absent member.
+- **Management API, bulk import:** the result of a row that the control plane cannot read had no `ref`, and its text
+  had the name of a .NET type. It now has the `ref` of the row, and the text names the member.
 - **Management API, abuse reports:** a `status` in capital letters gave an empty list.
 - **Management API, `Idempotency-Key`:** a repeated request that got an error has the media type
   `application/problem+json` now. A body above 1 MiB without a `Content-Length` gets HTTP `413`. A key does not

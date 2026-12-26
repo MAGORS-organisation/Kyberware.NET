@@ -152,14 +152,16 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
             """{"ref": "empty", "link": null}""",
             Row("good", fixture.DomainId, null),
             Row("unknown", fixture.DomainId, "\"Tags\": []"),
-            """{"ref": "incomplete"}""");
+            """{"ref": "incomplete"}""",
+            """{"ref": "\ud800", "link": 1}""");
 
         using HttpResponseMessage response = await PostBatchAsync(fixture.Key, client, batch, idempotencyKey: null);
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         IReadOnlyList<JsonDocument> lines = await LinesOf(response);
-        Assert.Equal(5, lines.Count);
+        Assert.Equal(6, lines.Count);
         Assert.False(lines[0].RootElement.GetProperty("ok").GetBoolean());
+        Assert.False(lines[0].RootElement.TryGetProperty("ref", out _));
         Assert.Equal(ProblemCodes.ValidationFailed, lines[0].RootElement.GetProperty("error").GetString());
         Assert.Equal("body: The body is not valid JSON.", lines[0].RootElement.GetProperty("detail").GetString());
         Assert.False(lines[1].RootElement.GetProperty("ok").GetBoolean());
@@ -167,12 +169,18 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         Assert.Contains("no link definition", lines[1].RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
         Assert.True(lines[2].RootElement.GetProperty("ok").GetBoolean());
 
-        // The row names the member, and not the .NET type that has no such member.
+        // The row names the member, and not the .NET type that has no such member. The client finds the row by its ref.
+        Assert.Equal("unknown", lines[3].RootElement.GetProperty("ref").GetString());
         Assert.Equal(ProblemCodes.ValidationFailed, lines[3].RootElement.GetProperty("error").GetString());
         Assert.Equal(
             "link.Tags: This member does not exist. The names of all members are in snake_case.",
             lines[3].RootElement.GetProperty("detail").GetString());
+        Assert.Equal("incomplete", lines[4].RootElement.GetProperty("ref").GetString());
         Assert.Equal("link: This member is required.", lines[4].RootElement.GetProperty("detail").GetString());
+
+        // A ref that is not a text does not end the batch.
+        Assert.Equal(ProblemCodes.ValidationFailed, lines[5].RootElement.GetProperty("error").GetString());
+        Assert.False(lines[5].RootElement.TryGetProperty("ref", out _));
 
         foreach (JsonDocument line in lines)
         {

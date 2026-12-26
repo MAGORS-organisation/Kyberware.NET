@@ -170,6 +170,7 @@ public static class BulkCreateLinks
                         json,
                         new BulkLinkResult
                         {
+                            Ref = ReferenceOf(raw),
                             Ok = false,
                             Error = ProblemCodes.ValidationFailed,
                             Detail = BodyErrors.Describe(exception),
@@ -415,6 +416,31 @@ public static class BulkCreateLinks
 
             IdempotencyOutcome.Proceed or _ => new BulkReservation(key, endpoint, null),
         };
+    }
+
+    /// <summary>
+    /// The <c>ref</c> of a row that is not a valid item, for example because of an unknown member. With it, the client knows
+    /// which row it has to correct.
+    /// </summary>
+    /// <param name="row">The text of the row.</param>
+    /// <returns>The reference, or <see langword="null"/> when the row has none or is not JSON.</returns>
+    private static string? ReferenceOf(string row)
+    {
+        try
+        {
+            using JsonDocument item = JsonDocument.Parse(row);
+
+            return item.RootElement.ValueKind == JsonValueKind.Object
+                && item.RootElement.TryGetProperty("ref", out JsonElement reference)
+                && reference.ValueKind == JsonValueKind.String
+                    ? reference.GetString()
+                    : null;
+        }
+        catch (Exception unreadable) when (unreadable is JsonException or InvalidOperationException)
+        {
+            // Not JSON, or a text with an incomplete character.
+            return null;
+        }
     }
 
     /// <summary>Writes one result line and its newline.</summary>
