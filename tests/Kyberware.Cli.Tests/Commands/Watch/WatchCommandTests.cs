@@ -605,6 +605,31 @@ public sealed partial class WatchCommandTests
     }
 
     [Fact]
+    public async Task A_server_that_is_too_old_ends_the_command_with_exit_1()
+    {
+        using CliHarness cli = Terminal();
+        await cli.SeedSignedInAsync();
+        AnswerWorkspace(cli);
+        cli.AnswerWith(HttpMethod.Get, WatchTestData.StreamPath, _ =>
+        {
+            cli.ServerNamesItsApi = false;
+            return CliHarness.EventStreamResponse(Events(), keepOpen: true);
+        });
+
+        int exit = await cli.RunAsync("watch");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal(
+            [
+                "✗ This server is too old for this CLI client.",
+                "  The server must have version 1.0.0-b1 or later. Update it first, or install the CLI client of the server's release.",
+            ],
+            cli.StderrLines);
+        Assert.Empty(cli.Stdout);
+        Assert.Single(cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath));
+    }
+
+    [Fact]
     public async Task An_answer_that_is_not_an_event_stream_is_e5()
     {
         using CliHarness cli = await FailingStartAsync(

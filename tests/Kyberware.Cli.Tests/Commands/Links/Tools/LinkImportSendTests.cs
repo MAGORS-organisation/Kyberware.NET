@@ -387,6 +387,26 @@ public sealed class LinkImportSendTests
     }
 
     [Fact]
+    public async Task A_batch_that_a_too_old_server_refused_was_not_sent()
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+        cli.AnswerWith(HttpMethod.Post, ToolTestSupport.BulkPath, _ =>
+        {
+            cli.ServerNamesItsApi = false;
+            return CliHarness.ProblemResponse(HttpStatusCode.BadRequest, "validation-failed");
+        });
+        string file = WriteRows(cli, 2);
+
+        int exit = await cli.RunAsync("links", "import", file, "--report", Path.Combine(cli.ScratchPath, "r.ndjson"), "--json");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal(["not_sent", "not_sent"], Results(cli).Select(result => (string)result["status"]!));
+        Assert.Contains("✗ The import stopped before row 1: This server is too old for this CLI client.", cli.StderrLines);
+        Assert.Single(cli.RequestsTo(HttpMethod.Post, ToolTestSupport.BulkPath));
+    }
+
+    [Fact]
     public async Task Ctrl_c_while_a_batch_streams_leaves_its_rows_unknown_writes_the_report_and_exits_with_130()
     {
         using CliHarness cli = new();

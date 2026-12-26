@@ -107,6 +107,20 @@ public sealed class WebhookAddCommandTests
         Assert.False(read.Headers.ContainsKey("Idempotency-Key"));
     }
 
+    [Fact]
+    public async Task A_server_that_is_too_old_gets_no_webhook()
+    {
+        using CliHarness cli = new() { ServerNamesItsApi = false };
+        await cli.SeedSignedInAsync();
+        WebhookFixtures.AnswerWebhooks(cli);
+
+        int exit = await cli.RunAsync("webhooks", "add", WebhookFixtures.Url, "--event", "attribution.created");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal("✗ This server is too old for this CLI client.", cli.StderrLines[0]);
+        WebhookFixtures.AssertOnlyReads(cli);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.Forbidden)]
     [InlineData(HttpStatusCode.InternalServerError)]

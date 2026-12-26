@@ -47,6 +47,15 @@ public sealed class StreamErrorsTests
         Assert.Null(StreamErrors.Transient(redirect));
     }
 
+    [Fact]
+    public void A_server_that_is_too_old_ends_the_session()
+    {
+        CliException tooOld = new("This server is too old for this CLI client.", ExitCodes.ServerError) { IsServerTooOld = true };
+
+        Assert.Null(StreamErrors.Transient(tooOld));
+        Assert.Same(tooOld, StreamErrors.Fatal(tooOld, TimeSpan.FromMinutes(1)));
+    }
+
     [Theory]
     [InlineData(ExitCodes.Unauthorized)]
     [InlineData(ExitCodes.InvalidData)]

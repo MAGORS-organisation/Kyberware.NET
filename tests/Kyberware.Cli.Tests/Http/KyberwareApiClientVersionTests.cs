@@ -47,7 +47,7 @@ public sealed class KyberwareApiClientVersionTests
     {
         using FakeHttpMessageHandler handler = Unnamed(HttpStatusCode.OK, "data", mediaType);
 
-        CliException error = await FailAsync(handler, client => SendRawAsync(client, HttpMethod.Get, "/api/v1/export"));
+        CliException error = await FailAsync(handler, client => SendRawAsync(client, HttpMethod.Get, "/api/v1/exports/tenant"));
 
         Assert.True(error.IsServerTooOld);
     }
