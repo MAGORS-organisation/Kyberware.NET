@@ -136,6 +136,22 @@ public sealed class StatsExportCommandTests
     }
 
     [Fact]
+    public async Task The_quality_report_of_the_platform_bot_gets_no_parameter_about_clicks()
+    {
+        using CliHarness cli = StatsFixtures.Harness();
+        await cli.SeedSignedInAsync();
+        cli.AnswerDownload(StatsFixtures.ExportPath, TimeSeriesBody, CsvType);
+
+        int exit = await cli.RunAsync(
+            "stats", "export", "--report", "quality", "--platform", "bot", "-o", Path.Combine(cli.ScratchPath, "quality.csv"));
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(
+            ["GET /api/v1/analytics/export?" + StatsFixtures.DefaultWindow + "&platform=bot&report=attribution_quality&format=csv"],
+            StatsFixtures.RequestLines(cli));
+    }
+
+    [Fact]
     public async Task The_query_carries_the_filters_then_the_report_and_its_own_parameters()
     {
         using CliHarness cli = StatsFixtures.Harness();

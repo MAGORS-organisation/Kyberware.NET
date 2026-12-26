@@ -302,7 +302,8 @@ internal static class StatsExportCommand
     /// <summary>
     /// The query of the export: the period and the filters, then <c>report</c>, <c>format</c>, and
     /// <c>dimension</c> and a given <c>limit</c> for a breakdown or <c>grain</c> for a time series. The server refuses a
-    /// parameter that the report does not use, and the options of such a parameter were refused before.
+    /// parameter that the report does not use. For the quality report that includes <c>include_bots</c>, which
+    /// <c>--platform bot</c> sets.
     /// </summary>
     /// <param name="request">What is exported.</param>
     /// <param name="plan">The counting plan.</param>
@@ -310,7 +311,7 @@ internal static class StatsExportCommand
     /// <returns>The query parameters, in order.</returns>
     private static Dictionary<string, string?> Query(ExportRequest request, StatsPlan plan, AnalyticsFilter filter)
     {
-        Dictionary<string, string?> query = filter.ToQuery(plan.Counted);
+        Dictionary<string, string?> query = filter.ToQuery(plan.Counted, clicks: request.Report != StatsExportNames.Quality);
         query["report"] = request.Report;
         query["format"] = request.Format;
         if (request.Dimension is { } dimension)
