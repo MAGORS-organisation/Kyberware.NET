@@ -200,6 +200,17 @@ describe('consent rules', () => {
     expect(sessionStorage).toHaveLength(0);
   });
 
+  it('destroy() removes each listener', () => {
+    const names = (spy: { mock: { calls: unknown[][] } }) => spy.mock.calls.map((call) => call[0]);
+    const added = [vi.spyOn(window, 'addEventListener'), vi.spyOn(document, 'addEventListener')];
+    const removed = [vi.spyOn(window, 'removeEventListener'), vi.spyOn(document, 'removeEventListener')];
+
+    start().kyberware.destroy();
+
+    expect(added.flatMap(names)).toContain('pageshow');
+    expect(removed.flatMap(names).sort()).toEqual(added.flatMap(names).sort());
+  });
+
   it.each([
     ['at the withdrawal', false],
     ['at the page load already', true],
@@ -242,6 +253,19 @@ describe('consent rules', () => {
     await kyberware.flush();
     expect(calls).toHaveLength(before);
     expect(Object.keys(localStorage)).toEqual(['kyberware.consent']);
+  });
+
+  it('a page from the back/forward cache uses the stored decision also when it could not store its own one', () => {
+    const { kyberware } = start();
+    const full = fillTheStorage();
+    kyberware.setConsent({ analytics: true, attribution: true });
+    full.mockRestore();
+    expect(localStorage).toHaveLength(0);
+    start().kyberware.setConsent({ analytics: false, attribution: false });
+
+    showAgain();
+
+    expect(kyberware.getConsent()).toMatchObject({ analytics: false, attribution: false });
   });
 
   it('data that a different page deleted does not come back with a page from the back/forward cache', async () => {
