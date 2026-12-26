@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { KyberwareError } from '../src/api';
 import { createKyberware } from '../src/index';
@@ -161,6 +161,23 @@ describe('consent rules', () => {
 
     expect(Object.keys(localStorage)).toEqual(['kyberware.consent']);
     expect(sessionStorage).toHaveLength(0);
+  });
+
+  it('a withdrawal is not forgotten at the next page load when the storage is full', async () => {
+    const { kyberware } = start();
+    kyberware.setConsent({ analytics: true, attribution: true });
+    await kyberware.resolve();
+    kyberware.track({ type: 'session' });
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('no space', 'QuotaExceededError');
+    });
+
+    kyberware.setConsent({ analytics: false, attribution: false });
+
+    full.mockRestore();
+    expect(localStorage, 'the old decision is gone too').toHaveLength(0);
+    expect(sessionStorage).toHaveLength(0);
+    expect(start().kyberware.getConsent()).toMatchObject({ analytics: false, attribution: false });
   });
 
   it('a batch of a hidden page does not come back when the consent was withdrawn and given again', async () => {
