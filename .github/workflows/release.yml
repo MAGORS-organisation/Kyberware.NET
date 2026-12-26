@@ -11,10 +11,12 @@
 #            │             has it) and, with KYBERWARE_ARM64_SMOKE (see below), the Arm64 ones
 #            ├─ images  [edge, control]  buildx linux/amd64+arm64 → ghcr.io as :VERSION only,
 #            │                           provenance + SBOM attestations, cosign keyless signature
-#            ├─ helm    after gates + loadtest + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
+#            ├─ helm    after gates + loadtest + upgrade + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
 #            ├─ gates   compose stack from the pushed images: Trivy (hard) → smoke (/healthz,
 #            │          /readyz, edge stays up with postgres stopped) → ZAP baseline (hard)
 #            ├─ loadtest k6 resolve profile on its own machine (KYBERWARE_LOADTEST_RUNNER, see below)
+#            ├─ upgrade (reusable: upgrade.yml) the last releases go to the pushed images and back, with test data
+#            │          (hard, also for a pre-release tag: a published version cannot be corrected)
 #            ├─ promote plain tags whose k6 gate passed and whose CLI built and started:
 #            │          :MAJOR.MINOR and :latest → the gated digest
 #            └─ release CLI archives checked (collect) → checksum list → cosign sign-blob SBOM/CBOM/chart/CLI →
@@ -371,7 +373,7 @@ jobs:
     # tag whose load test passed. A failed job publishes no chart; a pre-release tag whose k6 run
     # missed still publishes one, marked prerelease. A CLI that failed to build or start publishes no
     # chart either.
-    needs: [version, ci, gates, loadtest, cli, cli-smoke]
+    needs: [version, ci, gates, loadtest, upgrade, cli, cli-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -689,12 +691,22 @@ jobs:
         run: docker compose $COMPOSE_FILES down --volumes --remove-orphans
 
   # ---------------------------------------------------------------------------------------------
+  upgrade:
+    name: Upgrade
+    needs: [version, images, cli]
+    uses: ./.github/workflows/upgrade.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+
+  # ---------------------------------------------------------------------------------------------
   promote:
     name: Promote kyberware-${{ matrix.image }} to MAJOR.MINOR and latest
     # Only a plain tag whose k6 gate passed, and whose CLI built and started, moves the tags that
     # follow a release line (see the header). The index is re-tagged by digest, so the signature and
     # attestations made in `images` still apply.
-    needs: [version, images, gates, loadtest, cli, cli-smoke]
+    needs: [version, images, gates, loadtest, upgrade, cli, cli-smoke]
     if: ${{ needs.version.outputs.prerelease == 'false' && needs.loadtest.outputs.loadtest == 'ran' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -735,7 +747,7 @@ jobs:
   # ---------------------------------------------------------------------------------------------
   release:
     name: GitHub release
-    needs: [version, ci, sbom, cli, cli-smoke, images, helm, gates, loadtest, promote]
+    needs: [version, ci, sbom, cli, cli-smoke, images, helm, gates, loadtest, upgrade, promote]
     # Every need must succeed, except promote: it is skipped for a pre-release tag (and only a
     # pre-release tag gets past a failed k6 gate), and neither must skip the release. Looking for
     # 'failure' or 'cancelled' in needs.*.result is not enough: a matrix job whose legs never got a
@@ -746,7 +758,7 @@ jobs:
       && needs.sbom.result == 'success' && needs.cli.result == 'success'
       && needs.cli-smoke.result == 'success' && needs.images.result == 'success'
       && needs.helm.result == 'success' && needs.gates.result == 'success'
-      && needs.loadtest.result == 'success'
+      && needs.loadtest.result == 'success' && needs.upgrade.result == 'success'
       && (needs.promote.result == 'success' || needs.promote.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -950,6 +962,7 @@ jobs:
             echo "- CI (build, format, version files, unit, contract, security, integration, CLI suites, CLI packaging, coverage gate): passed"
             echo "- Trivy (CRITICAL/HIGH with a fix available) against the released images (linux/amd64): passed; SLSA provenance and per-image SBOM attached to each index"
             echo "- Compose smoke and OWASP ZAP baseline against the released images: passed"
+            echo "- Upgrade to the released images, back, and again: passed from the last three releases with Docker Compose, and from the last release with Helm in Kubernetes (kind). Each database migration on 1 million short links: passed"
             echo "$GATES"
             if [ "$LOADTEST_TARGET" = "staging" ]; then where="against the staging target"; else where="on the release machine, against the compose stack from the released images"; fi
             if [ "$LOADTEST" = "ran" ]; then

@@ -114,7 +114,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- load-gate -->
 
-<!-- upgrade-tests -->
+- **Database:** `1.0.0-a3`, `1.0.0-a2`, and `1.0.0-a1` work with the database of this version. A test
+  upgrades an installation of each of these releases, goes back, and upgrades it again. Use the procedure
+  [Go Back to the Previous Release](README.md#go-back-to-the-previous-release).
 
 <!-- manuals -->
 
@@ -138,7 +140,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- load-gate -->
 
-<!-- upgrade-tests -->
+- **Upgrade tests:** before a release is published, an installation of each of the last three releases goes
+  to the new release, back, and to the new release again, with Docker Compose. The last release does the
+  same with Helm in a Kubernetes cluster. The installations have test data, and the tests use the
+  procedures of `README.md` word by word. You do not have to do anything. `CONTRIBUTING.md` says how to run
+  the tests, and it has the rules for a database migration.
 
 <!-- manuals -->
 

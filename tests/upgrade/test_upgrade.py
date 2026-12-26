@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -297,6 +298,19 @@ class VisitorTests(unittest.TestCase):
 
     def test_quick_answers_are_no_wait(self) -> None:
         self.assertLess(self.longest((0, 302), (0, 302), (0, 302)), 0.4)
+
+
+class PinTests(unittest.TestCase):
+    def test_the_cluster_is_the_one_of_helm_yml(self) -> None:
+        """Two workflows and installation.py name the version of kind, and nothing else keeps them the same."""
+        folder = installation.ROOT / ".github/workflows"
+        helm, own = ((folder / name).read_text(encoding="utf-8") for name in ("helm.yml", "upgrade.yml"))
+        self.assertIn(f'KIND_NODE_IMAGE: "{installation.KIND_NODE}"', helm)
+        for pin in ("KIND_VERSION", "KIND_SHA256"):
+            with self.subTest(pin=pin):
+                pins = [re.findall(rf'{pin}: "([^"]+)"', text) for text in (helm, own)]
+                self.assertEqual(pins[0], pins[1])
+                self.assertEqual(len(pins[0]), 1)
 
 
 class ProcedureTests(unittest.TestCase):

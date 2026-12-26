@@ -8,6 +8,8 @@
 #                    they are not configured; there is no instance to check yet.
 #   cve-recheck      security.yml with sca-only=true: NuGet / npm / Trivy fs against today's feeds,
 #                    on an unchanged tree. Catches CVEs published after the last push.
+#   upgrade          upgrade.yml: the last releases go to the default branch and back, with test data, in Docker Compose
+#                    and in a kind cluster, and each migration runs on a database of production size.
 #   fuzz-harness     SharpFuzz is NOT run here. The console driver exists
 #                    (tests/Kyberware.FuzzDriver), but coverage-guided fuzzing also needs a `sharpfuzz`
 #                    instrumentation pass and libFuzzer, which no workflow sets up. Instead the
@@ -80,6 +82,13 @@ jobs:
     # still break an install. helm.yml runs on its own paths; this runs it daily against the
     # default branch, as GitHub runs every schedule.
     uses: ./.github/workflows/helm.yml
+
+  # ---------------------------------------------------------------------------------------------
+  upgrade:
+    name: Upgrade
+    # upgrade.yml runs on pull requests that change the database, the keys, the routes or the deployment. Any other
+    # change below src/ can break an upgrade too, and it shows here one night later.
+    uses: ./.github/workflows/upgrade.yml
 
   # ---------------------------------------------------------------------------------------------
   fuzz-harness:
