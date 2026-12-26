@@ -52,6 +52,12 @@ public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool
 /// of the user before they send, unless the application switches this off.
 /// </para>
 /// <para>
+/// <c>/v1/resolve</c> tells the client the match that a <c>link_open</c> made, so an open is also a question whether a slug
+/// exists. For a caller network that has limits, each slug that does not exist is charged to the same budget as on
+/// <c>/v1/resolve-link</c>. When it is spent, no slug is looked up, and each open is stored like one of a slug that does not
+/// exist. The batch is not refused: an SDK would send it again and again, and the later events would wait behind it.
+/// </para>
+/// <para>
 /// The batch is bounded, the events are validated one by one, and a bad event does not sink the
 /// batch. An SDK that has been offline flushes a queue in one request; refusing all hundred events
 /// because one carries an unknown type would lose ninety-nine good ones and give the integrator
@@ -85,6 +91,7 @@ public sealed partial class RecordEvents
 
     private readonly IAttributionStore _store;
     private readonly ISdkEventWriter _writer;
+    private readonly AttributionRateLimiters _limiters;
     private readonly AttributionMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly AttributionOptions _options;
@@ -95,6 +102,7 @@ public sealed partial class RecordEvents
     /// </summary>
     /// <param name="store">Storage seam for installations, attributions and links.</param>
     /// <param name="writer">Batch writer of the SDK event stream.</param>
+    /// <param name="limiters">Has the budget for slugs that do not exist.</param>
     /// <param name="metrics">Instruments.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="options">Attribution options.</param>
@@ -103,6 +111,7 @@ public sealed partial class RecordEvents
     public RecordEvents(
         IAttributionStore store,
         ISdkEventWriter writer,
+        AttributionRateLimiters limiters,
         AttributionMetrics metrics,
         TimeProvider timeProvider,
         IOptions<AttributionOptions> options,
@@ -110,6 +119,7 @@ public sealed partial class RecordEvents
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(limiters);
         ArgumentNullException.ThrowIfNull(metrics);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(options);
@@ -117,6 +127,7 @@ public sealed partial class RecordEvents
 
         _store = store;
         _writer = writer;
+        _limiters = limiters;
         _metrics = metrics;
         _timeProvider = timeProvider;
         _options = options.Value;
@@ -128,12 +139,15 @@ public sealed partial class RecordEvents
     /// </summary>
     /// <param name="batch">The validated request body.</param>
     /// <param name="caller">The authenticated tenant and application.</param>
+    /// <param name="limitedNetwork">Tenant and truncated network prefix of the caller, or <see langword="null"/> for an
+    /// address that has no network limits (<see cref="AttributionRateLimiters.LimitsNetworkOf"/>).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>How many events were taken and how many were refused.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="batch"/> is <see langword="null"/>.</exception>
     public async Task<EventBatchOutcome> ExecuteAsync(
         EventBatchDto batch,
         SdkCaller caller,
+        string? limitedNetwork,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
@@ -155,6 +169,7 @@ public sealed partial class RecordEvents
         Dictionary<ReportedLink, AttributedLink?> links = [];
         ReportedLink? openedLink = null;
         long? openedLinkId = null;
+        bool guessingIsBlocked = false;
         int rejected = 0;
 
         foreach (EventDto candidate in batch.Events)
@@ -205,8 +220,8 @@ public sealed partial class RecordEvents
                 }
 
                 // A link that is not servable (inactive, expired, scheduled, or quarantined) is treated exactly like a
-                // URL that is not ours.
-                if (domain is not null
+                // URL that is not ours. A domain that is switched off has no servable link.
+                if (domain is { IsActive: true }
                     && LinkUrlParser.TryParse(candidate.Url, out ReportedLink reported)
                     && await LinkAsync(reported) is { IsServable: true } link)
                 {
@@ -240,6 +255,11 @@ public sealed partial class RecordEvents
                 ClickId = null,
                 Properties = candidate.Properties,
             });
+        }
+
+        if (guessingIsBlocked)
+        {
+            _metrics.Rejected(AttributionMetrics.NetworkRateLimitedOutcome);
         }
 
         // A batch without a usable event leaves no trace of the installation either.
@@ -299,11 +319,28 @@ public sealed partial class RecordEvents
         {
             if (!links.TryGetValue(reported, out AttributedLink? link))
             {
-                link = await _store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
+                link = await FindWithinBudgetAsync(reported);
                 links[reported] = link;
             }
 
             return link is not null && link.TenantId == caller.TenantId ? link : null;
+        }
+
+        async Task<AttributedLink?> FindWithinBudgetAsync(ReportedLink reported)
+        {
+            guessingIsBlocked = guessingIsBlocked
+                || (limitedNetwork is not null && await _limiters.IsSlugGuessingBlockedAsync(limitedNetwork, cancellationToken));
+
+            if (guessingIsBlocked)
+            {
+                return null;
+            }
+
+            AttributedLink? link = await _store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
+            guessingIsBlocked = limitedNetwork is not null
+                && !await _limiters.MayTellAsync(limitedNetwork, slugExists: link is not null, cancellationToken);
+
+            return guessingIsBlocked ? null : link;
         }
     }
 

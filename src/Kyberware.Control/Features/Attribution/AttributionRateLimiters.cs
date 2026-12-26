@@ -248,13 +248,13 @@ public sealed class AttributionRateLimiters : IDisposable
     public ValueTask<RateLimitLease> AcquireLinkResolveFromNetworkAsync(string callerKey, CancellationToken cancellationToken) =>
         _linkResolveNetwork.AcquireAsync(callerKey, 1, cancellationToken);
 
-    /// <summary>Whether a caller network asked for so many unknown slugs that it gets no answer for some time.</summary>
+    /// <summary>Whether a caller network named so many unknown slugs that no slug is looked up for it for some time.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when the budget of the current minute is spent.</returns>
     /// <remarks>
-    /// Asked before the look-up and after it, and for each slug. A refusal only for the unknown ones would say which slugs
-    /// exist.
+    /// <c>/v1/resolve-link</c> and the opens in <c>/v1/events</c> share the budget. It is asked for before each look-up, also
+    /// for a slug that exists: a refusal only of the unknown ones would say which slugs exist.
     /// </remarks>
     public ValueTask<bool> IsSlugGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken) =>
         IsSpentAsync(_unknownSlugs, UnknownSlugPrefix, _unknownSlugLimit, callerKey, cancellationToken);
@@ -269,6 +269,20 @@ public sealed class AttributionRateLimiters : IDisposable
 
         return lease.IsAcquired;
     }
+
+    /// <summary>Whether the result of a look-up may have an effect that the client can see. Charges an unknown slug.</summary>
+    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
+    /// <param name="slugExists">Whether a link has the slug.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="false"/> when the budget of the current minute is spent.</returns>
+    /// <remarks>
+    /// Asked after each look-up. Requests that arrive together all pass <see cref="IsSlugGuessingBlockedAsync"/> before the
+    /// first of them is charged.
+    /// </remarks>
+    public async ValueTask<bool> MayTellAsync(string callerKey, bool slugExists, CancellationToken cancellationToken) =>
+        slugExists
+            ? !await IsSlugGuessingBlockedAsync(callerKey, cancellationToken)
+            : await RegisterUnknownSlugAsync(callerKey, cancellationToken);
 
     /// <summary>Takes one permit from the resolve limit of an installation.</summary>
     /// <param name="installId">The installation identifier from the request body.</param>

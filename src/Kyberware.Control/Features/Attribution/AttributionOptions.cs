@@ -218,9 +218,9 @@ public sealed class AttributionRateLimitOptions
     /// names no installation.
     /// </summary>
     /// <remarks>
-    /// An SDK key is publishable, so without an installation the network is the only partition left.
-    /// This is what keeps the endpoint from becoming a slug enumeration oracle that bypasses the edge's
-    /// 404 budget.
+    /// An SDK key is publishable, so without an installation the network is the only partition left. This limit bounds only
+    /// the calls without an installation. <see cref="LinkResolvePerNetworkPerMinute"/> bounds all calls of a network, and
+    /// how many slugs they can test.
     /// </remarks>
     public int LinkResolveAnonymousPerMinute { get; set; } = 30;
 
@@ -232,7 +232,8 @@ public sealed class AttributionRateLimitOptions
     /// The bucket of an installation does not bound a client that sends a new <c>install_id</c> with each call. Such a
     /// client can test slugs. So at most one of <see cref="LinkResolvesPerUnknownSlug"/> calls can name a slug that does
     /// not exist: 20 of 600 per minute, as at the edge node. After these, the network gets no answer until the minute is
-    /// over.
+    /// over. The <c>link_open</c> events of <c>/v1/events</c> count for the same budget. With <c>0</c>, there is no budget
+    /// either, and each holder of an SDK key can test slugs without a limit.
     /// </remarks>
     public int LinkResolvePerNetworkPerMinute { get; set; } = 600;
 

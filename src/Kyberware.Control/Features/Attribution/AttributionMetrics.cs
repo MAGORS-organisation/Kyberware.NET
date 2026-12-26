@@ -27,6 +27,13 @@ public sealed class AttributionMetrics : IDisposable
     /// <summary>Outcome of an SDK call that stored nothing, because the consent mode is <c>off</c>.</summary>
     internal const string ConsentOffOutcome = "consent_off";
 
+    /// <summary>
+    /// Outcome of an SDK call that a limit of the caller network refused, kept apart from the per-installation
+    /// <c>rate_limited</c>, so that an operator can tell which limit bites. A batch whose opens are not looked up
+    /// anymore has it too.
+    /// </summary>
+    internal const string NetworkRateLimitedOutcome = "network_rate_limited";
+
     private const string MatchTypeTag = "match_type";
     private const string StrategyTag = "strategy";
     private const string OutcomeTag = "outcome";
