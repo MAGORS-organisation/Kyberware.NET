@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import time
@@ -31,7 +32,7 @@ KNOWN_DEFECTS = {("1.0.0-a1", "replay-dead"): "1.0.0-a2"}
 
 # What the data is made for: the short links that do not redirect a computer, and what each API key gets for the short links,
 # the API keys, the tenants, and one short link of the first tenant. Two releases can also give the same wrong answer.
-CLOSED = {"later": 404, "archived": 404, "quarantined": 410, "suspended tenant": 404}
+CLOSED = {"later": 404, "archived": 404, "quarantined": 410, "deleted": 404, "suspended tenant": 404}
 RIGHTS = {
     "owner": [200, 200, 200, 200],
     "admin": [200, 200, 403, 200],
@@ -43,8 +44,13 @@ RIGHTS = {
 }
 
 # What PostgreSQL says about a connection, not about a release: it starts or stops, or a move stops a pod in the middle of an
-# answer. A statement that a service gives up ("canceling statement") is not in this list: it can wait for a migration.
-LOST_CONNECTIONS = ("the database system is", "connection to client lost")
+# answer. A statement that a service gives up ("canceling statement") is not in this list: it can wait for a migration. "The
+# database system is in recovery mode" is not in it either: PostgreSQL says this after a crash.
+LOST_CONNECTIONS = (
+    "the database system is starting up",
+    "the database system is shutting down",
+    "connection to client lost",
+)
 
 APP_STORE = "https://apps.apple.com/app/id123456789"
 GOOGLE_PLAY = "https://play.google.com/store/apps/details?id=com.example.shop"
@@ -320,7 +326,7 @@ class Data:
         }
         api("POST", "/abuse-reports", report, key="")
         api("POST", f"/api/v1/admin/links/{quarantined}/quarantine", {"reason": "phishing"})
-        api("DELETE", f"/api/v1/links/{self.links.pop('deleted')['id']}")
+        api("DELETE", f"/api/v1/links/{self.links['deleted']['id']}")
         many = "".join(
             json.dumps(
                 {
@@ -564,7 +570,7 @@ class Data:
             "POST", f"/api/v1/webhooks/{self.hooks['accepted']['id']}/test"
         ).json.get("signing_key_id")
         seen["clicks of the last months"] = self._old_clicks()
-        seen["short links in the list"] = len(self._all_links())
+        seen["short links in the list"] = sorted(link["id"] for link in self._all_links())
         return seen
 
     @staticmethod
@@ -595,11 +601,13 @@ class Data:
             page = self.api("GET", f"/api/v1/links?limit=100{cursor}").json
             found += page["items"]
             if not page.get("next_cursor"):
+                assert len({link["id"] for link in found}) == len(found), "the list has a short link two times"
                 return found
             cursor = "&cursor=" + urllib.parse.quote(page["next_cursor"])
 
     def _is_as_planned(self, seen: dict[str, object]) -> None:
         """The comparisons say only "the same". So the answers of the start must be the ones for which the data is made."""
+        assert set(CLOSED) <= set(self.links), "a closed short link is not in the data"
         links = {name: seen[f"short link {name}, desktop"][0] for name in self.links}
         assert links == {name: CLOSED.get(name, 302) for name in self.links}, f"the short links answer {links}"
         rights = {name: list(seen[f"API key {name}"].values()) for name in RIGHTS}
@@ -624,13 +632,18 @@ class Data:
         token = re.search(r'name="token" value="([^"]+)"', page.text)
         code = self.claim_code_page(self.visit("app", IPHONE, "?dl_consent=all"))
         assert token and code, page.text[:2000]
-        hint = {"login_key": f"user-{self.run}@example.com", "click_id": self.click(), "consent": CONSENT}
-        assert self.api("POST", "/v1/login-hints", hint, key="sdk").json["accepted"] is True
+        # One for the check with the entries of Valkey, and one for the check without them.
+        hints = [
+            {"login_key": f"user-{self.run}-{number}@example.com", "click_id": self.click(), "consent": CONSENT}
+            for number in (1, 2)
+        ]
+        for hint in hints:
+            assert self.api("POST", "/v1/login-hints", hint, key="sdk").json["accepted"] is True
         self.flying = {
             "claim code": code,
             "token": token[1].replace("&#x2B;", "+").replace("&amp;", "&"),
             "click": self.click(),
-            "login": hint["login_key"],
+            "logins": hints,
             "key": key,
             "body": body,
             "link": self.api("POST", "/api/v1/links", body, headers={"Idempotency-Key": key}).json["id"],
@@ -651,6 +664,20 @@ class Data:
             self._deliveries_in_flight,
             self._new_data,
             self._consent_modes,
+            self._no_service_ended,  # before the next check starts the edge nodes again
+            self._from_the_database,
+        )
+
+    def _from_the_database(self) -> None:
+        """The same questions without a cache. A move does not empty Valkey, so the checks before this one can get entries of the
+        release before, and they show that this release reads them correctly. Some minutes later, these entries are gone. A
+        release that reads the old rows of PostgreSQL in a wrong way does its harm only then."""
+        self.on.empty_the_caches()
+        source = ", from the database"
+        self.check.group(
+            functools.partial(self.same_answers, source),
+            functools.partial(self._login_hint, 2, source),
+            functools.partial(self._consent_modes, source),
         )
 
     def stored_values(self) -> None:
@@ -659,21 +686,17 @@ class Data:
             not differences, "each stored value of the release before is still there", "; ".join(map(str, differences))
         )
 
-    def same_answers(self) -> None:
+    def same_answers(self, source: str = "") -> None:
         check, now = self.check, self._read()
         for name, before in self.before.items():
-            if name == "short links in the list":
-                check(
-                    int(now[name]) >= int(before), f"the list has all {before} short links and the new ones", now[name]
-                )
-            elif name in ("keys of the webhooks", "paths that no app opens"):  # a release can add one
+            if name in ("keys of the webhooks", "paths that no app opens", "short links in the list"):  # it can have more
                 check(
                     set(before) <= set(now[name]),
-                    f"{name}: all {len(before)} are still there",
+                    f"{name}: all {len(before)} are still there{source}",
                     f"missing {sorted(set(before) - set(now[name]))}",
                 )
             else:
-                check.same(known_part(now[name], before), before, name)
+                check.same(known_part(now[name], before), before, f"{name}{source}")
 
     def settings_of_the_operator(self) -> None:
         partitions = int(self.on.sql("select count(*) from pg_inherits where inhparent = 'click_events'::regclass"))
@@ -685,8 +708,15 @@ class Data:
         )
         self.check.same(status, "200", "ExposePrometheusMetrics of the operator counts")
 
+    def _no_service_ended(self) -> None:
+        """Docker and Kubernetes start a service again that ends by itself, and it is healthy some seconds later. Without an
+        exception, for example at the memory limit, its log says nothing."""
+        ended = self.on.restarts()
+        self.check(not ended, "no edge node and no control plane ended by itself", "; ".join(ended))
+
     def logs(self) -> None:
         """The last check of a move: it also sees the errors that the checks before it made, and the clients."""
+        self._no_service_ended()
         for service in ("edge", "control"):
             bad = errors_in(self.on.logs(service, self.started))
             self.check(not bad, f"the log of {service} has no error", bad)
@@ -697,7 +727,7 @@ class Data:
         self.on.sql(f"do $$ begin raise log 'upgrade test, move {self.run}'; end $$")
         lines = self.on.logs("postgres", self.started).splitlines()
         assert any(f"LOG:  upgrade test, move {self.run}" in line for line in lines), "PostgreSQL has a different log"
-        bad = {line[:300] for line in lines if re.search(r"\b(ERROR|FATAL|PANIC): ", line)}
+        bad = {line[:300] for line in lines if re.search(r"\b(ERROR|FATAL|PANIC): |was terminated by signal", line)}
         bad = sorted(line for line in bad if not any(text in line for text in LOST_CONNECTIONS))
         self.check(not bad, "PostgreSQL reports no error", bad)
 
@@ -732,8 +762,16 @@ class Data:
             "an install referrer of the release before finds its click",
             answer,
         )
-        answer = self.resolve(f"install-login-{run}", login_key=flying["login"])
-        check(answer["match_type"] == "login", "a login hint of the release before finds its click", answer)
+        self._login_hint(1)
+
+    def _login_hint(self, number: int, source: str = "") -> None:
+        hint = self.flying["logins"][number - 1]
+        answer = self.resolve(f"install-login-{self.run}-{number}", login_key=hint["login_key"])
+        self.check(
+            answer["match_type"] == "login" and answer.get("click_id") == hint["click_id"],
+            f"a login hint of the release before finds its click{source}",
+            answer,
+        )
 
     def _consent_form_in_flight(self) -> None:
         check, flying = self.check, self.flying
@@ -826,7 +864,7 @@ class Data:
             "no new delivery is dead",
         )
 
-    def _consent_modes(self) -> None:
+    def _consent_modes(self, source: str = "") -> None:
         """What a click event has, in the consent mode of its domain."""
         for name, wanted in {"silent": "off|t|t", "counted": "aggregate_only|f|f"}.items():
             link = self.links[name]
@@ -844,7 +882,7 @@ class Data:
                 20,
                 f"no click of {name}",
             )
-            self.check.same(row, wanted, f"the consent mode of the domain {link['host']} counts")
+            self.check.same(row, wanted, f"the consent mode of the domain {link['host']} counts{source}")
 
     # ---- the test of the test ------------------------------------------------------------------
 

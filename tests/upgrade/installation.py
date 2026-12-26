@@ -154,10 +154,12 @@ class Answer:
 class Installation:
     """What the checks need, the same for Compose and Helm."""
 
-    work: Path
-    port: int
     context: ssl.SSLContext
     migrated = True  # The last move ran the migration bundle. With Compose, `docker compose up -d` always does.
+
+    def __init__(self, work: Path, port: int) -> None:
+        self.work, self.port, self.release = work, port, ""
+        self._followers: list[subprocess.Popen[str]] = []
 
     def save(self, name: str, text: str) -> None:
         """A file for the person who reads a failure. The workflow keeps the folder `report`, so no secret goes there."""
@@ -219,8 +221,30 @@ class Installation:
             body.encode(),
         )
 
+    def empty_the_caches(self) -> None:
+        """New edge nodes and an empty Valkey, so the next answer comes from PostgreSQL. Without this, a short link stays in
+        Valkey for 10 minutes, and an association file for 15 minutes in Valkey and in the memory of an edge node."""
+        self._restart_edge()
+        answer = self._valkey("FLUSHALL")
+        if answer != "OK":  # valkey-cli ends with 0 also when Valkey refuses the command
+            raise CommandFailed(f"Valkey does not delete its entries: {answer}")
+        self._wait_until_ready()
+
+    def follow(self, name: str, command: list[str], env: dict[str, str] | None = None) -> None:
+        """Writes the output of a program that does not end into a file of the work folder, until stop_following()."""
+        with (self.work / name).open("w", encoding="utf-8") as file:
+            self._followers.append(
+                subprocess.Popen(command, stdout=file, stderr=subprocess.STDOUT, env={**os.environ, **(env or {})})
+            )
+
+    def stop_following(self) -> None:
+        for process in self._followers:
+            process.terminate()
+            process.wait()
+        self._followers.clear()
+
     # What a subclass has: sql(query), inside(service, command, node), restart_control(), set_rotation_days(days),
-    # logs(service, since), pods(), host_address(), keep_logs(), removal, remove().
+    # logs(service, since), pods(), restarts(), host_address(), keep_logs(), removal, remove().
 
 
 def reasons(log: str, last: int = 25) -> str:
@@ -237,13 +261,15 @@ def reasons(log: str, last: int = 25) -> str:
 
 
 def errors_in(log: str) -> list[str]:
-    """The errors in the log of a service: the line with the category, for example "fail: Kyberware.Edge.X[1]", and its text."""
+    """The errors in the log of a service: the line with the category, for example "fail: Kyberware.Edge.X[1]", and its text.
+    A process that ends with an exception writes no category."""
     lines = [line.strip() for line in log.splitlines()]
     if not any(re.match(r"(info|warn): ", line) for line in lines):
         # Without a normal line, the log is empty or has a different format, and nobody would see an error in it.
         raise CommandFailed(f"the log has no line that starts with `info: `: {log[-300:]!r}")
     pairs = zip(lines, [*lines[1:], ""])
-    return sorted({f"{line} {text}"[:300] for line, text in pairs if re.match(r"(fail|crit): ", line)})
+    error = re.compile(r"(fail|crit): |Unhandled exception")
+    return sorted({f"{line} {text}"[:300] for line, text in pairs if error.match(line)})
 
 
 def wait_for(read, wanted, seconds: float, what: str):
@@ -262,8 +288,8 @@ class Compose(Installation):
     """README.md, Option A."""
 
     def __init__(self, work: Path, *, project: str, http_port: int, https_port: int, subnet: str) -> None:
-        self.work, self.deploy = work, work / "deploy"
-        self.port = https_port
+        super().__init__(work, https_port)
+        self.deploy = work / "deploy"
         self._values = {
             "KYBERWARE_DOMAIN": "localhost",
             "KYBERWARE_TLS": "internal",
@@ -283,7 +309,6 @@ class Compose(Installation):
         hide(*(value for name, value in self._values.items() if re.search("PASSWORD|SECRET|API_KEY", name)))
         self._project, self._env = project, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_PROGRESS": "quiet"}
         self._subnet = subnet
-        self.release = ""
 
     # ---- the commands of an operator -----------------------------------------------------------
 
@@ -314,6 +339,10 @@ class Compose(Installation):
         self.release = release
         self._extract(release)
         old = Readme(self.work / "README.md")
+        own = f"label=com.docker.compose.project={self._project}"
+        line = "{{.Actor.Attributes.name}} {{.Action}} {{.Actor.Attributes.exitCode}}"
+        filters = [part for wanted in ("event=die", "event=oom", own) for part in ("--filter", wanted)]
+        self.follow("events.txt", ["docker", "events", *filters, "--format", line])
 
         def set_required(_: Step) -> None:
             example = (self.deploy / ".env").read_text(encoding="utf-8")
@@ -535,25 +564,29 @@ class Compose(Installation):
         the move read the list of the short links, from the API (data.py) and, with --cli, with `kyberware links list` of both
         versions (clients.py)."""
         self.command(step.command("docker compose ps"))
+        rows = self._wait_until_ready()
+        wrong = [row for row in rows if not row[1].endswith(f":{release}")]
+        if {row[0] for row in rows} != {"migrate", "kyberware-control", "kyberware-edge"} or wrong:
+            raise CommandFailed(f"docker compose ps -a does not show {release}: {rows}")
+        self._wait_for_control(40)
+        self.release = release
+
+    # ---- what the checks need ------------------------------------------------------------------
+
+    def _wait_until_ready(self) -> list[tuple[str, str, str]]:
         rows = wait_for(
             self.pods,
             lambda found: all(state in ("healthy", "exited 0") for _, _, state in found),
             240,
             "a service is not healthy",
         )
-        wrong = [row for row in rows if not row[1].endswith(f":{release}")]
-        if {row[0] for row in rows} != {"migrate", "kyberware-control", "kyberware-edge"} or wrong:
-            raise CommandFailed(f"docker compose ps -a does not show {release}: {rows}")
         wait_for(
             lambda: self.status("/healthz"),
             lambda value: value == 200,
             40,
             "/healthz does not answer 200",
         )
-        self._wait_for_control(40)
-        self.release = release
-
-    # ---- what the checks need ------------------------------------------------------------------
+        return rows
 
     def _wait_for_control(self, seconds: float) -> None:
         """Caddy asks every 10 seconds whether the control plane is healthy. After a restart, it answers 503 until then."""
@@ -599,6 +632,29 @@ class Compose(Installation):
         self.command("docker compose restart kyberware-control")
         self._wait_for_control(240)
 
+    def _restart_edge(self) -> None:
+        self.command("docker compose restart kyberware-edge")
+
+    def _valkey(self, command: str) -> str:
+        return self.command(
+            f"docker compose exec -T valkey sh -c 'REDISCLI_AUTH=\"$VALKEY_PASSWORD\" valkey-cli {command}'"
+        ).strip()
+
+    def restarts(self) -> list[str]:
+        """The edge nodes and the control plane that ended by themselves and that Docker started again, with the reason. The
+        reason comes from the events, because Docker forgets it at the next start. A restart by the test sets the number to 0."""
+        containers = self.command("docker compose ps -aq kyberware-edge kyberware-control").split()
+        rows = run(["docker", "inspect", "-f", "{{.Name}} {{.RestartCount}}", *containers]).splitlines()
+        events = [line.split() for line in (self.work / "events.txt").read_text(encoding="utf-8").splitlines()]
+        found = []
+        for name, count in (row.removeprefix("/").split() for row in rows):
+            if count != "0":
+                own = [event for event in events if event[0] == name]
+                codes = [event[2] for event in own if event[1] == "die"][-int(count) :]
+                memory = " (out of memory)" if any(event[1] == "oom" for event in own) else ""
+                found.append(f"{name} (restarts: {count}), exit code {', '.join(codes) or 'unknown'}{memory}")
+        return found
+
     def set_rotation_days(self, days: int) -> None:
         self.set_value("KYBERWARE_KEY_ROTATION_DAYS", str(days))
         self.command("docker compose up -d kyberware-control")
@@ -624,6 +680,8 @@ class Compose(Installation):
         for name in ("migrate", "kyberware-control", "kyberware-edge", "postgres", "valkey", "caddy"):
             self.save(f"{name}.log", self.command(f"docker compose logs --no-color --timestamps {name}", check=False))
         self.save("containers.txt", self.command("docker compose ps -a", check=False))
+        if (self.work / "events.txt").exists():
+            self.save("events.txt", (self.work / "events.txt").read_text(encoding="utf-8"))
 
     def remove(self) -> None:
         if (self.deploy / "docker-compose.yml").exists():
@@ -636,11 +694,10 @@ class Helm(Installation):
     REGISTRY = f"oci://ghcr.io/{OWNER}/charts/kyberware"
 
     def __init__(self, work: Path, *, cluster: str, https_port: int) -> None:
-        self.work, self.port, self._cluster = work, https_port, cluster
-        self._env = {"KUBECONFIG": str(work / "kubeconfig")}
-        self._days, self._tag, self.release = 90, "", ""
+        super().__init__(work, https_port)
+        self._cluster, self._env = cluster, {"KUBECONFIG": str(work / "kubeconfig")}
+        self._days, self._tag = 90, ""
         self._secrets: dict[str, str] = {}
-        self._followers: list[subprocess.Popen] = []
 
     def command(self, line: str, **options) -> str:
         return run(line, cwd=self.work, env={**self._env, **self._secrets}, **options)
@@ -709,12 +766,7 @@ class Helm(Installation):
 
         def verify(step: Step) -> None:
             self.command(step.command("kubectl get pods"))
-            wait_for(  # `helm install` of README.md has no --wait, so the images are not in the cluster yet
-                self.pods,
-                lambda rows: len(rows) == 4 and all(state == "ready" for _, _, state in rows),
-                240,
-                "a pod is not ready",
-            )
+            self._wait_for_pods(240)  # `helm install` of README.md has no --wait, and the cluster does not have the images yet
             if "1" != self.command("kubectl get job kyberware-migrate -o jsonpath='{.status.succeeded}'"):
                 raise CommandFailed("the migration job did not complete")
             self.trust()
@@ -743,7 +795,7 @@ class Helm(Installation):
             self._tag = ""
             self._write_values()
 
-        self._follow_logs()
+        self._follow_logs("edge, control", "--since=1s")  # what they say during the move
         self.migrated = True
         play(
             readme.steps("Upgrade a Helm Installation"),
@@ -772,7 +824,7 @@ class Helm(Installation):
                 raise CommandFailed("helm history has no superseded revision of " + release + "\n" + "\n".join(history))
             self._revision = found[-1]
 
-        self._follow_logs()
+        self._follow_logs("edge, control", "--since=1s")  # what they say during the move
         self.migrated = False  # README.md: "The migration job does not run."
         play(
             readme.steps("Go Back to the Previous Release", "Helm"),
@@ -809,21 +861,27 @@ class Helm(Installation):
             return len(ours) == 4 and all(image.endswith(f":{release}") for image in ours)
 
         wait_for(current, bool, 90, f"a pod does not have the image of {release}")
+        self._wait_until_ready()
+        self.release = release
+
+    # ---- what the checks need ------------------------------------------------------------------
+
+    def _wait_for_pods(self, seconds: float) -> None:
         wait_for(
             self.pods,
             lambda rows: len(rows) == 4 and all(state == "ready" for _, _, state in rows),
-            60,
+            seconds,
             "a pod is not ready",
         )
+
+    def _wait_until_ready(self) -> None:
+        self._wait_for_pods(120)
         wait_for(
             lambda: self.status("/healthz"),
             lambda status: status == 200,
             40,
             "/healthz does not answer 200",
         )
-        self.release = release
-
-    # ---- what the checks need ------------------------------------------------------------------
 
     def trust(self) -> None:
         path = "/data/caddy/pki/authorities/local/root.crt"
@@ -836,10 +894,11 @@ class Helm(Installation):
         (self.work / "ca.crt").write_text(certificate, encoding="utf-8", newline="\n")
         self.context = ssl.create_default_context(cadata=certificate)
 
+    def _items(self) -> list[dict]:
+        pods = self.command("kubectl get pods -l 'app.kubernetes.io/component in (edge, control)' -o json")
+        return json.loads(pods)["items"]
+
     def pods(self) -> list[tuple[str, str, str]]:
-        items = json.loads(
-            self.command("kubectl get pods -l 'app.kubernetes.io/component in (edge, control)' -o json")
-        )["items"]
         return [
             (
                 item["metadata"]["labels"]["app.kubernetes.io/component"],
@@ -851,8 +910,26 @@ class Helm(Installation):
                     else "stopping" if "deletionTimestamp" in item["metadata"] else "not ready"
                 ),
             )
-            for item in items
+            for item in self._items()
         ]
+
+    def restarts(self) -> list[str]:
+        """The edge and control pods whose container ended by itself and that Kubernetes started again, with the reason. The
+        migration job is not one of them: it starts again when the database is locked."""
+        found = []
+        for name, container in (
+            (item["metadata"]["name"], container)
+            for item in self._items()
+            for container in item["status"].get("containerStatuses", [])
+        ):
+            if container["restartCount"]:
+                end = container.get("lastState", {}).get("terminated", {})
+                said = self.command(f"kubectl logs {name} --previous --tail 10", check=False).strip()
+                found.append(
+                    f"{name} (restarts: {container['restartCount']}), exit code {end.get('exitCode', 'unknown')} "
+                    f"({end.get('reason')}), and its last words are: {said[-300:]}"
+                )
+        return found
 
     def sql(self, query: str) -> str:
         server = ["kubectl", "exec", "-i", "deploy/kyberware-postgres", "--"]
@@ -866,12 +943,14 @@ class Helm(Installation):
         self.command(
             "kubectl rollout restart deploy/kyberware-control && kubectl rollout status deploy/kyberware-control --timeout=180s"
         )
-        wait_for(
-            self.pods,
-            lambda rows: len(rows) == 4 and all(state == "ready" for _, _, state in rows),
-            120,
-            "a pod is not ready",
-        )
+        self._wait_for_pods(120)
+
+    def _restart_edge(self) -> None:
+        self._follow_logs("edge")
+        self.command("kubectl delete pods -l app.kubernetes.io/component=edge --timeout=180s")
+
+    def _valkey(self, command: str) -> str:
+        return self.command(f"kubectl exec deploy/kyberware-valkey -- valkey-cli {command}").strip()
 
     def set_rotation_days(self, days: int) -> None:
         self._days = days
@@ -881,20 +960,12 @@ class Helm(Installation):
             '--set secrets.edgeSecret="$edge_secret" --set secrets.bootstrapOwnerKey="$owner_key" --wait --timeout 10m'
         )
 
-    def _follow_logs(self) -> None:
-        """The logs of the pods that the move removes. Kubernetes deletes them with the pod."""
+    def _follow_logs(self, components: str, *options: str) -> None:
+        """The logs of pods that go now. Kubernetes deletes them with the pod."""
         for name in self.command(
-            "kubectl get pods -l 'app.kubernetes.io/component in (edge, control)' -o name"
+            f"kubectl get pods -l 'app.kubernetes.io/component in ({components})' -o name"
         ).split():
-            file = (self.work / f"old-{name.split('/')[1]}.log").open("w", encoding="utf-8")
-            self._followers.append(
-                subprocess.Popen(
-                    ["kubectl", "logs", "-f", "--since=1s", name],
-                    stdout=file,
-                    stderr=subprocess.STDOUT,
-                    env={**os.environ, **self._env},
-                )
-            )
+            self.follow(f"old-{name.split('/')[1]}.log", ["kubectl", "logs", "-f", *options, name], self._env)
 
     def logs(self, service: str, since: float) -> str:
         if service == "postgres":
@@ -932,16 +1003,14 @@ class Helm(Installation):
             ),
         )
         for name in self.command("kubectl get pods -o name", check=False).split():
-            self.save(
-                f"{name.split('/')[1]}.log",
-                self.command(f"kubectl logs {name} --all-containers --timestamps", check=False),
-            )
+            for end, option in (("", ""), ("-previous", " --previous")):  # a container that started again has two logs
+                log = self.command(f"kubectl logs {name} --all-containers --timestamps{option}", check=False)
+                if log or not option:
+                    self.save(f"{name.split('/')[1]}{end}.log", log)
         for path in self.work.glob("old-*.log"):
             self.save(path.name, path.read_text(encoding="utf-8", errors="replace"))
 
     def remove(self) -> None:
-        for follower in self._followers:
-            follower.terminate()
         self.command(f"kind delete cluster --name {self._cluster}")
 
 

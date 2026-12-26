@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import os
 import platform
 import re
@@ -27,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import installation
 import upgrade
 from clients import Clients
-from data import Checks, known_part
+from data import Checks, Data, known_part
 from hooks import Delivery, signature_problem
 from readme import ProcedureChanged, Readme, play
 
@@ -135,6 +136,12 @@ class LogTests(unittest.TestCase):
         log = "info: A[1]\n      Started\nfail: B[2]\n      It broke\n      at C()\nwarn: A[3]\n      Slow\n"
         self.assertEqual(installation.errors_in(log), ["fail: B[2] It broke"])
 
+    def test_a_process_that_ends_with_an_exception_is_an_error(self) -> None:
+        """.NET writes this line without a level, and Docker or Kubernetes starts the service again."""
+        start = "info: A[1]\n      Started\n"
+        log = f"{start}Unhandled exception. System.IO.IOException: Full\n   at C()\n{start}"
+        self.assertEqual(installation.errors_in(log), ["Unhandled exception. System.IO.IOException: Full at C()"])
+
     def test_a_log_that_nobody_can_read_is_no_success(self) -> None:
         for log in ("", '{"LogLevel":"Error","Message":"It broke"}\n'):
             with self.subTest(log=log), self.assertRaises(installation.CommandFailed):
@@ -142,10 +149,34 @@ class LogTests(unittest.TestCase):
 
     def test_the_report_has_no_secret(self) -> None:
         with tempfile.TemporaryDirectory() as folder, mock.patch("installation._hidden", {"s3cret"}):
-            on = installation.Installation()
-            on.work = Path(folder)
-            on.save("a.log", "Password=s3cret;")
+            installation.Installation(Path(folder), 1).save("a.log", "Password=s3cret;")
             self.assertEqual((Path(folder) / "report/a.log").read_text(encoding="utf-8"), "Password=***;")
+
+
+class ServerLogTests(unittest.TestCase):
+    def failed(self, *lines: str) -> list[str]:
+        """The failures of the last check of a move, when PostgreSQL has these lines in its log."""
+        logs = {"postgres": "\n".join([*lines, "LOG:  upgrade test, move 1"])}
+        on = mock.Mock(migrated=False, restarts=lambda: [], logs=lambda service, _: logs.get(service, "info: A[1]\n"))
+        checks = Checks()
+        found = Data(on, mock.Mock(), checks)
+        found.run, found.started = 1, 0.0
+        with mock.patch("data.print", create=True):
+            found.logs()
+        self.assertEqual(len(checks.results), 4)
+        return [text for _, text in checks.failed]
+
+    def test_a_start_and_a_lost_connection_are_no_error(self) -> None:
+        self.assertEqual(
+            self.failed("FATAL:  the database system is starting up", "FATAL:  connection to client lost"), []
+        )
+
+    def test_a_server_process_that_crashes_is_an_error(self) -> None:
+        crash = "LOG:  client backend (PID 96) was terminated by signal 9: Killed"
+        after = "FATAL:  the database system is in recovery mode"
+        for line in (crash, after):
+            with self.subTest(line=line):
+                self.assertIn(line, self.failed(line)[0])
 
 
 @unittest.skipIf(shutil.which("openssl") is None, "needs openssl")
@@ -255,6 +286,48 @@ class ClientTests(unittest.TestCase):
         self.assertEqual(len(self.compare(self.SECOND + "if test $second; then exit 1; fi; " + answer).failed), 1)
 
 
+class DataTests(unittest.TestCase):
+    def test_a_move_ends_with_the_same_questions_to_the_database(self) -> None:
+        """A move does not empty Valkey, so a new edge node first answers with the entries of the release before."""
+        done: list[str] = []
+        note = lambda text, answer=None: lambda *source: done.append(text + "".join(map(str, source))) or answer
+        on = mock.Mock(restarts=note("look for restarts", []), empty_the_caches=note("empty the caches"))
+        found = Data(on, mock.Mock(), Checks())
+        for name in """stored_values same_answers settings_of_the_operator _tokens_in_flight _login_hint _consent_form_in_flight
+                _request_in_flight _deliveries_in_flight _new_data _consent_modes""".split():
+            setattr(found, name, note(name))
+        with mock.patch("data.print", create=True):
+            found.after_move(0.0)
+        # The number of the restarts is 0 again after a restart by the test, so the test looks at it before.
+        self.assertEqual(
+            done[-5:],
+            [
+                "look for restarts",
+                "empty the caches",
+                "same_answers, from the database",
+                "_login_hint2, from the database",
+                "_consent_modes, from the database",
+            ],
+        )
+        self.assertEqual(done[:2], ["stored_values", "same_answers"])
+
+    def test_a_lost_short_link_is_a_failure_when_a_new_one_takes_its_place(self) -> None:
+        checks = Checks()
+        found = Data(mock.Mock(), mock.Mock(), checks)
+        name = "short links in the list"
+        found.before, found._read = {name: ["1", "2"]}, lambda: {name: ["2", "3"]}  # type: ignore[method-assign]
+        with mock.patch("data.print", create=True):
+            found.same_answers()
+        self.assertEqual(checks.failed, [("", f"{name}: all 2 are still there: missing ['1']")])
+
+    def test_a_short_link_that_is_two_times_in_the_list_is_an_error(self) -> None:
+        pages = [{"items": [{"id": "1"}, {"id": "2"}], "next_cursor": "x"}, {"items": [{"id": "2"}]}]
+        found = Data(mock.Mock(), mock.Mock(), Checks())
+        found.api = lambda *_: mock.Mock(json=pages.pop(0))  # type: ignore[method-assign]
+        with self.assertRaisesRegex(AssertionError, "two times"):
+            found._all_links()
+
+
 class ReleaseTests(unittest.TestCase):
     def test_the_workflow_takes_the_last_three_releases(self) -> None:
         found = upgrade.releases()
@@ -318,10 +391,14 @@ class VisitorTests(unittest.TestCase):
 
 
 class PinTests(unittest.TestCase):
+    """What two files must say in the same way, and nothing else keeps the same."""
+
+    def text(self, name: str) -> str:
+        return (installation.ROOT / name).read_text(encoding="utf-8")
+
     def test_the_cluster_is_the_one_of_helm_yml(self) -> None:
-        """Two workflows and installation.py name the version of kind, and nothing else keeps them the same."""
-        folder = installation.ROOT / ".github/workflows"
-        helm, own = ((folder / name).read_text(encoding="utf-8") for name in ("helm.yml", "upgrade.yml"))
+        """Two workflows and installation.py name the version of kind."""
+        helm, own = (self.text(f".github/workflows/{name}.yml") for name in ("helm", "upgrade"))
         self.assertIn(f'KIND_NODE_IMAGE: "{installation.KIND_NODE}"', helm)
         for pin in ("KIND_VERSION", "KIND_SHA256"):
             with self.subTest(pin=pin):
@@ -343,6 +420,8 @@ class ProcedureTests(unittest.TestCase):
             "installation.Helm.command": self.record,
             "installation.wait_for": lambda *_: "",
             "installation.git_show": lambda *_: README.read_text(encoding="utf-8"),
+            "installation.Installation.follow": lambda *_: None,
+            "installation._hidden": set(),
             "installation.print": lambda *_, **__: None,
             "readme.print": lambda *_, **__: None,
         }.items():
@@ -362,6 +441,7 @@ class ProcedureTests(unittest.TestCase):
         found.prepare_tree("1.0.0")
         found.pods = lambda: []  # type: ignore[method-assign]
         found.verify = lambda *_: None  # type: ignore[method-assign]
+        found.trust = lambda: None  # type: ignore[method-assign]
         return found
 
     def test_upgrade(self) -> None:
@@ -403,18 +483,58 @@ class ProcedureTests(unittest.TestCase):
         (self.work / "first-backup").mkdir()
         (self.work / "first-backup/kyberware.dump").write_bytes(b"")
         found._extract = lambda _: found.deploy.mkdir()  # type: ignore[method-assign]
-        found.trust = lambda: None  # type: ignore[method-assign]
         found.restore(Readme(README), "1.0.0")
         self.assertIn("docker compose up -d --wait postgres", self.lines)
         self.assertEqual(self.lines[-1], "docker compose up -d")
+
+    def test_a_service_that_docker_started_again(self) -> None:
+        # The first two lines are from the move, which stops the old containers.
+        events = ["edge-2 die 0", "control-1 die 143", "control-1 oom <no value>", "control-1 die 137"]
+        (self.work / "events.txt").write_text("\n".join(f"t-kyberware-{event}" for event in events), encoding="utf-8")
+        rows = "/t-kyberware-edge-1 0\n/t-kyberware-edge-2 0\n/t-kyberware-control-1 1\n"
+        with mock.patch("installation.run", return_value=rows):
+            self.assertEqual(
+                self.compose().restarts(), ["t-kyberware-control-1 (restarts: 1), exit code 137 (out of memory)"]
+            )
+
+    def test_the_caches_are_empty_after_the_restart(self) -> None:
+        """An edge node that still runs could write an entry again."""
+        restarts = {"docker compose restart kyberware-edge": self.compose(), "kubectl delete pods": self.helm()}
+        for restart, found in restarts.items():
+            with self.subTest(restart=restart):
+                self.lines.clear()
+                found.command = lambda line, **_: self.lines.append(line) or "OK\n"  # type: ignore[method-assign]
+                found.empty_the_caches()
+                self.assertTrue(self.lines[0].startswith(restart))
+                self.assertRegex(self.lines[1], "valkey-cli FLUSHALL")
+                found.command = lambda *_, **__: "NOAUTH Authentication required.\n"  # type: ignore[method-assign]
+                with self.assertRaisesRegex(installation.CommandFailed, "NOAUTH"):
+                    found.empty_the_caches()
 
     def helm(self) -> installation.Helm:
         found = installation.Helm(self.work, cluster="t", https_port=2)
         found.trust = lambda: None  # type: ignore[method-assign]
         found.verify = lambda *_: None  # type: ignore[method-assign]
-        found._follow_logs = lambda: None  # type: ignore[method-assign]
+        found._follow_logs = lambda *_: None  # type: ignore[method-assign]
         found._secrets = {"owner_key": "k", "master_secret": "m", "edge_secret": "e"}
         return found
+
+    def test_a_pod_that_kubernetes_started_again(self) -> None:
+        def pod(name: str, restarts: int, **state: object) -> dict:
+            return {"metadata": {"name": name}, "status": {"containerStatuses": [{"restartCount": restarts, **state}]}}
+
+        end = {"terminated": {"exitCode": 139, "reason": "Error"}}
+        waiting = {"metadata": {"name": "new"}, "status": {}}
+        answers = {
+            "kubectl get pods": json.dumps({"items": [pod("edge-a", 0), pod("control-b", 2, lastState=end), waiting]}),
+            "kubectl logs control-b --previous": "Unhandled exception. System.Exception: x\n",
+        }
+        found = self.helm()
+        found.command = lambda line, **_: next(  # type: ignore[method-assign]
+            answer for start, answer in answers.items() if line.startswith(start)
+        )
+        said = "exit code 139 (Error), and its last words are: Unhandled exception. System.Exception: x"
+        self.assertEqual(found.restarts(), [f"control-b (restarts: 2), {said}"])
 
     def test_upgrade_with_helm(self) -> None:
         self.helm().upgrade(Readme(README), "9.9.9")

@@ -264,6 +264,7 @@ def main() -> int:
         problem = f"{type(error).__name__}: {error}\n{traceback.format_exc()}"
     finally:
         receiver.close()
+        installation.stop_following()
         bad = problem is not None or bool(checks.failed)
         if bad:
             try:
