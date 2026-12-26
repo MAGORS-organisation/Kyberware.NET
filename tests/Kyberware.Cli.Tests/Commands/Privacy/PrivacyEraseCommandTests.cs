@@ -406,7 +406,7 @@ public sealed class PrivacyEraseCommandTests
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        const string Detail = "The install identifier must be at most 256 printable characters with no whitespace or control characters.";
+        const string Detail = "An install_id has 1 to 512 characters, without white space, control characters and slashes, and it is not '.' or '..'.";
         cli.AnswerWith(HttpMethod.Delete, ErasePath, _ => AbuseFixtures.Invalid(Detail));
 
         int exit = await cli.RunAsync("privacy", "erase", InstallId, "--yes");

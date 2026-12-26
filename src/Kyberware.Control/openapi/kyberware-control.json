@@ -2905,7 +2905,7 @@
           "Analytics"
         ],
         "summary": "Erases all stored data associated with one installId in scope.",
-        "description": "Removes attributions, installation records and SDK event rows belonging to the given install_id within the authenticated caller's tenant. The administrative audit entry records only aggregate counts and never writes the install_id.",
+        "description": "Removes attributions, installation records and SDK event rows belonging to the given install_id within the authenticated caller's tenant. The administrative audit entry records only aggregate counts and never writes the install_id. An identifier with white space, a control character or a slash (%2F), and one with more than 512 characters, is refused: the SDK routes do not store such an installation.",
         "operationId": "EraseInstallData",
         "parameters": [
           {
@@ -5417,7 +5417,7 @@
         "properties": {
           "install_id": {
             "type": "string",
-            "description": "Installation the events belong to."
+            "description": "Installation the events belong to. The rule is the same as on `/v1/resolve`."
           },
           "platform": {
             "type": [
@@ -6581,7 +6581,7 @@
               "null",
               "string"
             ],
-            "description": "Identifier the SDK generated and persisted for this installation, if available."
+            "description": "Identifier the SDK generated and persisted for this installation, if available. The rule is the same as\r\n            on `/v1/resolve`."
           },
           "platform": {
             "type": [
@@ -6609,7 +6609,7 @@
         "properties": {
           "install_id": {
             "type": "string",
-            "description": "Identifier the SDK generated and persisted for this installation. Deduplication and\r\n            replay protection key off it."
+            "description": "Identifier the SDK generated and persisted for this installation. Deduplication and\r\n            replay protection key off it. By default 1 to 128 characters, without white space, control characters and\r\n            slashes, and not `.` or `..`."
           },
           "platform": {
             "type": "string",

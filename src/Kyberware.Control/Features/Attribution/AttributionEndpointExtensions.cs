@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 
-using Kyberware.Control.Features.Analytics;
 using Kyberware.Control.Features.Attribution;
 using Kyberware.Control.Identity;
 using Kyberware.Domain.Attribution;
@@ -11,6 +10,7 @@ using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Crypto;
 using Kyberware.Domain.Entities;
 using Kyberware.Domain.Ports;
+using Kyberware.Domain.Primitives;
 using Kyberware.Domain.Privacy;
 using Kyberware.Domain.Routing;
 
@@ -49,9 +49,6 @@ namespace Microsoft.AspNetCore.Builder;
 /// </remarks>
 public static class AttributionEndpointExtensions
 {
-    /// <summary>Longest installation identifier that is even looked at, before options are read.</summary>
-    private const int AbsoluteMaxInstallIdLength = 512;
-
     /// <summary>
     /// Maps <c>POST /v1/resolve</c>, <c>POST /v1/events</c> and <c>POST /v1/claim-codes</c>.
     /// </summary>
@@ -625,20 +622,11 @@ public static class AttributionEndpointExtensions
         int maxLength,
         [System.Diagnostics.CodeAnalysis.NotNullWhen(false)] out IResult? problem)
     {
-        int bound = Math.Min(maxLength, AbsoluteMaxInstallIdLength);
+        problem = InstallIdentifier.IsUsable(installId, maxLength)
+            ? null
+            : AttributionProblem.Validation(InstallIdentifier.Rule(maxLength));
 
-        if (string.IsNullOrEmpty(installId) || installId.Length > bound || EraseInstallData.ContainsDisallowedCharacters(installId))
-        {
-            problem = AttributionProblem.Validation(
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"install_id is required and must have at most {bound} characters, without white space and control characters."));
-
-            return false;
-        }
-
-        problem = null;
-        return true;
+        return problem is null;
     }
 
     /// <summary>Turns a claim code failure into the problem document an SDK can branch on.</summary>

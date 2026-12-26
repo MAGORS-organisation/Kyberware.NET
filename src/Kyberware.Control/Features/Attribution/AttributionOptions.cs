@@ -74,7 +74,7 @@ public sealed class AttributionOptions
     /// <summary>Largest request body accepted by the SDK endpoints, in bytes.</summary>
     public int MaxRequestBytes { get; set; } = 128 * 1024;
 
-    /// <summary>Longest accepted installation identifier, in characters.</summary>
+    /// <summary>Longest accepted installation identifier, in characters: at most <see cref="InstallIdentifier.MaxLength"/>.</summary>
     public int MaxInstallIdLength { get; set; } = 128;
 
     /// <summary>
@@ -304,7 +304,7 @@ public sealed class AttributionOptionsValidator
         Range(failures, "Kyberware:Attribution:MaxReferrerAgeDays", options.MaxReferrerAgeDays, 1, 400);
         Range(failures, "Kyberware:Attribution:LoginWindowHours", options.LoginWindowHours, 1, 720);
         Range(failures, "Kyberware:Attribution:MaxRequestBytes", options.MaxRequestBytes, 1024, 4 * 1024 * 1024);
-        Range(failures, "Kyberware:Attribution:MaxInstallIdLength", options.MaxInstallIdLength, 8, 512);
+        Range(failures, "Kyberware:Attribution:MaxInstallIdLength", options.MaxInstallIdLength, 8, InstallIdentifier.MaxLength);
         Range(failures, "Kyberware:Attribution:Probabilistic:WindowMinutes", options.Probabilistic.WindowMinutes, 1, 1440);
         Range(failures, "Kyberware:Attribution:ClaimCode:TtlMinutes", options.ClaimCode.TtlMinutes, 1, 1440);
 
