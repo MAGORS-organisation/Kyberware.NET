@@ -5,7 +5,7 @@ import Foundation
 /// The SDK never calls `Date()` or `Task.sleep` directly; everything goes through a clock so
 /// that retry/backoff behaviour is deterministically testable (mirrors the server-side rule of
 /// using `TimeProvider` instead of `DateTime.UtcNow`).
-public protocol KyberwareClock: Sendable {
+protocol KyberwareClock: Sendable {
     /// The current wall-clock instant.
     var now: Date { get }
 
@@ -15,19 +15,19 @@ public protocol KyberwareClock: Sendable {
 }
 
 /// The production clock: system time and `Task.sleep`.
-public struct KyberwareSystemClock: KyberwareClock {
+struct KyberwareSystemClock: KyberwareClock {
     /// Longest single sleep the SDK will ever perform (one hour). Guards against overflow
     /// when a misconfigured backoff produces an absurd delay.
-    public static let maximumSleep: TimeInterval = 3600
+    static let maximumSleep: TimeInterval = 3600
 
     /// Creates a system clock.
-    public init() {}
+    init() {}
 
     /// The current wall-clock instant.
-    public var now: Date { Date() }
+    var now: Date { Date() }
 
     /// Suspends the current task for `seconds`, clamped to `maximumSleep`.
-    public func sleep(seconds: TimeInterval) async throws {
+    func sleep(seconds: TimeInterval) async throws {
         guard seconds > 0 else { return }
         let clamped = min(seconds, Self.maximumSleep)
         try await Task.sleep(nanoseconds: UInt64((clamped * 1_000_000_000).rounded()))
@@ -35,18 +35,18 @@ public struct KyberwareSystemClock: KyberwareClock {
 }
 
 /// Source of randomness used for backoff jitter. Injectable so tests are deterministic.
-public protocol KyberwareRandomSource: Sendable {
+protocol KyberwareRandomSource: Sendable {
     /// Returns a value in `0.0 ... 1.0`.
     func unitRandom() -> Double
 }
 
 /// Production randomness, backed by the system RNG.
-public struct KyberwareSystemRandomSource: KyberwareRandomSource {
+struct KyberwareSystemRandomSource: KyberwareRandomSource {
     /// Creates a system random source.
-    public init() {}
+    init() {}
 
     /// Returns a value in `0.0 ... 1.0`.
-    public func unitRandom() -> Double {
+    func unitRandom() -> Double {
         Double.random(in: 0...1)
     }
 }

@@ -70,7 +70,7 @@ final class ConsentGatingTests: XCTestCase {
         let kyberware = try TestSupport.makeKyberware(
             transport: transport, storage: nil, consent: .denied(at: moment), strategies: [.probabilistic, .claimCode])
 
-        kyberware.updateConsent(.granted(at: moment))
+        kyberware.setConsent(.granted(at: moment))
         _ = try await kyberware.resolve()
 
         XCTAssertNotNil(try transport.requestBody()["signals"])
@@ -88,7 +88,7 @@ final class ConsentGatingTests: XCTestCase {
         kyberware.track(.linkOpen(url: URL(string: "https://links.example.test/aB3xK9pQ")!))
         XCTAssertEqual(kyberware.pendingEventCount, 1, "link_open is a first-party observation and is never gated")
 
-        kyberware.updateConsent(.granted(at: moment))
+        kyberware.setConsent(.granted(at: moment))
         XCTAssertEqual(kyberware.queue.events.map(\.type), [.linkOpen, .firstOpen])
 
         kyberware.track(.custom(name: "tapped"))
@@ -107,13 +107,22 @@ final class ConsentGatingTests: XCTestCase {
         XCTAssertEqual(kyberware.consent, .denied(at: moment))
     }
 
+    @available(*, deprecated, message: "Calls the old name on purpose.")
+    func testUpdateConsentIsSetConsent() throws {
+        let kyberware = try TestSupport.makeKyberware(transport: StubTransport(), storage: nil, consent: .denied(at: moment))
+
+        kyberware.updateConsent(.granted(at: moment))
+
+        XCTAssertEqual(kyberware.consent, .granted(at: moment))
+    }
+
     func testFirstOpenIsEmittedOncePerInstallation() throws {
         let storage = try TestSupport.makeStorage()
         let keychain = MemoryKeychain()
         let first = try TestSupport.makeKyberware(transport: StubTransport(), storage: storage, keychain: keychain, consent: .granted(at: moment))
         XCTAssertEqual(first.queue.events.map(\.type), [.firstOpen])
 
-        first.updateConsent(.granted(at: moment))
+        first.setConsent(.granted(at: moment))
         XCTAssertEqual(first.queue.events.map(\.type), [.firstOpen], "not repeated on a consent update")
         first.shutdown()
 

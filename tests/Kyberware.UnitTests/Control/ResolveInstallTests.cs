@@ -420,6 +420,92 @@ public sealed class ResolveInstallTests : IDisposable
     }
 
     /// <summary>
+    /// A match stays stored until the erasure, but an application gets it only when a new match is permitted too. The
+    /// SDKs of 1.0.0-a1 to 1.0.0-a3 would store it on the device again.
+    /// </summary>
+    [Theory]
+    [InlineData(false, ConsentMode.Full, null, true)]
+    [InlineData(null, ConsentMode.Full, null, true)]
+    [InlineData(true, ConsentMode.AggregateOnly, null, true)]
+    [InlineData(true, ConsentMode.Full, ConsentMode.AggregateOnly, true)]
+    [InlineData(true, ConsentMode.Full, ConsentMode.Off, true)]
+    [InlineData(true, ConsentMode.Full, ConsentMode.AggregateOnly, false)]
+    public async Task Resolve_WhenANewMatchIsNotPermitted_DoesNotGiveOutTheStoredOne(
+        bool? attribution,
+        ConsentMode tenant,
+        ConsentMode? domain,
+        bool linkIsFound)
+    {
+        DateTimeOffset clickedAt = Now.AddMinutes(-3);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt));
+        Assert.True((await ResolveAsync(Request(referrer: Referrer(clickId)))).Response!.Matched);
+
+        _store.TenantConsentMode = tenant;
+
+        if (linkIsFound)
+        {
+            _store.AddLink(new AttributedLink(
+                77,
+                Tenant,
+                "/summer",
+                "summer-2026",
+                "Summer sale",
+                ReadOnlyDictionary<string, string>.Empty,
+                DomainConsentMode: domain));
+        }
+        else if (domain is { } stricter)
+        {
+            // Nobody knows the domain of the click anymore, so the strictest one of the tenant decides.
+            _store.AddDomainConsentOverride(Tenant, stricter);
+        }
+
+        ResolveOutcome outcome = await ResolveAsync(Request(
+            consent: new ConsentDto { Analytics = true, Attribution = attribution ?? false, Ts = Now },
+            withoutConsentSignal: attribution is null));
+
+        Assert.Null(outcome.ClaimCodeError);
+        AssertNoMatch(outcome.Response!);
+        Assert.Equal(clickId, Assert.Single(_store.Attributions).ClickId);
+    }
+
+    [Fact]
+    public async Task Resolve_WhenTheConsentIsGivenAgain_GivesTheStoredMatchBack()
+    {
+        DateTimeOffset clickedAt = Now.AddMinutes(-3);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt));
+
+        _ = await ResolveAsync(Request(referrer: Referrer(clickId)));
+        ResolveOutcome withdrawn = await ResolveAsync(Request(withoutConsentSignal: true));
+        ResolveOutcome givenAgain = await ResolveAsync(Request());
+
+        AssertNoMatch(withdrawn.Response!);
+        Assert.Equal(clickId, givenAgain.Response!.ClickId);
+        Assert.Equal(MatchTypeNames.InstallReferrer, Assert.Single(_store.Attributions).MatchType);
+    }
+
+    /// <summary>
+    /// An application can call twice at the same time, for example when the user answers the consent dialog during the
+    /// first launch. The call without the consent then finds the match of the other one only when it writes.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_WhenACallWithTheConsentIsFaster_DoesNotGiveItsMatchToTheCallWithoutIt()
+    {
+        DateTimeOffset clickedAt = Now.AddMinutes(-3);
+        string clickId = _clickIds.New(clickedAt);
+        _clicks.Add(Click(clickId, clickedAt));
+        ResolveOutcome? faster = null;
+        _store.BeforeNextWrite = async () => faster = await ResolveAsync(Request(referrer: Referrer(clickId)));
+
+        ResolveOutcome slower = await ResolveAsync(Request(withoutConsentSignal: true));
+
+        Assert.Equal(clickId, faster!.Response!.ClickId);
+        AssertNoMatch(slower.Response!);
+        Assert.Equal(clickId, Assert.Single(_store.Attributions).ClickId);
+    }
+
+    /// <summary>
     /// A browser keeps its <c>install_id</c>, so the web SDK presents clicks from after the first contact. This is
     /// why the time of a click is not compared with the first open.
     /// </summary>
@@ -1060,6 +1146,18 @@ public sealed class ResolveInstallTests : IDisposable
             // "attribution: false", and both have to be tested, so the default cannot swallow null.
             Consent = withoutConsentSignal ? null : consent ?? Consented(),
         };
+
+    /// <summary>The answer without a match and without a trace of one. It is not final, because the user can agree later.</summary>
+    private static void AssertNoMatch(ResolveResponseDto answer)
+    {
+        Assert.False(answer.Matched);
+        Assert.Equal(MatchTypeNames.None, answer.MatchType);
+        Assert.Equal(0m, answer.Confidence);
+        Assert.Null(answer.ClickId);
+        Assert.Null(answer.Link);
+        Assert.Empty(answer.Params);
+        Assert.True(answer.ExpiresIn > 0, "the answer must not be final");
+    }
 
     private static Dictionary<string, string> EvidenceOf(AttributionRecord record)
     {

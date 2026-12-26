@@ -1,12 +1,18 @@
 package net.kyberware.sdk
 
+import android.app.Application
+import android.content.Context
 import android.content.SharedPreferences
 import net.kyberware.sdk.internal.Clock
 import net.kyberware.sdk.internal.SdkLog
+import java.io.File
 import java.util.Calendar
 import java.util.GregorianCalendar
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /** The install id used by every literal in `tests/Kyberware.ContractTests/Wire/SdkWireContractTests.cs`. */
 internal const val CONTRACT_INSTALL_ID: String = "9f2c1b64-0c3f-4a8e-9c2d-8f4c1f0a77b1"
@@ -35,6 +41,29 @@ internal class RecordingLogger : KyberwareLogger {
     }
 }
 
+/**
+ * A logger as an application can write it: for each line, it calls the SDK on a different thread and waits for the end of
+ * this call.
+ */
+internal class CallingLogger(private val call: () -> Unit) : KyberwareLogger {
+    val lines = CopyOnWriteArrayList<String>()
+
+    /** The lines at which the call did not end, because the SDK held a lock. */
+    val stuck = CopyOnWriteArrayList<String>()
+
+    /** `true` while a call runs. The lines of the call itself start no further one. */
+    private val isCalling = AtomicBoolean()
+
+    override fun log(level: KyberwareLogLevel, message: String, throwable: Throwable?) {
+        lines += message
+        if (!isCalling.compareAndSet(false, true)) return
+        val other = thread(isDaemon = true) { call() }
+        other.join(3_000L)
+        if (other.isAlive) stuck += message
+        isCalling.set(false)
+    }
+}
+
 /** A clock the test moves by hand. */
 internal class ManualClock(var now: Long) : Clock {
     override fun nowMillis(): Long = now
@@ -43,9 +72,16 @@ internal class ManualClock(var now: Long) : Clock {
 /**
  * In-memory [SharedPreferences] so the stores can be tested on the JVM. Only the members the SDK
  * uses are meaningful; the rest satisfy the interface.
+ *
+ * @param stored what the file has when it is opened.
+ * @param write writes the file and returns whether it worked. As in Android, a commit changes the values
+ * in memory also when this fails.
  */
-internal class FakeSharedPreferences : SharedPreferences {
-    private val values = HashMap<String, Any?>()
+internal class FakeSharedPreferences(
+    stored: Map<String, Any?> = emptyMap(),
+    private val write: (Map<String, Any?>) -> Boolean = { true },
+) : SharedPreferences {
+    private val values = HashMap(stored)
 
     override fun getAll(): MutableMap<String, *> = HashMap(values)
 
@@ -94,7 +130,7 @@ internal class FakeSharedPreferences : SharedPreferences {
 
         override fun commit(): Boolean {
             apply()
-            return true
+            return write(HashMap(values))
         }
 
         override fun apply() {
@@ -110,4 +146,58 @@ internal class FakeSharedPreferences : SharedPreferences {
     private companion object {
         val REMOVE = Any()
     }
+}
+
+/**
+ * The part of an application that the SDK uses, without a device. The preferences behave as in
+ * Android: an object that is open keeps its values in memory, also after the file was deleted, and its
+ * next commit writes all of them.
+ */
+internal class FakeApp(private val files: File) : Application() {
+    private val disk = HashMap<String, Map<String, Any?>>()
+    private val open = HashMap<String, FakeSharedPreferences>()
+
+    /** Who watches the activities. */
+    val watchers = ArrayList<ActivityLifecycleCallbacks>()
+
+    /** `true` when no file can be written. Files can still be deleted. */
+    var isDiskFull = false
+
+    /** How many writes there are until the process ends. What comes after them never reaches a file. */
+    var writesLeft = Int.MAX_VALUE
+
+    override fun getApplicationContext(): Context = this
+
+    override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
+        watchers += callback
+    }
+
+    override fun unregisterActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
+        watchers -= callback
+    }
+
+    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = open.getOrPut(name) {
+        FakeSharedPreferences(disk[name].orEmpty()) { values ->
+            if (!isDiskFull && writesLeft-- > 0) disk[name] = values
+            !isDiskFull
+        }
+    }
+
+    override fun deleteSharedPreferences(name: String): Boolean {
+        open.remove(name)
+        disk.remove(name)
+        return true
+    }
+
+    override fun getNoBackupFilesDir(): File = files
+
+    /** The process ends. Only the files stay. */
+    fun endProcess() = open.clear()
+
+    /** The file as the next process finds it. */
+    fun onDisk(name: String): SharedPreferences = FakeSharedPreferences(disk[name].orEmpty())
+
+    /** Everything that is left on the device: each stored value, and each file. */
+    fun leftovers(): List<String> =
+        disk.values.flatMap { it.keys } + files.walk().filter { it != files }.map { it.name }
 }

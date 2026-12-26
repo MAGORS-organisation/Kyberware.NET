@@ -256,7 +256,8 @@ export interface KyberwareClient {
   readonly version: string;
   /**
    * Ask the engine which link brought this browser here. Without attribution consent it answers at
-   * once without a match and sends nothing: call it again after the visitor agrees.
+   * once without a match and sends nothing: call it again after the visitor agrees. It also answers
+   * without a match when the visitor withdraws this consent while the request runs.
    */
   resolve(options?: ResolveOptions): Promise<ResolveResult>;
   /** Register an indexed S2 login hint for O(1) reconciliation after install. */
@@ -265,11 +266,19 @@ export interface KyberwareClient {
   track(event: KyberwareEvent | readonly KyberwareEvent[]): void;
   /** Flush the queue now. Resolves to `true` when the queue is empty afterwards. */
   flush(): Promise<boolean>;
-  /** Replace part of the consent state and apply the gates immediately. */
+  /**
+   * Replace part of the consent state and apply it at once. When this call returns, the data of a
+   * missing consent is deleted, also when a different page stored it: the events that wait
+   * (`analytics`), or the install id and the stored answer of {@link resolve} (`attribution`). It works
+   * also after {@link destroy}.
+   */
   setConsent(consent: Partial<KyberwareConsent>): KyberwareConsent;
   /** Read the current consent state. */
   getConsent(): KyberwareConsent;
-  /** The install id, or `null` when there is none (no attribution consent, no id). */
+  /**
+   * The install id, or `null` when there is none. With the attribution consent, it is the stored id. With
+   * the analytics consent alone, it is the temporary id that the events of this page have.
+   */
   getInstallId(): string | null;
   /** Detected platform and channel for this browser. */
   getPlatform(): PlatformInfo;
@@ -277,7 +286,10 @@ export interface KyberwareClient {
   showSmartBanner(options?: SmartBannerOptions): SmartBannerHandle | null;
   /** Remove the banner without recording a dismissal. */
   hideSmartBanner(): void;
-  /** Detach every listener and timer. The client is unusable afterwards. */
+  /**
+   * Detach every listener and timer, and remove the smart banner. After it, {@link resolve} fails, and the
+   * client drops each event. {@link setConsent} still works, so that a withdrawal deletes the data.
+   */
   destroy(): void;
 }
 

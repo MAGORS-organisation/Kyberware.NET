@@ -9,7 +9,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.kyberware.sdk.DeepLinkAllowlist
 import net.kyberware.sdk.DeferredLink
 import net.kyberware.sdk.Kyberware
@@ -18,6 +20,8 @@ import net.kyberware.sdk.KyberwareEvent
 import net.kyberware.sdk.KyberwareException
 import net.kyberware.sdk.SafeDeepLink
 import net.kyberware.sdk.kyberwareConfig
+import java.io.File
+import java.io.IOException
 
 /**
  * The one screen of the sample. It initialises the SDK (a no-op after [SampleApplication]),
@@ -76,12 +80,27 @@ class MainActivity : ComponentActivity() {
         deferredView.setText(R.string.status_resolving)
         lifecycleScope.launch {
             try {
-                // A match comes back on every launch; it was delivered if it was already cached.
-                val delivered = Kyberware.shared.cachedLink?.matched == true
-                showDeferred(Kyberware.resolve(), navigate = !delivered)
+                val link = Kyberware.resolve()
+                // Only a deterministic match may drive navigation; a probabilistic one is a hint at most.
+                showDeferred(link, navigate = link.isDeterministic && isFirstMatch())
             } catch (e: KyberwareException) {
                 deferredView.text = getString(R.string.status_resolve_failed, "${e.javaClass.simpleName}: ${e.message}")
             }
+        }
+    }
+
+    /**
+     * Notes that the application acted on the match of this installation, and returns `true` only the first time. The
+     * match comes back at each launch, and also after the user withdraws the consent and agrees again.
+     *
+     * The note has no click identifier, so it can stay after a withdrawal. A backup does not copy it, because a restored
+     * application is a new installation.
+     */
+    private suspend fun isFirstMatch(): Boolean = withContext(Dispatchers.IO) {
+        try {
+            File(noBackupFilesDir, "deferred_link_opened").createNewFile()
+        } catch (_: IOException) {
+            true
         }
     }
 
@@ -99,8 +118,7 @@ class MainActivity : ComponentActivity() {
             appendLine("deeplink_path (allowlisted): ${safePath?.path ?: "rejected"}")
             appendLine("params: ${link.params}")
         }
-        // Only a deterministic match may drive navigation; a probabilistic one is a hint at most.
-        if (navigate && link.isDeterministic && safePath != null) {
+        if (navigate && safePath != null) {
             navigateTo(safePath)
         }
     }
@@ -142,7 +160,7 @@ class MainActivity : ComponentActivity() {
     private fun navigateTo(link: SafeDeepLink) {
         // A real application starts the matching screen here. The path and params are already
         // validated, so a router may switch on link.path without further checks.
-        Kyberware.trackEvent(KyberwareEvent.custom("sample_navigate", mapOf("path" to link.path)))
+        Kyberware.track(KyberwareEvent.custom("sample_navigate", mapOf("path" to link.path)))
     }
 
     private fun buildLayout(): ScrollView {
@@ -162,7 +180,7 @@ class MainActivity : ComponentActivity() {
         }
         val conversion = Button(this).apply {
             text = "Track a conversion"
-            setOnClickListener { Kyberware.trackEvent(KyberwareEvent.conversion("purchase", 24.9, "EUR")) }
+            setOnClickListener { Kyberware.track(KyberwareEvent.conversion("purchase", 24.9, "EUR")) }
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

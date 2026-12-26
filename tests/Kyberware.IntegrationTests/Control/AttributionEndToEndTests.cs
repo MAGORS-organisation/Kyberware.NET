@@ -431,6 +431,47 @@ public sealed class AttributionEndToEndTests(KyberwareInfrastructureFixture infr
         Assert.Equal(0, matched.RootElement.GetProperty("expires_in").GetInt32());
     }
 
+    [RequiresDockerFact]
+    public async Task Resolve_AfterTheConsentIsWithdrawn_DoesNotGiveOutTheStoredMatch()
+    {
+        // The SDKs of 1.0.0-a1 to 1.0.0-a3 would store the match on the device again.
+        Fixture fixture = await SeedAsync();
+        (string clickId, _) = await MintClickAsync(fixture);
+        using HttpClient client = fixture.TestHost.CreateDirectClient();
+
+        async Task<JsonDocument> ResolveAsync(string consent)
+        {
+            using HttpResponseMessage response = await fixture.SdkKey.PostRawAsync(
+                client,
+                "/v1/resolve",
+                string.Create(CultureInfo.InvariantCulture, $$"""{"install_id":"install-withdrawn","platform":"android",{{consent}},"referrer":"dl_cid={{clickId}}"}"""),
+                Ct);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+            return JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        }
+
+        using (JsonDocument granted = await ResolveAsync(ConsentGranted))
+        {
+            Assert.True(granted.RootElement.GetProperty("matched").GetBoolean());
+        }
+
+        using (JsonDocument withdrawn = await ResolveAsync("""
+            "consent": { "analytics": true, "attribution": false, "ts": "2026-09-02T10:00:00Z" }
+            """))
+        {
+            Assert.False(withdrawn.RootElement.GetProperty("matched").GetBoolean());
+            Assert.False(withdrawn.RootElement.TryGetProperty("click_id", out _));
+            Assert.False(withdrawn.RootElement.TryGetProperty("link", out _));
+            Assert.True(withdrawn.RootElement.GetProperty("expires_in").GetInt32() > 0);
+        }
+
+        using JsonDocument givenAgain = await ResolveAsync(ConsentGranted);
+
+        Assert.Equal(clickId, givenAgain.RootElement.GetProperty("click_id").GetString());
+    }
+
     private async Task<(string ClickId, DateTimeOffset OccurredAt)> MintClickAsync(Fixture fixture)
     {
         IClickIdCodec codec = fixture.TestHost.Services.GetRequiredService<IClickIdCodec>();

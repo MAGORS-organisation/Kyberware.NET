@@ -37,7 +37,8 @@ describe('global IIFE entry', () => {
     const host = document.querySelector('[data-kyberware-banner]')!;
     expect(host).not.toBeNull();
     expect(host.shadowRoot!.querySelector('a.cta')!.textContent).toBe('Open');
-    expect(mod.boot()).toBe(instance);
+    const { boot } = await import('../src/boot');
+    expect(boot()).toBe(instance);
   });
 
   it('data-banner="true" uses the page title and URL', async () => {
@@ -60,10 +61,10 @@ describe('global IIFE entry', () => {
     expect(document.querySelector('[data-kyberware-banner]')).toBeNull();
   });
 
-  it('exposes the programmatic API as well', async () => {
+  it('exposes the public names and no others', async () => {
     const mod = await import('../src/global');
-    expect(typeof mod.createKyberware).toBe('function');
-    expect(typeof mod.detect).toBe('function');
-    expect(mod.CHANNELS).toContain('in_app_tiktok');
+    expect(Object.keys(mod).sort()).toEqual([
+      'CHANNELS', 'KyberwareError', 'PROBLEM_CODES', 'VERSION', 'createKyberware', 'detect', 'getInstance', 'isDeterministic',
+    ]);
   });
 });
