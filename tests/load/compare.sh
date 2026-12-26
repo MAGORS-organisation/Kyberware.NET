@@ -68,7 +68,8 @@ done
 # its tag, the first one is this version.
 base=${KYBERWARE_COMPARE_BASE:-}
 if [ -z "$base" ]; then
-  version=$(sed -nE 's#^ *<Version(Prefix|Suffix)>([^<]+)<.*#\2#p' "$root/Directory.Build.props" | paste -sd -)
+  version=$(sed -nE 's#.*<Version(Prefix|Suffix)>([^<]+)</.*#\2#p' "$root/Directory.Build.props" | paste -sd -)
+  [ -n "$version" ] || die "Directory.Build.props has no version"
   base=$(awk -F '[][]' -v version="$version" '/^## \[[0-9]/ && $2 != version { print $2; exit }' "$root/CHANGELOG.md")
   [ -n "$base" ] || die "CHANGELOG.md has no release before $version"
 fi

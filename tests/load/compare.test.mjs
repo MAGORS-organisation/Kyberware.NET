@@ -13,6 +13,10 @@ import { fileURLToPath } from 'node:url';
 
 import { acceptedFor, compare, judge, KINDS, quantile, report } from './compare.mjs';
 
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '../..');
+const read = (path) => readFileSync(join(ROOT, path), 'utf8');
+
 const COST = {
   hot: { valkey: 1, postgres: 0, allocated: 16_000 },
   first: { valkey: 7, postgres: 7, allocated: 62_000 },
@@ -123,7 +127,7 @@ test('a mistake in accepted.json is an error, for each base', () => {
 });
 
 test('the accepted.json of this tree has no mistake', () => {
-  acceptedFor(JSON.parse(readFileSync(new URL('accepted.json', import.meta.url), 'utf8')), '1.0.0-a3');
+  acceptedFor(JSON.parse(read('tests/load/accepted.json')), '1.0.0-a3');
 });
 
 test('a measurement that is not complete is an error and not a pass', () => {
@@ -175,11 +179,7 @@ test('a quantile lies between its two neighbours', () => {
   assert.equal(quantile([...Array(101).keys()], 0.95), 95);
 });
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, '../..');
-
 test('the workflow compares each change of what a visit goes through', () => {
-  const read = (path) => readFileSync(join(ROOT, path), 'utf8');
   const workflow = read('.github/workflows/loadtest.yml');
   const projects = new Set(['Kyberware.Edge']); // and what it references
   for (const project of projects) {
@@ -311,16 +311,32 @@ for (const [name, version, releases, base, env = {}] of [
   });
 }
 
-test('compare.sh stops without a previous release, and without its tag', { skip: SKIP }, async (t) => {
-  const folder = folderFor(t);
-  const standIns = { docker: DOCKER, git: 'exit 1', curl: CURL, node: node(WRITES_A_RESULT) };
-  const first = await run(folder, standIns, { script: treeWith(folder, '1.0.0-a1', ['1.0.0-a1']) });
-  assert.equal(first.status, 2);
-  assert.match(first.stderr, /CHANGELOG\.md has no release before 1\.0\.0-a1/);
-  const second = await run(folder, standIns, { script: treeWith(folder, '1.0.0-a2', ['1.0.0-a2', '1.0.0-a1']) });
-  assert.equal(second.status, 2);
-  assert.match(second.stderr, /there is no tag v1\.0\.0-a1/);
+test('compare.sh finds the previous release in the files of this tree', { skip: SKIP }, async (t) => {
+  const { calls } = await run(folderFor(t), { docker: DOCKER, git: GIT, curl: CURL, node: node(WRITES_A_RESULT) });
+  const [, version] = /<VersionPrefix>(.+)<\/VersionPrefix>/.exec(read('Directory.Build.props'));
+  const [, suffix] = /<VersionSuffix>(.+)<\/VersionSuffix>/.exec(read('Directory.Build.props')) ?? [];
+  const releases = [...read('CHANGELOG.md').matchAll(/^## \[(\d[^\]]*)\]/gm)].map(([, release]) => release);
+  const previous = releases.find((release) => release !== [version, suffix].filter(Boolean).join('-'));
+  assert.ok(calls.some((call) => call.endsWith(` archive v${previous} deploy tests/load`)), calls.join('\n'));
 });
+
+for (const [name, version, releases, message] of [
+  ['a previous release', '1.0.0-a1', ['1.0.0-a1'], /CHANGELOG\.md has no release before 1\.0\.0-a1/],
+  ['the tag of the previous release', '1.0.0-a2', ['1.0.0-a2', '1.0.0-a1'], /there is no tag v1\.0\.0-a1/],
+  // Otherwise the tag of a release is compared with itself, which always passes.
+  ['its own version', '', ['1.0.0-a2', '1.0.0-a1'], /Directory\.Build\.props has no version/],
+]) {
+  test(`compare.sh stops without ${name}`, { skip: SKIP }, async (t) => {
+    const folder = folderFor(t);
+    const { status, stderr } = await run(
+      folder,
+      { docker: DOCKER, git: 'exit 1', curl: CURL, node: node(WRITES_A_RESULT) },
+      { script: treeWith(folder, version, releases) },
+    );
+    assert.equal(status, 2);
+    assert.match(stderr, message);
+  });
+}
 
 test('compare.sh gets a missing tag, and the clone keeps its history', { skip: SKIP }, async (t) => {
   const folder = folderFor(t);
@@ -403,8 +419,8 @@ async function compareNodes(t, base, head) {
     },
     { KYBERWARE_COMPARE_BASE: '1.0.0-a3', NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(noWait)}` },
   );
-  const read = (name) => existsSync(join(folder, name)) && readFileSync(join(folder, name), 'utf8');
-  return { ...ended, text: read('compare.md'), result: JSON.parse(read('compare.json') || 'null') };
+  const written = (name) => existsSync(join(folder, name)) && readFileSync(join(folder, name), 'utf8');
+  return { ...ended, text: written('compare.md'), result: JSON.parse(written('compare.json') || 'null') };
 }
 
 test('a complete run finds a more expensive and slower visit', { skip: SKIP }, async (t) => {
