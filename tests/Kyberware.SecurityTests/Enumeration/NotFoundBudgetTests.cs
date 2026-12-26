@@ -263,6 +263,31 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
             answers);
     }
 
+    /// <summary>
+    /// The handler removes white space around the slug, so each of these paths names the same code. The request limiter
+    /// knows no slug with more than 64 characters, so such a path must not reach the handler.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(20, 3)]
+    [InlineData(60, 0)]
+    public async Task QrCode_HasTheRequestLimit_AlsoWithWhiteSpaceBeforeTheSlug(int spaces, int codes)
+    {
+        _edge.Overrides["Kyberware:RateLimits:Edge:Qr:PermitsPerWindow"] = "3";
+        _edge.Overrides["Kyberware:RateLimits:Edge:Qr:SegmentsPerWindow"] = "1";
+
+        using HttpClient client = _edge.CreateClientFrom("203.0.113.80");
+        string path = string.Concat("/", string.Concat(Enumerable.Repeat("%20", spaces)), Slug, "/qr");
+        List<HttpStatusCode> answers = [];
+
+        for (int i = 0; i < 5; i++)
+        {
+            answers.Add(await StatusOfAsync(client, path));
+        }
+
+        Assert.Equal(codes, answers.Count(static answer => answer == HttpStatusCode.OK));
+    }
+
     private static async Task<(string Page, string Language)> PageOfAsync(HttpClient client, string path)
     {
         using HttpResponseMessage response = await client.GetAsync(

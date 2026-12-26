@@ -309,8 +309,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   with a slash, `DELETE /api/v1/privacy/installs/{installId}` answered HTTP `200` with zeros, as if nothing was
   stored. Now it answers HTTP `400`. The route and `kyberware privacy erase` accept up to 512 characters, because a
   deployment can permit an `install_id` with this length. Before, they accepted 256.
-- **Edge node (`kyberware-edge`), consent form:** `POST /_dl/consent/`, with a slash at the end, had no request limit.
-  Now it has the limit of `POST /_dl/consent`.
+- **Edge node (`kyberware-edge`), consent form and QR code:** `POST /_dl/consent/`, with a slash at the end, had no
+  request limit. Now it has the limit of `POST /_dl/consent`. A QR code had no request limit when the path had many
+  spaces around the slug (more than 64 characters together). Now such a path gets HTTP `404`.
 - **Edge node (`kyberware-edge`), memory and latency:** an edge node kept a counter with a timer for each
   network of the last minute. In our measurement with 2,000 visits per second from different networks, an
   edge node needed about 600 MB of memory, and now it needs about 180 MB. The slowest 5 % of the visits took
