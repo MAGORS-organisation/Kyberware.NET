@@ -545,6 +545,34 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 | The control plane or the edge node does not start, and its log names `Kyberware:Crypto:Keys`. | A value of your own signing key is not readable, or a variable has no index of the key. | In a Compose file, write a time in quotation marks. Write `IsCurrent` as `true` or `false`. Give each variable the index of the key, for example `Kyberware__Crypto__Keys__0__Kid`. |
 | SDK requests return HTTP `429`. | The rate limits apply per `install_id` and caller network. Without forwarded headers, all clients share the network of the proxy. When a server of your own relays the calls, all users share the network of this server. | Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs. For a server that relays the calls, raise `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE`, `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE`, and `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE`. With Helm, raise the values in `control.config.rateLimits`. |
 
+### Erase an Old Installation ID
+
+Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent. The API and the CLI cannot erase an identifier with white space, a control character, or a slash, or the identifiers `.` and `..`. The SDKs send a UUID, so only a client of your own can have sent such an identifier. The operator erases it in the database.
+
+**Prerequisites:** A running stack and a shell on the server in the `deploy` directory. With Helm, run the SQL statements on your PostgreSQL server.
+
+1. Open the database: `docker compose exec postgres psql -U kyberware -d kyberware`. If you changed `POSTGRES_USER` or `POSTGRES_DB`, use your values.
+2. List the old identifiers. The list shows a line break as `\n` and a tab as `\t`.
+
+   ```sql
+   SELECT id, tenant_id, to_json(install_id) AS install_id FROM installs
+   WHERE install_id ~ '[\u0001-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000/]' OR install_id IN ('.', '..');
+   ```
+
+   > **WARNING — Irreversible Data Loss:** Step 3 deletes all data of one identifier in one tenant. Without a backup, you cannot recover the data. First compare `tenant_id` and `install_id` in the list with the request of the person.
+3. Erase one identifier. Write its `id` from the list in place of `<id>`. The last `DELETE` also removes the attributions. These statements write no entry to the audit log.
+
+   ```sql
+   BEGIN;
+   CREATE TEMPORARY TABLE erased ON COMMIT DROP AS SELECT tenant_id, install_id FROM installs WHERE id = '<id>';
+   DELETE FROM sdk_events s USING erased e WHERE s.tenant_id = e.tenant_id AND s.install_id = e.install_id;
+   UPDATE webhook_deliveries d SET payload = jsonb_set(d.payload, '{data,install_id}', '"[erased]"')
+   FROM erased e WHERE d.tenant_id = e.tenant_id AND d.payload->'data'->>'install_id' = e.install_id;
+   DELETE FROM installs i USING erased e WHERE i.tenant_id = e.tenant_id AND i.install_id = e.install_id;
+   COMMIT;
+   ```
+4. **Verification:** Run the statement of step 2 again. The list must not have the identifier.
+
 ### Decommission and Erase the Data
 
 > **WARNING — Irreversible Data Loss:** `docker compose down -v` deletes the `postgres_data`, `caddy_data`, `caddy_config`, and `geoip_data` volumes. Without a backup, you cannot recover the data. If you must keep the data, make a final backup first.
@@ -594,7 +622,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 - **IP Address Storage:** `KYBERWARE_IP_STORAGE` restricts client IP derivation (`none`, `hash_only` [default, daily rotated salt], `prefix`, or `full`). By default, Kyberware does not store raw IP addresses.
 - **SDK Consent Enforcement:** Without analytics consent, the Web SDK drops each event, and the iOS and Android SDKs drop each event except `link_open`. This is the default, and an iOS or Android app can switch it off. Without attribution consent, `/v1/resolve` makes no new match, and the SDKs send no device signals. The Web SDK then does not call `/v1/resolve` at all. `/v1/resolve` still returns a match that is already stored, for example the `direct_open` of a `link_open`. In `aggregate_only` and `full`, the control plane stores the events that an app sends. In `off`, it stores none of them, and `/v1/resolve` returns no match.
 - **Installation ID on the Device:** The iOS and Android SDKs create a random installation ID (`install_id`) when your app starts them, and keep it on the device. The consent mode does not change this. If you need the consent of the user for it, start the SDK only after the user agrees (see the [SDK guides](#sdk-integration)).
-- **Data Erasure:** `kyberware privacy erase <install-id>` (`DELETE /api/v1/privacy/installs/{installId}`) deletes the `installs`, `attributions`, and `sdk_events` rows of that `install_id` in PostgreSQL. It also replaces `install_id` with `[erased]` in the stored `webhook_deliveries` payloads. The erasure does not reach copies outside PostgreSQL: payloads that external webhook endpoints received, and data that you copied to ClickHouse. It also leaves claim codes, login hints, and click events, because they have no `install_id`. By default, a claim code expires after 60 minutes and a login hint after 24 hours. The retention worker deletes both one day later, and click events after 30 days.
+- **Data Erasure:** `kyberware privacy erase <install-id>` (`DELETE /api/v1/privacy/installs/{installId}`) deletes the `installs`, `attributions`, and `sdk_events` rows of that `install_id` in PostgreSQL. It also replaces `install_id` with `[erased]` in the stored `webhook_deliveries` payloads. The API and the CLI refuse an identifier with white space, a control character, or a slash. If an older version stored one, see [Erase an Old Installation ID](#erase-an-old-installation-id). The erasure does not reach copies outside PostgreSQL: payloads that external webhook endpoints received, and data that you copied to ClickHouse. It also leaves claim codes, login hints, and click events, because they have no `install_id`. By default, a claim code expires after 60 minutes and a login hint after 24 hours. The retention worker deletes both one day later, and click events after 30 days.
 - **Data Export:** `kyberware export` (`GET /api/v1/exports/tenant`) downloads a ZIP archive with the tenant configuration, attribution records, abuse reports, and audit logs.
 
 ---

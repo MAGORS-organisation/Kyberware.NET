@@ -958,6 +958,9 @@ kyberware privacy erase 3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13
 ```
 
 - `privacy erase` erases the installs, attributions and SDK events of one install id, and asks you to type the id.
+- The command refuses an id with white space, a control character or `/`, and the ids `.` and `..`. A server before
+  `1.0.0-b1` can have stored such an id. Then the operator of the server erases it (see
+  [README.md](../README.md#erase-an-old-installation-id)).
 - **Data subject requests:** `kyberware privacy erase <install-id>` and the API erase the installs, the attributions
   and the SDK events stored in PostgreSQL for one `install_id`, and replace `payload->'data'->>'install_id'` with
   `"[erased]"` in stored `webhook_deliveries` payloads (`kyberware webhooks deliveries list --all --payload`). The

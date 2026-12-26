@@ -9,13 +9,12 @@ public sealed class InstallIdInputTests
     private const string Example = "3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13";
 
     [Theory]
-    [InlineData(Example, Example)]
-    [InlineData("  " + Example + "\t", Example)]
-    [InlineData("3F9C2A7E-51D0-4C8E-9A61-0B7D2E4F8C13", "3F9C2A7E-51D0-4C8E-9A61-0B7D2E4F8C13")]
-    [InlineData("a.b", "a.b")]
-    [InlineData("web:visitor-42", "web:visitor-42")]
-    public void A_valid_id_is_trimmed_and_keeps_its_case(string text, string expected) =>
-        Assert.Equal(expected, InstallIdInput.Parse(text));
+    [InlineData(Example)]
+    [InlineData("3F9C2A7E-51D0-4C8E-9A61-0B7D2E4F8C13")]
+    [InlineData("a.b")]
+    [InlineData("web:visitor-42")]
+    public void A_valid_id_stays_as_it_is(string text) =>
+        Assert.Equal(text, InstallIdInput.Parse(text));
 
     [Fact]
     public void An_id_of_512_characters_is_accepted() =>
@@ -36,6 +35,7 @@ public sealed class InstallIdInputTests
 
     [Theory]
     [InlineData(CliHarness.ApiKey)]
+    [InlineData(" " + CliHarness.ApiKey + "\n")]
     [InlineData(WorkspaceFixtures.SdkSecret)]
     public void A_key_is_not_sent(string text)
     {
@@ -58,6 +58,10 @@ public sealed class InstallIdInputTests
         Assert.Equal(CopyHint, error.Hint);
     }
 
+    /// <summary>
+    /// An older server stored such an id. Without its white space, it is another id, and the answer would say that nothing
+    /// is stored.
+    /// </summary>
     [Theory]
     [InlineData("a\tb")]
     [InlineData("a b")]
@@ -65,13 +69,18 @@ public sealed class InstallIdInputTests
     [InlineData("a\u2028b")]
     [InlineData("a\u0007b")]
     [InlineData("a\u009Bb")]
+    [InlineData(" " + Example)]
+    [InlineData(Example + "\n")]
+    [InlineData("\u00A0" + Example)]
     public void White_space_and_control_characters_are_refused(string text)
     {
         CliException error = Assert.Throws<CliException>(() => InstallIdInput.Parse(text));
 
         Assert.Equal(ExitCodes.Usage, error.ExitCode);
         Assert.Equal("An install id has no spaces or control characters.", error.Message);
-        Assert.Equal(CopyHint, error.Hint);
+        Assert.Equal(
+            CopyHint + " If it has such a character there too, ask the operator of your Kyberware server to erase it.",
+            error.Hint);
     }
 
     [Theory]

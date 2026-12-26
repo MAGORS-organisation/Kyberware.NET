@@ -42,6 +42,10 @@ internal static partial class InstallIdInput
     /// <summary>The message for an id with white space or control characters.</summary>
     internal const string UnsafeCharacters = "An install id has no spaces or control characters.";
 
+    /// <summary>The hint for an id with white space or control characters: an older server can have stored such an id.</summary>
+    internal const string UnsafeCharactersHint =
+        CopyHint + " If it has such a character there too, ask the operator of your Kyberware server to erase it.";
+
     /// <summary>The message for an id the path cannot carry.</summary>
     internal const string NotAddressable =
         "The CLI cannot erase an install id that contains / or is . or ..: the API reads the id from the URL path, where these change its meaning.";
@@ -53,17 +57,16 @@ internal static partial class InstallIdInput
     private const string Placeholder = "<install-id>";
 
     /// <summary>
-    /// Reads the argument: trimmed (as the server trims it), not empty, not shaped like a key, at most
-    /// <see cref="MaxLength"/> characters, without white space or control characters, and neither holding
-    /// <c>/</c> nor being <c>.</c> or <c>..</c>; the checks run in this order.
+    /// Reads the argument: not empty, not shaped like a key, at most <see cref="MaxLength"/> characters, without white
+    /// space or control characters, also at its ends, and neither holding <c>/</c> nor being <c>.</c> or <c>..</c>; the
+    /// checks run in this order.
     /// </summary>
-    /// <param name="text">The argument as typed.</param>
-    /// <returns>The trimmed id, its case kept.</returns>
+    /// <param name="id">The argument as typed. Without its white space it would be another id, so nothing is removed.</param>
+    /// <returns>The same id.</returns>
     /// <exception cref="CliException">The id fails a check (exit code <see cref="ExitCodes.Usage"/>).</exception>
-    public static string Parse(string? text)
+    public static string Parse(string? id)
     {
-        string id = (text ?? string.Empty).Trim();
-        if (id.Length == 0)
+        if (string.IsNullOrWhiteSpace(id))
         {
             throw new CliException(Missing, ExitCodes.Usage, CopyHint);
         }
@@ -84,7 +87,7 @@ internal static partial class InstallIdInput
 
         if (id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
         {
-            throw new CliException(UnsafeCharacters, ExitCodes.Usage, CopyHint);
+            throw new CliException(UnsafeCharacters, ExitCodes.Usage, UnsafeCharactersHint);
         }
 
         if (id.Contains('/', StringComparison.Ordinal) || id is "." or "..")

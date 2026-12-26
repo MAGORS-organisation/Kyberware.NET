@@ -41,9 +41,9 @@ public static class EraseInstallData
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(audit);
 
-        string normalized = installId.Trim();
-
-        if (!InstallIdentifier.IsUsable(normalized, InstallIdentifier.MaxLength) || HasEncodedSlash(context))
+        // As it is, with its white space: without it, this would be another identifier, and the answer would say that nothing
+        // is stored.
+        if (!InstallIdentifier.IsUsable(installId, InstallIdentifier.MaxLength) || HasEncodedSlash(context))
         {
             return KyberwareProblemResults.ValidationFailed(InstallIdentifier.Rule(InstallIdentifier.MaxLength));
         }
@@ -51,7 +51,7 @@ public static class EraseInstallData
         KyberwareCaller caller = context.RequireKyberwareCaller();
 
         InstallErasureResult result = await audit.RecordAsync(
-            token => store.EraseInstallAsync(caller.TenantId, normalized, token),
+            token => store.EraseInstallAsync(caller.TenantId, installId, token),
             erased => AdministrativeAudit.Entry(
                 caller,
                 AuditActions.PrivacyInstallErased,

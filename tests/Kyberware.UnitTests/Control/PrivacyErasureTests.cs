@@ -38,7 +38,7 @@ public sealed class PrivacyErasureTests
         DefaultHttpContext http = CreateHttpContext(TenantA);
 
         IResult result = await EraseInstallData.HandleAsync(
-            "  " + installId + "  ",
+            installId,
             http,
             store,
             audit,
@@ -69,6 +69,8 @@ public sealed class PrivacyErasureTests
     [InlineData("")]
     [InlineData("   ")]
     [InlineData("has space")]
+    [InlineData(" space-before")]
+    [InlineData("newline-after\n")]
     [InlineData("bad\nnewline")]
     [InlineData(".")]
     [InlineData("..")]

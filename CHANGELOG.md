@@ -220,7 +220,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   of the field. A stored name does not change.
 - **Control plane (`kyberware-control`), `install_id`:** the SDK routes refuse an `install_id` with white space,
   control characters or a slash, and the values `.` and `..` (HTTP `400`). An installation with such an identifier
-  could not be erased, because `DELETE /api/v1/privacy/installs/{installId}` reads the identifier from the URL.
+  could not be erased, because `DELETE /api/v1/privacy/installs/{installId}` reads the identifier from the URL. If
+  your own client sent such identifiers, see "Erase an Old Installation ID" in `README.md`.
 
 <!-- bootstrap -->
 
@@ -312,8 +313,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   event of the batch was stored. Now the cut comes before the emoji.
 - **Control plane (`kyberware-control`) and CLI client (`kyberware`), erasure of an installation:** for an identifier
   with a slash, `DELETE /api/v1/privacy/installs/{installId}` answered HTTP `200` with zeros, as if nothing was
-  stored. Now it answers HTTP `400`. The route and `kyberware privacy erase` accept up to 512 characters, because a
-  deployment can permit an `install_id` with this length. Before, they accepted 256.
+  stored. It did the same for an identifier with white space at its start or end. Now it answers HTTP `400`, and
+  `kyberware privacy erase` does not remove the white space anymore. The route and the command accept up to 512
+  characters, because a deployment can permit an `install_id` with this length. Before, they accepted 256.
 - **Edge node (`kyberware-edge`), consent form and QR code:** `POST /_dl/consent/`, with a slash at the end, had no
   request limit. Now it has the limit of `POST /_dl/consent`. A QR code had no request limit when the path had many
   spaces around the slug (more than 64 characters together). Now such a path gets HTTP `404`.
