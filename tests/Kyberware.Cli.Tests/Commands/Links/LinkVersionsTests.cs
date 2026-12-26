@@ -148,6 +148,18 @@ public sealed class LinkVersionsTests
     }
 
     [Fact]
+    public async Task Help_names_the_default_and_the_largest_limit()
+    {
+        using CliHarness cli = new();
+
+        int exit = await cli.RunAsync("links", "versions", "--help");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        string help = string.Join(' ', cli.StdoutLines.Select(line => line.Trim()));
+        Assert.Contains("Show at most this many versions, from 1 to 500. Default: 50.", help, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_limit_and_a_version_cannot_be_combined()
     {
         using CliHarness cli = new();

@@ -346,7 +346,7 @@ internal static class ProblemTranslator
 
             // The server's detail names the version to install and where to get it.
             case ProblemCodes.ClientTooOld:
-                return Explain("This CLI client is too old for the server.",
+                return Explain("This CLI client is too old for this server.",
                     string.IsNullOrWhiteSpace(problem?.Detail) ? "Install the CLI client of the server's release." : null,
                     true);
 

@@ -79,8 +79,8 @@ public sealed class ProblemTranslatorTests
         CliError error = Translate(400, new ApiProblem { Type = ProblemCodes.ClientTooOld, Status = 400, Detail = detail });
 
         string[] expected = detail is null
-            ? ["This CLI client is too old for the server."]
-            : ["This CLI client is too old for the server.", detail];
+            ? ["This CLI client is too old for this server."]
+            : ["This CLI client is too old for this server.", detail];
         Assert.Equal(expected, error.Message.Split(Environment.NewLine));
         Assert.Equal(hint, error.Hint);
         Assert.Equal(ExitCodes.InvalidData, error.ExitCode);
