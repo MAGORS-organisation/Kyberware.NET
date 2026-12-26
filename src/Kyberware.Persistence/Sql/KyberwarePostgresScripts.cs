@@ -200,15 +200,16 @@ internal static class KyberwarePostgresScripts
     /// Creates the partition maintenance used when pg_partman is unavailable:
     /// <c>kyberware_partitions_maintain()</c>, which does the work for either event stream, and the two
     /// per-table entry points <c>kyberware_click_events_maintain()</c> and
-    /// <c>kyberware_sdk_events_maintain()</c> that a cron entry or the maintenance worker calls.
+    /// <c>kyberware_sdk_events_maintain()</c> that a cron entry calls. The workers of the control plane do not own the
+    /// tables, so they call the functions of <see cref="KyberwarePartitionScripts"/>.
     /// </summary>
     /// <remarks>
     /// pg_partman is optional: it is not in a stock PostgreSQL image and a managed instance may
     /// refuse to install it. A partitioned table with no partitions rejects every insert, so
     /// "degrade gracefully" cannot mean "do nothing" — it has to mean both event streams still
     /// work. These functions pre-create the days ahead and drop the days past retention, which is
-    /// the whole of what pg_partman is asked to do here, and a cron entry or a hosted worker can
-    /// call them on the same daily schedule.
+    /// the whole of what pg_partman is asked to do here, and a cron entry can call them on the same
+    /// daily schedule.
     /// </remarks>
     internal const string CreateFallbackMaintenanceFunction = """
         CREATE OR REPLACE FUNCTION kyberware_partitions_maintain(

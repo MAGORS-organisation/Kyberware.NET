@@ -21,6 +21,9 @@ public sealed class DapperClaimCodeWriter : IClaimCodeWriter
     // that is still live is left alone: the statement then affects no row, and the writer reports
     // that, so the caller draws another code instead of showing one that redeems as somebody else's
     // click.
+    //
+    // SET has the parameters and not EXCLUDED: PostgreSQL asks for the right to read each column of
+    // EXCLUDED, and the role of the edge node must not read which click or link a code belongs to.
     private const string InsertSql = """
         INSERT INTO claim_codes (id, tenant_id, code_hash, click_id, link_id, expires_at, created_at)
         VALUES (@id, @tenant_id, @code_hash, @click_id, @link_id, @expires_at, @created_at)
