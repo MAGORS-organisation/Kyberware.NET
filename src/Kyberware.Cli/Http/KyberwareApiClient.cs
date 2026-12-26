@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 
@@ -38,6 +39,13 @@ namespace Kyberware.Cli.Http;
 /// Cancellation by the caller's token is passed through as <see cref="OperationCanceledException"/>.
 /// </para>
 /// <para>
+/// Each answer of the management API has the header <see cref="ManagementApiVersion.Header"/> since <c>1.0.0-b1</c>. A
+/// server without it ignores a parameter that it does not know, so its answer to a filtered list looks correct and is
+/// not. Thus the answer to a <c>GET</c> and each refusal of such a server end the request
+/// (<see cref="CliException.IsServerTooOld"/>, exit code <see cref="ExitCodes.ServerError"/>). The answer to a write that
+/// succeeded is not checked: the change is made, and an error would invite a second one.
+/// </para>
+/// <para>
 /// A <c>SendAsync</c> call that carries an idempotency key is sent up to
 /// <see cref="WriteRetryPolicy.MaxAttempts"/> times with the same key and the same body bytes, each
 /// time in a new request message, when <see cref="WriteRetryPolicy"/> says the failure is worth
@@ -68,6 +76,9 @@ internal sealed class KyberwareApiClient
     /// <summary>Name of the header that makes a write safe to retry.</summary>
     private const string IdempotencyKeyHeader = "Idempotency-Key";
 
+    /// <summary>What the path of each route of the management API has in it, after the base path of the server.</summary>
+    private const string ManagementApiPath = "/api/v1/";
+
     /// <summary>Largest error body read in search of a problem document.</summary>
     private const int MaxErrorBodyBytes = 1024 * 1024;
 
@@ -90,6 +101,10 @@ internal sealed class KyberwareApiClient
     /// <summary>What to do with <see cref="OldServer"/>.</summary>
     internal const string OldServerHint =
         "The server must have version 1.0.0-b1 or later. Update it first, or install the CLI client of the server's release.";
+
+    /// <summary>The verbose line that says how <see cref="OldServer"/> was found, for a proxy that removes headers.</summary>
+    internal const string NoApiVersionLine =
+        "The answer has no " + ManagementApiVersion.Header + " header: the server is older than 1.0.0-b1, or a proxy removed the header.";
 
     /// <summary>The verbose line after a sign-in token was renewed because the server refused it.</summary>
     internal const string RenewedTokenLine = "Renewed the sign-in token after HTTP 401.";
@@ -254,18 +269,20 @@ internal sealed class KyberwareApiClient
         return await ReadJsonAsync<T>(response, HttpMethod.Get.Method, uri, cancellationToken);
     }
 
-    /// <summary>Reads a list page by page, until it ends or the caller has enough items.</summary>
+    /// <summary>Reads a list to its end, or until the caller has enough items.</summary>
     /// <typeparam name="T">The type of an item.</typeparam>
     /// <param name="path">The path below the server address, for example <c>/api/v1/domains</c>.</param>
-    /// <param name="query">The filters, sent with each page, or <see langword="null"/> for none.</param>
+    /// <param name="query">The filters, or <see langword="null"/> for none.</param>
     /// <param name="cancellationToken">Cancels the requests and any wait between attempts.</param>
-    /// <param name="most">The most items to read.</param>
+    /// <param name="most">The most items to read, at least 1.</param>
     /// <param name="retryOnRateLimit">
     /// Whether a 429 of the first page is waited out. A 429 of a later page always is: a part of a list is no answer.
     /// </param>
-    /// <returns>The items, and whether the list has more.</returns>
+    /// <returns>The items, at most <paramref name="most"/>, and whether the list has more.</returns>
     /// <exception cref="KyberwareApiException">The server answered with a status outside 2xx.</exception>
-    /// <exception cref="CliException">The server could not be reached or its answer could not be read.</exception>
+    /// <exception cref="CliException">
+    /// The server could not be reached, its answer could not be read, or the list has no end (<see cref="GetPagesAsync{T}"/>).
+    /// </exception>
     public async Task<ApiList<T>> GetListAsync<T>(
         string path,
         IReadOnlyDictionary<string, string?>? query,
@@ -273,24 +290,76 @@ internal sealed class KyberwareApiClient
         int most = int.MaxValue,
         bool retryOnRateLimit = false)
     {
-        List<T> items = [];
-        string? cursor = null;
+        ArgumentOutOfRangeException.ThrowIfLessThan(most, 1);
 
+        List<T> items = [];
+        await foreach (PagedResponse<T> page in GetPagesAsync<T>(path, query, () => most - items.Count, cancellationToken, retryOnRateLimit))
+        {
+            items.AddRange(page.Items);
+            if (items.Count >= most)
+            {
+                bool more = items.Count > most || !string.IsNullOrEmpty(page.NextCursor);
+                return new ApiList<T>(items.Count > most ? items.GetRange(0, most) : items, more);
+            }
+        }
+
+        return new ApiList<T>(items, HasMore: false);
+    }
+
+    /// <summary>
+    /// Reads a list page by page, until the server sends no cursor or an empty page: each page has the filters and the
+    /// cursor of the page before it.
+    /// </summary>
+    /// <typeparam name="T">The type of an item.</typeparam>
+    /// <param name="path">The path below the server address, for example <c>/api/v1/links</c>.</param>
+    /// <param name="query">The filters, or <see langword="null"/> for none.</param>
+    /// <param name="wanted">
+    /// How many more items the caller wants, asked before each request, so that the last page is not larger than necessary.
+    /// The <c>limit</c> of a page is this number, but at least 1 and at most <see cref="PageLimits.Max"/>.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the requests and any wait between attempts.</param>
+    /// <param name="retryOnRateLimit">Whether a 429 of the first page is waited out, as for <see cref="GetListAsync{T}"/>.</param>
+    /// <returns>The pages in order. Stop the enumeration to stop the reading.</returns>
+    /// <exception cref="KyberwareApiException">The server answered with a status outside 2xx.</exception>
+    /// <exception cref="CliException">
+    /// The server could not be reached, its answer could not be read, or it sent the cursor of an earlier page again, so the
+    /// list would never end (exit code <see cref="ExitCodes.ServerError"/>).
+    /// </exception>
+    public async IAsyncEnumerable<PagedResponse<T>> GetPagesAsync<T>(
+        string path,
+        IReadOnlyDictionary<string, string?>? query,
+        Func<int> wanted,
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        bool retryOnRateLimit = false)
+    {
+        ArgumentNullException.ThrowIfNull(wanted);
+
+        HashSet<string> cursors = new(StringComparer.Ordinal);
+        string? cursor = null;
         do
         {
-            Dictionary<string, string?> page = new(query ?? new Dictionary<string, string?>(), StringComparer.Ordinal)
+            Dictionary<string, string?> parameters = new(query ?? new Dictionary<string, string?>(), StringComparer.Ordinal)
             {
-                ["limit"] = Math.Min(PageLimits.Max, most - items.Count).ToString(CultureInfo.InvariantCulture),
+                ["limit"] = Math.Clamp(wanted(), 1, PageLimits.Max).ToString(CultureInfo.InvariantCulture),
                 ["cursor"] = cursor,
             };
 
-            PagedResponse<T> read = await GetAsync<PagedResponse<T>>(path, page, cancellationToken, retryOnRateLimit || cursor is not null);
-            items.AddRange(read.Items);
-            cursor = read.Items.Count == 0 ? null : read.NextCursor;
-        }
-        while (cursor is not null && items.Count < most);
+            PagedResponse<T> page =
+                await GetAsync<PagedResponse<T>>(path, parameters, cancellationToken, retryOnRateLimit || cursor is not null);
+            if (page.Items is null)
+            {
+                throw Unreadable(HttpMethod.Get.Method, BuildUri(path, null));
+            }
 
-        return new ApiList<T>(items, HasMore: cursor is not null);
+            yield return page;
+
+            cursor = page.Items.Count == 0 ? null : page.NextCursor;
+            if (!string.IsNullOrEmpty(cursor) && !cursors.Add(cursor))
+            {
+                throw Endless(path);
+            }
+        }
+        while (!string.IsNullOrEmpty(cursor));
     }
 
     /// <summary>Sends a request with a JSON body and reads the JSON answer.</summary>
@@ -499,7 +568,8 @@ internal sealed class KyberwareApiClient
             throw Unreachable(failure ?? RequestFailed);
         }
 
-        KyberwareApiException? refused = await FailureOfAsync(response, request.Method.Method, uri, cancellationToken);
+        KyberwareApiException? refused =
+            await FailureOfAsync(response, request.Method, uri, mayHaveBeenProcessed: false, cancellationToken);
         if (refused is not null)
         {
             throw refused;
@@ -616,7 +686,8 @@ internal sealed class KyberwareApiClient
             }
             else
             {
-                KyberwareApiException? refused = await FailureOfAsync(response, method.Method, uri, cancellationToken);
+                KyberwareApiException? refused =
+                    await FailureOfAsync(response, method, uri, mayHaveBeenProcessed, cancellationToken);
                 if (refused is null)
                 {
                     return response;
@@ -881,56 +952,48 @@ internal sealed class KyberwareApiClient
         Log(string.Create(
             CultureInfo.InvariantCulture,
             $"{method} {target} → {(int)response.StatusCode} ({ElapsedMilliseconds(started)} ms)"));
-        RefuseOldServer(request, response);
         return (response, null);
     }
 
     /// <summary>
-    /// Stops when the server has the API from before <c>1.0.0-b1</c>. It ignores a parameter that it does not know, so
-    /// its answer to a filtered list looks correct and is not.
+    /// Checks an answer. A 2xx answer is left open for the caller; any other answer is disposed, and a redirect
+    /// throws at once, as does the answer of a server that is too old.
     /// </summary>
     /// <remarks>
-    /// The answer to a write that succeeded is not checked: the change is made, and an error would invite a second one.
-    /// An answer of a proxy (5xx) or of a web page is explained elsewhere.
+    /// A server is too old only when the answer comes from a Kyberware server and does not name its API. Another answer
+    /// without the header comes from a wrong address or from a proxy, for example an empty 404 of an edge node or a 429 of
+    /// a gateway, and it keeps its own explanation. A problem document of a Kyberware server has a <c>trace_id</c>, and a
+    /// 2xx answer has a media type that is not the one of a web page.
     /// </remarks>
-    /// <param name="request">The request.</param>
-    /// <param name="response">Its answer, disposed when it is refused.</param>
-    /// <exception cref="CliException">The server is too old (exit code <see cref="ExitCodes.ServerError"/>).</exception>
-    private static void RefuseOldServer(HttpRequestMessage request, HttpResponseMessage response)
-    {
-        int status = (int)response.StatusCode;
-        bool counts = request.Method == HttpMethod.Get ? status is < 300 or (>= 400 and < 500) : status is >= 400 and < 500;
-
-        if (!counts
-            || !request.RequestUri!.AbsolutePath.Contains("/api/v1/", StringComparison.Ordinal)
-            || response.Headers.Contains(ManagementApiVersion.Header)
-            || response.Content.Headers.ContentType?.MediaType is "text/html" or "text/plain")
-        {
-            return;
-        }
-
-        response.Dispose();
-        throw new CliException(OldServer, ExitCodes.ServerError, OldServerHint) { RequestNotSent = status >= 400 };
-    }
-
-    /// <summary>
-    /// Checks the status of an answer. A 2xx answer is left open for the caller; any other answer is
-    /// disposed, and a redirect throws at once.
-    /// </summary>
     /// <param name="response">The answer.</param>
     /// <param name="method">The HTTP method of the request.</param>
     /// <param name="uri">The URI of the request.</param>
+    /// <param name="mayHaveBeenProcessed">Whether an earlier attempt of the call may have been processed.</param>
     /// <param name="cancellationToken">Cancels reading an error body.</param>
     /// <returns><see langword="null"/> for a 2xx answer, otherwise the failure to throw or retry.</returns>
-    /// <exception cref="CliException">The answer is a redirect (3xx), which is never followed.</exception>
+    /// <exception cref="CliException">
+    /// The answer is a redirect (3xx), which is never followed, or the server is too old
+    /// (<see cref="CliException.IsServerTooOld"/>).
+    /// </exception>
     private async Task<KyberwareApiException?> FailureOfAsync(
         HttpResponseMessage response,
-        string method,
+        HttpMethod method,
         Uri uri,
+        bool mayHaveBeenProcessed,
         CancellationToken cancellationToken)
     {
+        bool unnamed = uri.AbsolutePath.Contains(ManagementApiPath, StringComparison.Ordinal)
+            && !response.Headers.Contains(ManagementApiVersion.Header);
         if (response.IsSuccessStatusCode)
         {
+            if (unnamed
+                && method == HttpMethod.Get
+                && response.Content.Headers.ContentType?.MediaType is not (null or "text/html" or "text/plain"))
+            {
+                response.Dispose();
+                throw ServerTooOld(requestNotSent: false);
+            }
+
             return null;
         }
 
@@ -941,7 +1004,10 @@ internal sealed class KyberwareApiClient
                 throw Redirected(uri, response.Headers.Location);
             }
 
-            return await CreateFailureAsync(response, method, uri.AbsolutePath, cancellationToken);
+            KyberwareApiException refused = await CreateFailureAsync(response, method.Method, uri.AbsolutePath, cancellationToken);
+            return unnamed && refused is { StatusCode: < 500, Problem.TraceId: not null }
+                ? throw ServerTooOld(requestNotSent: !mayHaveBeenProcessed)
+                : refused;
         }
     }
 
@@ -1164,6 +1230,28 @@ internal sealed class KyberwareApiClient
     /// <returns>The exception.</returns>
     private CliException Unreachable(string reason) =>
         new($"Cannot reach the Kyberware server at {_baseAddress}: {reason}.", ExitCodes.ServerError, UnreachableHint);
+
+    /// <summary>The exception for a server from before the API that this client speaks.</summary>
+    /// <param name="requestNotSent">Whether no attempt of the call can have been processed.</param>
+    /// <returns>The exception, with exit code <see cref="ExitCodes.ServerError"/>.</returns>
+    private CliException ServerTooOld(bool requestNotSent)
+    {
+        Log(NoApiVersionLine);
+        return new CliException(OldServer, ExitCodes.ServerError, OldServerHint)
+        {
+            RequestNotSent = requestNotSent,
+            IsServerTooOld = true,
+        };
+    }
+
+    /// <summary>The exception for a list that the server never ends, because it sent the cursor of an earlier page again.</summary>
+    /// <param name="path">The path of the list.</param>
+    /// <returns>The exception, with exit code <see cref="ExitCodes.ServerError"/>.</returns>
+    private CliException Endless(string path) =>
+        new(
+            $"The Kyberware server at {_baseAddress} answered GET {path} with the cursor of an earlier page, so the list has no end.",
+            ExitCodes.ServerError,
+            "Try again. If it keeps failing, contact the server operator.");
 
     /// <summary>The exception for an answer that sends the request elsewhere (3xx), which is never followed.</summary>
     /// <param name="requestUri">The URI of the request.</param>

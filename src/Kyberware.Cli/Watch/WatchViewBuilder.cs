@@ -164,7 +164,7 @@ internal static class WatchViewBuilder
 
     /// <summary>
     /// The webhooks row with the counts: delivered, retrying and given up always; waiting and failed only above zero;
-    /// then the note when the API returned a full page. A unit with a count of zero is dim as a whole.
+    /// then the note when older deliveries may exist. A unit with a count of zero is dim as a whole.
     /// </summary>
     /// <param name="counts">The counts.</param>
     /// <returns>The row.</returns>
@@ -184,7 +184,7 @@ internal static class WatchViewBuilder
             AddUnit(segments, StatusSymbols.Error, PanelTone.Failed, counts.Failed, WatchTexts.Failed, optional: true);
         }
 
-        if (counts.Read == WebhookApi.MaxDeliveries)
+        if (counts.Read == WebhookApi.NewestDeliveries)
         {
             segments.Add(new PanelSegment(RowView.Separator, PanelTone.Plain, Optional: true));
             segments.Add(new PanelSegment(WatchTexts.NewestNote, PanelTone.Dim, Optional: true));

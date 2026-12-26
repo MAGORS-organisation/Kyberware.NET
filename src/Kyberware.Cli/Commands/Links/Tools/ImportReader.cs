@@ -16,8 +16,8 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 /// <remarks>
 /// <para>
 /// NDJSON: one JSON object per line. A line with a <c>link</c> member is a bulk item (<c>ref</c>,
-/// <c>link</c>); any other object is the link itself. Member names are checked against the API's,
-/// because the server ignores a name it does not know and the value would be lost without a word.
+/// <c>link</c>); any other object is the link itself. The names of the members of a link are checked here, so
+/// that a wrong name is found before the first batch is sent. The server checks the names at each level.
 /// </para>
 /// <para>
 /// CSV: a header row names the columns, case-insensitively. The columns of <c>kyberware links list

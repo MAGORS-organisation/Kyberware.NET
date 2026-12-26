@@ -15,9 +15,6 @@ internal static class WorkspaceProblems
     /// <summary>The hint that names the list of workspaces.</summary>
     public const string ListHint = "`kyberware workspaces list --all` shows the workspaces.";
 
-    /// <summary>What the hint of a reference not found adds when the list stopped at the server's cap.</summary>
-    public const string ListCapHint = "The server lists only its 500 oldest workspaces; name a newer one by its id.";
-
     /// <summary>The hint of a refusal for the workspace that operates the server.</summary>
     private const string OperatorSetting =
         "let another workspace operate the server first: set KYBERWARE_INSTANCE_TENANT_ID (Helm: control.config.instanceTenantId)"
@@ -36,16 +33,15 @@ internal static class WorkspaceProblems
 
     /// <summary>No workspace has a slug or an id that matches a reference (M3).</summary>
     /// <param name="text">The reference as typed; redacted and revealed here.</param>
-    /// <param name="listAtCap">Whether the list held the most workspaces the server lists, so newer ones were missing.</param>
     /// <returns>The failure, with exit code <see cref="ExitCodes.NotFound"/>.</returns>
-    public static CliException NotFound(string text, bool listAtCap)
+    public static CliException NotFound(string text)
     {
         ArgumentNullException.ThrowIfNull(text);
 
         return new CliException(
             "There is no workspace " + WorkspaceInputs.Echo(text.Trim()) + " on this server.",
             ExitCodes.NotFound,
-            listAtCap ? ListHint + " " + ListCapHint : ListHint);
+            ListHint);
     }
 
     /// <summary>The workspace is deleted, so it cannot be changed (M8).</summary>

@@ -13,24 +13,24 @@ internal static class AbuseApi
 {
     /// <summary>
     /// <c>GET</c> lists the abuse reports against the links of the caller's workspace, oldest first
-    /// (<see cref="Status"/>, <see cref="Limit"/>); a key with <c>links:read</c>.
+    /// (<see cref="Status"/>); a key with <c>links:read</c>.
     /// </summary>
     public const string TenantReports = OverviewApi.AbuseReports;
 
     /// <summary>
-    /// <c>GET</c> lists the abuse reports of every workspace, oldest first (<see cref="Status"/>,
-    /// <see cref="Limit"/>); the instance operator only.
+    /// <c>GET</c> lists the abuse reports of every workspace, oldest first (<see cref="Status"/>); the instance
+    /// operator only.
     /// </summary>
     public const string TriageQueue = "/api/v1/admin/abuse-reports";
 
     /// <summary>The query parameter that filters both lists by one report status, in lower case.</summary>
     public const string Status = "status";
 
-    /// <summary>The query parameter that caps both lists, 1 to <see cref="MaxLimit"/>.</summary>
-    public const string Limit = "limit";
+    /// <summary>How many reports of each status the lists read without <c>--limit</c>.</summary>
+    public const int DefaultLimit = 200;
 
-    /// <summary>The most reports one list request returns: the server's default cap; there is no cursor.</summary>
-    public const int MaxLimit = 200;
+    /// <summary>The most reports of each status that a command reads.</summary>
+    public const int MaxLimit = 10_000;
 
     /// <summary>The start of the operator's link routes, which find a link in any workspace.</summary>
     private const string AdminLinks = "/api/v1/admin/links/";

@@ -27,7 +27,7 @@ public sealed class StreamOpenerTests
         await opened.Connection.DisposeAsync();
 
         CapturedRequest request = Assert.Single(cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath));
-        Assert.Equal(["from=2026-12-01T11:59:00Z", "intervalSeconds=5"], WatchTestData.QueryPairs(request.Uri));
+        Assert.Equal(["from=2026-12-01T11:59:00Z", "interval_seconds=5"], WatchTestData.QueryPairs(request.Uri));
         Assert.Equal("text/event-stream", request.Headers["Accept"]);
         Assert.False(request.Headers.ContainsKey("Idempotency-Key"));
         Assert.Equal(1, opened.Connection.Number);
@@ -49,7 +49,7 @@ public sealed class StreamOpenerTests
         await opened.Connection.DisposeAsync();
 
         CapturedRequest request = Assert.Single(cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath));
-        Assert.Contains("intervalSeconds=" + sent, WatchTestData.QueryPairs(request.Uri));
+        Assert.Contains("interval_seconds=" + sent, WatchTestData.QueryPairs(request.Uri));
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class StreamOpenerTests
                 "country=SK",
                 "from=2026-12-01T11:59:00Z",
                 "include_bots=true",
-                "intervalSeconds=5",
+                "interval_seconds=5",
                 "link_id=7319422148110589953",
                 "platform=ios",
             ],

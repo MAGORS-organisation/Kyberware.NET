@@ -23,10 +23,10 @@ namespace Kyberware.Cli.Stats;
 internal sealed class StatsReader
 {
     /// <summary>
-    /// The rows a breakdown asks for per part: the server's default cap. A part that returns this many may have
+    /// The rows a breakdown asks for per part: the most that the server gives. A part that returns this many may have
     /// been cut.
     /// </summary>
-    public const int BreakdownFetchLimit = 5000;
+    public const int BreakdownFetchLimit = AnalyticsLimits.MaxBreakdownRows;
 
     /// <summary>The message of a time series without its totals.</summary>
     internal const string SeriesWithoutTotals = "A time series without totals that this version of the Kyberware CLI cannot read.";
@@ -178,7 +178,7 @@ internal sealed class StatsReader
     /// Installs and attributions are never pruned, so the period is never split.
     /// </summary>
     /// <param name="window">The period.</param>
-    /// <param name="filter">The filters.</param>
+    /// <param name="filter">The filters; the country and the bots are about clicks and are not sent.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The attribution quality.</returns>
     /// <exception cref="CliException">The key may not read statistics (exit code <see cref="ExitCodes.Unauthorized"/>).</exception>
@@ -188,7 +188,11 @@ internal sealed class StatsReader
         ArgumentNullException.ThrowIfNull(window);
         ArgumentNullException.ThrowIfNull(filter);
 
-        return ReadAsync<AttributionQualityResponse>(AnalyticsApi.AttributionQuality, filter.ToQuery(window), informative: false, cancellationToken);
+        return ReadAsync<AttributionQualityResponse>(
+            AnalyticsApi.AttributionQuality,
+            filter.ToQuery(window, clicks: false),
+            informative: false,
+            cancellationToken);
     }
 
     /// <summary>Sends one read and maps its refusals.</summary>

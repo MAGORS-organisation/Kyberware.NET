@@ -73,6 +73,16 @@ internal sealed class CliHarness : IDisposable
         Editor = new FakeEditor(Interrupts);
     }
 
+    /// <summary>
+    /// Whether the fake server names its API (<see cref="FakeHttpMessageHandler.NamesItsApi"/>); on by default. Without it,
+    /// the server is one from before <c>1.0.0-b1</c>, or no Kyberware server at all.
+    /// </summary>
+    public bool ServerNamesItsApi
+    {
+        get => _handler.NamesItsApi;
+        set => _handler.NamesItsApi = value;
+    }
+
     /// <summary>Extra environment variables of the next runs.</summary>
     public Dictionary<string, string?> Variables { get; } = new(StringComparer.Ordinal);
 
@@ -454,6 +464,42 @@ internal sealed class CliHarness : IDisposable
         };
     }
 
+    /// <summary>
+    /// One page of a list, as the server cuts it: at most <c>limit</c> items and at most <paramref name="pageSize"/>, with
+    /// a <c>next_cursor</c> while there are more. A <c>limit</c> that the server would refuse and a cursor that is not from
+    /// this list fail the test.
+    /// </summary>
+    /// <param name="request">The request for the page.</param>
+    /// <param name="items">The items of the whole list.</param>
+    /// <param name="pageSize">The most items of a page, for a second page without 200 items on the first.</param>
+    public static HttpResponseMessage PageResponse(HttpRequestMessage request, IReadOnlyList<JsonObject> items, int pageSize = PageLimits.Max)
+    {
+        Uri uri = request.RequestUri!;
+        Dictionary<string, string> query = uri.Query.TrimStart('?')
+            .Split('&', StringSplitOptions.RemoveEmptyEntries)
+            .Select(pair => pair.Split('=', 2))
+            .ToDictionary(pair => pair[0], pair => Uri.UnescapeDataString(pair[1]), StringComparer.Ordinal);
+        int limit = int.Parse(query.GetValueOrDefault("limit", "50"), CultureInfo.InvariantCulture);
+        Assert.InRange(limit, 1, PageLimits.Max);
+
+        string mark = uri.AbsolutePath + "#";
+        int start = 0;
+        if (query.TryGetValue("cursor", out string? cursor))
+        {
+            Assert.StartsWith(mark, cursor, StringComparison.Ordinal);
+            start = int.Parse(cursor[mark.Length..], CultureInfo.InvariantCulture);
+        }
+
+        int end = Math.Min(items.Count, start + Math.Min(limit, pageSize));
+        string page = string.Join(',', items.Take(start..end).Select(item => item.ToJsonString()));
+        string next = end < items.Count ? ",\"next_cursor\":\"" + mark + end.ToString(CultureInfo.InvariantCulture) + "\"" : string.Empty;
+        return JsonResponse(HttpStatusCode.OK, "{\"items\":[" + page + "]" + next + "}");
+    }
+
+    /// <summary>Answers <c>GET</c> on a list page by page (<see cref="PageResponse"/>).</summary>
+    public void AnswerPages(string path, IReadOnlyList<JsonObject> items, int pageSize = PageLimits.Max) =>
+        AnswerWith(HttpMethod.Get, path, request => PageResponse(request, items, pageSize));
+
     /// <summary>Answers one method on a path with a function of the request.</summary>
     public void AnswerWith(HttpMethod method, string path, Func<HttpRequestMessage, HttpResponseMessage> respond) =>
         _methodRoutes[(method.Method, path)] = respond;
@@ -527,7 +573,7 @@ internal sealed class CliHarness : IDisposable
             {"items":[
               {"id":"11111111-1111-1111-1111-111111111111","name":"other","prefix":"ZzZz9999","role":"viewer","scopes":[],"created_at":"2026-11-01T10:00:00+00:00"},
               {"id":"22222222-2222-2222-2222-222222222222","name":"ci-deploy","prefix":"{{KeyPrefix}}","role":"{{role}}","scopes":[{{scopeList}}],"created_at":"2026-11-02T10:00:00+00:00"}
-            ],"total":2}
+            ]}
             """;
         Answer(AuthCommands.ApiKeysPath, HttpStatusCode.OK, json);
     }
@@ -540,7 +586,7 @@ internal sealed class CliHarness : IDisposable
             """
             {"items":[
               {"id":"11111111-1111-1111-1111-111111111111","name":"other","prefix":"ZzZz9999","role":"viewer","scopes":[],"created_at":"2026-11-01T10:00:00+00:00"}
-            ],"total":1}
+            ]}
             """);
 
     /// <summary>Runs an action whenever a path is requested, then answers it as configured.</summary>

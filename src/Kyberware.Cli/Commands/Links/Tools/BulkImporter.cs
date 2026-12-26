@@ -26,7 +26,7 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 /// Before the answer streams, a 429 (another import runs) and a 409 <c>idempotency-conflict</c> (an
 /// attempt with the same key still runs) are tried again with the same key and body, in a new request,
 /// up to <see cref="MaxAttempts"/> attempts. Any other refusal stops the import with the batch not sent.
-/// A row-cap line (no <c>ref</c>, <c>rate-limited</c>) means the server stopped at its row limit: the
+/// A row-cap line (no <c>ref</c>, <c>payload-too-large</c>) means the server stopped at its row limit: the
 /// rows from there on go into the next batch with a new key, and later batches use the accepted count.
 /// </para>
 /// <para>
@@ -315,11 +315,11 @@ internal sealed class BulkImporter
 
     /// <summary>Whether a result line is the server's row cap rather than the result of a row.</summary>
     /// <param name="result">The result line.</param>
-    /// <returns><see langword="true"/> for a line without <c>ref</c> whose error is <c>rate-limited</c>.</returns>
+    /// <returns><see langword="true"/> for a line without <c>ref</c> whose error is <c>payload-too-large</c>.</returns>
     private static bool IsRowCap(BulkLinkResult result) =>
         result.Ref is null
         && !result.Ok
-        && string.Equals(result.Error, ProblemCodes.RateLimited, StringComparison.Ordinal);
+        && string.Equals(result.Error, ProblemCodes.PayloadTooLarge, StringComparison.Ordinal);
 
     /// <summary>Reads one result line.</summary>
     /// <param name="line">The line.</param>
@@ -421,9 +421,10 @@ internal sealed class BulkImporter
 
                 continue;
             }
-            catch (CliException ex) when (ex.IsRedirect)
+            catch (CliException ex) when (ex.IsRedirect || ex.RequestNotSent)
             {
-                // A redirect is answered before the endpoint runs, so nothing of the batch was created.
+                // A redirect is answered before the endpoint runs, and a sign-in that failed or a server that is too old
+                // did not take the request, so nothing of the batch was created.
                 foreach (ImportRow row in batch)
                 {
                     row.MarkNotSent(NotSentDetail);

@@ -184,7 +184,7 @@ internal sealed class PrivacyEraseCommand
                 "Run " + again + " again: it erases whatever is left.",
                 ex);
         }
-        catch (CliException ex) when (ex.ExitCode == ExitCodes.ServerError)
+        catch (CliException ex) when (ex.ExitCode == ExitCodes.ServerError && !ex.RequestNotSent)
         {
             string safe = "Running " + again + " again is safe: it erases whatever is left.";
             throw new CliException(

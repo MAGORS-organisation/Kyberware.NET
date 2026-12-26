@@ -13,12 +13,12 @@ internal static class StatusTestSupport
     public static readonly string[] GreenRequests =
     [
         "GET /api/v1/tenants/me",
-        "GET /api/v1/domains",
-        "GET /api/v1/apps",
-        "GET /api/v1/links?includeArchived=true&limit=2",
-        "GET " + WorkspaceFixtures.SdkKeysPath(),
-        "GET /api/v1/api-keys",
-        "GET /api/v1/webhooks?onlyActive=true",
+        "GET /api/v1/domains?limit=200",
+        "GET /api/v1/apps?limit=200",
+        "GET /api/v1/links?include_quarantined=true&limit=2",
+        "GET " + WorkspaceFixtures.SdkKeysPath() + "?limit=200",
+        "GET /api/v1/api-keys?limit=200",
+        "GET /api/v1/webhooks?limit=200",
         "GET /api/v1/webhooks/deliveries?limit=100",
         "GET /api/v1/abuse-reports?status=new&limit=200",
     ];
@@ -67,11 +67,11 @@ internal static class StatusTestSupport
     public static void AnswerSdkKeys(CliHarness cli, string appId, params JsonObject[] keys) =>
         cli.Answer(HttpMethod.Get, WorkspaceFixtures.SdkKeysPath(appId), HttpStatusCode.OK, WorkspaceFixtures.SdkKeys(keys));
 
-    /// <summary>Answers <c>GET /api/v1/webhooks</c> with a plain array.</summary>
+    /// <summary>Answers <c>GET /api/v1/webhooks</c> with a page of webhooks.</summary>
     public static void AnswerWebhooks(CliHarness cli, params JsonObject[] webhooks) =>
         cli.Answer(HttpMethod.Get, WorkspaceFixtures.WebhooksPath, HttpStatusCode.OK, WorkspaceFixtures.Webhooks(webhooks));
 
-    /// <summary>Answers <c>GET /api/v1/webhooks/deliveries</c> with a plain array.</summary>
+    /// <summary>Answers <c>GET /api/v1/webhooks/deliveries</c> with a page of deliveries.</summary>
     public static void AnswerDeliveries(CliHarness cli, params JsonObject[] deliveries) =>
         cli.Answer(HttpMethod.Get, WorkspaceFixtures.DeliveriesPath, HttpStatusCode.OK, WorkspaceFixtures.Deliveries(deliveries));
 

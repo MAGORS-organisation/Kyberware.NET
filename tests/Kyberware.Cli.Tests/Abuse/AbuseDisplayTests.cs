@@ -89,17 +89,17 @@ public sealed class AbuseDisplayTests
     [Fact]
     public void Truncation_warnings_follow_the_full_statuses_in_order()
     {
-        ReportRead full = new([], ["new", "confirmed"], 200);
+        ReportRead full = new([], ["new", "confirmed"], 10_000);
         ReportRead limited = new([], ["triaged"], 20);
 
         Assert.Equal(
             [
-                "Only the oldest 200 new reports are shown: the server lists reports oldest first and cannot page further, so newer ones may be missing.",
-                "Only the oldest 200 confirmed reports are shown: the server lists reports oldest first and cannot page further, so newer ones may be missing.",
+                "Only the oldest 10,000 new reports are shown, so newer ones are missing.",
+                "Only the oldest 10,000 confirmed reports are shown, so newer ones are missing.",
             ],
             AbuseDisplay.TruncationWarnings(full).ToArray());
         Assert.Equal(
-            ["Only the oldest 20 triaged reports are shown, so newer ones may be missing. Add a larger --limit, at most 200, to see more."],
+            ["Only the oldest 20 triaged reports are shown, so newer ones are missing. Add a larger --limit, at most 10000, to see more."],
             AbuseDisplay.TruncationWarnings(limited).ToArray());
         Assert.Empty(AbuseDisplay.TruncationWarnings(new ReportRead([], [], 200)));
     }

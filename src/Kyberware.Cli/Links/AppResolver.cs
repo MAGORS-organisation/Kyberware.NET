@@ -98,8 +98,7 @@ internal sealed class AppResolver
 
         try
         {
-            PagedResponse<AppResponse> page = await _api.GetAsync<PagedResponse<AppResponse>>(AppApi.Apps, null, cancellationToken);
-            _apps = page.Items;
+            _apps = (await _api.GetListAsync<AppResponse>(AppApi.Apps, null, cancellationToken)).Items;
             return _apps;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
@@ -245,7 +244,7 @@ internal sealed class AppResolver
         {
             return await _api.GetAsync<AppResponse>(AppApi.App(id), null, cancellationToken);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw new CliException("There is no app with the id " + text + ".", ExitCodes.NotFound, ListHint, ex);
         }

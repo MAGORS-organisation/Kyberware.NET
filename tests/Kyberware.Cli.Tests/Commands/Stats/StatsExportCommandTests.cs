@@ -91,7 +91,7 @@ public sealed class StatsExportCommandTests
             ["! Installs and values may miss clicks older than 30 days: the server finds them through single clicks, which Kyberware keeps for 30 days by default."],
             cli.StderrLines);
         Assert.Equal(
-            ["GET /api/v1/analytics/export?from=2026-09-01T00:00:00Z&to=2026-10-01T00:00:00Z&report=breakdown&format=csv&dimension=country&limit=100000"],
+            ["GET /api/v1/analytics/export?from=2026-09-01T00:00:00Z&to=2026-10-01T00:00:00Z&report=breakdown&format=csv&dimension=country"],
             StatsFixtures.RequestLines(cli));
     }
 
@@ -109,7 +109,7 @@ public sealed class StatsExportCommandTests
         Assert.Equal(
             ["! Clicks older than 30 days may be missing: the server ranks by A/B variant only from single clicks, which Kyberware keeps for 30 days by default."],
             cli.StderrLines);
-        Assert.Contains("&dimension=ab_variant&limit=100000", StatsFixtures.RequestLines(cli)[0], StringComparison.Ordinal);
+        Assert.EndsWith("&dimension=ab_variant", StatsFixtures.RequestLines(cli)[0], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -133,6 +133,22 @@ public sealed class StatsExportCommandTests
             ["✓ Saved the attribution quality for 2026-09-06 19:42 to 2026-12-05 18:42 to " + path + " (" + StatsTestSupport.Size(ParquetBody) + ")."],
             cli.StdoutLines);
         Assert.Equal(string.Empty, cli.Stderr);
+    }
+
+    [Fact]
+    public async Task The_quality_report_of_the_platform_bot_gets_no_parameter_about_clicks()
+    {
+        using CliHarness cli = StatsFixtures.Harness();
+        await cli.SeedSignedInAsync();
+        cli.AnswerDownload(StatsFixtures.ExportPath, TimeSeriesBody, CsvType);
+
+        int exit = await cli.RunAsync(
+            "stats", "export", "--report", "quality", "--platform", "bot", "-o", Path.Combine(cli.ScratchPath, "quality.csv"));
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(
+            ["GET /api/v1/analytics/export?" + StatsFixtures.DefaultWindow + "&platform=bot&report=attribution_quality&format=csv"],
+            StatsFixtures.RequestLines(cli));
     }
 
     [Fact]

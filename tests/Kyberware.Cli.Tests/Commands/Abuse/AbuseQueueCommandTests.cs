@@ -27,7 +27,7 @@ public sealed class AbuseQueueCommandTests
         Assert.Equal(
             ["status=new&limit=200", "status=triaged&limit=200", "status=confirmed&limit=200"],
             AbuseFixtures.Queries(cli, AbuseFixtures.QueuePath));
-        Assert.Equal(["includeDeleted=true"], AbuseFixtures.Queries(cli, AbuseFixtures.TenantsPath));
+        Assert.Equal(["include_deleted=true&limit=200"], AbuseFixtures.Queries(cli, AbuseFixtures.TenantsPath));
         Assert.Equal(4, cli.Requests.Count);
         string[] lines = cli.StdoutLines;
         Assert.Equal(4, lines.Length);

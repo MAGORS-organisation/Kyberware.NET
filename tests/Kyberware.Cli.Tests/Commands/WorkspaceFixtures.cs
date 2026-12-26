@@ -769,9 +769,8 @@ internal static class WorkspaceFixtures
             ["created_at"] = "2026-11-10T10:00:00+00:00",
         };
 
-    /// <summary>The answer of <c>GET /api/v1/webhooks</c>: a plain JSON array.</summary>
-    public static string Webhooks(params JsonObject[] webhooks) =>
-        new JsonArray(webhooks.Select(webhook => (JsonNode?)webhook).ToArray()).ToJsonString();
+    /// <summary>The answer of <c>GET /api/v1/webhooks</c>.</summary>
+    public static string Webhooks(params JsonObject[] webhooks) => Page(webhooks);
 
     /// <summary>An id of the form <c>0193a7c2-0000-7000-8000-&lt;12 digits&gt;</c>, for numbered fixtures.</summary>
     public static string NumberedId(int number) =>
@@ -830,9 +829,8 @@ internal static class WorkspaceFixtures
     public static JsonObject RetryingDeliveryObject(int number = 1, string subscriptionId = WebhookId) =>
         DeliveryObject(number, subscriptionId, "pending", 2, "The endpoint did not answer within 10 seconds.");
 
-    /// <summary>The answer of <c>GET /api/v1/webhooks/deliveries</c>: a plain JSON array, newest first as given.</summary>
-    public static string Deliveries(params JsonObject[] deliveries) =>
-        new JsonArray(deliveries.Select(delivery => (JsonNode?)delivery).ToArray()).ToJsonString();
+    /// <summary>The answer of <c>GET /api/v1/webhooks/deliveries</c>, newest first as given.</summary>
+    public static string Deliveries(params JsonObject[] deliveries) => Page(deliveries);
 
     /// <summary>An abuse report of the fixture link: <c>new</c> by default.</summary>
     public static JsonObject AbuseReportObject(int number = 1, string status = "new", string reason = "phishing") =>
@@ -847,7 +845,7 @@ internal static class WorkspaceFixtures
             ["created_at"] = "2026-11-30T10:00:00+00:00",
         };
 
-    /// <summary>The answer of <c>GET /api/v1/abuse-reports</c>: a page whose <c>total</c> is the number of items.</summary>
+    /// <summary>The answer of <c>GET /api/v1/abuse-reports</c>.</summary>
     public static string AbuseReports(params JsonObject[] reports) => Page(reports);
 
     /// <summary>The answer of <c>GET /api/v1/abuse-reports</c> with <paramref name="count"/> new reports.</summary>
@@ -866,23 +864,16 @@ internal static class WorkspaceFixtures
     public static void AnswerApps(CliHarness cli, params JsonObject[] apps) =>
         cli.Answer(HttpMethod.Get, AppsPath, HttpStatusCode.OK, Apps(apps));
 
-    /// <summary>Answers <c>GET /api/v1/api-keys</c> (with or without <c>includeRevoked</c>).</summary>
+    /// <summary>Answers <c>GET /api/v1/api-keys</c> (with or without <c>include_revoked</c>).</summary>
     public static void AnswerApiKeys(CliHarness cli, params JsonObject[] keys) =>
         cli.Answer(HttpMethod.Get, ApiKeysPath, HttpStatusCode.OK, ApiKeys(keys));
 
     /// <summary>A fixture read the way the CLI reads the server's answer.</summary>
     public static T Read<T>(JsonNode json) => JsonSerializer.Deserialize<T>(json.ToJsonString(), KyberwareJson.Default)!;
 
-    /// <summary>A page document: <c>{"items":[…],"total":n}</c>.</summary>
-    public static string Page(IEnumerable<JsonObject> items)
-    {
-        JsonObject[] all = items.ToArray();
-        return new JsonObject
-        {
-            ["items"] = new JsonArray(all.Select(item => (JsonNode?)item).ToArray()),
-            ["total"] = all.Length,
-        }.ToJsonString();
-    }
+    /// <summary>The only page of a list: <c>{"items":[…]}</c>.</summary>
+    public static string Page(IEnumerable<JsonObject> items) =>
+        new JsonObject { ["items"] = new JsonArray([.. items]) }.ToJsonString();
 
     /// <summary>A JSON array of strings.</summary>
     public static JsonArray JsonStrings(params string[] values) => new(values.Select(value => (JsonNode?)value).ToArray());

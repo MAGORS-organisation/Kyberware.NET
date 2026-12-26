@@ -76,11 +76,18 @@ internal sealed class CliException : Exception
 
     /// <summary>
     /// Whether the failure ended a call of <see cref="Http.KyberwareApiClient"/> before any attempt of it could have
-    /// been processed: the sign-in failed before the first request was sent, or every request sent was answered 401
-    /// or 429. A command that would otherwise say "it may have been created" then knows that nothing was.
+    /// been processed: the sign-in failed before the first request was sent, every request sent was answered 401 or
+    /// 429, or a server that is too old refused it (<see cref="IsServerTooOld"/>). A command that would otherwise say
+    /// "it may have been created" then knows that nothing was.
     /// </summary>
     /// <remarks>
     /// Set by the client on the exception the token source threw, which it then rethrows as the same instance.
     /// </remarks>
     public bool RequestNotSent { get; set; }
+
+    /// <summary>
+    /// Whether the server has the management API from before this CLI client. No command can work with such a server, so
+    /// a read that a command can do without still ends the command, and <c>kyberware watch</c> does not connect again.
+    /// </summary>
+    public bool IsServerTooOld { get; init; }
 }

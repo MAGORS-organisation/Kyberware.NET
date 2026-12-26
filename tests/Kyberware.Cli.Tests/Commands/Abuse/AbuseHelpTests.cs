@@ -59,7 +59,7 @@ public sealed class AbuseHelpTests
             OptionOf(list, "--status").Description);
         Assert.Equal("List the reports of every status, also the closed ones (rejected and resolved).", OptionOf(list, "--all").Description);
         Assert.Equal(
-            "How many reports to read per status, 1 to 200. The server lists the oldest first. Default: 200.",
+            "How many reports to read per status, 1 to 10000. The server lists the oldest first. Default: 200.",
             OptionOf(list, "--limit").Description);
         Assert.Empty(list.Arguments);
     }

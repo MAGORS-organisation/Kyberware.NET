@@ -128,7 +128,6 @@ internal static class LinkFixtures
         new JsonObject
         {
             ["items"] = new JsonArray(domains.Select(domain => (JsonNode?)domain).ToArray()),
-            ["total"] = domains.Length,
         }.ToJsonString();
 
     /// <summary>A registered app paired with the link domain.</summary>
@@ -169,7 +168,6 @@ internal static class LinkFixtures
         new JsonObject
         {
             ["items"] = new JsonArray(apps.Select(app => (JsonNode?)app).ToArray()),
-            ["total"] = apps.Length,
         }.ToJsonString();
 
     /// <summary>A link template with UTM defaults and no rules.</summary>
@@ -189,7 +187,6 @@ internal static class LinkFixtures
         new JsonObject
         {
             ["items"] = new JsonArray(templates.Select(template => (JsonNode?)template).ToArray()),
-            ["total"] = templates.Length,
         }.ToJsonString();
 
     /// <summary>The answer of <c>POST /api/v1/links/{id}/simulate</c>.</summary>

@@ -167,7 +167,7 @@ internal sealed class AbuseDecideCommand
         {
             throw AccessDenied.InstanceOperator(OperatorActions.Decide, ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw new CliException(
                 "There is no abuse report with the id " + id.ToString("D", CultureInfo.InvariantCulture) + ".",

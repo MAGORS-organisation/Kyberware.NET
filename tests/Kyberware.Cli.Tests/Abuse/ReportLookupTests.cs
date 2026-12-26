@@ -70,22 +70,40 @@ public sealed class ReportLookupTests
     }
 
     [Fact]
+    public async Task A_report_behind_200_older_ones_is_found()
+    {
+        using CliHarness cli = new();
+        AbuseFixtures.AnswerReports(
+            cli,
+            AbuseFixtures.QueuePath,
+            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal)
+            {
+                ["new"] = [.. AbuseFixtures.Many("new", seed: 1, count: 200), AbuseFixtures.B()],
+            });
+        ReportReader queue = await QueueAsync(cli);
+
+        AbuseReportDetailResponse report = await ReportLookup.FindAsync(queue, AbuseFixtures.ShortB, TestContext.Current.CancellationToken);
+
+        Assert.Equal(Guid.Parse(AbuseFixtures.ReportB), report.Id);
+    }
+
+    [Fact]
     public async Task Nothing_matching_while_a_status_is_full_asks_for_the_whole_id()
     {
         using CliHarness cli = new();
         AbuseFixtures.AnswerReports(
             cli,
             AbuseFixtures.QueuePath,
-            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["new"] = AbuseFixtures.FullPage("new", seed: 1) });
+            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["new"] = AbuseFixtures.Many("new", seed: 1, count: 10_001) });
         ReportReader queue = await QueueAsync(cli);
 
         CliException error = await Assert.ThrowsAsync<CliException>(
             () => ReportLookup.FindAsync(queue, AbuseFixtures.ShortA, TestContext.Current.CancellationToken));
 
         Assert.Equal(ExitCodes.NotFound, error.ExitCode);
-        Assert.Equal("No abuse report the server lists has an id that ends with 3a2c1d57.", error.Message);
+        Assert.Equal("None of the abuse reports that the CLI reads has an id that ends with 3a2c1d57.", error.Message);
         Assert.Equal(
-            "Name the report by its whole id: the server lists only the oldest 200 reports of each status, and the new reports reach that limit.",
+            "Name the report by its whole id: the CLI reads only the oldest 10,000 reports of each status, and there are more new reports.",
             error.Hint);
     }
 
@@ -98,8 +116,8 @@ public sealed class ReportLookupTests
             AbuseFixtures.QueuePath,
             new Dictionary<string, JsonObject[]>(StringComparer.Ordinal)
             {
-                ["resolved"] = AbuseFixtures.FullPage("resolved", seed: 5),
-                ["new"] = AbuseFixtures.FullPage("new", seed: 1),
+                ["resolved"] = AbuseFixtures.Many("resolved", seed: 5, count: 10_001),
+                ["new"] = AbuseFixtures.Many("new", seed: 1, count: 10_001),
             });
         ReportReader queue = await QueueAsync(cli);
 
@@ -107,7 +125,7 @@ public sealed class ReportLookupTests
             () => ReportLookup.FindAsync(queue, AbuseFixtures.ShortA, TestContext.Current.CancellationToken));
 
         Assert.Equal(
-            "Name the report by its whole id: the server lists only the oldest 200 reports of each status, and the new and resolved reports reach that limit.",
+            "Name the report by its whole id: the CLI reads only the oldest 10,000 reports of each status, and there are more new and resolved reports.",
             error.Hint);
     }
 

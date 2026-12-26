@@ -10,7 +10,7 @@ namespace Kyberware.Cli.Commands.Keys;
 /// <summary>
 /// Finds the API key a <c>&lt;key&gt;</c> argument names: its id, its prefix, the whole key (taken as its
 /// prefix), or its name. The key list is read with revoked keys included
-/// (<c>GET /api/v1/api-keys?includeRevoked=true</c>) on every lookup, also for an id, so the command
+/// (<c>GET /api/v1/api-keys?include_revoked=true</c>) on every lookup, also for an id, so the command
 /// sees the state of every other key as well.
 /// </summary>
 /// <remarks>
@@ -179,11 +179,10 @@ internal sealed class ApiKeyLookup
     {
         try
         {
-            PagedResponse<ApiKeyResponse> page = await _api.GetAsync<PagedResponse<ApiKeyResponse>>(
+            return (await _api.GetListAsync<ApiKeyResponse>(
                 ApiKeyApi.ApiKeys,
                 new Dictionary<string, string?>(StringComparer.Ordinal) { [ApiKeyApi.IncludeRevoked] = "true" },
-                cancellationToken);
-            return page.Items;
+                cancellationToken)).Items;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {

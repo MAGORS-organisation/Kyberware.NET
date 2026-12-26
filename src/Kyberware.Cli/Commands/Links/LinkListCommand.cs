@@ -165,9 +165,9 @@ internal sealed class LinkListCommand
         bool truncated = false;
 
         // Without a filter of its own a page asks only for the links still needed; with one, for full pages.
-        int PageSize() => filter is null ? Math.Min(LinkApi.MaxPageSize, Math.Max(1, limit - items.Count)) : LinkApi.MaxPageSize;
+        int Wanted() => filter is null ? limit - items.Count : LinkApi.MaxPageSize;
 
-        await foreach (LinkPage page in LinkPages.ReadAsync(api, query, PageSize, cancellationToken))
+        await foreach (PagedResponse<LinkResponse> page in LinkPages.ReadAsync(api, query, Wanted, cancellationToken))
         {
             foreach (LinkResponse link in page.Items)
             {

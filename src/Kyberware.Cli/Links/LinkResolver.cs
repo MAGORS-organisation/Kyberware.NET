@@ -88,7 +88,7 @@ internal sealed class LinkResolver
                     _retryOnRateLimit);
                 return new ResolvedLink(byId, LinkReferenceKind.Id, text, domainGiven);
             }
-            catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+            catch (KyberwareApiException ex) when (ex.IsNotFound)
             {
                 // Not an id of this workspace; it may still be a slug made of digits.
             }
@@ -225,7 +225,7 @@ internal sealed class LinkResolver
 
         List<LinkResponse> matches = [];
         int pages = 0;
-        await foreach (LinkPage page in LinkPages.ReadAsync(_api, query, () => LinkApi.MaxPageSize, cancellationToken))
+        await foreach (PagedResponse<LinkResponse> page in LinkPages.ReadAsync(_api, query, () => LinkApi.MaxPageSize, cancellationToken))
         {
             pages++;
             foreach (LinkResponse link in page.Items)

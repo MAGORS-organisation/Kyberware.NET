@@ -95,6 +95,22 @@ public sealed class StatsQualityCommandTests
     }
 
     [Fact]
+    public async Task The_platform_bot_sends_no_parameter_about_clicks()
+    {
+        using CliHarness cli = StatsFixtures.Harness();
+        await cli.SeedSignedInAsync();
+        cli.AnswerTenant();
+        StatsFixtures.AnswerJson(cli, StatsFixtures.QualityPath, StatsFixtures.ExampleQuality());
+
+        int exit = await cli.RunAsync("stats", "quality", "--platform", "bot");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains(
+            "GET " + StatsFixtures.QualityPath + "?" + StatsFixtures.DefaultWindow + "&platform=bot",
+            StatsFixtures.RequestLines(cli));
+    }
+
+    [Fact]
     public async Task No_installs_mean_nothing_to_match()
     {
         using CliHarness cli = StatsFixtures.Harness();

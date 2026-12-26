@@ -103,7 +103,7 @@ internal sealed class WorkspacesDeleteCommand
         {
             throw AccessDenied.InstanceOperator(OperatorAction, ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw WorkspaceProblems.Gone(slug, ex);
         }

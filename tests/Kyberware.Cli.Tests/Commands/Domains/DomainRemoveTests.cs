@@ -29,7 +29,7 @@ public sealed class DomainRemoveTests
         Assert.Equal([Question], cli.Prompt.Questions);
         CapturedRequest check = Assert.Single(cli.RequestsTo(HttpMethod.Get, WorkspaceFixtures.LinksPath));
         Assert.Equal(
-            "domainId=" + WorkspaceFixtures.DomainId + "&includeArchived=true&limit=1",
+            "domain_id=" + WorkspaceFixtures.DomainId + "&include_quarantined=true&limit=1",
             LinkTestSupport.Query(check));
         CapturedRequest delete = Assert.Single(Writes(cli));
         Assert.Equal(HttpMethod.Delete, delete.Method);

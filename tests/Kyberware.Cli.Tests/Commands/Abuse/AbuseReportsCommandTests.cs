@@ -107,8 +107,8 @@ public sealed class AbuseReportsCommandTests
     [Theory]
     [InlineData("✗ Use either --all or --status, not both.", "--all", "--status", "new")]
     [InlineData("✗ \"open\" is not a known status. Use one of: new, triaged, confirmed, rejected, resolved.", "--status", "open")]
-    [InlineData("✗ --limit must be between 1 and 200.", "--limit", "0")]
-    [InlineData("✗ --limit must be between 1 and 200.", "--limit", "201")]
+    [InlineData("✗ --limit must be between 1 and 10000.", "--limit", "0")]
+    [InlineData("✗ --limit must be between 1 and 10000.", "--limit", "10001")]
     public async Task Usage_errors_are_reported_before_anything_else(string message, params string[] options)
     {
         using CliHarness cli = new();
@@ -235,14 +235,14 @@ public sealed class AbuseReportsCommandTests
     }
 
     [Fact]
-    public async Task A_full_status_is_warned_about_after_the_table()
+    public async Task Reports_beyond_the_oldest_200_are_warned_about_after_the_table()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AbuseFixtures.AnswerReports(
             cli,
             AbuseFixtures.ReportsPath,
-            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["new"] = AbuseFixtures.FullPage("new", seed: 1) });
+            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["new"] = AbuseFixtures.Many("new", seed: 1, count: 201) });
         AbuseFixtures.AnswerLink(cli, AbuseFixtures.OtherLinkId, "winter");
 
         int exit = await cli.RunAsync("abuse", "reports");
@@ -250,29 +250,26 @@ public sealed class AbuseReportsCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal("· 200 reports · full texts: --output yaml · for scripts: --json", cli.StdoutLines[^1]);
         Assert.Equal(
-            [
-                "! Only the oldest 200 new reports are shown: the server lists reports oldest first and cannot page further, "
-                    + "so newer ones may be missing.",
-            ],
+            ["! Only the oldest 200 new reports are shown, so newer ones are missing. Add a larger --limit, at most 10000, to see more."],
             cli.StderrLines);
     }
 
     [Fact]
-    public async Task A_full_status_below_200_is_warned_about_in_json_on_standard_error()
+    public async Task Reports_beyond_the_limit_are_warned_about_in_json_on_standard_error()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AbuseFixtures.AnswerReports(
             cli,
             AbuseFixtures.ReportsPath,
-            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["triaged"] = AbuseFixtures.FullPage("triaged", seed: 2, count: 5) });
+            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["triaged"] = AbuseFixtures.Many("triaged", seed: 2, count: 6) });
 
         int exit = await cli.RunAsync("abuse", "reports", "--limit", "5", "--json");
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(5, Assert.IsType<JsonArray>(JsonNode.Parse(cli.Stdout)).Count);
         Assert.Equal(
-            ["! Only the oldest 5 triaged reports are shown, so newer ones may be missing. Add a larger --limit, at most 200, to see more."],
+            ["! Only the oldest 5 triaged reports are shown, so newer ones are missing. Add a larger --limit, at most 10000, to see more."],
             cli.StderrLines);
     }
 

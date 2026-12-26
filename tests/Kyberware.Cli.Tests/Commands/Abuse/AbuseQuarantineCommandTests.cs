@@ -39,7 +39,7 @@ public sealed class AbuseQuarantineCommandTests
         Assert.Equal(
             ["status=new&limit=200", "status=triaged&limit=200", "status=confirmed&limit=200"],
             AbuseFixtures.Queries(cli, AbuseFixtures.QueuePath));
-        Assert.Equal(["includeDeleted=true"], AbuseFixtures.Queries(cli, AbuseFixtures.TenantsPath));
+        Assert.Equal(["include_deleted=true&limit=200"], AbuseFixtures.Queries(cli, AbuseFixtures.TenantsPath));
         CapturedRequest post = Assert.Single(cli.RequestsTo(HttpMethod.Post, AbuseFixtures.QuarantinePath));
         AbuseFixtures.AssertBody("""{"reason":"Phishing page, report 3a2c1d57."}""", post);
         AbuseFixtures.AssertFreshKey(post);
@@ -100,7 +100,7 @@ public sealed class AbuseQuarantineCommandTests
     }
 
     [Fact]
-    public async Task A_full_status_makes_the_count_at_least()
+    public async Task A_status_with_more_reports_than_are_read_makes_the_count_at_least()
     {
         using CliHarness cli = new() { Interactive = true };
         await cli.SeedSignedInAsync();
@@ -109,7 +109,7 @@ public sealed class AbuseQuarantineCommandTests
             AbuseFixtures.QueuePath,
             new Dictionary<string, JsonObject[]>(StringComparer.Ordinal)
             {
-                ["new"] = AbuseFixtures.FullPage("new", seed: 1),
+                ["new"] = AbuseFixtures.Many("new", seed: 1, count: 10_001),
                 ["triaged"] = [AbuseFixtures.A("triaged"), AbuseFixtures.B("triaged")],
             });
         AbuseFixtures.AnswerWorkspaces(cli);
@@ -141,14 +141,37 @@ public sealed class AbuseQuarantineCommandTests
     }
 
     [Fact]
-    public async Task Without_a_match_while_a_status_is_full_the_question_stays_plain()
+    public async Task A_report_behind_200_older_ones_is_counted()
     {
         using CliHarness cli = new() { Interactive = true };
         await cli.SeedSignedInAsync();
         AbuseFixtures.AnswerReports(
             cli,
             AbuseFixtures.QueuePath,
-            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["new"] = AbuseFixtures.FullPage("new", seed: 1) });
+            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal)
+            {
+                ["new"] = [.. AbuseFixtures.Many("new", seed: 1, count: 200), AbuseFixtures.B()],
+            });
+        AbuseFixtures.AnswerWorkspaces(cli);
+        cli.Prompt.Confirmations.Enqueue(false);
+
+        int exit = await cli.RunAsync("abuse", "quarantine", AbuseFixtures.LinkId, "--reason", Reason);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(
+            ["Quarantine link 7319422148110589953 of workspace acme (1 open report: phishing)? " + Gone],
+            cli.Prompt.Questions.ToArray());
+    }
+
+    [Fact]
+    public async Task Without_a_match_while_reports_were_not_read_the_question_stays_plain()
+    {
+        using CliHarness cli = new() { Interactive = true };
+        await cli.SeedSignedInAsync();
+        AbuseFixtures.AnswerReports(
+            cli,
+            AbuseFixtures.QueuePath,
+            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["new"] = AbuseFixtures.Many("new", seed: 1, count: 10_001) });
         cli.Prompt.Confirmations.Enqueue(false);
 
         int exit = await cli.RunAsync("abuse", "quarantine", AbuseFixtures.LinkId, "--reason", Reason);

@@ -38,8 +38,8 @@ public sealed class DeliveryReplayCommandTests
         Assert.Empty(cli.StderrLines);
         Assert.Equal(
             [
-                "GET " + WebhookFixtures.DeliveriesPath + "?limit=100",
-                "GET " + WebhookFixtures.WebhooksPath,
+                "GET " + WebhookFixtures.DeliveriesPath + "?limit=200",
+                "GET " + WebhookFixtures.WebhooksPath + "?include_deleted=true&limit=200",
                 "POST " + GivenUpPath,
             ],
             cli.Requests.Select(request => request.Method.Method + " " + request.Uri.PathAndQuery).ToArray());

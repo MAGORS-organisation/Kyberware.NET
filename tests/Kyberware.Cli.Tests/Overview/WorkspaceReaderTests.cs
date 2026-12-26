@@ -71,7 +71,7 @@ public sealed class WorkspaceReaderTests
         WorkspaceSnapshot snapshot = await reader.ReadAsync(includeHealth: false, TestContext.Current.CancellationToken);
 
         Assert.Equal(
-            ["GET " + WorkspaceFixtures.SdkKeysPath(), "GET " + WorkspaceFixtures.SdkKeysPath(WorkspaceFixtures.AndroidAppId)],
+            [WorkspaceFixtures.SdkKeysPath(), WorkspaceFixtures.SdkKeysPath(WorkspaceFixtures.AndroidAppId)],
             SdkKeyRequests(cli));
         SdkKeyFinding found = Assert.IsType<SdkKeyFinding>(snapshot.SdkKey.Value);
         Assert.Equal(Guid.Parse(WorkspaceFixtures.AndroidAppId), found.App.Id);
@@ -99,7 +99,7 @@ public sealed class WorkspaceReaderTests
         WorkspaceSnapshot snapshot = await reader.ReadAsync(includeHealth: false, TestContext.Current.CancellationToken);
 
         Assert.Equal(
-            [.. Enumerable.Range(1, 10).Select(number => "GET " + WorkspaceFixtures.SdkKeysPath(WorkspaceFixtures.NumberedId(number)))],
+            [.. Enumerable.Range(1, 10).Select(number => WorkspaceFixtures.SdkKeysPath(WorkspaceFixtures.NumberedId(number)))],
             SdkKeyRequests(cli));
         Assert.Equal(ReadoutState.Read, snapshot.SdkKey.State);
         Assert.Null(snapshot.SdkKey.Value);
@@ -116,7 +116,7 @@ public sealed class WorkspaceReaderTests
 
         WorkspaceSnapshot snapshot = await reader.ReadAsync(includeHealth: false, TestContext.Current.CancellationToken);
 
-        Assert.Equal(["GET " + WorkspaceFixtures.SdkKeysPath()], SdkKeyRequests(cli));
+        Assert.Equal([WorkspaceFixtures.SdkKeysPath()], SdkKeyRequests(cli));
         Assert.Equal(ReadoutState.NotVisible, snapshot.SdkKey.State);
         Assert.Equal(403, Assert.IsType<KyberwareApiException>(snapshot.SdkKey.Error).StatusCode);
     }
@@ -275,8 +275,9 @@ public sealed class WorkspaceReaderTests
         return new WorkspaceReader(api);
     }
 
+    /// <summary>The paths of the SDK key lists that were read, in order.</summary>
     private static string[] SdkKeyRequests(CliHarness cli) =>
-        [.. StatusTestSupport.Requests(cli).Where(request => request.EndsWith("/sdk-keys", StringComparison.Ordinal))];
+        [.. cli.Requests.Select(request => request.Uri.AbsolutePath).Where(path => path.EndsWith("/sdk-keys", StringComparison.Ordinal))];
 
     /// <summary>An iOS app with a numbered id and bundle id, paired with the default domain.</summary>
     private static JsonObject ExtraApp(int number) =>
