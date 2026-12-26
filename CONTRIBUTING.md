@@ -46,6 +46,11 @@ The build treats warnings as errors, and the integration tests need Docker.
   `dotnet restore Kyberware.sln` rewrites the ones that no longer match (run it with `CI`,
   `GITHUB_ACTIONS` and `TF_BUILD` unset, because those turn locked mode on). Check them the way CI
   does with `dotnet restore Kyberware.sln --locked-mode`.
+- **Database rights:** the edge node and the control plane sign in to PostgreSQL with roles of their own.
+  A new table, or a statement that needs a new right, needs an entry in the list of
+  `src/Kyberware.Persistence/Sql/KyberwareRoleScripts.cs`. The integration tests run with these roles, so
+  they fail without the entry, and the message names the table or the statement. The rules are in
+  [docs/arch.md](docs/arch.md#5-deployment), "Database roles".
 - **CLI** (`src/Kyberware.Cli`): part of `Kyberware.sln`, built with the commands above and tested by
   `tests/Kyberware.Cli.Tests`.
   - A test parses every `kyberware` command written in `docs/cli.md`, the README and the SDK guides,

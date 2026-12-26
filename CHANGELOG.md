@@ -30,7 +30,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **A PostgreSQL role of your own for the control plane:** do this step only if `kyberware-control` signs in
+  to PostgreSQL with a different role than `migrate`. This role owns the analytics tables, and the database
+  migration then ends with the error `must be owner of function kyberware_platform_of`. As a superuser, run
+  `REASSIGN OWNED BY <role of the control plane> TO <role of migrate>;` in the database of Kyberware
+  immediately before the upgrade. Then give the control plane this role as "Database Roles" in `README.md`
+  describes.
 
 <!-- limits -->
 
@@ -54,7 +59,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Bundled PostgreSQL of the Helm chart:** its pod restarts one time during the upgrade, because the chart
+  adds a volume to it.
 
 <!-- limits -->
 
@@ -78,7 +84,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
+  services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
+  describes. A person who takes control of an edge node can then not read keys, installations or clicks, and
+  cannot change a short link.
 
 <!-- limits -->
 
@@ -102,7 +111,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Database roles:** `1.0.0-a3` uses one PostgreSQL role for all services again. The new variables in
+  `deploy/.env` then have no effect, and you can keep them. `helm rollback` needs no step. But if your
+  `docker-compose.override.yml` gives the services roles of their own (external PostgreSQL server), first set
+  the role that owns the tables for `kyberware-control` and `kyberware-edge` again. With a role of its own, the
+  control plane of `1.0.0-a3` does not compute the statistics and does not delete old events, and the edge node
+  shows no claim code.
 
 <!-- limits -->
 
@@ -126,7 +140,19 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Database roles for the services** (#23): the edge node and the control plane can sign in to PostgreSQL with
+  roles that have only the necessary rights. The edge node reads short links, domains, apps and tenants, and
+  writes clicks and claim codes. The control plane cannot change the schema, and cannot change or delete an
+  entry of the audit log. The database migration gives both roles their rights at each run, and with Docker
+  Compose it also creates them.
+  - Docker Compose: `KYBERWARE_CONTROL_DB_USER`, `KYBERWARE_CONTROL_DB_PASSWORD`, `KYBERWARE_EDGE_DB_USER` and
+    `KYBERWARE_EDGE_DB_PASSWORD`. They need the `deploy/docker-compose.yml` of this release.
+  - Helm: `externalPostgres.controlConnectionString` and `externalPostgres.edgeConnectionString`, or
+    `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString` with an
+    existing Secret. For the bundled PostgreSQL: `postgresql.auth.controlPassword` and
+    `postgresql.auth.edgePassword`.
+  - `README.md` has the procedures for Docker Compose and for an external PostgreSQL server, and it says how to
+    use PgBouncer.
 
 <!-- limits -->
 
@@ -150,7 +176,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
+  more passwords are required. Without them, `migrate` ends with an error that names the role, and the two
+  services do not start. An `.env` file of an earlier release works without a change.
+- **Analytics tables:** the database migration creates these tables. Before, the control plane created them at
+  each start, and its PostgreSQL role had to own them. The log events 6302, 6500 and 6501 of the control plane do
+  not exist anymore.
+- **Restore of a backup:** `pg_restore` needs the option `--no-privileges`, because the roles of the services do
+  not exist on a new server yet. `README.md` has the new command.
 
 <!-- limits -->
 
