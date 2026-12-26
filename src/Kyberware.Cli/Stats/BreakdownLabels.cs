@@ -15,7 +15,7 @@ namespace Kyberware.Cli.Stats;
 /// <remarks>
 /// A breakdown by link reads at most <see cref="MaxLinkLookups"/> links (<c>GET /api/v1/links/{id}</c>), one per
 /// shown row whose key is a link id; a link that is gone keeps its id. A breakdown by template reads the template
-/// list once (<c>GET /api/v1/links/templates</c>, the newest 200). A refusal or a failure stops the lookups and
+/// list once (<c>GET /api/v1/links/templates</c>). A refusal or a failure stops the lookups and
 /// leaves a <see cref="Notice"/>; the breakdown itself is never lost to a label.
 /// </remarks>
 internal sealed class BreakdownLabels
