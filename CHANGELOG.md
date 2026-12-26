@@ -65,7 +65,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Valkey with Docker Compose:** if your `deploy/.env` has `KYBERWARE_VALKEY_CPUS=0.25`, which was the default,
+  set it to `0.5`. The edge nodes now count each visit in Valkey.
 
 <!-- bootstrap -->
 
@@ -89,7 +90,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Alerts:** check the ones that use the metrics `kyberware_resolve_duration` or `aspnetcore.rate_limiting`. Their
+  values change (see "rate limits with several replicas" in the section Changed). For revoked keys, the control
+  plane has the new log events 5904 and 5905 (see the section Fixed).
 
 <!-- bootstrap -->
 
