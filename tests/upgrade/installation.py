@@ -1,0 +1,635 @@
+"""The installation with Docker Compose that README.md describes, with the steps of an operator."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import secrets
+import shutil
+import ssl
+import string
+import subprocess
+import tarfile
+import time
+from dataclasses import dataclass, field
+from io import BytesIO
+from pathlib import Path
+
+from readme import Readme, Step, play
+
+ROOT = Path(__file__).resolve().parents[2]
+OWNER = "magors-organisation"
+BROWSER = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " "Chrome/143.0.0.0 Safari/537.36"
+)
+
+# What the operator of this test has changed: the variables that README.md calls "your own additions". Each one is
+# there for a check, and a lost one fails the check that needs it.
+OWN_SETTINGS = {
+    "control": {
+        # Without it, the retention worker deletes the partitions that are older than 30 days.
+        "Kyberware__Privacy__Retention__RawDays": "365",
+        "Kyberware__Telemetry__ExposePrometheusMetrics": "true",
+        # The receiver of the webhooks is this process. A delivery that it does not accept yet is tried again every 15 seconds,
+        # for eight minutes: longer than a move takes on a busy computer.
+        "Kyberware__Webhooks__AllowPrivateDestinations": "true",
+        "Kyberware__Webhooks__MaxAttempts": "32",
+        "Kyberware__Webhooks__MaxDelaySeconds": "15",
+        # The workers do not wait, and one pass counts the clicks of all months.
+        "Kyberware__Workers__StartupJitterSeconds": "0",
+        "Kyberware__Workers__Rollup__IntervalMinutes": "1",
+        "Kyberware__Workers__KeyRotation__IntervalMinutes": "1",
+        "Kyberware__Analytics__RollupMaxWindowHours": "8760",
+        # All requests come from one address, and the tenant is new.
+        "Kyberware__RateLimits__NewTenantLinkCreatePerMinute": "600",
+        "Kyberware__RateLimits__LinkCreatePerMinute": "600",
+        "Kyberware__RateLimits__ReadPerMinute": "6000",
+        "Kyberware__RateLimits__WritePerMinute": "6000",
+    },
+    "edge": {
+        # The visitor of this test opens a short link ten times in a second, and some short links of the data answer 404.
+        "Kyberware__RateLimits__Edge__Resolve__PermitsPerWindow": "60000",
+        "Kyberware__RateLimits__Edge__NotFound__TokensPerPeriod": "10000",
+        "Kyberware__RateLimits__Edge__NotFound__Burst": "10000",
+    },
+}
+
+
+# As the superuser. One line for each row, with | between the values.
+PSQL = ("psql", "-U", "kyberware", "-v", "ON_ERROR_STOP=1", "-qAtF", "|")
+
+
+class CommandFailed(Exception):
+    pass
+
+
+def run(
+    command: list[str] | str,
+    *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    stdin: str | None = None,
+    timeout: float = 600,
+    check: bool = True,
+) -> str:
+    """Runs a program, or a command line of README.md with bash, and returns its output."""
+    arguments = ["bash", "-o", "pipefail", "-c", command] if isinstance(command, str) else command
+    shown = (command if isinstance(command, str) else " ".join(command[:6])).splitlines()[0]
+    try:
+        result = subprocess.run(
+            arguments,
+            cwd=cwd,
+            env={**os.environ, **(env or {})},
+            input=stdin,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as error:
+        said = ((error.stdout or b"") + (error.stderr or b"")).decode("utf-8", "replace").strip()
+        raise CommandFailed(f"`{shown}` did not end after {timeout:.0f} s\n{said[-3000:]}") from None
+    if check and result.returncode != 0:
+        raise CommandFailed(
+            f"`{shown}` ended with exit code {result.returncode}\n{(result.stdout + result.stderr).strip()[-3000:]}"
+        )
+    return result.stdout
+
+
+def git_show(release: str, path: str) -> str:
+    return run(["git", "-c", f"safe.directory={ROOT}", "-C", str(ROOT), "show", f"v{release}:{path}"])
+
+
+def tree_version() -> str:
+    props = (ROOT / "Directory.Build.props").read_text(encoding="utf-8")
+    prefix = re.search(r"<VersionPrefix>([^<]+)", props)[1]
+    suffix = re.search(r"<VersionSuffix>([^<]*)", props)
+    return f"{prefix}-{suffix[1]}" if suffix and suffix[1] else prefix
+
+
+def random_text(length: int) -> str:
+    alphabet = string.ascii_letters + string.digits
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+_hidden: set[str] = set()
+
+
+def hide(*values: str) -> None:
+    """The secrets of the installation. They end with it, but the log of the workflow and its artefacts are public."""
+    _hidden.update(values)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for value in values:
+            print(f"::add-mask::{value}", flush=True)
+
+
+def without_secrets(text: str) -> str:
+    for value in _hidden:
+        text = text.replace(value, "***")
+    return text
+
+
+@dataclass
+class Answer:
+    status: int
+    headers: dict[str, str]
+    body: bytes = field(repr=False)
+
+    @property
+    def text(self) -> str:
+        return self.body.decode("utf-8", "replace")
+
+    @property
+    def json(self):
+        return json.loads(self.body) if self.body.strip() else None
+
+
+class Installation:
+    """What the checks need."""
+
+    work: Path
+    port: int
+    context: ssl.SSLContext
+
+    def save(self, name: str, text: str) -> None:
+        """A file for the person who reads a failure. The workflow keeps the folder `report`, so no secret goes there."""
+        folder = self.work / "report"
+        folder.mkdir(exist_ok=True)
+        (folder / name).write_text(without_secrets(text), encoding="utf-8", newline="\n")
+
+    def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: bytes | None = None,
+        headers: dict[str, str] | None = None,
+        timeout: float = 30,
+    ) -> Answer:
+        connection = http.client.HTTPSConnection("localhost", self.port, context=self.context, timeout=timeout)
+        try:
+            connection.request(
+                method, path, body, {"Host": "localhost", "User-Agent": BROWSER, "Accept": "*/*", **(headers or {})}
+            )
+            answer = connection.getresponse()
+            return Answer(answer.status, {name.lower(): value for name, value in answer.getheaders()}, answer.read())
+        finally:
+            connection.close()
+
+    def keep_sessions(self) -> None:
+        """What PostgreSQL does now, and who waits for whom: the reason when something hangs."""
+        try:
+            text = self.sql(
+                "SELECT pid, usename, application_name, state, wait_event_type, wait_event, pg_blocking_pids(pid), "
+                "now() - xact_start, now() - query_start, left(regexp_replace(query, '\\s+', ' ', 'g'), 300) "
+                "FROM pg_stat_activity WHERE datname = current_database() ORDER BY query_start"
+            )
+        except CommandFailed as error:
+            text = str(error)
+        self.save("sessions.txt", text)
+
+    def status(self, path: str) -> int:
+        """The status that a visitor gets, or 0 without a connection: after its first start, Caddy still makes the certificate."""
+        try:
+            return self.request("GET", path, timeout=5).status
+        except (OSError, http.client.HTTPException):
+            return 0
+
+    def on_edge(self, host: str, path: str, headers: dict[str, str] | None = None, node: int = 1) -> Answer:
+        """A request to one edge node, without the proxy: for a host without a site, or to ask each node by itself."""
+        options = [
+            part
+            for name, value in {"User-Agent": BROWSER, **(headers or {}), "Host": host}.items()
+            for part in ("-H", f"{name}: {value}")
+        ]
+        raw = self.inside("edge", ["curl", "-s", "-D", "-", *options, f"http://127.0.0.1:8080{path}"], node)
+        head, _, body = raw.replace("\r\n", "\n").partition("\n\n")
+        lines = head.splitlines()
+        return Answer(
+            int(lines[0].split()[1]),
+            {name.lower(): value.strip() for name, _, value in (line.partition(":") for line in lines[1:])},
+            body.encode(),
+        )
+
+    # What a subclass has: sql(query), inside(service, command, node), restart_control(), set_rotation_days(days),
+    # logs(service, since), pods(), host_address(), keep_logs(), removal, remove().
+
+
+def reasons(log: str, last: int = 25) -> str:
+    """The part of a log that says why something failed: the warnings and errors with their text, and the last lines."""
+    lines, kept, keep = log.splitlines(), [], False
+    for line in lines:
+        text = re.sub(r"^\S+ +\| ", "", line)
+        if re.match(r"[a-z]{4}: ", text):
+            keep = text.startswith(("warn", "fail", "crit"))
+        if keep:
+            kept.append(line)
+    end = [line for line in lines if "Npgsql.Command" not in line and "advisory" not in line][-last:]
+    return "\n".join(line[:300] for line in [*kept[-60:], "…", *end])
+
+
+def errors_in(log: str) -> list[str]:
+    """The errors in the log of a service: the line with the category, for example "fail: Kyberware.Edge.X[1]", and its text."""
+    lines = [line.strip() for line in log.splitlines()]
+    if not any(re.match(r"(info|warn): ", line) for line in lines):
+        # Without a normal line, the log is empty or has a different format, and nobody would see an error in it.
+        raise CommandFailed(f"the log has no line that starts with `info: `: {log[-300:]!r}")
+    pairs = zip(lines, [*lines[1:], ""])
+    return sorted({f"{line} {text}"[:300] for line, text in pairs if re.match(r"(fail|crit): ", line)})
+
+
+def wait_for(read, wanted, seconds: float, what: str):
+    """Reads until the value is right. The message of the failure has the last value."""
+    end = time.monotonic() + seconds
+    while True:
+        value = read()
+        if wanted(value):
+            return value
+        if time.monotonic() > end:
+            raise CommandFailed(f"after {seconds:.0f} s, {what}: {str(value)[:400]}")
+        time.sleep(0.5)
+
+
+class Compose(Installation):
+    """README.md, Option A."""
+
+    def __init__(self, work: Path, *, project: str, http_port: int, https_port: int, subnet: str) -> None:
+        self.work, self.deploy = work, work / "deploy"
+        self.port = https_port
+        self._values = {
+            "KYBERWARE_DOMAIN": "localhost",
+            "KYBERWARE_TLS": "internal",
+            "KYBERWARE_HTTP_PORT": f"127.0.0.1:{http_port}",
+            "KYBERWARE_HTTPS_PORT": f"127.0.0.1:{https_port}",
+            "KYBERWARE_NETWORK_SUBNET": subnet,
+            "KYBERWARE_CONSENT_MODE": "full",
+            "POSTGRES_PASSWORD": random_text(40),
+            "VALKEY_PASSWORD": random_text(40),
+            "KYBERWARE_MASTER_SECRET": random_text(60),
+            "KYBERWARE_EDGE_SECRET": random_text(60),
+            "KYBERWARE_BOOTSTRAP_INITIAL_API_KEY": f"kyberware_{random_text(8)}_{random_text(43)}",
+            # The limits of a small server make each start slow, and a busy computer then fails the health checks.
+            **{f"KYBERWARE_{name}_CPUS": str(min(4, os.cpu_count() or 1)) for name in ("EDGE", "CONTROL", "POSTGRES")},
+        }
+        self.owner_key = self._values["KYBERWARE_BOOTSTRAP_INITIAL_API_KEY"]
+        hide(*(value for name, value in self._values.items() if re.search("PASSWORD|SECRET|API_KEY", name)))
+        self._project, self._env = project, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_PROGRESS": "quiet"}
+        self._subnet = subnet
+        self.release = ""
+
+    # ---- the commands of an operator -----------------------------------------------------------
+
+    def command(self, line: str, **options) -> str:
+        return run(line, cwd=self.deploy, env=self._env, **options)
+
+    def _copy_tree(self) -> None:
+        """The folder `deploy` of the working tree, without the files of a local installation of the contributor."""
+        own = shutil.ignore_patterns(".env", "docker-compose.override.yml", "geoip")
+        shutil.copytree(ROOT / "deploy", self.deploy, ignore=own, dirs_exist_ok=True)
+
+    def prepare_tree(self, version: str) -> None:
+        """The folder `deploy` of the working tree with an .env, and no installation yet."""
+        self._copy_tree()
+        shutil.copy(self.deploy / ".env.example", self.deploy / ".env")
+        for name, value in {**self._values, "KYBERWARE_VERSION": version}.items():
+            self.set_value(name, value)
+
+    def set_value(self, name: str, value: str) -> None:
+        file = self.deploy / ".env"
+        text, count = re.subn(
+            rf"^{name}=.*$", lambda _: f"{name}={value}", file.read_text(encoding="utf-8"), flags=re.M
+        )
+        file.write_text(text if count else f"{text}\n{name}={value}\n", encoding="utf-8", newline="\n")
+
+    def install(self, release: str) -> None:
+        """The steps of the old release, from its own README.md."""
+        self.release = release
+        self._extract(release)
+        old = Readme(self.work / "README.md")
+
+        def set_required(_: Step) -> None:
+            example = (self.deploy / ".env").read_text(encoding="utf-8")
+            unknown = [name for name in self._values if f"\n{name}=" not in example]
+            if unknown and release == tree_version():
+                raise CommandFailed(f"deploy/.env.example does not have {', '.join(unknown)}")
+            for name, value in self._values.items():
+                if name not in unknown:  # an old release does not have the variables of a later one
+                    self.set_value(name, value)
+            if release.endswith("-dev"):
+                self.set_value("KYBERWARE_VERSION", release)  # between two releases, the files name the last one
+            elif f"KYBERWARE_VERSION={release}\n" not in (self.deploy / ".env").read_text(encoding="utf-8"):
+                raise CommandFailed(f"the tag v{release} does not pin its own version in deploy/.env.example")
+            if release in ("1.0.0-a1", "1.0.0-a2"):
+                self._change_compose_file()
+            else:
+                self._write_override_file()
+
+        def verify(_: Step) -> None:
+            self.trust()
+            wait_for(
+                lambda: self.status("/healthz"),
+                lambda status: status == 200,
+                60,
+                "/healthz does not answer 200",
+            )
+
+        play(
+            old.steps("Option A: Single Server (Docker Compose)"),
+            [
+                ("Open the `deploy` directory", lambda _: None),
+                (
+                    "Copy `.env.example` to `.env`",
+                    lambda _: shutil.copy(self.deploy / ".env.example", self.deploy / ".env"),
+                ),
+                ("Set every `REQUIRED` variable", set_required),
+                ("Run `docker compose up -d`", lambda step: self._up(step.command("docker compose up"))),
+                ("**Verification:**", verify),
+            ],
+        )
+
+    def _extract(self, release: str) -> None:
+        """The folder `deploy` and README.md of the tag, or of the working tree when this is its version."""
+        if release == tree_version():
+            self._copy_tree()
+            shutil.copy(ROOT / "README.md", self.work / "README.md")
+            return
+        archive = subprocess.run(
+            [
+                "git",
+                "-c",
+                f"safe.directory={ROOT}",
+                "-C",
+                str(ROOT),
+                "archive",
+                "--format=tar",
+                f"v{release}",
+                "deploy",
+                "README.md",
+            ],
+            capture_output=True,
+            check=True,
+        ).stdout
+        with tarfile.open(fileobj=BytesIO(archive)) as tar:
+            tar.extractall(self.work, filter="data")
+
+    def _write_override_file(self) -> None:
+        """The own additions of the operator, as README.md says since 1.0.0-a3."""
+        lines = ["services:"]
+        for service, settings in OWN_SETTINGS.items():
+            lines += [
+                f"  kyberware-{service}:",
+                "    environment:",
+                *(f'      {name}: "{value}"' for name, value in settings.items()),
+            ]
+        (self.deploy / "docker-compose.override.yml").write_text(
+            "\n".join(lines) + "\n", encoding="utf-8", newline="\n"
+        )
+
+    def _change_compose_file(self) -> None:
+        """The operator adds variables to docker-compose.yml, as README.md of 1.0.0-a1 and 1.0.0-a2 says."""
+        file = self.deploy / "docker-compose.yml"
+        lines = file.read_text(encoding="utf-8").splitlines()
+        for service, settings in OWN_SETTINGS.items():
+            environment = lines.index("    environment:", lines.index(f"  kyberware-{service}:"))
+            lines[environment + 1 : environment + 1] = [f'      {name}: "{value}"' for name, value in settings.items()]
+        file.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+    def back_up(self, readme: Readme) -> None:
+        copies = self.deploy.parent / "backup"
+
+        def copy_away(_: Step) -> None:
+            copies.mkdir(exist_ok=True)
+            for name in ("kyberware.dump", ".env", "docker-compose.override.yml"):
+                if (self.deploy / name).exists():
+                    shutil.copy(self.deploy / name, copies / name)
+
+        def verify(step: Step) -> None:
+            if "TABLE DATA public links" not in self.command(step.command("docker compose exec")):
+                raise CommandFailed("pg_restore --list does not name the table links")
+
+        play(
+            readme.steps("Back Up the Database and the Secrets"),
+            [
+                (
+                    "Run `docker compose exec -T postgres pg_dump",
+                    lambda step: self.command(step.command("docker compose exec")),
+                ),
+                ("Copy `kyberware.dump` and `.env`", copy_away),
+                ("**Verification:**", verify),
+            ],
+        )
+
+    def upgrade(self, readme: Readme, release: str) -> None:
+        def set_version(step: Step) -> None:
+            self.set_value("KYBERWARE_VERSION", release)
+            output = self.command(step.command("docker compose config"))
+            missing = [name for settings in OWN_SETTINGS.values() for name in settings if name not in output]
+            if missing:
+                raise CommandFailed(f"docker compose config does not have {', '.join(missing)}")
+
+        play(
+            readme.steps("Upgrade"),
+            [
+                ("If you changed `deploy/docker-compose.yml`", lambda _: self._write_override_file()),
+                ("Back up the database and the secrets", lambda _: self.back_up(readme)),
+                ("Replace `deploy/docker-compose.yml`", lambda _: self._take_compose_file(release)),
+                ("In `deploy/.env`, set `KYBERWARE_VERSION`", set_version),
+                ("Run `docker compose pull`", lambda step: self._pull(step.command("docker compose pull"), release)),
+                ("Make sure that no backup", lambda _: self._no_backup_runs()),
+                ("Run `docker compose up -d`", lambda step: self._up(step.command("docker compose up"))),
+                ("**Verification:**", lambda step: self.verify(step, release)),
+            ],
+        )
+
+    def go_back(self, readme: Readme, release: str) -> None:
+        def pull_and_start(step: Step) -> None:
+            self._pull(step.command("docker compose pull"), release)
+            self._up(step.command("docker compose up"))
+
+        play(
+            readme.steps("Go Back to the Previous Release", "Docker Compose"),
+            [
+                ("Wait until no backup", lambda _: self._no_backup_runs()),
+                ("Replace `deploy/docker-compose.yml`", lambda _: self._take_compose_file(release)),
+                ("In `deploy/.env`, set `KYBERWARE_VERSION`", lambda _: self.set_value("KYBERWARE_VERSION", release)),
+                ("Run `docker compose pull`, and then `docker compose up -d`", pull_and_start),
+                (
+                    "**Verification:** Do the last step of [Upgrade](#upgrade)",
+                    lambda _: self.verify(readme.steps("Upgrade")[-1], release),
+                ),
+            ],
+        )
+
+    def keep_backup(self) -> None:
+        """The backup from before the first upgrade. The next one would replace it."""
+        shutil.copytree(self.work / "backup", self.work / "first-backup", dirs_exist_ok=True)
+
+    def restore(self, readme: Readme, release: str) -> None:
+        """A new server with the release of the backup. This is the way back when an old release cannot use the new database."""
+        copies = self.work / "first-backup"
+        self.command("docker compose down --volumes --remove-orphans")
+        shutil.rmtree(self.deploy)
+        self._extract(release)
+
+        def copy_back(_: Step) -> None:
+            for name in (".env", "docker-compose.override.yml"):
+                if (copies / name).exists():
+                    shutil.copy(copies / name, self.deploy / name)
+
+        def restore_dump(step: Step) -> None:
+            shutil.copy(copies / "kyberware.dump", self.deploy / "kyberware.dump")
+            self.command(step.command("docker compose exec"))
+
+        def verify(_: Step) -> None:
+            self.trust()
+            self.verify(readme.steps("Upgrade")[-1], release)
+
+        play(
+            readme.steps("Restore the Database"),
+            [
+                ("Copy `.env` from the backup", copy_back),
+                ("Start only PostgreSQL", lambda step: self.command(step.command("docker compose up"))),
+                ("Restore the dump", restore_dump),
+                (
+                    "Set the storage parameter of the `links` table",
+                    lambda step: self.command(step.command("docker compose exec")),
+                ),
+                ("Start the stack", lambda step: self._up(step.command("docker compose up"))),
+                ("**Verification:**", verify),
+            ],
+        )
+
+    def _take_compose_file(self, release: str) -> None:
+        text = (
+            (ROOT / "deploy/docker-compose.yml").read_text(encoding="utf-8")
+            if release == tree_version()
+            else git_show(release, "deploy/docker-compose.yml")
+        )
+        (self.deploy / "docker-compose.yml").write_text(text, encoding="utf-8", newline="\n")
+
+    def _pull(self, line: str, release: str) -> None:
+        # The images of the working tree are only on this computer. For a release, the command is the one of README.md.
+        self.command(f"{line} --policy missing" if release.endswith("-dev") else line)
+
+    def _no_backup_runs(self) -> None:
+        wait_for(
+            lambda: self.sql("select count(*) from pg_stat_activity where application_name = 'pg_dump'"),
+            lambda count: count == "0",
+            60,
+            "a pg_dump still runs",
+        )
+
+    def _up(self, line: str) -> None:
+        started = time.monotonic()
+        try:
+            self.command(line)
+        except CommandFailed as error:
+            logs = {
+                name: self.command(f"docker compose logs --no-color --no-log-prefix {name}", check=False)
+                for name in ("migrate", "kyberware-control", "kyberware-edge")
+            }
+            raise CommandFailed(
+                "\n".join([str(error), *(f"--- the log of {name}:\n{reasons(log)}" for name, log in logs.items())])
+            ) from None
+        print(f"      {time.monotonic() - started:.0f} s", flush=True)
+
+    def verify(self, step: Step, release: str) -> None:
+        """The last step of "Upgrade": the versions, the states, and /healthz. The checks after the move read the list of the
+        short links, from the API (data.py) and, with --cli, with `kyberware links list` of both versions (clients.py)."""
+        self.command(step.command("docker compose ps"))
+        rows = wait_for(
+            self.pods,
+            lambda found: all(state in ("healthy", "exited 0") for _, _, state in found),
+            240,
+            "a service is not healthy",
+        )
+        wrong = [row for row in rows if not row[1].endswith(f":{release}")]
+        if {row[0] for row in rows} != {"migrate", "kyberware-control", "kyberware-edge"} or wrong:
+            raise CommandFailed(f"docker compose ps -a does not show {release}: {rows}")
+        wait_for(
+            lambda: self.status("/healthz"),
+            lambda value: value == 200,
+            40,
+            "/healthz does not answer 200",
+        )
+        self.release = release
+
+    # ---- what the checks need ------------------------------------------------------------------
+
+    def trust(self) -> None:
+        """The certificate authority that Caddy made at its first start (KYBERWARE_TLS=internal)."""
+        path = "/data/caddy/pki/authorities/local/root.crt"
+        certificate = wait_for(
+            lambda: self.command(f"docker compose exec -T caddy cat {path}", check=False),
+            lambda text: "END CERTIFICATE" in text,
+            60,
+            "Caddy has no certificate authority",
+        )
+        (self.deploy.parent / "ca.crt").write_text(certificate, encoding="utf-8", newline="\n")
+        self.context = ssl.create_default_context(cadata=certificate)
+
+    def pods(self) -> list[tuple[str, str, str]]:
+        lines = self.command(
+            'docker compose ps -a --format "{{.Service}}|{{.Image}}|{{.State}}|{{.ExitCode}}|{{.Health}}"'
+        ).splitlines()
+        rows = [line.split("|") for line in lines if "/kyberware-" in line]
+        return [
+            (service, image, health or (f"exited {code}" if state == "exited" else state))
+            for service, image, state, code, health in rows
+        ]
+
+    # The checks make hundreds of these calls, and `docker compose exec` takes three times as long as `docker exec`.
+
+    def sql(self, query: str) -> str:
+        container = f"{self._project}-postgres-1"
+        return run(["docker", "exec", "-i", container, *PSQL, "-d", "kyberware", "-f", "-"], stdin=query).strip()
+
+    def inside(self, service: str, command: list[str], node: int = 1) -> str:
+        return run(["docker", "exec", f"{self._project}-kyberware-{service}-{node}", *command])
+
+    def restart_control(self) -> None:
+        self.command("docker compose restart kyberware-control")
+        wait_for(
+            lambda: self.status("/api/v1/auth/config"),
+            lambda status: status == 200,
+            240,
+            "the control plane does not answer",
+        )
+
+    def set_rotation_days(self, days: int) -> None:
+        self.set_value("KYBERWARE_KEY_ROTATION_DAYS", str(days))
+        self.command("docker compose up -d kyberware-control")
+        wait_for(
+            lambda: self.status("/api/v1/auth/config"),
+            lambda status: status == 200,
+            240,
+            "the control plane does not answer",
+        )
+
+    def logs(self, service: str, since: float) -> str:
+        # For a service that does not exist, Docker Compose answers with nothing and with exit code 0.
+        name = service if service in ("postgres", "migrate") else f"kyberware-{service}"
+        return self.command(
+            f"docker compose logs --no-color --no-log-prefix --since {int(time.time() - since) + 1}s {name}"
+        )
+
+    def host_address(self) -> str:
+        """The address of this computer in the network of the containers."""
+        return self._subnet.rsplit(".", 1)[0] + ".1"
+
+    @property
+    def removal(self) -> str:
+        return f"docker compose -p {self._project} down --volumes, and delete {self.work}"
+
+    def keep_logs(self) -> None:
+        self.keep_sessions()
+        for name in ("migrate", "kyberware-control", "kyberware-edge", "postgres", "valkey", "caddy"):
+            self.save(f"{name}.log", self.command(f"docker compose logs --no-color --timestamps {name}", check=False))
+        self.save("containers.txt", self.command("docker compose ps -a", check=False))
+
+    def remove(self) -> None:
+        if (self.deploy / "docker-compose.yml").exists():
+            self.command("docker compose down --volumes --remove-orphans")

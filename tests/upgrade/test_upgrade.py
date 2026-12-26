@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Tests of the upgrade test that need no Docker: the procedures of README.md, the reader of them, and the visitor.
+
+A pull request that changes a procedure of README.md fails here when the upgrade test does not play the new one.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import installation
+import upgrade
+from clients import Clients
+from data import Checks, known_part
+from hooks import Delivery, signature_problem
+from readme import ProcedureChanged, Readme, play
+
+README = installation.ROOT / "README.md"
+
+
+def readme_with(text: str) -> Readme:
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "README.md"
+        path.write_text(text, encoding="utf-8")
+        return Readme(path)
+
+
+class ReaderTests(unittest.TestCase):
+    TEXT = """# A
+
+### First
+
+> **CAUTION:** Read this.
+
+1. Run `docker compose pull`.
+   - A note with `docker compose config`.
+2. Run the command:
+   ```sh
+   helm upgrade a \\
+     --wait
+   ```
+   Text after it with `kubectl get pods`.
+
+**Helm:**
+
+1. Run `helm history a`.
+
+### Second
+
+1. Run `docker compose up -d`.
+"""
+
+    def test_a_step_has_its_notes_and_commands(self) -> None:
+        steps = readme_with(self.TEXT).steps("First")
+        self.assertEqual([step.number for step in steps], [1, 2])
+        self.assertEqual(steps[0].commands, ["docker compose pull", "docker compose config"])
+        self.assertEqual(steps[1].commands, ["helm upgrade a \\\n  --wait", "kubectl get pods"])
+
+    def test_a_part_ends_before_the_next_heading(self) -> None:
+        self.assertEqual(
+            [step.commands for step in readme_with(self.TEXT).steps("First", "Helm")], [["helm history a"]]
+        )
+
+    def test_a_missing_section_or_part_is_an_error(self) -> None:
+        for arguments in (("Third",), ("First", "Docker Compose")):
+            with self.subTest(arguments=arguments), self.assertRaises(ProcedureChanged):
+                readme_with(self.TEXT).steps(*arguments)
+
+    def test_a_new_step_stops_before_the_first_action(self) -> None:
+        done: list[int] = []
+        steps = readme_with(self.TEXT).steps("First")
+        with self.assertRaisesRegex(ProcedureChanged, "has 2 steps, the upgrade test plays 1"):
+            play(steps, [("Run `docker compose pull`", lambda step: done.append(step.number))])
+        self.assertEqual(done, [])
+
+    def test_a_step_with_other_words_stops_before_the_first_action(self) -> None:
+        done: list[int] = []
+        action = lambda step: done.append(step.number)
+        with self.assertRaisesRegex(ProcedureChanged, "step 2 starts with"):
+            play(
+                readme_with(self.TEXT).steps("First"),
+                [("Run `docker compose pull`", action), ("Start the stack", action)],
+            )
+        self.assertEqual(done, [])
+
+
+class AnswerTests(unittest.TestCase):
+    def test_a_new_member_of_an_answer_is_no_difference(self) -> None:
+        before = {"id": 1, "og": {"title": "x"}}
+        self.assertEqual(known_part({"id": 1, "og": {"title": "x", "new": 2}, "more": 3}, before), before)
+
+    def test_a_failure_shows_only_the_members_that_are_different(self) -> None:
+        checks = Checks()
+        with mock.patch("data.print", create=True):
+            checks.same({"/apps": 500, "/links": 200}, {"/apps": 200, "/links": 200}, "routes")
+            checks.same({"/links": 200}, {"/links": 200}, "routes")
+        self.assertEqual(checks.failed, [("", "routes: was {'/apps': 200}, is {'/apps': 500}")])
+
+    def test_a_changed_or_a_missing_member_is_a_difference(self) -> None:
+        before = {"id": 1, "og": {"title": "x"}}
+        for now in ({"id": 1, "og": {"title": "y"}}, {"id": 1}):
+            with self.subTest(now=now):
+                self.assertNotEqual(known_part(now, before), before)
+
+    def test_a_group_that_ends_early_is_a_failure_and_the_next_one_runs(self) -> None:
+        checks = Checks()
+
+        def broken() -> None:
+            {}["items"]
+
+        with mock.patch("data.print", create=True):
+            checks.group(broken, lambda: checks(True, "the next one"))
+        self.assertRegex(checks.failed[0][1], r"^broken: KeyError: 'items' \(test_upgrade\.py, line \d+\)$")
+        self.assertEqual(checks.results[1], ("", True, "the next one"))
+
+
+class LogTests(unittest.TestCase):
+    def test_an_error_has_its_category_and_its_text(self) -> None:
+        log = "info: A[1]\n      Started\nfail: B[2]\n      It broke\n      at C()\nwarn: A[3]\n      Slow\n"
+        self.assertEqual(installation.errors_in(log), ["fail: B[2] It broke"])
+
+    def test_a_log_that_nobody_can_read_is_no_success(self) -> None:
+        for log in ("", '{"LogLevel":"Error","Message":"It broke"}\n'):
+            with self.subTest(log=log), self.assertRaises(installation.CommandFailed):
+                installation.errors_in(log)
+
+    def test_the_report_has_no_secret(self) -> None:
+        with tempfile.TemporaryDirectory() as folder, mock.patch("installation._hidden", {"s3cret"}):
+            on = installation.Installation()
+            on.work = Path(folder)
+            on.save("a.log", "Password=s3cret;")
+            self.assertEqual((Path(folder) / "report/a.log").read_text(encoding="utf-8"), "Password=***;")
+
+
+@unittest.skipIf(shutil.which("openssl") is None, "needs openssl")
+class SignatureTests(unittest.TestCase):
+    """A check of a signature that accepts each one would never fail."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.secret = base64.b64encode(b"s" * 32).decode()
+        self.openssl("genpkey", "-algorithm", "ed25519", "-out", "key.pem")
+        self.openssl("pkey", "-in", "key.pem", "-pubout", "-outform", "DER", "-out", "public.der")
+        public = (self.folder / "public.der").read_bytes()[-32:]
+        self.key_set = {"keys": [{"kid": "k1", "x": base64.urlsafe_b64encode(public).decode().rstrip("=")}]}
+
+    def openssl(self, *arguments: str) -> None:
+        subprocess.run(["openssl", *arguments], cwd=self.folder, check=True, capture_output=True)
+
+    def delivery(self, body: bytes = b"{}", kid: str = "k1") -> Delivery:
+        signed = b"1700000000." + body
+        (self.folder / "message").write_bytes(signed)
+        self.openssl("pkeyutl", "-sign", "-inkey", "key.pem", "-rawin", "-in", "message", "-out", "signature")
+        v1 = base64.b64encode(hmac.new(b"s" * 32, signed, hashlib.sha256).digest()).decode()
+        v2 = base64.b64encode((self.folder / "signature").read_bytes()).decode()
+        return Delivery("/", {"kyberware-signature": f"t=1700000000,v1={v1},v2={v2},kid={kid}"}, body, 0)
+
+    def test_both_signatures_are_correct(self) -> None:
+        self.assertIsNone(signature_problem(self.delivery(), self.secret, self.key_set))
+
+    def test_each_wrong_part_is_a_problem(self) -> None:
+        other = base64.b64encode(b"o" * 32).decode()
+        changed, unsigned = self.delivery(), self.delivery()
+        header = changed.headers["kyberware-signature"]
+        v2 = header.split("v2=")[1].split(",")[0]
+        changed.headers["kyberware-signature"] = header.replace(v2, base64.b64encode(b"x" * 64).decode())
+        unsigned.headers["kyberware-signature"] = "t=1700000000"
+        for delivery, secret, problem in (
+            (self.delivery(), other, "v1 does not fit"),
+            (changed, self.secret, "v2 does not fit"),
+            (self.delivery(kid="k2"), self.secret, "does not have the key k2"),
+            (unsigned, self.secret, "has only"),
+        ):
+            with self.subTest(problem=problem):
+                self.assertIn(problem, signature_problem(delivery, secret, self.key_set) or "")
+
+
+@unittest.skipIf(os.name == "nt", "the CLI client of this test is a shell script")
+class ClientTests(unittest.TestCase):
+    def client(self, script: str) -> Clients:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        program = Path(folder.name) / "kyberware-1.0.0"
+        program.write_text(f"#!/bin/sh\n{script}\n", encoding="utf-8")
+        program.chmod(0o755)
+        return Clients(Path(folder.name), mock.Mock(on=mock.Mock(port=1, work=program.parent), keys={"owner": "k"}))
+
+    def compare(self, script: str) -> Checks:
+        checks = Checks()
+        with mock.patch("clients.SECONDS", 1), mock.patch("clients.READS", {"it": (["links", "list"], ("slug",))}):
+            with mock.patch("data.print", create=True):
+                self.client(script).compare(checks, "1.0.0", "1.0.0")
+        return checks
+
+    def test_a_command_that_hangs_is_one_failure_with_its_message(self) -> None:
+        checks = self.compare("echo '[]'; echo 'Retrying in 30 s' >&2; exec sleep 5")
+        self.assertEqual(len(checks.results), 1)
+        self.assertIn(
+            "kyberware 1.0.0 links list did not end after 1 s. It printed 2 characters, and it says: Retrying in 30 s",
+            checks.failed[0][1],
+        )
+
+    def test_the_same_values_are_good(self) -> None:
+        checks = self.compare("""echo '{"items": [{"slug": "a", "new": 1}, {"slug": "b"}]}'""")
+        self.assertEqual((len(checks.results), checks.failed), (1, []))
+
+    def test_two_answers_without_a_value_are_a_failure(self) -> None:
+        checks = self.compare("""echo '{"items": [{"name": "a"}]}'""")
+        self.assertEqual(checks.failed, [("", "kyberware 1.0.0: it: the answer has none of the members slug")])
+
+    # The second call is the one of the other client.
+    SECOND = 'test -e "$KYBERWARE_CONFIG_DIR" && second=1; mkdir -p "$KYBERWARE_CONFIG_DIR"\n'
+
+    def test_different_values_are_a_failure(self) -> None:
+        checks = self.compare(
+            self.SECOND + """test $second && more=', {"slug": "b"}'; echo '{"items": [{"slug": "a"}'"$more"']}'"""
+        )
+        self.assertIn("is ['slug=a', 'slug=b']", checks.failed[0][1])
+
+    def test_a_client_that_ends_with_a_reason_is_good_and_one_without_a_reason_is_not(self) -> None:
+        answer = """echo '{"items": [{"slug": "a"}]}'"""
+        refused = self.compare(self.SECOND + "if test $second; then echo 'too old' >&2; exit 1; fi; " + answer)
+        self.assertEqual(
+            refused.results, [("", True, "kyberware 1.0.0 with the server 1.0.0: it: an error, exit 1: too old")]
+        )
+        self.assertEqual(len(self.compare(self.SECOND + "if test $second; then exit 1; fi; " + answer).failed), 1)
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_the_workflow_takes_the_last_three_releases(self) -> None:
+        found = upgrade.releases()
+        self.assertEqual(len(found), 3, "CHANGELOG.md has other headings")
+        self.assertNotIn(installation.tree_version(), found)
+
+    def test_the_newest_release_goes_back_without_the_backup(self) -> None:
+        """In Kubernetes, its pods serve while the migration runs, so it must work with the new database."""
+        self.assertNotIn(upgrade.releases(1)[0], upgrade.ONLY_WITH_THE_BACKUP)
+
+
+class ReportTests(unittest.TestCase):
+    def test_a_run_without_a_check_fails(self) -> None:
+        options = mock.Mock(way="compose", old="1.0.0", new="2.0.0", summary=None)
+        with mock.patch("upgrade.print", create=True):
+            self.assertEqual(upgrade.report(options, Checks(), None), 1)
+
+    def test_an_annotation_keeps_its_title_and_its_lines(self) -> None:
+        checks = Checks()
+        checks.results.append(("a, b: c", False, "50 % are lost\nfor example 1"))
+        options = mock.Mock(way="compose", old="1.0.0", new="2.0.0", summary=None)
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), mock.patch("upgrade.print", create=True) as said:
+            self.assertEqual(upgrade.report(options, checks, None), 1)
+        self.assertEqual(
+            said.call_args.args[0],
+            "::error title=Upgrade test%2C compose 1.0.0 -> 2.0.0%2C a%2C b%3A c::50 %25 are lost%0Afor example 1",
+        )
+
+
+class VisitorTests(unittest.TestCase):
+    def longest(self, *answers: tuple[float, int]) -> float:
+        """The result for requests that take these seconds and end with these answers. Then each one is quick."""
+        waiting, done = list(answers), threading.Event()
+
+        def status(_: str) -> int:
+            if not waiting:
+                done.set()
+                return 302
+            seconds, answer = waiting.pop(0)
+            time.sleep(seconds)
+            return answer
+
+        visitor = upgrade.Visitor(mock.Mock(status=status))
+        visitor.start()
+        self.assertTrue(done.wait(10))
+        return visitor.stop()
+
+    def test_a_request_that_hangs_is_a_wait(self) -> None:
+        self.assertGreater(self.longest((0, 302), (0.6, 302)), 0.6)
+
+    def test_requests_without_an_answer_are_a_wait(self) -> None:
+        self.assertGreater(self.longest((0, 302), (0, 0), (0, 502), (0, 503), (0, 0)), 0.45)
+
+    def test_quick_answers_are_no_wait(self) -> None:
+        self.assertLess(self.longest((0, 302), (0, 302), (0, 302)), 0.4)
+
+
+class ProcedureTests(unittest.TestCase):
+    """Plays each procedure of the real README.md with commands that do nothing."""
+
+    def setUp(self) -> None:
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name)
+        self.lines: list[str] = []
+        for target, value in {
+            "installation.Compose.command": self.record,
+            "installation.wait_for": lambda *_: "",
+            "installation.git_show": lambda *_: README.read_text(encoding="utf-8"),
+            "installation.print": lambda *_, **__: None,
+            "readme.print": lambda *_, **__: None,
+        }.items():
+            patch = mock.patch(target, value, create=True)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def record(self, *arguments: object, **_: object) -> str:
+        self.lines.append(str(arguments[-1]))
+        return (
+            " ".join(name for settings in installation.OWN_SETTINGS.values() for name in settings)
+            + " TABLE DATA public links"
+        )
+
+    def compose(self) -> installation.Compose:
+        found = installation.Compose(self.work, project="t", http_port=1, https_port=2, subnet="10.0.0.0/24")
+        found.prepare_tree("1.0.0")
+        found.pods = lambda: []  # type: ignore[method-assign]
+        found.verify = lambda *_: None  # type: ignore[method-assign]
+        return found
+
+    def test_upgrade(self) -> None:
+        self.compose().upgrade(Readme(README), "1.0.0")
+        self.assertIn("docker compose pull", self.lines)
+        self.assertLess(self.lines.index("docker compose pull"), self.lines.index("docker compose up -d"))
+
+    def test_the_changes_of_the_operator_move_to_the_override_file(self) -> None:
+        self.compose().upgrade(Readme(README), "1.0.0")
+        text = (self.work / "deploy/docker-compose.override.yml").read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("services:\n  kyberware-control:\n    environment:\n"))
+        self.assertIn(
+            '  kyberware-edge:\n    environment:\n      Kyberware__RateLimits__Edge__Resolve__PermitsPerWindow: "60000"\n',
+            text,
+        )
+
+    def test_the_backup_has_the_changes_of_the_operator(self) -> None:
+        self.compose().upgrade(Readme(README), "1.0.0")
+        text = (self.work / "backup/docker-compose.override.yml").read_text(encoding="utf-8")
+        self.assertIn('Kyberware__Privacy__Retention__RawDays: "365"', text)
+
+    def test_a_lost_setting_of_the_operator_stops_the_upgrade(self) -> None:
+        found = self.compose()
+        answer = found.command
+        found.command = lambda line, **options: answer(line, **options).replace(  # type: ignore[method-assign]
+            "Kyberware__Privacy__Retention__RawDays", ""
+        )
+        with self.assertRaisesRegex(installation.CommandFailed, "Retention__RawDays"):
+            found.upgrade(Readme(README), "1.0.0")
+        self.assertNotIn("docker compose up -d", self.lines)
+
+    def test_go_back(self) -> None:
+        self.compose().go_back(Readme(README), "1.0.0")
+        self.assertEqual(self.lines[-2:], ["docker compose pull", "docker compose up -d"])
+
+    def test_restore(self) -> None:
+        found = self.compose()
+        found.command("docker compose up")
+        (self.work / "first-backup").mkdir()
+        (self.work / "first-backup/kyberware.dump").write_bytes(b"")
+        found._extract = lambda _: found.deploy.mkdir()  # type: ignore[method-assign]
+        found.trust = lambda: None  # type: ignore[method-assign]
+        found.restore(Readme(README), "1.0.0")
+        self.assertIn("docker compose up -d --wait postgres", self.lines)
+        self.assertEqual(self.lines[-1], "docker compose up -d")
+
+
+if __name__ == "__main__":
+    unittest.main()
