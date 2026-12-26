@@ -20,6 +20,248 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 ## [Unreleased]
 
+<!-- Each part of 1.0.0-b1 replaces its own comment, so that parallel pull requests do not conflict. -->
+
+**Before the upgrade:**
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+**During the upgrade:**
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+**After the upgrade:**
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+**If you go back to `1.0.0-a3`:**
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+### Added
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+### Changed
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+### Deprecated
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+### Removed
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+### Fixed
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
+### Security
+
+<!-- api-conventions -->
+
+<!-- api-resources -->
+
+<!-- api-contract -->
+
+<!-- db-roles -->
+
+<!-- limits -->
+
+<!-- bootstrap -->
+
+<!-- sdk-consent -->
+
+<!-- sdk-packages -->
+
+<!-- load-gate -->
+
+<!-- upgrade-tests -->
+
+<!-- manuals -->
+
 ## [1.0.0-a3] - 2026-12-26
 
 This version has one database migration. Do these steps when you upgrade from `1.0.0-a2`. If you upgrade
