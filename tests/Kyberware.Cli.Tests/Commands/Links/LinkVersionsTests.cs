@@ -261,19 +261,40 @@ public sealed class LinkVersionsTests
             cli.StderrLines);
     }
 
-    [Fact]
-    public async Task The_first_of_more_than_500_versions_is_found()
+    [Theory]
+    [InlineData(601, 1)]
+    [InlineData(402, 1)] // The last version of a page.
+    [InlineData(401, 2)]
+    [InlineData(1, 4)]
+    public async Task Each_version_is_found_and_no_page_after_it_is_read(int version, int requests)
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerLink(cli);
         cli.AnswerPages(VersionsPath, Newest(601));
 
-        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "1");
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", version.ToString(CultureInfo.InvariantCulture));
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("1", cli.DetailValue("Version"));
-        Assert.Equal(4, cli.RequestsTo(HttpMethod.Get, VersionsPath).Count);
+        Assert.Equal(version.ToString(CultureInfo.InvariantCulture), cli.DetailValue("Version"));
+        Assert.Equal(requests, cli.RequestsTo(HttpMethod.Get, VersionsPath).Count);
+    }
+
+    [Theory]
+    [InlineData("700", 1, "✗ Link go.example.com/autumn has only 601 versions.")]
+    [InlineData("300", 2, "✗ Link go.example.com/autumn has no version 300.")]
+    public async Task A_version_that_does_not_exist_ends_the_reading_at_its_place(string version, int requests, string message)
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        cli.AnswerPages(VersionsPath, [.. Newest(601).Where(item => item["version"]!.GetValue<int>() != 300)]);
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", version);
+
+        Assert.Equal(ExitCodes.NotFound, exit);
+        Assert.Equal(message, cli.StderrLines[0]);
+        Assert.Equal(requests, cli.RequestsTo(HttpMethod.Get, VersionsPath).Count);
     }
 
     [Fact]

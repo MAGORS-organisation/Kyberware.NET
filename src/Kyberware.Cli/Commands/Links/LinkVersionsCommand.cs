@@ -16,8 +16,8 @@ namespace Kyberware.Cli.Commands.Links;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The list shows the newest versions, <see cref="DefaultLimit"/> without <c>--limit</c>. <c>--version</c> reads all of
-/// them, so it finds each version of the link.
+/// The list shows the newest versions, <see cref="DefaultLimit"/> without <c>--limit</c>. <c>--version</c> reads the pages
+/// until it comes to the version, so it finds each version of the link.
 /// </para>
 /// <para>
 /// A version's values come from its stored snapshot (<see cref="VersionSnapshot"/>). JSON and YAML
@@ -122,15 +122,14 @@ internal sealed class LinkVersionsCommand
         ResolvedLink resolved = await new LinkResolver(api, new DomainResolver(api)).ResolveAsync(reference, domainText, cancellationToken);
         LinkResponse link = resolved.Link;
 
-        int most = number is null ? limit ?? DefaultLimit : int.MaxValue;
-        ApiList<LinkVersionSummary> versions =
-            await api.GetListAsync<LinkVersionSummary>(LinkApi.Versions(link.Id), null, cancellationToken, most);
-
         if (number is int wanted)
         {
-            return ShowVersion(context, resolved, versions.Items, wanted);
+            return ShowVersion(context, resolved, await ReadUntilAsync(api, link.Id, wanted, cancellationToken), wanted);
         }
 
+        int most = limit ?? DefaultLimit;
+        ApiList<LinkVersionSummary> versions =
+            await api.GetListAsync<LinkVersionSummary>(LinkApi.Versions(link.Id), null, cancellationToken, most);
         Column<LinkVersionSummary>[] columns = context.Output.Format == OutputFormat.Csv
             ? CsvColumns
             : TableColumns(context.LocalTimeZone);
@@ -144,10 +143,44 @@ internal sealed class LinkVersionsCommand
         return ExitCodes.Success;
     }
 
+    /// <summary>Reads the versions, newest first, up to the page that has a version or would have it.</summary>
+    /// <param name="api">The API client.</param>
+    /// <param name="linkId">The identifier of the link.</param>
+    /// <param name="number">The version to look for.</param>
+    /// <param name="cancellationToken">Cancels the requests.</param>
+    /// <returns>The newest version, and the versions of the last page that was read.</returns>
+    /// <remarks>Each version has the full link in it, so only the newest one and the last page stay in memory.</remarks>
+    private static async Task<IReadOnlyList<LinkVersionSummary>> ReadUntilAsync(
+        KyberwareApiClient api,
+        string linkId,
+        int number,
+        CancellationToken cancellationToken)
+    {
+        LinkVersionSummary? newest = null;
+        IReadOnlyList<LinkVersionSummary> items = [];
+        await foreach (PagedResponse<LinkVersionSummary> page in
+            api.GetPagesAsync<LinkVersionSummary>(LinkApi.Versions(linkId), null, () => PageLimits.Max, cancellationToken))
+        {
+            items = page.Items;
+            if (items.Count == 0)
+            {
+                break;
+            }
+
+            newest ??= items[0];
+            if (items[^1].Version <= number)
+            {
+                break;
+            }
+        }
+
+        return newest is null ? items : [newest, .. items];
+    }
+
     /// <summary>Shows one version: its details and its routing rules.</summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="resolved">The link.</param>
-    /// <param name="items">All versions of the link.</param>
+    /// <param name="items">The newest version, and the versions around the one asked for.</param>
     /// <param name="number">The version asked for.</param>
     /// <returns>The exit code.</returns>
     /// <exception cref="CliException">The link has no such version (exit code <see cref="ExitCodes.NotFound"/>).</exception>
