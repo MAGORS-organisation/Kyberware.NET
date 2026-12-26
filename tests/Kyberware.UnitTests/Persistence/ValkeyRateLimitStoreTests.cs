@@ -12,6 +12,7 @@ using Kyberware.Persistence.Fast.Caching;
 using Kyberware.UnitTests.Crypto;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -72,6 +73,29 @@ public sealed class ValkeyRateLimitStoreTests
         Assert.NotNull(decision);
         Assert.True(decision.Value.IsAcquired);
         Assert.Equal(callsAtTrip + 1, state.Calls);
+    }
+
+    /// <summary>A busy node has hundreds of requests that wait for the same Valkey.</summary>
+    [Fact]
+    public async Task RequestsThatFailTogether_WriteOneWarning()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        CryptoTestClock clock = new(Now);
+        (IConnectionMultiplexer redis, MockRedisState state) = MockRedis.Create();
+        CountingLogger log = new();
+        ValkeyRateLimitStore store = new(clock, log, redis);
+        state.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        state.ExceptionToThrow = new TimeoutException("Valkey hangs.");
+
+        Task<bool?>[] questions = [.. Enumerable.Range(0, 100).Select(i => store.IsBannedAsync($"nf:{i}", ct).AsTask())];
+        state.Hold.SetResult();
+        Assert.All(await Task.WhenAll(questions), static answer => Assert.Null(answer));
+        Assert.Equal(1, log.Lines);
+
+        // The next failure is news again.
+        clock.Now = Now.AddSeconds(5);
+        Assert.Null(await store.IsBannedAsync("nf:later", ct));
+        Assert.Equal(2, log.Lines);
     }
 
     [Theory]
@@ -264,6 +288,22 @@ public sealed class ValkeyRateLimitStoreTests
     [Fact]
     public void NetworkLimits_ApplyToARequestWithoutAnAddress() =>
         Assert.True(AttributionRateLimiters.LimitsNetworkOf(null));
+
+    private sealed class CountingLogger : ILogger<ValkeyRateLimitStore>
+    {
+        private int _lines;
+
+        internal int Lines => Volatile.Read(ref _lines);
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Interlocked.Increment(ref _lines);
+    }
 
     public sealed class MockRedisState
     {

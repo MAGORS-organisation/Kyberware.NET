@@ -377,9 +377,15 @@ public sealed partial class ValkeyRateLimitStore
     /// </remarks>
     private void TripBackoff(Exception ex)
     {
-        long nextAttempt = _timeProvider.GetUtcNow().Add(FailureBackoff).UtcTicks;
-        Interlocked.Exchange(ref _backoffUntilTicks, nextAttempt);
-        ValkeyFallbackActive(_logger, ex);
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        long before = Interlocked.Exchange(ref _backoffUntilTicks, now.Add(FailureBackoff).UtcTicks);
+
+        // When Valkey hangs, all requests of half a second fail together, and a visit asks two questions. One line is
+        // enough for them.
+        if (before <= now.UtcTicks)
+        {
+            ValkeyFallbackActive(_logger, ex);
+        }
     }
 
     [LoggerMessage(
