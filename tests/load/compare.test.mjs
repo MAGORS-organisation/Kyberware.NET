@@ -18,7 +18,8 @@ const COST = {
   unknown: { valkey: 12, postgres: 2, allocated: 61_000 },
 };
 /** How much longer the head takes in each block. */
-const slower = (count, ratio, time = 'median') => [...Array(BLOCKS)].map((_, block) => ({ [time]: block < count ? ratio : 1 }));
+const slower = (count, ratio, time = 'median') =>
+  [...Array(BLOCKS)].map((_, block) => ({ [time]: block < count ? ratio : 1 }));
 
 /** A measurement of two equal nodes, except for what `head` and `ratios` say about one kind of visit. */
 const measured = (kind, head = {}, ratios = slower(0)) =>
@@ -78,8 +79,10 @@ test('an accepted change counts for its base only, and only as far as it goes', 
   const change = measured('hot', { valkey: 2 }, slower(BLOCKS, 1.13));
   assert.deepEqual(judge(change, acceptedFor(file, '1.0.0-a3')), []);
   assert.deepEqual(names(judge(change, acceptedFor(file, '1.0.0-b1'))), ['hot valkey', 'hot median']);
-  assert.deepEqual(names(judge(measured('hot', { valkey: 3 }, slower(BLOCKS, 1.2)), acceptedFor(file, '1.0.0-a3'))), ['hot valkey', 'hot median']);
-  assert.deepEqual(names(judge(measured('first', { valkey: 8 }), acceptedFor(file, '1.0.0-a3'))), ['first valkey']);
+  const more = measured('hot', { valkey: 3 }, slower(BLOCKS, 1.2));
+  assert.deepEqual(names(judge(more, acceptedFor(file, '1.0.0-a3'))), ['hot valkey', 'hot median']);
+  const elsewhere = measured('first', { valkey: 8 });
+  assert.deepEqual(names(judge(elsewhere, acceptedFor(file, '1.0.0-a3'))), ['first valkey']);
 });
 
 test('a mistake in accepted.json is an error, for each base', () => {
@@ -115,17 +118,22 @@ test('a measurement that is not complete is an error and not a pass', () => {
 test('the report has each number, the findings, and the reason of an accepted change', () => {
   const change = measured('hot', { valkey: 6 }, slower(BLOCKS, 1.3));
   const text = report('1.0.0-a3', change, judge(change), {});
-  assert.match(text, /^\*\*Regression\*\* against 1\.0\.0-a3: .*commands in Valkey; .*median of the time \(ms\)\.$/m);
-  assert.match(text, /^\| Short link in the memory of the edge node \| commands in Valkey \| 1\.00 \| 6\.00 \| 1\.05 \|$/m);
-  assert.match(text, /^\| Short link in the memory of the edge node \| median of the time \(ms\) \| 0\.500 \| 0\.650 \| 0\.550, slower in 12 of 12 blocks \|$/m);
-  assert.match(text, /^\| First visit of a short link \| p95 of the time \(ms\) \| 2\.000 \| 2\.000 \| 2\.200, slower in 0 of 12 blocks \|$/m);
-  assert.match(text, /^\| Unknown slug \| allocated bytes \| 61000 \| 61000 \| 67100 \|$/m);
+  const hot = 'Short link in the memory of the edge node';
+  for (const line of [
+    `**Regression** against 1.0.0-a3: ${hot}, commands in Valkey; ${hot}, median of the time (ms).`,
+    `| ${hot} | commands in Valkey | 1.00 | 6.00 | 1.05 |`,
+    `| ${hot} | median of the time (ms) | 0.500 | 0.650 | 0.550, slower in 12 of 12 blocks |`,
+    '| First visit of a short link | p95 of the time (ms) | 2.000 | 2.000 | 2.200, slower in 0 of 12 blocks |',
+    '| Unknown slug | allocated bytes | 61000 | 61000 | 67100 |',
+  ]) {
+    assert.ok(text.split('\n').includes(line), `${line}\n\nis not in\n\n${text}`);
+  }
 
   const accepted = { base: '1.0.0-a3', reason: 'Because.', hot: { valkey: 5 }, time: 0.3 };
-  const passed = report('1.0.0-a3', change, judge(change, accepted), accepted);
-  assert.match(passed, /^No regression against 1\.0\.0-a3\.$/m);
-  assert.match(passed, /\| 1\.00 \| 6\.00 \| 6\.05 \|/);
-  assert.match(passed, /: Because\.$/m);
+  const passed = report('1.0.0-a3', change, judge(change, accepted), accepted).split('\n');
+  assert.ok(passed.includes('No regression against 1.0.0-a3.'));
+  assert.ok(passed.includes(`| ${hot} | commands in Valkey | 1.00 | 6.00 | 6.05 |`));
+  assert.ok(passed.includes('Accepted in tests/load/accepted.json: Because.'));
 });
 
 test('a quantile lies between its two neighbours', () => {
@@ -140,7 +148,8 @@ test('the workflow compares each change of what a visit goes through', () => {
   const workflow = read('.github/workflows/loadtest.yml');
   const projects = new Set(['Kyberware.Edge']); // and what it references
   for (const project of projects) {
-    for (const [, reference] of read(`src/${project}/${project}.csproj`).matchAll(/<ProjectReference Include="[^"]*?([\w.]+)\.csproj"/g)) {
+    const file = read(`src/${project}/${project}.csproj`);
+    for (const [, reference] of file.matchAll(/<ProjectReference Include="[^"]*?([\w.]+)\.csproj"/g)) {
       projects.add(reference);
     }
     assert.ok(workflow.includes(`- "src/${project}/**"`), `loadtest.yml does not have the path src/${project}/**`);
@@ -163,10 +172,13 @@ for (const [name, status, message, { refused = 'nothing', program = WRITES_A_RES
     t.after(() => rmSync(folder, { recursive: true }));
     // Stand-ins for the programs that need a stack, a release or a network.
     for (const [command, script] of Object.entries({
-      docker: `echo "$*" >> "${folder}/docker.log"; case "$*" in *${refused.replaceAll(' ', '\\ ')}*) exit 1 ;; esac; echo 127.0.0.1:1`,
+      docker: `echo "$*" >> "${folder}/docker.log"
+        case "$*" in *${refused.replaceAll(' ', '\\ ')}*) exit 1 ;; esac
+        echo 127.0.0.1:1`,
       git: 'case "$*" in *archive*) tar -c -T /dev/null ;; esac',
       curl: `echo '{"id": "1"}'`,
-      node: `case "$1" in *compare.mjs) out=$(printf '%s\\n' "$@" | sed -n '/^--out$/{n;p}'); ${program} ;; esac`,
+      node: `out=$(printf '%s\\n' "$@" | sed -n '/^--out$/{n;p}')
+        case "$1" in *compare.mjs) ${program} ;; esac`,
     })) {
       writeFileSync(join(folder, command), `#!/bin/bash\n${script}\n`, { mode: 0o755 });
     }
@@ -175,7 +187,12 @@ for (const [name, status, message, { refused = 'nothing', program = WRITES_A_RES
 
     const run = spawnSync('bash', [fileURLToPath(new URL('compare.sh', import.meta.url)), folder], {
       encoding: 'utf8',
-      env: { PATH: `${folder}:${process.env.PATH}`, KYBERWARE_COMPARE_BASE: '1.0.0-a3', KYBERWARE_EDGE_IMAGE: 'edge', KYBERWARE_CONTROL_IMAGE: 'control' },
+      env: {
+        PATH: `${folder}:${process.env.PATH}`,
+        KYBERWARE_COMPARE_BASE: '1.0.0-a3',
+        KYBERWARE_EDGE_IMAGE: 'edge',
+        KYBERWARE_CONTROL_IMAGE: 'control',
+      },
     });
     assert.equal(run.status, status, run.stderr);
     assert.match(run.stderr, message);
