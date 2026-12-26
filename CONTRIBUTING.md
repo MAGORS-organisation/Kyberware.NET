@@ -106,6 +106,9 @@ KYBERWARE_EDGE_IMAGE=kyberware-edge:dev KYBERWARE_CONTROL_IMAGE=kyberware-contro
   KYBERWARE_COMPARE_BASE=1.0.0-a3 bash tests/load/compare.sh
 ```
 
+`KYBERWARE_COMPARE_BASE` is the previous release. Without this variable, the script asks GitHub for it, with
+the program `gh`.
+
 ## Versions
 
 A release branch bumps every version file to the same version at once, and the check
