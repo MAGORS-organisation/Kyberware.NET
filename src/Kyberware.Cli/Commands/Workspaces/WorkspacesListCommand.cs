@@ -10,8 +10,7 @@ namespace Kyberware.Cli.Commands.Workspaces;
 
 /// <summary>
 /// <c>kyberware workspaces list</c>: the workspaces of the server, oldest first as the server lists them
-/// (<c>GET /api/v1/tenants</c>, at most 500, no cursor); deleted ones only with <c>--all</c>. Only the
-/// instance operator may list them.
+/// (<c>GET /api/v1/tenants</c>); deleted ones only with <c>--all</c>. Only the instance operator may list them.
 /// </summary>
 /// <remarks>
 /// The table marks the workspace of the credential in use, read with one more request after the list
@@ -31,9 +30,6 @@ internal sealed class WorkspacesListCommand
 
     /// <summary>What the table shows when the server has no workspace.</summary>
     internal const string EmptyMessage = "There are no workspaces yet. Create one with `kyberware workspaces create <slug>`.";
-
-    /// <summary>The warning when the list stopped at the server's cap, in every format.</summary>
-    internal const string CapWarning = "The server lists at most 500 workspaces, oldest first, so newer ones may be missing.";
 
     /// <summary>The <c>--verbose</c> line when the workspace of the credential cannot be read.</summary>
     internal const string NoCurrentMark = "Could not read the workspace of this key, so none is marked as current.";
@@ -100,11 +96,6 @@ internal sealed class WorkspacesListCommand
                 ? await WorkspaceResolver.TryGetOwnAsync(context, api, NoCurrentMark, cancellationToken)
                 : null;
             context.Output.WriteList(workspaces, WorkspaceColumns.Table(context.LocalTimeZone, own?.Id), EmptyMessage);
-        }
-
-        if (workspaces.Count >= WorkspaceApi.ListLimit)
-        {
-            context.Output.Warning(CapWarning);
         }
 
         if (format == OutputFormat.Table && workspaces.Count > 0)

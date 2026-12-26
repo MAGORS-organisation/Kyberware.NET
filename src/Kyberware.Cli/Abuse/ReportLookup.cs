@@ -8,8 +8,8 @@ namespace Kyberware.Cli.Abuse;
 /// <summary>
 /// Finds the report a short form names in the abuse queue: the ids that end with its hex digits
 /// (<see cref="ShortId.Match{T}"/>), first among the open reports, then, only when none matched, among the
-/// closed ones. Each status read returns only its oldest <see cref="AbuseApi.MaxLimit"/> reports, so a newer
-/// report of a full status cannot be found by its short form; its whole id works without a lookup.
+/// closed ones. The oldest <see cref="AbuseApi.MaxLimit"/> reports of each status are read, so a newer report of a
+/// status with more reports cannot be found by its short form; its whole id works without a lookup.
 /// </summary>
 internal static class ReportLookup
 {
@@ -29,8 +29,8 @@ internal static class ReportLookup
     /// <returns>The report.</returns>
     /// <exception cref="CliException">
     /// Several reports match (exit code <see cref="ExitCodes.Usage"/>, the whole ids listed), none matches (exit
-    /// code <see cref="ExitCodes.NotFound"/>; when a status read was full, the message says that only the listed
-    /// reports were searched), or a read failed as <see cref="ReportReader.ReadAsync"/> describes.
+    /// code <see cref="ExitCodes.NotFound"/>; when a status has more reports, the message says that only a part of the
+    /// reports was searched), or a read failed as <see cref="ReportReader.ReadAsync"/> describes.
     /// </exception>
     public static async Task<AbuseReportDetailResponse> FindAsync(
         ReportReader queue,
@@ -69,9 +69,9 @@ internal static class ReportLookup
 
         List<string> statuses = [.. ReportStatus.All.Where(status => full.Contains(status, StringComparer.Ordinal))];
         throw new CliException(
-            "No abuse report the server lists has an id that ends with " + shortForm + ".",
+            "None of the abuse reports that the CLI reads has an id that ends with " + shortForm + ".",
             ExitCodes.NotFound,
-            "Name the report by its whole id: the server lists only the oldest 200 reports of each status, and the "
-                + AbuseDisplay.JoinWithAnd(statuses) + " reports reach that limit.");
+            "Name the report by its whole id: the CLI reads only the oldest " + DisplayFormat.Count(AbuseApi.MaxLimit)
+                + " reports of each status, and there are more " + AbuseDisplay.JoinWithAnd(statuses) + " reports.");
     }
 }

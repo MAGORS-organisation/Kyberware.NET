@@ -31,7 +31,7 @@ public sealed class ReportReaderTests
     }
 
     [Fact]
-    public async Task The_limit_is_sent_as_given()
+    public async Task A_limit_below_a_page_is_sent_as_given()
     {
         using CliHarness cli = new();
         AbuseFixtures.AnswerReports(cli, AbuseFixtures.ReportsPath);
@@ -95,7 +95,7 @@ public sealed class ReportReaderTests
     }
 
     [Fact]
-    public async Task A_status_whose_answer_reaches_the_limit_is_full()
+    public async Task A_limit_above_a_page_reads_each_status_page_by_page()
     {
         using CliHarness cli = new();
         AbuseFixtures.AnswerReports(
@@ -103,16 +103,46 @@ public sealed class ReportReaderTests
             AbuseFixtures.QueuePath,
             new Dictionary<string, JsonObject[]>(StringComparer.Ordinal)
             {
-                ["new"] = AbuseFixtures.FullPage("new", seed: 1, count: 2),
-                ["triaged"] = AbuseFixtures.FullPage("triaged", seed: 2, count: 1),
-                ["confirmed"] = AbuseFixtures.FullPage("confirmed", seed: 3, count: 3),
+                ["new"] = AbuseFixtures.Many("new", seed: 1, count: 201),
+                ["confirmed"] = AbuseFixtures.Many("confirmed", seed: 3, count: 300),
+            });
+        KyberwareApiClient api = await ApiAsync(cli);
+
+        ReportRead read = await Reader(api).ReadAsync(new ReportSelection(ReportScope.Open, null, 250), TestContext.Current.CancellationToken);
+
+        string cursor = "&cursor=" + Uri.EscapeDataString(AbuseFixtures.QueuePath + "#200");
+        Assert.Equal(
+            [
+                "status=new&limit=200",
+                "status=new&limit=50" + cursor,
+                "status=triaged&limit=200",
+                "status=confirmed&limit=200",
+                "status=confirmed&limit=50" + cursor,
+            ],
+            AbuseFixtures.Queries(cli, AbuseFixtures.QueuePath));
+        Assert.Equal(451, read.Reports.Count);
+        Assert.Equal(["confirmed"], read.FullStatuses.ToArray());
+    }
+
+    [Fact]
+    public async Task Only_a_status_with_more_reports_than_the_limit_is_full()
+    {
+        using CliHarness cli = new();
+        AbuseFixtures.AnswerReports(
+            cli,
+            AbuseFixtures.QueuePath,
+            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal)
+            {
+                ["new"] = AbuseFixtures.Many("new", seed: 1, count: 2),
+                ["triaged"] = AbuseFixtures.Many("triaged", seed: 2, count: 1),
+                ["confirmed"] = AbuseFixtures.Many("confirmed", seed: 3, count: 3),
             });
         KyberwareApiClient api = await ApiAsync(cli);
 
         ReportRead read = await Reader(api).ReadAsync(new ReportSelection(ReportScope.Open, null, 2), TestContext.Current.CancellationToken);
 
-        Assert.Equal(["new", "confirmed"], read.FullStatuses.ToArray());
-        Assert.Equal(6, read.Reports.Count);
+        Assert.Equal(["confirmed"], read.FullStatuses.ToArray());
+        Assert.Equal(5, read.Reports.Count);
     }
 
     [Fact]

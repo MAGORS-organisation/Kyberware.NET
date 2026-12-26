@@ -24,7 +24,7 @@ public sealed class LinkVersionsTests
         """[{"id":"ios","when":{"platform":["ios"]},"then":{"action":"app_or_store","store_url":"https://apps.apple.com/app/id123456789"}},{"id":"default","then":{"action":"web","url":"https://shop.example.com/autumn"}}]""";
 
     [Fact]
-    public async Task The_versions_are_listed_newest_first_with_a_note_about_older_ones()
+    public async Task The_versions_are_listed_newest_first()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -34,14 +34,13 @@ public sealed class LinkVersionsTests
         int exit = await cli.RunAsync("links", "versions", "autumn");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(string.Empty, Assert.Single(cli.RequestsTo(HttpMethod.Get, VersionsPath)).Uri.Query);
+        Assert.Equal("limit=50", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, VersionsPath))));
         string[] lines = cli.StdoutLines;
-        Assert.Equal(5, lines.Length);
+        Assert.Equal(4, lines.Length);
         Assert.Equal(["Version", "Changed", "By", "Note"], Cells(lines[0]));
         Assert.Equal(["5", "2026-11-28 09:30", "567890ab", "Note 5"], Cells(lines[1]));
         Assert.Equal(["4", "2026-11-27 09:30", "567890ab", "Note 4"], Cells(lines[2]));
         Assert.Equal(["3", "2026-11-26 09:30", "567890ab", "-"], Cells(lines[3]));
-        Assert.Equal("· Versions 1 to 2 are older than the server returns.", lines[4]);
         Assert.Empty(cli.StderrLines);
         cli.AssertBearerOnEveryRequest();
         cli.AssertNoSecretLeaked();
@@ -73,17 +72,48 @@ public sealed class LinkVersionsTests
     }
 
     [Fact]
-    public async Task One_older_version_is_named_in_the_singular()
+    public async Task Without_a_limit_the_newest_50_versions_are_shown_and_older_ones_are_named()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerLink(cli);
-        AnswerVersions(cli, 3, 2);
+        cli.AnswerPages(VersionsPath, Newest(51));
 
         int exit = await cli.RunAsync("links", "versions", "autumn");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("· Version 1 is older than the server returns.", cli.StdoutLines[^1]);
+        string[] lines = cli.StdoutLines;
+        Assert.Equal(52, lines.Length);
+        Assert.Equal("51", Cells(lines[1])[0]);
+        Assert.Equal("2", Cells(lines[50])[0]);
+        Assert.Equal("· There are older versions. Show more with --limit, at most 500.", lines[51]);
+        Assert.Empty(cli.StderrLines);
+    }
+
+    [Theory]
+    [InlineData(500, null)]
+    [InlineData(501, "· There are older versions. Show one of them with --version <n>.")]
+    public async Task A_limit_above_a_page_reads_more_than_one_page(int count, string? note)
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        cli.AnswerPages(VersionsPath, Newest(count));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--limit", "500");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        string[] lines = cli.StdoutLines;
+        Assert.Equal(note is null ? 501 : 502, lines.Length);
+        Assert.Equal((count - 499).ToString(CultureInfo.InvariantCulture), Cells(lines[500])[0]);
+        if (note is not null)
+        {
+            Assert.Equal(note, lines[^1]);
+        }
+
+        Assert.Equal(
+            ["limit=200", "limit=200", "limit=100"],
+            cli.RequestsTo(HttpMethod.Get, VersionsPath).Select(request => LinkTestSupport.Query(request).Split('&')[0]).ToArray());
     }
 
     [Fact]
@@ -147,7 +177,7 @@ public sealed class LinkVersionsTests
         int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("limit=500", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, VersionsPath))));
+        Assert.Equal("limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, VersionsPath))));
         Assert.Equal("4", cli.DetailValue("Version"));
         Assert.Equal("2026-11-27 09:30", cli.DetailValue("Changed"));
         Assert.Equal(ActorId, cli.DetailValue("By"));
@@ -204,7 +234,7 @@ public sealed class LinkVersionsTests
     }
 
     [Fact]
-    public async Task A_version_older_than_the_server_returns_is_not_found()
+    public async Task A_version_that_the_link_does_not_have_is_not_found()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -215,8 +245,23 @@ public sealed class LinkVersionsTests
 
         Assert.Equal(ExitCodes.NotFound, exit);
         Assert.Equal(
-            ["✗ Version 2 is older than the newest 3 versions the server returns.", "  `kyberware links versions autumn` lists them."],
+            ["✗ Link go.example.com/autumn has no version 2.", "  `kyberware links versions autumn` lists them."],
             cli.StderrLines);
+    }
+
+    [Fact]
+    public async Task The_first_of_more_than_500_versions_is_found()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        cli.AnswerPages(VersionsPath, Newest(601));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "1");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal("1", cli.DetailValue("Version"));
+        Assert.Equal(4, cli.RequestsTo(HttpMethod.Get, VersionsPath).Count);
     }
 
     [Fact]
@@ -225,9 +270,9 @@ public sealed class LinkVersionsTests
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerLink(cli);
-        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5, Snapshot(SnakeCaseRules)), Version(4)));
+        cli.AnswerPages(VersionsPath, [Version(5, Snapshot(SnakeCaseRules)), Version(4), Version(3)]);
 
-        int exit = await cli.RunAsync("links", "versions", "autumn", "--json");
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--limit", "2", "--json");
 
         Assert.Equal(ExitCodes.Success, exit);
         JsonArray versions = JsonNode.Parse(cli.Stdout)!.AsArray();
@@ -236,7 +281,7 @@ public sealed class LinkVersionsTests
         Assert.Equal(JsonValueKind.String, snapshot["routing_rules"]!.GetValueKind());
         Assert.Equal(SnakeCaseRules, snapshot["routing_rules"]!.GetValue<string>());
         Assert.Equal(7319422148110589953L, snapshot["id"]!.GetValue<long>());
-        Assert.Equal(["· Versions 1 to 3 are older than the server returns."], cli.StderrLines);
+        Assert.Equal(["· There are older versions. Show more with --limit, at most 500."], cli.StderrLines);
     }
 
     [Fact]
@@ -293,12 +338,14 @@ public sealed class LinkVersionsTests
     private static void AnswerVersions(CliHarness cli, params int[] numbers) =>
         cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(numbers.Select(number => Version(number)).ToArray()));
 
+    /// <summary>Every version of a link that was changed often, newest first.</summary>
+    private static JsonObject[] Newest(int count) => [.. Enumerable.Range(1, count).Reverse().Select(number => Version(number))];
+
     /// <summary>The answer of the version list.</summary>
     private static string Versions(params JsonObject[] versions) =>
         new JsonObject
         {
             ["items"] = new JsonArray(versions.Select(version => (JsonNode?)version).ToArray()),
-            ["total"] = versions.Length,
         }.ToJsonString();
 
     /// <summary>

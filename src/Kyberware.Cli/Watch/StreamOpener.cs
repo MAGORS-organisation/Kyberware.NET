@@ -8,7 +8,7 @@ namespace Kyberware.Cli.Watch;
 
 /// <summary>
 /// Opens a connection of the live statistics stream: <c>GET /api/v1/analytics/stream</c> with <c>from</c>,
-/// <c>intervalSeconds</c> and the filters, never <c>to</c>, so the server moves the window with its own clock.
+/// <c>interval_seconds</c> and the filters, never <c>to</c>, so the server moves the window with its own clock.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -30,7 +30,7 @@ internal static class StreamOpener
     public const string EventStreamMediaType = "text/event-stream";
 
     /// <summary>The query name of the server's poll interval.</summary>
-    public const string IntervalSeconds = "intervalSeconds";
+    public const string IntervalSeconds = "interval_seconds";
 
     /// <summary>The query name of the start of the window.</summary>
     public const string From = "from";
@@ -112,7 +112,7 @@ internal static class StreamOpener
 
     /// <summary>
     /// The query of a connection: <c>from</c> (the start of the window by the server's clock, UTC to the second),
-    /// <c>intervalSeconds</c>, then the filters (<see cref="AnalyticsFilter.ToQuery"/> without a window); never <c>to</c>.
+    /// <c>interval_seconds</c>, then the filters (<see cref="AnalyticsFilter.ToQuery"/> without a window); never <c>to</c>.
     /// </summary>
     /// <param name="settings">The window, interval and filters.</param>
     /// <param name="serverNow">The server's time now, as the local clock and the clock difference say.</param>

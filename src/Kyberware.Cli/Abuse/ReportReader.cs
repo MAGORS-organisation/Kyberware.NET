@@ -7,8 +7,8 @@ namespace Kyberware.Cli.Abuse;
 
 /// <summary>
 /// Reads one of the report lists (<see cref="AbuseApi.TenantReports"/> or <see cref="AbuseApi.TriageQueue"/>)
-/// status by status: the server lists the oldest reports first, at most <see cref="AbuseApi.MaxLimit"/> per
-/// request and without a cursor, so an unfiltered list would hide the newest open reports behind old closed ones.
+/// status by status: the server lists the oldest reports first, so with one limit for all statuses the old closed
+/// reports would hide the newest open ones.
 /// </summary>
 internal sealed class ReportReader
 {
@@ -37,13 +37,13 @@ internal sealed class ReportReader
     }
 
     /// <summary>
-    /// Reads the statuses of a selection in order, one <c>GET &lt;path&gt;?status=&lt;s&gt;&amp;limit=&lt;n&gt;</c>
-    /// each (a 429 is waited out), and merges the answers: each report once (the first one read wins, as a
-    /// report can change status between two requests), oldest first, then by id.
+    /// Reads the statuses of a selection in order, each with <c>GET &lt;path&gt;?status=&lt;s&gt;</c> (a 429 is waited
+    /// out), and merges the reports: each report once (the first one read wins, as a report can change status between two
+    /// requests), oldest first, then by id.
     /// </summary>
     /// <param name="selection">The statuses and the cap per status.</param>
     /// <param name="cancellationToken">Cancels the requests.</param>
-    /// <returns>The reports and the statuses whose answer was full.</returns>
+    /// <returns>The reports and the statuses that have more of them.</returns>
     /// <exception cref="CliException">
     /// The key may not read the list (the refusal given to the constructor, exit code
     /// <see cref="ExitCodes.Unauthorized"/>), or the server refused the query (exit code
@@ -54,25 +54,19 @@ internal sealed class ReportReader
     {
         ArgumentNullException.ThrowIfNull(selection);
 
-        string limit = selection.Limit.ToString(CultureInfo.InvariantCulture);
         List<AbuseReportDetailResponse> reports = [];
         HashSet<Guid> seen = [];
         List<string> full = [];
         foreach (string status in selection.Statuses)
         {
-            Dictionary<string, string?> query = new(StringComparer.Ordinal)
-            {
-                [AbuseApi.Status] = status,
-                [AbuseApi.Limit] = limit,
-            };
-
-            PagedResponse<AbuseReportDetailResponse> page;
+            ApiList<AbuseReportDetailResponse> list;
             try
             {
-                page = await _api.GetAsync<PagedResponse<AbuseReportDetailResponse>>(
+                list = await _api.GetListAsync<AbuseReportDetailResponse>(
                     _path,
-                    query,
+                    new Dictionary<string, string?>(StringComparer.Ordinal) { [AbuseApi.Status] = status },
                     cancellationToken,
+                    most: selection.Limit,
                     retryOnRateLimit: true);
             }
             catch (KyberwareApiException ex) when (ex.StatusCode == 403)
@@ -84,13 +78,12 @@ internal sealed class ReportReader
                 throw ProblemTranslator.WithInformativeDetail(ex);
             }
 
-            IReadOnlyList<AbuseReportDetailResponse> items = page.Items ?? [];
-            if (items.Count >= selection.Limit)
+            if (list.HasMore)
             {
                 full.Add(status);
             }
 
-            foreach (AbuseReportDetailResponse report in items)
+            foreach (AbuseReportDetailResponse report in list.Items)
             {
                 if (report is not null && seen.Add(report.Id))
                 {

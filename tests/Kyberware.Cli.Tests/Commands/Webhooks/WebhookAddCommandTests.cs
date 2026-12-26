@@ -103,7 +103,7 @@ public sealed class WebhookAddCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal([HttpMethod.Get, HttpMethod.Post], cli.Requests.Select(request => request.Method).ToArray());
         CapturedRequest read = cli.Requests[0];
-        Assert.Equal("?onlyActive=true", read.Uri.Query);
+        Assert.Equal("?limit=200", read.Uri.Query);
         Assert.False(read.Headers.ContainsKey("Idempotency-Key"));
     }
 
@@ -644,7 +644,7 @@ public sealed class WebhookAddCommandTests
     private static HttpResponseMessage QuotaResponse() =>
         CliHarness.ProblemResponse(
             HttpStatusCode.Conflict,
-            "rate-limited",
+            "quota-exceeded",
             "This tenant has the configured maximum of 20 active webhook subscriptions.");
 
     private static void AssertBody(string expected, CapturedRequest request)

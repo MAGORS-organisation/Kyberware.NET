@@ -83,19 +83,19 @@ public sealed class SetupFlowTests
         Assert.Equal(
             [
                 "GET /api/v1/tenants/me",
-                "GET /api/v1/domains",
-                "GET /api/v1/apps",
-                "GET /api/v1/links?includeArchived=true&limit=2",
-                "GET /api/v1/domains",
+                "GET /api/v1/domains?limit=200",
+                "GET /api/v1/apps?limit=200",
+                "GET /api/v1/links?include_quarantined=true&limit=2",
+                "GET /api/v1/domains?limit=200",
                 "POST /api/v1/domains",
                 "POST " + WorkspaceFixtures.VerifyOwnershipPath(),
                 "POST /api/v1/apps",
                 "POST /api/v1/links",
                 "GET /api/v1/tenants/me",
-                "GET /api/v1/domains",
-                "GET /api/v1/apps",
-                "GET /api/v1/links?includeArchived=true&limit=2",
-                "GET " + WorkspaceFixtures.SdkKeysPath(),
+                "GET /api/v1/domains?limit=200",
+                "GET /api/v1/apps?limit=200",
+                "GET /api/v1/links?include_quarantined=true&limit=2",
+                "GET " + WorkspaceFixtures.SdkKeysPath() + "?limit=200",
             ],
             workspace.RequestLines());
         List<CapturedRequest> writes = workspace.Writes();

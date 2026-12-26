@@ -161,24 +161,6 @@ public sealed class WorkspacesEditTests
         Assert.Empty(cli.RequestsTo(HttpMethod.Patch, AcmePath));
     }
 
-    [Fact]
-    public async Task An_unknown_slug_in_a_list_at_the_cap_says_to_name_newer_workspaces_by_id()
-    {
-        using CliHarness cli = new();
-        await cli.SeedSignedInAsync();
-        WorkspaceJson.AnswerList(cli, WorkspaceJson.Many(500));
-
-        int exit = await cli.RunAsync("workspaces", "edit", "acme", "--name", "x");
-
-        Assert.Equal(ExitCodes.NotFound, exit);
-        Assert.Equal(
-            [
-                "✗ There is no workspace acme on this server.",
-                WorkspaceJson.ListHint + " The server lists only its 500 oldest workspaces; name a newer one by its id.",
-            ],
-            cli.StderrLines);
-    }
-
     [Theory]
     [InlineData("")]
     [InlineData("  ")]

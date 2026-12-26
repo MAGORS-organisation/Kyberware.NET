@@ -9,24 +9,25 @@ namespace Kyberware.Cli.Commands.Webhooks.Deliveries;
 
 /// <summary>
 /// Sends the given-up deliveries of the active webhooks again in batches
-/// (<c>POST /api/v1/webhooks/deliveries/replay-dead?limit=&lt;n&gt;[&amp;subscriptionId=&lt;id&gt;]</c>), until a batch
+/// (<c>POST /api/v1/webhooks/deliveries/replay-dead?limit=&lt;n&gt;[&amp;subscription_id=&lt;id&gt;]</c>), until a batch
 /// sends nothing, the limit is reached, a batch repeats a delivery of this run, or a batch fails.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The server clamps every batch to <c>min(MaxDeliveryPageSize, 500)</c>, which may be configured below 100, so a
-/// batch shorter than asked does not mean that nothing is left: only an empty batch ends the run as
-/// <see cref="DeadReplayStop.Drained"/>, which costs one empty request per run.
+/// Only an empty batch ends the run as <see cref="DeadReplayStop.Drained"/>, which costs one empty request per run. A
+/// batch shorter than asked does not mean that nothing is left: without <c>--webhook</c> the command reads nothing before
+/// it writes, and a server from before <c>1.0.0-b1</c> sends at most 100 deliveries again per request by default,
+/// whatever the request asks for.
 /// </para>
 /// <para>
-/// Every batch is a logical request of its own with a fresh idempotency key; it keeps the full retry policy,
-/// because a repeated batch only queues the next given-up deliveries.
+/// Every batch is a logical request of its own with a fresh idempotency key. It is sent again only after a 429
+/// (<see cref="WriteReplay.NotProcessedOnly"/>): the answer names the deliveries, and a second request would queue others.
 /// </para>
 /// </remarks>
 internal sealed class DeadDeliveryReplayer
 {
-    /// <summary>The most deliveries one batch asks for.</summary>
-    public const int BatchSize = WebhookApi.MaxDeliveries;
+    /// <summary>The most deliveries one batch asks for, which is also the most the server accepts.</summary>
+    public const int BatchSize = PageLimits.Max;
 
     /// <summary>The API client.</summary>
     private readonly KyberwareApiClient _api;
@@ -124,7 +125,7 @@ internal sealed class DeadDeliveryReplayer
     /// </summary>
     /// <param name="size">The most deliveries the batch asks for.</param>
     /// <param name="webhookId">The webhook, or <see langword="null"/> for every active webhook.</param>
-    /// <returns>The path, for example <c>/api/v1/webhooks/deliveries/replay-dead?limit=100</c>.</returns>
+    /// <returns>The path, for example <c>/api/v1/webhooks/deliveries/replay-dead?limit=200</c>.</returns>
     internal static string PathOf(int size, Guid? webhookId)
     {
         string path = WebhookApi.ReplayDead + "?" + WebhookApi.Limit + "=" + size.ToString(CultureInfo.InvariantCulture);

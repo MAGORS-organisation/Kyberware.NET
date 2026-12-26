@@ -14,6 +14,6 @@ public sealed class ApiKeyApiTests
         Assert.Equal(
             WorkspaceFixtures.ApiKeyPath(WorkspaceFixtures.NewKeyId),
             ApiKeyApi.ApiKey(Guid.Parse(WorkspaceFixtures.NewKeyId.ToUpperInvariant())));
-        Assert.Equal("includeRevoked", ApiKeyApi.IncludeRevoked);
+        Assert.Equal("include_revoked", ApiKeyApi.IncludeRevoked);
     }
 }

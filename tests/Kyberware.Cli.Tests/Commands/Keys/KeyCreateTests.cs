@@ -269,7 +269,7 @@ public sealed class KeyCreateTests
             cli.StdoutLines);
         Assert.Equal([CopyWarning], cli.StderrLines);
         CapturedRequest readBack = Assert.Single(cli.RequestsTo(HttpMethod.Get, KeyTestSupport.KeysPath));
-        Assert.Equal(string.Empty, readBack.Uri.Query);
+        Assert.Equal(KeyTestSupport.ListQuery, readBack.Uri.Query);
         KeyTestSupport.AssertNoIdempotencyKey(readBack);
         cli.AssertSecretShownOnce(WorkspaceFixtures.NewKeySecret);
     }

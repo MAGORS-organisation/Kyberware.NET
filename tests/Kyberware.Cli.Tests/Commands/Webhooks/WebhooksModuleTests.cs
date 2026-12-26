@@ -64,7 +64,7 @@ public sealed class WebhooksModuleTests
             "Show only the deliveries in this state: failed (given up or retrying), given-up, retrying, waiting or delivered.",
             OptionOf(list, "--status").Description);
         Assert.Equal(
-            "Read this many of the newest deliveries, from 1 to 100; the other options filter them. Default: 100.",
+            "Read this many of the newest deliveries, from 1 to 10000; the other options filter them. Default: 100.",
             OptionOf(list, "--limit").Description);
         Assert.Equal("Include the deliveries of removed webhooks.", OptionOf(list, "--all").Description);
         Assert.Equal(

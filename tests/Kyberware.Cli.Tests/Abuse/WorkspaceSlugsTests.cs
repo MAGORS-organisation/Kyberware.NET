@@ -28,7 +28,7 @@ public sealed class WorkspaceSlugsTests
         CapturedRequest request = Assert.Single(cli.Requests);
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal(AbuseFixtures.TenantsPath, request.Uri.AbsolutePath);
-        Assert.Equal("?includeDeleted=true", request.Uri.Query);
+        Assert.Equal("?include_deleted=true&limit=200", request.Uri.Query);
     }
 
     [Theory]

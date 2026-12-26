@@ -122,7 +122,7 @@ internal sealed class DomainResolver
         {
             return await _api.GetAsync<DomainResponse>(DomainApi.Domain(id), null, cancellationToken, _retryOnRateLimit);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw new CliException(
                 "There is no domain with the id " + id.ToString("D", CultureInfo.InvariantCulture) + ".",

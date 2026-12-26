@@ -122,7 +122,7 @@ internal static class WatchTexts
 
     /// <summary>The note of the webhooks row when the API returned a full page of deliveries.</summary>
     public static readonly string NewestNote =
-        string.Create(CultureInfo.InvariantCulture, $"of the newest {WebhookApi.MaxDeliveries}");
+        string.Create(CultureInfo.InvariantCulture, $"of the newest {WebhookApi.NewestDeliveries}");
 
     /// <summary>The heading of the delivery lines.</summary>
     public const string RecentDeliveries = "Recent deliveries";
