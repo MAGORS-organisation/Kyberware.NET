@@ -1,10 +1,12 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using Kyberware.Analytics.Postgres;
 using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
 
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Analytics;
 
@@ -29,9 +31,10 @@ public static class GetAnalytics
     /// <summary>
     /// Handles the time series report.
     /// </summary>
+    /// <param name="report">The period and the filters.</param>
+    /// <param name="grain">The bucket size: <c>hour</c>, <c>day</c>, <c>week</c> or <c>month</c>. Default: <c>day</c>.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
-    /// <param name="options">Analytics options, for the row bound.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the buckets and the totals, or a problem document.</returns>
@@ -42,19 +45,16 @@ public static class GetAnalytics
     /// requests would triple the work to produce numbers that have to line up anyway.
     /// </remarks>
     public static async Task<IResult> TimeSeriesAsync(
+        [AsParameters] ReportQuery report,
+        [FromQuery(Name = "grain")] string? grain,
         HttpContext context,
         IClickAnalyticsStore store,
-        IOptionsMonitor<AnalyticsOptions> options,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(options);
 
-        AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(
-            context,
-            timeProvider,
-            options.CurrentValue.MaxBreakdownRows);
+        AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(report, context, timeProvider, grain);
 
         if (binding.Query is not { } query)
         {
@@ -78,23 +78,24 @@ public static class GetAnalytics
     /// Handles a dimensional breakdown.
     /// </summary>
     /// <param name="dimension">Dimension to group by, from the allowlist.</param>
+    /// <param name="report">The period and the filters.</param>
+    /// <param name="limit">The most rows.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
-    /// <param name="options">Analytics options, for the row bound.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the rows, or a problem document.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> BreakdownAsync(
-        string? dimension,
+        [AsParameters] ReportQuery report,
+        [FromQuery(Name = "dimension")] string? dimension,
+        [FromQuery(Name = "limit"), Range(1, AnalyticsLimits.MaxBreakdownRows), DefaultValue(AnalyticsLimits.DefaultBreakdownRows)] int? limit,
         HttpContext context,
         IClickAnalyticsStore store,
-        IOptionsMonitor<AnalyticsOptions> options,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(options);
 
         if (!AnalyticsQueryBinder.TryResolveDimension(dimension, out string resolved, out IResult? problem))
         {
@@ -102,9 +103,10 @@ public static class GetAnalytics
         }
 
         AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(
+            report,
             context,
             timeProvider,
-            options.CurrentValue.MaxBreakdownRows);
+            limit: limit ?? AnalyticsLimits.DefaultBreakdownRows);
 
         if (binding.Query is not { } query)
         {
@@ -125,27 +127,23 @@ public static class GetAnalytics
     /// <summary>
     /// Handles the funnel report: clicks to installs to attributed installs to conversions.
     /// </summary>
+    /// <param name="report">The period and the filters.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
-    /// <param name="options">Analytics options.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the summary, or a problem document.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> FunnelAsync(
+        [AsParameters] ReportQuery report,
         HttpContext context,
         IClickAnalyticsStore store,
-        IOptionsMonitor<AnalyticsOptions> options,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(options);
 
-        AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(
-            context,
-            timeProvider,
-            options.CurrentValue.MaxBreakdownRows);
+        AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(report, context, timeProvider);
 
         if (binding.Query is not { } query)
         {
@@ -161,27 +159,34 @@ public static class GetAnalytics
     /// Handles the attribution quality report — the deterministic, probabilistic and unmatched
     /// split with the mean confidence of the guesses.
     /// </summary>
+    /// <param name="from">Start of the period. Default: 30 days before the end.</param>
+    /// <param name="to">End of the period, which is not in it. Default: now.</param>
+    /// <param name="linkId">Only this short link.</param>
+    /// <param name="campaignId">Only the short links of this campaign.</param>
+    /// <param name="platform">Only this platform.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
-    /// <param name="options">Analytics options.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the split, or a problem document.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> AttributionQualityAsync(
+        [FromQuery(Name = "from")] DateTimeOffset? from,
+        [FromQuery(Name = "to")] DateTimeOffset? to,
+        [FromQuery(Name = "link_id")] string? linkId,
+        [FromQuery(Name = "campaign_id")] Guid? campaignId,
+        [FromQuery(Name = "platform")] string? platform,
         HttpContext context,
         IClickAnalyticsStore store,
-        IOptionsMonitor<AnalyticsOptions> options,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(options);
 
         AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(
+            new ReportQuery(from, to, linkId, campaignId, null, platform, null),
             context,
-            timeProvider,
-            options.CurrentValue.MaxBreakdownRows);
+            timeProvider);
 
         if (binding.Query is not { } query)
         {

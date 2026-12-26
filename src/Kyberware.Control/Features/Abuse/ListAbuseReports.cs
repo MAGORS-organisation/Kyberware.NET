@@ -7,7 +7,7 @@ using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Abuse;
 
@@ -23,28 +23,22 @@ namespace Kyberware.Control.Features.Abuse;
 /// </remarks>
 public static class ListAbuseReports
 {
-    /// <summary>Default page size when the caller does not ask for one.</summary>
-    private const int DefaultLimit = 50;
-
     /// <summary>Lists the reports filed against the calling tenant's links.</summary>
     /// <param name="status">Restrict to one status, or <see langword="null"/> for all.</param>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="reports">Report storage.</param>
     /// <param name="tenantContext">The tenant in scope.</param>
-    /// <param name="options">Abuse options, read for the page size cap.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The reports, oldest first.</returns>
     public static async Task<IResult> HandleTenantAsync(
-        string? status,
-        int? limit,
+        [FromQuery(Name = "status")] string? status,
+        [AsParameters] PageQuery page,
         AbuseRepository reports,
         ITenantContext tenantContext,
-        IOptionsMonitor<AbuseOptions> options,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reports);
         ArgumentNullException.ThrowIfNull(tenantContext);
-        ArgumentNullException.ThrowIfNull(options);
 
         if (tenantContext.TenantId is null)
         {
@@ -52,71 +46,55 @@ public static class ListAbuseReports
                 "This endpoint is scoped to a tenant and the request established none.");
         }
 
-        if (!TryReadPage(status, limit, options.CurrentValue, out int pageSize, out IResult failure))
+        if (!TryReadStatus(status, out string? normalized, out IResult failure))
         {
             return failure;
         }
 
-        IReadOnlyList<AbuseReport> rows = await reports.ListAsync(status, pageSize, cancellationToken);
-
-        return TypedResults.Ok(new PagedResponse<AbuseReportDetailResponse>
-        {
-            Items = Project(rows),
-            Total = rows.Count,
-        });
+        return TypedResults.Ok((await reports.ListAsync(normalized, page.Request, cancellationToken)).Map(Project));
     }
 
     /// <summary>Lists the instance operator's triage queue across every tenant.</summary>
     /// <param name="status">Restrict to one status, or <see langword="null"/> for all.</param>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="reports">Report storage.</param>
-    /// <param name="options">Abuse options, read for the page size cap.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The reports, oldest first — the reaction target runs from submission.</returns>
     public static async Task<IResult> HandleTriageAsync(
-        string? status,
-        int? limit,
+        [FromQuery(Name = "status")] string? status,
+        [AsParameters] PageQuery page,
         AbuseRepository reports,
-        IOptionsMonitor<AbuseOptions> options,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reports);
-        ArgumentNullException.ThrowIfNull(options);
 
-        if (!TryReadPage(status, limit, options.CurrentValue, out int pageSize, out IResult failure))
+        if (!TryReadStatus(status, out string? normalized, out IResult failure))
         {
             return failure;
         }
 
-        IReadOnlyList<AbuseReport> rows =
-            await reports.ListForTriageAsync(status, pageSize, cancellationToken);
-
-        return TypedResults.Ok(new PagedResponse<AbuseReportDetailResponse>
-        {
-            Items = Project(rows),
-            Total = rows.Count,
-        });
+        return TypedResults.Ok(
+            (await reports.ListForTriageAsync(normalized, page.Request, cancellationToken)).Map(Project));
     }
 
-    /// <summary>Validates the paging and filtering parameters.</summary>
-    /// <param name="status">The requested status filter.</param>
-    /// <param name="limit">The requested page size.</param>
-    /// <param name="options">Abuse options.</param>
-    /// <param name="pageSize">The page size to apply.</param>
-    /// <param name="failure">The problem document when validation failed.</param>
-    /// <returns><see langword="true"/> when the parameters are usable.</returns>
-    private static bool TryReadPage(
-        string? status,
-        int? limit,
-        AbuseOptions options,
-        out int pageSize,
-        out IResult failure)
+    /// <summary>Reads the status filter.</summary>
+    /// <param name="status">The requested status.</param>
+    /// <param name="normalized">The status as it is stored, or <see langword="null"/> for all.</param>
+    /// <param name="failure">The problem document when there is no such status.</param>
+    /// <returns><see langword="true"/> when the filter is usable.</returns>
+    private static bool TryReadStatus(string? status, out string? normalized, out IResult failure)
     {
-        pageSize = Math.Clamp(limit ?? DefaultLimit, 1, options.MaxTriagePageSize);
+        normalized = null;
 
         if (!string.IsNullOrWhiteSpace(status)
-            && !AbuseReasonNames.TryNormalizeClosingStatus(status, out _)
-            && !string.Equals(status, AbuseReasonNames.StatusNew, StringComparison.Ordinal))
+            && !AbuseReasonNames.TryNormalizeClosingStatus(status, out normalized))
+        {
+            normalized = string.Equals(status.Trim(), AbuseReasonNames.StatusNew, StringComparison.OrdinalIgnoreCase)
+                ? AbuseReasonNames.StatusNew
+                : null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(status) && normalized is null)
         {
             failure = KyberwareProblemResults.ValidationFailed(
                 "The status filter is not a known report status.",
@@ -138,30 +116,20 @@ public static class ListAbuseReports
         return true;
     }
 
-    /// <summary>Renders stored reports for an operator.</summary>
-    /// <param name="rows">The stored reports.</param>
-    /// <returns>The rendered rows.</returns>
-    private static List<AbuseReportDetailResponse> Project(IReadOnlyList<AbuseReport> rows)
+    /// <summary>Renders a stored report for an operator.</summary>
+    /// <param name="row">The stored report.</param>
+    /// <returns>The item of the answer.</returns>
+    private static AbuseReportDetailResponse Project(AbuseReport row) => new()
     {
-        List<AbuseReportDetailResponse> items = new(rows.Count);
-
-        foreach (AbuseReport row in rows)
-        {
-            items.Add(new AbuseReportDetailResponse
-            {
-                Id = row.Id,
-                TenantId = row.TenantId,
-                LinkId = row.LinkId.ToString(CultureInfo.InvariantCulture),
-                Reason = row.Reason,
-                Details = row.Details,
-                Status = row.Status,
-                HasReporterContact = row.ReporterEmailHash is { Length: > 0 },
-                CreatedAt = row.CreatedAt,
-                ResolvedAt = row.ResolvedAt,
-                ResolutionNote = row.ResolutionNote,
-            });
-        }
-
-        return items;
-    }
+        Id = row.Id,
+        TenantId = row.TenantId,
+        LinkId = row.LinkId.ToString(CultureInfo.InvariantCulture),
+        Reason = row.Reason,
+        Details = row.Details,
+        Status = row.Status,
+        HasReporterContact = row.ReporterEmailHash is { Length: > 0 },
+        CreatedAt = row.CreatedAt,
+        ResolvedAt = row.ResolvedAt,
+        ResolutionNote = row.ResolutionNote,
+    };
 }

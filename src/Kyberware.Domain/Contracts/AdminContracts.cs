@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 using System.Collections.ObjectModel;
 
 namespace Kyberware.Domain.Contracts;
@@ -49,7 +51,8 @@ public sealed record CreateApiKeyRequest
     public required string Role { get; init; }
 
     /// <summary>Optional narrower scopes within the role.</summary>
-    public IReadOnlyList<string> Scopes { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<string> Scopes { get; init => field = value ?? []; } = [];
 
     /// <summary>Expiry instant. Keys without one never expire, which is discouraged.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
@@ -213,6 +216,7 @@ public sealed record WebhookPayload
 }
 
 /// <summary>Body of <c>POST /api/v1/abuse-reports</c>. Public and rate limited.</summary>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 public sealed record CreateAbuseReportRequest
 {
     /// <summary>The reported short URL.</summary>

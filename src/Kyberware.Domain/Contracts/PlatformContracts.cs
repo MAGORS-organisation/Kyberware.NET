@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 using System.Text.Json.Serialization;
 
 namespace Kyberware.Domain.Contracts;
@@ -122,7 +124,8 @@ public sealed record CreateAppRequest
 
     /// <summary>SHA-256 signing certificate fingerprints. On Android these must come from Play
     /// Console App signing, not from the local upload keystore.</summary>
-    public IReadOnlyList<string> CertFingerprints { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<string> CertFingerprints { get; init => field = value ?? []; } = [];
 
     /// <summary>Optional Google Play App Signing SHA-256 certificate fingerprints published alongside
     /// <see cref="CertFingerprints"/> in <c>assetlinks.json</c>.</summary>

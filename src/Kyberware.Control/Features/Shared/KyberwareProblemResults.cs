@@ -1,8 +1,8 @@
 using Kyberware.Domain.Contracts;
 
+using Kyberware.Control.Infrastructure;
+
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.Control.Features.Shared;
 
@@ -31,19 +31,7 @@ internal static class KyberwareProblemResults
     /// <returns>The result.</returns>
     internal static IResult ValidationFailed(
         string detail,
-        IReadOnlyDictionary<string, string[]>? errors = null)
-    {
-        Dictionary<string, object?>? extensions = errors is null || errors.Count == 0
-            ? null
-            : new Dictionary<string, object?>(StringComparer.Ordinal) { ["errors"] = errors };
-
-        return Create(
-            StatusCodes.Status400BadRequest,
-            ProblemCodes.ValidationFailed,
-            "The request failed validation.",
-            detail,
-            extensions);
-    }
+        IReadOnlyDictionary<string, string[]> errors) => KyberwareProblem.Validation(errors, detail);
 
     /// <summary>Answers 401 when no usable credential established a tenant.</summary>
     /// <param name="detail">What the caller has to supply.</param>
@@ -63,7 +51,7 @@ internal static class KyberwareProblemResults
     /// <returns>The result.</returns>
     internal static IResult NotFound(string detail) => Create(
         StatusCodes.Status404NotFound,
-        ProblemCodes.Base + "not-found",
+        ProblemCodes.NotFound,
         "The resource does not exist.",
         detail);
 
@@ -100,56 +88,6 @@ internal static class KyberwareProblemResults
         string? detail = null,
         IDictionary<string, object?>? extensions = null)
     {
-        ProblemDetails details = new()
-        {
-            Status = status,
-            Type = type,
-            Title = title,
-            Detail = detail,
-        };
-
-        if (extensions is not null)
-        {
-            foreach (KeyValuePair<string, object?> extension in extensions)
-            {
-                details.Extensions[extension.Key] = extension.Value;
-            }
-        }
-
-        return new ProblemDocumentResult(details);
-    }
-
-    /// <summary>An <see cref="IResult"/> that prefers the host's problem details writer.</summary>
-    private sealed class ProblemDocumentResult : IResult
-    {
-        private readonly ProblemDetails _details;
-
-        internal ProblemDocumentResult(ProblemDetails details) => _details = details;
-
-        public async Task ExecuteAsync(HttpContext httpContext)
-        {
-            ArgumentNullException.ThrowIfNull(httpContext);
-
-            httpContext.Response.StatusCode = _details.Status ?? StatusCodes.Status500InternalServerError;
-
-            IProblemDetailsService? service =
-                httpContext.RequestServices.GetService<IProblemDetailsService>();
-
-            if (service is not null)
-            {
-                ProblemDetailsContext context = new()
-                {
-                    HttpContext = httpContext,
-                    ProblemDetails = _details,
-                };
-
-                if (await service.TryWriteAsync(context))
-                {
-                    return;
-                }
-            }
-
-            await Results.Problem(_details).ExecuteAsync(httpContext);
-        }
+        return KyberwareProblem.Create(status, type, title, detail, extensions?.AsReadOnly());
     }
 }

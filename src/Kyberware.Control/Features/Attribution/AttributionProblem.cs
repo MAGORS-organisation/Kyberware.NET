@@ -96,7 +96,7 @@ public static class AttributionProblem
     /// <returns>A 413 problem document.</returns>
     public static IResult PayloadTooLarge(int maximumBytes) => new ProblemResult(
         HttpStatusCode.RequestEntityTooLarge,
-        ProblemCodes.ValidationFailed,
+        ProblemCodes.PayloadTooLarge,
         "Payload too large",
         string.Create(
             CultureInfo.InvariantCulture,

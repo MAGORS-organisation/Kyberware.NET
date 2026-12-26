@@ -125,7 +125,7 @@ public static class BulkCreateLinks
                         new BulkLinkResult
                         {
                             Ok = false,
-                            Error = ProblemCodes.RateLimited,
+                            Error = ProblemCodes.PayloadTooLarge,
                             Detail = string.Create(
                                 CultureInfo.InvariantCulture,
                                 $"The batch exceeds the maximum of {maxRows} rows. "
@@ -172,7 +172,7 @@ public static class BulkCreateLinks
                         {
                             Ok = false,
                             Error = ProblemCodes.ValidationFailed,
-                            Detail = exception.Message,
+                            Detail = BodyErrors.Describe(exception),
                         },
                         cancellationToken);
 

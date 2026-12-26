@@ -104,7 +104,7 @@ public static class KyberwareProblem
     public static IResult NotFound(string detail) =>
         Create(
             StatusCodes.Status404NotFound,
-            ProblemCodes.Base + "not-found",
+            ProblemCodes.NotFound,
             "The requested resource does not exist.",
             detail);
 
@@ -169,6 +169,72 @@ public static class KyberwareProblem
             },
             retryAfterSeconds);
 
+    /// <summary>The document of a status that has no document yet.</summary>
+    /// <param name="status">The HTTP status code.</param>
+    /// <returns>A result that writes the document.</returns>
+    internal static IResult ForStatus(int status) => new KyberwareProblemResult(new ProblemDetails { Status = status });
+
+    /// <summary>Makes each document the same, also one that the framework made.</summary>
+    /// <param name="http">The request.</param>
+    /// <param name="problem">The document, before it is written.</param>
+    internal static void Complete(HttpContext http, ProblemDetails problem)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(problem);
+
+        // The trace identifier is what turns "it returned 500" into a log query. Nothing else is added: a caller
+        // without a credential can get this document, so it has no header value and no address.
+        problem.Extensions.Remove("traceId");
+        problem.Extensions["trace_id"] = http.TraceIdentifier;
+
+        if (problem.Type?.StartsWith(ProblemCodes.Base, StringComparison.Ordinal) == true)
+        {
+            return;
+        }
+
+        int status = problem.Status ?? http.Response.StatusCode;
+        (problem.Type, problem.Title, problem.Detail) = Default(status);
+
+        if (status == StatusCodes.Status400BadRequest)
+        {
+            Dictionary<string, string[]> errors = BodyErrors.From(problem);
+
+            if (problem is HttpValidationProblemDetails validation)
+            {
+                validation.Errors = errors;
+            }
+            else
+            {
+                problem.Extensions[ErrorsExtension] = errors;
+            }
+        }
+    }
+
+    private static (string Type, string Title, string? Detail) Default(int status) => status switch
+    {
+        StatusCodes.Status400BadRequest =>
+            (ProblemCodes.ValidationFailed, "The request failed validation.", null),
+        StatusCodes.Status401Unauthorized =>
+            (ProblemCodes.Unauthorized, "Unauthorized", null),
+        StatusCodes.Status403Forbidden =>
+            (ProblemCodes.Forbidden, "Forbidden", null),
+        StatusCodes.Status404NotFound =>
+            (ProblemCodes.NotFound, "Not Found", null),
+        StatusCodes.Status405MethodNotAllowed =>
+            (ProblemCodes.MethodNotAllowed, "Method Not Allowed", "The Allow header has the methods that this path accepts."),
+        StatusCodes.Status413PayloadTooLarge =>
+            (ProblemCodes.PayloadTooLarge, "Content Too Large", "The body is larger than this route accepts."),
+        StatusCodes.Status415UnsupportedMediaType =>
+            (ProblemCodes.UnsupportedMediaType, "Unsupported Media Type", "Send the body with a Content-Type that this route accepts."),
+        StatusCodes.Status429TooManyRequests =>
+            (ProblemCodes.RateLimited, "Too Many Requests", null),
+        StatusCodes.Status503ServiceUnavailable =>
+            (ProblemCodes.DependencyUnavailable, "Service Unavailable", null),
+        >= StatusCodes.Status500InternalServerError =>
+            (ProblemCodes.InternalError, "Internal Server Error", "The request was not completed. trace_id finds the cause in the log of the server."),
+        _ => ("about:blank", Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status), null),
+    };
+
     /// <summary>
     /// A problem document written through <see cref="IProblemDetailsService"/>.
     /// </summary>
@@ -218,6 +284,7 @@ public static class KyberwareProblem
 
             // No registered writer accepted the request — a browser asking for HTML, typically. The
             // document is still the most useful thing to return, so it is written directly.
+            Complete(httpContext, _details);
             httpContext.Response.ContentType = ContentType;
             await httpContext.Response.WriteAsJsonAsync(
                 _details,

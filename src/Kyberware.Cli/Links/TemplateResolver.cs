@@ -47,12 +47,11 @@ internal sealed class TemplateResolver
     {
         if (_templates is null)
         {
-            PagedResponse<LinkTemplateResponse> page = await _api.GetAsync<PagedResponse<LinkTemplateResponse>>(
+            _templates = (await _api.GetListAsync<LinkTemplateResponse>(
                 LinkApi.Templates,
                 null,
                 cancellationToken,
-                _retryOnRateLimit);
-            _templates = page.Items;
+                retryOnRateLimit: _retryOnRateLimit)).Items;
         }
 
         return _templates;

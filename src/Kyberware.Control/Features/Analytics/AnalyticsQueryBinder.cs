@@ -56,27 +56,34 @@ public static class AnalyticsQueryBinder
     /// <summary>Default window applied when the caller supplies neither bound.</summary>
     public const int DefaultWindowDays = 30;
 
+    /// <summary>The platforms that a report can name.</summary>
+    private static readonly string[] Platforms = ["ios", "android", "desktop", "other", "bot", "unknown"];
+
     /// <summary>
     /// Binds a query.
     /// </summary>
-    /// <param name="context">The request.</param>
+    /// <param name="report">The period and the filters.</param>
+    /// <param name="context">The request, for the tenant of the caller.</param>
     /// <param name="timeProvider">Clock, used for the default window.</param>
-    /// <param name="maxLimit">Largest row count the store will accept.</param>
+    /// <param name="grain">The bucket size, for a report over time.</param>
+    /// <param name="limit">The most rows, for a breakdown.</param>
     /// <returns>The query, or the problem document.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    public static AnalyticsQueryBinding Bind(HttpContext context, TimeProvider timeProvider, int maxLimit)
+    public static AnalyticsQueryBinding Bind(
+        ReportQuery report,
+        HttpContext context,
+        TimeProvider timeProvider,
+        string? grain = null,
+        int limit = AnalyticsLimits.DefaultBreakdownRows)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         KyberwareCaller caller = context.RequireKyberwareCaller();
-        IQueryCollection query = context.Request.Query;
 
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
-        DateTimeOffset now = timeProvider.GetUtcNow();
-
-        DateTimeOffset to = ReadInstant(query, "to", now, errors);
-        DateTimeOffset from = ReadInstant(query, "from", to.AddDays(-DefaultWindowDays), errors);
+        DateTimeOffset to = (report.To ?? timeProvider.GetUtcNow()).ToUniversalTime();
+        DateTimeOffset from = (report.From ?? to.AddDays(-DefaultWindowDays)).ToUniversalTime();
 
         if (from >= to)
         {
@@ -92,10 +99,20 @@ public static class AnalyticsQueryBinder
             ];
         }
 
-        TimeGrain grain = ReadGrain(query, errors);
-        long? linkId = ReadLinkId(query, errors);
-        Guid? campaignId = ReadGuid(query, "campaign_id", errors);
-        int limit = ReadLimit(query, maxLimit, errors);
+        TimeGrain bucket = ReadGrain(grain, errors);
+        long? linkId = ReadLinkId(report.LinkId, errors);
+        string? country = Trimmed(report.Country);
+        string? platform = Trimmed(report.Platform);
+
+        if (country is not null && (country.Length != 2 || !country.All(char.IsAsciiLetter)))
+        {
+            errors["country"] = ["The country must be a code of two letters, for example SK."];
+        }
+
+        if (platform is not null && !Platforms.Contains(platform, StringComparer.OrdinalIgnoreCase))
+        {
+            errors["platform"] = ["The platform must be one of: " + string.Join(", ", Platforms) + "."];
+        }
 
         if (errors.Count > 0)
         {
@@ -110,79 +127,47 @@ public static class AnalyticsQueryBinder
                 TenantId = caller.TenantId,
                 From = from,
                 To = to,
-                Grain = grain,
+                Grain = bucket,
                 LinkId = linkId,
-                CampaignId = campaignId,
-                Country = Trimmed(query["country"]),
-                Platform = Trimmed(query["platform"]),
+                CampaignId = report.CampaignId,
+                Country = country,
+                Platform = platform,
 
                 // Off unless the caller says otherwise, in as many words.
-                IncludeBots = ReadBoolean(query, "include_bots"),
+                IncludeBots = report.IncludeBots ?? false,
                 Limit = limit,
             },
             null);
     }
 
-    /// <summary>Reads an ISO 8601 instant, falling back to a default.</summary>
-    private static DateTimeOffset ReadInstant(
-        IQueryCollection query,
-        string name,
-        DateTimeOffset fallback,
-        Dictionary<string, string[]> errors)
-    {
-        string? raw = Trimmed(query[name]);
-
-        if (raw is null)
-        {
-            return fallback;
-        }
-
-        if (!DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset parsed))
-        {
-            errors[name] = ["The instant must be ISO 8601, for example 2026-09-01T00:00:00Z."];
-            return fallback;
-        }
-
-        return parsed.ToUniversalTime();
-    }
-
     /// <summary>Reads the bucket size.</summary>
-    private static TimeGrain ReadGrain(IQueryCollection query, Dictionary<string, string[]> errors)
+    private static TimeGrain ReadGrain(string? value, Dictionary<string, string[]> errors)
     {
-        string? raw = Trimmed(query["grain"]);
-
-        if (raw is null)
+        switch (Trimmed(value)?.ToLowerInvariant())
         {
-            return TimeGrain.Day;
-        }
-
-        return raw.ToLowerInvariant() switch
-        {
-            "hour" => TimeGrain.Hour,
-            "day" => TimeGrain.Day,
-            "week" => TimeGrain.Week,
-            "month" => TimeGrain.Month,
-            _ => Reject(errors),
-        };
-
-        static TimeGrain Reject(Dictionary<string, string[]> errors)
-        {
-            errors["grain"] = ["The grain must be hour, day, week or month."];
-            return TimeGrain.Day;
+            case null or "day":
+                return TimeGrain.Day;
+            case "hour":
+                return TimeGrain.Hour;
+            case "week":
+                return TimeGrain.Week;
+            case "month":
+                return TimeGrain.Month;
+            default:
+                errors["grain"] = ["The grain must be hour, day, week or month."];
+                return TimeGrain.Day;
         }
     }
 
     /// <summary>Reads the link identifier, which is a 64 bit value carried as a string.</summary>
-    private static long? ReadLinkId(IQueryCollection query, Dictionary<string, string[]> errors)
+    private static long? ReadLinkId(string? value, Dictionary<string, string[]> errors)
     {
-        string? raw = Trimmed(query["link_id"]);
-
-        if (raw is null)
+        if (Trimmed(value) is not { } text)
         {
             return null;
         }
 
-        if (!long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed))
+        if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed))
         {
             errors["link_id"] = ["The link identifier must be a 64 bit integer in decimal."];
             return null;
@@ -191,61 +176,8 @@ public static class AnalyticsQueryBinder
         return parsed;
     }
 
-    /// <summary>Reads an identifier parameter.</summary>
-    private static Guid? ReadGuid(IQueryCollection query, string name, Dictionary<string, string[]> errors)
-    {
-        string? raw = Trimmed(query[name]);
-
-        if (raw is null)
-        {
-            return null;
-        }
-
-        if (!Guid.TryParse(raw, CultureInfo.InvariantCulture, out Guid parsed))
-        {
-            errors[name] = ["The identifier must be a UUID."];
-            return null;
-        }
-
-        return parsed;
-    }
-
-    /// <summary>Reads the row limit, clamped to what the store will serve.</summary>
-    private static int ReadLimit(IQueryCollection query, int maxLimit, Dictionary<string, string[]> errors)
-    {
-        string? raw = Trimmed(query["limit"]);
-
-        if (raw is null)
-        {
-            return Math.Min(500, maxLimit);
-        }
-
-        if (!int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed <= 0)
-        {
-            errors["limit"] = ["The limit must be a positive integer."];
-            return Math.Min(500, maxLimit);
-        }
-
-        return Math.Min(parsed, maxLimit);
-    }
-
-    /// <summary>Reads a boolean flag, treating anything but a clear yes as no.</summary>
-    private static bool ReadBoolean(IQueryCollection query, string name)
-    {
-        string? raw = Trimmed(query[name]);
-
-        return raw is not null
-            && (string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
-                || string.Equals(raw, "1", StringComparison.Ordinal));
-    }
-
-    /// <summary>Reads one query value, mapping blank to absent.</summary>
-    private static string? Trimmed(Microsoft.Extensions.Primitives.StringValues values)
-    {
-        string? value = values.Count == 0 ? null : values[0];
-
-        return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
-    }
+    /// <summary>Maps a blank value to an absent one.</summary>
+    private static string? Trimmed(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>Resolves the requested breakdown dimension against the allowlist.</summary>
     /// <param name="dimension">The requested dimension.</param>

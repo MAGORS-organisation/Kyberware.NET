@@ -11,6 +11,13 @@ namespace Kyberware.Persistence.Repositories;
 /// </summary>
 public sealed class LinkRepository
 {
+    /// <summary>The order of the short links: newest first.</summary>
+    public static readonly PageOrder<Link> Order = PageOrder.Descending("links", (Link l) => l.CreatedAt, l => l.Id);
+
+    /// <summary>The order of the versions of a short link: newest first.</summary>
+    public static readonly PageOrder<LinkVersion> RevisionOrder =
+        PageOrder.Descending("link-versions", (LinkVersion v) => v.Version);
+
     private readonly KyberwareDbContext _db;
     private readonly TimeProvider _timeProvider;
 
@@ -104,15 +111,16 @@ public sealed class LinkRepository
     }
 
     /// <summary>Lists links of the tenant in scope, newest first, with keyset paging.</summary>
-    /// <param name="query">Filter and page.</param>
+    /// <param name="query">Filter.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The page and the cursor for the next one.</returns>
     public async Task<PagedResponse<Link>> ListAsync(
         LinkListQuery query,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(query.Limit);
 
         IQueryable<Link> links = _db.Links.AsNoTracking();
 
@@ -155,24 +163,7 @@ public sealed class LinkRepository
             links = links.Where(l => required.All(tag => l.Tags.Contains(tag)));
         }
 
-        if (KeysetCursor.TryDecode(query.Cursor, out DateTimeOffset cursorCreatedAt, out long cursorId))
-        {
-            links = links.Where(l =>
-                l.CreatedAt < cursorCreatedAt
-                || (l.CreatedAt == cursorCreatedAt && l.Id < cursorId));
-        }
-
-        List<Link> page = await links
-            .OrderByDescending(l => l.CreatedAt)
-            .ThenByDescending(l => l.Id)
-            .Take(query.Limit)
-            .ToListAsync(cancellationToken);
-
-        string? nextCursor = page.Count == query.Limit
-            ? KeysetCursor.Encode(page[^1].CreatedAt, page[^1].Id)
-            : null;
-
-        return new PagedResponse<Link> { Items = page, NextCursor = nextCursor };
+        return await links.ToPageAsync(Order, page, cancellationToken);
     }
 
     /// <summary>Creates a link and its first revision.</summary>
@@ -487,16 +478,14 @@ public sealed class LinkRepository
 
     /// <summary>Reads the revisions of a link, newest first.</summary>
     /// <param name="linkId">The link identifier.</param>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The revisions, or an empty list when the link is not the tenant's.</returns>
-    public async Task<IReadOnlyList<LinkVersion>> GetRevisionsAsync(
+    public async Task<PagedResponse<LinkVersion>> GetRevisionsAsync(
         long linkId,
-        int limit,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-
         // link_versions has no tenant column; the join through the tenant filtered link is what
         // scopes it.
         IQueryable<LinkVersion> query =
@@ -504,10 +493,9 @@ public sealed class LinkRepository
             join link in _db.Links.AsNoTracking().IncludeSoftDeleted()
                 on revision.LinkId equals link.Id
             where revision.LinkId == linkId
-            orderby revision.Version descending
             select revision;
 
-        return await query.Take(limit).ToListAsync(cancellationToken);
+        return await query.ToPageAsync(RevisionOrder, page, cancellationToken);
     }
 
     /// <summary>

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 
 using Kyberware.Control.Features.Shared;
@@ -6,7 +8,7 @@ using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
 
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Webhooks;
 
@@ -17,6 +19,9 @@ namespace Kyberware.Control.Features.Webhooks;
 /// </summary>
 public static class ReplayWebhookDelivery
 {
+    /// <summary>The deliveries that one request queues again when it has no <c>limit</c>.</summary>
+    private const int DefaultBatch = 100;
+
     /// <summary>Re-queues one webhook delivery in the caller's tenant scope.</summary>
     /// <param name="deliveryId">The delivery identifier.</param>
     /// <param name="context">The HTTP request, for caller identity.</param>
@@ -79,31 +84,25 @@ public static class ReplayWebhookDelivery
     /// <param name="limit">Maximum rows to re-queue in one call.</param>
     /// <param name="context">The HTTP request, for caller identity.</param>
     /// <param name="store">Tenant-scoped delivery replay store.</param>
-    /// <param name="options">Webhook options, for page bounds.</param>
     /// <param name="audit">Administrative audit trail.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the count and identifiers queued.</returns>
     public static async Task<IResult> HandleDeadAsync(
-        Guid? subscriptionId,
-        int? limit,
+        [FromQuery(Name = "subscription_id")] Guid? subscriptionId,
+        [FromQuery(Name = "limit"), Range(1, PageLimits.Max), DefaultValue(DefaultBatch)] int? limit,
         HttpContext context,
         IWebhookReplayStore store,
-        IOptionsMonitor<WebhookOptions> options,
         IAuditLogWriter audit,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(audit);
 
         KyberwareCaller caller = context.RequireKyberwareCaller();
 
-        int maximum = Math.Clamp(options.CurrentValue.MaxDeliveryPageSize, 1, 500);
-        int take = Math.Clamp(limit ?? maximum, 1, maximum);
-
         WebhookBatchReplayResult result = await audit.RecordAsync(
-            token => store.ReplayDeadDeliveriesAsync(subscriptionId, take, token),
+            token => store.ReplayDeadDeliveriesAsync(subscriptionId, limit ?? DefaultBatch, token),
             replay => replay.DeliveryIds.Count > 0
                 ? Describe(
                     caller,

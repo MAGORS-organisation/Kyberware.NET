@@ -25,11 +25,13 @@ public static class ManageApps
     private const string UniqueViolation = "23505";
 
     /// <summary>Lists the tenant's applications.</summary>
+    /// <param name="page">Which page.</param>
     /// <param name="apps">Application storage.</param>
     /// <param name="pairings">Reads which domains each application is paired with.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The applications.</returns>
     public static async Task<IResult> ListAsync(
+        [AsParameters] PageQuery page,
         AppRepository apps,
         AppDomainPairings pairings,
         CancellationToken cancellationToken)
@@ -37,25 +39,11 @@ public static class ManageApps
         ArgumentNullException.ThrowIfNull(apps);
         ArgumentNullException.ThrowIfNull(pairings);
 
-        IReadOnlyList<AppEntity> rows = await apps.ListAsync(cancellationToken);
-        IReadOnlyDictionary<Guid, IReadOnlyList<Guid>> domains =
-            await pairings.ForTenantAsync(cancellationToken);
+        PagedResponse<AppEntity> rows = await apps.ListAsync(page.Request, cancellationToken);
+        ILookup<Guid, Guid> domains =
+            await pairings.ForAppsAsync([.. rows.Items.Select(row => row.Id)], cancellationToken);
 
-        List<AppResponse> items = new(rows.Count);
-
-        foreach (AppEntity row in rows)
-        {
-            items.Add(Project(
-                row,
-                domains.TryGetValue(row.Id, out IReadOnlyList<Guid>? ids) ? ids : [],
-                PlaySigningWarnings(row)));
-        }
-
-        return TypedResults.Ok(new PagedResponse<AppResponse>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+        return TypedResults.Ok(rows.Map(row => Project(row, [.. domains[row.Id]], PlaySigningWarnings(row))));
     }
 
     /// <summary>Reads one application.</summary>

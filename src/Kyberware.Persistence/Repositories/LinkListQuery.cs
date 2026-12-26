@@ -30,10 +30,4 @@ public sealed record LinkListQuery
     /// this drops by name — the tenant filter stays on either way.
     /// </summary>
     public bool IncludeQuarantined { get; init; }
-
-    /// <summary>Maximum number of rows to return.</summary>
-    public int Limit { get; init; } = 50;
-
-    /// <summary>Opaque cursor from the previous page, or <see langword="null"/> for the first.</summary>
-    public string? Cursor { get; init; }
 }

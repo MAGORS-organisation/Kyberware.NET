@@ -2,10 +2,12 @@ using System.Globalization;
 
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Analytics;
 
@@ -30,7 +32,7 @@ public static class EraseInstallData
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with erased counts per table, or 400 when the identifier is malformed.</returns>
     public static async Task<IResult> HandleAsync(
-        string installId,
+        [FromRoute(Name = "install_id")] string installId,
         HttpContext context,
         IPrivacyErasureStore store,
         IAuditLogWriter audit,
@@ -42,14 +44,15 @@ public static class EraseInstallData
 
         if (string.IsNullOrWhiteSpace(installId))
         {
-            return KyberwareProblemResults.ValidationFailed("An install identifier is required.");
+            return KyberwareProblem.Validation("install_id", "An install identifier is required.");
         }
 
         string normalized = installId.Trim();
 
         if (normalized.Length > MaxInstallIdLength || ContainsDisallowedCharacters(normalized))
         {
-            return KyberwareProblemResults.ValidationFailed(
+            return KyberwareProblem.Validation(
+                "install_id",
                 $"The install identifier must be at most {MaxInstallIdLength} printable characters with no whitespace or control characters.");
         }
 

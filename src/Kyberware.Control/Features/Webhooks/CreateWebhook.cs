@@ -138,7 +138,7 @@ public static class CreateWebhook
             // A soft quota: it blocks creating another subscription and never
             // blocks a delivery of one that already exists.
             return KyberwareProblemResults.Conflict(
-                ProblemCodes.RateLimited,
+                ProblemCodes.QuotaExceeded,
                 string.Create(
                     CultureInfo.InvariantCulture,
                     $"This tenant has the configured maximum of {current.MaxSubscriptionsPerTenant} active webhook subscriptions."));

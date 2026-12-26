@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 using System.Collections.ObjectModel;
 
 namespace Kyberware.Domain.Contracts;
@@ -37,7 +39,8 @@ public sealed record CreateLinkRequest
     public Guid? CampaignId { get; init; }
 
     /// <summary>Free form tags used for filtering and search.</summary>
-    public IReadOnlyList<string> Tags { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<string> Tags { get; init => field = value ?? []; } = [];
 
     /// <summary>Instant the link starts serving. Before it the link answers as not found.</summary>
     public DateTimeOffset? StartsAt { get; init; }
@@ -183,11 +186,10 @@ public sealed record PagedResponse<T>
     /// <summary>The items on this page.</summary>
     public required IReadOnlyList<T> Items { get; init; }
 
-    /// <summary>Opaque cursor for the next page, or <see langword="null"/> at the end.</summary>
+    /// <summary>
+    /// The value to send as <c>cursor</c> for the next page. Absent on the last page.
+    /// </summary>
     public string? NextCursor { get; init; }
-
-    /// <summary>Total matching items when the store can supply it cheaply.</summary>
-    public long? Total { get; init; }
 }
 
 /// <summary>

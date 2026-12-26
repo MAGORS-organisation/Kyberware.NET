@@ -21,14 +21,6 @@ public sealed class AnalyticsOptions
     public int CommandTimeoutSeconds { get; set; } = 60;
 
     /// <summary>
-    /// Upper bound on the number of rows a breakdown query may return, whatever
-    /// <see cref="AnalyticsQuery.Limit"/> asks for. A report is a report, not an export;
-    /// exports go through <c>IAnalyticsExporter</c>.
-    /// </summary>
-    [Range(1, 100_000)]
-    public int MaxBreakdownRows { get; set; } = 5_000;
-
-    /// <summary>
     /// How far behind the current time the rollup watermark is allowed to advance, in minutes.
     /// The click stream is written from a bounded channel, so the most recent minutes are still
     /// arriving; rolling them up would freeze an incomplete bucket.

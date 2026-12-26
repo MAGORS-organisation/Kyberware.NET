@@ -53,7 +53,7 @@ internal static class TemplateListCommand
 
         // The server returns at most the 200 newest templates and counts only those, so a full list
         // may leave older ones out.
-        if (Math.Max(page.Total ?? 0, page.Items.Count) >= TemplateResolver.ListLimit)
+        if (page.Items.Count >= TemplateResolver.ListLimit)
         {
             context.Output.Warning(LimitWarning);
         }

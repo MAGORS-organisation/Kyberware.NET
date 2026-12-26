@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 
 using Kyberware.Cli.Credentials;
+using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Serialization;
 
 namespace Kyberware.Cli.Http;
@@ -82,6 +83,13 @@ internal sealed class KyberwareApiClient
     /// does not know.
     /// </summary>
     internal const string VersionHint = "Install the Kyberware CLI release that matches the server's version.";
+
+    /// <summary>The message for a server from before the API that this client speaks.</summary>
+    internal const string OldServer = "This server is too old for this CLI client.";
+
+    /// <summary>What to do with <see cref="OldServer"/>.</summary>
+    internal const string OldServerHint =
+        "The server must have version 1.0.0-b1 or later. Update it first, or install the CLI client of the server's release.";
 
     /// <summary>The verbose line after a sign-in token was renewed because the server refused it.</summary>
     internal const string RenewedTokenLine = "Renewed the sign-in token after HTTP 401.";
@@ -244,6 +252,45 @@ internal sealed class KyberwareApiClient
             WriteReplay.Safe,
             cancellationToken);
         return await ReadJsonAsync<T>(response, HttpMethod.Get.Method, uri, cancellationToken);
+    }
+
+    /// <summary>Reads a list page by page, until it ends or the caller has enough items.</summary>
+    /// <typeparam name="T">The type of an item.</typeparam>
+    /// <param name="path">The path below the server address, for example <c>/api/v1/domains</c>.</param>
+    /// <param name="query">The filters, sent with each page, or <see langword="null"/> for none.</param>
+    /// <param name="cancellationToken">Cancels the requests and any wait between attempts.</param>
+    /// <param name="most">The most items to read.</param>
+    /// <param name="retryOnRateLimit">
+    /// Whether a 429 of the first page is waited out. A 429 of a later page always is: a part of a list is no answer.
+    /// </param>
+    /// <returns>The items, and whether the list has more.</returns>
+    /// <exception cref="KyberwareApiException">The server answered with a status outside 2xx.</exception>
+    /// <exception cref="CliException">The server could not be reached or its answer could not be read.</exception>
+    public async Task<ApiList<T>> GetListAsync<T>(
+        string path,
+        IReadOnlyDictionary<string, string?>? query,
+        CancellationToken cancellationToken,
+        int most = int.MaxValue,
+        bool retryOnRateLimit = false)
+    {
+        List<T> items = [];
+        string? cursor = null;
+
+        do
+        {
+            Dictionary<string, string?> page = new(query ?? new Dictionary<string, string?>(), StringComparer.Ordinal)
+            {
+                ["limit"] = Math.Min(PageLimits.Max, most - items.Count).ToString(CultureInfo.InvariantCulture),
+                ["cursor"] = cursor,
+            };
+
+            PagedResponse<T> read = await GetAsync<PagedResponse<T>>(path, page, cancellationToken, retryOnRateLimit || cursor is not null);
+            items.AddRange(read.Items);
+            cursor = read.Items.Count == 0 ? null : read.NextCursor;
+        }
+        while (cursor is not null && items.Count < most);
+
+        return new ApiList<T>(items, HasMore: cursor is not null);
     }
 
     /// <summary>Sends a request with a JSON body and reads the JSON answer.</summary>
@@ -834,7 +881,36 @@ internal sealed class KyberwareApiClient
         Log(string.Create(
             CultureInfo.InvariantCulture,
             $"{method} {target} → {(int)response.StatusCode} ({ElapsedMilliseconds(started)} ms)"));
+        RefuseOldServer(request, response);
         return (response, null);
+    }
+
+    /// <summary>
+    /// Stops when the server has the API from before <c>1.0.0-b1</c>. It ignores a parameter that it does not know, so
+    /// its answer to a filtered list looks correct and is not.
+    /// </summary>
+    /// <remarks>
+    /// The answer to a write that succeeded is not checked: the change is made, and an error would invite a second one.
+    /// An answer of a proxy (5xx) or of a web page is explained elsewhere.
+    /// </remarks>
+    /// <param name="request">The request.</param>
+    /// <param name="response">Its answer, disposed when it is refused.</param>
+    /// <exception cref="CliException">The server is too old (exit code <see cref="ExitCodes.ServerError"/>).</exception>
+    private static void RefuseOldServer(HttpRequestMessage request, HttpResponseMessage response)
+    {
+        int status = (int)response.StatusCode;
+        bool counts = request.Method == HttpMethod.Get ? status is < 300 or (>= 400 and < 500) : status is >= 400 and < 500;
+
+        if (!counts
+            || !request.RequestUri!.AbsolutePath.Contains("/api/v1/", StringComparison.Ordinal)
+            || response.Headers.Contains(ManagementApiVersion.Header)
+            || response.Content.Headers.ContentType?.MediaType is "text/html" or "text/plain")
+        {
+            return;
+        }
+
+        response.Dispose();
+        throw new CliException(OldServer, ExitCodes.ServerError, OldServerHint) { RequestNotSent = status >= 400 };
     }
 
     /// <summary>

@@ -10,6 +10,9 @@ namespace Kyberware.Persistence.Repositories;
 /// </remarks>
 public sealed class ApiKeyRepository
 {
+    /// <summary>The order of the API keys: newest first.</summary>
+    public static readonly PageOrder<ApiKey> Order = PageOrder.Descending("api-keys", (ApiKey k) => k.CreatedAt, k => k.Id);
+
     private readonly KyberwareDbContext _db;
 
     /// <summary>Creates the repository.</summary>
@@ -48,10 +51,12 @@ public sealed class ApiKeyRepository
 
     /// <summary>Lists the keys of the tenant in scope.</summary>
     /// <param name="includeRevoked">Whether revoked keys are listed too.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The keys, newest first.</returns>
-    public async Task<IReadOnlyList<ApiKey>> ListAsync(
+    public Task<PagedResponse<ApiKey>> ListAsync(
         bool includeRevoked,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
         IQueryable<ApiKey> query = _db.ApiKeys.AsNoTracking();
@@ -61,9 +66,7 @@ public sealed class ApiKeyRepository
             query = query.IncludeSoftDeleted();
         }
 
-        return await query
-            .OrderByDescending(k => k.CreatedAt)
-            .ToListAsync(cancellationToken);
+        return query.ToPageAsync(Order, page, cancellationToken);
     }
 
     /// <summary>Issues a key for the tenant in scope.</summary>

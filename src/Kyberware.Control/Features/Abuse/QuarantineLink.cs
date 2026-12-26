@@ -5,6 +5,7 @@ using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Contracts;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Abuse;
 
@@ -27,7 +28,7 @@ public static class QuarantineLink
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>204 when withdrawn or already withdrawn, 404 when there is no such link.</returns>
     public static async Task<IResult> QuarantineAsync(
-        string linkId,
+        [FromRoute(Name = "link_id")] string linkId,
         QuarantineDecisionRequest request,
         ClaimsPrincipal user,
         AbuseLinkLocator locator,
@@ -79,7 +80,7 @@ public static class QuarantineLink
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>204 when released or already in service, 404 when there is no such link.</returns>
     public static async Task<IResult> ReleaseAsync(
-        string linkId,
+        [FromRoute(Name = "link_id")] string linkId,
         QuarantineDecisionRequest request,
         ClaimsPrincipal user,
         AbuseLinkLocator locator,

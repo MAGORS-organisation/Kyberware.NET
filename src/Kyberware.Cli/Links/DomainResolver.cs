@@ -94,12 +94,11 @@ internal sealed class DomainResolver
 
         try
         {
-            PagedResponse<DomainResponse> page = await _api.GetAsync<PagedResponse<DomainResponse>>(
+            _domains = (await _api.GetListAsync<DomainResponse>(
                 DomainApi.Domains,
                 null,
                 cancellationToken,
-                _retryOnRateLimit);
-            _domains = page.Items;
+                retryOnRateLimit: _retryOnRateLimit)).Items;
             return _domains;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)

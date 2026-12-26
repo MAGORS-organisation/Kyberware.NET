@@ -60,9 +60,6 @@ public static class ControlCoreServiceCollectionExtensions
         services.AddOptions<KyberwareControlOptions>()
             .Bind(configuration.GetSection(KyberwareControlOptions.SectionName))
             .ValidateDataAnnotations()
-            .Validate(
-                static options => options.MaxPageSize >= options.DefaultPageSize,
-                "Kyberware:Control:MaxPageSize must be at least Kyberware:Control:DefaultPageSize.")
             .ValidateOnStart();
 
         // Refused at start-up: with forwarded headers on and no proxy that parses, the framework
@@ -169,23 +166,22 @@ public static class ControlCoreServiceCollectionExtensions
             json.NumberHandling = JsonNumberHandling.Strict;
             json.WriteIndented = false;
             json.MaxDepth = 32;
-            json.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+            json.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
+            json.AllowDuplicateProperties = false;
+            json.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false));
+            json.Converters.Add(new Rfc3339Converter());
         });
+
+        // A body that cannot be read is an answer and not an exception, in Development too.
+        services.Configure<RouteHandlerOptions>(static options => options.ThrowOnBadRequest = false);
 
         // A lost PostgreSQL is a 503 with Retry-After, never a 500. Registered ahead of the
         // problem-details fallback, which handles everything this one declines.
         services.AddExceptionHandler<DependencyUnavailableExceptionHandler>();
+        services.AddExceptionHandler<RefusedTextExceptionHandler>();
 
-        services.AddProblemDetails(options => options.CustomizeProblemDetails = static context =>
-        {
-            // The trace identifier is what turns "it returned 500" into a log query. Nothing else is
-            // added: a problem document is returned to a caller who may hold no credential at all,
-            // so it carries no request detail, no header value and no address.
-            context.ProblemDetails.Extensions["trace_id"] = context.HttpContext.TraceIdentifier;
-
-            context.ProblemDetails.Type ??= ProblemCodes.Base
-                + context.HttpContext.Response.StatusCode.ToString(CultureInfo.InvariantCulture);
-        });
+        services.AddProblemDetails(static options => options.CustomizeProblemDetails =
+            static context => KyberwareProblem.Complete(context.HttpContext, context.ProblemDetails));
     }
 
     /// <summary>Registers the services the feature slices share.</summary>
@@ -310,6 +306,8 @@ public static class ControlCoreServiceCollectionExtensions
 
             options.AddDocumentTransformer<KyberwareSecuritySchemeTransformer>();
             options.AddDocumentTransformer<KyberwareProblemCodeTransformer>();
+            options.AddDocumentTransformer<OpenApiRequestRules>();
+            options.AddSchemaTransformer<OpenApiRequestRules>();
         });
 }
 

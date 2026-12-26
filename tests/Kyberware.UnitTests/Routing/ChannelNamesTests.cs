@@ -42,7 +42,8 @@ public sealed class ChannelNamesTests
     {
         foreach (ClientChannel channel in Enum.GetValues<ClientChannel>())
         {
-            Assert.Equal(channel, ChannelNames.Parse(ChannelNames.From(channel)));
+            Assert.True(ChannelNames.TryParse(ChannelNames.From(channel), out ClientChannel parsed));
+            Assert.Equal(channel, parsed);
         }
     }
 
@@ -52,7 +53,8 @@ public sealed class ChannelNamesTests
     [InlineData("In_App_X", ClientChannel.InAppTwitter)]
     public void Parse_IsTolerantOfCaseAndSurroundingWhitespace(string name, ClientChannel expected)
     {
-        Assert.Equal(expected, ChannelNames.Parse(name));
+        Assert.True(ChannelNames.TryParse(name, out ClientChannel parsed));
+        Assert.Equal(expected, parsed);
     }
 
     [Theory]
@@ -63,7 +65,8 @@ public sealed class ChannelNamesTests
     [InlineData("facebook")]
     public void Parse_UnrecognisedName_IsUnknownRatherThanAnException(string? name)
     {
-        Assert.Equal(ClientChannel.Unknown, ChannelNames.Parse(name));
+        Assert.False(ChannelNames.TryParse(name, out ClientChannel parsed));
+        Assert.Equal(ClientChannel.Unknown, parsed);
     }
 
     [Theory]

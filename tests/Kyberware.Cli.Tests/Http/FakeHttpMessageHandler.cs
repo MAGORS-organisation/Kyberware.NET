@@ -1,3 +1,5 @@
+using Kyberware.Domain.Contracts;
+
 namespace Kyberware.Cli.Tests.Http;
 
 /// <summary>
@@ -19,6 +21,9 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
     {
         _respond = respond;
     }
+
+    /// <summary>Whether the server is one from before <c>1.0.0-b1</c>, which does not name its API.</summary>
+    public bool IsOldServer { get; set; }
 
     /// <summary>The requests seen so far, in order.</summary>
     public List<CapturedRequest> Requests { get; } = [];
@@ -50,6 +55,12 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             Requests.Add(captured);
         }
 
-        return await _respond(request, cancellationToken);
+        HttpResponseMessage response = await _respond(request, cancellationToken);
+        if (!IsOldServer)
+        {
+            _ = response.Headers.TryAddWithoutValidation(ManagementApiVersion.Header, ManagementApiVersion.Value);
+        }
+
+        return response;
     }
 }

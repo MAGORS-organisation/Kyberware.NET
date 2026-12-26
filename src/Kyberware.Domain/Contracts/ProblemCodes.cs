@@ -96,6 +96,36 @@ public static class ProblemCodes
     /// </summary>
     public const string AppTaken = Base + "app-taken";
 
+    /// <summary>The API key has no more room: the tenant has as many of these resources as it can have.</summary>
+    public const string QuotaExceeded = Base + "quota-exceeded";
+
+    /// <summary>The addressed resource, or the path, does not exist.</summary>
+    public const string NotFound = Base + "not-found";
+
+    /// <summary>The path does not accept this method. The <c>Allow</c> header has the permitted methods.</summary>
+    public const string MethodNotAllowed = Base + "method-not-allowed";
+
+    /// <summary>The route does not accept the media type of the body.</summary>
+    public const string UnsupportedMediaType = Base + "unsupported-media-type";
+
+    /// <summary>The body is larger than the route accepts.</summary>
+    public const string PayloadTooLarge = Base + "payload-too-large";
+
+    /// <summary>The tenant slug is, or was, in use.</summary>
+    public const string TenantSlugTaken = Base + "tenant-slug-taken";
+
+    /// <summary>The installation permits only one tenant.</summary>
+    public const string SingleTenantLimit = Base + "single-tenant-limit";
+
+    /// <summary>The tenant has as many open analytics streams as it can have.</summary>
+    public const string TooManyStreams = Base + "too-many-streams";
+
+    /// <summary>The CLI client is older than the API of this server.</summary>
+    public const string ClientTooOld = Base + "client-too-old";
+
+    /// <summary>The control plane failed. The request can be correct.</summary>
+    public const string InternalError = Base + "internal-error";
+
     /// <summary>
     /// Every identifier declared above, in declaration order.
     /// </summary>
@@ -127,5 +157,15 @@ public static class ProblemCodes
         WriteConflict,
         LinkTooLarge,
         AppTaken,
+        QuotaExceeded,
+        NotFound,
+        MethodNotAllowed,
+        UnsupportedMediaType,
+        PayloadTooLarge,
+        TenantSlugTaken,
+        SingleTenantLimit,
+        TooManyStreams,
+        ClientTooOld,
+        InternalError,
     ];
 }

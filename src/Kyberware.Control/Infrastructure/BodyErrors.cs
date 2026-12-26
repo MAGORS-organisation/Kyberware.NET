@@ -1,0 +1,92 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+using Microsoft.AspNetCore.Mvc;
+
+namespace Kyberware.Control.Infrastructure;
+
+/// <summary>
+/// Turns what the framework says about a body that it cannot read into the <c>errors</c> member of a problem document:
+/// the member and what is wrong with it, without the name of a .NET type.
+/// </summary>
+/// <remarks>
+/// The framework gives the JSON path as the key and an English sentence as the text. The path is the part that a client
+/// needs. A text that is not in the list gives a general sentence, so a new version of the framework cannot send its own
+/// text to a client.
+/// </remarks>
+internal static partial class BodyErrors
+{
+    /// <summary>The key of an error that is about the body and not about one member.</summary>
+    internal const string Body = "body";
+
+    /// <summary>Reads the errors of a document that the framework made.</summary>
+    /// <param name="problem">The document, with the status 400.</param>
+    /// <returns>Per member, what is wrong. Never empty.</returns>
+    internal static Dictionary<string, string[]> From(ProblemDetails problem)
+    {
+        ArgumentNullException.ThrowIfNull(problem);
+
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+
+        if (problem is HttpValidationProblemDetails validation)
+        {
+            foreach ((string path, string[] texts) in validation.Errors)
+            {
+                foreach (string text in texts)
+                {
+                    Add(errors, path, text);
+                }
+            }
+        }
+
+        if (errors.Count == 0)
+        {
+            errors[Body] = ["The route needs a JSON object as the body."];
+        }
+
+        return errors;
+    }
+
+    /// <summary>Says in one sentence why a line of a bulk import cannot be read.</summary>
+    /// <param name="exception">What the reader said.</param>
+    /// <returns>The member and what is wrong with it.</returns>
+    internal static string Describe(JsonException exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+        Add(errors, exception.Path ?? "$", exception.Message);
+
+        return string.Join(' ', errors.Select(static error => error.Key + ": " + error.Value[0]));
+    }
+
+    private static void Add(Dictionary<string, string[]> errors, string path, string text)
+    {
+        string member = path.StartsWith("$.", StringComparison.Ordinal) ? path[2..] : string.Empty;
+
+        if (text.Contains("missing required properties", StringComparison.Ordinal))
+        {
+            foreach (Match name in QuotedName().Matches(text[text.LastIndexOf(':')..]))
+            {
+                errors[member.Length == 0 ? name.Groups[1].Value : member + "." + name.Groups[1].Value] =
+                    ["This member is required."];
+            }
+
+            return;
+        }
+
+        errors[member.Length == 0 ? Body : member] =
+        [
+            text.Contains("could not be mapped to any .NET member", StringComparison.Ordinal)
+                ? "This member does not exist. The names of all members are in snake_case."
+                : text.Contains("could not be converted to", StringComparison.Ordinal)
+                    ? "The value does not have the correct type or form."
+                    : text.StartsWith("Duplicate propert", StringComparison.Ordinal)
+                        ? "This member is in the body more than once."
+                        : "The body is not valid JSON.",
+        ];
+    }
+
+    [GeneratedRegex("'([^']+)'")]
+    private static partial Regex QuotedName();
+}

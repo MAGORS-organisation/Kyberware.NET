@@ -34,14 +34,6 @@ public sealed class KyberwareControlOptions
     [StringLength(32, MinimumLength = 1)]
     public string QrPathSuffix { get; set; } = "/qr";
 
-    /// <summary>Default number of items returned by a list endpoint.</summary>
-    [Range(1, 500)]
-    public int DefaultPageSize { get; set; } = 50;
-
-    /// <summary>Largest page a caller may ask for.</summary>
-    [Range(1, 500)]
-    public int MaxPageSize { get; set; } = 200;
-
     /// <summary>
     /// Largest number of rows accepted by one NDJSON bulk create request.
     /// </summary>
@@ -59,10 +51,6 @@ public sealed class KyberwareControlOptions
     /// </summary>
     [Range(1, 30)]
     public int AssociationPropagationDays { get; set; } = 7;
-
-    /// <summary>How many historical link revisions a single request may read.</summary>
-    [Range(1, 500)]
-    public int MaxLinkVersions { get; set; } = 50;
 
     /// <summary>
     /// Tenant whose owners administer the instance: the only ones who may provision, edit or
