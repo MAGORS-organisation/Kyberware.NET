@@ -257,14 +257,14 @@ class ReportTests(unittest.TestCase):
     def test_a_run_without_a_check_fails(self) -> None:
         options = mock.Mock(way="compose", old="1.0.0", new="2.0.0", summary=None)
         with mock.patch("upgrade.print", create=True):
-            self.assertEqual(upgrade.report(options, Checks(), None), 1)
+            self.assertEqual(upgrade.report(options, Checks(), None, []), 1)
 
     def test_an_annotation_keeps_its_title_and_its_lines(self) -> None:
         checks = Checks()
         checks.results.append(("a, b: c", False, "50 % are lost\nfor example 1"))
         options = mock.Mock(way="compose", old="1.0.0", new="2.0.0", summary=None)
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), mock.patch("upgrade.print", create=True) as said:
-            self.assertEqual(upgrade.report(options, checks, None), 1)
+            self.assertEqual(upgrade.report(options, checks, None, []), 1)
         self.assertEqual(
             said.call_args.args[0],
             "::error title=Upgrade test%2C compose 1.0.0 -> 2.0.0%2C a%2C b%3A c::50 %25 are lost%0Afor example 1",

@@ -8,11 +8,13 @@ README.md in this folder says what the tests need when you change a procedure, a
 
     python3 tests/upgrade/upgrade.py compose --from 1.0.0-a3 --build
     python3 tests/upgrade/upgrade.py helm    --from 1.0.0-a3
+    python3 tests/upgrade/upgrade.py size
     python3 tests/upgrade/upgrade.py plan
 
 compose  Option A of README.md with the tag of the old release: PostgreSQL 19, two edge nodes, one control plane. When
          --from is the new version itself, only its first start.
 helm     Option B with the published chart of the old release, in a kind cluster: PostgreSQL 16, two pods of each service.
+size     Each migration since 1.0.0-a1 on 1 million short links and 5 million clicks, with the time that a visitor waits.
 plan     The versions for .github/workflows/upgrade.yml, as lines for GITHUB_OUTPUT.
 
 Without --to, the new version is this working tree. Its images must be on this computer: --build makes them. You need
@@ -45,6 +47,7 @@ from data import Checks, Data
 from hooks import Receiver
 from installation import OWNER, ROOT, CommandFailed, Compose, Helm, Installation, run, tree_version
 from readme import ProcedureChanged, Readme
+from size import measure
 
 NAME = "kyberware-upgrade-test"
 # The longest time without an answer for a visitor, in seconds. README.md says "usually for some seconds" for Compose. In
@@ -180,12 +183,12 @@ def escaped(text: str, *, of_a_property: bool = False) -> str:
     return text
 
 
-def report(options: argparse.Namespace, checks: Checks, problem: str | None) -> int:
+def report(options: argparse.Namespace, checks: Checks, problem: str | None, lines: list[str]) -> int:
     """The end of the log, the summary of the job, and one annotation for each failure."""
     if not checks.results and problem is None:
         problem = "the test made no check"
     failed = [*checks.failed, *([(checks.phase, problem)] if problem else [])]
-    title = f"{options.way} {options.old} -> {options.new}"
+    title = f"{options.way} {options.old} -> {options.new}" if options.old else f"{options.way} {options.new}"
     print(f"== {title}: {len(checks.results)} checks, {len(failed)} failed", flush=True)
     for phase, text in failed:
         print(f"FAIL  [{phase}] {text}")
@@ -200,13 +203,13 @@ def report(options: argparse.Namespace, checks: Checks, problem: str | None) -> 
             )
             for phase, text in failed:
                 file.write(f"- **{phase}:** {text.splitlines()[0][:500]}\n")
-            file.write("\n")
+            file.write("\n".join(["", *lines, ""]))
     return 1 if failed else 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("way", choices=["compose", "helm", "plan"])
+    parser.add_argument("way", choices=["compose", "helm", "size", "plan"])
     parser.add_argument("--from", dest="old", default="", help="a published release, the newest one by default")
     parser.add_argument("--to", dest="new", default="", help="a published release, this working tree by default")
     parser.add_argument("--build", action="store_true", help="first build both images from this working tree")
@@ -220,6 +223,8 @@ def main() -> int:
         type=Path,
         help="compose: compare the CLI clients of both versions; a folder with the archive of the new one",
     )
+    parser.add_argument("--links", type=int, default=1_000_000)
+    parser.add_argument("--clicks", type=int, default=5_000_000)
     parser.add_argument("--work", type=Path, help="a folder that does not exist yet")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--keep", action="store_true")
@@ -234,7 +239,7 @@ def main() -> int:
         parser.error(f"--build makes the images of this working tree ({tree_version()}), not of {options.new}")
     if options.build:
         build(options.new)
-    options.old = options.old or releases(1)[0]
+    options.old = "" if options.way == "size" else options.old or releases(1)[0]
     if options.way == "helm" and options.old == tree_version():
         parser.error("helm: --from must be a release with a published chart")
     work = (options.work or Path(tempfile.mkdtemp(prefix="kyberware-upgrade-"))).resolve()
@@ -244,9 +249,15 @@ def main() -> int:
         if options.way == "helm"
         else Compose(work, project=NAME, http_port=18088, https_port=18443, subnet="172.28.44.0/24")
     )
-    checks, receiver, problem = Checks(), Receiver(), None
+    checks, receiver, problem, lines = Checks(), Receiver(), None, []
     try:
-        upgrade(options, installation, checks, receiver)
+        if options.way == "size":
+            _phase(checks, "size")
+            installation.prepare_tree(options.new)
+            lines = measure(installation, checks, options.links, options.clicks)
+            print("\n".join(lines))
+        else:
+            upgrade(options, installation, checks, receiver)
     except (CommandFailed, ProcedureChanged) as error:
         problem = str(error)
     except Exception as error:  # a defect of the test itself: the trace says where
@@ -269,7 +280,7 @@ def main() -> int:
                 print(f"Something is left. Remove it with: {installation.removal}\n{error}")
             if options.work is None and not bad:
                 shutil.rmtree(work, ignore_errors=True)
-    return report(options, checks, problem)
+    return report(options, checks, problem, lines)
 
 
 if __name__ == "__main__":
