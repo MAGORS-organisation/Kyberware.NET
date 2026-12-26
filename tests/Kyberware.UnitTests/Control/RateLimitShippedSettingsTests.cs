@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text.Json;
 
 using Kyberware.Control.Features.Attribution;
@@ -19,11 +20,10 @@ public sealed class RateLimitShippedSettingsTests
     [InlineData("ResolvePerNetworkPerMinute", "KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE")]
     [InlineData("LinkResolvePerNetworkPerMinute", "KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE")]
     [InlineData("EventsPerNetworkPerMinute", "KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE")]
-    public void EachDeploymentFile_HasTheCodedDefault(string setting, string variable)
+    public void EachDeploymentFile_HasTheCodedDefault_AndTheSchemaHasTheBounds(string setting, string variable)
     {
-        string coded = Convert.ToString(
-            typeof(AttributionRateLimitOptions).GetProperty(setting)!.GetValue(new AttributionRateLimitOptions()),
-            CultureInfo.InvariantCulture)!;
+        PropertyInfo property = typeof(AttributionRateLimitOptions).GetProperty(setting)!;
+        string coded = Convert.ToString(property.GetValue(new AttributionRateLimitOptions()), CultureInfo.InvariantCulture)!;
         string control = ShippedSettingsTests.PathOf("Kyberware.Control");
         string helm = char.ToLowerInvariant(setting[0]) + setting[1..];
 
@@ -37,11 +37,23 @@ public sealed class RateLimitShippedSettingsTests
             StringComparison.Ordinal);
 
         using JsonDocument schema = JsonDocument.Parse(Deploy("helm", "kyberware", "values.schema.json"));
-        _ = schema.RootElement.GetProperty("properties").GetProperty("control").GetProperty("properties").GetProperty("config")
+        JsonElement bounds = schema.RootElement.GetProperty("properties").GetProperty("control").GetProperty("properties").GetProperty("config")
             .GetProperty("properties").GetProperty("rateLimits").GetProperty("properties").GetProperty(helm);
+        int minimum = bounds.GetProperty("minimum").GetInt32();
+        int maximum = bounds.GetProperty("maximum").GetInt32();
+        Assert.Equal([false, true, true, false], new[] { minimum - 1, minimum, maximum, maximum + 1 }.Select(StartsWith));
 
         string Deploy(params string[] path) => File
             .ReadAllText(Path.Combine([Path.GetDirectoryName(control)!, "..", "..", "deploy", .. path]))
             .ReplaceLineEndings("\n");
+
+        // The control plane does not start with a value that its validator refuses.
+        bool StartsWith(int value)
+        {
+            AttributionRateLimitOptions options = new();
+            property.SetValue(options, value);
+
+            return new AttributionOptionsValidator().Validate(null, options).Succeeded;
+        }
     }
 }

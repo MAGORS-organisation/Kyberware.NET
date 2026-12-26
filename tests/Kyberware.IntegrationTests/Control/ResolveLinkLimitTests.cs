@@ -43,6 +43,10 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         // 300 / 30 = 10 unknown slugs.
         (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 300);
 
+        // The verification of a key takes much processor time, and the key is in the cache afterwards. Without this call,
+        // a slow machine would verify it a hundred times, and Valkey would seem to hang.
+        Assert.Equal([HttpStatusCode.OK], await AskAsync(client, key, 1, _ => ($"https://{host}/campaign", "install")));
+
         List<HttpStatusCode>[] answers = await Task.WhenAll(Enumerable.Range(0, 100).Select(
             i => AskAsync(client, key, 1, _ => ($"https://{host}/guess-{i}", $"install-{i}"))));
 
