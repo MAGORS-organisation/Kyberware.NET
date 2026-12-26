@@ -42,6 +42,10 @@ RIGHTS = {
     "suspended tenant": [401, 401, 401, 401],
 }
 
+# What PostgreSQL says about a connection, not about a release: it starts or stops, or a move stops a pod in the middle of an
+# answer. A statement that a service gives up ("canceling statement") is not in this list: it can wait for a migration.
+LOST_CONNECTIONS = ("the database system is", "connection to client lost")
+
 APP_STORE = "https://apps.apple.com/app/id123456789"
 GOOGLE_PLAY = "https://play.google.com/store/apps/details?id=com.example.shop"
 
@@ -693,9 +697,8 @@ class Data:
         self.on.sql(f"do $$ begin raise log 'upgrade test, move {self.run}'; end $$")
         lines = self.on.logs("postgres", self.started).splitlines()
         assert any(f"LOG:  upgrade test, move {self.run}" in line for line in lines), "PostgreSQL has a different log"
-        # While PostgreSQL starts or stops, it refuses a connection with "the database system is starting up". That is normal.
         bad = {line[:300] for line in lines if re.search(r"\b(ERROR|FATAL|PANIC): ", line)}
-        bad = sorted(line for line in bad if "the database system is" not in line)
+        bad = sorted(line for line in bad if not any(text in line for text in LOST_CONNECTIONS))
         self.check(not bad, "PostgreSQL reports no error", bad)
 
     def _tokens_in_flight(self) -> None:
