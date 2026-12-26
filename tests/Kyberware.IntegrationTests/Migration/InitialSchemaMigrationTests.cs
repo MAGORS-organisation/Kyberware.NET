@@ -408,6 +408,18 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
     }
 
     [RequiresDockerFact]
+    public async Task Migration_AbuseReports_HasTheIndexForTheListOfOneTenant()
+    {
+        // The queue of the operator has an index by status. Without this one, the list of each tenant reads the whole table.
+        string? definition = await Sql.ScalarAsync<string>(
+            Database.DataSource,
+            "SELECT indexdef FROM pg_indexes WHERE schemaname = 'public' AND indexname = 'ix_abuse_reports_tenant_created'",
+            cancellationToken: Ct);
+
+        Assert.EndsWith("ON public.abuse_reports USING btree (tenant_id, created_at)", definition, StringComparison.Ordinal);
+    }
+
+    [RequiresDockerFact]
     public async Task Migration_RolledBack_RemovesEveryObjectItCreated()
     {
         // Migrations are tested including the rollback. A Down that

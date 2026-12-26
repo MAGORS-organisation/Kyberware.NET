@@ -17,7 +17,7 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261225020209_AddDomainFirstClickAt";
+    public override string LastMigrationId => "20261226102241_AddAbuseReportTenantIndex";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -87,6 +87,9 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("Status", "CreatedAt")
                     .HasDatabaseName("ix_abuse_reports_queue");
+
+                b.HasIndex("TenantId", "CreatedAt")
+                    .HasDatabaseName("ix_abuse_reports_tenant_created");
 
                 b.ToTable("abuse_reports");
             });
