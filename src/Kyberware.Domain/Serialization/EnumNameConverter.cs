@@ -1,0 +1,52 @@
+namespace Kyberware.Domain.Serialization;
+
+/// <summary>
+/// Reads an enumeration value of a request only by its exact name, for example <c>app_or_store</c>. It writes each value,
+/// also a number that has no name.
+/// </summary>
+/// <remarks>
+/// <see cref="JsonStringEnumConverter"/> can refuse a number too, but then it also refuses to write one. The control plane
+/// accepted a number until <c>1.0.0-a3</c> and stored it in a template. One such template would then make the answer with
+/// the list of all templates impossible. The converter of .NET also reads two names with a comma between them as one value.
+/// </remarks>
+internal sealed class EnumNameConverter : JsonConverterFactory
+{
+    /// <inheritdoc />
+    public override bool CanConvert(Type typeToConvert)
+    {
+        ArgumentNullException.ThrowIfNull(typeToConvert);
+
+        return typeToConvert.IsEnum;
+    }
+
+    /// <inheritdoc />
+    public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options) =>
+        (JsonConverter)Activator.CreateInstance(typeof(NameConverter<>).MakeGenericType(typeToConvert))!;
+
+    private sealed class NameConverter<T> : JsonConverter<T>
+        where T : struct, Enum
+    {
+        private readonly Dictionary<string, T> _values = Enum.GetValues<T>().ToDictionary(NameOf, StringComparer.Ordinal);
+
+        /// <inheritdoc />
+        public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            reader.TokenType == JsonTokenType.String && _values.TryGetValue(reader.GetString()!, out T value)
+                ? value
+                : throw new JsonException();
+
+        /// <inheritdoc />
+        public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)
+        {
+            if (Enum.IsDefined(value))
+            {
+                writer.WriteStringValue(NameOf(value));
+            }
+            else
+            {
+                writer.WriteNumberValue(Convert.ToInt64(value, CultureInfo.InvariantCulture));
+            }
+        }
+
+        private static string NameOf(T value) => JsonNamingPolicy.SnakeCaseLower.ConvertName(value.ToString());
+    }
+}

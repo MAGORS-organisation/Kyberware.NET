@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 using Kyberware.Control.Infrastructure;
 
 using Microsoft.AspNetCore.OpenApi;
@@ -15,7 +17,8 @@ namespace Kyberware.Control.Configuration;
 /// a schema that is in the body of a management request, and nowhere else, stays closed.
 /// </para>
 /// <para>
-/// The generator does not know the type of a value that has a converter of its own, so a time would have no type.
+/// The generator does not know what a converter of our own reads, so a time would have no type, and an enumeration would
+/// not have its names.
 /// </para>
 /// </remarks>
 internal sealed class OpenApiRequestRules : IOpenApiDocumentTransformer, IOpenApiSchemaTransformer
@@ -32,6 +35,10 @@ internal sealed class OpenApiRequestRules : IOpenApiDocumentTransformer, IOpenAp
         if (type == typeof(DateTimeOffset) || type == typeof(DateTimeOffset?))
         {
             schema.Type = nullable ? JsonSchemaType.String | JsonSchemaType.Null : JsonSchemaType.String;
+        }
+        else if (type.IsEnum)
+        {
+            schema.Enum = [.. Enum.GetValues(type).Cast<object>().Select(value => JsonSerializer.SerializeToNode(value, context.JsonTypeInfo)!)];
         }
 
         return Task.CompletedTask;

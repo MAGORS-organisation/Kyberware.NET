@@ -375,6 +375,31 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
     }
 
     [RequiresDockerFact]
+    public async Task ATemplateWithANumberThatHasNoName_DoesNotHideTheOthers()
+    {
+        // The control plane accepted such a number until 1.0.0-a3. It refuses it now, but it can still give it back.
+        Fixture fixture = await SeedAsync("templates-number");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        const string rules = """[{"id": "default", "then": {"action": "web", "url": "https://example.com/", "interstitial": 9}}]""";
+        using HttpResponseMessage refused = await fixture.Key.PostRawAsync(
+            client, "/api/v1/links/templates", $$"""{"name": "New", "routing_rules": {{rules}}}""", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+
+        Guid id = await Sql.ScalarAsync<Guid>(
+            Database.DataSource,
+            "INSERT INTO campaigns (tenant_id, name, utm) VALUES ($1, 'Old', $2::jsonb) RETURNING id",
+            [fixture.TenantId, $$"""{"utm": {}, "routing_rules": {{rules}}, "tags": []}"""],
+            Ct);
+        using HttpResponseMessage found = await fixture.Key.GetAsync(client, "/api/v1/links/templates/" + id.ToString(), Ct);
+        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/links/templates", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
+        using JsonDocument template = JsonDocument.Parse(await found.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(9, template.RootElement.GetProperty("routing_rules")[0].GetProperty("then").GetProperty("interstitial").GetInt32());
+    }
+
+    [RequiresDockerFact]
     public async Task ALinkCreatedFromATemplate_InheritsItsRules_DeeplinkPath_Tags_AndUtm()
     {
         Fixture fixture = await SeedAsync("templates-apply");
