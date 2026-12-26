@@ -1,8 +1,7 @@
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-
-using Kyberware.Persistence.Paging;
 
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.Extensions.Primitives;
@@ -135,11 +134,14 @@ internal sealed class QueryRules
 
         if (type == typeof(int))
         {
-            return !int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int number)
+            int least = range?.Minimum as int? ?? int.MinValue;
+            int most = range?.Maximum as int? ?? int.MaxValue;
+
+            return !BigInteger.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out BigInteger number)
                 ? "The value must be a whole number."
-                : range is null || range.IsValid(number)
+                : number >= least && number <= most
                     ? null
-                    : string.Create(CultureInfo.InvariantCulture, $"The value must be from {range.Minimum} to {range.Maximum}.");
+                    : string.Create(CultureInfo.InvariantCulture, $"The value must be from {least} to {most}.");
         }
 
         if (type == typeof(bool))

@@ -27,11 +27,6 @@ namespace Microsoft.AspNetCore.Builder;
 /// <c>AddKyberwareIdentity</c> does not register would fail closed at request time, and a webhook route
 /// that 500s is worse than one that is guarded a notch too tightly.
 /// </para>
-/// <para>
-/// Bodies are read through the module's own source generated context rather than through the
-/// framework binder, so the wire format of this module stays snake_case whatever the host
-/// configured globally, and so a payload cannot be shaped by another slice's serializer options.
-/// </para>
 /// </remarks>
 public static class WebhookEndpointExtensions
 {

@@ -48,12 +48,12 @@ public static class ExportAnalytics
     /// <summary>
     /// Handles an export.
     /// </summary>
-    /// <param name="report">Which report, from <see cref="Reports"/>.</param>
-    /// <param name="format">Which format, from <see cref="AnalyticsExportFormats.All"/>. Blank means CSV.</param>
+    /// <param name="report">The report: <c>timeseries</c>, <c>breakdown</c> or <c>attribution_quality</c>. Default: <c>timeseries</c>.</param>
+    /// <param name="format">The format of the file: <c>csv</c> or <c>parquet</c>. Default: <c>csv</c>.</param>
     /// <param name="period">The period and the filters.</param>
-    /// <param name="grain">The bucket size, for the time series.</param>
-    /// <param name="dimension">Dimension to group by, for the breakdown report.</param>
-    /// <param name="limit">The most rows, for the breakdown report.</param>
+    /// <param name="grain">The bucket size of a time series: <c>hour</c>, <c>day</c>, <c>week</c> or <c>month</c>. Default: <c>day</c>.</param>
+    /// <param name="dimension">The dimension of a breakdown, for example <c>country</c>. The error for a wrong name lists all names.</param>
+    /// <param name="limit">The most rows of a breakdown.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
     /// <param name="exporters">Every registered exporter.</param>
@@ -206,10 +206,11 @@ public static class ExportAnalytics
     {
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
-        Check("grain", grain is not null, TimeSeriesReport);
-        Check("dimension", dimension is not null, BreakdownReport);
+        // An empty text is the same as an absent one, as in each report.
+        Check("grain", !string.IsNullOrWhiteSpace(grain), TimeSeriesReport);
+        Check("dimension", !string.IsNullOrWhiteSpace(dimension), BreakdownReport);
         Check("limit", limit is not null, BreakdownReport);
-        Check("country", period.Country is not null, TimeSeriesReport, BreakdownReport);
+        Check("country", !string.IsNullOrWhiteSpace(period.Country), TimeSeriesReport, BreakdownReport);
         Check("include_bots", period.IncludeBots is not null, TimeSeriesReport, BreakdownReport);
 
         return errors;

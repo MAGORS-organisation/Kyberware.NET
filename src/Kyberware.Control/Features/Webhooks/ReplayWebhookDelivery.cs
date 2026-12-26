@@ -80,8 +80,8 @@ public static class ReplayWebhookDelivery
     }
 
     /// <summary>Re-queues dead-letter webhook deliveries for active subscriptions in scope.</summary>
-    /// <param name="subscriptionId">Restrict to one subscription, or <see langword="null"/> for all.</param>
-    /// <param name="limit">Maximum rows to re-queue in one call.</param>
+    /// <param name="subscriptionId">Only the deliveries of this subscription.</param>
+    /// <param name="limit">The most deliveries that one request queues again.</param>
     /// <param name="context">The HTTP request, for caller identity.</param>
     /// <param name="store">Tenant-scoped delivery replay store.</param>
     /// <param name="audit">Administrative audit trail.</param>

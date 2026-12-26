@@ -77,8 +77,8 @@ public static class GetAnalytics
     /// <summary>
     /// Handles a dimensional breakdown.
     /// </summary>
-    /// <param name="dimension">Dimension to group by, from the allowlist.</param>
     /// <param name="report">The period and the filters.</param>
+    /// <param name="dimension">The dimension to group by, for example <c>country</c>. The error for a wrong name lists all names.</param>
     /// <param name="limit">The most rows.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
@@ -160,10 +160,10 @@ public static class GetAnalytics
     /// split with the mean confidence of the guesses.
     /// </summary>
     /// <param name="from">Start of the period. Default: 30 days before the end.</param>
-    /// <param name="to">End of the period, which is not in it. Default: now.</param>
+    /// <param name="to">End of the period. The period does not include this instant. Default: now.</param>
     /// <param name="linkId">Only this short link.</param>
     /// <param name="campaignId">Only the short links of this campaign.</param>
-    /// <param name="platform">Only this platform.</param>
+    /// <param name="platform">Only this platform: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c>, <c>bot</c> or <c>unknown</c>.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
     /// <param name="timeProvider">Clock.</param>

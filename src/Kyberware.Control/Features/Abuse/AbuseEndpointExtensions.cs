@@ -1,8 +1,7 @@
-using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Abuse;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
-
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace Microsoft.AspNetCore.Builder;

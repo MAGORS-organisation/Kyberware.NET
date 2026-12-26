@@ -53,13 +53,23 @@
     "GET /api/v1/abuse-reports": {
       "operationId": "ListTenantAbuseReports",
       "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
         "limit@query": {
           "required": false,
           "schema": {
             "type": [
               "integer"
             ],
-            "format": "int32"
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         },
         "status@query": {
@@ -99,13 +109,23 @@
     "GET /api/v1/admin/abuse-reports": {
       "operationId": "ListAbuseTriageQueue",
       "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
         "limit@query": {
           "required": false,
           "schema": {
             "type": [
               "integer"
             ],
-            "format": "int32"
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         },
         "status@query": {
@@ -149,10 +169,10 @@
         }
       }
     },
-    "POST /api/v1/admin/abuse-reports/{reportId}/decision": {
+    "POST /api/v1/admin/abuse-reports/{report_id}/decision": {
       "operationId": "TriageAbuseReport",
       "parameters": {
-        "reportId@path": {
+        "report_id@path": {
           "required": true,
           "schema": {
             "type": [
@@ -204,10 +224,10 @@
         }
       }
     },
-    "POST /api/v1/admin/links/{linkId}/quarantine": {
+    "POST /api/v1/admin/links/{link_id}/quarantine": {
       "operationId": "QuarantineLink",
       "parameters": {
-        "linkId@path": {
+        "link_id@path": {
           "required": true,
           "schema": {
             "type": [
@@ -258,10 +278,10 @@
         }
       }
     },
-    "POST /api/v1/admin/links/{linkId}/quarantine/release": {
+    "POST /api/v1/admin/links/{link_id}/quarantine/release": {
       "operationId": "ReleaseLinkFromQuarantine",
       "parameters": {
-        "linkId@path": {
+        "link_id@path": {
           "required": true,
           "schema": {
             "type": [
@@ -314,7 +334,51 @@
     },
     "GET /api/v1/analytics/attribution-quality": {
       "operationId": "GetAttributionQuality",
-      "parameters": {},
+      "parameters": {
+        "campaign_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "from@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "link_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "platform@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "to@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "requestBody": null,
       "responses": {
         "200": {
@@ -336,12 +400,82 @@
     "GET /api/v1/analytics/breakdown": {
       "operationId": "GetAnalyticsBreakdown",
       "parameters": {
+        "campaign_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "country@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
         "dimension@query": {
           "required": false,
           "schema": {
             "type": [
               "string"
             ]
+          }
+        },
+        "from@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "include_bots@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean"
+            ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 5000
+          }
+        },
+        "link_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "platform@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "to@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -365,7 +499,75 @@
     },
     "GET /api/v1/analytics/clicks": {
       "operationId": "GetClickAnalytics",
-      "parameters": {},
+      "parameters": {
+        "campaign_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "country@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "from@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "grain@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "include_bots@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean"
+            ]
+          }
+        },
+        "link_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "platform@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "to@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "requestBody": null,
       "responses": {
         "200": {
@@ -387,6 +589,23 @@
     "GET /api/v1/analytics/export": {
       "operationId": "ExportAnalytics",
       "parameters": {
+        "campaign_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "country@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
         "dimension@query": {
           "required": false,
           "schema": {
@@ -403,12 +622,73 @@
             ]
           }
         },
+        "from@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "grain@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "include_bots@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean"
+            ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 100000
+          }
+        },
+        "link_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "platform@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
         "report@query": {
           "required": false,
           "schema": {
             "type": [
               "string"
             ]
+          }
+        },
+        "to@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -428,7 +708,67 @@
     },
     "GET /api/v1/analytics/funnels": {
       "operationId": "GetAnalyticsFunnel",
-      "parameters": {},
+      "parameters": {
+        "campaign_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "country@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "from@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "include_bots@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean"
+            ]
+          }
+        },
+        "link_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "platform@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "to@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "requestBody": null,
       "responses": {
         "200": {
@@ -449,7 +789,75 @@
     },
     "GET /api/v1/analytics/installs": {
       "operationId": "GetInstallAnalytics",
-      "parameters": {},
+      "parameters": {
+        "campaign_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "country@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "from@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "grain@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "include_bots@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean"
+            ]
+          }
+        },
+        "link_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "platform@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "to@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
       "requestBody": null,
       "responses": {
         "200": {
@@ -471,13 +879,74 @@
     "GET /api/v1/analytics/stream": {
       "operationId": "StreamAnalytics",
       "parameters": {
-        "intervalSeconds@query": {
+        "campaign_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "country@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "from@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "include_bots@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean"
+            ]
+          }
+        },
+        "interval_seconds@query": {
           "required": false,
           "schema": {
             "type": [
               "integer"
             ],
-            "format": "int32"
+            "format": "int32",
+            "minimum": 2,
+            "maximum": 60
+          }
+        },
+        "link_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "platform@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "to@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
           }
         }
       },
@@ -498,12 +967,31 @@
     "GET /api/v1/api-keys": {
       "operationId": "ListApiKeys",
       "parameters": {
-        "includeRevoked@query": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "include_revoked@query": {
           "required": false,
           "schema": {
             "type": [
               "boolean"
             ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         }
       },
@@ -513,6 +1001,13 @@
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/PagedResponseOfApiKeyResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -631,13 +1126,40 @@
     },
     "GET /api/v1/apps": {
       "operationId": "ListApps",
-      "parameters": {},
+      "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
       "requestBody": null,
       "responses": {
         "200": {
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/PagedResponseOfAppResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -826,6 +1348,14 @@
     "GET /api/v1/apps/{id}/sdk-keys": {
       "operationId": "ListSdkKeys",
       "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
         "id@path": {
           "required": true,
           "schema": {
@@ -833,6 +1363,17 @@
               "string"
             ],
             "format": "uuid"
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         }
       },
@@ -842,6 +1383,13 @@
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/PagedResponseOfSdkKeyResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -913,7 +1461,7 @@
         }
       }
     },
-    "DELETE /api/v1/apps/{id}/sdk-keys/{keyId}": {
+    "DELETE /api/v1/apps/{id}/sdk-keys/{key_id}": {
       "operationId": "RevokeSdkKey",
       "parameters": {
         "id@path": {
@@ -925,7 +1473,7 @@
             "format": "uuid"
           }
         },
-        "keyId@path": {
+        "key_id@path": {
           "required": true,
           "schema": {
             "type": [
@@ -979,13 +1527,40 @@
     },
     "GET /api/v1/domains": {
       "operationId": "ListDomains",
-      "parameters": {},
+      "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
       "requestBody": null,
       "responses": {
         "200": {
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/PagedResponseOfDomainResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -1188,6 +1763,14 @@
     "GET /api/v1/domains/{id}/verifications": {
       "operationId": "ListDomainVerifications",
       "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
         "id@path": {
           "required": true,
           "schema": {
@@ -1195,6 +1778,17 @@
               "string"
             ],
             "format": "uuid"
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         }
       },
@@ -1204,6 +1798,13 @@
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/PagedResponseOfDomainVerificationRecord"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -1333,7 +1934,7 @@
     "GET /api/v1/links": {
       "operationId": "ListLinks",
       "parameters": {
-        "campaignId@query": {
+        "campaign_id@query": {
           "required": false,
           "schema": {
             "type": [
@@ -1350,7 +1951,7 @@
             ]
           }
         },
-        "domainId@query": {
+        "domain_id@query": {
           "required": false,
           "schema": {
             "type": [
@@ -1359,7 +1960,7 @@
             "format": "uuid"
           }
         },
-        "includeArchived@query": {
+        "include_quarantined@query": {
           "required": false,
           "schema": {
             "type": [
@@ -1367,7 +1968,7 @@
             ]
           }
         },
-        "isActive@query": {
+        "is_active@query": {
           "required": false,
           "schema": {
             "type": [
@@ -1381,7 +1982,9 @@
             "type": [
               "integer"
             ],
-            "format": "int32"
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         },
         "search@query": {
@@ -1554,13 +2157,40 @@
     },
     "GET /api/v1/links/templates": {
       "operationId": "ListLinkTemplates",
-      "parameters": {},
+      "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
       "requestBody": null,
       "responses": {
         "200": {
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/PagedResponseOfLinkTemplateResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -2090,6 +2720,14 @@
     "GET /api/v1/links/{id}/versions": {
       "operationId": "ListLinkVersions",
       "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
         "id@path": {
           "required": true,
           "schema": {
@@ -2104,7 +2742,9 @@
             "type": [
               "integer"
             ],
-            "format": "int32"
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         }
       },
@@ -2114,6 +2754,13 @@
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/PagedResponseOfLinkVersionSummary"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -2133,10 +2780,10 @@
         }
       }
     },
-    "DELETE /api/v1/privacy/installs/{installId}": {
+    "DELETE /api/v1/privacy/installs/{install_id}": {
       "operationId": "EraseInstallData",
       "parameters": {
-        "installId@path": {
+        "install_id@path": {
           "required": true,
           "schema": {
             "type": [
@@ -2180,12 +2827,31 @@
     "GET /api/v1/tenants": {
       "operationId": "ListTenants",
       "parameters": {
-        "includeDeleted@query": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "include_deleted@query": {
           "required": false,
           "schema": {
             "type": [
               "boolean"
             ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         }
       },
@@ -2195,6 +2861,13 @@
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/PagedResponseOfTenantResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -2488,12 +3161,31 @@
     "GET /api/v1/webhooks": {
       "operationId": "ListWebhooks",
       "parameters": {
-        "onlyActive@query": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "include_deleted@query": {
           "required": false,
           "schema": {
             "type": [
               "boolean"
             ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         }
       },
@@ -2502,12 +3194,14 @@
         "200": {
           "content": {
             "application/json": {
-              "type": [
-                "array"
-              ],
-              "items": {
-                "$ref": "#/components/schemas/WebhookResponse"
-              }
+              "$ref": "#/components/schemas/PagedResponseOfWebhookResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -2579,7 +3273,15 @@
     "GET /api/v1/webhooks/deliveries": {
       "operationId": "ListWebhookDeliveries",
       "parameters": {
-        "includePayload@query": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "include_payload@query": {
           "required": false,
           "schema": {
             "type": [
@@ -2593,10 +3295,12 @@
             "type": [
               "integer"
             ],
-            "format": "int32"
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         },
-        "subscriptionId@query": {
+        "subscription_id@query": {
           "required": false,
           "schema": {
             "type": [
@@ -2611,12 +3315,14 @@
         "200": {
           "content": {
             "application/json": {
-              "type": [
-                "array"
-              ],
-              "items": {
-                "$ref": "#/components/schemas/WebhookDeliveryResponse"
-              }
+              "$ref": "#/components/schemas/PagedResponseOfWebhookDeliveryResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },
@@ -2645,10 +3351,12 @@
             "type": [
               "integer"
             ],
-            "format": "int32"
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
           }
         },
-        "subscriptionId@query": {
+        "subscription_id@query": {
           "required": false,
           "schema": {
             "type": [
@@ -3584,6 +4292,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "link"
       ],
@@ -3734,6 +4443,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "name",
         "role"
@@ -3772,6 +4482,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "bundle_id",
         "platform"
@@ -3790,7 +4501,8 @@
         },
         "cert_fingerprints": {
           "type": [
-            "array"
+            "array",
+            "null"
           ],
           "items": {
             "type": [
@@ -3861,6 +4573,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "host"
       ],
@@ -3899,6 +4612,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "domain_id",
         "target_url"
@@ -3982,7 +4696,8 @@
         },
         "tags": {
           "type": [
-            "array"
+            "array",
+            "null"
           ],
           "items": {
             "type": [
@@ -4017,6 +4732,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "name",
         "slug"
@@ -4044,6 +4760,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "event_types",
         "url"
@@ -4777,6 +5494,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "name"
       ],
@@ -5121,13 +5839,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5152,13 +5863,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5183,13 +5887,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5214,13 +5911,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5245,13 +5935,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5276,13 +5959,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5307,13 +5983,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5338,13 +6007,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5369,13 +6031,6 @@
             "null",
             "string"
           ]
-        },
-        "total": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "format": "int64"
         }
       }
     },
@@ -5400,13 +6055,54 @@
             "null",
             "string"
           ]
-        },
-        "total": {
+        }
+      }
+    },
+    "PagedResponseOfWebhookDeliveryResponse": {
+      "type": [
+        "object"
+      ],
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
           "type": [
-            "integer",
-            "null"
+            "array"
           ],
-          "format": "int64"
+          "items": {
+            "$ref": "#/components/schemas/WebhookDeliveryResponse"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
+    "PagedResponseOfWebhookResponse": {
+      "type": [
+        "object"
+      ],
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": [
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/WebhookResponse"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "null",
+            "string"
+          ]
         }
       }
     },
@@ -5452,6 +6148,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "reason"
       ],
@@ -5943,6 +6640,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "properties": {
         "app_version": {
           "type": [
@@ -6296,6 +6994,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "resolution_note",
         "status"
@@ -6319,6 +7018,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "properties": {
         "app_clip_bundle_id": {
           "type": [
@@ -6396,6 +7096,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "properties": {
         "consent_mode_override": {
           "type": [
@@ -6433,6 +7134,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "properties": {
         "campaign_id": {
           "type": [
@@ -6566,6 +7268,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "properties": {
         "consent_mode": {
           "type": [

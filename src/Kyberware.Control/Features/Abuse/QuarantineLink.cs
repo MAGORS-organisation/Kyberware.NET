@@ -10,7 +10,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Kyberware.Control.Features.Abuse;
 
 /// <summary>
-/// <c>POST</c> and <c>DELETE /api/v1/abuse/links/{linkId}/quarantine</c> — enforcement.
+/// <c>POST /api/v1/admin/links/{link_id}/quarantine</c> and <c>/quarantine/release</c> — enforcement.
 /// </summary>
 /// <remarks>
 /// An instance operator action, not a tenant one: the party whose link is being withdrawn is not

@@ -1,7 +1,7 @@
 namespace Kyberware.Domain.Contracts;
 
 /// <summary>
-/// Response payload returned by <c>DELETE /api/v1/privacy/installs/{installId}</c>.
+/// Response payload returned by <c>DELETE /api/v1/privacy/installs/{install_id}</c>.
 /// </summary>
 public sealed record InstallErasureResponse
 {

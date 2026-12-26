@@ -12,7 +12,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Kyberware.Control.Features.Analytics;
 
 /// <summary>
-/// <c>DELETE /api/v1/privacy/installs/{installId}</c> — tenant-scoped GDPR Article 17 / DSAR
+/// <c>DELETE /api/v1/privacy/installs/{install_id}</c> — tenant-scoped GDPR Article 17 / DSAR
 /// erasure of end-user installation records.
 /// </summary>
 /// <remarks>

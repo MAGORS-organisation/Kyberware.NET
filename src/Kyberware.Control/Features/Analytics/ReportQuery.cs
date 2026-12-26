@@ -1,20 +1,37 @@
+using System.ComponentModel;
+
 using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Analytics;
 
 /// <summary>The period and the filters of a report.</summary>
-/// <param name="From">Start of the period. Default: 30 days before the end.</param>
-/// <param name="To">End of the period, which is not in it. Default: now.</param>
+/// <param name="From">Start of the period.</param>
+/// <param name="To">End of the period.</param>
 /// <param name="LinkId">Only this short link.</param>
 /// <param name="CampaignId">Only the short links of this campaign.</param>
-/// <param name="Country">Only the clicks from this country, a code of two letters.</param>
-/// <param name="Platform">Only this platform: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c>, <c>bot</c> or <c>unknown</c>.</param>
-/// <param name="IncludeBots">Whether the clicks of crawlers count too. Default: <c>false</c>.</param>
+/// <param name="Country">Only this country.</param>
+/// <param name="Platform">Only this platform.</param>
+/// <param name="IncludeBots">Whether the clicks of crawlers count too.</param>
+/// <remarks>The OpenAPI document does not read the comments of these members, so each has a <c>[Description]</c>.</remarks>
 public readonly record struct ReportQuery(
-    [FromQuery(Name = "from")] DateTimeOffset? From,
-    [FromQuery(Name = "to")] DateTimeOffset? To,
-    [FromQuery(Name = "link_id")] string? LinkId,
-    [FromQuery(Name = "campaign_id")] Guid? CampaignId,
-    [FromQuery(Name = "country")] string? Country,
-    [FromQuery(Name = "platform")] string? Platform,
-    [FromQuery(Name = "include_bots")] bool? IncludeBots);
+    [FromQuery(Name = "from")]
+    [Description("Start of the period. Default: 30 days before the end.")]
+    DateTimeOffset? From,
+    [FromQuery(Name = "to")]
+    [Description("End of the period. The period does not include this instant. Default: now.")]
+    DateTimeOffset? To,
+    [FromQuery(Name = "link_id")]
+    [Description("Only this short link.")]
+    string? LinkId,
+    [FromQuery(Name = "campaign_id")]
+    [Description("Only the short links of this campaign.")]
+    Guid? CampaignId,
+    [FromQuery(Name = "country")]
+    [Description("Only the clicks from this country, a code of two letters, for example SK.")]
+    string? Country,
+    [FromQuery(Name = "platform")]
+    [Description("Only this platform: ios, android, desktop, other, bot or unknown.")]
+    string? Platform,
+    [FromQuery(Name = "include_bots")]
+    [Description("Whether the clicks of crawlers count too. Default: false.")]
+    bool? IncludeBots);

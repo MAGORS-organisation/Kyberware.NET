@@ -21,63 +21,20 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
     /// <summary>The document with the conventions and the planned changes, relative to the repository root.</summary>
     private const string PlanPath = "docs/api-stability.md";
 
-    /// <summary>Query and path parameters that are not in snake_case (planned change 1).</summary>
-    private static readonly string[] PlannedParameterNames =
-    [
-        "DELETE /api/v1/apps/{id}/sdk-keys/{keyId}: keyId",
-        "DELETE /api/v1/privacy/installs/{installId}: installId",
-        "GET /api/v1/analytics/stream: intervalSeconds",
-        "GET /api/v1/api-keys: includeRevoked",
-        "GET /api/v1/links: campaignId",
-        "GET /api/v1/links: domainId",
-        "GET /api/v1/links: includeArchived",
-        "GET /api/v1/links: isActive",
-        "GET /api/v1/tenants: includeDeleted",
-        "GET /api/v1/webhooks/deliveries: includePayload",
-        "GET /api/v1/webhooks/deliveries: subscriptionId",
-        "GET /api/v1/webhooks: onlyActive",
-        "POST /api/v1/admin/abuse-reports/{reportId}/decision: reportId",
-        "POST /api/v1/admin/links/{linkId}/quarantine/release: linkId",
-        "POST /api/v1/admin/links/{linkId}/quarantine: linkId",
-        "POST /api/v1/webhooks/deliveries/replay-dead: subscriptionId",
-    ];
+    /// <summary>Query and path parameters that are not in snake_case. There is none.</summary>
+    private static readonly string[] PlannedParameterNames = [];
 
     /// <summary>Members that are not in snake_case. There is none.</summary>
     private static readonly string[] PlannedMemberNames = [];
 
-    /// <summary>Lists that answer with a bare array (planned change 3).</summary>
-    private static readonly string[] PlannedArrays =
-    [
-        "GET /api/v1/webhooks",
-        "GET /api/v1/webhooks/deliveries",
-    ];
+    /// <summary>Lists that answer with a bare array. There is none.</summary>
+    private static readonly string[] PlannedArrays = [];
 
-    /// <summary>Lists without <c>limit</c>, <c>cursor</c> or <c>next_cursor</c> (planned change 4).</summary>
-    private static readonly string[] PlannedListsWithoutPaging =
-    [
-        "GET /api/v1/abuse-reports",
-        "GET /api/v1/admin/abuse-reports",
-        "GET /api/v1/api-keys",
-        "GET /api/v1/apps",
-        "GET /api/v1/apps/{id}/sdk-keys",
-        "GET /api/v1/domains",
-        "GET /api/v1/domains/{id}/verifications",
-        "GET /api/v1/links/templates",
-        "GET /api/v1/links/{id}/versions",
-        "GET /api/v1/tenants",
-        "GET /api/v1/webhooks",
-        "GET /api/v1/webhooks/deliveries",
-    ];
+    /// <summary>Lists without <c>limit</c>, <c>cursor</c> or <c>next_cursor</c>. There is none.</summary>
+    private static readonly string[] PlannedListsWithoutPaging = [];
 
-    /// <summary>Problem types that the control plane writes outside <see cref="ProblemCodes.All"/> (planned change 6).</summary>
-    private static readonly string[] PlannedProblemTypes =
-    [
-        "not-found",
-        "payload-too-large",
-        "single-tenant-limit",
-        "tenant-slug-taken",
-        "too-many-streams",
-    ];
+    /// <summary>Problem types that the control plane writes outside <see cref="ProblemCodes.All"/>. There is none.</summary>
+    private static readonly string[] PlannedProblemTypes = [];
 
     [Fact]
     public void Parameters_AreSnakeCase_ExceptThePlannedOnes() =>
@@ -109,7 +66,7 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
             PlannedListsWithoutPaging,
             Lists(api.Contract).Where(list => !list.IsPaged).Select(list => list.Operation),
             "The API has lists that do not say that there are more items",
-            "Add the query parameters limit and cursor, and set next_cursor in PagedResponse<T>, as ListLinks does.");
+            "Take [AsParameters] PageQuery in the handler, read the rows with ToPageAsync, and add WithPaging to the route, as the list of the domains does.");
 
     [Fact]
     public void ProblemTypes_AreInTheCatalogue_ExceptThePlannedOnes()

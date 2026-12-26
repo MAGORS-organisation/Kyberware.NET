@@ -24,7 +24,7 @@ namespace Kyberware.Control.Features.Abuse;
 public static class ListAbuseReports
 {
     /// <summary>Lists the reports filed against the calling tenant's links.</summary>
-    /// <param name="status">Restrict to one status, or <see langword="null"/> for all.</param>
+    /// <param name="status">Only the reports with this status: <c>new</c>, <c>triaged</c>, <c>confirmed</c>, <c>rejected</c> or <c>resolved</c>.</param>
     /// <param name="page">Which page.</param>
     /// <param name="reports">Report storage.</param>
     /// <param name="tenantContext">The tenant in scope.</param>
@@ -55,7 +55,7 @@ public static class ListAbuseReports
     }
 
     /// <summary>Lists the instance operator's triage queue across every tenant.</summary>
-    /// <param name="status">Restrict to one status, or <see langword="null"/> for all.</param>
+    /// <param name="status">Only the reports with this status: <c>new</c>, <c>triaged</c>, <c>confirmed</c>, <c>rejected</c> or <c>resolved</c>.</param>
     /// <param name="page">Which page.</param>
     /// <param name="reports">Report storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -84,17 +84,10 @@ public static class ListAbuseReports
     /// <returns><see langword="true"/> when the filter is usable.</returns>
     private static bool TryReadStatus(string? status, out string? normalized, out IResult failure)
     {
-        normalized = null;
+        string[] known = [AbuseReasonNames.StatusNew, .. AbuseReasonNames.ClosingStatuses];
+        normalized = known.FirstOrDefault(name => string.Equals(name, status?.Trim(), StringComparison.OrdinalIgnoreCase));
 
-        if (!string.IsNullOrWhiteSpace(status)
-            && !AbuseReasonNames.TryNormalizeClosingStatus(status, out normalized))
-        {
-            normalized = string.Equals(status.Trim(), AbuseReasonNames.StatusNew, StringComparison.OrdinalIgnoreCase)
-                ? AbuseReasonNames.StatusNew
-                : null;
-        }
-
-        if (!string.IsNullOrWhiteSpace(status) && normalized is null)
+        if (normalized is null && !string.IsNullOrWhiteSpace(status))
         {
             failure = KyberwareProblemResults.ValidationFailed(
                 "The status filter is not a known report status.",
@@ -102,10 +95,7 @@ public static class ListAbuseReports
                 {
                     ["status"] =
                     [
-                        string.Create(
-                            CultureInfo.InvariantCulture,
-                            $"Known statuses: {AbuseReasonNames.StatusNew}, "
-                            + $"{string.Join(", ", AbuseReasonNames.ClosingStatuses)}."),
+                        "Known statuses: " + string.Join(", ", known) + ".",
                     ],
                 });
 
