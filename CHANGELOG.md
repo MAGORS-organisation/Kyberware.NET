@@ -187,7 +187,7 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     request as queued for a short time.
 - **Control plane (`kyberware-control`), `POST /v1/resolve-link`:** one caller network can call this route 600
   times per minute for each tenant. Before, a client that sent a new `install_id` with each call had no limit.
-  After a network asked for 20 slugs that do not exist in one minute, each of its calls of this route gets HTTP
+  When a network asks in one minute for 20 slugs that do not exist, each further call of this route gets HTTP
   `429` until the minute is over. The limits do not apply to private addresses.
 - **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
