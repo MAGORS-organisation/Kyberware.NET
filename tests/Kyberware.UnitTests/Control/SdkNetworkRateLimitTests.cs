@@ -1,10 +1,15 @@
 using System.Threading.RateLimiting;
 
 using Kyberware.Control.Features.Attribution;
+using Kyberware.Persistence.Fast.Caching;
+using Kyberware.UnitTests.Crypto;
 
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 using Xunit;
+
+using MockRedis = Kyberware.UnitTests.Persistence.ValkeyRateLimitStoreTests.MockRedis;
 
 namespace Kyberware.UnitTests.Control;
 
@@ -39,19 +44,24 @@ public sealed class SdkNetworkRateLimitTests
         Assert.True(other.IsAcquired);
     }
 
-    [Fact]
-    public async Task UnknownSlugs_AreOneOfThirtyCalls_AndThenTheNetworkIsBlocked()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnknownSlugs_AreOneOfThirtyCalls_AndThenTheNetworkIsBlocked(bool withValkey)
     {
-        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 90 });
+        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 90 }, withValkey);
 
         for (int i = 0; i < 3; i++)
         {
+            // A slug that exists costs nothing.
+            Assert.True(await limiters.MayTellAsync(NetworkA, slugExists: true, Ct));
             Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
-            Assert.True(await limiters.RegisterUnknownSlugAsync(NetworkA, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, slugExists: false, Ct));
         }
 
-        // A call that passed the check before the others were charged gets no answer either.
-        Assert.False(await limiters.RegisterUnknownSlugAsync(NetworkA, Ct));
+        // A call that passed the check before the others were charged gets no answer either, whether its slug exists or not.
+        Assert.False(await limiters.MayTellAsync(NetworkA, slugExists: false, Ct));
+        Assert.False(await limiters.MayTellAsync(NetworkA, slugExists: true, Ct));
         Assert.True(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
         Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkB, Ct));
 
@@ -60,17 +70,22 @@ public sealed class SdkNetworkRateLimitTests
         Assert.True(lease.IsAcquired);
     }
 
-    [Fact]
-    public async Task Zero_SwitchesTheLimitForUnknownSlugsOffToo()
+    /// <summary>With Valkey, the counter of the network is compared with the limit, and each counter reaches 0.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Zero_SwitchesTheLimitForUnknownSlugsOffToo(bool withValkey)
     {
-        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 0 });
+        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 0 }, withValkey);
 
         for (int i = 0; i < 100; i++)
         {
-            Assert.True(await limiters.RegisterUnknownSlugAsync(NetworkA, Ct));
+            using RateLimitLease lease = await limiters.AcquireLinkResolveFromNetworkAsync(NetworkA, Ct);
+            Assert.True(lease.IsAcquired);
+            Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, slugExists: false, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, slugExists: true, Ct));
         }
-
-        Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
     }
 
     [Fact]
@@ -149,6 +164,12 @@ public sealed class SdkNetworkRateLimitTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static AttributionRateLimiters Limiters(AttributionRateLimitOptions options) =>
-        new(Options.Create(options));
+    private static AttributionRateLimiters Limiters(AttributionRateLimitOptions options, bool withValkey = false) => new(
+        Options.Create(options),
+        withValkey
+            ? new ValkeyRateLimitStore(
+                new CryptoTestClock(new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero)),
+                NullLogger<ValkeyRateLimitStore>.Instance,
+                MockRedis.Create().Multiplexer)
+            : null);
 }

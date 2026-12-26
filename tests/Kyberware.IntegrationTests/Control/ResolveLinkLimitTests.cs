@@ -1,8 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 
 using Kyberware.Control.Configuration;
+using Kyberware.Domain.Contracts;
+
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -54,17 +59,76 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         Assert.Equal(90, answers.Count(static answer => answer[0] == HttpStatusCode.TooManyRequests));
     }
 
+    /// <summary>
+    /// An open of a slug that exists makes a match, and <c>/v1/resolve</c> tells the match to the client. So a batch of
+    /// opens is a test of slugs too, and it has the same budget.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(9, true)]
+    [InlineData(10, false)]
+    public async Task ABatchOfOpens_FindsNoMoreSlugsThanCallsOfThisRoute(int position, bool found)
+    {
+        // 300 / 30 = 10 unknown slugs.
+        (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 300);
+
+        Assert.Equal((100, 0), await SendOpensAsync(client, key, host, "install", campaignAt: position));
+        Assert.Equal(found, await IsMatchedAsync(client, key, "install"));
+        Assert.Equal(
+            found ? 1L : 0L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM sdk_events WHERE link_id IS NOT NULL OR url IS NOT NULL", cancellationToken: Ct));
+
+        // The guesses of the batch closed this route too, and a new installation in the next batch finds nothing.
+        Assert.Equal([HttpStatusCode.TooManyRequests], await AskAsync(client, key, 1, _ => ($"https://{host}/campaign", "install-2")));
+        Assert.Equal((100, 0), await SendOpensAsync(client, key, host, "install-2", campaignAt: 0));
+        Assert.False(await IsMatchedAsync(client, key, "install-2"));
+    }
+
     [RequiresDockerFact]
-    public async Task ALinkThatExpired_AndTheHostOfSomebodyElse_AreNoGuess()
+    public async Task ALinkThatExpired_TheHostOfSomebodyElse_AndADomainThatIsSwitchedOff_AreNoGuess()
     {
         (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 60);
+        string switchedOff = TestSeed.UniqueHost("resolve-link-off");
+        _ = await TestSeed.DomainAsync(Database, key.TenantId, switchedOff, isActive: false, cancellationToken: Ct);
 
-        List<HttpStatusCode> answers = await AskAsync(
-            client, key, 20, i => (i % 2 == 0 ? $"https://{host}/old" : $"https://somebody-else.example.test/s{i}", $"install-{i}"));
+        List<HttpStatusCode> answers = await AskAsync(client, key, 30, i => (
+            (i % 3) switch
+            {
+                0 => $"https://{host}/old",
+                1 => $"https://somebody-else.example.test/s{i}",
+                _ => $"https://{switchedOff}/s{i}",
+            },
+            $"install-{i}"));
 
         Assert.All(answers, static answer => Assert.Equal(HttpStatusCode.OK, answer));
     }
 
+    /// <summary>
+    /// A private address is a proxy whose headers the control plane does not trust. All clients of the installation would
+    /// share its limits.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task APrivateAddress_HasNoLimit()
+    {
+        // 30 / 30 = 1 unknown slug.
+        (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 30);
+        client.DefaultRequestHeaders.Add(AddressOfTheRequest.Header, "172.28.0.5");
+
+        List<HttpStatusCode> answers = await AskAsync(client, key, 40, i => ($"https://{host}/guess-{i}", $"install-{i}"));
+
+        Assert.All(answers, static answer => Assert.Equal(HttpStatusCode.OK, answer));
+        Assert.Equal((100, 0), await SendOpensAsync(client, key, host, "install", campaignAt: 99));
+        Assert.True(await IsMatchedAsync(client, key, "install"));
+
+        // The same calls from a public address. The addresses for documentation, for example 203.0.113.7, are not public.
+        _ = client.DefaultRequestHeaders.Remove(AddressOfTheRequest.Header);
+        client.DefaultRequestHeaders.Add(AddressOfTheRequest.Header, "8.8.8.8");
+        Assert.Equal(
+            [HttpStatusCode.OK, HttpStatusCode.TooManyRequests],
+            await AskAsync(client, key, 2, i => ($"https://{host}/guess-{i}", $"install-{i}")));
+    }
+
+    /// <summary>Asks for one slug after the other. A refusal says when the client can try again.</summary>
     private static async Task<List<HttpStatusCode>> AskAsync(
         HttpClient client, ControlCredentials key, int count, Func<int, (string Url, string InstallId)> call)
     {
@@ -76,9 +140,40 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
             using HttpResponseMessage response = await key.PostRawAsync(
                 client, "/v1/resolve-link", $$"""{"url": "{{url}}", "install_id": "{{installId}}", "platform": "ios"}""", Ct);
             answers.Add(response.StatusCode);
+
+            if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                Assert.InRange(response.Headers.RetryAfter?.Delta ?? TimeSpan.Zero, TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(1));
+                using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+                Assert.Equal(ProblemCodes.RateLimited, problem.RootElement.GetProperty("type").GetString());
+            }
         }
 
         return answers;
+    }
+
+    /// <summary>Reports 100 opens in one batch: one of a slug that exists, and the others of slugs that do not.</summary>
+    private static async Task<(int Accepted, int Rejected)> SendOpensAsync(
+        HttpClient client, ControlCredentials key, string host, string installId, int campaignAt)
+    {
+        string opens = string.Join(", ", Enumerable.Range(0, EventBatchDto.MaxEventsPerBatch).Select(i =>
+            $$"""{"type": "link_open", "url": "https://{{host}}/{{(i == campaignAt ? "campaign" : "guess-" + i)}}"}"""));
+        using HttpResponseMessage response = await key.PostRawAsync(
+            client, "/v1/events", $$"""{"install_id": "{{installId}}", "platform": "ios", "events": [{{opens}}]}""", Ct);
+        using JsonDocument counters = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+
+        return (counters.RootElement.GetProperty("accepted").GetInt32(), counters.RootElement.GetProperty("rejected").GetInt32());
+    }
+
+    private static async Task<bool> IsMatchedAsync(HttpClient client, ControlCredentials key, string installId)
+    {
+        using HttpResponseMessage response = await key.PostRawAsync(
+            client, "/v1/resolve", $$"""{"install_id": "{{installId}}", "platform": "ios"}""", Ct);
+        using JsonDocument answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        return answer.RootElement.GetProperty("matched").GetBoolean();
     }
 
     private async Task<(HttpClient Client, ControlCredentials Key, string Host)> SeedAsync(int limit)
@@ -90,8 +185,9 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "campaign", "https://example.test/", cancellationToken: Ct);
         _ = await TestSeed.LinkAsync(
             Database, tenantId, domainId, "old", "https://example.test/", expiresAt: DateTimeOffset.UtcNow.AddDays(-1), cancellationToken: Ct);
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl(settings =>
-            settings["Kyberware:RateLimits:LinkResolvePerNetworkPerMinute"] = limit.ToString(CultureInfo.InvariantCulture));
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(
+            settings => settings["Kyberware:RateLimits:LinkResolvePerNetworkPerMinute"] = limit.ToString(CultureInfo.InvariantCulture),
+            replaceServices: static services => services.AddSingleton<IStartupFilter, AddressOfTheRequest>());
 
         return (host.CreateDirectClient(), await ControlCredentials.IssueSdkKeyAsync(host, Database, tenantId, appId, Ct), linkHost);
     }

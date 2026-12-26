@@ -2,7 +2,6 @@ using System.Net;
 
 using Kyberware.Edge.Configuration;
 
-using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -20,8 +19,6 @@ namespace Kyberware.IntegrationTests.Edge;
 public sealed class EdgeReplicaTests(KyberwareInfrastructureFixture infrastructure)
     : KyberwareIntegrationTest(infrastructure)
 {
-    private const string AddressHeader = "X-Test-Client-Address";
-
     [RequiresDockerTheory]
     [InlineData("campaign", HttpStatusCode.Found)]
     [InlineData("campaign/qr", HttpStatusCode.OK)]
@@ -87,7 +84,7 @@ public sealed class EdgeReplicaTests(KyberwareInfrastructureFixture infrastructu
     {
         using HttpRequestMessage request = new(HttpMethod.Get, new Uri($"http://{host}/{path}"));
         request.Headers.UserAgent.ParseAdd(UserAgents.DesktopChrome);
-        request.Headers.Add(AddressHeader, address);
+        request.Headers.Add(AddressOfTheRequest.Header, address);
 
         return await node.SendAsync(request, Ct);
     }
@@ -109,20 +106,5 @@ public sealed class EdgeReplicaTests(KyberwareInfrastructureFixture infrastructu
         DisposeWithTest(node);
 
         return node.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-    }
-
-    /// <summary>The test server gives a request no client address, so the request names one.</summary>
-    private sealed class AddressOfTheRequest : IStartupFilter
-    {
-        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
-        {
-            _ = app.Use(static (context, following) =>
-            {
-                context.Connection.RemoteIpAddress = IPAddress.Parse(context.Request.Headers[AddressHeader].ToString());
-
-                return following(context);
-            });
-            next(app);
-        };
     }
 }
