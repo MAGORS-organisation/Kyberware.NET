@@ -93,6 +93,16 @@ public sealed class RouteRefusalMiddlewareTests
         Assert.Equal(isRefused ? ProblemCodes.ClientTooOld : ProblemCodes.NotFound, document.GetProperty("type").GetString());
     }
 
+    [Fact]
+    public void TheRefusalOfTheOldCliClients_EndsWithTheFirstReleaseAfter1_0_0()
+    {
+        Version? release = typeof(RouteRefusalMiddleware).Assembly.GetName().Version;
+
+        Assert.True(
+            release < new Version(1, 0, 1),
+            "Remove the check of the User-Agent from RouteRefusalMiddleware, and its two tests: only the pre-releases of 1.0.0 needed it.");
+    }
+
     private async Task<DefaultHttpContext> InvokeAsync(string path, Endpoint? endpoint, string userAgent = "")
     {
         DefaultHttpContext http = ControlCore.Request(HttpMethods.Get, path);
