@@ -182,6 +182,10 @@ services:
       Kyberware__Crypto__ClaimCodeSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
       Kyberware__Crypto__KeyRotationDays: ${KYBERWARE_KEY_ROTATION_DAYS:-90}
       Kyberware__Crypto__KeyOverlapDays: ${KYBERWARE_KEY_OVERLAP_DAYS:-7}
+      # What one caller network can send to the SDK routes in one minute (see .env.example).
+      Kyberware__RateLimits__ResolvePerNetworkPerMinute: ${KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE:-600}
+      Kyberware__RateLimits__LinkResolvePerNetworkPerMinute: ${KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE:-600}
+      Kyberware__RateLimits__EventsPerNetworkPerMinute: ${KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE:-6000}
       # Links are rendered with this scheme; Caddy serves https even when the control plane is
       # reached over plain http on the compose network.
       Kyberware__Control__PublicScheme: https

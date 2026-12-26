@@ -147,6 +147,7 @@ public static class KyberwareTestSettings
         // share one network partition. A test that is about the network limit sets its own value.
         settings["Kyberware:RateLimits:ResolvePerNetworkPerMinute"] = "1000000";
         settings["Kyberware:RateLimits:EventsPerNetworkPerMinute"] = "10000000";
+        settings["Kyberware:RateLimits:LinkResolvePerNetworkPerMinute"] = "1000000";
 
         settings["Kyberware:Persistence:Fast:ApplicationName"] = "kyberware-control-tests";
         settings["Kyberware:Persistence:Fast:MinPoolSize"] = "0";

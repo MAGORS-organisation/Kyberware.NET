@@ -224,6 +224,21 @@ public sealed class AttributionRateLimitOptions
     /// </remarks>
     public int LinkResolveAnonymousPerMinute { get; set; } = 30;
 
+    /// <summary>
+    /// <c>POST /v1/resolve-link</c> calls one tenant accepts from one caller network (<c>/24</c> or
+    /// <c>/48</c>) per minute. <c>0</c> switches the limit off.
+    /// </summary>
+    /// <remarks>
+    /// The bucket of an installation does not bound a client that sends a new <c>install_id</c> with each call. Such a
+    /// client can test slugs. So at most one of <see cref="LinkResolvesPerUnknownSlug"/> calls can name a slug that does
+    /// not exist: 20 of 600 per minute, as at the edge node. After these, the network gets no answer until the minute is
+    /// over.
+    /// </remarks>
+    public int LinkResolvePerNetworkPerMinute { get; set; } = 600;
+
+    /// <summary>How many calls of a network one unknown slug costs.</summary>
+    internal const int LinkResolvesPerUnknownSlug = 30;
+
     /// <summary>Login-hint registrations permitted per tenant and network prefix in one window.</summary>
     public int LoginHintPermitLimit { get; set; } = 60;
 
@@ -342,6 +357,7 @@ public sealed class AttributionOptionsValidator
 
         Range(failures, "Kyberware:RateLimits:ResolvePerNetworkPerMinute", options.ResolvePerNetworkPerMinute, 0, 1_000_000);
         Range(failures, "Kyberware:RateLimits:EventsPerNetworkPerMinute", options.EventsPerNetworkPerMinute, 0, 10_000_000);
+        Range(failures, "Kyberware:RateLimits:LinkResolvePerNetworkPerMinute", options.LinkResolvePerNetworkPerMinute, 0, 1_000_000);
 
         if (options.EventsTokensPerPeriod > options.EventsBurstLimit)
         {

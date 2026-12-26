@@ -40,6 +40,40 @@ public sealed class SdkNetworkRateLimitTests
     }
 
     [Fact]
+    public async Task UnknownSlugs_AreOneOfThirtyCalls_AndThenTheNetworkIsBlocked()
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 90 });
+
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
+            Assert.True(await limiters.RegisterUnknownSlugAsync(NetworkA, Ct));
+        }
+
+        // A call that passed the check before the others were charged gets no answer either.
+        Assert.False(await limiters.RegisterUnknownSlugAsync(NetworkA, Ct));
+        Assert.True(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
+        Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkB, Ct));
+
+        // The block itself takes no permit of the other limit.
+        using RateLimitLease lease = await limiters.AcquireLinkResolveFromNetworkAsync(NetworkA, Ct);
+        Assert.True(lease.IsAcquired);
+    }
+
+    [Fact]
+    public async Task Zero_SwitchesTheLimitForUnknownSlugsOffToo()
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 0 });
+
+        for (int i = 0; i < 100; i++)
+        {
+            Assert.True(await limiters.RegisterUnknownSlugAsync(NetworkA, Ct));
+        }
+
+        Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
+    }
+
+    [Fact]
     public async Task Events_AreChargedPerEvent_AgainstTheNetwork()
     {
         using var limiters = Limiters(new AttributionRateLimitOptions { EventsPerNetworkPerMinute = 250 });
@@ -88,18 +122,22 @@ public sealed class SdkNetworkRateLimitTests
 
         Assert.True(new AttributionOptionsValidator().Validate(null, defaults).Succeeded);
         Assert.InRange(defaults.ResolvePerNetworkPerMinute, 1, 10_000);
+        Assert.InRange(defaults.LinkResolvePerNetworkPerMinute, 1, 10_000);
         Assert.InRange(defaults.EventsPerNetworkPerMinute, defaults.EventsBurstLimit, 100_000);
     }
 
     [Theory]
-    [InlineData(-1, 6000)]
-    [InlineData(600, -1)]
-    [InlineData(600, 50)]
-    public void AnUnusableNetworkLimit_IsRefusedAtStartup(int resolvePerMinute, int eventsPerMinute)
+    [InlineData(-1, 600, 6000)]
+    [InlineData(600, -1, 6000)]
+    [InlineData(600, 1_000_001, 6000)]
+    [InlineData(600, 600, -1)]
+    [InlineData(600, 600, 50)]
+    public void AnUnusableNetworkLimit_IsRefusedAtStartup(int resolvePerMinute, int linkResolvePerMinute, int eventsPerMinute)
     {
         var options = new AttributionRateLimitOptions
         {
             ResolvePerNetworkPerMinute = resolvePerMinute,
+            LinkResolvePerNetworkPerMinute = linkResolvePerMinute,
             EventsPerNetworkPerMinute = eventsPerMinute,
         };
 

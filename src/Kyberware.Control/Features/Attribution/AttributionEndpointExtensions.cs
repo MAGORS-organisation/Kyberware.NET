@@ -101,8 +101,14 @@ public static class AttributionEndpointExtensions
                 + "Accepts the short URL delivered by the operating system, looks up the link, "
                 + "evaluates routing rules for the platform, and answers with the target deeplink_path "
                 + "and link parameters. It records nothing: the SDK reports the open as a link_open "
-                + "event through /v1/events. Rate limited per install_id, or per caller network "
-                + "when install_id is absent.")
+                + "event through /v1/events. Two limits apply: a bucket per install_id (60 calls, refilled at 30 a "
+                + "minute; without an install_id, 30 calls a minute per caller network), and 600 calls a minute per "
+                + "tenant and caller network (/24 or /48) by default "
+                + "(Kyberware:RateLimits:LinkResolvePerNetworkPerMinute, 0 = off). One of 30 calls of a network can name "
+                + "a slug that does not exist (20 of 600). After these, each call of the network is refused until the "
+                + "minute is over. The network limit applies only to public caller addresses. A server that relays SDK "
+                + "calls from one address shares it across all its users and has to raise or switch off the limit. Each "
+                + "refusal is a 429 with Retry-After.")
             .Accepts<ResolveLinkRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -714,6 +720,22 @@ public static class AttributionEndpointExtensions
             return AttributionProblem.Validation("url is required and must not exceed the maximum URL length.");
         }
 
+        // The network is charged first, as on resolve: install_id is the caller's choice, so the bucket below does not
+        // bound a client that sends a new one with each call.
+        bool limitsNetwork = AttributionRateLimiters.LimitsNetworkOf(context.Connection.RemoteIpAddress);
+        string networkKey = CallerNetworkKey(caller, context);
+
+        if (limitsNetwork)
+        {
+            using RateLimitLease network = await limiters.AcquireLinkResolveFromNetworkAsync(networkKey, cancellationToken);
+
+            // Before the look-up and for each slug: a refusal only for the unknown ones would say which slugs exist.
+            if (!network.IsAcquired || await limiters.IsSlugGuessingBlockedAsync(networkKey, cancellationToken))
+            {
+                return RefuseNetwork(AttributionRateLimiters.RetryAfter(network));
+            }
+        }
+
         // Every call is limited. With an installation the bucket is that installation's own (and not
         // the once-per-lifetime /v1/resolve budget); without one the SDK key, which is publishable,
         // identifies nobody, so the tenant and the caller's network are the partition. Otherwise this
@@ -727,7 +749,7 @@ public static class AttributionEndpointExtensions
 
         using (RateLimitLease lease = hasInstall
                    ? await limiters.AcquireLinkResolveAsync(TenantInstallKey(caller.TenantId, request.InstallId!), cancellationToken)
-                   : await limiters.AcquireAnonymousLinkResolveAsync(CallerNetworkKey(caller, context), cancellationToken))
+                   : await limiters.AcquireAnonymousLinkResolveAsync(networkKey, cancellationToken))
         {
             if (!lease.IsAcquired)
             {
@@ -759,7 +781,27 @@ public static class AttributionEndpointExtensions
                 AttributionJsonContext.Default.ResolveResponseDto);
         }
 
-        AttributedLink? link = await FindOwnedLinkByUrlAsync(reported, caller.TenantId, store, cancellationToken);
+        OwnDomain? domain = await store.FindDomainAsync(caller.TenantId, reported.Host, cancellationToken);
+        AttributedLink? found = domain is null
+            ? null
+            : await store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
+
+        // Only a slug that names nothing is a guess. A link that expired has an audience, and a domain that is switched
+        // off gives the same answer for each slug. The budget is asked for once more, again for each slug: calls that
+        // arrive together all pass the check above before the first of them is charged.
+        if (limitsNetwork && domain is { IsActive: true })
+        {
+            bool withinBudget = found is null
+                ? await limiters.RegisterUnknownSlugAsync(networkKey, cancellationToken)
+                : !await limiters.IsSlugGuessingBlockedAsync(networkKey, cancellationToken);
+
+            if (!withinBudget)
+            {
+                return RefuseNetwork(retryAfter: null);
+            }
+        }
+
+        AttributedLink? link = found is { IsServable: true } && found.TenantId == caller.TenantId ? found : null;
 
         // A link the edge would answer 404 or 410 for - switched off, quarantined, not yet started,
         // expired - is answered exactly like one that does not exist. The operating system opens an
@@ -844,6 +886,17 @@ public static class AttributionEndpointExtensions
                 ExpiresIn = 0,
             },
             AttributionJsonContext.Default.ResolveResponseDto);
+
+        IResult RefuseNetwork(TimeSpan? retryAfter)
+        {
+            metrics.Rejected(NetworkRateLimitedOutcome);
+
+            return AttributionProblem.RateLimited(
+                retryAfter ?? TimeSpan.FromMinutes(1),
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"This network may resolve {limits.CurrentValue.LinkResolvePerNetworkPerMinute} direct opens per minute, and only a small part of them may have an unknown slug. Back off and retry."));
+        }
     }
 
     /// <summary>Handles <c>POST /v1/login-hints</c>.</summary>

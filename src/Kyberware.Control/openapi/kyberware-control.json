@@ -3040,7 +3040,7 @@
           "SDK"
         ],
         "summary": "Resolves the destination context of a short link opened directly by an installed app.",
-        "description": "Called when an installed application is opened via a Universal Link or App Link. Accepts the short URL delivered by the operating system, looks up the link, evaluates routing rules for the platform, and answers with the target deeplink_path and link parameters. It records nothing: the SDK reports the open as a link_open event through /v1/events. Rate limited per install_id, or per caller network when install_id is absent.",
+        "description": "Called when an installed application is opened via a Universal Link or App Link. Accepts the short URL delivered by the operating system, looks up the link, evaluates routing rules for the platform, and answers with the target deeplink_path and link parameters. It records nothing: the SDK reports the open as a link_open event through /v1/events. Two limits apply: a bucket per install_id (60 calls, refilled at 30 a minute; without an install_id, 30 calls a minute per caller network), and 600 calls a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:LinkResolvePerNetworkPerMinute, 0 = off). One of 30 calls of a network can name a slug that does not exist (20 of 600). After these, each call of the network is refused until the minute is over. The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares it across all its users and has to raise or switch off the limit. Each refusal is a 429 with Retry-After.",
         "operationId": "ResolveLinkContext",
         "requestBody": {
           "content": {

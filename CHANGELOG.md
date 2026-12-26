@@ -35,6 +35,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Limits of the edge nodes and of the management API:** compare them with your traffic. With several
   replicas, one network and one API key now get the configured limit, and not a multiple of it. See "rate
   limits with several replicas" in the section Changed.
+- **Your own server that relays calls of the SDKs:** `/v1/resolve-link` now has a limit for each network, as
+  `/v1/resolve` and `/v1/events` have. Raise the three limits together. See "limits for each caller network"
+  in the section Added.
+- **Helm:** if an `extra` map of your values sets `Kyberware__RateLimits__ResolvePerNetworkPerMinute` or
+  `Kyberware__RateLimits__EventsPerNetworkPerMinute`, move the value to `control.config.rateLimits`.
 
 <!-- bootstrap -->
 
@@ -130,7 +135,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Control plane (`kyberware-control`), limits for each caller network:** the limits of the SDK routes for one
+  network (`/24` or `/48`) are in the deployment files. With Docker Compose, set
+  `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE` (600), `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE` (600), and
+  `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` (6,000). With Helm, set `control.config.rateLimits`. The value 0
+  switches a limit off.
 
 <!-- bootstrap -->
 
@@ -171,6 +180,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - The metric `kyberware_resolve_duration` does not contain the wait for the ban of a network anymore, so its
     values can be a little smaller. The metrics `aspnetcore.rate_limiting` of ASP.NET Core show each limited
     request as queued for a short time.
+- **Control plane (`kyberware-control`), `POST /v1/resolve-link`:** one caller network can call this route 600
+  times per minute for each tenant. Before, a client that sent a new `install_id` with each call had no limit.
+  After a network asked for 20 slugs that do not exist in one minute, each of its calls of this route gets HTTP
+  `429` until the minute is over. The limits do not apply to private addresses.
 - **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
   exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The

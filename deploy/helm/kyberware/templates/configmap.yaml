@@ -70,6 +70,10 @@ data:
   # ---- Kyberware:Crypto (webhook signing keys) ----
   {{- include "kyberware.env" (dict "key" "Kyberware:Crypto:KeyRotationDays" "value" .Values.control.config.keyRotationDays) }}
   {{- include "kyberware.env" (dict "key" "Kyberware:Crypto:KeyOverlapDays" "value" .Values.control.config.keyOverlapDays) }}
+  # ---- Kyberware:RateLimits (SDK routes, for each caller network) ----
+  {{- include "kyberware.env" (dict "key" "Kyberware:RateLimits:ResolvePerNetworkPerMinute" "value" .Values.control.config.rateLimits.resolvePerNetworkPerMinute) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:RateLimits:LinkResolvePerNetworkPerMinute" "value" .Values.control.config.rateLimits.linkResolvePerNetworkPerMinute) }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:RateLimits:EventsPerNetworkPerMinute" "value" .Values.control.config.rateLimits.eventsPerNetworkPerMinute) }}
   # ---- Kyberware:Control:Network — the same ingress fronts the control plane, so the same trust list
   # applies (edge.config.network). Without it every caller shares the ingress controller's address
   # in the abuse-report and failed-authentication limiters. ----
