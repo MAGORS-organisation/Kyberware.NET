@@ -287,8 +287,8 @@ public static class ControlCoreServiceCollectionExtensions
                     Description =
                         "Link, domain, application, tenant and credential management, plus "
                         + "attribution and analytics reporting. Errors are RFC 9457 problem "
-                        + "documents. The type member is one of the stable identifiers documented at "
-                        + ProblemCodes.Base + ". Most writes accept an Idempotency-Key "
+                        + "documents. The type member is a stable identifier, and the end of this text "
+                        + "has the list of them. Most writes accept an Idempotency-Key "
                         + "header: the same key with the same body replays the stored response, and "
                         + "the same key with a different body is a conflict. Requests that issue an "
                         + "API key or an SDK key are never replayed, because the secret is shown "

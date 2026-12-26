@@ -13,8 +13,8 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Kyberware.Persistence.Migrations;
 
 [DbContext(typeof(KyberwareDbContext))]
-[Migration("20261226102241_AddAbuseReportTenantIndex")]
-partial class _20261226102241_AddAbuseReportTenantIndex
+[Migration("20261226165000_AddAbuseReportTenantIndex")]
+partial class _20261226165000_AddAbuseReportTenantIndex
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)

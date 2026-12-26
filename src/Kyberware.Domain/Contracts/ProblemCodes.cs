@@ -8,8 +8,8 @@ namespace Kyberware.Domain.Contracts;
 /// <remarks>
 /// These strings are part of the public API surface. Integrators branch on them, so they are
 /// versioned like any other contract: a code may be added, but an existing one never changes
-/// meaning and never disappears without a major version. The human readable explanation lives at
-/// the URI; the URI itself is an identifier and is not required to resolve.
+/// meaning and never disappears without a major version. The URI is an identifier: nobody has to be
+/// able to open it. The OpenAPI document has the list of them.
 /// </remarks>
 public static class ProblemCodes
 {

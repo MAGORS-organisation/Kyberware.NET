@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace Kyberware.Persistence.Migrations;
 
 /// <inheritdoc />
-public partial class _20261226102241_AddAbuseReportTenantIndex : Migration
+public partial class _20261226165000_AddAbuseReportTenantIndex : Migration
 {
     // While the index is built, a new abuse report waits: 45 ms for 120,000 reports. No lookup of a short link reads this
     // table, and a running pg_dump does not hold the migration back.
