@@ -1,0 +1,151 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Net;
+using System.Text.Json;
+
+using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Shared;
+using Kyberware.Control.Identity;
+using Kyberware.Domain.Contracts;
+
+namespace Kyberware.IntegrationTests.Control;
+
+/// <summary>PostgreSQL cannot store U+0000. The request is wrong then and not the server.</summary>
+[SuppressMessage(
+    "Reliability",
+    "CA2000:Dispose objects before losing scope",
+    Justification = "The host is handed to KyberwareIntegrationTest.DisposeWithTest, which disposes it at the end of the test.")]
+public sealed class UnstorableTextTests(KyberwareInfrastructureFixture infrastructure)
+    : KyberwareIntegrationTest(infrastructure)
+{
+    [RequiresDockerFact]
+    public async Task ATextWithTheCharacterZero_IsA400_OnEachRoute()
+    {
+        Fixture fixture = await SeedAsync();
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach ((ControlCredentials caller, string path, string? body, string? field) in ((ControlCredentials, string, string?, string?)[])
+        [
+            (fixture.Key, "/api/v1/api-keys", """{"name": "a\u0000b", "role": "viewer"}""", "name"),
+            (fixture.Key, "/api/v1/api-keys", """{"name": "a\nb", "role": "viewer"}""", "name"),
+            (fixture.Key, "/api/v1/links/templates", """{"name": "a\u0000b"}""", "name"),
+            (fixture.Key, "/api/v1/links/templates", """{"name": "ok", "utm": {"source": "a\u0000b"}}""", null),
+            (fixture.Key, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "https://example.com/", "title": "a\u0000b"}""", null),
+            (fixture.Key, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "https://example.com/", "tags": ["a\u0000b"]}""", null),
+            (fixture.Key, "/api/v1/links?search=a%00b", null, null),
+            (fixture.Key, "/api/v1/apps", """{"platform": "ios", "bundle_id": "com.example.zero", "team_id": "ABCDE12345", "store_id": "a\u0000b"}""", null),
+            (fixture.SdkKey, "/v1/resolve", """{"install_id": "i-1", "platform": "ios", "app_version": "a\u0000b"}""", null),
+            (fixture.SdkKey, "/v1/events", """{"install_id": "i-1", "platform": "ios", "app_version": "a\u0000b", "events": [{"type": "session"}]}""", null),
+        ])
+        {
+            using HttpResponseMessage response = body is null
+                ? await caller.GetAsync(client, path, Ct)
+                : await caller.PostRawAsync(client, path, body, Ct);
+            string text = await response.Content.ReadAsStringAsync(Ct);
+
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{path} {body}: {(int)response.StatusCode} {text}");
+            using JsonDocument document = JsonDocument.Parse(text);
+            Assert.Equal(ProblemCodes.ValidationFailed, document.RootElement.GetProperty("type").GetString());
+
+            if (field is null)
+            {
+                Assert.Contains("U+0000", document.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Equal(DisplayName.Rule, document.RootElement.GetProperty("errors").GetProperty(field)[0].GetString());
+            }
+        }
+
+        Assert.Equal(
+            "1 0 1 0",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource,
+                """
+                SELECT concat_ws(' ',
+                    (SELECT count(*) FROM api_keys),
+                    (SELECT count(*) FROM links),
+                    (SELECT count(*) FROM apps),
+                    (SELECT count(*) FROM installs))
+                """,
+                cancellationToken: Ct));
+    }
+
+    /// <summary>The write of a batch fails as a whole, so one such event must not reach the database.</summary>
+    [RequiresDockerFact]
+    public async Task AnEventWithTheCharacterZero_IsRejected_AndTheOthersOfItsBatchAreStored()
+    {
+        Fixture fixture = await SeedAsync();
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await fixture.SdkKey.PostRawAsync(
+            client,
+            "/v1/events",
+            """
+            {
+              "install_id": "i-1",
+              "platform": "ios",
+              "events": [
+                {"type": "session"},
+                {"type": "custom", "name": "a\u0000b"},
+                {"type": "custom", "name": "c", "properties": {"k": "\u0000"}},
+                {"type": "custom", "name": "c", "properties": {"\u0000": "v"}}
+              ]
+            }
+            """,
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        using JsonDocument counters = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(
+            (1, 3), (counters.RootElement.GetProperty("accepted").GetInt32(), counters.RootElement.GetProperty("rejected").GetInt32()));
+        Assert.Equal(1L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM sdk_events", cancellationToken: Ct));
+    }
+
+    /// <summary>The erasure route refuses these identifiers, so an installation with one of them could not be erased.</summary>
+    [RequiresDockerTheory]
+    [InlineData("a b")]
+    [InlineData(" a")]
+    [InlineData("a\\tb")]
+    [InlineData("a\\u0000b")]
+    public async Task AnInstallIdThatCannotBeErased_IsNotStored(string installId)
+    {
+        Fixture fixture = await SeedAsync();
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach ((string path, string rest) in ((string, string)[])
+        [
+            ("/v1/resolve", string.Empty),
+            ("/v1/events", """, "events": [{"type": "session"}]"""),
+            ("/v1/resolve-link", """, "url": "https://go.example.test/campaign" """),
+        ])
+        {
+            using HttpResponseMessage response = await fixture.SdkKey.PostRawAsync(
+                client, path, $$"""{"install_id": "{{installId}}", "platform": "ios"{{rest}}}""", Ct);
+            string text = await response.Content.ReadAsStringAsync(Ct);
+
+            Assert.True(response.StatusCode == HttpStatusCode.BadRequest, $"{path}: {(int)response.StatusCode} {text}");
+            using JsonDocument document = JsonDocument.Parse(text);
+            Assert.Contains("white space", document.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM installs", cancellationToken: Ct));
+    }
+
+    private async Task<Fixture> SeedAsync()
+    {
+        Guid tenantId = await TestSeed.TenantAsync(Database, "zero", "full", Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("zero"), cancellationToken: Ct);
+        Guid appId = await TestSeed.AppAsync(
+            Database, tenantId, domainId, "ios", "com.example.app", teamId: "ABCDE12345", cancellationToken: Ct);
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl();
+
+        return new Fixture(
+            host,
+            await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, KyberwareRoles.Owner, Ct),
+            await ControlCredentials.IssueSdkKeyAsync(host, Database, tenantId, appId, Ct),
+            domainId);
+    }
+
+    private sealed record Fixture(
+        KyberwareTestHost<KyberwareControlOptions> Host, ControlCredentials Key, ControlCredentials SdkKey, Guid DomainId);
+}

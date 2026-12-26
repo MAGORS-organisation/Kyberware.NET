@@ -80,7 +80,13 @@ public static class EraseInstallData
         return TypedResults.Json(response, AnalyticsJsonContext.Default.InstallErasureResponse);
     }
 
-    private static bool ContainsDisallowedCharacters(string value)
+    /// <summary>Whether an installation identifier has white space or a control character.</summary>
+    /// <param name="value">The identifier.</param>
+    /// <returns><see langword="true"/> when the identifier is refused.</returns>
+    /// <remarks>
+    /// The SDK routes have the same rule: an installation that they store must be one that this route can erase.
+    /// </remarks>
+    internal static bool ContainsDisallowedCharacters(string value)
     {
         foreach (char ch in value)
         {

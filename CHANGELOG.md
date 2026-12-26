@@ -40,6 +40,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   in the section Added.
 - **Helm:** if an `extra` map of your values sets `Kyberware__RateLimits__ResolvePerNetworkPerMinute` or
   `Kyberware__RateLimits__EventsPerNetworkPerMinute`, move the value to `control.config.rateLimits`.
+- **Your own client of the SDK routes:** send an `install_id` without white space and control characters. The SDKs
+  of Kyberware already do this.
 
 <!-- bootstrap -->
 
@@ -188,6 +190,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
   exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The
   counters `accepted` and `rejected` do not tell anymore whether a slug exists on such a domain.
+- **Control plane (`kyberware-control`), display names:** the names of API keys and link templates have the rule of
+  the names of tenants: 1 to 200 characters, without control characters. Other names get HTTP `400` with the name
+  of the field. A stored name does not change.
+- **Control plane (`kyberware-control`), `install_id`:** the SDK routes refuse an `install_id` with white space or
+  control characters (HTTP `400`). Such an installation could not be erased.
 
 <!-- bootstrap -->
 
@@ -259,6 +266,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
+- **Control plane (`kyberware-control`), character U+0000:** a text with this character gets HTTP `400`. Before, most
+  routes answered HTTP `500`. An SDK repeats a request after `500`, so one such event could hold back all later
+  events of the installation. Now `POST /v1/events` rejects only this event and stores the others.
+  - In a bulk import, only the row with this character fails. Before, the import ended there.
+  - The public form for abuse reports gives the same answer for each URL. Before, it answered HTTP `500` only
+    when the reported link existed.
 - **Edge node (`kyberware-edge`), memory and latency:** an edge node kept a counter with a timer for each
   network of the last minute. In our measurement with 2,000 visits per second from different networks, an
   edge node needed about 600 MB of memory, and now it needs about 180 MB. The slowest 5 % of the visits took

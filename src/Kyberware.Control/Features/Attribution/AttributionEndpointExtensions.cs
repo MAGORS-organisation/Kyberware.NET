@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 
+using Kyberware.Control.Features.Analytics;
 using Kyberware.Control.Features.Attribution;
 using Kyberware.Control.Identity;
 using Kyberware.Domain.Attribution;
@@ -134,7 +135,8 @@ public static class AttributionEndpointExtensions
                 + "address shares that budget across all its users and has to raise or switch off the "
                 + "limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing "
                 + "is stored, and each event counts as rejected. A link_open with a URL on a domain of the tenant whose "
-                + "own consent mode is off is rejected too, whatever the path is.")
+                + "own consent mode is off is rejected too, whatever the path is. An event with the character U+0000 in "
+                + "its name or its properties is rejected.")
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -625,12 +627,12 @@ public static class AttributionEndpointExtensions
     {
         int bound = Math.Min(maxLength, AbsoluteMaxInstallIdLength);
 
-        if (string.IsNullOrWhiteSpace(installId) || installId.Length > bound)
+        if (string.IsNullOrEmpty(installId) || installId.Length > bound || EraseInstallData.ContainsDisallowedCharacters(installId))
         {
             problem = AttributionProblem.Validation(
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"install_id is required and must not exceed {bound} characters."));
+                    $"install_id is required and must have at most {bound} characters, without white space and control characters."));
 
             return false;
         }

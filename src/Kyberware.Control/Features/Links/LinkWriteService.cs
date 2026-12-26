@@ -358,6 +358,12 @@ public sealed class LinkWriteService
         {
             return LinkWriteOutcome.Failure(LinkWriteError.TooLarge, TooLargeDetail);
         }
+        catch (DbUpdateException exception) when (UnstorableTextExceptionHandler.IsUnstorableText(exception))
+        {
+            // The handler gives this answer on each other route. A bulk import needs it here: one bad row does not end
+            // the batch, and the rows before it are stored.
+            return LinkWriteOutcome.Failure(LinkWriteError.Validation, UnstorableTextExceptionHandler.Detail);
+        }
 
         return LinkWriteOutcome.Success(link, domain.Host);
     }

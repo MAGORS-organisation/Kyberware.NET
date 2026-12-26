@@ -111,6 +111,20 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Empty(_store.LookedUpHosts);
     }
 
+    /// <summary>PostgreSQL cannot store U+0000, and the write of a batch fails as a whole.</summary>
+    [Fact]
+    public async Task Record_AnEventWithTheCharacterZero_IsRefusedAndTheRestIsStored()
+    {
+        EventBatchOutcome outcome = await RecordAsync(
+            new EventDto { Type = "custom", Name = "a\0b" },
+            new EventDto { Type = "custom", Name = "level", Properties = new Dictionary<string, string> { ["world"] = "\0" } },
+            new EventDto { Type = "custom", Name = "level", Properties = new Dictionary<string, string> { ["\0"] = "1" } },
+            new EventDto { Type = "session" });
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 3, DirectOpenAttributed: false), outcome);
+        Assert.Equal(SdkEventType.Session, Assert.Single(_writer.Events).Type);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(ConsentMode.AggregateOnly)]

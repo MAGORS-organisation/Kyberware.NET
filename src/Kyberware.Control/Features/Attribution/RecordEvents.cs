@@ -17,7 +17,7 @@ namespace Kyberware.Control.Features.Attribution;
 /// What one <c>POST /v1/events</c> batch produced.
 /// </summary>
 /// <param name="Accepted">Events written to the event stream.</param>
-/// <param name="Rejected">Events refused: an unknown type, an unusable timestamp or value, or the
+/// <param name="Rejected">Events refused: an unknown type, an unusable timestamp, value or text, or the
 /// consent mode <c>off</c>.</param>
 /// <param name="DirectOpenAttributed">Whether a <c>link_open</c> in this batch produced a new
 /// <c>direct_open</c> attribution.</param>
@@ -172,6 +172,13 @@ public sealed partial class RecordEvents
                 continue;
             }
 
+            if (HasUnstorableText(candidate))
+            {
+                // PostgreSQL has no U+0000 in a text. One such event must not fail the write of the whole batch.
+                rejected++;
+                continue;
+            }
+
             if (candidate.Value is { } value && Math.Abs(value) >= MaxEventValue)
             {
                 // The key that signs this request ships inside an app, so the number is whatever
@@ -299,6 +306,13 @@ public sealed partial class RecordEvents
             return link is not null && link.TenantId == caller.TenantId ? link : null;
         }
     }
+
+    /// <summary>Whether a text of the event has the character U+0000, which PostgreSQL cannot store.</summary>
+    /// <param name="candidate">The event as received.</param>
+    /// <returns><see langword="true"/> when the event cannot be stored.</returns>
+    private static bool HasUnstorableText(EventDto candidate) =>
+        (candidate.Name?.Contains('\0') ?? false)
+        || (candidate.Properties?.Any(static property => property.Key.Contains('\0') || (property.Value?.Contains('\0') ?? false)) ?? false);
 
     /// <summary>Whether the consent mode forbids each identifier, so that no SDK data may be stored.</summary>
     /// <param name="tenantMode">The consent mode of the tenant.</param>

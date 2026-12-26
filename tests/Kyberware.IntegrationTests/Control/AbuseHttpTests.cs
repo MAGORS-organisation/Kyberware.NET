@@ -117,6 +117,28 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
         Assert.True(document.RootElement.GetProperty("errors").TryGetProperty(field, out _), "no error recorded for " + field);
     }
 
+    /// <summary>
+    /// PostgreSQL cannot store U+0000, and it sees only the report about a link that exists. Its refusal would tell which
+    /// links exist.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("reported")]
+    [InlineData("nothinghere")]
+    public async Task Report_WithTheCharacterZero_GetsTheSameAnswerForEachSlug(string slug)
+    {
+        Fixture fixture = await SeedAsync("abuse-zero");
+        _ = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "reported", "https://example.com/", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await ReportAsync(
+            client, $$"""{"url": "https://{{fixture.DomainHost}}/{{slug}}", "reason": "spam", "details": "a\u0000b"}""");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, document.RootElement.GetProperty("type").GetString());
+        Assert.True(document.RootElement.GetProperty("errors").TryGetProperty("details", out _));
+    }
+
     [RequiresDockerFact]
     public async Task TenantList_ShowsOnlyReportsAgainstTheTenantsOwnLinks_AndFiltersByStatus()
     {

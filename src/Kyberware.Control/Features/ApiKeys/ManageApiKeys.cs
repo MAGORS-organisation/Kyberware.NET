@@ -24,9 +24,6 @@ namespace Kyberware.Control.Features.ApiKeys;
 /// </remarks>
 public static class ManageApiKeys
 {
-    /// <summary>Longest key name accepted.</summary>
-    private const int MaxNameLength = 200;
-
     /// <summary>Lists the tenant's keys, without their secrets.</summary>
     /// <param name="includeRevoked">Whether revoked keys are listed too.</param>
     /// <param name="keys">Key storage.</param>
@@ -100,17 +97,9 @@ public static class ManageApiKeys
         KyberwareCaller caller = http.RequireKyberwareCaller();
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
-        string name = request.Name?.Trim() ?? string.Empty;
-
-        if (name.Length == 0 || name.Length > MaxNameLength)
+        if (!DisplayName.TryRead(request.Name, out string name))
         {
-            errors["name"] =
-            [
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"A name is required so that a key can be identified without revealing it, and "
-                    + $"may be at most {MaxNameLength} characters."),
-            ];
+            errors["name"] = [DisplayName.Rule];
         }
 
         string role = request.Role?.Trim().ToLowerInvariant() ?? string.Empty;
