@@ -5,9 +5,25 @@
 
 `upgrade.py` installs a published release and fills it with test data through its own API. Then it upgrades the
 installation to this version, goes back, and upgrades it again. Each of these three is a **move**. The steps and the commands
-of a move come from the procedures in the main [README.md](../../README.md#upgrade). After each move, the test compares each
-stored value and each answer with the ones from before. The header of `upgrade.py` has the commands and what you need for
-them. [CONTRIBUTING.md](../../CONTRIBUTING.md#database-migrations-and-upgrades) has the rules for a database migration.
+of a move come from the procedures in the main [README.md](../../README.md#upgrade).
+
+After each move, the test compares each stored value and each answer with the ones from before. It asks for the answers two
+times. The first time, Valkey still has the entries of the other release: a move does not empty it. The second time, the
+caches are empty, and the edge nodes read the old rows from PostgreSQL. The names of these checks end with `from the database`.
+
+These commands do the same as the workflow. The header of `upgrade.py` says what you need for them. The first command also
+needs the .NET SDK:
+
+```sh
+python3 .github/scripts/cli-package.py package --rid linux-x64 --out artifacts/cli --smoke never
+python3 tests/upgrade/upgrade.py compose --build --restore --cli artifacts/cli
+python3 tests/upgrade/upgrade.py helm --build
+python3 tests/upgrade/upgrade.py size --build
+```
+
+`--restore` also plays the procedure "Restore the Database", and `--cli` compares the CLI clients of both versions. Without
+these options, the log says what the run left out. `--from` selects a different old release.
+[CONTRIBUTING.md](../../CONTRIBUTING.md#database-migrations-and-upgrades) has the rules for a database migration.
 
 ## 1. Adapt the Tests to Your Change
 
@@ -17,7 +33,8 @@ Do this in the pull request that has your change.
 | :--- | :--- |
 | A column or a table has no use anymore. | The release before still reads it, so keep it for one release. A shadow property keeps a column in the model of EF Core, for example `builder.Property<string?>("Name").HasColumnName("name")`. Without it, the next migration removes the column. One release later, remove it and name it in `REMOVED`. |
 | A migration needs more rights, for example to create a PostgreSQL role. | In the Helm run, the PostgreSQL user owns its database and has no other right, as with a managed service. The run fails when a migration needs more. With Docker Compose, the files in `deploy/postgres/init` do not run for a database that exists. |
-| A step of a procedure in `README.md` is new, is removed, or starts with other words. | Change the list of the steps in `installation.py` (`install`, `back_up`, `upgrade`, `go_back`, or `restore` of the classes `Compose` and `Helm`). Each entry has the first words of a step and its action. `test_upgrade.py` fails until both agree. |
+| A procedure to back up, restore, upgrade, or go back in `README.md` has a new step, has a step less, or a step starts with other words. | Change the list of the steps in `installation.py` (`back_up`, `restore`, `upgrade`, or `go_back` of the classes `Compose` and `Helm`). Each entry has the first words of a step and its action. `test_upgrade.py` fails until both agree. Run the test with `--restore` when you change "Restore the Database". |
+| The same for "Option A" or "Option B" in `README.md`. | `install` plays the `README.md` of the release that it installs: the one of each of the last three releases, and the one of this version. So keep the list for the old releases, and accept the new form too, for example `if steps[0].text.startswith("…"): known.insert(0, ("…", action))`. `test_upgrade.py` plays both options of this `README.md`. Only a run plays the ones of the old releases. |
 | An operator must do something during the upgrade, for example add a variable to `deploy/.env`. | Write a step into the procedure "Upgrade" of `README.md`, and give it an action, for example `self.set_value(name, value)`. The tests do not read `CHANGELOG.md`, so a step that is only there is not tested. |
 | An operator can change to something new after the upgrade, for example to more PostgreSQL roles. | Do not change the three moves: they show that an installation works without it. In `upgrade()` of `upgrade.py`, play the new procedure after the last move, with `play(readme.steps("<heading>"), [...])` between `data.prepare_move()` and `data.after_move(started)`. |
 | A new installation needs a new variable in `deploy/.env`. | Add it to `_values` of the class `Compose`. An old release gets only the variables that are in its own `deploy/.env.example`. Thus the upgrade also shows what happens to an operator who does not have the new variable. |
@@ -25,9 +42,10 @@ Do this in the pull request that has your change.
 | A setting gets a new name. | The upgrade keeps the `.env`, the `docker-compose.override.yml`, and the `my-values.yaml` of the operator. To show what the old name does, add it to `OWN_SETTINGS` (`installation.py`). If the operator must write the new name, the action of the step in `README.md` does it. |
 | There is a new rate limit. | All requests of the tests come from one address. Raise the limit in `OWN_SETTINGS`. |
 | A route, a parameter, or a member of the API changes. | `data.py` calls the old release and this version. `seed()` fills each of them, and `_read()` compares their answers. Use a call that both know. If there is none, call the new route first and then the old one, as `_old_clicks()` does. |
-| A command of the CLI client changes, or a server refuses the client of an old release. | `READS` in `clients.py` has the commands. The client of the other version must print the same values. Or it must end with an exit code other than 0 and with a text on standard error. The client of an old release prints the `detail` of an answer with `400`, so the server can say there what to do. The log of the test shows this text. Read it: only a person can say whether it is clear. |
+| A command of the CLI client changes, or a server refuses the client of an old release. | Run the test with `--cli`. `READS` in `clients.py` has the commands. The client of the other version must print the same values. Or it must end with an exit code other than 0 and with a text on standard error. The client of an old release prints the `detail` of an answer with `400`, so the server can say there what to do. The log of the test shows this text. Read it: only a person can say whether it is clear. |
 | `deploy/Caddyfile` or a file in `deploy/postgres` changes. | An upgraded installation does not get the change. If it needs the change, write a step into the procedure "Upgrade". For a new path, also change the proxy in `kind/front.yaml`. |
 | Kyberware stores something new. | The comparison of the stored values finds each table by itself. In `seed()`, make the new data, and in `_read()`, ask for them. |
+| A migration changes a table with many rows, or a table or a statement of the statistics. | Nothing. `size.py` and `size.sql` make the database of `1.0.0-a1`, the oldest release that an operator can upgrade: its schema, its statistics with the statements of its tag, and many rows. Your migration must work on exactly this database, so do not adapt the data to the new schema. Add rows only when your migration needs rows that are not there. |
 
 A change is sometimes different from the rule on purpose. Each of these lists has one line for each exception, with its
 reason. A reviewer then sees it.
@@ -40,10 +58,14 @@ reason. A reviewer then sees it.
 | `ONLY_WITH_THE_BACKUP` (`upgrade.py`) | This release cannot use the new database, and `CHANGELOG.md` says so. The way back is the backup. The newest release never belongs here: in Kubernetes, its pods serve while the migration runs. |
 | `KNOWN_DEFECTS` (`data.py`) | This check does not run on an old release, because the release has a defect. The entry names the release that corrects it. |
 
-When you change a check, show one time that it can fail. For example, add a temporary migration with
-`ALTER TABLE links ADD COLUMN defect integer; SELECT pg_sleep(8);`, and run
-`python3 tests/upgrade/upgrade.py size --build --links 50000 --clicks 300000`. The test must say that the migration holds a
-short link back for about 8 seconds.
+When you change a check, show one time that it can fail. Two examples for a temporary change:
+
+- Add a migration with `ALTER TABLE links ADD COLUMN defect integer; SELECT pg_sleep(8);`, and run
+  `python3 tests/upgrade/upgrade.py size --build --links 50000 --clicks 300000`. The test must say that the migration holds a
+  short link back for about 8 seconds.
+- In the statement of `DapperLinkStore.cs`, replace `d.consent_mode_override` by `NULL::text`, and run
+  `python3 tests/upgrade/upgrade.py compose --build`. The test must say that the consent mode of a domain does not count
+  anymore, and only when the answer comes from the database.
 
 ## 2. When a Run Fails
 

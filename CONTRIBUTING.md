@@ -120,16 +120,19 @@ An operator upgrades a running installation, and can go back. Thus each migratio
   seconds. Let a worker fill it in small steps, or give an old row its value when it is read.
 - **A visitor does not wait.** If the migration changes `links`, `domains`, `tenants`, `apps` or `app_domains`,
   start it with `SET LOCAL lock_timeout = '4s'`: the edge nodes end a lookup after 5 seconds. While PostgreSQL
-  makes an index on `click_events` or `sdk_events`, no service can store a click event or an SDK event.
+  makes an index on `click_events` or `sdk_events`, no service can store a click event or an SDK event. When
+  you change the service `postgres` or `valkey` in `deploy/docker-compose.yml`, for example its health check,
+  the upgrade makes the container again. The short links then do not answer for some seconds more.
 - **An upgraded installation does not get your changes of `deploy/Caddyfile` and `deploy/postgres`.** The
   procedure in `README.md` replaces only `deploy/docker-compose.yml`. PostgreSQL runs the files in
   `deploy/postgres/init` only once, for a new database.
 
 `tests/upgrade/upgrade.py` checks this on an installation of a published release that has test data. It plays
-the procedures "Upgrade", "Go Back to the Previous Release" and "Restore the Database" of `README.md`, and takes
-the commands from that file. If you change one of these procedures, `python3 tests/upgrade/test_upgrade.py` fails
-until the test plays the new one. [tests/upgrade/README.md](tests/upgrade/README.md) says what the tests need when
-you change a procedure, a setting, a route, the CLI client, or the database, and what to do when a run fails.
+the procedures of `README.md` for the installation, the backup, the upgrade, the way back, and the restore, and
+takes the commands from that file. If you change one of these procedures,
+`python3 tests/upgrade/test_upgrade.py` fails until the test plays the new one.
+[tests/upgrade/README.md](tests/upgrade/README.md) says what the tests need when you change a procedure, a
+setting, a route, the CLI client, or the database, and what to do when a run fails.
 
 The workflow `Upgrade` runs on pull requests that change the database, the keys, a route of the control plane or
 the deployment, every night on `develop`, and before a release is published. To run the tests on your computer,
@@ -138,13 +141,13 @@ openssl:
 
 | Command | What it tests |
 | :--- | :--- |
-| `python3 tests/upgrade/upgrade.py compose --build` | The last release with Docker Compose. It takes about 5 minutes. |
+| `python3 tests/upgrade/upgrade.py compose --build --restore` | The last release with Docker Compose, and the restore of its backup. It takes about 6 minutes. |
 | `python3 tests/upgrade/upgrade.py helm --build` | The last release with Helm. It takes about 6 minutes, and you also need kind, kubectl and helm. |
 | `python3 tests/upgrade/upgrade.py size --build` | Each migration on 1 million short links. It takes about 10 minutes and 12 GB of disk. |
 
-`--build` makes the images of your source. `--from` selects a different release. The tests use the ports `18088`
-and `18443` of `127.0.0.1`. At the end, they remove the installation and its data, but not the images. `--keep`
-leaves the installation running.
+`--build` makes the images of your source. `--from` selects a different release. `--cli <folder>` also compares the
+CLI clients of both versions. The tests use the ports `18088` and `18443` of `127.0.0.1`. At the end, they remove
+the installation and its data, but not the images. `--keep` leaves the installation running.
 
 ## Contracts
 

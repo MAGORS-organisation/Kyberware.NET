@@ -42,7 +42,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- load-gate -->
 
-<!-- upgrade-tests -->
+- **Backup:** with Docker Compose, first move your own changes of `deploy/docker-compose.yml` to
+  `deploy/docker-compose.override.yml`. Then back up the database, `deploy/.env`, and this file. A backup
+  without this file does not have your changes. With Helm, back up your external PostgreSQL server. If you
+  also read the steps of `1.0.0-a3`, use the order of this step.
 
 <!-- manuals -->
 

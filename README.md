@@ -643,7 +643,7 @@ dotnet run --project tests/Kyberware.IntegrationTests -c Release
 
 - **Run the CLI client from source:** `dotnet run --project src/Kyberware.Cli -- --help`
 - **Package the single-file CLI archive:** `python .github/scripts/cli-package.py package --rid win-x64 --out artifacts/cli --smoke always`
-- **Upgrade an installation of the last release to your source, and go back (Linux):** `python3 tests/upgrade/upgrade.py compose --build`. See [Database migrations and upgrades](CONTRIBUTING.md#database-migrations-and-upgrades).
+- **Upgrade an installation of the last release to your source, and go back (Linux):** `python3 tests/upgrade/upgrade.py compose --build --restore`. See [Database migrations and upgrades](CONTRIBUTING.md#database-migrations-and-upgrades).
 
 ---
 
