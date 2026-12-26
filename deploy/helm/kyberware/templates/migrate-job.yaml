@@ -9,7 +9,8 @@ As a pre-upgrade hook it runs while the PREVIOUS version's pods still serve traf
 migrations expand/contract-safe. With the bundled PostgreSQL subchart the database only exists
 after install, so the hook moves to post-install,post-upgrade. The new pods then start before the
 migration. /readyz checks only the connection, not the schema: until the Job ends, the control
-plane is ready, but it answers 500 on the routes that need the new schema.
+plane is ready, but it answers 500 on the routes that need the new schema. A database role that a
+service uses for the first time also has no rights until then.
 
 The Job reads kyberware.migrate.secretName: secrets.existingSecret when set, otherwise the hook-scoped
 copy that secret.yaml renders, and runs under kyberware.migrate.serviceAccountName, which is the same

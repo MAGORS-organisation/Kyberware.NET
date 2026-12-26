@@ -193,6 +193,9 @@ postgresql:
     # kyberware_control and kyberware_edge, with only the rights that they need. The first start of the
     # PostgreSQL pod with these passwords creates the roles. A later change of a password needs ALTER ROLE.
     # Letters and digits only.
+    # When you set them for an existing release, both services have no rights until the migration job has ended,
+    # because with the bundled PostgreSQL this job runs after the new pods start. For some minutes, the API and
+    # the short links that are not in a cache then do not answer.
     controlPassword: ""
     edgePassword: ""
   primary:
