@@ -3,7 +3,7 @@ import KyberwareSDK
 
 /// A demo screen: shows where a link took the app, lets the user grant or withdraw consent,
 /// and lets them type a claim code. Nothing here is required by the SDK — it is a visible
-/// surface for the three calls that matter: `handle`, `resolve` and `updateConsent`.
+/// surface for the three calls that matter: `handle`, `resolve` and `setConsent`.
 struct ContentView: View {
     @EnvironmentObject private var router: DeepLinkRouter
     @State private var analyticsConsent = false
@@ -72,6 +72,6 @@ struct ContentView: View {
     }
 
     private func applyConsent() {
-        (try? Kyberware.shared)?.updateConsent(KyberwareConsent(analytics: analyticsConsent, attribution: attributionConsent))
+        (try? Kyberware.shared)?.setConsent(KyberwareConsent(analytics: analyticsConsent, attribution: attributionConsent))
     }
 }

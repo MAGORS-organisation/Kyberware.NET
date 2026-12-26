@@ -54,22 +54,22 @@ public enum KyberwareLog {
     }
 
     /// Logs a failure.
-    public static func error(_ message: @autoclosure () -> String) {
+    static func error(_ message: @autoclosure () -> String) {
         emit(.error, message())
     }
 
     /// Logs a recoverable problem.
-    public static func warning(_ message: @autoclosure () -> String) {
+    static func warning(_ message: @autoclosure () -> String) {
         emit(.warning, message())
     }
 
     /// Logs a lifecycle milestone.
-    public static func info(_ message: @autoclosure () -> String) {
+    static func info(_ message: @autoclosure () -> String) {
         emit(.info, message())
     }
 
     /// Logs a fine-grained detail.
-    public static func debug(_ message: @autoclosure () -> String) {
+    static func debug(_ message: @autoclosure () -> String) {
         emit(.debug, message())
     }
 
@@ -97,7 +97,7 @@ public enum KyberwareLog {
 
     /// Returns a log-safe rendering of a URL: scheme, host and path only — never the query
     /// string or fragment, which routinely carry campaign parameters and can carry secrets.
-    public static func redact(_ url: URL) -> String {
+    static func redact(_ url: URL) -> String {
         var out = ""
         if let scheme = url.scheme { out += scheme + "://" }
         out += url.host ?? "?"
@@ -107,7 +107,7 @@ public enum KyberwareLog {
     }
 
     /// Returns a log-safe rendering of an opaque identifier: first 8 characters only.
-    public static func redact(identifier: String) -> String {
+    static func redact(identifier: String) -> String {
         String(identifier.prefix(8)) + "…"
     }
 }

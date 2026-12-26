@@ -64,7 +64,7 @@ final class StateStoreTests: XCTestCase {
         let storage = try TestSupport.makeStorage()
         let keychain = MemoryKeychain()
         let transport = StubTransport([.init(status: 200, body: TestSupport.matchedClaimCodeResponse)])
-        let first = try TestSupport.makeKyberware(transport: transport, storage: storage, keychain: keychain)
+        let first = try TestSupport.makeKyberware(transport: transport, storage: storage, keychain: keychain, consent: .granted(at: moment))
 
         let a = try await first.resolve()
         let b = try await first.resolve()
@@ -76,7 +76,7 @@ final class StateStoreTests: XCTestCase {
         first.shutdown()
 
         // Relaunch: same storage and Keychain, a transport that would fail if it were used.
-        let second = try TestSupport.makeKyberware(transport: StubTransport(), storage: storage, keychain: keychain)
+        let second = try TestSupport.makeKyberware(transport: StubTransport(), storage: storage, keychain: keychain, consent: .granted(at: moment))
         let c = try await second.resolve()
 
         XCTAssertEqual(c, a)
@@ -85,7 +85,7 @@ final class StateStoreTests: XCTestCase {
 
     func testConcurrentResolvesProduceOneRequest() async throws {
         let transport = StubTransport([.init(status: 200, body: TestSupport.matchedClaimCodeResponse)])
-        let kyberware = try TestSupport.makeKyberware(transport: transport, storage: nil)
+        let kyberware = try TestSupport.makeKyberware(transport: transport, storage: nil, consent: .granted(at: moment))
 
         async let a = kyberware.resolve()
         async let b = kyberware.resolve()
@@ -100,7 +100,7 @@ final class StateStoreTests: XCTestCase {
             .init(status: 200, body: TestSupport.unmatchedResponse),
             .init(status: 200, body: TestSupport.matchedClaimCodeResponse),
         ])
-        let kyberware = try TestSupport.makeKyberware(transport: transport, storage: nil)
+        let kyberware = try TestSupport.makeKyberware(transport: transport, storage: nil, consent: .granted(at: moment))
 
         let initial = try await kyberware.resolve()
         XCTAssertFalse(initial.matched)
@@ -146,7 +146,7 @@ final class StateStoreTests: XCTestCase {
         let transport = StubTransport([
             .init(status: 400, body: #"{"type":"https://problems.example/problems/claim-code-invalid","status":400,"reason":"consumed","can_reissue":false}"#),
         ])
-        let kyberware = try TestSupport.makeKyberware(transport: transport, storage: nil)
+        let kyberware = try TestSupport.makeKyberware(transport: transport, storage: nil, consent: .granted(at: moment))
 
         do {
             _ = try await kyberware.submitClaimCode("ACDEFG")
@@ -164,7 +164,7 @@ final class StateStoreTests: XCTestCase {
             .init(status: 200, body: #"{"matched":false,"match_type":"none","confidence":0,"params":{},"expires_in":60}"#),
             .init(status: 200, body: TestSupport.unmatchedResponse),
         ])
-        let kyberware = try TestSupport.makeKyberware(transport: transport, storage: nil, clock: clock)
+        let kyberware = try TestSupport.makeKyberware(transport: transport, storage: nil, clock: clock, consent: .granted(at: moment))
 
         let pending = try await kyberware.resolve()
         XCTAssertFalse(pending.isFinal)

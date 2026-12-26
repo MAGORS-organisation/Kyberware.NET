@@ -167,7 +167,6 @@ final class WireContractTests: XCTestCase {
         let unknown = try TestSupport.decode(
             DeferredLink.self, #"{"matched":true,"match_type":"telepathy","confidence":1,"expires_in":0}"#)
         XCTAssertEqual(unknown.matchType, KyberwareMatchType.none, "an unknown strategy is 'not attributed', never 'attributed somehow'")
-        XCTAssertFalse(KyberwareMatchType.reachableOnIOS.contains(.installReferrer))
     }
 
     func testDeferredLinkRoundTripsThroughPersistence() throws {

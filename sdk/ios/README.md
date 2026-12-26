@@ -64,14 +64,15 @@ A match needs two things:
 - the tenant in consent mode `full`, and no stricter consent mode on the domain of the link;
 - the user's attribution consent on the click (the interstitial asks for it) and in the app.
 
-Otherwise `resolve()` answers without a match.
+Otherwise `resolve()` answers without a match. Call it again after the user agrees in the app.
 
 ### Deferred deep linking on iOS
 
 iOS gives an app no install referrer, so the deterministic match uses a **claim code**:
 1. Kyberware's interstitial page shows the user a six-character code before they go to the App Store.
-2. After the install, your app asks the user for that code and passes it on:
-   `resolve(claimCode: code)`.
+2. After the install, your app asks the user for the attribution consent, and passes the decision to
+   `setConsent(_:)`. Without this consent, the SDK does not send the code.
+3. Your app asks the user for that code and passes it on: `resolve(claimCode: code)`.
 
 A code is accepted once. A user who signs in can also be matched through a login hint
 (`resolve(loginKey:)`) that the web SDK recorded before the install.
@@ -89,20 +90,26 @@ Apple fetches that file only over HTTPS with a publicly trusted certificate.
 
 ## Privacy
 
-- **Events:** every event other than `link_open` is dropped until analytics consent is given
-  (`updateConsent(_:)`). This is the default; `gateEventsOnAnalyticsConsent: false` turns it off.
+- **Consent:** pass each decision of the user to `setConsent(_:)`. When this call returns, the data of a
+  withdrawn consent is deleted on the device.
+- **Events:** every event other than `link_open` is dropped until analytics consent is given. When the
+  user withdraws this consent, the SDK deletes the events that it has not sent yet. This is the default;
+  `gateEventsOnAnalyticsConsent: false` turns it off.
 - **Universal Link opens:** a `link_open` is reported whatever the consent state, also after a refusal,
   as a first-party measurement of your own link. The server records it as a direct open, unless the
   consent mode of the tenant or of the domain of the link is `off`.
 - **Installation ID:** `configure` creates a random installation ID and keeps it in the Keychain,
   whatever the consent state. The SDK sends this ID with its requests.
-- **Attribution:** a resolve without attribution consent is answered without a match. It still sends the
-  installation ID, the platform, the versions of the app and of iOS, the consent decision, and a claim
-  code or a login key that you pass.
+- **Attribution:** without attribution consent, a resolve is answered without a match, also when the
+  server has one. It sends the installation ID, the platform, the versions of the app and of iOS, and
+  the consent decision. It does not send a claim code or a login key that you pass. When the user
+  withdraws this consent, the SDK deletes the stored match.
 - **Nothing before consent:** if you need the consent of the user for the installation ID or for
   `link_open`, call `configure` only after the user agrees, and not at all after a refusal. Until then,
   the SDK stores nothing and sends nothing, and `Kyberware.shared` throws `notConfigured`. Route the
-  Universal Links yourself for that time.
+  Universal Links yourself for that time. When the user withdraws this consent, call
+  `Kyberware.deleteLocalData()`: it stops the SDK and deletes everything that it keeps on the device,
+  also the installation ID in the Keychain. If you set a `storageNamespace`, pass it to this call.
 - **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
   installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
   the app sends, except the installation ID in its rate limits, for one hour at most by default. In the

@@ -69,25 +69,25 @@ public enum KyberwareLinkPolicy {
 // MARK: - URL helpers
 
 /// Helpers for the URLs the operating system hands an app through a Universal Link.
-public enum KyberwareUniversalLink {
+enum KyberwareUniversalLink {
     /// `NSUserActivityTypeBrowsingWeb`, the activity type of a Universal Link continuation.
     /// Spelled out so the comparison compiles on every platform of the package.
-    public static let browsingWebActivityType = "NSUserActivityTypeBrowsingWeb"
+    static let browsingWebActivityType = "NSUserActivityTypeBrowsingWeb"
 
     /// `true` for `http` and `https` URLs. Case-insensitive, as schemes are.
-    public static func isWebURL(_ url: URL) -> Bool {
+    static func isWebURL(_ url: URL) -> Bool {
         guard let scheme = url.scheme?.lowercased() else { return false }
         return scheme == "https" || scheme == "http"
     }
 
     /// Maximum length in characters accepted for a reported Universal Link URL (aligned with Android).
-    public static let maxURLLength = 2048
+    static let maxURLLength = 2048
 
     /// The form of a URL that is reported as `EventDto.url` and sent to `/v1/resolve-link`:
     /// `scheme://host[:port]/path`. Strips embedded credentials (`user:pass@`), query string, and
     /// fragment, omits default ports (`80`/`443`), lowercases scheme and host, and rejects non-HTTP(S)
     /// or oversized (> 2048 characters) URLs.
-    public static func reportable(_ url: URL) -> String? {
+    static func reportable(_ url: URL) -> String? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               let scheme = components.scheme?.lowercased(),
               (scheme == "https" || scheme == "http"),
@@ -125,7 +125,7 @@ public enum KyberwareUniversalLink {
 
     /// The web page URL of a Universal Link continuation, or `nil` when `activity` is not a
     /// `NSUserActivityTypeBrowsingWeb` activity or carries no URL.
-    public static func webpageURL(of activity: NSUserActivity) -> URL? {
+    static func webpageURL(of activity: NSUserActivity) -> URL? {
         guard activity.activityType == browsingWebActivityType else { return nil }
         return activity.webpageURL
     }
@@ -153,12 +153,12 @@ public enum KyberwareUniversalLink {
 ///
 /// Synchronous and callable from any thread: UIKit's callbacks must return a `Bool` without
 /// leaving the call stack, and ``EventQueue/enqueue(_:)`` is synchronous for that reason.
-public struct UniversalLinkHandler: Sendable {
+struct UniversalLinkHandler: Sendable {
     /// Receives the `link_open` event of a reportable URL.
-    public typealias Reporter = @Sendable (KyberwareEvent) -> Void
+    typealias Reporter = @Sendable (KyberwareEvent) -> Void
 
     /// Normalised host patterns, as ``KyberwareConfig/validated()`` produces them.
-    public let linkHosts: [String]
+    let linkHosts: [String]
 
     private let reporter: Reporter
     private let warnedEmptyHosts = Locked(false)
@@ -168,7 +168,7 @@ public struct UniversalLinkHandler: Sendable {
     ///   - linkHosts: Host patterns of the app's short links, already normalised through
     ///     ``KyberwareLinkPolicy/normalizeHostPattern(_:)``.
     ///   - reporter: Where a `link_open` event goes — ``Kyberware/track(_:)`` in production.
-    public init(linkHosts: [String], reporter: @escaping Reporter) {
+    init(linkHosts: [String], reporter: @escaping Reporter) {
         self.linkHosts = linkHosts
         self.reporter = reporter
     }
@@ -178,7 +178,7 @@ public struct UniversalLinkHandler: Sendable {
     /// - Returns: The web page URL to route, or `nil` when the activity is not a Universal Link
     ///   continuation — in which case the caller should return `false` to UIKit.
     @discardableResult
-    public func handle(_ activity: NSUserActivity) -> URL? {
+    func handle(_ activity: NSUserActivity) -> URL? {
         guard let url = KyberwareUniversalLink.webpageURL(of: activity) else { return nil }
         report(url)
         return url
@@ -190,7 +190,7 @@ public struct UniversalLinkHandler: Sendable {
     /// - Returns: The URL to route. `nil` only for a URL without a scheme, which nothing can
     ///   route.
     @discardableResult
-    public func handle(url: URL) -> URL? {
+    func handle(url: URL) -> URL? {
         guard url.scheme != nil else { return nil }
         report(url)
         return url
@@ -200,7 +200,7 @@ public struct UniversalLinkHandler: Sendable {
     ///
     /// - Returns: The URL of the first Universal Link continuation among them, or `nil`.
     @discardableResult
-    public func handle(userActivities: Set<NSUserActivity>) -> URL? {
+    func handle(userActivities: Set<NSUserActivity>) -> URL? {
         for activity in userActivities {
             if let url = handle(activity) { return url }
         }
@@ -214,7 +214,7 @@ public struct UniversalLinkHandler: Sendable {
     /// - Returns: The URLs to route, in the set's order.
     @MainActor
     @discardableResult
-    public func handle(urlContexts: Set<UIOpenURLContext>) -> [URL] {
+    func handle(urlContexts: Set<UIOpenURLContext>) -> [URL] {
         urlContexts.compactMap { handle(url: $0.url) }
     }
     #endif

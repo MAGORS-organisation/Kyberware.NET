@@ -38,11 +38,6 @@ public enum KyberwareMatchType: String, Sendable, Hashable, CaseIterable, Codabl
         }
     }
 
-    /// The match types this SDK can actually produce on iOS.
-    ///
-    /// `installReferrer` is absent by design: iOS has no Install Referrer API.
-    public static let reachableOnIOS: Set<KyberwareMatchType> = [.none, .login, .claimCode, .probabilistic, .directOpen]
-
     /// Decodes leniently: an unrecognised value from a newer server is treated as ``none``
     /// rather than failing the whole response. Unknown means "not attributed", never
     /// "attributed somehow".

@@ -25,6 +25,18 @@ struct PersistedState: Codable, Sendable, Equatable {
     /// An empty state.
     init() {}
 
+    /// Forgets the answer, so the next resolve asks the engine again.
+    mutating func forgetAnswer() {
+        deferredLink = nil
+        resolvedAt = nil
+    }
+
+    /// Forgets what the attribution consent permitted: a match. An answer without a match stays, because it names no
+    /// click, and without it the next resolve would send one more request.
+    mutating func forgetMatch() {
+        if deferredLink?.matched == true { forgetAnswer() }
+    }
+
     /// Decodes leniently; a corrupt member is treated as absent.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -58,8 +70,13 @@ final class StateStore: Sendable {
     /// File name inside the storage directory.
     static let fileName = "state.json"
 
+    private struct State {
+        var value: PersistedState
+        var isClosed = false
+    }
+
     private let storage: KyberwareStorage?
-    private let state: Locked<PersistedState>
+    private let state: Locked<State>
     private let existedAtLaunch: Bool
 
     /// Loads the state from `storage`, or starts empty.
@@ -73,43 +90,72 @@ final class StateStore: Sendable {
         {
             loaded = decoded
         }
-        self.state = Locked(loaded)
+        self.state = Locked(State(value: loaded))
     }
 
     /// Snapshot of the current state.
     var current: PersistedState {
-        state.current
+        state.current.value
     }
 
     /// The persisted resolve result, if any.
     var deferredLink: DeferredLink? {
-        state.current.deferredLink
+        state.current.value.deferredLink
+    }
+
+    /// Reads the state while nothing can change it.
+    func read<R>(_ body: (PersistedState) -> R) -> R {
+        state.withLock { body($0.value) }
     }
 
     /// Mutates the state and writes it through.
-    func update(_ body: (inout PersistedState) -> Void) {
-        state.withLock { s in
-            body(&s)
-            save(s)
-        }
+    /// - Returns: `false` when the file could not be written, for example on a full disk. It then still has the old
+    ///   state, and the next process reads the file.
+    @discardableResult
+    func update(_ body: (inout PersistedState) -> Void) -> Bool {
+        report(state.withLock { s in
+            body(&s.value)
+            return save(s)
+        })
+    }
+
+    /// Deletes a file that could not be written, and tries once more, because there can be room for it now.
+    /// - Returns: `false` when there is no file.
+    func replaceFile() -> Bool {
+        report(state.withLock { s in
+            if !s.isClosed { storage?.remove(Self.fileName) }
+            return save(s)
+        })
     }
 
     /// Replaces the state with an empty one and writes it through, which also creates the
     /// install marker.
     func reset() {
-        state.withLock { s in
-            s = PersistedState()
-            save(s)
+        update { $0 = PersistedState() }
+    }
+
+    /// Forgets everything and writes nothing anymore. Used before the files are deleted.
+    func close() {
+        state.withLock { $0 = State(value: PersistedState(), isClosed: true) }
+    }
+
+    /// - Returns: Why the file could not be written, or `nil`.
+    private func save(_ s: State) -> (any Error)? {
+        guard let storage, !s.isClosed else { return nil }
+        do {
+            try storage.write(try KyberwareAPI.makeEncoder().encode(s.value), to: Self.fileName)
+            return nil
+        } catch {
+            return error
         }
     }
 
-    private func save(_ value: PersistedState) {
-        guard let storage else { return }
-        do {
-            try storage.write(try KyberwareAPI.makeEncoder().encode(value), to: Self.fileName)
-        } catch {
-            KyberwareLog.warning("could not persist SDK state (\(Swift.type(of: error)))")
-        }
+    /// Logs a failure outside of the lock, because an app can read the state of the SDK in its log sink.
+    /// - Returns: `true` when there is none.
+    private func report(_ failure: (any Error)?) -> Bool {
+        guard let failure else { return true }
+        KyberwareLog.warning("could not persist SDK state (\(Swift.type(of: failure)))")
+        return false
     }
 }
 

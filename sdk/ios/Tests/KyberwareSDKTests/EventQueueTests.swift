@@ -28,10 +28,12 @@ final class EventQueueTests: XCTestCase {
         clock: FakeClock,
         storage: KyberwareStorage? = nil,
         maxSize: Int = 200,
-        random: Double = 0.5
+        random: Double = 0.5,
+        permits: @escaping @Sendable (KyberwareEvent) -> Bool = { _ in true }
     ) -> EventQueue {
         EventQueue(
             storage: storage,
+            permits: permits,
             sender: spy.sender,
             clock: clock,
             random: FakeRandom(value: random),
@@ -199,6 +201,92 @@ final class EventQueueTests: XCTestCase {
         queue.shutdown()
         queue.enqueue(.custom(name: "after"))
         XCTAssertEqual(queue.events.map(\.name), ["before"])
+    }
+
+    func testHoldsAndSendsOnlyEventsThatTheConsentPermits() async throws {
+        let storage = try TestSupport.makeStorage()
+        let link = KyberwareEvent.linkOpen(url: URL(string: "https://links.example.test/x")!)
+        let earlier = makeQueue(spy: SenderSpy(), clock: FakeClock(), storage: storage)
+        earlier.enqueue(.session())
+        earlier.enqueue(link)
+        earlier.shutdown()
+        let hasConsent = Locked(false)
+        let spy = SenderSpy()
+
+        let queue = makeQueue(spy: spy, clock: FakeClock(), storage: storage) { !$0.type.isBehavioural || hasConsent.current }
+
+        XCTAssertEqual(queue.events.map(\.type), [.linkOpen], "nothing of an earlier start without the consent")
+        XCTAssertFalse(queue.enqueue(.session()))
+        hasConsent.withLock { $0 = true }
+        XCTAssertTrue(queue.enqueue(.session()))
+        hasConsent.withLock { $0 = false }
+        let done = await queue.flush()
+        XCTAssertTrue(done)
+        XCTAssertEqual(spy.batches.current.map { $0.map(\.type) }, [[.linkOpen]], "the consent counts when the event is sent")
+    }
+
+    func testRemovedEventsLeaveNoFileWhenItCannotBeReplaced() throws {
+        let storage = try TestSupport.makeStorage()
+        let isFull = Locked(false)
+        let queue = makeQueue(spy: SenderSpy(), clock: FakeClock(), storage: TestSupport.onADisk(storage, isFull: isFull))
+        queue.enqueue(.session())
+        queue.enqueue(.linkOpen(url: URL(string: "https://links.example.test/x")!))
+        isFull.withLock { $0 = true }
+
+        queue.removeAll { $0.type.isBehavioural }
+
+        XCTAssertEqual(queue.events.map(\.type), [.linkOpen])
+        XCTAssertFalse(storage.exists(EventQueue.fileName))
+    }
+
+    func testALogSinkCanReadTheQueueWhenAWriteFails() throws {
+        let storage = try TestSupport.makeStorage()
+        let queue = makeQueue(spy: SenderSpy(), clock: FakeClock(), storage: TestSupport.onADisk(storage, isFull: Locked(true)))
+        let counts = Locked<[Int]>([])
+        let level = KyberwareLog.level
+        KyberwareLog.level = .warning
+        KyberwareLog.setSink { _, _ in
+            let count = queue.count
+            counts.withLock { $0.append(count) }
+        }
+        defer {
+            KyberwareLog.setSink(nil)
+            KyberwareLog.level = level
+        }
+        let returned = expectation(description: "the lock of the queue is free while the sink runs")
+
+        DispatchQueue.global().async {
+            queue.enqueue(.session())
+            returned.fulfill()
+        }
+
+        wait(for: [returned], timeout: 5)
+        XCTAssertEqual(counts.current, [1])
+    }
+
+    func testAQueueThatIsShutDownLeavesTheFileOfANewQueueAlone() async throws {
+        let storage = try TestSupport.makeStorage()
+        let old = Locked<EventQueue?>(nil)
+        let queue = EventQueue(
+            storage: storage,
+            sender: { _ in
+                // The new queue starts while the batch of the old one is on its way.
+                old.current?.shutdown()
+                let new = EventQueue(
+                    storage: storage, sender: { _ in }, clock: FakeClock(), random: FakeRandom(), options: EventQueueOptions())
+                new.enqueue(.custom(name: "next"))
+            },
+            clock: FakeClock(),
+            random: FakeRandom(),
+            options: EventQueueOptions())
+        old.withLock { $0 = queue }
+        queue.enqueue(.session())
+
+        _ = await queue.flush()
+        queue.removeAll { _ in true }
+
+        let file = try XCTUnwrap(storage.read(EventQueue.fileName))
+        XCTAssertTrue(String(decoding: file, as: UTF8.self).contains("next"))
     }
 
     func testRemoveAllDropsMatchingEventsOnly() {

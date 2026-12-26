@@ -71,21 +71,57 @@ final class StubTransport: KyberwareTransport, @unchecked Sendable {
     }
 }
 
+/// A server that gives one answer to each request. A test changes the consent in `whileRunning`, while a request is on
+/// its way.
+final class FakeServer: KyberwareTransport {
+    let answer: Locked<String>
+    let whileRunning = Locked<@Sendable () -> Void>({})
+    private let bodies = Locked<[Data]>([])
+
+    init(answer: String = TestSupport.matchedClaimCodeResponse) {
+        self.answer = Locked(answer)
+    }
+
+    var requestCount: Int { bodies.current.count }
+
+    /// The JSON object of the last request body.
+    func lastBody() throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(bodies.current.last)) as? [String: Any])
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        bodies.withLock { $0.append(request.httpBody ?? Data()) }
+        whileRunning.current()
+        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+        return (Data(answer.current.utf8), response)
+    }
+}
+
 /// An in-memory Keychain, shared between the instances a test creates so that "relaunch"
 /// scenarios can be written by constructing a second `Kyberware` over the same fakes.
 final class MemoryKeychain: KeychainStorage, @unchecked Sendable {
+    /// `true` while the Keychain cannot be used, as before the first unlock after a restart of the device.
+    let isLocked = Locked(false)
     private let items = Locked<[String: String]>([:])
 
     func read(service: String, account: String) throws -> String? {
-        items.current[service + "/" + account]
+        try checkAccess()
+        return items.current[service + "/" + account]
     }
 
     func write(_ value: String, service: String, account: String) throws {
+        try checkAccess()
         items.withLock { $0[service + "/" + account] = value }
     }
 
     func delete(service: String, account: String) throws {
+        try checkAccess()
         items.withLock { $0[service + "/" + account] = nil }
+    }
+
+    private func checkAccess() throws {
+        // errSecInteractionNotAllowed
+        if isLocked.current { throw KeychainError(status: -25308) }
     }
 }
 
@@ -116,6 +152,14 @@ enum TestSupport {
         return KyberwareStorage(directory: directory)
     }
 
+    /// The same directory on a full disk while `isFull` is `true`: no file can be written, but each file can be deleted.
+    static func onADisk(_ storage: KyberwareStorage, isFull: Locked<Bool>) -> KyberwareStorage {
+        KyberwareStorage(directory: storage.directory) { data, file in
+            if isFull.current { throw CocoaError(.fileWriteOutOfSpace) }
+            try storage.writer(data, file)
+        }
+    }
+
     /// A configuration pointing at a test endpoint with link hosts set.
     static func makeConfig(
         consent: KyberwareConsent = .denied(at: TestDates.moment),
@@ -136,13 +180,14 @@ enum TestSupport {
 
     /// A facade over fakes.
     static func makeKyberware(
-        transport: StubTransport,
+        transport: KyberwareTransport,
         storage: KyberwareStorage?,
         keychain: KeychainStorage = MemoryKeychain(),
         clock: FakeClock = FakeClock(),
         consent: KyberwareConsent = .denied(at: TestDates.moment),
         strategies: KyberwareDeferredStrategies = .deterministic,
-        linkHosts: [String] = ["links.example.test"]
+        linkHosts: [String] = ["links.example.test"],
+        replacing previous: Kyberware? = nil
     ) throws -> Kyberware {
         try Kyberware(
             config: makeConfig(consent: consent, strategies: strategies, linkHosts: linkHosts),
@@ -150,7 +195,8 @@ enum TestSupport {
             keychain: keychain,
             storage: storage,
             clock: clock,
-            random: FakeRandom())
+            random: FakeRandom(),
+            replacing: previous)
     }
 
     /// Re-serialises JSON with sorted keys so two documents can be compared byte for byte

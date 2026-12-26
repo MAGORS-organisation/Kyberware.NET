@@ -1,0 +1,353 @@
+import XCTest
+@testable import KyberwareSDK
+
+/// The consent rules of docs/sdk-consent.md. Each SDK has the same cases, with the same numbers. After them come the
+/// cases of storage that fails, of a second `configure`, and of `deleteLocalData`.
+final class ConsentRulesTests: XCTestCase {
+    private let server = FakeServer()
+    private let keychain = MemoryKeychain()
+    private var storage: KyberwareStorage!
+
+    private static let granted = KyberwareConsent.granted(at: TestDates.moment)
+    private static let denied = KyberwareConsent.denied(at: TestDates.moment)
+    private static let analyticsOnly = KyberwareConsent.analyticsOnly(at: TestDates.moment)
+    private static let attributionOnly = KyberwareConsent(analytics: false, attribution: true, timestamp: TestDates.moment)
+
+    /// 30 days: not final, because the user can still agree.
+    private static let noMatch = DeferredLink(matched: false, matchType: .none, confidence: 0, expiresIn: 2_592_000)
+    private static let open = KyberwareEvent.linkOpen(url: URL(string: "https://links.example.test/aB3xK9pQ")!)
+
+    override func setUpWithError() throws {
+        storage = try TestSupport.makeStorage()
+    }
+
+    /// Starts the SDK. By default the server has a match and gives it to each request.
+    private func start(consent: KyberwareConsent = denied, on disk: KyberwareStorage? = nil) throws -> Kyberware {
+        try TestSupport.makeKyberware(
+            transport: server,
+            storage: disk ?? storage,
+            keychain: keychain,
+            consent: consent,
+            strategies: [.claimCode, .login, .probabilistic])
+    }
+
+    /// What the next process finds.
+    private var stored: PersistedState { StateStore(storage: storage).current }
+
+    /// The events that wait in the file.
+    private var waiting: String { storage.read(EventQueue.fileName).map { String(decoding: $0, as: UTF8.self) } ?? "" }
+
+    func testRule1WithoutTheAttributionConsentResolveGivesNoMatchAndStoresNone() async throws {
+        let kyberware = try start()
+
+        let link = try await kyberware.resolve()
+
+        XCTAssertEqual(link, Self.noMatch)
+        XCTAssertEqual(kyberware.deferredLink?.matched, false)
+        XCTAssertEqual(stored.deferredLink?.matched, false)
+        let again = try await kyberware.resolve()
+        XCTAssertEqual(again, Self.noMatch)
+        XCTAssertEqual(server.requestCount, 1, "the answer without a match is stored, so a start does not ask again")
+    }
+
+    func testRule1TheAnswerIsNotFinalAlsoWhenTheServerSaysThatItIs() async throws {
+        server.answer.withLock { $0 = TestSupport.unmatchedResponse }
+        let kyberware = try start()
+
+        let link = try await kyberware.resolve()
+        let again = try await kyberware.resolve()
+
+        XCTAssertEqual(link, Self.noMatch)
+        XCTAssertEqual(again, Self.noMatch)
+        XCTAssertEqual(server.requestCount, 1)
+    }
+
+    func testRule2WithoutTheAttributionConsentNoEvidenceLeavesTheDevice() async throws {
+        _ = try await start().resolve(claimCode: "ACDEFG", loginKey: "hashed")
+
+        let body = try server.lastBody()
+        for member in ["claim_code", "login_key", "referrer", "signals"] {
+            XCTAssertNil(body[member], member)
+        }
+    }
+
+    func testRule3TheWithdrawalDeletesTheMatchBeforeItReturns() async throws {
+        let kyberware = try start()
+        kyberware.setConsent(Self.granted)
+        let before = try await kyberware.resolve()
+        XCTAssertTrue(before.matched)
+        let installId = kyberware.installId
+
+        kyberware.setConsent(Self.analyticsOnly)
+
+        XCTAssertNil(kyberware.deferredLink)
+        XCTAssertNil(stored.deferredLink)
+        XCTAssertEqual(kyberware.installId, installId, "the installation ID does not depend on the consent")
+        let after = try await kyberware.resolve()
+        XCTAssertEqual(after, Self.noMatch)
+    }
+
+    func testRule4AnAnswerIsNeitherStoredNorGivenOutWhenTheConsentWasWithdrawnInTheMeantime() async throws {
+        for givenAgain in [false, true] {
+            StateStore(storage: storage).reset()
+            let kyberware = try start(consent: Self.granted)
+            server.whileRunning.withLock {
+                $0 = {
+                    kyberware.setConsent(Self.denied)
+                    if givenAgain { kyberware.setConsent(Self.granted) }
+                }
+            }
+
+            let link = try await kyberware.resolve()
+
+            XCTAssertEqual(link, Self.noMatch, "given again: \(givenAgain)")
+            XCTAssertNil(stored.deferredLink, "given again: \(givenAgain)")
+        }
+    }
+
+    func testRule4AnAnswerWithoutAMatchIsNotKeptWhenTheConsentWasGivenInTheMeantime() async throws {
+        let kyberware = try start()
+        server.answer.withLock { $0 = TestSupport.unmatchedResponse }
+        server.whileRunning.withLock { $0 = { kyberware.setConsent(Self.granted) } }
+        let link = try await kyberware.resolve()
+        XCTAssertEqual(link, Self.noMatch)
+        server.whileRunning.withLock { $0 = {} }
+        server.answer.withLock { $0 = TestSupport.matchedClaimCodeResponse }
+
+        let next = try await kyberware.resolve()
+
+        XCTAssertTrue(next.matched, "the next resolve asks the server again")
+    }
+
+    func testRule5AStartWithoutTheConsentDeletesWhatAnEarlierStartStored() async throws {
+        // This app passes the decision with the configuration and never calls setConsent.
+        let earlier = try start(consent: Self.granted)
+        _ = try await earlier.resolve()
+        earlier.track(.session())
+        XCTAssertTrue(waiting.contains("session"))
+        earlier.shutdown()
+
+        let next = try start(consent: Self.denied)
+
+        XCTAssertNil(stored.deferredLink)
+        XCTAssertEqual(next.pendingEventCount, 0)
+        XCTAssertEqual(waiting, "")
+    }
+
+    func testRule6AfterTheConsentIsGivenAgainResolveAsksTheServerAndStoresTheMatch() async throws {
+        let kyberware = try start(consent: Self.granted)
+        _ = try await kyberware.resolve()
+        kyberware.setConsent(Self.denied)
+        _ = try await kyberware.resolve()
+        kyberware.setConsent(Self.granted)
+
+        let link = try await kyberware.resolve()
+
+        XCTAssertTrue(link.matched)
+        XCTAssertEqual(server.requestCount, 3)
+        XCTAssertEqual(stored.deferredLink, link)
+    }
+
+    func testRule6TheServerIsAskedAlsoWhenTheAnswerBeforeTheWithdrawalWasFinal() async throws {
+        server.answer.withLock { $0 = TestSupport.unmatchedResponse }
+        let kyberware = try start(consent: Self.granted)
+        _ = try await kyberware.resolve()
+        kyberware.setConsent(Self.denied)
+        let withdrawn = try await kyberware.resolve()
+        XCTAssertEqual(withdrawn, Self.noMatch)
+        XCTAssertEqual(server.requestCount, 1, "the answer names no click, so it stays, and nothing has to be asked")
+        kyberware.setConsent(Self.granted)
+        server.answer.withLock { $0 = TestSupport.matchedClaimCodeResponse }
+
+        let link = try await kyberware.resolve()
+
+        XCTAssertTrue(link.matched)
+    }
+
+    func testRule7WithoutTheAnalyticsConsentNoEventIsKeptAndTheWithdrawalDeletesTheEventsThatWait() throws {
+        let kyberware = try start()
+        kyberware.track(.session())
+        kyberware.setConsent(Self.granted)
+        XCTAssertEqual(kyberware.queue.events.map(\.type), [.firstOpen], "the event from before is not kept")
+        kyberware.track(.session())
+        kyberware.track(Self.open)
+        XCTAssertTrue(waiting.contains("session"))
+
+        kyberware.setConsent(Self.attributionOnly)
+
+        XCTAssertEqual(kyberware.queue.events.map(\.type), [.linkOpen], "an open of a link is not behaviour")
+        XCTAssertFalse(waiting.contains("session"))
+    }
+
+    func testRule8TheWithdrawalOfOneConsentKeepsTheDataOfTheOther() async throws {
+        let kyberware = try start(consent: Self.granted)
+        _ = try await kyberware.resolve()
+
+        kyberware.setConsent(Self.attributionOnly)
+        XCTAssertEqual(kyberware.deferredLink?.matched, true)
+
+        kyberware.setConsent(Self.granted)
+        kyberware.track(.session())
+        kyberware.setConsent(Self.analyticsOnly)
+        XCTAssertEqual(kyberware.queue.events.map(\.type), [.session])
+    }
+
+    // MARK: - Storage that fails, and a second configure
+
+    func testAWithdrawalOnAFullDiskIsNotForgottenAtTheNextStart() async throws {
+        let isFull = Locked(false)
+        let kyberware = try start(on: TestSupport.onADisk(storage, isFull: isFull))
+        kyberware.setConsent(Self.granted)
+        _ = try await kyberware.resolve()
+        kyberware.track(.session())
+        kyberware.track(Self.open)
+        isFull.withLock { $0 = true }
+
+        kyberware.setConsent(Self.denied)
+
+        XCTAssertNil(kyberware.deferredLink)
+        XCTAssertFalse(waiting.contains("session"))
+        kyberware.shutdown()
+        let next = try start()
+        XCTAssertFalse(next.consent.attribution, "the file with the old decision is gone")
+        XCTAssertFalse(next.consent.analytics)
+        XCTAssertNil(next.deferredLink)
+    }
+
+    func testADecisionAndWhatItDeletesAreOneWrite() async throws {
+        // So a process that ends in the middle leaves the old state or the new one, and no mixture.
+        let writes = Locked<[PersistedState]>([])
+        let directory = storage.directory
+        let disk = KyberwareStorage(directory: directory) { data, file in
+            try data.write(to: file, options: [.atomic])
+            guard file.lastPathComponent == StateStore.fileName else { return }
+            let state = try KyberwareAPI.makeDecoder().decode(PersistedState.self, from: data)
+            writes.withLock { $0.append(state) }
+        }
+        let kyberware = try start(consent: Self.granted, on: disk)
+        _ = try await kyberware.resolve()
+
+        kyberware.setConsent(Self.denied)
+        _ = try await kyberware.resolve()
+        kyberware.setConsent(Self.granted)
+
+        for state in writes.current where state.consent != nil {
+            XCTAssertFalse(state.consent?.attribution == false && state.deferredLink?.matched == true, "a match without the consent")
+            XCTAssertFalse(state.consent?.attribution == true && state.deferredLink != nil, "an answer from before the consent")
+        }
+    }
+
+    func testAWithdrawalAfterASecondConfigureIsNotUndoneByTheFirstInstance() async throws {
+        let first = try start(consent: Self.denied)
+        first.setConsent(Self.granted)
+        let second = Locked<Kyberware?>(nil)
+        server.whileRunning.withLock { [server, keychain, storage] in
+            $0 = {
+                let instance = try? TestSupport.makeKyberware(
+                    transport: server, storage: storage, keychain: keychain, replacing: first)
+                first.shutdown()
+                instance?.setConsent(Self.denied)
+                second.withLock { $0 = instance }
+            }
+        }
+
+        let link = try await first.resolve()
+
+        XCTAssertEqual(link, Self.noMatch)
+        XCTAssertEqual(second.current?.installId, first.installId)
+        XCTAssertEqual(stored.consent, Self.denied)
+        XCTAssertNil(stored.deferredLink)
+    }
+
+    func testASecondConfigureKeepsTheEventsAlsoWhenTheFirstHadNoLastingID() throws {
+        keychain.isLocked.withLock { $0 = true }
+        let first = try start()
+        first.track(Self.open)
+        keychain.isLocked.withLock { $0 = false }
+
+        let second = try TestSupport.makeKyberware(transport: server, storage: storage, keychain: keychain, replacing: first)
+        first.shutdown()
+
+        XCTAssertNotEqual(second.installId, first.installId, "the first ID could not be stored")
+        XCTAssertEqual(second.queue.events.map(\.type), [.linkOpen])
+    }
+
+    func testADecisionReachesTheNewInstanceAlsoThroughTheOldOne() throws {
+        let first = try start(consent: Self.granted)
+        let second = try TestSupport.makeKyberware(transport: server, storage: storage, keychain: keychain, replacing: first)
+        first.shutdown()
+
+        first.setConsent(Self.denied)
+
+        XCTAssertEqual(second.consent, Self.denied)
+        XCTAssertEqual(stored.consent, Self.denied)
+        second.track(.session())
+        XCTAssertFalse(second.queue.events.contains { $0.type == .session })
+    }
+
+    // MARK: - deleteLocalData
+
+    func testDeleteLocalDataStopsTheInstanceAndLeavesNothing() async throws {
+        let kyberware = try start(consent: Self.granted)
+        _ = try await kyberware.resolve()
+        kyberware.track(.session())
+        let installId = kyberware.installId
+
+        Kyberware.deleteLocalData(of: kyberware, keychain: keychain, storage: storage, storageNamespace: "tests")
+        kyberware.track(.session())
+        kyberware.setConsent(Self.granted)
+
+        XCTAssertNil(try keychain.read(service: InstallIdStore.service, account: "tests"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storage.directory.path))
+        do {
+            _ = try await kyberware.resolve()
+            XCTFail("expected notConfigured")
+        } catch let error as KyberwareError {
+            XCTAssertEqual(error, .notConfigured)
+        }
+        try FileManager.default.createDirectory(at: storage.directory, withIntermediateDirectories: true)
+        XCTAssertNotEqual(try start().installId, installId)
+    }
+
+    func testDeleteLocalDataDuringAResolveGivesNoMatchAndStoresNothing() async throws {
+        let kyberware = try start(consent: Self.granted)
+        server.whileRunning.withLock { [keychain, storage] in
+            $0 = { Kyberware.deleteLocalData(of: kyberware, keychain: keychain, storage: storage, storageNamespace: "tests") }
+        }
+
+        let link = try await kyberware.resolve()
+
+        XCTAssertEqual(link, Self.noMatch)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storage.directory.path))
+    }
+
+    func testDeleteLocalDataThatEndedInTheMiddleIsCompletedByTheNextStart() throws {
+        for isKeychainLocked in [false, true] {
+            keychain.isLocked.withLock { $0 = false }
+            let kyberware = try start(consent: Self.granted)
+            kyberware.track(Self.open)
+            kyberware.shutdown()
+            // The marker is the first thing that goes, so this is what a deletion leaves when the process ends in it.
+            storage.remove(StateStore.fileName)
+            keychain.isLocked.withLock { $0 = isKeychainLocked }
+
+            let next = try start()
+
+            XCTAssertNotEqual(next.installId, kyberware.installId)
+            XCTAssertEqual(next.pendingEventCount, 0, "an event of the old installation must not go out with a new ID")
+            XCTAssertEqual(waiting, "")
+            next.shutdown()
+        }
+    }
+
+    func testDeleteLocalDataTouchesNothingOutsideTheFolderOfTheNamespace() {
+        for name in ["", ".", "..", "../..", "a/b"] {
+            XCTAssertFalse(KyberwareConfig.isStorageNamespace(name), name)
+            var config = TestSupport.makeConfig()
+            config.storageNamespace = name
+            XCTAssertThrowsError(try config.validated(), name)
+        }
+        XCTAssertTrue(KyberwareConfig.isStorageNamespace("default"))
+        XCTAssertTrue(KyberwareConfig.isStorageNamespace("eu-1.main_2"))
+    }
+}

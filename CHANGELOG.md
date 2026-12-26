@@ -86,7 +86,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **SDKs:** update the SDKs in your apps and on your website. The ones of `1.0.0-a1` to `1.0.0-a3` continue to work with
+  this version, but only the new ones apply the consent rules on the device. The sections Changed and Fixed have the
+  details.
+- **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
+  consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
+  control plane already ignored them in this case.
+- **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
+  section Removed.
 
 <!-- sdk-packages -->
 
@@ -134,10 +141,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-- **Android SDK (`net.kyberware:kyberware-sdk`):** `Kyberware.deleteLocalData(context)` stops the SDK and deletes
-  everything that it keeps on the device, also the installation ID. Call it when the user withdraws a consent that your
-  app needs for this ID.
-- **Android SDK (`net.kyberware:kyberware-sdk`):** `Kyberware.track()`, the name that the other SDKs have.
+- **Android SDK and iOS SDK:** `Kyberware.deleteLocalData()` stops the SDK and deletes everything that it keeps on the
+  device, also the installation ID. Call it when the user withdraws a consent that your app needs for this ID. In the
+  Android SDK, it has the parameter `context`.
+- **Android SDK:** `Kyberware.track()`, the name that the other SDKs have.
 
 <!-- sdk-packages -->
 
@@ -170,12 +177,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - The SDKs of `1.0.0-a1` to `1.0.0-a3` continue to work, because they know this answer. An app with one of these iOS
     SDKs gets no match back after a withdrawal. The Android SDKs of these versions keep the match on the device, so
     update them.
-- **Web SDK (`@kyberware/web`):** when the visitor withdraws the attribution consent while `resolve()` runs, it answers
-  without a match, also when the visitor agrees again in the meantime. Before, the page still got the match.
-- **Android SDK (`net.kyberware:kyberware-sdk`):** without the attribution consent, `resolve()` gives no match and stores
-  none. It also sends no claim code and no login key. The log has a warning when your app gives one of them without the
-  consent. When the consent changes while `resolve()` runs, it answers without a match, and the SDK does not store the
-  answer.
+- **Android SDK and iOS SDK:** without the attribution consent, `resolve()` gives no match and stores none. It also
+  sends no claim code and no login key. The log has a warning when your app gives one of them without the consent.
+- **All SDKs:** when the user withdraws the attribution consent while `resolve()` runs, it answers without a match, and
+  the SDK does not store the answer. This is also true when the user agrees again in the meantime. Before, the app or
+  the page still got the match. In the Android SDK and the iOS SDK, the same is true when the user gives the consent
+  while `resolve()` runs. Call `resolve()` again after the user agrees.
 
 <!-- sdk-packages -->
 
@@ -199,7 +206,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-- **Android SDK (`net.kyberware:kyberware-sdk`):** `trackEvent()`. Use `track()`. The old name still works.
+- **Android SDK:** `trackEvent()`. Use `track()`. The old name still works.
+- **iOS SDK:** `updateConsent(_:)`. Use `setConsent(_:)`. The old name still works.
 
 <!-- sdk-packages -->
 
@@ -224,12 +232,15 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- bootstrap -->
 
 - **SDKs:** these names were public, but only the SDKs use them. A page or an app does not need them.
-  - **Web SDK (`@kyberware/web`):** `buildEventBatch`, `buildResolveRequest`, `collectSignals`, `createTraceparent`,
+  - **Web SDK:** `buildEventBatch`, `buildResolveRequest`, `collectSignals`, `createTraceparent`,
     `detectChannel`, `detectOsVersion`, `detectPlatform`, `generateInstallId`, `isInAppChannel`, `MAX_EVENTS_PER_BATCH`,
     `parseResolveResponse`, `parseRetryAfter`, `problemCodeOf`, `referrerFromSearch`, `toEventWire`, and the types whose
     names end with `Wire`. Use `detect()` instead of `detectChannel`, `detectOsVersion`, `detectPlatform` and
     `isInAppChannel`, and `KyberwareError.problemCode` instead of `problemCodeOf`. In the build for the script tag,
     `Kyberware.boot` is removed.
+  - **iOS SDK:** `KyberwareClock`, `KyberwareSystemClock`, `KyberwareRandomSource`, `KyberwareSystemRandomSource`,
+    `UniversalLinkHandler`, `KyberwareUniversalLink`, `KyberwareMatchType.reachableOnIOS`, and each function of
+    `KyberwareLog` except `setSink(_:)`. `KyberwareLog.level` stays too.
 
 <!-- sdk-packages -->
 
@@ -253,18 +264,26 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-- **Android SDK (`net.kyberware:kyberware-sdk`):**
-  - When the user withdraws the attribution consent, the SDK now deletes the stored match and the install referrer.
-    Before, it kept both, and `resolve()` continued to give the match.
+- **Android SDK:** when the user withdraws the attribution consent, the SDK now deletes the stored match and the install
+  referrer. Before, it kept both, and `resolve()` continued to give the match.
+- **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on the
+  device again.
+- **Android SDK and iOS SDK:**
   - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match stayed
     for 30 days, and the install was not matched.
   - An app that gives the consent only in the configuration kept the match and the events of an earlier start after a
     withdrawal, and sent these events.
   - When the storage of the device was full, the SDK could forget a withdrawal at the next start.
-- **Web SDK (`@kyberware/web`):** some events could stay in the browser after the visitor withdrew the analytics
-  consent, and the SDK sent them when the visitor agreed again. These were the events of an earlier page, and the events
-  of a request that failed while the page was hidden. The SDK now deletes them. A withdrawal now also deletes the data
-  when your page called `destroy()` before.
+- **iOS SDK:** when an app called `configure(_:)` again, a request of the first instance could store the old consent
+  decision and a match after a withdrawal. The second instance now goes on with the state of the first one.
+- **iOS SDK:** `storageNamespace` cannot be `.` or `..` anymore, because these names put the files outside of the folder
+  of the SDK.
+- **iOS SDK:** an app could hang when the storage of the device was full, and the log sink of the app
+  (`KyberwareLog.setSink(_:)`) read the state of the SDK.
+- **Web SDK:** some events could stay in the browser after the visitor withdrew the analytics consent, and the SDK sent
+  them when the visitor agreed again. These were the events of an earlier page, and the events of a request that failed
+  while the page was hidden. The SDK now deletes them. A withdrawal now also deletes the data when your page called
+  `destroy()` before.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 <!-- sdk-packages -->
