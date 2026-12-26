@@ -161,43 +161,60 @@ public sealed class KyberwareApiClientListTests
         Assert.Equal(2, handler.Requests.Count);
     }
 
-    [Fact]
-    public async Task A_rate_limit_after_the_first_page_is_always_waited_out()
+    [Theory]
+    [InlineData(2)]
+    [InlineData(57)] // What the server asks a fast reader for: it counts the requests of one minute.
+    [InlineData(60)]
+    public async Task A_rate_limit_after_the_first_page_is_waited_out(int seconds)
     {
         int calls = 0;
         using FakeHttpMessageHandler handler = new(_ => ++calls switch
         {
             1 => Json(HttpStatusCode.OK, Page(1, 200, "next")),
-            2 => RateLimited(),
+            2 => RateLimited(seconds),
             _ => Json(HttpStatusCode.OK, Page(201, 1)),
         });
 
         ApiList<Thing> list = await ReadAsync(handler);
 
         Assert.Equal(201, list.Items.Count);
-        Assert.Equal([TimeSpan.FromSeconds(2)], _delays);
+        Assert.Equal([TimeSpan.FromSeconds(seconds)], _delays);
         Assert.Equal(["?limit=200", "?limit=200&cursor=next", "?limit=200&cursor=next"], Queries(handler));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_rate_limit_of_the_first_page_is_waited_out_when_the_caller_says_so(bool retry)
+    [Fact]
+    public async Task A_wait_that_is_longer_than_the_minute_of_the_server_is_an_error()
     {
         int calls = 0;
-        using FakeHttpMessageHandler handler = new(_ => ++calls == 1 ? RateLimited() : Json(HttpStatusCode.OK, Page(1, 1)));
+        using FakeHttpMessageHandler handler = new(_ => ++calls == 1 ? Json(HttpStatusCode.OK, Page(1, 200, "next")) : RateLimited(61));
 
-        if (retry)
+        KyberwareApiException error = await Assert.ThrowsAsync<KyberwareApiException>(() => ReadAsync(handler));
+
+        Assert.Equal(TimeSpan.FromSeconds(61), error.RetryAfter);
+        Assert.Empty(_delays);
+    }
+
+    [Theory]
+    [InlineData(false, 2, false)]
+    [InlineData(true, 2, true)]
+    [InlineData(true, 30, true)]
+    [InlineData(true, 31, false)] // Nothing is read yet, so the user can do something else and start again.
+    public async Task A_rate_limit_of_the_first_page_is_waited_out_when_the_caller_says_so(bool retry, int seconds, bool waits)
+    {
+        int calls = 0;
+        using FakeHttpMessageHandler handler = new(_ => ++calls == 1 ? RateLimited(seconds) : Json(HttpStatusCode.OK, Page(1, 1)));
+
+        if (waits)
         {
-            Assert.Single((await ReadAsync(handler, retryOnRateLimit: true)).Items);
+            Assert.Single((await ReadAsync(handler, retryOnRateLimit: retry)).Items);
         }
         else
         {
-            KyberwareApiException error = await Assert.ThrowsAsync<KyberwareApiException>(() => ReadAsync(handler));
+            KyberwareApiException error = await Assert.ThrowsAsync<KyberwareApiException>(() => ReadAsync(handler, retryOnRateLimit: retry));
             Assert.Equal(429, error.StatusCode);
         }
 
-        Assert.Equal(retry ? 2 : 1, handler.Requests.Count);
+        Assert.Equal(waits ? 2 : 1, handler.Requests.Count);
     }
 
     [Fact]
@@ -286,12 +303,12 @@ public sealed class KyberwareApiClientListTests
         return "{\"items\":[" + items + "]" + (nextCursor is null ? string.Empty : ",\"next_cursor\":" + JsonSerializer.Serialize(nextCursor)) + "}";
     }
 
-    private static HttpResponseMessage RateLimited()
+    private static HttpResponseMessage RateLimited(int seconds)
     {
         HttpResponseMessage response = Json(
             HttpStatusCode.TooManyRequests,
             """{"type":"https://kyberware.net/problems/rate-limited","status":429}""");
-        response.Headers.RetryAfter = new(TimeSpan.FromSeconds(2));
+        response.Headers.RetryAfter = new(TimeSpan.FromSeconds(seconds));
         return response;
     }
 

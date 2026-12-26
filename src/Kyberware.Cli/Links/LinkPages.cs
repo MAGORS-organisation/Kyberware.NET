@@ -10,8 +10,8 @@ namespace Kyberware.Cli.Links;
 /// stop at a link they look for, or that filter the links themselves.
 /// </summary>
 /// <remarks>
-/// A long listing can meet the read rate limit (600 requests a minute), so a 429 of every page, the first one included,
-/// is waited out.
+/// A long listing can meet the read rate limit (600 requests a minute), so a 429 is waited out: a later page for up to
+/// one minute, and the first page for up to 30 seconds.
 /// </remarks>
 internal static class LinkPages
 {

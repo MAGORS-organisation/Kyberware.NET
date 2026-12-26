@@ -250,24 +250,12 @@ internal sealed class KyberwareApiClient
     /// <returns>The deserialized response body.</returns>
     /// <exception cref="KyberwareApiException">The server answered with a status outside 2xx.</exception>
     /// <exception cref="CliException">The server could not be reached or its answer could not be read.</exception>
-    public async Task<T> GetAsync<T>(
+    public Task<T> GetAsync<T>(
         string path,
         IReadOnlyDictionary<string, string?>? query,
         CancellationToken cancellationToken,
-        bool retryOnRateLimit = false)
-    {
-        Uri uri = BuildUri(path, query);
-        using HttpResponseMessage response = await SendAttemptsAsync(
-            HttpMethod.Get,
-            uri,
-            body: null,
-            idempotencyKey: null,
-            retryWrites: false,
-            retryOnRateLimit,
-            WriteReplay.Safe,
-            cancellationToken);
-        return await ReadJsonAsync<T>(response, HttpMethod.Get.Method, uri, cancellationToken);
-    }
+        bool retryOnRateLimit = false) =>
+        GetWithWaitAsync<T>(path, query, retryOnRateLimit ? WriteRetryPolicy.MaxRetryAfter : null, cancellationToken);
 
     /// <summary>Reads a list to its end, or until the caller has enough items.</summary>
     /// <typeparam name="T">The type of an item.</typeparam>
@@ -276,7 +264,8 @@ internal sealed class KyberwareApiClient
     /// <param name="cancellationToken">Cancels the requests and any wait between attempts.</param>
     /// <param name="most">The most items to read, at least 1.</param>
     /// <param name="retryOnRateLimit">
-    /// Whether a 429 of the first page is waited out. A 429 of a later page always is: a part of a list is no answer.
+    /// Whether a 429 of the first page is waited out, if its <c>Retry-After</c> is at most 30 seconds. A 429 of a later page
+    /// always is, and for up to 60 seconds: a part of a list is no answer.
     /// </param>
     /// <returns>The items, at most <paramref name="most"/>, and whether the list has more.</returns>
     /// <exception cref="KyberwareApiException">The server answered with a status outside 2xx.</exception>
@@ -344,8 +333,11 @@ internal sealed class KyberwareApiClient
                 ["cursor"] = cursor,
             };
 
-            PagedResponse<T> page =
-                await GetAsync<PagedResponse<T>>(path, parameters, cancellationToken, retryOnRateLimit || cursor is not null);
+            TimeSpan? longestWait =
+                cursor is not null ? WriteRetryPolicy.MaxPageRetryAfter
+                : retryOnRateLimit ? WriteRetryPolicy.MaxRetryAfter
+                : null;
+            PagedResponse<T> page = await GetWithWaitAsync<PagedResponse<T>>(path, parameters, longestWait, cancellationToken);
             if (page.Items is null)
             {
                 throw Unreadable(HttpMethod.Get.Method, BuildUri(path, null));
@@ -398,7 +390,7 @@ internal sealed class KyberwareApiClient
             json,
             idempotencyKey,
             retryWrites: HasKey(idempotencyKey),
-            retryOnRateLimit: false,
+            rateLimitWait: null,
             replay,
             cancellationToken);
         return await ReadJsonAsync<TResponse>(response, method.Method, uri, cancellationToken);
@@ -439,7 +431,7 @@ internal sealed class KyberwareApiClient
             json,
             idempotencyKey,
             retryWrites: HasKey(idempotencyKey),
-            retryOnRateLimit: false,
+            rateLimitWait: null,
             replay,
             cancellationToken);
     }
@@ -476,7 +468,7 @@ internal sealed class KyberwareApiClient
             body: null,
             idempotencyKey,
             retryWrites: HasKey(idempotencyKey),
-            retryOnRateLimit: false,
+            rateLimitWait: null,
             replay,
             cancellationToken);
         return await ReadJsonAsync<TResponse>(response, method.Method, uri, cancellationToken);
@@ -513,7 +505,7 @@ internal sealed class KyberwareApiClient
             body: null,
             idempotencyKey,
             retryWrites: HasKey(idempotencyKey),
-            retryOnRateLimit: false,
+            rateLimitWait: null,
             replay,
             cancellationToken);
     }
@@ -605,6 +597,32 @@ internal sealed class KyberwareApiClient
         return null;
     }
 
+    /// <summary>Sends a <c>GET</c> request, waits out a rate limit as long as the caller permits, and reads the JSON answer.</summary>
+    /// <typeparam name="T">The type of the response body.</typeparam>
+    /// <param name="path">The path below the server address.</param>
+    /// <param name="query">The query parameters, or <see langword="null"/> for none.</param>
+    /// <param name="rateLimitWait">The longest <c>Retry-After</c> of a 429 to wait out, or <see langword="null"/> for none.</param>
+    /// <param name="cancellationToken">Cancels the request and any wait between attempts.</param>
+    /// <returns>The deserialized response body.</returns>
+    private async Task<T> GetWithWaitAsync<T>(
+        string path,
+        IReadOnlyDictionary<string, string?>? query,
+        TimeSpan? rateLimitWait,
+        CancellationToken cancellationToken)
+    {
+        Uri uri = BuildUri(path, query);
+        using HttpResponseMessage response = await SendAttemptsAsync(
+            HttpMethod.Get,
+            uri,
+            body: null,
+            idempotencyKey: null,
+            retryWrites: false,
+            rateLimitWait,
+            WriteReplay.Safe,
+            cancellationToken);
+        return await ReadJsonAsync<T>(response, HttpMethod.Get.Method, uri, cancellationToken);
+    }
+
     /// <summary>
     /// After a 401 to a raw request of a token session: asks the token source for a renewed token and sends a
     /// clone of the request with it.
@@ -643,7 +661,10 @@ internal sealed class KyberwareApiClient
     /// <param name="body">The serialized JSON body, or <see langword="null"/> for a request without one.</param>
     /// <param name="idempotencyKey">The <c>Idempotency-Key</c>, or <see langword="null"/>.</param>
     /// <param name="retryWrites">Whether the write retries of <see cref="WriteRetryPolicy"/> apply.</param>
-    /// <param name="retryOnRateLimit">Whether a 429 is waited out (when <paramref name="retryWrites"/> is off).</param>
+    /// <param name="rateLimitWait">
+    /// The longest <c>Retry-After</c> of a 429 that is waited out when <paramref name="retryWrites"/> is off, or
+    /// <see langword="null"/> to wait out none.
+    /// </param>
     /// <param name="replay">Which failures the write retries may send again.</param>
     /// <param name="cancellationToken">Cancels the request and the waits.</param>
     /// <returns>The answer with a 2xx status, which the caller disposes.</returns>
@@ -659,7 +680,7 @@ internal sealed class KyberwareApiClient
         byte[]? body,
         string? idempotencyKey,
         bool retryWrites,
-        bool retryOnRateLimit,
+        TimeSpan? rateLimitWait,
         WriteReplay replay,
         CancellationToken cancellationToken)
     {
@@ -694,7 +715,7 @@ internal sealed class KyberwareApiClient
                 }
 
                 mayHaveBeenProcessed |= refused.StatusCode is not (401 or 429);
-                wait = RetryDelay(attempt, refused, retryWrites, retryOnRateLimit, replay);
+                wait = RetryDelay(attempt, refused, retryWrites, rateLimitWait, replay);
                 if (wait is null)
                 {
                     throw refused;
@@ -1015,14 +1036,14 @@ internal sealed class KyberwareApiClient
     /// <param name="attempt">The number of the attempt that was refused.</param>
     /// <param name="refused">The refusal.</param>
     /// <param name="retryWrites">Whether the write retries apply.</param>
-    /// <param name="retryOnRateLimit">Whether a rate limit is waited out.</param>
+    /// <param name="rateLimitWait">The longest wait for a rate limit when they do not, or <see langword="null"/> for none.</param>
     /// <param name="replay">Which failures the write retries may send again.</param>
     /// <returns>The wait, or <see langword="null"/>.</returns>
     private static TimeSpan? RetryDelay(
         int attempt,
         KyberwareApiException refused,
         bool retryWrites,
-        bool retryOnRateLimit,
+        TimeSpan? rateLimitWait,
         WriteReplay replay)
     {
         HttpStatusCode status = (HttpStatusCode)refused.StatusCode;
@@ -1031,9 +1052,10 @@ internal sealed class KyberwareApiClient
             return WriteRetryPolicy.NextDelay(attempt, status, refused.Problem, refused.RetryAfter, noResponse: false, replay);
         }
 
-        if (retryOnRateLimit && status == HttpStatusCode.TooManyRequests)
+        if (rateLimitWait is not null && status == HttpStatusCode.TooManyRequests)
         {
-            return WriteRetryPolicy.NextDelay(attempt, status, refused.Problem, refused.RetryAfter, noResponse: false);
+            return WriteRetryPolicy.NextDelay(
+                attempt, status, refused.Problem, refused.RetryAfter, noResponse: false, longest: rateLimitWait);
         }
 
         return null;

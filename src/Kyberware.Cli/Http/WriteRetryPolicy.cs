@@ -7,7 +7,7 @@ namespace Kyberware.Cli.Http;
 /// <summary>
 /// When a request is sent again, and after how long: the write retries of
 /// <see cref="KyberwareApiClient"/> for requests that carry an <c>Idempotency-Key</c>, and the rate
-/// limit waits of <c>GetAsync(…, retryOnRateLimit: true)</c>.
+/// limit waits of <c>GetAsync(…, retryOnRateLimit: true)</c> and of the later pages of a list.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,9 +20,10 @@ namespace Kyberware.Cli.Http;
 /// </para>
 /// <para>
 /// The wait is the server's <c>Retry-After</c> when it is present; a <c>Retry-After</c> longer than
-/// <see cref="MaxRetryAfter"/> means no retry at all. Without one the wait is 1 second before the
-/// second attempt and 3 seconds before the third, 5 seconds for a rate limit and 2 seconds for an
-/// earlier attempt that is still running.
+/// <see cref="MaxRetryAfter"/> means no retry at all, except for a later page of a list
+/// (<see cref="MaxPageRetryAfter"/>). Without one the wait is 1 second before the second attempt and
+/// 3 seconds before the third, 5 seconds for a rate limit and 2 seconds for an earlier attempt that is
+/// still running.
 /// </para>
 /// </remarks>
 internal static class WriteRetryPolicy
@@ -32,6 +33,12 @@ internal static class WriteRetryPolicy
 
     /// <summary>The longest <c>Retry-After</c> the CLI waits out; a longer one ends the retries.</summary>
     public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The longest <c>Retry-After</c> the CLI waits out for a later page of a list. The server counts the requests of one
+    /// minute, so its rate limit never asks for more, and a fast reader is often asked for almost all of it.
+    /// </summary>
+    public static readonly TimeSpan MaxPageRetryAfter = TimeSpan.FromSeconds(60);
 
     /// <summary>The wait after a 429 without <c>Retry-After</c>.</summary>
     public static readonly TimeSpan RateLimitWait = TimeSpan.FromSeconds(5);
@@ -62,6 +69,7 @@ internal static class WriteRetryPolicy
     /// <see cref="WriteReplay.NotProcessedOnly"/> for a 429 only (its <c>Retry-After</c> up to
     /// <see cref="MaxRetryAfter"/>, else <see cref="RateLimitWait"/>).
     /// </param>
+    /// <param name="longest">The longest <c>Retry-After</c> to wait out; <see cref="MaxRetryAfter"/> when absent.</param>
     /// <returns>The wait before the next attempt, or <see langword="null"/> to stop retrying.</returns>
     public static TimeSpan? NextDelay(
         int attempt,
@@ -69,7 +77,8 @@ internal static class WriteRetryPolicy
         ApiProblem? problem,
         TimeSpan? retryAfter,
         bool noResponse,
-        WriteReplay replay = WriteReplay.Safe)
+        WriteReplay replay = WriteReplay.Safe,
+        TimeSpan? longest = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(attempt, 1);
 
@@ -78,7 +87,7 @@ internal static class WriteRetryPolicy
             return null;
         }
 
-        if (retryAfter is TimeSpan asked && asked > MaxRetryAfter)
+        if (retryAfter is TimeSpan asked && asked > (longest ?? MaxRetryAfter))
         {
             return null;
         }
