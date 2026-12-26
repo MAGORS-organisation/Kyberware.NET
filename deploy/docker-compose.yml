@@ -332,7 +332,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "${KYBERWARE_VALKEY_CPUS:-0.25}"
+          cpus: "${KYBERWARE_VALKEY_CPUS:-0.5}"
           memory: ${KYBERWARE_VALKEY_MEMORY:-320M}
     networks:
       - kyberware

@@ -3,7 +3,10 @@ using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
+
+using StackExchange.Redis;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -291,6 +294,41 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
 
         using HttpResponseMessage read = await fixture.Key.GetAsync(client, path, Ct);
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+    }
+
+    /// <summary>All replicas together permit the configured number, on the management API and on the public form.</summary>
+    [RequiresDockerFact]
+    public async Task TwoReplicas_PermitTheConfiguredNumberTogether()
+    {
+        Guid tenantId = await TestSeed.TenantAsync(Database, "two-replicas", cancellationToken: Ct);
+        KyberwareTestHost<KyberwareControlOptions>[] hosts = [.. Enumerable.Range(0, 2).Select(_ => StartControl(static settings =>
+        {
+            settings["Kyberware:RateLimits:ReadPerMinute"] = "10";
+            settings["Kyberware:Abuse:ReportsPerHourPerIp"] = "4";
+        }))];
+        HttpClient[] replicas = [.. hosts.Select(static host => host.CreateDirectClient())];
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(hosts[0], Database, tenantId, KyberwareRoles.Owner, Ct);
+
+        // The test client has no address, so the reports of the other tests are in the same counter.
+        await using ConnectionMultiplexer valkey = await ConnectionMultiplexer.ConnectAsync(Infrastructure.ValkeyConnectionString);
+        _ = await valkey.GetDatabase().KeyDeleteAsync("kyberware:rl:ctrl:abuse|unknown");
+        int reads = 0;
+        int reports = 0;
+
+        for (int i = 0; i < 40; i++)
+        {
+            using HttpResponseMessage read = await key.GetAsync(replicas[i % 2], "/api/v1/tenants/me", Ct);
+            reads += read.StatusCode == HttpStatusCode.OK ? 1 : 0;
+        }
+
+        for (int i = 0; i < 12; i++)
+        {
+            using HttpResponseMessage report = await ReportAsync(
+                replicas[i % 2], """{"url": "https://example.test/x", "reason": "phishing"}""");
+            reports += report.StatusCode == HttpStatusCode.Accepted ? 1 : 0;
+        }
+
+        Assert.Equal((10, 4), (reads, reports));
     }
 
     private static async Task<HttpResponseMessage> ReportAsync(HttpClient client, string json)

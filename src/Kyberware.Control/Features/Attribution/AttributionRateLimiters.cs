@@ -258,7 +258,7 @@ public sealed class AttributionRateLimiters : IDisposable
     /// </summary>
     /// <remarks>
     /// Read without taking a permit: only a wrong code costs one
-    /// (<see cref="RegisterClaimCodeFailure"/>), so a correct code is never refused on account of the
+    /// (<see cref="RegisterClaimCodeFailureAsync"/>), so a correct code is never refused on account of the
     /// caller's own earlier successes.
     /// </remarks>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
@@ -300,13 +300,6 @@ public sealed class AttributionRateLimiters : IDisposable
     {
         using RateLimitLease lease = await _claimCodeFailures.AcquireAsync(callerKey, 1, cancellationToken)
             .ConfigureAwait(false);
-    }
-
-    /// <summary>Charges one wrong claim code to a caller.</summary>
-    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
-    public void RegisterClaimCodeFailure(string callerKey)
-    {
-        using RateLimitLease lease = _claimCodeFailures.AttemptAcquire(callerKey);
     }
 
     /// <summary>Takes one permit from the claim code issuance limit of a caller.</summary>

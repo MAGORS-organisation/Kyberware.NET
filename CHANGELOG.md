@@ -32,7 +32,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Limits of the edge nodes and of the management API:** compare them with your traffic. With several
+  replicas, one network and one API key now get the configured limit, and not a multiple of it. See "rate
+  limits with several replicas" in the section Changed.
 
 <!-- bootstrap -->
 
@@ -152,7 +154,23 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Edge node and control plane, rate limits with several replicas:** all replicas together now permit the
+  configured number of requests. Before, each replica permitted this number, and Valkey permitted it one time
+  more. Thus two edge nodes answered 1,800 requests per minute from one network, and not 600. This change
+  applies to short links, QR codes, and the management API. It also applies to abuse reports, which each
+  replica counted for itself.
+  - If many of your visitors share one address, for example behind the proxy of a company, raise
+    `Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow`. If a script of yours gets HTTP `429` from the
+    management API, raise `Kyberware:RateLimits:ReadPerMinute` or `Kyberware:RateLimits:WritePerMinute`.
+  - The edge node counts each visit in Valkey. It asks for the limit and for the ban of a network at the same
+    time, so a visit does not wait for one more answer. In our measurement, a visit takes 0.04 ms more, and
+    Valkey needs about 30 % more processor time. Thus `KYBERWARE_VALKEY_CPUS` is now `0.5` by default. If your
+    `deploy/.env` has the old value `0.25`, change it.
+  - Without Valkey, each replica counts for itself, as before. When Valkey hangs, a request waits 0.5 s at most
+    for its counter. Before, a request of an SDK waited up to 5 s.
+  - The metric `kyberware_resolve_duration` does not contain the wait for the ban of a network anymore, so its
+    values can be a little smaller. The metrics `aspnetcore.rate_limiting` of ASP.NET Core show each limited
+    request as queued for a short time.
 
 <!-- bootstrap -->
 
@@ -224,7 +242,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Edge node (`kyberware-edge`), memory and latency:** an edge node kept a counter with a timer for each
+  network of the last minute. In our measurement with 2,000 visits per second from different networks, an
+  edge node needed about 600 MB of memory, and now it needs about 180 MB. The slowest 5 % of the visits took
+  more than 4 ms, and now they take about 1 ms.
 
 <!-- bootstrap -->
 

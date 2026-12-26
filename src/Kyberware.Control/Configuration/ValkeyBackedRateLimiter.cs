@@ -14,6 +14,13 @@ internal sealed class ValkeyBackedRateLimiter : RateLimiter
 {
     private static readonly string[] RetryAfterMetadataNames = [MetadataName.RetryAfter.Name];
 
+    /// <summary>
+    /// The answer to the question that cannot wait, while Valkey is available. The middleware then asks
+    /// <see cref="RateLimiter.AcquireAsync"/>. An answer from the local counter would permit the whole limit for each
+    /// replica, and only then ask Valkey.
+    /// </summary>
+    private static readonly RateLimitLease AskValkey = new DistributedLease(isAcquired: false, retryAfter: null);
+
     private readonly ValkeyRateLimitStore? _store;
     private readonly Func<ValkeyRateLimitStore, int, CancellationToken, ValueTask<ValkeyRateLimitDecision?>> _acquireRemote;
     private readonly Func<RateLimiter> _fallbackFactory;
@@ -97,7 +104,7 @@ internal sealed class ValkeyBackedRateLimiter : RateLimiter
     public override RateLimiterStatistics? GetStatistics() => _fallback?.GetStatistics();
 
     protected override RateLimitLease AttemptAcquireCore(int permitCount) =>
-        EnsureFallback().AttemptAcquire(permitCount);
+        _store is { IsAvailable: true } ? AskValkey : EnsureFallback().AttemptAcquire(permitCount);
 
     protected override async ValueTask<RateLimitLease> AcquireAsyncCore(
         int permitCount,

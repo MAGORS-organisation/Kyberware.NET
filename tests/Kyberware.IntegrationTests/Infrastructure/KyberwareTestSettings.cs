@@ -133,6 +133,9 @@ public static class KyberwareTestSettings
 
         settings["Kyberware:Abuse:UrlHausEnabled"] = "false";
 
+        // The replicas count the reports together in Valkey, and all tests use one Valkey and send no address.
+        settings["Kyberware:Abuse:ReportsPerHourPerIp"] = "1000";
+
         settings["Kyberware:RateLimits:ReadPerMinute"] = "1000000";
         settings["Kyberware:RateLimits:WritePerMinute"] = "1000000";
         settings["Kyberware:RateLimits:LinkCreatePerMinute"] = "100000";
