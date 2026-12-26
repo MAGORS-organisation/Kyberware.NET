@@ -575,7 +575,8 @@ kyberware links delete autumn
 ```
 
 - `--app` turns the store addresses of a registered app into app-or-store routing rules.
-- `links list` shows the newest 50 links. `--limit` shows up to 100,000, and `--all` shows every link.
+- `links list` shows the newest 50 links. `--limit` shows up to 100,000, and `--all` shows every link. When a command
+  that reads a long list comes to the rate limit of the server, it waits for up to one minute and then continues.
 - `links versions` shows the newest 50 versions of a link. `--limit` shows up to 500, and `--version <n>` shows one
   version in full, however old it is.
 - Times without an offset, such as `2026-12-31T23:59`, are local time.
@@ -631,8 +632,9 @@ kyberware links import links.csv --dry-run --report import.ndjson
 - `links import`: `--dry-run` checks every row and creates nothing; `--report <path>` writes the result of every row;
   `--resume <report>` skips the rows an earlier run created, for example
   `kyberware links import links.csv --resume import.ndjson --report import2.ndjson`.
-- In an NDJSON file, write each time with `Z` or an offset, for example `2026-12-31T23:59:00Z`. The server refuses a row
-  with any other time. In a CSV file, a time without an offset is local time.
+- In an NDJSON file, write each time with `Z` or an offset, for example `2026-12-31T23:59:00Z` or
+  `2027-01-01T00:59:00+01:00`. The server refuses a row with any other time. In a CSV file, a time without an offset is
+  local time.
 - A file written by `kyberware links list --output csv` imports unchanged: the import removes the `'` that CSV output
   puts before formula characters ([Output formats](#output-formats-and-scripting)). A cell, or a part after a `;` or
   a line break, that really begins with `'` followed by `=`, `+`, `-`, `@`, a tab or a carriage return (also after

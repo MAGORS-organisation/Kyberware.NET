@@ -71,25 +71,29 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 
 - **Names:** query and path parameters, members, and the values that Kyberware defines are in snake_case. Some values have
   more than one part, for example the event type `link.created` and the scope `links:read`. Problem types are in
-  kebab-case. The spelling of a name must be exact: `Limit` is not `limit`.
+  kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. For a value that has a name, send the name and
+  not a number.
 - **Unknown names:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and one that is in
   the request more than once. The answer is `400` with the type `validation-failed`, and `errors` has the name. `/v1/*`
   ignores an unknown member, because an app can be newer than the server. `POST /abuse-reports` ignores it too, because
-  such a report is still a report.
+  such a report is still a report. But it refuses a member that is there more than once.
 - **Identifiers:** an identifier is a string. A short link has a decimal number, and each other resource has a UUID. Other
   identifiers, for example `click_id` and `kid`, have no fixed form.
-- **Times:** a time is an ISO 8601 text. In an answer, it is in UTC. In a request, write `Z` or an offset, for example
-  `2026-12-24T18:00:00+01:00`: the control plane converts the time to UTC. `/api/v1/*` refuses a time without `Z` and
-  without an offset (`400`), because each server would read it in its own time zone. In a query string, write `+` as
-  `%2B`. The name of a time ends with `_at`. The only other names are `ts`, `at`, `bucket`, `from` and `to` for a period,
-  and `not_before` and `not_after` for a signing key.
+- **Times:** a time is an ISO 8601 text. In an answer, it is in UTC. In a request, write `Z` or an offset of hours and
+  minutes, for example `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00`: the control plane converts the time to UTC.
+  The seconds and their fraction are optional. `/api/v1/*` refuses each other form (`400`). A time without `Z` and
+  without an offset would be a different time on each server, because a server reads it in its own time zone. In a query
+  string, write `+` as `%2B`. The name of a time ends with `_at`. The only other names are `ts`, `at`, `bucket`, `from`
+  and `to` for a period, and `not_before` and `not_after` for a signing key.
 - **Durations:** a duration has its unit in its name, for example `elapsed_ms`. Only `expires_in` has no unit: it is in
   seconds.
 - **Absent values:** an answer omits a member that has no value. An empty list or object stays in the answer as `[]` or
   `{}`. Only the files in the archive of `GET /api/v1/exports/tenant` have `null`. They have a layout of their own, and
   `manifest.json` has its version. In a `POST` of the management API, `null` is the same as an absent member, if the
-  OpenAPI document permits `null` for this member. Each other member refuses `null` (`400`). For example, `scopes` of a
-  new API key cannot be `null`, because a key without scopes can do all that its role permits.
+  OpenAPI document permits `null` for this member. Each other member refuses `null` (`400`), also a parameter in `utm`.
+  For example, `scopes` of a new API key cannot be `null`, because a key without scopes can do all that its role permits.
+  In a query string of the management API, an empty text is the same as an absent parameter, for example `search=`. A
+  parameter of another type (a number, a time, a UUID, or `true` and `false`) and `cursor` cannot be empty (`400`).
 - **Lists:** a list has the query parameters `limit` (1 to 200, 50 by default) and `cursor`. It answers with an object
   that has `items`. If this object has `next_cursor`, there can be more items: send this value as `cursor`, with the same
   filters. The last page can be empty. An item that somebody adds or removes in the meantime does not move the other
@@ -97,7 +101,8 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   from the start. A report of `/api/v1/analytics/*` is not a list: it has no pages, and its `limit` has a range of its own.
 - **Errors:** an error of the control plane is a problem document (RFC 9457). Use its `type`, not its `title` or its
   `detail`. One cause has one type, and `about:blank` is the type of an error that has no type of its own.
-  `validation-failed` of `/api/v1/*` has `errors`: the name of each parameter or member, and what is wrong with it.
+  `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It has
+  each wrong parameter of the query string. For a body, it can have only the first wrong member.
   `not-found` with the `reason` `unknown_path` is about the path. Without it, the resource does not exist. `trace_id`
   finds the request in the log of the control plane.
 
