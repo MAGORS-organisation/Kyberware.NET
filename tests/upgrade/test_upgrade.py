@@ -26,6 +26,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import installation
+import size
 import upgrade
 from clients import Clients
 from data import Checks, Data, known_part
@@ -328,6 +329,26 @@ class DataTests(unittest.TestCase):
             found._all_links()
 
 
+class SizeTests(unittest.TestCase):
+    def test_the_rollups_are_the_ones_of_the_oldest_release(self) -> None:
+        """A release that changes these statements must not change the database that its own migration gets."""
+        with mock.patch("size.git_show", lambda release, path: f"-- {release}:{path} @from @to @now\n"):
+            text = size._rollups()
+        files = re.findall(r"^-- 1\.0\.0-a1:src/Kyberware\.Analytics\.Postgres/Sql/00(\d)_\w+\.sql", text, re.M)
+        self.assertEqual(files, list("124356"))
+        self.assertEqual(len(re.findall("@(?:from|to|now)", text)), 3, "only the file with the tables keeps its text")
+
+    def test_a_small_computer_gives_all_its_cpus(self) -> None:
+        def command(line: str, **_: object) -> str:
+            if line.startswith("docker update"):
+                raise installation.CommandFailed(line)
+            return "id"
+
+        with mock.patch("os.cpu_count", lambda: 2):
+            with self.assertRaisesRegex(installation.CommandFailed, "--cpus 2 "):
+                size.measure(mock.Mock(command=command), Checks(), 1, 1)
+
+
 class ReleaseTests(unittest.TestCase):
     def test_the_workflow_takes_the_last_three_releases(self) -> None:
         found = upgrade.releases()
@@ -395,6 +416,10 @@ class PinTests(unittest.TestCase):
 
     def text(self, name: str) -> str:
         return (installation.ROOT / name).read_text(encoding="utf-8")
+
+    def test_the_size_job_gets_the_tag_of_the_oldest_release(self) -> None:
+        tag = f"refs/tags/v{size.OLDEST_RELEASE}"
+        self.assertIn(f"origin {tag}:{tag}\n", self.text(".github/workflows/upgrade.yml"))
 
     def test_the_cluster_is_the_one_of_helm_yml(self) -> None:
         """Two workflows and installation.py name the version of kind."""

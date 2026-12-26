@@ -290,6 +290,10 @@ jobs:
         with:
           persist-credentials: false
 
+      # The start is the database of OLDEST_RELEASE in tests/upgrade/size.py, with the statements of its tag.
+      - name: Get the tag of the oldest release
+        run: git fetch --no-tags --depth 1 origin refs/tags/v1.0.0-a1:refs/tags/v1.0.0-a1
+
       - name: Get this version
         if: ${{ inputs.version == '' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

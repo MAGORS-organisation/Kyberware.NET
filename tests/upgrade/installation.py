@@ -104,7 +104,18 @@ GIT = ("git", "-c", f"safe.directory={ROOT}", "-C", str(ROOT))
 
 
 def git_show(release: str, path: str) -> str:
-    return run([*GIT, "show", f"v{release}:{path}"])
+    """A file of a published release, from its tag."""
+    try:
+        return run([*GIT, "show", f"v{release}:{path}"])
+    except CommandFailed as error:
+        raise CommandFailed(
+            f"git cannot read {path} of the tag v{release} (`git fetch --tags` gets the tags): {error}"
+        ) from None
+
+
+def cpus() -> int:
+    """The CPUs of a service: 4, or all when the computer has fewer. Docker refuses more than the computer has."""
+    return min(4, os.cpu_count() or 1)
 
 
 def tree_version() -> str:
@@ -303,7 +314,7 @@ class Compose(Installation):
             "KYBERWARE_EDGE_SECRET": random_text(60),
             "KYBERWARE_BOOTSTRAP_INITIAL_API_KEY": f"kyberware_{random_text(8)}_{random_text(43)}",
             # The limits of a small server make each start slow, and a busy computer then fails the health checks.
-            **{f"KYBERWARE_{name}_CPUS": str(min(4, os.cpu_count() or 1)) for name in ("EDGE", "CONTROL", "POSTGRES")},
+            **{f"KYBERWARE_{name}_CPUS": str(cpus()) for name in ("EDGE", "CONTROL", "POSTGRES")},
         }
         self.owner_key = self._values["KYBERWARE_BOOTSTRAP_INITIAL_API_KEY"]
         hide(*(value for name, value in self._values.items() if re.search("PASSWORD|SECRET|API_KEY", name)))

@@ -13,12 +13,14 @@ import time
 from pathlib import Path
 
 from data import Checks
-from installation import ROOT, CommandFailed, Compose, errors_in, wait_for
+from installation import ROOT, CommandFailed, Compose, cpus, errors_in, git_show, wait_for
 
-# The schema of 1.0.0-a1, the oldest release that this version can be installed over.
+# The oldest release that this version can be installed over, and its last migration. Its control plane made the tables of the
+# statistics with the statements in this folder.
+OLDEST_RELEASE = "1.0.0-a1"
 OLDEST = "20261115134631_AddDomainOwnershipAndLoginHints"
+ROLLUPS = "src/Kyberware.Analytics.Postgres/Sql"
 MIGRATIONS = ROOT / "src/Kyberware.Persistence/Migrations"
-ROLLUPS = ROOT / "src/Kyberware.Analytics.Postgres/Sql"
 
 # In seconds. An edge node ends a lookup after 5 s (Kyberware:Persistence:Fast:CommandTimeoutSeconds), and the visitor gets a 503.
 # It gives a batch of clicks up after 30 s (WriteCommandTimeoutSeconds). The migration job of the chart ends after 900 s.
@@ -85,7 +87,7 @@ def measure(database: Compose, checks: Checks, links: int, clicks: int) -> list[
     database.command("docker compose up -d --wait postgres")
     database.command(f"docker compose run --rm migrate {OLDEST}")
     container = database.command("docker compose ps -q postgres").strip()
-    database.command(f"docker update --cpus 4 --memory 4g --memory-swap 4g {container}")
+    database.command(f"docker update --cpus {cpus()} --memory 4g --memory-swap 4g {container}")
     started = time.monotonic()
     fill = (
         "docker compose exec -T postgres psql -U kyberware -d kyberware -q -v ON_ERROR_STOP=1 "
@@ -153,13 +155,14 @@ def measure(database: Compose, checks: Checks, links: int, clicks: int) -> list[
 
 
 def _rollups() -> str:
-    """The rollups that the workers of the old release would have, with the statements of the product."""
+    """The rollups that the workers of the oldest release made, with its own statements. A later release that changes them must
+    find the tables as they were."""
     values = {
         "@from": "(date_trunc('day', now(), 'UTC') - interval '29 days')",
         "@to": "(date_trunc('hour', now(), 'UTC') - interval '1 hour')",
         "@now": "now()",
     }
-    script = [(ROLLUPS / "001_analytics_rollups.sql").read_text(encoding="utf-8"), "SET work_mem = '256MB';"]
+    script = [git_show(OLDEST_RELEASE, f"{ROLLUPS}/001_analytics_rollups.sql"), "SET work_mem = '256MB';"]
     for name in (
         "002_refresh_click_rollup_hourly",
         "004_refresh_install_rollup_hourly",
@@ -171,9 +174,7 @@ def _rollups() -> str:
             values["@to"] = "date_trunc('day', now(), 'UTC')"
         script.append(
             re.sub(
-                r"@(from|to|now)\b",
-                lambda found: values[found[0]],
-                (ROLLUPS / f"{name}.sql").read_text(encoding="utf-8"),
+                r"@(from|to|now)\b", lambda found: values[found[0]], git_show(OLDEST_RELEASE, f"{ROLLUPS}/{name}.sql")
             )
         )
     states = ", ".join(
