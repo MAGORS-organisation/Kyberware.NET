@@ -538,8 +538,9 @@ class Compose(Installation):
         print(f"      {time.monotonic() - started:.0f} s", flush=True)
 
     def verify(self, step: Step, release: str) -> None:
-        """The last step of "Upgrade": the versions, the states, and /healthz. The checks after the move read the list of the
-        short links, from the API (data.py) and, with --cli, with `kyberware links list` of both versions (clients.py)."""
+        """The last step of "Upgrade": the versions, the states, /healthz, and a control plane that answers. The checks after
+        the move read the list of the short links, from the API (data.py) and, with --cli, with `kyberware links list` of both
+        versions (clients.py)."""
         self.command(step.command("docker compose ps"))
         rows = wait_for(
             self.pods,
@@ -556,9 +557,19 @@ class Compose(Installation):
             40,
             "/healthz does not answer 200",
         )
+        self._wait_for_control(40)
         self.release = release
 
     # ---- what the checks need ------------------------------------------------------------------
+
+    def _wait_for_control(self, seconds: float) -> None:
+        """Caddy asks every 10 seconds whether the control plane is healthy. After a restart, it answers 503 until then."""
+        wait_for(
+            lambda: self.status("/api/v1/auth/config"),
+            lambda status: status == 200,
+            seconds,
+            "the control plane does not answer",
+        )
 
     def trust(self) -> None:
         """The certificate authority that Caddy made at its first start (KYBERWARE_TLS=internal)."""
@@ -593,22 +604,12 @@ class Compose(Installation):
 
     def restart_control(self) -> None:
         self.command("docker compose restart kyberware-control")
-        wait_for(
-            lambda: self.status("/api/v1/auth/config"),
-            lambda status: status == 200,
-            240,
-            "the control plane does not answer",
-        )
+        self._wait_for_control(240)
 
     def set_rotation_days(self, days: int) -> None:
         self.set_value("KYBERWARE_KEY_ROTATION_DAYS", str(days))
         self.command("docker compose up -d kyberware-control")
-        wait_for(
-            lambda: self.status("/api/v1/auth/config"),
-            lambda status: status == 200,
-            240,
-            "the control plane does not answer",
-        )
+        self._wait_for_control(240)
 
     def logs(self, service: str, since: float) -> str:
         # For a service that does not exist, Docker Compose answers with nothing and with exit code 0.
