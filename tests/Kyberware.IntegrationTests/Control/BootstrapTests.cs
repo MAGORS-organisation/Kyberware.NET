@@ -5,12 +5,14 @@ using System.Net;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Bootstrap;
+using Kyberware.Control.Identity;
 using Kyberware.Persistence;
 
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 using Npgsql;
 
@@ -218,46 +220,98 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
     [RequiresDockerFact]
     public async Task AnErrorInTheMiddle_LeavesNoTenantWithoutAKey_AndTheNextTryCreatesBoth()
     {
+        await using KeyFile file = new();
         BootstrapLog log = new();
         WriteFault refusal = await WriteFault.RefuseInsertsAsync(Database.DataSource, "api_keys", "true", Ct);
-        using HttpClient client = StartControl(Database, log).CreateDirectClient();
+        using HttpClient client = StartControl(Database, log, file.Configure).CreateDirectClient();
         await log.HasAsync("waits for the database");
         Assert.Equal((0L, 0L), await TenantsAndKeysAsync(Database));
 
+        // A script can read the file as soon as it exists, so the next try must not hand out a different key.
+        ControlCredentials generated = await file.ReadAsync();
         await refusal.DisposeAsync();
 
         await Eventually.TrueAsync(
-            async () => await SignInAsync(client) == HttpStatusCode.OK, "the first key signs in", Ct, NextTry);
+            async () => await StatusAsync(client, "/api/v1/api-keys", generated) == HttpStatusCode.OK,
+            "the key of the first try signs in",
+            Ct,
+            NextTry);
         Assert.Equal((1L, 1L), await TenantsAndKeysAsync(Database));
     }
 
     [RequiresDockerFact]
     public async Task AnAnswerThatIsLostAfterTheCommit_DoesNotTakeTheOnlyCopyOfAGeneratedKey()
     {
-        string path = Path.Combine(Path.GetTempPath(), "kyberware-owner-" + Guid.NewGuid().ToString("N") + ".key");
+        await using KeyFile file = new();
         LostAnswer lost = new();
 
-        try
-        {
-            using HttpClient client = StartControl(
-                Database,
-                new BootstrapLog(),
-                settings =>
-                {
-                    settings["Kyberware:Bootstrap:InitialApiKey"] = null;
-                    settings["Kyberware:Bootstrap:ExportKeyPath"] = path;
-                },
-                services => services.ConfigureDbContext<KyberwareDbContext>(options => options.AddInterceptors(lost))).CreateDirectClient();
+        using HttpClient client = StartControl(
+            Database,
+            new BootstrapLog(),
+            file.Configure,
+            services => services.ConfigureDbContext<KyberwareDbContext>(options => options.AddInterceptors(lost))).CreateDirectClient();
 
-            Assert.True(lost.Commits > 0, "PostgreSQL stored the tenant, and the control plane did not get the answer.");
-            Assert.Equal((1L, 1L), await TenantsAndKeysAsync(Database));
-            ControlCredentials generated = ControlCredentials.FromToken((await File.ReadAllTextAsync(path, Ct)).Trim(), Guid.Empty);
-            Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/api-keys", generated));
-        }
-        finally
-        {
-            File.Delete(path);
-        }
+        Assert.True(lost.Commits > 0, "PostgreSQL stored the tenant, and the control plane did not get the answer.");
+        Assert.Equal((1L, 1L), await TenantsAndKeysAsync(Database));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/api-keys", await file.ReadAsync()));
+    }
+
+    /// <summary>Without a repetition by EF Core, only the next try of the bootstrap finds out that the key was stored.</summary>
+    [RequiresDockerFact]
+    public async Task AKeyThatWasStoredWithoutAnAnswer_IsStillHandedOut_ByTheNextTry()
+    {
+        LostAnswer lost = new();
+        BootstrapLog log = new();
+        await using StringWriter console = new();
+
+        using HttpClient client = StartControl(
+            Database,
+            log,
+            settings =>
+            {
+                settings["Kyberware:Bootstrap:InitialApiKey"] = null;
+                settings["Kyberware:Bootstrap:AllowConsoleSecretOutput"] = "true";
+                settings["Kyberware:Persistence:MaxRetryCount"] = "0";
+            },
+            services =>
+            {
+                _ = services.ConfigureDbContext<KyberwareDbContext>(options => options.AddInterceptors(lost));
+                _ = services.Remove(services.Single(service => service.ImplementationType == typeof(ControlBootstrapService)));
+                _ = services.AddHostedService(provider => new ControlBootstrapService(
+                    provider.GetRequiredService<IServiceScopeFactory>(),
+                    provider.GetRequiredService<IOptionsMonitor<BootstrapOptions>>(),
+                    provider.GetRequiredService<IOptionsMonitor<KyberwareControlOptions>>(),
+                    provider.GetRequiredService<KyberwareInstanceOperator>(),
+                    TimeProvider.System,
+                    provider.GetRequiredService<ILogger<ControlBootstrapService>>(),
+                    console));
+            }).CreateDirectClient();
+
+        Assert.Equal(1, lost.Commits);
+        Assert.Equal((1L, 1L), await TenantsAndKeysAsync(Database));
+        _ = Assert.Single(log.Lines, line => line.Contains("Bootstrap provisioned tenant", StringComparison.Ordinal));
+        string printed = Assert.Single(console.ToString().Split('\n'), line => line.Contains("  key:", StringComparison.Ordinal));
+        ControlCredentials generated = ControlCredentials.FromToken(printed.Split(':')[1].Trim(), Guid.Empty);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/api-keys", generated));
+    }
+
+    /// <summary>The replicas can have a file each. The one that loses must not keep a key that opens nothing.</summary>
+    [RequiresDockerFact]
+    public async Task AKeyThatWasNotStored_LeavesNoFile_WhenAnotherReplicaCreatesTheTenantFirst()
+    {
+        await using KeyFile file = new();
+        BootstrapLog log = new();
+        await using WriteFault refusal = await WriteFault.RefuseInsertsAsync(Database.DataSource, "api_keys", "true", Ct);
+        using HttpClient client = StartControl(Database, log, file.Configure).CreateDirectClient();
+        await log.HasAsync("waits for the database");
+        Assert.True(File.Exists(file.Path), "The key goes to its file before PostgreSQL stores it.");
+
+        // The other replica, whose key was not refused.
+        _ = await TestSeed.TenantAsync(Database, "default", cancellationToken: Ct);
+
+        await log.HasAsync("The bootstrap waited");
+        Assert.False(File.Exists(file.Path), "The key in the file was never stored.");
+        _ = Assert.Single(log.Lines, line => line.Contains("Another control-plane replica", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -333,6 +387,28 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         DisposeWithTest(host);
 
         return host;
+    }
+
+    /// <summary>The file of a key that the control plane generates.</summary>
+    private sealed class KeyFile : IAsyncDisposable
+    {
+        internal string Path { get; } = System.IO.Path.Combine(
+            System.IO.Path.GetTempPath(), "kyberware-owner-" + Guid.NewGuid().ToString("N") + ".key");
+
+        public ValueTask DisposeAsync()
+        {
+            File.Delete(Path);
+            return ValueTask.CompletedTask;
+        }
+
+        internal void Configure(Dictionary<string, string?> settings)
+        {
+            settings["Kyberware:Bootstrap:InitialApiKey"] = null;
+            settings["Kyberware:Bootstrap:ExportKeyPath"] = Path;
+        }
+
+        internal async Task<ControlCredentials> ReadAsync() =>
+            ControlCredentials.FromToken((await File.ReadAllTextAsync(Path, Ct)).Trim(), Guid.Empty);
     }
 
     /// <summary>Breaks the connection when PostgreSQL has stored the first transaction and has not said so yet.</summary>

@@ -84,6 +84,9 @@ public sealed class ControlBootstrapService : BackgroundService
     private readonly ILogger<ControlBootstrapService> _logger;
     private readonly TextWriter _console;
 
+    /// <summary>What the last try wanted to store, while nobody knows whether PostgreSQL has stored it.</summary>
+    private FirstTenant? _unconfirmed;
+
     /// <summary>Creates the bootstrap service.</summary>
     /// <param name="scopeFactory">Creates the scope the database work runs in.</param>
     /// <param name="bootstrapOptions">Bootstrap configuration.</param>
@@ -361,6 +364,10 @@ public sealed class ControlBootstrapService : BackgroundService
                     break;
             }
         }
+        else if (_unconfirmed is { } last)
+        {
+            await SettleAsync(db, options, last, cancellationToken);
+        }
 
         await DiscoverOperatorAsync(db, slug, cancellationToken);
     }
@@ -470,10 +477,11 @@ public sealed class ControlBootstrapService : BackgroundService
         bool hasPresetToken = source == FirstKeySource.Operator
             && ApiKeyHasher.TryReadPrefix(presetToken, out presetPrefix);
 
+        // Each try hands out the same generated key: somebody can have read the file after the first one.
         ApiKeyCredential credential =
             hasPresetToken
                 ? hasher.CreateWithToken(presetToken!, presetPrefix)
-                : hasher.Create();
+                : _unconfirmed is { IsSupplied: false } last ? last.Credential : hasher.Create();
 
         ApiKey apiKey = new()
         {
@@ -517,6 +525,9 @@ public sealed class ControlBootstrapService : BackgroundService
             }
         }
 
+        FirstTenant first = new(tenant.Id, tenant.Slug, credential, hasPresetToken, exported ? options.ExportKeyPath : null);
+        _unconfirmed = first;
+
         try
         {
             using (db.BeginCrossTenantScope("provisioning initial bootstrap tenant and owner API key"))
@@ -529,56 +540,73 @@ public sealed class ControlBootstrapService : BackgroundService
         catch (DbUpdateException exception) when (IsUniqueViolation(exception))
         {
             db.ChangeTracker.Clear();
-
-            if (!await HasStoredAsync(db, credential, cancellationToken))
-            {
-                // Another replica provisioned the instance a moment earlier. Nothing to print: its key is
-                // the key, and a file holding this replica's key would hold one that does not exist.
-                if (exported)
-                {
-                    TryDeleteExportedKey(options.ExportKeyPath!, credential.Token);
-                }
-
-                _logger.LogInformation("Another control-plane replica provisioned the instance; nothing to do.");
-                return;
-            }
+            await SettleAsync(db, options, first, cancellationToken);
+            return;
         }
 
-        string destination = hasPresetToken
+        Announce(options, first);
+    }
+
+    /// <summary>Finds out whose first tenant the database has: the one of this replica, or the one of another replica.</summary>
+    /// <remarks>
+    /// The connection can break after the commit and before its answer. EF Core then saves the same rows again, or the
+    /// next try of the bootstrap finds them. The hash has a random salt, so it also differs between two replicas with the
+    /// same supplied key.
+    /// </remarks>
+    private async Task SettleAsync(
+        KyberwareDbContext db,
+        BootstrapOptions options,
+        FirstTenant first,
+        CancellationToken cancellationToken)
+    {
+        bool stored;
+        using (db.BeginCrossTenantScope("looking for the owner key that this replica stored"))
+        {
+            stored = await db.ApiKeys.AcrossTenants().AnyAsync(k => k.Hash == first.Credential.Hash, cancellationToken);
+        }
+
+        if (stored)
+        {
+            Announce(options, first);
+            return;
+        }
+
+        // Another replica provisioned the instance. Nothing to print: its key is the key, and a file
+        // holding this replica's key would hold one that does not exist.
+        _unconfirmed = null;
+
+        if (first.ExportedTo is { } path)
+        {
+            TryDeleteExportedKey(path, first.Credential.Token);
+        }
+
+        _logger.LogInformation("Another control-plane replica provisioned the instance; nothing to do.");
+    }
+
+    /// <summary>Says that the tenant exists and where its key is, and prints a key that has no other way out.</summary>
+    private void Announce(BootstrapOptions options, FirstTenant first)
+    {
+        _unconfirmed = null;
+
+        string destination = first.IsSupplied
             ? "supplied by the operator in Kyberware:Bootstrap:InitialApiKey"
-            : exported
-                ? "written to " + options.ExportKeyPath
+            : first.ExportedTo is { } path
+                ? "written to " + path
                 : "printed once to standard output under '" + ConsoleMarker + "'";
 
         _logger.LogWarning(
             "Bootstrap provisioned tenant {TenantSlug} ({TenantId}) and owner key {KeyPrefix}. The secret was "
             + "{Destination}; it is not in this log. Revoke that key once a named owner key exists.",
-            tenant.Slug,
-            tenant.Id,
-            credential.Prefix,
+            first.Slug,
+            first.Id,
+            first.Credential.Prefix,
             destination);
 
         // The operator already holds a supplied key, and an exported one is in its file: repeating
         // either anywhere would only add a copy.
-        if (!hasPresetToken && !exported && options.AllowConsoleSecretOutput)
+        if (!first.IsSupplied && first.ExportedTo is null && options.AllowConsoleSecretOutput)
         {
-            WriteKeyBlock(_console, tenant.Slug, tenant.Id, credential.Token);
-        }
-    }
-
-    /// <summary>
-    /// Whether the rows in the way of an insert are the ones of this replica. The connection can break after the commit
-    /// and before its answer, and EF Core then saves the same rows again.
-    /// </summary>
-    /// <remarks>The hash has a random salt, so it also differs between two replicas with the same supplied key.</remarks>
-    private static async Task<bool> HasStoredAsync(
-        KyberwareDbContext db,
-        ApiKeyCredential credential,
-        CancellationToken cancellationToken)
-    {
-        using (db.BeginCrossTenantScope("looking for the owner key that this replica stored"))
-        {
-            return await db.ApiKeys.AcrossTenants().AnyAsync(k => k.Hash == credential.Hash, cancellationToken);
+            WriteKeyBlock(_console, first.Slug, first.Id, first.Credential.Token);
         }
     }
 
@@ -667,4 +695,12 @@ public sealed class ControlBootstrapService : BackgroundService
             "The bootstrap ended with an error that a new try cannot solve. No tenant and no owner key were "
             + "provisioned, and the operator tenant is unknown until the next start. Correct the cause, then restart "
             + "kyberware-control.");
+
+    /// <summary>The first tenant and its key, as one try wants to store them.</summary>
+    /// <param name="Id">Identifier of the tenant.</param>
+    /// <param name="Slug">Slug of the tenant.</param>
+    /// <param name="Credential">The owner key, with the secret.</param>
+    /// <param name="IsSupplied">Whether the operator supplied the key.</param>
+    /// <param name="ExportedTo">The file with the generated key, or <see langword="null"/> when there is none.</param>
+    private sealed record FirstTenant(Guid Id, string Slug, ApiKeyCredential Credential, bool IsSupplied, string? ExportedTo);
 }
