@@ -8,9 +8,9 @@
 #   KYBERWARE_EDGE_IMAGE=<this tree> KYBERWARE_CONTROL_IMAGE=<this tree> bash tests/load/compare.sh [output-dir]
 #
 # Optional: KYBERWARE_COMPARE_BASE, a version such as 1.0.0-b1. The default is the newest release in CHANGELOG.md that is
-# not the version of this tree. If the tag of this release is not here, the script gets it from origin. It needs Docker
-# with Compose, git, Node 22, curl, jq and openssl. The output directory (default compare-out) receives compare.md and
-# compare.json.
+# not the version of this tree. The script gets the tag of this release from origin when the clone does not have it. It
+# needs Docker with Compose, git, Node 22, curl, jq and openssl. The output directory (default compare-out) receives
+# compare.md and compare.json.
 #
 # Exit status: 0 no regression, 1 regression, 2 the comparison was not possible.
 # =============================================================================
@@ -64,8 +64,8 @@ for tool in docker git node curl jq openssl; do
   command -v "$tool" >/dev/null || die "$tool is required"
 done
 
-# 1. The files of the base. CHANGELOG.md has a heading for each release, the newest one first. On a release branch and on its
-# tag, the first one is this version.
+# 1. The files of the base. CHANGELOG.md has a heading for each release, the newest one first. On a release branch and on
+# its tag, the first one is this version.
 base=${KYBERWARE_COMPARE_BASE:-}
 if [ -z "$base" ]; then
   version=$(sed -nE 's#^ *<Version(Prefix|Suffix)>([^<]+)<.*#\2#p' "$root/Directory.Build.props" | paste -sd -)

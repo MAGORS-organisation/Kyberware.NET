@@ -351,7 +351,7 @@ test('compare.sh gets a missing tag, and the clone keeps its history', { skip: S
 /** An edge node with its control plane and its stores. It counts its visits. Each one costs more on a dearer node. */
 async function standInNode(t, { dearer = false, status = 302 }) {
   let visits = 0;
-  const server = http.createServer((request, response) => {
+  const server = http.createServer({ keepAliveTimeout: 60_000 }, (request, response) => {
     const answers = {
       '/api/v1/domains': () => '{"id": "1"}',
       '/metrics': () => `dotnet_gc_heap_total_allocated_total ${visits * (dearer ? 1500 : 1000)}`,
