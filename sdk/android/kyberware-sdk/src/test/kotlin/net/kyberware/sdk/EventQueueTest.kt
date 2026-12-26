@@ -1,7 +1,9 @@
 package net.kyberware.sdk
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -246,6 +248,55 @@ class EventQueueTest {
         val queue = queue(RecordingSender())
 
         assertEquals(0, queue.size)
+    }
+
+    @Test
+    fun clearBehavioural_leavesNoFileWithTheDroppedEvents_alsoWhenTheFileCannotBeReplaced() = runTest {
+        val queue = queue(RecordingSender(), flushDelayMillis = 60_000L)
+        queue.enqueue(KyberwareEvent.session())
+        queue.enqueue(KyberwareEvent.linkOpen("https://links.example.test/aB3xK9pQ"))
+        // A folder in the place of the temporary file makes each write fail.
+        assertTrue(File(dir, "${EventQueue.FILE_NAME}.tmp/folder").mkdirs())
+
+        queue.clearBehavioural()
+
+        assertEquals(listOf("link_open"), queue.snapshot().map { it.type })
+        assertFalse(File(dir, EventQueue.FILE_NAME).exists())
+    }
+
+    @Test
+    fun close_dropsTheEvents_endsTheDelivery_andLeavesTheFileOfANewQueueAlone() = runTest {
+        val server = CompletableDeferred<Unit>()
+        var attempts = 0
+        val closed = EventQueue(
+            directory = dir,
+            maxSize = 10,
+            flushDelayMillis = 0L,
+            sender = {
+                attempts++
+                server.await()
+            },
+            scope = CoroutineScope(coroutineContext + Job()),
+            log = silentLog(),
+            clock = clock,
+        )
+        closed.enqueue(KyberwareEvent.session())
+        runCurrent()
+        assertEquals(1, attempts, "the batch is on its way")
+
+        closed.close()
+        assertFalse(File(dir, EventQueue.FILE_NAME).exists())
+        val next = queue(RecordingSender(), flushDelayMillis = 60_000L)
+        next.enqueue(KyberwareEvent.custom("next"))
+        closed.enqueue(KyberwareEvent.session())
+        closed.clearBehavioural()
+        closed.flush()
+        server.complete(Unit)
+        runCurrent()
+
+        assertEquals(0, closed.size)
+        assertEquals(1, attempts)
+        assertTrue(File(dir, EventQueue.FILE_NAME).readText().contains("next"))
     }
 
     @Test

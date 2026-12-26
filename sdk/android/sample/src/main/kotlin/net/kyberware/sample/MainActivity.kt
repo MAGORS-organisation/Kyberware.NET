@@ -142,7 +142,7 @@ class MainActivity : ComponentActivity() {
     private fun navigateTo(link: SafeDeepLink) {
         // A real application starts the matching screen here. The path and params are already
         // validated, so a router may switch on link.path without further checks.
-        Kyberware.trackEvent(KyberwareEvent.custom("sample_navigate", mapOf("path" to link.path)))
+        Kyberware.track(KyberwareEvent.custom("sample_navigate", mapOf("path" to link.path)))
     }
 
     private fun buildLayout(): ScrollView {
@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
         }
         val conversion = Button(this).apply {
             text = "Track a conversion"
-            setOnClickListener { Kyberware.trackEvent(KyberwareEvent.conversion("purchase", 24.9, "EUR")) }
+            setOnClickListener { Kyberware.track(KyberwareEvent.conversion("purchase", 24.9, "EUR")) }
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

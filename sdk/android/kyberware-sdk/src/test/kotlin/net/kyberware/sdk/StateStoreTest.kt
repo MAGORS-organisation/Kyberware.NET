@@ -35,10 +35,10 @@ class StateStoreTest {
     }
 
     @Test
-    fun clearResolve_forgetsTheAnswerButNotThatAResolveHappened() {
+    fun theAttributionConsent_forgetsTheAnswerButNotThatAResolveHappened() {
         store.saveResolve(DeferredLink.none().copy(expiresIn = 3600), atMillis = CONTRACT_MOMENT_MILLIS)
 
-        store.clearResolve()
+        store.saveConsent(KyberwareConsent.granted(CONTRACT_MOMENT_MILLIS), givesAttribution = true)
 
         assertNull(store.cachedResolve())
         assertTrue(store.isResolveDone)

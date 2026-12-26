@@ -42,9 +42,10 @@ import okhttp3.OkHttpClient
  * own instance from it with redirects disabled and its timeouts applied. Default: a private
  * client. Certificate pinning is the place to configure here, and it is deliberately optional:
  * pinning without a rotation plan is an outage fixed by an app release.
+ * @property linkHosts the hosts of your App Links, in lower case. With an empty set, the default, the SDK reports each
+ * `http(s)` link that opens the app. If the app also handles links of other hosts, name yours here.
  */
-public class KyberwareConfig private constructor(builder: Builder) {
-    public val endpoint: String = builder.normalisedEndpoint
+public class KyberwareConfig private constructor(builder: Builder, public val endpoint: String) {
     public val sdkKey: String = builder.sdkKey.trim()
     public val consent: KyberwareConsent = builder.consent
     public val autoReportOpens: Boolean = builder.autoReportOpens
@@ -89,7 +90,6 @@ public class KyberwareConfig private constructor(builder: Builder) {
         internal var appVersion: String? = null
         internal var okHttpClient: OkHttpClient? = null
         internal var linkHosts: Set<String> = emptySet()
-        internal lateinit var normalisedEndpoint: String
 
         /** See [KyberwareConfig.consent]. */
         public fun consent(value: KyberwareConsent): Builder = apply { consent = value }
@@ -142,7 +142,7 @@ public class KyberwareConfig private constructor(builder: Builder) {
          * @throws KyberwareException.Configuration when a value is unusable.
          */
         public fun build(): KyberwareConfig {
-            normalisedEndpoint = normaliseEndpoint(endpoint)
+            val normalisedEndpoint = normaliseEndpoint(endpoint)
             if (sdkKey.isBlank()) throw KyberwareException.Configuration("sdkKey must not be blank")
             if (sdkKey.any { it == '\r' || it == '\n' }) {
                 throw KyberwareException.Configuration("sdkKey must not contain CR or LF characters")
@@ -153,7 +153,7 @@ public class KyberwareConfig private constructor(builder: Builder) {
             if (referrerTimeoutMillis < 0) throw KyberwareException.Configuration("referrerTimeoutMillis must not be negative")
             if (flushDelayMillis < 0) throw KyberwareException.Configuration("flushDelayMillis must not be negative")
             if (maxQueueSize < 1) throw KyberwareException.Configuration("maxQueueSize must be at least 1")
-            return KyberwareConfig(this)
+            return KyberwareConfig(this, normalisedEndpoint)
         }
 
         private fun normaliseEndpoint(raw: String): String {

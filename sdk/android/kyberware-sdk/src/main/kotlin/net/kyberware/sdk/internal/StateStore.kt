@@ -97,6 +97,20 @@ internal class StateStore(
     private val prefs: SharedPreferences,
     private val json: Json = KyberwareJson,
 ) {
+    /**
+     * Whether the last write reached the file. After a failure, for example on a full disk, the values in memory are
+     * the new ones, but the file still has the old ones, and the next process reads the file.
+     */
+    var isWritten: Boolean = true
+        private set
+
+    private fun write(change: SharedPreferences.Editor.() -> Unit) {
+        isWritten = prefs.edit().apply(change).commit()
+    }
+
+    /** Writes everything that is in memory once more, for a file that could not be written. */
+    fun rewrite() = write { }
+
     // -------------------------------------------------------------------------------------------
     // Resolve
     // -------------------------------------------------------------------------------------------
@@ -123,24 +137,40 @@ internal class StateStore(
     }
 
     /** Remembers a completed resolve. */
-    fun saveResolve(link: DeferredLink, atMillis: Long) {
-        prefs.edit()
-            .putBoolean(KEY_RESOLVE_DONE, true)
-            .putString(KEY_RESOLVE_LINK, json.encodeToString(ResolveResponse.serializer(), link.toWire()))
-            .putLong(KEY_RESOLVE_AT, atMillis)
-            .commit()
+    fun saveResolve(link: DeferredLink, atMillis: Long) = write {
+        putBoolean(KEY_RESOLVE_DONE, true)
+        putString(KEY_RESOLVE_LINK, json.encodeToString(ResolveResponse.serializer(), link.toWire()))
+        putLong(KEY_RESOLVE_AT, atMillis)
     }
 
     /**
-     * Forgets the cached answer but not the fact that a resolve happened, so the next resolve
-     * asks the engine again while `first_open` stays emitted once. Used when a non-final answer
-     * became stale for a reason other than time: attribution consent was recorded after it.
+     * Deletes what the attribution consent permitted, see [saveConsent]. Writes nothing when there is
+     * nothing to delete, so it is safe to call at each start.
      */
-    fun clearResolve() {
-        prefs.edit()
-            .remove(KEY_RESOLVE_LINK)
-            .remove(KEY_RESOLVE_AT)
-            .commit()
+    fun clearAttribution() {
+        if (hasMatch || isReferrerAttempted) write { removeAttribution() }
+    }
+
+    /** Whether the stored answer is a match. One that this version cannot read can be a match too. */
+    private val hasMatch: Boolean
+        get() = prefs.contains(KEY_RESOLVE_LINK) && cachedResolve()?.link?.matched != false
+
+    /**
+     * Removes the answer but not the fact that a resolve happened, so the next resolve asks the engine
+     * again while `first_open` stays emitted once.
+     */
+    private fun SharedPreferences.Editor.removeResolve() {
+        remove(KEY_RESOLVE_LINK)
+        remove(KEY_RESOLVE_AT)
+    }
+
+    /**
+     * Removes a match and the Install Referrer. An answer without a match stays, because it names no
+     * click, and without it the next resolve would send one more request.
+     */
+    private fun SharedPreferences.Editor.removeAttribution() {
+        remove(KEY_REFERRER)
+        if (hasMatch) removeResolve()
     }
 
     // -------------------------------------------------------------------------------------------
@@ -164,8 +194,8 @@ internal class StateStore(
         get() = prefs.contains(KEY_REFERRER)
 
     /** Remembers the outcome of the Install Referrer read. */
-    fun saveReferrerOutcome(outcome: ReferrerOutcome) {
-        prefs.edit().putString(KEY_REFERRER, json.encodeToString(ReferrerOutcome.serializer(), outcome)).commit()
+    fun saveReferrerOutcome(outcome: ReferrerOutcome) = write {
+        putString(KEY_REFERRER, json.encodeToString(ReferrerOutcome.serializer(), outcome))
     }
 
     // -------------------------------------------------------------------------------------------
@@ -175,9 +205,7 @@ internal class StateStore(
     /** Whether the `first_open` event has been queued once. */
     var isFirstOpenTracked: Boolean
         get() = prefs.getBoolean(KEY_FIRST_OPEN, false)
-        set(value) {
-            prefs.edit().putBoolean(KEY_FIRST_OPEN, value).commit()
-        }
+        set(value) = write { putBoolean(KEY_FIRST_OPEN, value) }
 
     // -------------------------------------------------------------------------------------------
     // Consent
@@ -193,20 +221,28 @@ internal class StateStore(
         )
     }
 
-    /** Remembers a consent decision. It must carry a timestamp; the caller stamps one. */
-    fun saveConsent(consent: KyberwareConsent) {
+    /**
+     * Remembers a consent decision. It must carry a timestamp; the caller stamps one.
+     *
+     * The same write deletes what does not agree with the decision, so a process that ends in the middle leaves
+     * the old state or the new one. Without the attribution consent this is a match and the Install Referrer. When
+     * the user gives this consent, it is the answer from before: the engine could not link a click then, not
+     * because there was none.
+     *
+     * @param givesAttribution whether the attribution consent was missing before this decision.
+     */
+    fun saveConsent(consent: KyberwareConsent, givesAttribution: Boolean = false) {
         val ts = consent.timestampMillis ?: return
-        prefs.edit()
-            .putBoolean(KEY_CONSENT_ANALYTICS, consent.analytics)
-            .putBoolean(KEY_CONSENT_ATTRIBUTION, consent.attribution)
-            .putLong(KEY_CONSENT_TS, ts)
-            .commit()
+        write {
+            putBoolean(KEY_CONSENT_ANALYTICS, consent.analytics)
+            putBoolean(KEY_CONSENT_ATTRIBUTION, consent.attribution)
+            putLong(KEY_CONSENT_TS, ts)
+            if (!consent.attribution) removeAttribution() else if (givesAttribution) removeResolve()
+        }
     }
 
     /** Forgets everything. Used by tests and when a backup restored another installation's state. */
-    fun clear() {
-        prefs.edit().clear().commit()
-    }
+    fun clear() = write { clear() }
 
     internal companion object {
         const val FILE: String = "net.kyberware.sdk.state"

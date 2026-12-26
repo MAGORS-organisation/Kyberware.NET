@@ -117,6 +117,22 @@ class KyberwareApiTest {
     }
 
     @Test
+    fun evidence_isOmittedEntirelyWithoutAttributionConsent() {
+        val request = api().resolveRequest(
+            installId = CONTRACT_INSTALL_ID,
+            appVersion = null,
+            osVersion = null,
+            referrer = "dl_cid%3DaB3xK9pQ",
+            options = ResolveOptions(claimCode = "ACDEFG", loginKey = "hashed"),
+            consent = KyberwareConsent.analyticsOnly(CONTRACT_MOMENT_MILLIS),
+        )
+
+        assertNull(request.referrer)
+        assertNull(request.claimCode)
+        assertNull(request.loginKey)
+    }
+
+    @Test
     fun signals_areOmittedWhenTheOperatorDidNotOptInEvenWithConsent() {
         val api = api(config(probabilisticSignals = false))
 

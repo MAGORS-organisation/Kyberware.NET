@@ -134,7 +134,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Android SDK (`net.kyberware:kyberware-sdk`):** `Kyberware.deleteLocalData(context)` stops the SDK and deletes
+  everything that it keeps on the device, also the installation ID. Call it when the user withdraws a consent that your
+  app needs for this ID.
+- **Android SDK (`net.kyberware:kyberware-sdk`):** `Kyberware.track()`, the name that the other SDKs have.
 
 <!-- sdk-packages -->
 
@@ -169,6 +172,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     update them.
 - **Web SDK (`@kyberware/web`):** when the visitor withdraws the attribution consent while `resolve()` runs, it answers
   without a match, also when the visitor agrees again in the meantime. Before, the page still got the match.
+- **Android SDK (`net.kyberware:kyberware-sdk`):** without the attribution consent, `resolve()` gives no match and stores
+  none. It also sends no claim code and no login key. The log has a warning when your app gives one of them without the
+  consent. When the consent changes while `resolve()` runs, it answers without a match, and the SDK does not store the
+  answer.
 
 <!-- sdk-packages -->
 
@@ -192,7 +199,7 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Android SDK (`net.kyberware:kyberware-sdk`):** `trackEvent()`. Use `track()`. The old name still works.
 
 <!-- sdk-packages -->
 
@@ -246,6 +253,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
+- **Android SDK (`net.kyberware:kyberware-sdk`):**
+  - When the user withdraws the attribution consent, the SDK now deletes the stored match and the install referrer.
+    Before, it kept both, and `resolve()` continued to give the match.
+  - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match stayed
+    for 30 days, and the install was not matched.
+  - An app that gives the consent only in the configuration kept the match and the events of an earlier start after a
+    withdrawal, and sent these events.
+  - When the storage of the device was full, the SDK could forget a withdrawal at the next start.
 - **Web SDK (`@kyberware/web`):** some events could stay in the browser after the visitor withdrew the analytics
   consent, and the SDK sent them when the visitor agreed again. These were the events of an earlier page, and the events
   of a request that failed while the page was hidden. The SDK now deletes them. A withdrawal now also deletes the data

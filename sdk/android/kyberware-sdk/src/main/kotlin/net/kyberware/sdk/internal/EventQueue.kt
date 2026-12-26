@@ -3,6 +3,7 @@ package net.kyberware.sdk.internal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -34,7 +35,7 @@ import kotlin.random.Random
  * @param maxSize [net.kyberware.sdk.KyberwareConfig.maxQueueSize].
  * @param flushDelayMillis [net.kyberware.sdk.KyberwareConfig.flushDelayMillis].
  * @param sender delivers one batch; throws [KyberwareException] on failure.
- * @param scope the coroutine scope delivery runs in.
+ * @param scope the coroutine scope delivery runs in. It belongs to the queue: [close] cancels it.
  * @param log the SDK log. Event counts and types only; never a URL or a property value.
  * @param clock source of `ts` for events without a timestamp.
  * @param random source of the backoff jitter; injectable for deterministic tests.
@@ -52,9 +53,11 @@ internal class EventQueue(
     private val json: Json = KyberwareJson,
 ) {
     private val file = File(directory, FILE_NAME)
+    private val tmp = File(directory, "$FILE_NAME.tmp")
     private val lock = Any()
     private val events = ArrayList<EventWire>()
     private val drainLock = Mutex()
+    private var closed = false
 
     @Volatile
     private var scheduled: Job? = null
@@ -82,6 +85,7 @@ internal class EventQueue(
         try {
             val wire = event.toWire(clock.nowMillis())
             synchronized(lock) {
+                if (closed) return
                 while (events.size >= maxSize) {
                     events.removeAt(0)
                     log.warn("event buffer full ($maxSize), oldest event dropped")
@@ -108,19 +112,25 @@ internal class EventQueue(
         }
     }
 
-    /** Drops every buffered event. Used when the installation is erased. */
-    fun clear() {
+    /**
+     * Drops every buffered event, refuses new ones and ends the delivery. From now on the queue writes nothing, because
+     * the file can belong to a new queue. Used when the data of the SDK is deleted.
+     */
+    fun close() {
         synchronized(lock) {
             events.clear()
             persistLocked()
+            closed = true
         }
+        scope.cancel()
     }
 
     /** Drops queued behavioural events while keeping first-party `link_open` events. */
     fun clearBehavioural() {
         synchronized(lock) {
-            val changed = events.removeAll { it.type != "link_open" }
-            if (changed) persistLocked()
+            if (!events.removeAll { it.type != "link_open" }) return
+            // A file that cannot be replaced still has the dropped events, so it must not stay.
+            if (!persistLocked()) file.delete()
         }
     }
 
@@ -236,26 +246,32 @@ internal class EventQueue(
         }
     }
 
-    /** Writes the buffer atomically: a full file or the previous one, never a torn one. */
-    private fun persistLocked() {
+    /**
+     * Writes the buffer atomically: a full file or the previous one, never a torn one.
+     *
+     * @return `false` when the file still has the previous events.
+     */
+    private fun persistLocked(): Boolean {
+        if (closed) return true
         try {
-            val parent = file.parentFile
-            if (parent != null && !parent.exists()) parent.mkdirs()
             if (events.isEmpty()) {
-                if (file.exists()) file.delete()
-                return
+                tmp.delete()
+                return file.delete() || !file.exists()
             }
-            val tmp = File(file.path + ".tmp")
+            file.parentFile?.mkdirs()
             tmp.writeText(json.encodeToString(ListSerializer(EventWire.serializer()), events), Charsets.UTF_8)
             if (!tmp.renameTo(file)) {
                 file.delete()
                 if (!tmp.renameTo(file)) throw IOException("rename failed")
             }
+            return true
         } catch (e: IOException) {
             log.warn("event buffer could not be persisted", e)
         } catch (e: SecurityException) {
             log.warn("event buffer could not be persisted", e)
         }
+        tmp.delete()
+        return false
     }
 
     internal companion object {
