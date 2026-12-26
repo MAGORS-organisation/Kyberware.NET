@@ -51,6 +51,12 @@ public sealed class AnalyticsFilterTests
     }
 
     [Fact]
+    public void A_report_that_counts_no_clicks_gets_neither_the_country_nor_the_bots()
+    {
+        Assert.Equal(["from", "to", "link_id", "campaign_id", "platform"], Everything.ToQuery(Window, clicks: false).Keys.ToArray());
+    }
+
+    [Fact]
     public void Absent_filters_are_left_out_and_bots_are_sent_only_when_included()
     {
         Assert.Equal(["from", "to"], AnalyticsFilter.None.ToQuery(Window).Keys.ToArray());
