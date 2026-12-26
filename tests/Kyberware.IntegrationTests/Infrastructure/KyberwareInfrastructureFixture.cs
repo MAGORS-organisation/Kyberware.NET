@@ -3,8 +3,6 @@ using System.Globalization;
 using DotNet.Testcontainers.Builders;
 using Kyberware.Persistence;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Testcontainers.PostgreSql;
 using Testcontainers.Redis;
@@ -111,7 +109,9 @@ public sealed class KyberwareInfrastructureFixture : IAsyncLifetime
 
             await Task.WhenAll(_postgres.StartAsync(), _valkey.StartAsync());
 
-            await ApplyMigrationAsync(TemplateConnectionString());
+            // The role of the container owns the tables. The bundle creates the two roles of the services, so every host
+            // under test has only the rights that it has in an installation with roles of its own.
+            await ApplyMigrationAsync(TemplateConnectionString(), Login("kyberware_control"), Login("kyberware_edge"));
         }
 #pragma warning disable CA1031 // Do not catch general exception types
         // Recorded rather than thrown, so that every test reports the same, complete diagnosis
@@ -208,7 +208,12 @@ public sealed class KyberwareInfrastructureFixture : IAsyncLifetime
             await create.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        return new TestDatabase(name, DatabaseConnectionString(name), AdminConnectionString);
+        return new TestDatabase(
+            name,
+            DatabaseConnectionString(name),
+            AdminConnectionString,
+            controlConnectionString: ServiceConnectionString(name, "kyberware_control"),
+            edgeConnectionString: ServiceConnectionString(name, "kyberware_edge"));
     }
 
     /// <summary>Connection string for a named database on the container.</summary>
@@ -216,6 +221,14 @@ public sealed class KyberwareInfrastructureFixture : IAsyncLifetime
     /// <returns>The connection string.</returns>
     public string DatabaseConnectionString(string database) =>
         new NpgsqlConnectionStringBuilder(AdminConnectionString) { Database = database }.ConnectionString;
+
+    /// <summary>Connection string of a service for a named database on the container.</summary>
+    private string ServiceConnectionString(string database, string role) =>
+        new NpgsqlConnectionStringBuilder(DatabaseConnectionString(database)) { Username = role, Password = role }.ConnectionString;
+
+    /// <summary>The login of a service, as the migration bundle gets it. The password is the name of the role.</summary>
+    private static string Login(string role) =>
+        new NpgsqlConnectionStringBuilder { Username = role, Password = role }.ConnectionString;
 
     /// <summary>
     /// Connection string used to apply the migration to the template.
@@ -232,35 +245,27 @@ public sealed class KyberwareInfrastructureFixture : IAsyncLifetime
         }.ConnectionString;
 
     /// <summary>
-    /// Applies <c>InitialSchema</c> through the production composition, not through a hand rolled
-    /// script runner.
+    /// Applies the migrations and the rights of the services through the context of the migration bundle, not through a
+    /// hand rolled script runner.
     /// </summary>
     /// <param name="connectionString">Where to apply it.</param>
+    /// <param name="controlLogin">Login of the control plane; it uses the role of the migration when omitted.</param>
+    /// <param name="edgeLogin">Login of the edge node; it uses the role of the migration when omitted.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A task that completes when the schema is in place.</returns>
     /// <remarks>
-    /// <see cref="KyberwarePersistenceServiceCollectionExtensions.AddKyberwarePersistence"/> is what a deployment
-    /// calls, so it is what the migration is exercised through: the same migrations assembly, the
-    /// same history table, the same command timeout. EF Core creates the database when it is absent,
+    /// The bundle is what a deployment runs, so it is what the migration is exercised through: the same migrations
+    /// assembly, the same history table, the same command timeout. EF Core creates the database when it is absent,
     /// which is how the template comes into existence.
     /// </remarks>
-    public static async Task ApplyMigrationAsync(string connectionString, CancellationToken cancellationToken = default)
+    public static async Task ApplyMigrationAsync(
+        string connectionString,
+        string? controlLogin = null,
+        string? edgeLogin = null,
+        CancellationToken cancellationToken = default)
     {
-        IConfiguration configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.Ordinal)
-            {
-                ["ConnectionStrings:Postgres"] = connectionString,
-            })
-            .Build();
-
-        ServiceCollection services = new();
-        services.AddLogging();
-        services.AddKyberwarePersistence(configuration);
-
-        await using ServiceProvider provider = services.BuildServiceProvider();
-        await using AsyncServiceScope scope = provider.CreateAsyncScope();
-
-        KyberwareDbContext db = scope.ServiceProvider.GetRequiredService<KyberwareDbContext>();
+        await using KyberwareDbContext db = KyberwareDesignTimeDbContextFactory.CreateDbContext(
+            connectionString, controlLogin, edgeLogin, TextWriter.Null);
 
         await db.Database.MigrateAsync(cancellationToken);
     }

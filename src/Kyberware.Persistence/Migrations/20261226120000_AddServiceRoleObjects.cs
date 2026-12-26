@@ -11,7 +11,8 @@ namespace Kyberware.Persistence.Migrations;
 /// it created itself before, and the two functions for the partitions of the event tables.
 /// </summary>
 /// <remarks>
-/// The model of EF Core has none of these objects, so the snapshot does not change.
+/// The model of EF Core has none of these objects, so the snapshot does not change. The rights of the roles are not here:
+/// <see cref="Roles.ServiceRoles"/> sets them after each run of the migration bundle.
 /// </remarks>
 public partial class _20261226120000_AddServiceRoleObjects : Migration
 {

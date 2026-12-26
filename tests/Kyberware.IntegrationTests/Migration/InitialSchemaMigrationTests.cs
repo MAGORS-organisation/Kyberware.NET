@@ -427,7 +427,7 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
         // Migrations are tested including the rollback. A Down that
         // leaves the partitioned table or the identifier function behind makes the next Up fail on
         // a database an operator has already rolled back once.
-        await using ControlPlaneScope scope = ControlPlaneScope.Open(Database);
+        await using ControlPlaneScope scope = ControlPlaneScope.OpenAsOwner(Database);
 
         IMigrator migrator = scope.Db.GetInfrastructure().GetRequiredService<IMigrator>();
 
@@ -470,7 +470,7 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
         const string before = "20261115134631_AddDomainOwnershipAndLoginHints";
         Guid tenantId = await TestSeed.TenantAsync(Database, "first-click-mark", cancellationToken: Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("first-click-mark"), cancellationToken: Ct);
-        await using ControlPlaneScope scope = ControlPlaneScope.Open(Database);
+        await using ControlPlaneScope scope = ControlPlaneScope.OpenAsOwner(Database);
         IMigrator migrator = scope.Db.GetInfrastructure().GetRequiredService<IMigrator>();
 
         // Up to 1.0.0-a3, the control plane creates the table of the watermarks when it starts. Here it never started.
@@ -510,7 +510,7 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
     [RequiresDockerFact]
     public async Task Migration_OfTheFirstClickMark_GivesUpBeforeAShortLinkDoes()
     {
-        await using ControlPlaneScope scope = ControlPlaneScope.Open(Database);
+        await using ControlPlaneScope scope = ControlPlaneScope.OpenAsOwner(Database);
         await scope.Db.GetInfrastructure().GetRequiredService<IMigrator>()
             .MigrateAsync("20261115134631_AddDomainOwnershipAndLoginHints", Ct);
 
@@ -547,22 +547,8 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
     }
 
     /// <summary>Opens the context that the migration bundle uses, with its settings.</summary>
-    private KyberwareDbContext OpenAsTheBundle()
-    {
-        string? before = Environment.GetEnvironmentVariable(KyberwareDesignTimeDbContextFactory.ConnectionEnvironmentVariable);
-
-        try
-        {
-            Environment.SetEnvironmentVariable(
-                KyberwareDesignTimeDbContextFactory.ConnectionEnvironmentVariable, Database.ConnectionString);
-
-            return new KyberwareDesignTimeDbContextFactory().CreateDbContext([]);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(KyberwareDesignTimeDbContextFactory.ConnectionEnvironmentVariable, before);
-        }
-    }
+    private KyberwareDbContext OpenAsTheBundle() =>
+        KyberwareDesignTimeDbContextFactory.CreateDbContext(Database.ConnectionString, null, null, TextWriter.Null);
 
     /// <summary>Reads the PostgreSQL type of one column.</summary>
     private async Task<string?> ColumnTypeAsync(string table, string column) =>

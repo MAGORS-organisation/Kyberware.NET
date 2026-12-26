@@ -108,7 +108,7 @@ public sealed class ClaimCodeWriterTests(KyberwareInfrastructureFixture infrastr
         Assert.Equal("click-b|live", await SingleRowAsync(second));
     }
 
-    private DapperClaimCodeWriter Writer() => new(Database.DataSource, new FastPersistenceOptions());
+    private DapperClaimCodeWriter Writer() => new(Database.EdgeSource, new FastPersistenceOptions());
 
     /// <summary>The one row of a tenant as <c>click_id|live</c> or <c>click_id|consumed</c>.</summary>
     private async Task<string> SingleRowAsync(Guid tenantId) =>

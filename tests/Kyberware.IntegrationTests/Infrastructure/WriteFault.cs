@@ -102,9 +102,10 @@ public sealed class WriteFault : IAsyncDisposable
 
         _ = await Sql.ExecuteAsync(dataSource, "CREATE SEQUENCE " + name, cancellationToken: cancellationToken);
 
+        // With the rights of its owner: the role of the service that writes the row has no right on the sequence.
         _ = await Sql.ExecuteAsync(
             dataSource,
-            "CREATE FUNCTION " + name + "() RETURNS trigger LANGUAGE plpgsql AS $fn$ BEGIN " + body(name) + " END $fn$",
+            "CREATE FUNCTION " + name + "() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $fn$ BEGIN " + body(name) + " END $fn$",
             cancellationToken: cancellationToken);
 
         _ = await Sql.ExecuteAsync(
