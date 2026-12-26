@@ -97,7 +97,7 @@ internal sealed class AbuseReleaseCommand
         {
             throw AccessDenied.InstanceOperator(OperatorActions.Release, ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw AbuseQuarantineCommand.NoSuchLink(id, ex);
         }

@@ -129,7 +129,7 @@ internal sealed class BreakdownLabels
                 LinkResponse link = await api.GetAsync<LinkResponse>(LinkApi.Link(row.Key), null, cancellationToken, retryOnRateLimit: true);
                 names[row.Key] = LinkDisplay.ShortLink(link);
             }
-            catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+            catch (KyberwareApiException ex) when (ex.IsNotFound)
             {
                 // A deleted link keeps its id.
             }

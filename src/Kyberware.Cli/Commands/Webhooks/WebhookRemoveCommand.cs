@@ -92,7 +92,7 @@ internal static class WebhookRemoveCommand
         {
             throw AccessDenied.ChangeWebhooks(ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw new CliException("Webhook " + shortId + " is no longer there.", ExitCodes.NotFound, WebhookLookup.ListHint, ex);
         }

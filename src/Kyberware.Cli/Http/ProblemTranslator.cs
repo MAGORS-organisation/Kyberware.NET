@@ -9,18 +9,15 @@ namespace Kyberware.Cli.Http;
 /// </summary>
 /// <remarks>
 /// <para>
-/// 401 and 403 are decided on the status code alone: the server's authentication pipeline answers
-/// them with framework problem documents whose <c>type</c> is an RFC 9110 URI, not
-/// <see cref="ProblemCodes.Unauthorized"/> or <see cref="ProblemCodes.Forbidden"/>. The server's
-/// <c>title</c> follows the sentence when it says more than the reason phrase (<c>Unauthorized</c>,
-/// <c>Forbidden</c>), and the <c>detail</c> after it.
+/// 401 and 403 are decided on the status code alone, so the answer of a proxy is explained too. The
+/// server's <c>title</c> follows the sentence when it says more than the reason phrase
+/// (<c>Unauthorized</c>, <c>Forbidden</c>), and the <c>detail</c> after it.
 /// </para>
 /// <para>
 /// Every other answer is explained by its problem <c>type</c> when the type is a Kyberware problem
-/// code, and by its status code otherwise. Every value of <see cref="ProblemCodes"/> has its own
-/// sentence, as do the codes the server emits outside that catalogue (<c>not-found</c>,
-/// <c>tenant-slug-taken</c>, <c>payload-too-large</c>, <c>too-many-streams</c>,
-/// <c>single-tenant-limit</c>). The problem's <c>title</c> is never branched on.
+/// code, and by its status code otherwise, for example <c>about:blank</c> or the answer of a proxy.
+/// Every value of <see cref="ProblemCodes"/> has its own sentence. The problem's <c>title</c> is never
+/// branched on.
 /// </para>
 /// <para>
 /// The message starts with one sentence. The server's <c>detail</c> follows on its own line when it
@@ -32,27 +29,15 @@ namespace Kyberware.Cli.Http;
 /// </remarks>
 internal static class ProblemTranslator
 {
-    /// <summary>Problem type of a missing object, outside <see cref="ProblemCodes.All"/>.</summary>
-    internal const string NotFound = ProblemCodes.Base + "not-found";
-
-    /// <summary>Problem type of a workspace slug that is already in use, outside <see cref="ProblemCodes.All"/>.</summary>
-    internal const string TenantSlugTaken = ProblemCodes.Base + "tenant-slug-taken";
-
-    /// <summary>Problem type of a body above 1 MiB sent with an idempotency key, outside <see cref="ProblemCodes.All"/>.</summary>
-    internal const string PayloadTooLarge = ProblemCodes.Base + "payload-too-large";
-
-    /// <summary>Problem type of too many open analytics streams, outside <see cref="ProblemCodes.All"/>.</summary>
-    internal const string TooManyStreams = ProblemCodes.Base + "too-many-streams";
-
-    /// <summary>Problem type of the self-service one-workspace limit, outside <see cref="ProblemCodes.All"/>.</summary>
-    internal const string SingleTenantLimit = ProblemCodes.Base + "single-tenant-limit";
-
     /// <summary>The sentence for a 401 answer.</summary>
     internal const string UnauthorizedMessage =
         "The server did not accept the credential. Sign in again with `kyberware login`.";
 
     /// <summary>The sentence for a 403 answer.</summary>
     internal const string ForbiddenMessage = "This key is not allowed to do that.";
+
+    /// <summary>The sentence for a path that the server does not have (<see cref="KyberwareApiException.IsUnknownPath"/>).</summary>
+    internal const string UnknownPathMessage = "The server does not have this operation. It may run a different Kyberware version.";
 
     /// <summary>Hint for a 401 answer.</summary>
     private const string UnauthorizedHint =
@@ -87,6 +72,10 @@ internal static class ProblemTranslator
     internal const string LinkQuarantinedHint =
         "A link is quarantined after an abuse report or a failed safety check, and only the instance operator can release it; "
         + "`kyberware abuse reports` shows the reports against your links.";
+
+    /// <summary>Hint for a failure of the server.</summary>
+    private const string ServerFailureHint =
+        "Try again later. If it keeps failing, give the Trace ID shown by --verbose to the server operator.";
 
     /// <summary>Hint for a 403 answer.</summary>
     private const string ForbiddenHint =
@@ -135,7 +124,7 @@ internal static class ProblemTranslator
         string message = error.Message;
         if (exception is { StatusCode: 400, Problem: { Type: ProblemCodes.ValidationFailed } problem }
             && ListsFieldErrors(problem)
-            && ExplainType(problem.Type, exception.StatusCode, problem, exception.RetryAfter) is { } explained)
+            && ExplainType(problem.Type, problem, exception.RetryAfter) is { } explained)
         {
             message = Compose(explained.Sentence, null, problem, showDetail: true);
         }
@@ -155,14 +144,20 @@ internal static class ProblemTranslator
         {
             401 => Explain(UnauthorizedMessage, UnauthorizedHint, true),
             403 => Explain(ForbiddenMessage, ForbiddenHint, true),
-            _ => ExplainType(problem?.Type, ex.StatusCode, problem, ex.RetryAfter)
+
+            // The server's detail speaks of the path, which the user did not type.
+            _ when ex.IsUnknownPath => Explain(UnknownPathMessage, KyberwareApiClient.VersionHint, false),
+            _ => ExplainType(problem?.Type, problem, ex.RetryAfter)
                 ?? ExplainUnknownType(problem, ex.StatusCode, ex.RetryAfter),
         };
 
         // 401 and 403 are decided on the status, so the server's own title is the only place that says
         // more about the refusal; the bare reason phrase of a framework document says nothing new.
         string? title = ex.StatusCode is 401 or 403 ? InformativeTitle(problem, ex.StatusCode) : null;
-        return new CliError(Compose(sentence, title, problem, showDetail), hint, ExitCodeFor(ex.StatusCode));
+
+        // Exit code 3 would tell a script that the object is gone, and the server says nothing about the object.
+        int exitCode = ex.IsUnknownPath ? ExitCodes.ServerError : ExitCodeFor(ex.StatusCode);
+        return new CliError(Compose(sentence, title, problem, showDetail), hint, exitCode);
     }
 
     /// <summary>Maps an HTTP status code to the process exit code.</summary>
@@ -183,7 +178,7 @@ internal static class ProblemTranslator
     /// <summary>Whether a problem type has a sentence of its own.</summary>
     /// <param name="type">The problem type URI.</param>
     /// <returns><see langword="true"/> when the type is translated specifically.</returns>
-    internal static bool HasTranslation(string? type) => ExplainType(type, 400, null, null) is not null;
+    internal static bool HasTranslation(string? type) => ExplainType(type, null, null) is not null;
 
     /// <summary>Formats a wait for a sentence such as "Try again in 12 seconds.".</summary>
     /// <param name="wait">The wait.</param>
@@ -210,13 +205,11 @@ internal static class ProblemTranslator
 
     /// <summary>Explains a Kyberware problem type.</summary>
     /// <param name="type">The problem type URI.</param>
-    /// <param name="status">The HTTP status code.</param>
     /// <param name="problem">The problem document, for the extension members.</param>
     /// <param name="retryAfter">The <c>Retry-After</c> wait, if any.</param>
     /// <returns>The sentence, hint and whether to show the server's detail; <see langword="null"/> for an unknown type.</returns>
     private static (string Sentence, string? Hint, bool ShowDetail)? ExplainType(
         string? type,
-        int status,
         ApiProblem? problem,
         TimeSpan? retryAfter)
     {
@@ -225,11 +218,9 @@ internal static class ProblemTranslator
             // The field errors say what is wrong; next to them the server's detail is a summary such as
             // "One or more fields are unusable.", which only repeats the sentence.
             case ProblemCodes.ValidationFailed:
-                return status == 413
-                    ? Explain("The request body is larger than the server accepts.", "Send less data in one request.", true)
-                    : Explain("The server rejected the request because some values are not valid.",
-                        ListsFieldErrors(problem) ? "Correct the listed values and run the command again." : null,
-                        !ListsFieldErrors(problem));
+                return Explain("The server rejected the request because some values are not valid.",
+                    ListsFieldErrors(problem) ? "Correct the listed values and run the command again." : null,
+                    !ListsFieldErrors(problem));
 
             // The sentence is the server's usual detail word for word, so that detail is not repeated;
             // the rarer one about generated slugs still follows.
@@ -247,11 +238,12 @@ internal static class ProblemTranslator
                     true);
 
             case ProblemCodes.RateLimited:
-                return status == 409
-                    ? Explain("A quota on the server was reached, so the request was refused.",
-                        "Remove something this workspace no longer needs, or ask the server operator to raise the limit.",
-                        true)
-                    : Explain("The server's rate limit was reached. " + TryAgain(retryAfter, "Try again in a minute."), null, false);
+                return Explain("The server's rate limit was reached. " + TryAgain(retryAfter, "Try again in a minute."), null, false);
+
+            case ProblemCodes.QuotaExceeded:
+                return Explain("A quota on the server was reached, so the request was refused.",
+                    "Remove something this workspace no longer needs, or ask the server operator to raise the limit.",
+                    true);
 
             // The server's fixed detail of both rule types restates the sentence and the field errors.
             case ProblemCodes.MissingDefaultRule:
@@ -327,27 +319,43 @@ internal static class ProblemTranslator
                     AppTakenHint,
                     false);
 
-            case NotFound:
+            case ProblemCodes.NotFound:
                 return Explain("The requested object was not found: it does not exist, belongs to another workspace, or was removed.",
                     "Check the identifier.",
                     true);
 
-            case TenantSlugTaken:
+            case ProblemCodes.TenantSlugTaken:
                 return Explain("That workspace slug is already taken. Workspace slugs are unique and are never reused.",
                     "Choose a different slug.",
                     true);
 
-            case PayloadTooLarge:
-                return Explain("The request body is larger than the server accepts for a request with an idempotency key (1 MiB).",
-                    "Send less data in one request.",
+            // The details of the server for the next four are fixed texts for the author of an API client.
+            case ProblemCodes.PayloadTooLarge:
+                return Explain("The request body is larger than the server accepts.", "Send less data in one request.", false);
+
+            case ProblemCodes.MethodNotAllowed:
+                return Explain("The server does not support this operation. It may run a different Kyberware version.",
+                    KyberwareApiClient.VersionHint,
+                    false);
+
+            case ProblemCodes.UnsupportedMediaType:
+                return Explain("The server did not accept the format of the request body.", KyberwareApiClient.VersionHint, false);
+
+            case ProblemCodes.InternalError:
+                return Explain("The Kyberware server failed while handling the request.", ServerFailureHint, false);
+
+            // The server's detail names the version to install and where to get it.
+            case ProblemCodes.ClientTooOld:
+                return Explain("This CLI client is too old for the server.",
+                    string.IsNullOrWhiteSpace(problem?.Detail) ? "Install the CLI client of the server's release." : null,
                     true);
 
-            case TooManyStreams:
+            case ProblemCodes.TooManyStreams:
                 return Explain("Too many analytics streams are open for this workspace. " + TryAgain(retryAfter, "Try again later."),
                     "Close another analytics stream first.",
                     true);
 
-            case SingleTenantLimit:
+            case ProblemCodes.SingleTenantLimit:
                 return Explain("This server runs in self-service mode, which allows only one active workspace.", null, true);
 
             default:
@@ -452,9 +460,7 @@ internal static class ProblemTranslator
             415 => Explain("The server did not accept the format of the request body.", null, true),
             422 => Explain("The server could not process the data in the request.", null, true),
             429 => Explain("The server's rate limit was reached. " + TryAgain(retryAfter, "Try again in a minute."), null, false),
-            500 => Explain("The Kyberware server failed while handling the request.",
-                "Try again later. If it keeps failing, give the Trace ID shown by --verbose to the server operator.",
-                true),
+            500 => Explain("The Kyberware server failed while handling the request.", ServerFailureHint, true),
             502 or 504 => Explain("A gateway in front of the Kyberware server could not get an answer from it. "
                     + TryAgain(retryAfter, "Try again shortly."),
                 "If the problem persists, contact the server operator.",

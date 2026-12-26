@@ -58,27 +58,61 @@ public sealed class ProblemTranslatorTests
     }
 
     [Theory]
-    [InlineData(ProblemTranslator.NotFound, 404, ExitCodes.NotFound)]
-    [InlineData(ProblemTranslator.TenantSlugTaken, 409, ExitCodes.InvalidData)]
-    [InlineData(ProblemTranslator.PayloadTooLarge, 413, ExitCodes.InvalidData)]
-    [InlineData(ProblemTranslator.TooManyStreams, 429, ExitCodes.ServerError)]
-    [InlineData(ProblemTranslator.SingleTenantLimit, 409, ExitCodes.InvalidData)]
-    public void Codes_outside_the_catalogue_have_their_own_sentence(string type, int status, int exitCode)
+    [InlineData(ProblemCodes.PayloadTooLarge, 413, "The request body is larger than the server accepts.", ExitCodes.InvalidData)]
+    [InlineData(ProblemCodes.MethodNotAllowed, 405, "The server does not support this operation. It may run a different Kyberware version.", ExitCodes.ServerError)]
+    [InlineData(ProblemCodes.UnsupportedMediaType, 415, "The server did not accept the format of the request body.", ExitCodes.InvalidData)]
+    [InlineData(ProblemCodes.InternalError, 500, "The Kyberware server failed while handling the request.", ExitCodes.ServerError)]
+    public void A_fixed_detail_for_the_author_of_a_client_is_left_out(string type, int status, string sentence, int exitCode)
     {
-        Assert.True(ProblemTranslator.HasTranslation(type));
+        CliError error = Translate(status, new ApiProblem { Type = type, Status = status, Detail = "The Allow header has the methods." });
 
-        CliError error = Translate(status, new ApiProblem { Type = type, Title = "Server title" });
-
-        Assert.NotEqual("Server title", FirstLine(error.Message));
+        Assert.Equal(sentence, error.Message);
+        Assert.NotNull(error.Hint);
         Assert.Equal(exitCode, error.ExitCode);
-        AssertEnglishSentence(error.Message);
+    }
+
+    [Theory]
+    [InlineData("Install the CLI client 1.0.0-b1 or later: https://kyberware.net", null)]
+    [InlineData(null, "Install the CLI client of the server's release.")]
+    public void A_client_that_is_too_old_is_told_what_to_install(string? detail, string? hint)
+    {
+        CliError error = Translate(400, new ApiProblem { Type = ProblemCodes.ClientTooOld, Status = 400, Detail = detail });
+
+        string[] expected = detail is null
+            ? ["This CLI client is too old for the server."]
+            : ["This CLI client is too old for the server.", detail];
+        Assert.Equal(expected, error.Message.Split(Environment.NewLine));
+        Assert.Equal(hint, error.Hint);
+        Assert.Equal(ExitCodes.InvalidData, error.ExitCode);
+    }
+
+    [Fact]
+    public void A_path_that_the_server_does_not_have_is_no_missing_object()
+    {
+        ApiProblem? problem = ApiProblem.TryParse(
+            """
+            {"type":"https://kyberware.net/problems/not-found","title":"This server has no such path.","status":404,
+             "detail":"Look at the path, and at the form of each identifier in it.","reason":"unknown_path","trace_id":"t-404"}
+            """);
+        KyberwareApiException unknownPath = new("GET", "/api/v1/campaigns", 404, problem, null);
+        KyberwareApiException missing = new("GET", "/api/v1/campaigns/1", 404, new ApiProblem { Type = ProblemCodes.NotFound }, null);
+
+        CliError error = ProblemTranslator.Translate(unknownPath);
+
+        // A script reads exit code 3 as "already gone", and the server says nothing about the object.
+        Assert.Equal("The server does not have this operation. It may run a different Kyberware version.", error.Message);
+        Assert.Equal(KyberwareApiClient.VersionHint, error.Hint);
+        Assert.Equal(ExitCodes.ServerError, error.ExitCode);
+        Assert.False(unknownPath.IsNotFound);
+        Assert.True(missing.IsNotFound);
+        Assert.Equal(ExitCodes.NotFound, ProblemTranslator.Translate(missing).ExitCode);
     }
 
     [Fact]
     public void Not_found_and_tenant_slug_taken_say_what_happened()
     {
-        CliError notFound = Translate(404, new ApiProblem { Type = ProblemTranslator.NotFound, Detail = "There is no key with that identifier." });
-        CliError slugTaken = Translate(409, new ApiProblem { Type = ProblemTranslator.TenantSlugTaken });
+        CliError notFound = Translate(404, new ApiProblem { Type = ProblemCodes.NotFound, Detail = "There is no key with that identifier." });
+        CliError slugTaken = Translate(409, new ApiProblem { Type = ProblemCodes.TenantSlugTaken });
 
         Assert.StartsWith("The requested object was not found", notFound.Message, StringComparison.Ordinal);
         Assert.Contains("There is no key with that identifier.", notFound.Message, StringComparison.Ordinal);
@@ -262,14 +296,16 @@ public sealed class ProblemTranslatorTests
         Assert.Equal(ExitCodes.InvalidData, error.ExitCode);
     }
 
-    [Theory]
-    [InlineData(400, "The server rejected the request because some values are not valid.", "Query parameter 'ecc' is not valid.")]
-    [InlineData(413, "The request body is larger than the server accepts.", "A webhook management request body must not exceed 32 KiB.")]
-    public void A_validation_failure_without_field_errors_shows_the_detail(int status, string sentence, string detail)
+    [Fact]
+    public void A_validation_failure_without_field_errors_shows_the_detail()
     {
-        CliError error = Translate(status, new ApiProblem { Type = ProblemCodes.ValidationFailed, Status = status, Detail = detail });
+        CliError error = Translate(
+            400,
+            new ApiProblem { Type = ProblemCodes.ValidationFailed, Status = 400, Detail = "Query parameter 'ecc' is not valid." });
 
-        Assert.Equal(new[] { sentence, detail }, error.Message.Split(Environment.NewLine));
+        Assert.Equal(
+            new[] { "The server rejected the request because some values are not valid.", "Query parameter 'ecc' is not valid." },
+            error.Message.Split(Environment.NewLine));
     }
 
     [Theory]
@@ -506,7 +542,7 @@ public sealed class ProblemTranslatorTests
     [Fact]
     public void WithHint_keeps_the_exit_code_of_other_statuses()
     {
-        KyberwareApiException failure = new("PATCH", "/api/v1/apps/x", 404, new ApiProblem { Type = ProblemTranslator.NotFound, Status = 404 }, null);
+        KyberwareApiException failure = new("PATCH", "/api/v1/apps/x", 404, new ApiProblem { Type = ProblemCodes.NotFound, Status = 404 }, null);
 
         CliException exception = ProblemTranslator.WithHint(failure, "`kyberware apps list` shows the registered apps.");
 
@@ -538,11 +574,15 @@ public sealed class ProblemTranslatorTests
     }
 
     [Fact]
-    public void A_rate_limited_quota_answered_with_409_is_a_conflict()
+    public void A_quota_is_a_conflict_and_keeps_the_detail_that_names_it()
     {
-        CliError error = Translate(409, new ApiProblem { Type = ProblemCodes.RateLimited, Status = 409 });
+        CliError error = Translate(
+            409,
+            new ApiProblem { Type = ProblemCodes.QuotaExceeded, Status = 409, Detail = "This tenant has the configured maximum of 20 webhooks." });
 
-        Assert.StartsWith("A quota on the server was reached", error.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            new[] { "A quota on the server was reached, so the request was refused.", "This tenant has the configured maximum of 20 webhooks." },
+            error.Message.Split(Environment.NewLine));
         Assert.Equal(ExitCodes.InvalidData, error.ExitCode);
     }
 
