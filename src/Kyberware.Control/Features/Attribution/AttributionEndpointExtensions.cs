@@ -848,6 +848,10 @@ public static class AttributionEndpointExtensions
             }
         }
 
+        string? campaign = link.CampaignId is { } campaignId
+            ? await store.FindCampaignNameAsync(campaignId, cancellationToken)
+            : null;
+
         // Deliberately no event here. The SDK reports the open itself as a link_open through
         // /v1/events (that is what records the direct_open attribution, consent rules and all), and
         // recording it here as well would count every direct open twice.
@@ -864,7 +868,7 @@ public static class AttributionEndpointExtensions
                 {
                     Id = link.Id.ToString(CultureInfo.InvariantCulture),
                     DeeplinkPath = deeplinkPath,
-                    Campaign = link.Campaign,
+                    Campaign = campaign,
                     Title = link.Title,
                 },
                 Params = link.Parameters,

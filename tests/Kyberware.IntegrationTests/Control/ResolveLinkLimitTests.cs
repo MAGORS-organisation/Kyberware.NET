@@ -111,6 +111,32 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM attributions WHERE match_type = 'direct_open'", cancellationToken: Ct));
     }
 
+    /// <summary>
+    /// The name of a campaign is one more query, and only the answer of this route has it. If an open read it too, the time
+    /// of its answer would tell a slug with a campaign from a slug that does not exist, also when the budget is spent.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task TheNameOfTheCampaign_IsInTheAnswer_AndAnOpenDoesNotReadIt()
+    {
+        (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 60);
+        Guid campaignId = await Sql.ScalarAsync<Guid>(
+            Database.DataSource, "INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Winter') RETURNING id", [key.TenantId], Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "UPDATE links SET campaign_id = $1, routing_rules = $2::jsonb WHERE slug = 'campaign'",
+            [campaignId, TestRules.IosAppOrStore("https://apps.apple.com/app/id1")],
+            Ct);
+
+        using HttpResponseMessage response = await key.PostRawAsync(
+            client, "/v1/resolve-link", $$"""{"url": "https://{{host}}/campaign", "install_id": "install", "platform": "ios"}""", Ct);
+        using JsonDocument answer = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("Winter", answer.RootElement.GetProperty("link").GetProperty("campaign").GetString());
+
+        // Each query for a campaign fails from here on.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "ALTER TABLE campaigns RENAME TO no_campaigns", cancellationToken: Ct);
+        Assert.Equal((1, 0), await SendOpensAsync(client, key, "install", $"https://{host}/campaign"));
+    }
+
     [RequiresDockerFact]
     public async Task ALinkThatExpired_TheHostOfSomebodyElse_AndADomainThatIsSwitchedOff_AreNoGuess()
     {

@@ -412,30 +412,28 @@ public sealed partial class EfAttributionStore : IAttributionStore
 
         LinkSnapshot? snapshot = await _links.FindAsync(host, slug, cancellationToken);
 
-        if (snapshot is null)
-        {
-            return null;
-        }
-
-        string? campaign = snapshot.CampaignId is { } campaignId
-            ? await _db.Campaigns
-                .AsNoTracking()
-                .Where(c => c.Id == campaignId)
-                .Select(c => c.Name)
-                .FirstOrDefaultAsync(cancellationToken)
-            : null;
-
-        return new AttributedLink(
-            snapshot.Id,
-            snapshot.TenantId,
-            snapshot.DeeplinkPath,
-            campaign,
-            snapshot.Title,
-            snapshot.Utm,
-            snapshot.RoutingRules,
-            snapshot.IsServable(DateTimeOffset.UtcNow),
-            snapshot.DomainConsentMode);
+        return snapshot is null
+            ? null
+            : new AttributedLink(
+                snapshot.Id,
+                snapshot.TenantId,
+                snapshot.DeeplinkPath,
+                Campaign: null,
+                snapshot.Title,
+                snapshot.Utm,
+                snapshot.RoutingRules,
+                snapshot.IsServable(DateTimeOffset.UtcNow),
+                snapshot.DomainConsentMode,
+                snapshot.CampaignId);
     }
+
+    /// <inheritdoc />
+    public Task<string?> FindCampaignNameAsync(Guid campaignId, CancellationToken cancellationToken) =>
+        _db.Campaigns
+            .AsNoTracking()
+            .Where(c => c.Id == campaignId)
+            .Select(c => c.Name)
+            .FirstOrDefaultAsync(cancellationToken);
 
     private static Kyberware.Domain.Routing.RoutingRule[] ReadRoutingRules(string? json)
     {

@@ -345,4 +345,7 @@ internal sealed class FakeAttributionStore : IAttributionStore
 
         return _linksByHostAndSlug.GetValueOrDefault($"{host}/{slug}");
     }
+
+    public Task<string?> FindCampaignNameAsync(Guid campaignId, CancellationToken cancellationToken) =>
+        Task.FromResult<string?>(null);
 }
