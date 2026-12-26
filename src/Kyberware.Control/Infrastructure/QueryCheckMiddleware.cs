@@ -156,7 +156,11 @@ internal sealed class QueryRules
 
         if (type == typeof(DateTimeOffset))
         {
-            return Rfc3339.TryParse(value, out _) ? null : Rfc3339.Expected + " In a query string, + is %2B.";
+            // The framework reads the value again, and it rounds a long fraction up. So it has no time for the last
+            // nanosecond of its calendar, which some languages use for "without an end".
+            return !Rfc3339.TryParse(value, out _) ? Rfc3339.Expected + " In a query string, + is %2B."
+                : DateTimeOffset.TryParse(value, CultureInfo.InvariantCulture, out _) ? null
+                : "The year must be before 9999.";
         }
 
         return name == "cursor" && _order?.Accepts(value) == false

@@ -60,6 +60,8 @@ public sealed class QueryRulesTests : IAsyncDisposable
     [InlineData("?is_active=FALSE")]
     [InlineData("?from=2026-12-24T18:00:00Z")]
     [InlineData("?from=2026-12-24T18:00:00.5%2B01:00")]
+    [InlineData("?from=2026-12-24T18:00:00.123456789Z")]
+    [InlineData("?from=2026-12-24T18:00Z")]
     [InlineData("?limit=1&interval_seconds=60&size=-5")]
     [InlineData("?cursor=" + CursorOfTheLinks)]
     public void AValidQuery_HasNoErrors(string query) => Assert.Empty(Check(query));
@@ -86,6 +88,7 @@ public sealed class QueryRulesTests : IAsyncDisposable
     [InlineData("?from=2026-12-24T18:00:00", "from", Rfc3339.Expected + " In a query string, + is %2B.")]
     [InlineData("?from=2026-12-24T18:00:00+01:00", "from", Rfc3339.Expected + " In a query string, + is %2B.")]
     [InlineData("?from=2026-12-24", "from", Rfc3339.Expected + " In a query string, + is %2B.")]
+    [InlineData("?from=9999-12-31T23:59:59.999999999Z", "from", "The year must be before 9999.")]
     [InlineData("?cursor=", "cursor", "The value is not a cursor of this list. Without this parameter, the list starts with the first page.")]
     [InlineData("?cursor=abc", "cursor", "The value is not a cursor of this list. Without this parameter, the list starts with the first page.")]
     [InlineData("?search=a%00b", "search", "The value has the character U+0000, which is not permitted.")]

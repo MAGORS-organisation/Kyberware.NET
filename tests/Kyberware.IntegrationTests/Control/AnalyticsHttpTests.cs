@@ -168,6 +168,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
             ("/clicks?from=2026-02-01T00:00:00", "from"),
             ("/clicks?to=0001-01-20T00:00:00Z", "to"),
             ("/clicks?to=9999-12-31T23:59:59.9999999Z", "to"),
+            ("/clicks?to=9999-12-31T23:59:59.999999999Z", "to"),
             ("/clicks?limit=5", "limit"),
             ("/funnels?grain=day", "grain"),
             ("/attribution-quality?country=SK", "country"),
@@ -200,6 +201,11 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(1, funnel.RootElement.GetProperty("clicks").GetInt64());
         using HttpResponseMessage empty = await fixture.Key.GetAsync(client, Analytics + "/export?report=attribution_quality&grain=&country=", Ct);
         Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+
+        // The check and the framework read each form of a time that other languages write.
+        using HttpResponseMessage precise = await fixture.Key.GetAsync(
+            client, Analytics + "/funnels?from=2026-12-01T00:00:00.123456789Z&to=2026-12-24T18:00%2B01:00", Ct);
+        Assert.Equal(HttpStatusCode.OK, precise.StatusCode);
     }
 
     [RequiresDockerFact]
@@ -219,7 +225,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         using HttpResponseMessage file = await fixture.Key.GetAsync(client, Analytics + "/export?report=breakdown&dimension=link", Ct);
         string[] lines = (await file.Content.ReadAsStringAsync(Ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
 
-        // One line is the header. Before, the file ended after 5,000 rows and did not say so.
+        // One line is the header. Before, a file without a limit had 500 rows, and no limit gave more than 5,000.
         Assert.Equal(5002, lines.Length);
 
         foreach ((string limit, int rows) in new[] { (string.Empty, 500), ("&limit=5000", 5000), ("&limit=1", 1) })
