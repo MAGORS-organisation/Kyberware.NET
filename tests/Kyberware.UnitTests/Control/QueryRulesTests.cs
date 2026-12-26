@@ -115,6 +115,16 @@ public sealed class QueryRulesTests : IAsyncDisposable
         Assert.Equal(
             ["domainId", "limit", "is_active"],
             document.GetProperty("errors").EnumerateObject().Select(error => error.Name));
+        Assert.False(document.TryGetProperty("detail", out _));
+    }
+
+    [Fact]
+    public async Task OneError_IsAlsoTheDetail()
+    {
+        // A person reads the detail first. It is the same for an error that a handler finds.
+        (DefaultHttpContext http, _) = await InvokeAsync("/api/v1/things", "?limit=0");
+
+        Assert.Equal("The value must be from 1 to 200.", ControlCore.AnswerOf(http).GetProperty("detail").GetString());
     }
 
     [Theory]

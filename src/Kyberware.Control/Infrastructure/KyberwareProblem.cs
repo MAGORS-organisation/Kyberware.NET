@@ -63,7 +63,7 @@ public static class KyberwareProblem
 
     /// <summary>The request body or query failed validation.</summary>
     /// <param name="errors">Field path to messages.</param>
-    /// <param name="detail">Optional summary.</param>
+    /// <param name="detail">Optional summary. For one message, the default is this message.</param>
     /// <returns>A 400 problem document carrying an <c>errors</c> member.</returns>
     public static IResult Validation(
         IReadOnlyDictionary<string, string[]> errors,
@@ -75,7 +75,7 @@ public static class KyberwareProblem
             StatusCodes.Status400BadRequest,
             ProblemCodes.ValidationFailed,
             "The request failed validation.",
-            detail,
+            detail ?? (errors.Count == 1 ? errors.Values.First().FirstOrDefault() : null),
             new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 [ErrorsExtension] = errors,
