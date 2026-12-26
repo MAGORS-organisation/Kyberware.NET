@@ -125,6 +125,26 @@ final class MemoryKeychain: KeychainStorage, @unchecked Sendable {
     }
 }
 
+/// Records the lines that the SDK logs, from warnings on, until ``stop()``.
+final class RecordedLog: Sendable {
+    let lines = Locked<[String]>([])
+    private let level = KyberwareLog.level
+
+    /// - Parameter sink: Runs after each line, as code of an app.
+    init(sink: @escaping @Sendable () -> Void = {}) {
+        KyberwareLog.level = .warning
+        KyberwareLog.setSink { [lines] _, line in
+            lines.withLock { $0.append(line) }
+            sink()
+        }
+    }
+
+    func stop() {
+        KyberwareLog.setSink(nil)
+        KyberwareLog.level = level
+    }
+}
+
 enum TestDates {
     /// `2026-09-03T10:00:00+00:00`, the instant of every literal in
     /// `tests/Kyberware.ContractTests/Wire/SdkWireContractTests.cs`.
@@ -207,21 +227,17 @@ enum TestSupport {
             replacing: previous)
     }
 
-    /// The lines that the SDK logs while `body` runs, from warnings on. `sink` gets each of them too.
-    static func log(sink: @escaping @Sendable () -> Void = {}, of body: () async throws -> Void) async rethrows -> [String] {
-        let lines = Locked<[String]>([])
-        let level = KyberwareLog.level
-        KyberwareLog.level = .warning
-        KyberwareLog.setSink { _, line in
-            lines.withLock { $0.append(line) }
-            sink()
+    /// Whether `work` comes to its end. It runs on a thread of its own, because a lock that it waits for would stop the
+    /// test.
+    static func ends(_ work: @escaping @Sendable () -> Void) -> Bool {
+        let hasEnded = Locked(false)
+        Thread.detachNewThread {
+            work()
+            hasEnded.withLock { $0 = true }
         }
-        defer {
-            KyberwareLog.setSink(nil)
-            KyberwareLog.level = level
-        }
-        try await body()
-        return lines.current
+        let deadline = Date().addingTimeInterval(5)
+        while !hasEnded.current, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
+        return hasEnded.current
     }
 
     /// Re-serialises JSON with sorted keys so two documents can be compared byte for byte

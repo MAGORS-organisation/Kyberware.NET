@@ -243,27 +243,15 @@ final class EventQueueTests: XCTestCase {
         let storage = try TestSupport.makeStorage()
         let queue = makeQueue(spy: SenderSpy(), clock: FakeClock(), storage: TestSupport.onADisk(storage, isFull: Locked(true)))
         let counts = Locked<[Int]>([])
-        let level = KyberwareLog.level
-        KyberwareLog.level = .warning
-        KyberwareLog.setSink { _, _ in
+        let log = RecordedLog(sink: {
             let count = queue.count
             counts.withLock { $0.append(count) }
-        }
-        defer {
-            KyberwareLog.setSink(nil)
-            KyberwareLog.level = level
-        }
-        let hasReturned = Locked(false)
+        })
+        defer { log.stop() }
 
-        // On a thread of its own, because a lock that the sink waits for would stop the test here.
-        Thread.detachNewThread {
-            queue.enqueue(.session())
-            hasReturned.withLock { $0 = true }
-        }
+        let isFree = TestSupport.ends { queue.enqueue(.session()) }
 
-        let deadline = Date().addingTimeInterval(5)
-        while !hasReturned.current, Date() < deadline { Thread.sleep(forTimeInterval: 0.01) }
-        XCTAssertTrue(hasReturned.current, "the lock of the queue must be free while the sink runs")
+        XCTAssertTrue(isFree, "the lock of the queue must be free while the sink runs")
         XCTAssertEqual(counts.current, [1])
     }
 

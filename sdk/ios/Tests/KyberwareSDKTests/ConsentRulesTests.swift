@@ -83,12 +83,13 @@ final class ConsentRulesTests: XCTestCase {
 
     func testRule2EvidenceThatIsNotSentGivesAWarningAndNoFurtherRequest() async throws {
         let kyberware = try start()
+        let log = RecordedLog()
+        defer { log.stop() }
 
-        let lines = try await TestSupport.log {
-            _ = try await kyberware.resolve(claimCode: "ACDEFG")
-            _ = try await kyberware.resolve(loginKey: "hashed")
-        }
+        _ = try await kyberware.resolve(claimCode: "ACDEFG")
+        _ = try await kyberware.resolve(loginKey: "hashed")
 
+        let lines = log.lines.current
         XCTAssertEqual(lines.filter { $0.contains("no attribution consent") }.count, 2, "\(lines)")
         XCTAssertEqual(server.requestCount, 1, "without the evidence, the stored answer is still the answer")
     }
@@ -313,22 +314,17 @@ final class ConsentRulesTests: XCTestCase {
         XCTAssertEqual(next.installId, kyberware.installId, "a missing file would look like a new installation")
     }
 
-    func testALogSinkCanReadTheStateWhenAWriteFails() async throws {
+    func testALogSinkCanReadTheStateWhenAWriteFails() throws {
         let isFull = Locked(false)
         let kyberware = try start(on: TestSupport.onADisk(storage, isFull: isFull))
         isFull.withLock { $0 = true }
-        let hasReturned = Locked(false)
+        let log = RecordedLog(sink: { _ = kyberware.deferredLink })
+        defer { log.stop() }
 
-        let lines = await TestSupport.log(sink: { _ = kyberware.deferredLink }) {
-            // On a thread of its own, because a lock that the sink waits for would stop the test here.
-            Thread.detachNewThread {
-                kyberware.setConsent(Self.granted)
-                hasReturned.withLock { $0 = true }
-            }
-            for _ in 0..<500 where !hasReturned.current { try? await Task.sleep(nanoseconds: 10_000_000) }
-        }
+        let isFree = TestSupport.ends { kyberware.setConsent(Self.granted) }
 
-        XCTAssertTrue(hasReturned.current, "the lock of the state must be free while the sink runs")
+        XCTAssertTrue(isFree, "the lock of the state must be free while the sink runs")
+        let lines = log.lines.current
         XCTAssertTrue(lines.contains { $0.contains("could not persist SDK state") }, "\(lines)")
     }
 
@@ -404,7 +400,7 @@ final class ConsentRulesTests: XCTestCase {
         XCTAssertTrue(link.matched)
     }
 
-    func testADecisionReachesTheNewInstanceAlsoThroughTheOldOne() async throws {
+    func testADecisionReachesTheNewInstanceAlsoThroughTheOldOne() throws {
         let first = try start(consent: Self.denied)
         let second = try start(replacing: first)
         let third = try start(replacing: second)
@@ -423,6 +419,17 @@ final class ConsentRulesTests: XCTestCase {
         XCTAssertEqual(waiting, "", "the events are deleted when setConsent returns")
         third.track(.session())
         XCTAssertEqual(third.pendingEventCount, 0)
+    }
+
+    func testAnInstanceThatIsReplacedDoesNotKeepTheNewOneAlive() throws {
+        let first = try start()
+        weak var second: Kyberware?
+        second = try start(replacing: first)
+        XCTAssertNil(second)
+
+        first.setConsent(Self.granted)
+
+        XCTAssertEqual(first.consent, Self.granted)
     }
 
     func testAReplacedInstanceNeitherStoresNorSendsAnEvent() async throws {
@@ -464,7 +471,11 @@ final class ConsentRulesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: storage.directory.path))
         XCTAssertNil(kyberware.deferredLink)
         let url = URL(string: "https://links.example.test/aB3xK9pQ")!
-        for call in [{ try await kyberware.resolve() }, { try await kyberware.resolveLink(url) }] {
+        let calls: [() async throws -> DeferredLink] = [
+            { try await kyberware.resolve() },
+            { try await kyberware.resolveLink(url) },
+        ]
+        for call in calls {
             do {
                 _ = try await call()
                 XCTFail("expected notConfigured")

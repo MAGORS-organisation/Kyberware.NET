@@ -174,8 +174,8 @@ public final class Kyberware: Sendable {
     private let collectSignals: @Sendable () async -> DeviceSignalsBody
     private let resolves = ResolveSerializer()
     private let observers = Locked<[any NSObjectProtocol]>([])
-    /// The instance over the same files that replaced this one.
-    private let successor = Locked<Kyberware?>(nil)
+    /// The newest instance over the same files. The ones that it replaced share this box.
+    private let newest: Locked<WeakInstance>
 
     /// Creates an instance over explicit dependencies. ``configure(_:)`` supplies the
     /// production ones; tests supply fakes.
@@ -221,6 +221,7 @@ public final class Kyberware: Sendable {
             timeout: validated.requestTimeout,
             clock: clock)
         self.api = api
+        self.newest = previous?.newest ?? Locked(WeakInstance())
         let consentState = previous?.consentState ?? Locked(ConsentState(consent: validated.consent))
         // In the lock order of `setConsent`, which can run for the previous instance at the same time.
         stateStore.read { stored in
@@ -258,11 +259,9 @@ public final class Kyberware: Sendable {
         // An earlier start can have had a different decision, when the app passes it with the configuration and never calls
         // `setConsent`. The queue does the same with its events.
         stateStore.applyConsent { consentState.current.consent.attribution }
-        if let previous {
-            previous.successor.withLock { $0 = self }
-            // A decision that the previous instance got until now did not reach this queue.
-            queue.applyConsent()
-        }
+        newest.withLock { $0.instance = self }
+        // A decision that the previous instance got until now did not reach this queue.
+        if previous != nil { queue.applyConsent() }
         emitFirstOpenIfNeeded()
         startForegroundFlushing()
     }
@@ -605,15 +604,10 @@ public final class Kyberware: Sendable {
             KyberwareLog.error("the consent decision could not be stored; the next start uses KyberwareConfig.consent")
         }
         // The events wait in the queue of the newest instance.
-        let current = newest
-        current.queue.applyConsent()
+        let running = newest.current.instance ?? self
+        running.queue.applyConsent()
         KyberwareLog.info("consent recorded: analytics=\(consent.analytics) attribution=\(consent.attribution)")
-        current.emitFirstOpenIfNeeded()
-    }
-
-    /// This instance, or the one that replaced it.
-    private var newest: Kyberware {
-        successor.current?.newest ?? self
+        running.emitFirstOpenIfNeeded()
     }
 
     /// The name of ``setConsent(_:)`` before 1.0.0-b1.
@@ -672,6 +666,11 @@ public final class Kyberware: Sendable {
         }
         observers.withLock { $0 = tokens }
     }
+}
+
+/// An instance that somebody else keeps alive.
+private struct WeakInstance {
+    weak var instance: Kyberware?
 }
 
 /// The consent in force, and what a running resolve needs to see that it is outdated.
