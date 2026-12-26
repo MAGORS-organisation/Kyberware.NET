@@ -86,6 +86,20 @@ public sealed class ProblemDocumentTests
         Assert.False(document.TryGetProperty("errors", out _));
     }
 
+    [Theory]
+    [InlineData("/api/v1/links", """{"body":["A text cannot be stored."]}""")]
+    [InlineData("/v1/events", null)] // The SDKs know this document without the member.
+    public async Task AValidationErrorThatNamesNoMember_IsAboutTheBody(string path, string? errors)
+    {
+        DefaultHttpContext http = ControlCore.Request(HttpMethods.Post, path);
+
+        await KyberwareProblem.Create(400, ProblemCodes.ValidationFailed, "Our title", "A text cannot be stored.").ExecuteAsync(http);
+
+        JsonElement document = ControlCore.AnswerOf(http);
+        Assert.Equal("A text cannot be stored.", document.GetProperty("detail").GetString());
+        Assert.Equal(errors, document.TryGetProperty("errors", out JsonElement found) ? found.GetRawText() : null);
+    }
+
     [Fact]
     public async Task ADocumentOfTheFramework_LosesItsOwnTexts()
     {

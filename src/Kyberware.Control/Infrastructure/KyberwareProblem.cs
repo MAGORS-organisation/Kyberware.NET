@@ -190,6 +190,17 @@ public static class KyberwareProblem
 
         if (problem.Type?.StartsWith(ProblemCodes.Base, StringComparison.Ordinal) == true)
         {
+            // A client of the management API finds each reason in the same place, also a reason that names no member.
+            if (problem.Type == ProblemCodes.ValidationFailed
+                && ManagementApi.Owns(http.Request)
+                && !problem.Extensions.ContainsKey(ErrorsExtension))
+            {
+                problem.Extensions[ErrorsExtension] = new Dictionary<string, string[]>(StringComparer.Ordinal)
+                {
+                    [BodyErrors.Body] = [problem.Detail ?? "The control plane cannot use the body."],
+                };
+            }
+
             return;
         }
 
