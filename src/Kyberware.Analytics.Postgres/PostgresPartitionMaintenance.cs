@@ -12,6 +12,7 @@ namespace Kyberware.Analytics.Postgres;
 /// </summary>
 internal static partial class PostgresPartitionMaintenance
 {
+    /// <summary>For how many days the function creates partitions, for the log.</summary>
     internal const int DaysAhead = 7;
 
     internal static async Task<int> EnsureUpcomingAsync(
@@ -22,8 +23,7 @@ internal static partial class PostgresPartitionMaintenance
     {
         int created = await connection.ExecuteScalarAsync<int>(
             new CommandDefinition(
-                "SELECT kyberware_click_events_maintain(@daysAhead, NULL) + kyberware_sdk_events_maintain(@daysAhead, NULL)",
-                new { daysAhead = DaysAhead },
+                "SELECT kyberware_event_partitions_create()",
                 commandTimeout: commandTimeoutSeconds,
                 cancellationToken: ct));
 

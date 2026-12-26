@@ -1,6 +1,5 @@
 using System.Globalization;
 
-using Kyberware.Analytics.Postgres;
 using Kyberware.Persistence;
 
 using Microsoft.EntityFrameworkCore;
@@ -61,6 +60,21 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
         "sdk_events",
     ];
 
+    /// <summary>
+    /// The tables of the analytics module. They stay after a rollback: up to <c>1.0.0-a3</c>, the control plane creates them
+    /// itself, and they have the statistics of days whose events are deleted.
+    /// </summary>
+    private static readonly string[] AnalyticsTables =
+    [
+        "click_rollup_hourly",
+        "click_rollup_daily",
+        "install_rollup_hourly",
+        "install_rollup_daily",
+        "attribution_quality_daily",
+        "analytics_rollup_state",
+        "analytics_retention_runs",
+    ];
+
     /// <summary>The columns <c>ix_links_resolve</c> must carry as included columns.</summary>
     private static readonly string[] ResolveIndexIncludedColumns =
     [
@@ -86,7 +100,7 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
     {
         List<string> missing = [];
 
-        foreach (string table in RequiredTables)
+        foreach (string table in (string[])[.. RequiredTables, .. AnalyticsTables])
         {
             if (!await Sql.RelationExistsAsync(Database.DataSource, table, Ct))
             {
@@ -96,7 +110,7 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
 
         Assert.True(
             missing.Count == 0,
-            "The InitialSchema migration did not create every table the product reads and writes. "
+            "The migrations did not create every table the product reads and writes. "
             + "Missing: " + string.Join(", ", missing) + ". A table a shipped code path writes to "
             + "has to exist after the schema migration.");
     }
@@ -440,6 +454,14 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
                 "SELECT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'kyberware_click_events_maintain')",
                 cancellationToken: Ct),
             "kyberware_click_events_maintain() survived the rollback.");
+
+        foreach (string table in AnalyticsTables)
+        {
+            Assert.True(await Sql.RelationExistsAsync(Database.DataSource, table, Ct), "The rollback dropped " + table);
+        }
+
+        await migrator.MigrateAsync(cancellationToken: Ct);
+        Assert.True(await Sql.RelationExistsAsync(Database.DataSource, "links", Ct));
     }
 
     [RequiresDockerFact]
@@ -451,14 +473,13 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
         await using ControlPlaneScope scope = ControlPlaneScope.Open(Database);
         IMigrator migrator = scope.Db.GetInfrastructure().GetRequiredService<IMigrator>();
 
-        // The analytics module makes the table of the watermarks when the control plane starts. Here it never did.
-        Assert.False(await Sql.RelationExistsAsync(Database.DataSource, "analytics_rollup_state", Ct));
+        // Up to 1.0.0-a3, the control plane creates the table of the watermarks when it starts. Here it never started.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE analytics_rollup_state", cancellationToken: Ct);
         await migrator.MigrateAsync(before, Ct);
         Assert.Null(await ColumnTypeAsync("domains", "first_click_at"));
         await migrator.MigrateAsync(cancellationToken: Ct);
         Assert.Equal("timestamp with time zone", await ColumnTypeAsync("domains", "first_click_at"));
 
-        _ = await Sql.ExecuteAsync(Database.DataSource, AnalyticsSqlScripts.Read(AnalyticsSqlScripts.Migration), cancellationToken: Ct);
         _ = await Sql.ExecuteAsync(
             Database.DataSource,
             """

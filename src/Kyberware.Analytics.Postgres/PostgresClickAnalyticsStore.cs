@@ -9,7 +9,7 @@ namespace Kyberware.Analytics.Postgres;
 
 /// <summary>
 /// Default <see cref="IClickAnalyticsStore"/>: Dapper over the partitioned
-/// <c>click_events</c> table and the rollup tables this module ships.
+/// <c>click_events</c> table and the rollup tables this module fills.
 /// </summary>
 /// <remarks>
 /// <para>
