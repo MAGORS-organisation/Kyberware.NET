@@ -171,6 +171,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - The metric `kyberware_resolve_duration` does not contain the wait for the ban of a network anymore, so its
     values can be a little smaller. The metrics `aspnetcore.rate_limiting` of ASP.NET Core show each limited
     request as queued for a short time.
+- **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
+  `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
+  exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The
+  counters `accepted` and `rejected` do not tell anymore whether a slug exists on such a domain.
 
 <!-- bootstrap -->
 

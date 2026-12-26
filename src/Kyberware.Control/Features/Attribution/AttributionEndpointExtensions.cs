@@ -127,8 +127,8 @@ public static class AttributionEndpointExtensions
                 + "applies only to public caller addresses. A server that relays SDK calls from one "
                 + "address shares that budget across all its users and has to raise or switch off the "
                 + "limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing "
-                + "is stored, and each event counts as rejected. A link_open on a link of a domain whose own "
-                + "consent mode is off is rejected too, also when the link is switched off or expired.")
+                + "is stored, and each event counts as rejected. A link_open with a URL on a domain of the tenant whose "
+                + "own consent mode is off is rejected too, whatever the path is.")
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)

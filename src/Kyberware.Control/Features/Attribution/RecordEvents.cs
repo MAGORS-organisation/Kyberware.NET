@@ -151,7 +151,8 @@ public sealed partial class RecordEvents
         }
 
         List<SdkEvent> accepted = new(batch.Events.Count);
-        Dictionary<(string Host, string Slug), AttributedLink?> linkLookupCache = new();
+        Dictionary<string, OwnDomain?> domains = new(StringComparer.Ordinal);
+        Dictionary<ReportedLink, AttributedLink?> links = [];
         ReportedLink? openedLink = null;
         long? openedLinkId = null;
         int rejected = 0;
@@ -183,30 +184,24 @@ public sealed partial class RecordEvents
             long? linkId = null;
             ReportedLink? eventLink = null;
 
-            if (type == SdkEventType.LinkOpen && LinkUrlParser.TryParse(candidate.Url, out ReportedLink reported))
+            if (type == SdkEventType.LinkOpen && LinkUrlParser.TryReadHost(candidate.Url, out string host))
             {
-                (string Host, string Slug) cacheKey = (reported.Host, reported.Slug);
-                if (!linkLookupCache.TryGetValue(cacheKey, out AttributedLink? link))
-                {
-                    link = await _store.FindLinkByHostAndSlugAsync(
-                        reported.Host,
-                        reported.Slug,
-                        cancellationToken);
-                    linkLookupCache[cacheKey] = link;
-                }
+                OwnDomain? domain = await DomainAsync(host);
 
-                // The event is about a visitor of this domain, and the domain stores no data about its visitors. The
-                // state of the link does not change that: the operating system opens the application without asking
-                // the edge, so an open of an expired link is normal.
-                if (link is not null && link.TenantId == caller.TenantId && StoresNothing(tenantMode, link.DomainConsentMode))
+                // The event is about a visitor of this domain, and the domain stores no data about its visitors. The slug
+                // does not matter, and it is not looked up yet, so the counters do not tell whether it exists. The state of
+                // the domain does not matter either: the operating system opens the application without asking the edge.
+                if (domain is not null && StoresNothing(tenantMode, domain.ConsentMode))
                 {
                     rejected++;
                     continue;
                 }
 
-                // A link of another tenant or one that is not servable (inactive, expired,
-                // scheduled, or quarantined) is treated exactly like a URL that is not ours.
-                if (link is not null && link.TenantId == caller.TenantId && link.IsServable)
+                // A link that is not servable (inactive, expired, scheduled, or quarantined) is treated exactly like a
+                // URL that is not ours.
+                if (domain is not null
+                    && LinkUrlParser.TryParse(candidate.Url, out ReportedLink reported)
+                    && await LinkAsync(reported) is { IsServable: true } link)
                 {
                     linkId = link.Id;
                     eventLink = reported;
@@ -280,6 +275,29 @@ public sealed partial class RecordEvents
         }
 
         return new EventBatchOutcome(accepted.Count, rejected, attributed);
+
+        // One batch often has the same link more than once.
+        async Task<OwnDomain?> DomainAsync(string host)
+        {
+            if (!domains.TryGetValue(host, out OwnDomain? domain))
+            {
+                domain = await _store.FindDomainAsync(caller.TenantId, host, cancellationToken);
+                domains[host] = domain;
+            }
+
+            return domain;
+        }
+
+        async Task<AttributedLink?> LinkAsync(ReportedLink reported)
+        {
+            if (!links.TryGetValue(reported, out AttributedLink? link))
+            {
+                link = await _store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
+                links[reported] = link;
+            }
+
+            return link is not null && link.TenantId == caller.TenantId ? link : null;
+        }
     }
 
     /// <summary>Whether the consent mode forbids each identifier, so that no SDK data may be stored.</summary>

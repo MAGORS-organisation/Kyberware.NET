@@ -83,6 +83,34 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Empty(_store.OutboxEvents);
     }
 
+    /// <summary>
+    /// The answer and the time of the answer are the same for each slug, because nobody looks the slug up.
+    /// </summary>
+    [Theory]
+    [InlineData("off")]
+    [InlineData("nothing-here")]
+    public async Task Record_AnOpenOnADomainThatIsOff_IsRefusedWithoutALookUpOfTheSlug(string slug)
+    {
+        AddLink(77, "off", ConsentMode.Off);
+
+        EventBatchOutcome outcome = await RecordAsync(Open(slug));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 0, Rejected: 1, DirectOpenAttributed: false), outcome);
+        Assert.Empty(_store.LookedUpHosts);
+        AssertNothingIsStored();
+    }
+
+    /// <summary>A host of another tenant has no link of this tenant, so its links are not looked up either.</summary>
+    [Fact]
+    public async Task Record_AnOpenOnAHostOfSomebodyElse_IsStoredWithoutALookUpOfTheSlug()
+    {
+        EventBatchOutcome outcome = await RecordAsync(Open("open"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 0, DirectOpenAttributed: false), outcome);
+        Assert.Null(Assert.Single(_writer.Events).LinkId);
+        Assert.Empty(_store.LookedUpHosts);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(ConsentMode.AggregateOnly)]
