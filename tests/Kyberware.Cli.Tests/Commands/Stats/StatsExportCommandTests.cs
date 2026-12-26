@@ -91,7 +91,7 @@ public sealed class StatsExportCommandTests
             ["! Installs and values may miss clicks older than 30 days: the server finds them through single clicks, which Kyberware keeps for 30 days by default."],
             cli.StderrLines);
         Assert.Equal(
-            ["GET /api/v1/analytics/export?from=2026-09-01T00:00:00Z&to=2026-10-01T00:00:00Z&report=breakdown&format=csv&dimension=country&limit=100000"],
+            ["GET /api/v1/analytics/export?from=2026-09-01T00:00:00Z&to=2026-10-01T00:00:00Z&report=breakdown&format=csv&dimension=country"],
             StatsFixtures.RequestLines(cli));
     }
 
@@ -109,7 +109,7 @@ public sealed class StatsExportCommandTests
         Assert.Equal(
             ["! Clicks older than 30 days may be missing: the server ranks by A/B variant only from single clicks, which Kyberware keeps for 30 days by default."],
             cli.StderrLines);
-        Assert.Contains("&dimension=ab_variant&limit=100000", StatsFixtures.RequestLines(cli)[0], StringComparison.Ordinal);
+        Assert.EndsWith("&dimension=ab_variant", StatsFixtures.RequestLines(cli)[0], StringComparison.Ordinal);
     }
 
     [Fact]
