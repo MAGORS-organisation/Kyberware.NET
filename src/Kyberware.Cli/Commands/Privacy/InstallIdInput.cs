@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Kyberware.Cli.Credentials;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Output;
+using Kyberware.Domain.Primitives;
 
 namespace Kyberware.Cli.Commands.Privacy;
 
@@ -13,13 +14,14 @@ namespace Kyberware.Cli.Commands.Privacy;
 /// </summary>
 /// <remarks>
 /// The id travels as a path segment. The server's router decodes every escape but <c>%2F</c>, so an id that holds
-/// <c>/</c> would arrive changed and match nothing, and the dot segments <c>.</c> and <c>..</c> disappear from the
-/// path before it is sent; such ids cannot be erased through this route.
+/// <c>/</c> would arrive changed, and the dot segments <c>.</c> and <c>..</c> disappear from the path before it is sent.
+/// Such ids cannot be erased through this route, and since 1.0.0-b1 the server does not store them
+/// (<see cref="InstallIdentifier"/>).
 /// </remarks>
 internal static partial class InstallIdInput
 {
     /// <summary>The most characters an install id may have (UTF-16 code units, as the server counts).</summary>
-    public const int MaxLength = 256;
+    public const int MaxLength = InstallIdentifier.MaxLength;
 
     /// <summary>An install id as the Kyberware SDKs report one.</summary>
     public const string Example = "3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13";

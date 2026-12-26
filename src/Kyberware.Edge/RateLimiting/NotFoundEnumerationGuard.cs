@@ -127,14 +127,34 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
     }
 
     /// <summary>
-    /// Checks both the in-process shadow ban list and, when configured, the shared Valkey ban key
-    /// for <paramref name="networkKey"/>.
+    /// Asks Valkey for the ban of a network, and does not wait for the answer. <see cref="IsShadowBannedAsync"/> of the
+    /// same request takes it.
     /// </summary>
+    /// <param name="context">The request.</param>
+    /// <param name="networkKey">The client's network prefix.</param>
+    /// <remarks>
+    /// The rate limit asks Valkey for each redirect too. The client sends both questions together, so a visitor waits for
+    /// one round trip and not for two.
+    /// </remarks>
+    internal void StartLookup(HttpContext context, string networkKey)
+    {
+        if (_distributedStore is { IsAvailable: true } valkey && !_bans.ContainsKey(networkKey))
+        {
+            context.Features.Set(new StartedLookup(networkKey, valkey.IsBannedAsync(BanKey(networkKey), context.RequestAborted).AsTask()));
+        }
+    }
+
+    /// <summary>
+    /// Whether a network is shadow banned, on this replica or on another one.
+    /// </summary>
+    /// <param name="context">The request, which can have a lookup that <see cref="StartLookup"/> started.</param>
     /// <param name="networkKey">The client's network prefix.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when the prefix is banned on this instance or cluster-wide.</returns>
-    public async ValueTask<bool> IsShadowBannedAsync(string networkKey, CancellationToken cancellationToken = default)
+    public async ValueTask<bool> IsShadowBannedAsync(HttpContext context, string networkKey, CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(context);
+
         if (string.IsNullOrEmpty(networkKey))
         {
             return false;
@@ -145,20 +165,20 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
             return true;
         }
 
-        if (_distributedStore is not { IsAvailable: true })
+        // Without the middleware (Enabled = false), nothing started a lookup.
+        Task<bool?>? lookup = context.Features.Get<StartedLookup>() is { } started && started.NetworkKey == networkKey
+            ? started.Answer
+            : _distributedStore is { IsAvailable: true } valkey ? valkey.IsBannedAsync(BanKey(networkKey), cancellationToken).AsTask() : null;
+
+        if (lookup is null || await lookup != true)
         {
             return false;
         }
 
-        bool? remoteBanned = await _distributedStore.IsBannedAsync("nf:" + networkKey, cancellationToken).ConfigureAwait(false);
-        if (remoteBanned == true)
-        {
-            RememberLocalBan(networkKey, log: false);
-            _metrics.RecordShadowBanned();
-            return true;
-        }
+        RememberLocalBan(networkKey, log: false);
+        _metrics.RecordShadowBanned();
 
-        return false;
+        return true;
     }
 
     /// <summary>
@@ -178,7 +198,7 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
         if (_distributedStore is { IsAvailable: true })
         {
             ValkeyRateLimitDecision? decision = await _distributedStore.TryAcquireTokenBucketAsync(
-                "nf:" + networkKey,
+                BanKey(networkKey),
                 _burst,
                 _tokensPerPeriod,
                 _period,
@@ -192,7 +212,7 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
                     return NotFoundVerdict.WithinBudget;
                 }
 
-                await _distributedStore.SetBanAsync("nf:" + networkKey, ShadowBanWindow, cancellationToken).ConfigureAwait(false);
+                await _distributedStore.SetBanAsync(BanKey(networkKey), ShadowBanWindow, cancellationToken).ConfigureAwait(false);
                 RememberLocalBan(networkKey, log: true);
                 return NotFoundVerdict.Exhausted;
             }
@@ -227,6 +247,8 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
         Ban(networkKey);
         return NotFoundVerdict.Exhausted;
     }
+
+    private static string BanKey(string networkKey) => "nf:" + networkKey;
 
     /// <inheritdoc />
     public void Dispose()
@@ -311,6 +333,9 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
             }
         }
     }
+
+    /// <summary>The ban lookup of a request that is on its way to Valkey or back.</summary>
+    private sealed record StartedLookup(string NetworkKey, Task<bool?> Answer);
 
     [LoggerMessage(
         EventId = 1006,

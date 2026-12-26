@@ -11,6 +11,8 @@ using Kyberware.Edge.Telemetry;
 using Kyberware.Persistence.Fast.Caching;
 using Kyberware.UnitTests.Crypto;
 
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -73,6 +75,29 @@ public sealed class ValkeyRateLimitStoreTests
         Assert.Equal(callsAtTrip + 1, state.Calls);
     }
 
+    /// <summary>A busy node has hundreds of requests that wait for the same Valkey.</summary>
+    [Fact]
+    public async Task RequestsThatFailTogether_WriteOneWarning()
+    {
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        CryptoTestClock clock = new(Now);
+        (IConnectionMultiplexer redis, MockRedisState state) = MockRedis.Create();
+        CountingLogger log = new();
+        ValkeyRateLimitStore store = new(clock, log, redis);
+        state.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        state.ExceptionToThrow = new TimeoutException("Valkey hangs.");
+
+        Task<bool?>[] questions = [.. Enumerable.Range(0, 100).Select(i => store.IsBannedAsync($"nf:{i}", ct).AsTask())];
+        state.Hold.SetResult();
+        Assert.All(await Task.WhenAll(questions), static answer => Assert.Null(answer));
+        Assert.Equal(1, log.Lines);
+
+        // The next failure is news again.
+        clock.Now = Now.AddSeconds(5);
+        Assert.Null(await store.IsBannedAsync("nf:later", ct));
+        Assert.Equal(2, log.Lines);
+    }
+
     [Theory]
     [InlineData(typeof(InvalidOperationException))]
     [InlineData(typeof(TaskCanceledException))]
@@ -95,6 +120,34 @@ public sealed class ValkeyRateLimitStoreTests
 
         // A new one each time, because a store that failed does not ask Valkey again for five seconds.
         ValkeyRateLimitStore Store() => new(new CryptoTestClock(Now), NullLogger<ValkeyRateLimitStore>.Instance, redis);
+    }
+
+    /// <summary>
+    /// The client of the control plane waits 5 s for an answer. A request must not wait for that long only to be counted.
+    /// </summary>
+    [Fact]
+    public async Task AQuestionThatGetsNoAnswer_EndsSoon_AndTheLocalCountersTakeOver()
+    {
+        (IConnectionMultiplexer redis, MockRedisState state) = MockRedis.Create();
+        state.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CancellationToken ct = TestContext.Current.CancellationToken;
+        ValkeyRateLimitStore[] stores = [Store(), Store(), Store(), Store(), Store()];
+
+        Task all = Task.WhenAll(
+            IsNullAsync(stores[0].TryAcquireSlidingWindowAsync("edge:resolve:test", 10, TimeSpan.FromMinutes(1), 6, 1, ct)),
+            IsNullAsync(stores[1].TryAcquireTokenBucketAsync("nf:test", 2, 2, TimeSpan.FromMinutes(1), 1, ct)),
+            IsNullAsync(stores[2].GetCounterAsync("attr:ccf:test", ct)),
+            IsNullAsync(stores[3].IsBannedAsync("nf:test", ct)),
+            stores[4].SetBanAsync("nf:test", TimeSpan.FromMinutes(15), ct).AsTask());
+
+        // The limit is 0.5 s. The rest is for a slow test machine.
+        await all.WaitAsync(TimeSpan.FromSeconds(4), ct);
+        Assert.All(stores, static store => Assert.False(store.IsAvailable));
+
+        ValkeyRateLimitStore Store() => new(new CryptoTestClock(Now), NullLogger<ValkeyRateLimitStore>.Instance, redis);
+
+        static async Task IsNullAsync<T>(ValueTask<T?> question)
+            where T : struct => Assert.Null(await question);
     }
 
     [Fact]
@@ -128,8 +181,8 @@ public sealed class ValkeyRateLimitStoreTests
         Assert.Equal(NotFoundVerdict.Exhausted, await replica1.RegisterAsync(attacker, TestContext.Current.CancellationToken));
 
         // Replica2 immediately sees the distributed ban in Valkey.
-        Assert.True(await replica2.IsShadowBannedAsync(attacker, TestContext.Current.CancellationToken));
-        Assert.False(await replica2.IsShadowBannedAsync("198.51.100.0/24", TestContext.Current.CancellationToken));
+        Assert.True(await replica2.IsShadowBannedAsync(new DefaultHttpContext(), attacker, TestContext.Current.CancellationToken));
+        Assert.False(await replica2.IsShadowBannedAsync(new DefaultHttpContext(), "198.51.100.0/24", TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -236,6 +289,22 @@ public sealed class ValkeyRateLimitStoreTests
     public void NetworkLimits_ApplyToARequestWithoutAnAddress() =>
         Assert.True(AttributionRateLimiters.LimitsNetworkOf(null));
 
+    private sealed class CountingLogger : ILogger<ValkeyRateLimitStore>
+    {
+        private int _lines;
+
+        internal int Lines => Volatile.Read(ref _lines);
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Interlocked.Increment(ref _lines);
+    }
+
     public sealed class MockRedisState
     {
         private int _calls;
@@ -243,13 +312,17 @@ public sealed class ValkeyRateLimitStoreTests
         public bool IsConnected { get; set; } = true;
         public int Calls => Volatile.Read(ref _calls);
         public Exception? ExceptionToThrow { get; set; }
+
+        /// <summary>When it is set, no answer comes before it completes.</summary>
+        public TaskCompletionSource? Hold { get; set; }
+
         public ConcurrentDictionary<string, long> Counters { get; } = new(StringComparer.Ordinal);
         public ConcurrentDictionary<string, string> Strings { get; } = new(StringComparer.Ordinal);
 
         public int NextCall() => Interlocked.Increment(ref _calls);
     }
 
-    private static class MockRedis
+    internal static class MockRedis
     {
         public static (IConnectionMultiplexer Multiplexer, MockRedisState State) Create()
         {
@@ -287,7 +360,26 @@ public sealed class ValkeyRateLimitStoreTests
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             State.NextCall();
+            object? answer = Answer(targetMethod, args);
 
+            return (State.Hold, answer) switch
+            {
+                ({ } hold, Task<RedisResult> result) => LaterAsync(hold.Task, result),
+                ({ } hold, Task<RedisValue> value) => LaterAsync(hold.Task, value),
+                ({ } hold, Task<bool> stored) => LaterAsync(hold.Task, stored),
+                _ => answer,
+            };
+        }
+
+        private static async Task<T> LaterAsync<T>(Task hold, Task<T> answer)
+        {
+            await hold;
+
+            return await answer;
+        }
+
+        private object? Answer(MethodInfo? targetMethod, object?[]? args)
+        {
             if (targetMethod?.Name == nameof(IDatabase.ScriptEvaluateAsync) && args is { Length: >= 3 })
             {
                 if (State.ExceptionToThrow is not null)

@@ -17,7 +17,7 @@ namespace Kyberware.Control.Features.Attribution;
 /// What one <c>POST /v1/events</c> batch produced.
 /// </summary>
 /// <param name="Accepted">Events written to the event stream.</param>
-/// <param name="Rejected">Events refused: an unknown type, an unusable timestamp or value, or the
+/// <param name="Rejected">Events refused: an unknown type, an unusable timestamp, value or text, or the
 /// consent mode <c>off</c>.</param>
 /// <param name="DirectOpenAttributed">Whether a <c>link_open</c> in this batch produced a new
 /// <c>direct_open</c> attribution.</param>
@@ -50,6 +50,13 @@ public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool
 /// tenant in this mode stores none of the events, and a <c>link_open</c> on a domain in this mode is
 /// refused on its own. The other modes store what the application sends: the SDKs apply the consent
 /// of the user before they send, unless the application switches this off.
+/// </para>
+/// <para>
+/// <c>/v1/resolve</c> can tell the client the match that a <c>link_open</c> made, so an open is also a question whether a
+/// slug exists. For a caller network that has limits, each slug that does not exist is charged to the same budget as on
+/// <c>/v1/resolve-link</c>. When it is spent, an open makes no match, but its event keeps the link: no answer to an SDK tells
+/// it, and one client that guesses must not take the opens of its whole network out of the statistics. The batch is not
+/// refused: an SDK would send it again and again, and the later events would wait behind it.
 /// </para>
 /// <para>
 /// The batch is bounded, the events are validated one by one, and a bad event does not sink the
@@ -85,6 +92,7 @@ public sealed partial class RecordEvents
 
     private readonly IAttributionStore _store;
     private readonly ISdkEventWriter _writer;
+    private readonly AttributionRateLimiters _limiters;
     private readonly AttributionMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly AttributionOptions _options;
@@ -95,6 +103,7 @@ public sealed partial class RecordEvents
     /// </summary>
     /// <param name="store">Storage seam for installations, attributions and links.</param>
     /// <param name="writer">Batch writer of the SDK event stream.</param>
+    /// <param name="limiters">Has the budget for slugs that do not exist.</param>
     /// <param name="metrics">Instruments.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="options">Attribution options.</param>
@@ -103,6 +112,7 @@ public sealed partial class RecordEvents
     public RecordEvents(
         IAttributionStore store,
         ISdkEventWriter writer,
+        AttributionRateLimiters limiters,
         AttributionMetrics metrics,
         TimeProvider timeProvider,
         IOptions<AttributionOptions> options,
@@ -110,6 +120,7 @@ public sealed partial class RecordEvents
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(limiters);
         ArgumentNullException.ThrowIfNull(metrics);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(options);
@@ -117,6 +128,7 @@ public sealed partial class RecordEvents
 
         _store = store;
         _writer = writer;
+        _limiters = limiters;
         _metrics = metrics;
         _timeProvider = timeProvider;
         _options = options.Value;
@@ -128,12 +140,15 @@ public sealed partial class RecordEvents
     /// </summary>
     /// <param name="batch">The validated request body.</param>
     /// <param name="caller">The authenticated tenant and application.</param>
+    /// <param name="limitedNetwork">Tenant and truncated network prefix of the caller, or <see langword="null"/> for an
+    /// address that has no network limits (<see cref="AttributionRateLimiters.LimitsNetworkOf"/>).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>How many events were taken and how many were refused.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="batch"/> is <see langword="null"/>.</exception>
     public async Task<EventBatchOutcome> ExecuteAsync(
         EventBatchDto batch,
         SdkCaller caller,
+        string? limitedNetwork,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
@@ -151,9 +166,11 @@ public sealed partial class RecordEvents
         }
 
         List<SdkEvent> accepted = new(batch.Events.Count);
-        Dictionary<(string Host, string Slug), AttributedLink?> linkLookupCache = new();
+        Dictionary<string, OwnDomain?> domains = new(StringComparer.Ordinal);
+        Dictionary<ReportedLink, (AttributedLink? Link, bool MayTell)> links = [];
         ReportedLink? openedLink = null;
         long? openedLinkId = null;
+        bool guessingIsBlocked = false;
         int rejected = 0;
 
         foreach (EventDto candidate in batch.Events)
@@ -171,6 +188,13 @@ public sealed partial class RecordEvents
                 continue;
             }
 
+            if (HasUnstorableText(candidate))
+            {
+                // PostgreSQL has no U+0000 in a text. One such event must not fail the write of the whole batch.
+                rejected++;
+                continue;
+            }
+
             if (candidate.Value is { } value && Math.Abs(value) >= MaxEventValue)
             {
                 // The key that signs this request ships inside an app, so the number is whatever
@@ -183,30 +207,24 @@ public sealed partial class RecordEvents
             long? linkId = null;
             ReportedLink? eventLink = null;
 
-            if (type == SdkEventType.LinkOpen && LinkUrlParser.TryParse(candidate.Url, out ReportedLink reported))
+            if (type == SdkEventType.LinkOpen && LinkUrlParser.TryReadHost(candidate.Url, out string host))
             {
-                (string Host, string Slug) cacheKey = (reported.Host, reported.Slug);
-                if (!linkLookupCache.TryGetValue(cacheKey, out AttributedLink? link))
-                {
-                    link = await _store.FindLinkByHostAndSlugAsync(
-                        reported.Host,
-                        reported.Slug,
-                        cancellationToken);
-                    linkLookupCache[cacheKey] = link;
-                }
+                OwnDomain? domain = await DomainAsync(host);
 
-                // The event is about a visitor of this domain, and the domain stores no data about its visitors. The
-                // state of the link does not change that: the operating system opens the application without asking
-                // the edge, so an open of an expired link is normal.
-                if (link is not null && link.TenantId == caller.TenantId && StoresNothing(tenantMode, link.DomainConsentMode))
+                // The event is about a visitor of this domain, and the domain stores no data about its visitors. The slug
+                // does not matter, and it is not looked up yet, so the counters do not tell whether it exists. The state of
+                // the domain does not matter either: the operating system opens the application without asking the edge.
+                if (domain is not null && StoresNothing(tenantMode, domain.ConsentMode))
                 {
                     rejected++;
                     continue;
                 }
 
-                // A link of another tenant or one that is not servable (inactive, expired,
-                // scheduled, or quarantined) is treated exactly like a URL that is not ours.
-                if (link is not null && link.TenantId == caller.TenantId && link.IsServable)
+                // A link that is not servable (inactive, expired, scheduled, or quarantined) is treated exactly like a
+                // URL that is not ours. A domain that is switched off has no servable link.
+                if (domain is { IsActive: true }
+                    && LinkUrlParser.TryParse(candidate.Url, out ReportedLink reported)
+                    && await LinkAsync(reported) is ({ IsServable: true } link, var mayTell))
                 {
                     linkId = link.Id;
                     eventLink = reported;
@@ -214,8 +232,11 @@ public sealed partial class RecordEvents
                     // The first match in the batch is the one the attribution is made from: a batch
                     // flushed after an offline period is ordered oldest first, so the first link
                     // open is the one that actually brought the user in.
-                    openedLink ??= reported;
-                    openedLinkId ??= link.Id;
+                    if (mayTell)
+                    {
+                        openedLink ??= reported;
+                        openedLinkId ??= link.Id;
+                    }
                 }
             }
 
@@ -227,7 +248,7 @@ public sealed partial class RecordEvents
                 AppId = caller.AppId,
                 InstallId = batch.InstallId,
                 Type = type,
-                Name = Clip(candidate.Name, 128),
+                Name = ClippedText.Of(candidate.Name, 128),
 
                 // The URL is kept only when it resolved to one of our links, and then only as the
                 // canonical short form. A URL that is not ours is not our data to store.
@@ -238,6 +259,11 @@ public sealed partial class RecordEvents
                 ClickId = null,
                 Properties = candidate.Properties,
             });
+        }
+
+        if (guessingIsBlocked)
+        {
+            _metrics.Rejected(AttributionMetrics.NetworkRateLimitedOutcome);
         }
 
         // A batch without a usable event leaves no trace of the installation either.
@@ -254,7 +280,7 @@ public sealed partial class RecordEvents
                 InstallId = batch.InstallId,
                 FirstOpenAt = now,
                 Platform = NormalizePlatform(batch.Platform),
-                AppVersion = Clip(batch.AppVersion, 64),
+                AppVersion = ClippedText.Of(batch.AppVersion, 64),
 
                 // No referrer here. This endpoint is not the deferred path, and storing a referrer
                 // the caller happened to attach would put a click identifier on the row without
@@ -280,7 +306,44 @@ public sealed partial class RecordEvents
         }
 
         return new EventBatchOutcome(accepted.Count, rejected, attributed);
+
+        // One batch often has the same link more than once.
+        async Task<OwnDomain?> DomainAsync(string host)
+        {
+            if (!domains.TryGetValue(host, out OwnDomain? domain))
+            {
+                domain = await _store.FindDomainAsync(caller.TenantId, host, cancellationToken);
+                domains[host] = domain;
+            }
+
+            return domain;
+        }
+
+        async Task<(AttributedLink? Link, bool MayTell)> LinkAsync(ReportedLink reported)
+        {
+            if (!links.TryGetValue(reported, out (AttributedLink? Link, bool MayTell) found))
+            {
+                AttributedLink? link = await _store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
+
+                // After the look-up, because batches that arrive together would all pass a question before it.
+                guessingIsBlocked = guessingIsBlocked
+                    || (limitedNetwork is not null
+                        && !await _limiters.MayTellAsync(limitedNetwork, slugExists: link is not null, cancellationToken));
+
+                found = (link is not null && link.TenantId == caller.TenantId ? link : null, !guessingIsBlocked);
+                links[reported] = found;
+            }
+
+            return found;
+        }
     }
+
+    /// <summary>Whether a text of the event has the character U+0000, which PostgreSQL cannot store.</summary>
+    /// <param name="candidate">The event as received.</param>
+    /// <returns><see langword="true"/> when the event cannot be stored.</returns>
+    private static bool HasUnstorableText(EventDto candidate) =>
+        (candidate.Name?.Contains('\0') ?? false)
+        || (candidate.Properties?.Any(static property => property.Key.Contains('\0') || (property.Value?.Contains('\0') ?? false)) ?? false);
 
     /// <summary>Whether the consent mode forbids each identifier, so that no SDK data may be stored.</summary>
     /// <param name="tenantMode">The consent mode of the tenant.</param>
@@ -488,18 +551,6 @@ public sealed partial class RecordEvents
         }
 
         return trimmed.ToUpperInvariant();
-    }
-
-    private static string? Clip(string? value, int maximum)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        string trimmed = value.Trim();
-
-        return trimmed.Length <= maximum ? trimmed : trimmed[..maximum];
     }
 
     /// <summary>Largest event batch this use case will look at, from configuration.</summary>

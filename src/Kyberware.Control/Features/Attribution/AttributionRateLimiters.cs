@@ -31,11 +31,11 @@ namespace Kyberware.Control.Features.Attribution;
 /// <c>install_id</c> is chosen by the caller and a guesser simply sends a new one each time.
 /// </para>
 /// <para>
-/// For the same reason resolve and events also have a per-network limit, keyed on the tenant and the
-/// caller's <c>/24</c> or <c>/48</c>. The per-installation limits bound a correct SDK; the network
-/// limits bound a client that rotates <c>install_id</c> to write installations and events without
-/// end. They are generous, because carrier-grade NAT puts many real devices behind one prefix. They
-/// apply only to public caller addresses (<see cref="LimitsNetworkOf"/>).
+/// For the same reason resolve, resolve-link and events also have a per-network limit, keyed on the
+/// tenant and the caller's <c>/24</c> or <c>/48</c>. The per-installation limits bound a correct SDK;
+/// the network limits bound a client that rotates <c>install_id</c> to write installations and events
+/// without end, or to test slugs. They are generous, because carrier-grade NAT puts many real devices
+/// behind one prefix. They apply only to public caller addresses (<see cref="LimitsNetworkOf"/>).
 /// </para>
 /// <para>
 /// Every limiter has <c>QueueLimit = 0</c>. A queued SDK request is a request the device is waiting
@@ -45,6 +45,9 @@ namespace Kyberware.Control.Features.Attribution;
 /// </remarks>
 public sealed class AttributionRateLimiters : IDisposable
 {
+    private const string ClaimCodeFailurePrefix = "attr:ccf:";
+    private const string UnknownSlugPrefix = "attr:lrmiss:";
+
     private readonly PartitionedRateLimiter<string> _resolve;
     private readonly PartitionedRateLimiter<string> _events;
     private readonly PartitionedRateLimiter<string> _claimCodeFailures;
@@ -56,6 +59,9 @@ public sealed class AttributionRateLimiters : IDisposable
     private readonly PartitionedRateLimiter<string> _loginHint;
     private readonly PartitionedRateLimiter<string> _resolveNetwork;
     private readonly PartitionedRateLimiter<string> _eventsNetwork;
+    private readonly PartitionedRateLimiter<string> _linkResolveNetwork;
+    private readonly PartitionedRateLimiter<string> _unknownSlugs;
+    private readonly int _unknownSlugLimit;
     private readonly int _eventsNetworkLimit;
     private readonly ValkeyRateLimitStore? _distributedStore;
     private bool _disposed;
@@ -102,7 +108,7 @@ public sealed class AttributionRateLimiters : IDisposable
             RateLimitPartition.Get(
                 key,
                 partition => ValkeyBackedRateLimiter.FixedWindow(
-                    "attr:ccf:" + partition,
+                    ClaimCodeFailurePrefix + partition,
                     limits.ClaimCodeFailurePermitLimit,
                     _claimCodeFailureWindow,
                     distributedStore)));
@@ -151,6 +157,12 @@ public sealed class AttributionRateLimiters : IDisposable
 
         _eventsNetworkLimit = limits.EventsPerNetworkPerMinute;
         _eventsNetwork = PerNetworkPerMinute("attr:enet:", limits.EventsPerNetworkPerMinute, distributedStore);
+
+        _linkResolveNetwork = PerNetworkPerMinute("attr:lrnet:", limits.LinkResolvePerNetworkPerMinute, distributedStore);
+        _unknownSlugLimit = limits.LinkResolvePerNetworkPerMinute <= 0
+            ? 0
+            : Math.Max(1, limits.LinkResolvePerNetworkPerMinute / AttributionRateLimitOptions.LinkResolvesPerUnknownSlug);
+        _unknownSlugs = PerNetworkPerMinute(UnknownSlugPrefix, _unknownSlugLimit, distributedStore);
     }
 
     /// <summary>Whether the per-network limits apply to a caller address.</summary>
@@ -229,6 +241,45 @@ public sealed class AttributionRateLimiters : IDisposable
     public ValueTask<RateLimitLease> AcquireAnonymousLinkResolveAsync(string callerKey, CancellationToken cancellationToken) =>
         _linkResolveAnonymous.AcquireAsync(callerKey, 1, cancellationToken);
 
+    /// <summary>Takes one permit from the direct-open limit of a caller network.</summary>
+    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The lease.</returns>
+    public ValueTask<RateLimitLease> AcquireLinkResolveFromNetworkAsync(string callerKey, CancellationToken cancellationToken) =>
+        _linkResolveNetwork.AcquireAsync(callerKey, 1, cancellationToken);
+
+    /// <summary>Whether a caller network named so many unknown slugs that it learns nothing about a slug for some time.</summary>
+    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> when the budget of the current minute is spent.</returns>
+    /// <remarks>
+    /// <c>/v1/resolve-link</c> and the opens in <c>/v1/events</c> share the budget. It is asked for also when a slug exists: a
+    /// refusal only of the unknown ones would say which slugs exist.
+    /// </remarks>
+    public ValueTask<bool> IsSlugGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken) =>
+        IsSpentAsync(_unknownSlugs, UnknownSlugPrefix, _unknownSlugLimit, callerKey, cancellationToken);
+
+    /// <summary>Whether a client may see an effect of the look-up of a slug. A slug that does not exist is charged.</summary>
+    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
+    /// <param name="slugExists">Whether a link has the slug.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="false"/> when the budget of the current minute was spent before.</returns>
+    /// <remarks>
+    /// Asked after each look-up. Requests that arrive together all pass <see cref="IsSlugGuessingBlockedAsync"/> before the
+    /// first of them is charged.
+    /// </remarks>
+    public async ValueTask<bool> MayTellAsync(string callerKey, bool slugExists, CancellationToken cancellationToken)
+    {
+        if (slugExists)
+        {
+            return !await IsSlugGuessingBlockedAsync(callerKey, cancellationToken);
+        }
+
+        using RateLimitLease lease = await _unknownSlugs.AcquireAsync(callerKey, 1, cancellationToken);
+
+        return lease.IsAcquired;
+    }
+
     /// <summary>Takes one permit from the resolve limit of an installation.</summary>
     /// <param name="installId">The installation identifier from the request body.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -257,38 +308,41 @@ public sealed class AttributionRateLimiters : IDisposable
     /// Whether a caller has presented so many wrong claim codes that further attempts are refused.
     /// </summary>
     /// <remarks>
-    /// Read without taking a permit: only a wrong code costs one
-    /// (<see cref="RegisterClaimCodeFailure"/>), so a correct code is never refused on account of the
-    /// caller's own earlier successes.
+    /// Read without taking a permit: only a wrong code costs one (<see cref="RegisterClaimCodeFailureAsync"/>), so a
+    /// correct code is never refused on account of the caller's own earlier successes.
     /// </remarks>
-    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
-    /// <returns><see langword="true"/> when the budget of the current window is spent.</returns>
-    public bool IsClaimCodeGuessingBlocked(string callerKey) =>
-        _claimCodeFailures.GetStatistics(callerKey) is { CurrentAvailablePermits: <= 0 };
-
-    /// <summary>
-    /// Whether a caller has presented so many wrong claim codes that further attempts are refused
-    /// (distributed via Valkey when available, with local fallback).
-    /// </summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when the budget of the current window is spent.</returns>
-    public async ValueTask<bool> IsClaimCodeGuessingBlockedAsync(
-        string callerKey,
-        CancellationToken cancellationToken = default)
-    {
-        if (_distributedStore is { IsAvailable: true })
-        {
-            long? used = await _distributedStore.GetCounterAsync("attr:ccf:" + callerKey, cancellationToken)
-                .ConfigureAwait(false);
+    public ValueTask<bool> IsClaimCodeGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken = default) =>
+        IsSpentAsync(_claimCodeFailures, ClaimCodeFailurePrefix, _claimCodeFailurePermitLimit, callerKey, cancellationToken);
 
-            if (used.HasValue)
-            {
-                return used.Value >= _claimCodeFailurePermitLimit;
-            }
+    /// <summary>Reads whether a budget is spent, without a charge: in Valkey, or in this replica without Valkey.</summary>
+    /// <param name="budget">The limiter that is charged.</param>
+    /// <param name="valkeyPrefix">Key prefix of this limiter in the shared Valkey store.</param>
+    /// <param name="limit">Permits of one window; 0 when the limit is switched off.</param>
+    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="true"/> when no permit is left in the current window.</returns>
+    private async ValueTask<bool> IsSpentAsync(
+        PartitionedRateLimiter<string> budget,
+        string valkeyPrefix,
+        int limit,
+        string callerKey,
+        CancellationToken cancellationToken)
+    {
+        if (limit <= 0)
+        {
+            return false;
         }
 
-        return IsClaimCodeGuessingBlocked(callerKey);
+        if (_distributedStore is { IsAvailable: true }
+            && await _distributedStore.GetCounterAsync(valkeyPrefix + callerKey, cancellationToken) is { } used)
+        {
+            return used >= limit;
+        }
+
+        return budget.GetStatistics(callerKey) is { CurrentAvailablePermits: <= 0 };
     }
 
     /// <summary>Charges one wrong claim code to a caller (distributed via Valkey when available).</summary>
@@ -300,13 +354,6 @@ public sealed class AttributionRateLimiters : IDisposable
     {
         using RateLimitLease lease = await _claimCodeFailures.AcquireAsync(callerKey, 1, cancellationToken)
             .ConfigureAwait(false);
-    }
-
-    /// <summary>Charges one wrong claim code to a caller.</summary>
-    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
-    public void RegisterClaimCodeFailure(string callerKey)
-    {
-        using RateLimitLease lease = _claimCodeFailures.AttemptAcquire(callerKey);
     }
 
     /// <summary>Takes one permit from the claim code issuance limit of a caller.</summary>
@@ -353,5 +400,7 @@ public sealed class AttributionRateLimiters : IDisposable
         _loginHint.Dispose();
         _resolveNetwork.Dispose();
         _eventsNetwork.Dispose();
+        _linkResolveNetwork.Dispose();
+        _unknownSlugs.Dispose();
     }
 }

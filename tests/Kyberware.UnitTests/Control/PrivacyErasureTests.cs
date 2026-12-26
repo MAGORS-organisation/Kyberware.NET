@@ -7,6 +7,7 @@ using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
 using Kyberware.Domain.Ports;
+using Kyberware.Domain.Primitives;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -69,6 +70,8 @@ public sealed class PrivacyErasureTests
     [InlineData("   ")]
     [InlineData("has space")]
     [InlineData("bad\nnewline")]
+    [InlineData(".")]
+    [InlineData("..")]
     public async Task EraseInstall_InvalidInstallId_ReturnsValidationProblem(string installId)
     {
         var store = new InMemoryErasureStore();
@@ -98,7 +101,7 @@ public sealed class PrivacyErasureTests
         var audit = new RecordingAuditWriter();
         DefaultHttpContext http = CreateHttpContext(TenantA);
 
-        string oversized = new('a', 257);
+        string oversized = new('a', InstallIdentifier.MaxLength + 1);
 
         IResult result = await EraseInstallData.HandleAsync(
             oversized,

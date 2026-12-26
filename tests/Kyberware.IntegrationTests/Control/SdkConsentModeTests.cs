@@ -69,12 +69,68 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
 
         Assert.Equal((1, 1), Counters(recorded));
         Assert.Equal("1 0 1 0", await RowsAsync());
-        Assert.Equal(
-            0L,
-            await Sql.ScalarAsync<long>(
-                Database.DataSource,
-                "SELECT count(*) FROM sdk_events WHERE link_id IS NOT NULL OR url IS NOT NULL",
-                cancellationToken: Ct));
+        Assert.Equal(0L, await EventsThatNameALinkAsync());
+    }
+
+    /// <summary>
+    /// The host decides and not the slug: each of these opens is about a visitor of the domain. The counters are the same
+    /// for a slug that exists and for one that does not.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("https://{0}/campaign")]
+    [InlineData("https://{0}/nothing-here")]
+    [InlineData("https://{0}/")]
+    [InlineData("https://{0}/api/v1")]
+    [InlineData("HTTP://{0}:8443/campaign?utm_source=mail#top")]
+    [InlineData("https://{0}/campaign?text={1}")]
+    public async Task OffOnTheDomain_RefusesEachOpenOnIt_AlsoOfASwitchedOffDomain(string url)
+    {
+        Fixture fixture = await SeedAsync("full", domainMode: "off");
+
+        foreach (bool isActive in (bool[])[true, false])
+        {
+            _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE domains SET is_active = $1", [isActive], Ct);
+            string open = string.Format(CultureInfo.InvariantCulture, url, fixture.LinkHost, new string('a', 5000));
+
+            JsonElement recorded = await PostAsync(
+                fixture,
+                "/v1/events",
+                $$"""{"install_id": "install-1", "platform": "ios", "events": [{"type": "link_open", "url": "{{open}}"}]}""",
+                HttpStatusCode.Accepted);
+
+            Assert.Equal((0, 1), Counters(recorded));
+            Assert.Equal("0 0 0 0", await RowsAsync());
+        }
+    }
+
+    /// <summary>
+    /// A URL that is not of the tenant says nothing about its domains, so the consent mode of the tenant applies. The mode
+    /// of another tenant does not count, and the answer says nothing about it.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("\"https://{0}/theirs\"")]
+    [InlineData("\"https://somebody-else.example.test/campaign\"")]
+    [InlineData("\"myapp://promo\"")]
+    [InlineData("null")]
+    public async Task OffOnTheDomain_DoesNotDecideAboutAnOpenOfAnotherHost(string url)
+    {
+        Fixture fixture = await SeedAsync("full", domainMode: "off");
+        string otherHost = TestSeed.UniqueHost("sdk-consent-other");
+        Guid otherTenant = await TestSeed.TenantAsync(Database, "sdk-consent-other", "full", Ct);
+        Guid otherDomain = await TestSeed.DomainAsync(Database, otherTenant, otherHost, "off", cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(
+            Database, otherTenant, otherDomain, "theirs", "https://other.example.test/", cancellationToken: Ct);
+        string open = url.Replace("{0}", otherHost, StringComparison.Ordinal);
+
+        JsonElement recorded = await PostAsync(
+            fixture,
+            "/v1/events",
+            $$"""{"install_id": "install-1", "platform": "ios", "events": [{"type": "link_open", "url": {{open}}}]}""",
+            HttpStatusCode.Accepted);
+
+        Assert.Equal((1, 0), Counters(recorded));
+        Assert.Equal("1 0 1 0", await RowsAsync());
+        Assert.Equal(0L, await EventsThatNameALinkAsync());
     }
 
     /// <summary>A short link opens the correct screen of an installed app in each mode: this route stores nothing.</summary>
@@ -182,6 +238,12 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
 
     private static (int Accepted, int Rejected) Counters(JsonElement body) =>
         (body.GetProperty("accepted").GetInt32(), body.GetProperty("rejected").GetInt32());
+
+    private Task<long> EventsThatNameALinkAsync() =>
+        Sql.ScalarAsync<long>(
+            Database.DataSource,
+            "SELECT count(*) FROM sdk_events WHERE link_id IS NOT NULL OR url IS NOT NULL",
+            cancellationToken: Ct);
 
     /// <summary>The rows of installs, attributions, sdk_events and webhook_deliveries.</summary>
     private Task<string?> RowsAsync() =>

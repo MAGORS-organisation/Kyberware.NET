@@ -500,6 +500,18 @@ control:
     # Kyberware:Crypto:KeyOverlapDays — how many days the old key stays in jwks.json after its last
     # signature: 1 to 365. Receivers that check a delivery later than that cannot find its key.
     keyOverlapDays: 7
+    # Kyberware:RateLimits — what one caller network (/24 or /48) can send to the SDK routes in one minute, for each
+    # tenant: calls of /v1/resolve, calls of /v1/resolve-link, and events. 0 = no limit. Private addresses have no
+    # limit. If a server of your own relays the calls of many users from one address, all these users share the
+    # limits: raise the three values together.
+    # One of 30 calls of /v1/resolve-link can name a slug that does not exist (20 of 600), and the link_open events
+    # count too. After these, each call of this route gets HTTP 429 until the minute is over, and a link_open makes no
+    # direct_open attribution. With 0 for /v1/resolve-link, each person who has an SDK key can test any number of slugs.
+    rateLimits:
+      resolvePerNetworkPerMinute: 600
+      linkResolvePerNetworkPerMinute: 600
+      # 0, or at least 120.
+      eventsPerNetworkPerMinute: 6000
     # OIDC sign-in for the CLI and human users (Kyberware:Identity:Oidc). Empty = API keys only.
     oidc:
       authority: ""

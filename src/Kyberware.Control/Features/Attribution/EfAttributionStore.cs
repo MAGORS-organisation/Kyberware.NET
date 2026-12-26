@@ -391,6 +391,20 @@ public sealed partial class EfAttributionStore : IAttributionStore
     }
 
     /// <inheritdoc />
+    public async Task<OwnDomain?> FindDomainAsync(Guid tenantId, string host, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+
+        var row = await _db.Domains
+            .AsNoTracking()
+            .Where(d => d.TenantId == tenantId && d.Host == host)
+            .Select(d => new { d.ConsentModeOverride, d.IsActive })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return row is null ? null : new OwnDomain(ParseNullableConsentMode(row.ConsentModeOverride), row.IsActive);
+    }
+
+    /// <inheritdoc />
     public async Task<AttributedLink?> FindLinkByHostAndSlugAsync(string host, string slug, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);

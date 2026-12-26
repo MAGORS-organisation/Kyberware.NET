@@ -345,7 +345,7 @@ public static class ManageApps
             return KyberwareProblem.NotFound("There is no application with that identifier.");
         }
 
-        await credentialCache.InvalidateAppAsync(id, CancellationToken.None);
+        await credentialCache.InvalidateAppAsync(id);
 
         await InvalidatePairedHostsAsync(pairings, cache, attached);
 

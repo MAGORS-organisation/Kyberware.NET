@@ -14,7 +14,8 @@ using Xunit;
 namespace Kyberware.UnitTests.Control;
 
 /// <summary>
-/// The consent mode <c>off</c> stores no identifier, and an SDK event always has one: the <c>install_id</c>.
+/// The consent mode <c>off</c> stores no identifier, and an SDK event always has one: the <c>install_id</c>. The other
+/// modes store the event, except when a text of it cannot be stored, and an open must not tell which slugs exist.
 /// </summary>
 public sealed class RecordEventsConsentTests : IDisposable
 {
@@ -29,7 +30,15 @@ public sealed class RecordEventsConsentTests : IDisposable
     private readonly CapturingEventWriter _writer = new();
     private readonly ObservedAttributionMetrics _metrics = new();
 
-    public void Dispose() => _metrics.Dispose();
+    // 60 / 30 = 2 unknown slugs for each network and minute.
+    private readonly AttributionRateLimiters _limiters = new(
+        Options.Create(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 60 }));
+
+    public void Dispose()
+    {
+        _limiters.Dispose();
+        _metrics.Dispose();
+    }
 
     [Fact]
     public async Task Record_WhenTheTenantIsOff_StoresNothingAndRefusesEachEvent()
@@ -83,6 +92,148 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Empty(_store.OutboxEvents);
     }
 
+    /// <summary>
+    /// The answer and the time of the answer are the same for each slug, because nobody looks the slug up.
+    /// </summary>
+    [Theory]
+    [InlineData("off")]
+    [InlineData("nothing-here")]
+    public async Task Record_AnOpenOnADomainThatIsOff_IsRefusedWithoutALookUpOfTheSlug(string slug)
+    {
+        AddLink(77, "off", ConsentMode.Off);
+
+        EventBatchOutcome outcome = await RecordAsync(Open(slug));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 0, Rejected: 1, DirectOpenAttributed: false), outcome);
+        Assert.Empty(_store.LookedUpHosts);
+        AssertNothingIsStored();
+    }
+
+    /// <summary>A host of another tenant has no link of this tenant, so its links are not looked up either.</summary>
+    [Fact]
+    public async Task Record_AnOpenOnAHostOfSomebodyElse_IsStoredWithoutALookUpOfTheSlug()
+    {
+        EventBatchOutcome outcome = await RecordAsync(Open("open"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 0, DirectOpenAttributed: false), outcome);
+        Assert.Null(Assert.Single(_writer.Events).LinkId);
+        Assert.Empty(_store.LookedUpHosts);
+    }
+
+    /// <summary>PostgreSQL cannot store U+0000, and the write of a batch fails as a whole.</summary>
+    [Fact]
+    public async Task Record_AnEventWithTheCharacterZero_IsRefusedAndTheRestIsStored()
+    {
+        EventBatchOutcome outcome = await RecordAsync(
+            new EventDto { Type = "custom", Name = "a\0b" },
+            new EventDto { Type = "custom", Name = "level", Properties = new Dictionary<string, string> { ["world"] = "\0" } },
+            new EventDto { Type = "custom", Name = "level", Properties = new Dictionary<string, string> { ["\0"] = "1" } },
+            new EventDto { Type = "session" });
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 3, DirectOpenAttributed: false), outcome);
+        Assert.Equal(SdkEventType.Session, Assert.Single(_writer.Events).Type);
+    }
+
+    /// <summary>An emoji has two UTF-16 code units, and PostgreSQL cannot store one of them alone.</summary>
+    [Fact]
+    public async Task Record_ANameThatIsTooLong_IsNotCutInTheMiddleOfACharacter()
+    {
+        _ = await RecordAsync(
+            new EventDto { Type = "custom", Name = new string('a', 127) + "\U0001F600" },
+            new EventDto { Type = "custom", Name = new string('b', 126) + "\U0001F600c" });
+
+        Assert.Equal([new string('a', 127), new string('b', 126) + "\U0001F600"], _writer.Events.Select(static stored => stored.Name));
+    }
+
+    /// <summary>
+    /// <c>/v1/resolve</c> can tell the match that an open made. So the third slug of this network makes none, although it
+    /// exists. The event keeps its link: one client that guesses must not take the opens of its network out of the statistics.
+    /// </summary>
+    [Fact]
+    public async Task Record_AfterTooManyUnknownSlugs_StoresTheOpensWithTheirLink_AndMakesNoMatch()
+    {
+        AddLink(77, "open", domain: null);
+
+        EventBatchOutcome outcome = await RecordFromAsync("a", Open("guess-1"), Open("guess-1"), Open("guess-2"), Open("open"), Open("guess-3"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 5, Rejected: 0, DirectOpenAttributed: false), outcome);
+        Assert.Equal([null, null, null, 77L, null], _writer.Events.Select(static stored => stored.LinkId));
+        Assert.Equal([null, null, null, "https://go.example.com/open", null], _writer.Events.Select(static stored => stored.Url));
+        Assert.Empty(_store.Attributions);
+        Assert.Empty(_store.OutboxEvents);
+        Assert.Equal(["kyberware.attribution.rejected:network_rate_limited"], _metrics.Outcomes);
+
+        // It is the budget of /v1/resolve-link, it is over for the next batch too, and another network has its own.
+        Assert.True(await _limiters.IsSlugGuessingBlockedAsync("a", TestContext.Current.CancellationToken));
+        Assert.False((await RecordFromAsync("a", Open("open"))).DirectOpenAttributed);
+        Assert.True((await RecordFromAsync("b", Open("open"))).DirectOpenAttributed);
+    }
+
+    /// <summary>The budget is asked for after the look-up, so batches that arrive together find no more than batches one after the other.</summary>
+    [Fact]
+    public async Task Record_WhenOtherBatchesSpendTheBudgetDuringTheLookUp_MakesNoMatch()
+    {
+        AddLink(77, "open", domain: null);
+        _store.DuringLookUp = async () =>
+        {
+            Assert.True(await _limiters.MayTellAsync("a", slugExists: false, TestContext.Current.CancellationToken));
+            Assert.True(await _limiters.MayTellAsync("a", slugExists: false, TestContext.Current.CancellationToken));
+        };
+
+        EventBatchOutcome outcome = await RecordFromAsync("a", Open("open"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 0, DirectOpenAttributed: false), outcome);
+        Assert.Equal(77L, Assert.Single(_writer.Events).LinkId);
+        Assert.Empty(_store.Attributions);
+        Assert.Equal(["kyberware.attribution.rejected:network_rate_limited"], _metrics.Outcomes);
+    }
+
+    /// <summary>An open before the budget is spent makes the match, also when later opens of the batch are guesses.</summary>
+    [Fact]
+    public async Task Record_AnOpenBeforeTheBudgetIsSpent_MakesTheMatch()
+    {
+        AddLink(77, "open", domain: null);
+        AddLink(78, "second", domain: null);
+
+        EventBatchOutcome outcome = await RecordFromAsync("a", Open("guess-1"), Open("open"), Open("guess-2"), Open("guess-3"), Open("second"), Open("open"));
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 6, Rejected: 0, DirectOpenAttributed: true), outcome);
+        Assert.Equal([null, 77L, null, null, 78L, 77L], _writer.Events.Select(static stored => stored.LinkId));
+        Assert.Equal(77L, Assert.Single(_store.Attributions).LinkId);
+    }
+
+    [Fact]
+    public async Task Record_FromAnAddressWithoutANetworkLimit_LooksEachSlugUp()
+    {
+        AddLink(77, "open", domain: null);
+
+        EventBatchOutcome outcome = await RecordAsync([.. Enumerable.Range(0, 50).Select(i => Open($"guess-{i}")), Open("open")]);
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 51, Rejected: 0, DirectOpenAttributed: true), outcome);
+        Assert.Equal(51, _store.LookedUpHosts.Count);
+    }
+
+    /// <summary>These opens say nothing about a slug that somebody could guess, so they cost the network nothing.</summary>
+    [Fact]
+    public async Task Record_AnExpiredLink_AForeignHost_AndASwitchedOffDomain_AreNoGuess()
+    {
+        AddLink(77, "open", domain: null);
+        AddLink(78, "expired", domain: null, servable: false);
+        _store.Domains[(Tenant, "off.example.com")] = new OwnDomain(ConsentMode: null, IsActive: false);
+
+        EventBatchOutcome outcome = await RecordFromAsync(
+            "a",
+            [
+                Open("expired"),
+                .. Enumerable.Range(0, 5).Select(static i => new EventDto { Type = "link_open", Url = $"https://somebody-else.example.com/slug-{i}" }),
+                .. Enumerable.Range(0, 5).Select(static i => new EventDto { Type = "link_open", Url = $"https://off.example.com/slug-{i}" }),
+                Open("open"),
+            ]);
+
+        Assert.Equal(new EventBatchOutcome(Accepted: 12, Rejected: 0, DirectOpenAttributed: true), outcome);
+        Assert.False(await _limiters.IsSlugGuessingBlockedAsync("a", TestContext.Current.CancellationToken));
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(ConsentMode.AggregateOnly)]
@@ -120,16 +271,20 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Empty(_store.OutboxEvents);
     }
 
-    private Task<EventBatchOutcome> RecordAsync(params EventDto[] events) =>
+    private Task<EventBatchOutcome> RecordAsync(params EventDto[] events) => RecordFromAsync(limitedNetwork: null, events);
+
+    private Task<EventBatchOutcome> RecordFromAsync(string? limitedNetwork, params EventDto[] events) =>
         new RecordEvents(
             _store,
             _writer,
+            _limiters,
             _metrics.Instruments,
             new ControlTestClock(Now),
             Options.Create(new AttributionOptions()),
             NullLogger<RecordEvents>.Instance).ExecuteAsync(
                 new EventBatchDto { InstallId = "install-1", Platform = "ios", Events = events },
                 Caller,
+                limitedNetwork,
                 TestContext.Current.CancellationToken);
 
     private void AddLink(long id, string slug, ConsentMode? domain, bool servable = true) => _store.AddLink(

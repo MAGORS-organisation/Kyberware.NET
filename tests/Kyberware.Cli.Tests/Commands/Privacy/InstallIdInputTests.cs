@@ -18,8 +18,8 @@ public sealed class InstallIdInputTests
         Assert.Equal(expected, InstallIdInput.Parse(text));
 
     [Fact]
-    public void An_id_of_256_characters_is_accepted() =>
-        Assert.Equal(new string('a', 256), InstallIdInput.Parse(new string('a', 256)));
+    public void An_id_of_512_characters_is_accepted() =>
+        Assert.Equal(new string('a', 512), InstallIdInput.Parse(new string('a', 512)));
 
     [Theory]
     [InlineData(null)]
@@ -49,12 +49,12 @@ public sealed class InstallIdInputTests
     }
 
     [Fact]
-    public void An_id_of_257_characters_is_refused_with_its_length()
+    public void An_id_of_513_characters_is_refused_with_its_length()
     {
-        CliException error = Assert.Throws<CliException>(() => InstallIdInput.Parse(new string('a', 257)));
+        CliException error = Assert.Throws<CliException>(() => InstallIdInput.Parse(new string('a', 513)));
 
         Assert.Equal(ExitCodes.Usage, error.ExitCode);
-        Assert.Equal("An install id has at most 256 characters; this one has 257.", error.Message);
+        Assert.Equal("An install id has at most 512 characters; this one has 513.", error.Message);
         Assert.Equal(CopyHint, error.Hint);
     }
 
@@ -93,10 +93,10 @@ public sealed class InstallIdInputTests
     [Fact]
     public void The_checks_run_in_order()
     {
-        CliException tooLongWithSpaces = Assert.Throws<CliException>(() => InstallIdInput.Parse("a " + new string('b', 300)));
+        CliException tooLongWithSpaces = Assert.Throws<CliException>(() => InstallIdInput.Parse("a " + new string('b', 600)));
         CliException spacesAndSlash = Assert.Throws<CliException>(() => InstallIdInput.Parse("a /b"));
 
-        Assert.StartsWith("An install id has at most 256 characters", tooLongWithSpaces.Message, StringComparison.Ordinal);
+        Assert.StartsWith("An install id has at most 512 characters", tooLongWithSpaces.Message, StringComparison.Ordinal);
         Assert.Equal("An install id has no spaces or control characters.", spacesAndSlash.Message);
     }
 

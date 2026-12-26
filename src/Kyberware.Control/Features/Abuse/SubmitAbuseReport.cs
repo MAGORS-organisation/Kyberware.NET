@@ -101,6 +101,12 @@ public static class SubmitAbuseReport
                     $"The detail text must not exceed {current.MaxDetailsLength} characters."),
             ];
         }
+        else if (request.Details?.Contains('\0') == true)
+        {
+            // PostgreSQL cannot store this character. It sees only the report about a link that exists, so its refusal
+            // would tell which links exist.
+            errors["details"] = ["The detail text must not have the character U+0000."];
+        }
 
         if (errors.Count > 0)
         {

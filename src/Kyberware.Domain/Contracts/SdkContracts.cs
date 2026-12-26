@@ -9,7 +9,8 @@ namespace Kyberware.Domain.Contracts;
 public sealed record ResolveRequestDto
 {
     /// <summary>Identifier the SDK generated and persisted for this installation. Deduplication and
-    /// replay protection key off it.</summary>
+    /// replay protection key off it. By default 1 to 128 characters, without white space, control characters and
+    /// slashes, and not <c>.</c> or <c>..</c>.</summary>
     public required string InstallId { get; init; }
 
     /// <summary>Client platform: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
@@ -52,7 +53,8 @@ public sealed record ResolveLinkRequestDto
     /// <summary>The short URL delivered by the operating system, e.g. <c>https://go.example.com/aB3xK9pQ</c>.</summary>
     public required string Url { get; init; }
 
-    /// <summary>Identifier the SDK generated and persisted for this installation, if available.</summary>
+    /// <summary>Identifier the SDK generated and persisted for this installation, if available. The rule is the same as
+    /// on <c>/v1/resolve</c>.</summary>
     public string? InstallId { get; init; }
 
     /// <summary>Client platform: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
@@ -150,7 +152,7 @@ public sealed record EventBatchDto
     /// <summary>Maximum number of events accepted in one batch.</summary>
     public const int MaxEventsPerBatch = 100;
 
-    /// <summary>Installation the events belong to.</summary>
+    /// <summary>Installation the events belong to. The rule is the same as on <c>/v1/resolve</c>.</summary>
     public required string InstallId { get; init; }
 
     /// <summary>Client platform, for events that arrive before a resolve has happened.</summary>
@@ -175,7 +177,8 @@ public sealed record EventDto
     /// or <c>custom</c>.</summary>
     public required string Type { get; init; }
 
-    /// <summary>Name of a conversion or custom event, for example <c>purchase</c>.</summary>
+    /// <summary>Name of a conversion or custom event, for example <c>purchase</c>. Only the first 128 characters are
+    /// stored.</summary>
     public string? Name { get; init; }
 
     /// <summary>URL that opened the application, for a <c>link_open</c> event.</summary>

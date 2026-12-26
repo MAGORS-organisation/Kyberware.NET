@@ -27,11 +27,10 @@ public static class CryptoServiceCollectionExtensions
     /// <returns>The same collection, so calls can be chained.</returns>
     /// <remarks>
     /// <para>
-    /// Every seam is registered with <c>TryAdd</c>, so a host that wants a durable
-    /// <see cref="ISigningKeyStore"/> or a Valkey backed <see cref="ITokenReplayGuard"/> registers
-    /// it before this call and keeps it. The primitives themselves are unconditional: a deployment
-    /// that replaced the slug permutation would be issuing slugs that the rest of the engine
-    /// cannot reverse.
+    /// Every seam is registered with <c>TryAdd</c>, so a host that wants a Valkey backed
+    /// <see cref="ITokenReplayGuard"/> registers it before this call and keeps it. The primitives
+    /// themselves are unconditional: a deployment that replaced the slug permutation would be
+    /// issuing slugs that the rest of the engine cannot reverse.
     /// </para>
     /// <para>
     /// Options are validated at startup, not at first use. A mistyped algorithm or an unparseable
@@ -60,13 +59,9 @@ public static class CryptoServiceCollectionExtensions
         services.TryAddSingleton(TimeProvider.System);
 
         // --- Key ring and signing ------------------------------------------
-        services.TryAddSingleton<ISigningKeyStore, ConfigurationSigningKeyStore>();
         services.TryAddSingleton<IKeyRing, KeyRing>();
-
-        // Transient factories rather than singletons: the ring swaps its snapshot on rotation, so
-        // a captured signer would keep signing with a key that is no longer current.
-        services.TryAddTransient(static sp => sp.GetRequiredService<IKeyRing>().CurrentSigner);
-        services.TryAddTransient(static sp => sp.GetRequiredService<IKeyRing>().Verifier);
+        services.TryAddSingleton(static sp => sp.GetRequiredService<IKeyRing>().CurrentSigner);
+        services.TryAddSingleton(static sp => sp.GetRequiredService<IKeyRing>().Verifier);
 
         // --- Tokens ------------------------------------------------------------------
         services.TryAddSingleton<ITokenReplayGuard>(static sp => new InMemoryTokenReplayGuard(

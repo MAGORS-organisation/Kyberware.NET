@@ -59,10 +59,23 @@ internal sealed class FakeAttributionStore : IAttributionStore
         if (!string.IsNullOrEmpty(host) && !string.IsNullOrEmpty(slug))
         {
             _linksByHostAndSlug[$"{host}/{slug}"] = link;
+            _ = Domains.TryAdd((link.TenantId, host), new OwnDomain(link.DomainConsentMode, IsActive: true));
         }
     }
 
     private readonly List<(Guid TenantId, ConsentMode Mode)> _domainConsentOverrides = [];
+
+    /// <summary>The custom domains of each tenant, by their host.</summary>
+    internal Dictionary<(Guid TenantId, string Host), OwnDomain> Domains { get; } = [];
+
+    /// <summary>The hosts whose short links somebody looked up.</summary>
+    internal List<string> LookedUpHosts { get; } = [];
+
+    /// <summary>What other requests do while this one waits for the look-up of a short link.</summary>
+    internal Func<Task>? DuringLookUp { get; set; }
+
+    public Task<OwnDomain?> FindDomainAsync(Guid tenantId, string host, CancellationToken cancellationToken) =>
+        Task.FromResult(Domains.GetValueOrDefault((tenantId, host)));
 
     /// <summary>Registers a custom domain of <paramref name="tenantId"/> with a consent mode override.</summary>
     internal void AddDomainConsentOverride(Guid tenantId, ConsentMode mode) =>
@@ -321,6 +334,15 @@ internal sealed class FakeAttributionStore : IAttributionStore
     public Task<AttributedLink?> FindLinkAsync(long linkId, CancellationToken cancellationToken) =>
         Task.FromResult(_links.GetValueOrDefault(linkId));
 
-    public Task<AttributedLink?> FindLinkByHostAndSlugAsync(string host, string slug, CancellationToken cancellationToken) =>
-        Task.FromResult(_linksByHostAndSlug.GetValueOrDefault($"{host}/{slug}"));
+    public async Task<AttributedLink?> FindLinkByHostAndSlugAsync(string host, string slug, CancellationToken cancellationToken)
+    {
+        LookedUpHosts.Add(host);
+
+        if (DuringLookUp is not null)
+        {
+            await DuringLookUp();
+        }
+
+        return _linksByHostAndSlug.GetValueOrDefault($"{host}/{slug}");
+    }
 }

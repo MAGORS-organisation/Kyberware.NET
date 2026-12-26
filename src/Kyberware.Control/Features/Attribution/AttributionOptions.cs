@@ -74,7 +74,7 @@ public sealed class AttributionOptions
     /// <summary>Largest request body accepted by the SDK endpoints, in bytes.</summary>
     public int MaxRequestBytes { get; set; } = 128 * 1024;
 
-    /// <summary>Longest accepted installation identifier, in characters.</summary>
+    /// <summary>Longest accepted installation identifier, in characters: at most <see cref="InstallIdentifier.MaxLength"/>.</summary>
     public int MaxInstallIdLength { get; set; } = 128;
 
     /// <summary>
@@ -218,11 +218,27 @@ public sealed class AttributionRateLimitOptions
     /// names no installation.
     /// </summary>
     /// <remarks>
-    /// An SDK key is publishable, so without an installation the network is the only partition left.
-    /// This is what keeps the endpoint from becoming a slug enumeration oracle that bypasses the edge's
-    /// 404 budget.
+    /// An SDK key is publishable, so without an installation the network is the only partition left. This limit bounds only
+    /// the calls without an installation. <see cref="LinkResolvePerNetworkPerMinute"/> bounds all calls of a network, and
+    /// how many slugs they can test.
     /// </remarks>
     public int LinkResolveAnonymousPerMinute { get; set; } = 30;
+
+    /// <summary>
+    /// <c>POST /v1/resolve-link</c> calls one tenant accepts from one caller network (<c>/24</c> or
+    /// <c>/48</c>) per minute. <c>0</c> switches the limit off.
+    /// </summary>
+    /// <remarks>
+    /// The bucket of an installation does not bound a client that sends a new <c>install_id</c> with each call. Such a
+    /// client can test slugs. So at most one of <see cref="LinkResolvesPerUnknownSlug"/> calls can name a slug that does
+    /// not exist: 20 of 600 per minute, as at the edge node. After these, the network gets no answer until the minute is
+    /// over. The <c>link_open</c> events of <c>/v1/events</c> count for the same budget. With <c>0</c>, there is no budget
+    /// either, and each person who has an SDK key can test any number of slugs.
+    /// </remarks>
+    public int LinkResolvePerNetworkPerMinute { get; set; } = 600;
+
+    /// <summary>How many calls of a network one unknown slug costs.</summary>
+    internal const int LinkResolvesPerUnknownSlug = 30;
 
     /// <summary>Login-hint registrations permitted per tenant and network prefix in one window.</summary>
     public int LoginHintPermitLimit { get; set; } = 60;
@@ -289,7 +305,7 @@ public sealed class AttributionOptionsValidator
         Range(failures, "Kyberware:Attribution:MaxReferrerAgeDays", options.MaxReferrerAgeDays, 1, 400);
         Range(failures, "Kyberware:Attribution:LoginWindowHours", options.LoginWindowHours, 1, 720);
         Range(failures, "Kyberware:Attribution:MaxRequestBytes", options.MaxRequestBytes, 1024, 4 * 1024 * 1024);
-        Range(failures, "Kyberware:Attribution:MaxInstallIdLength", options.MaxInstallIdLength, 8, 512);
+        Range(failures, "Kyberware:Attribution:MaxInstallIdLength", options.MaxInstallIdLength, 8, InstallIdentifier.MaxLength);
         Range(failures, "Kyberware:Attribution:Probabilistic:WindowMinutes", options.Probabilistic.WindowMinutes, 1, 1440);
         Range(failures, "Kyberware:Attribution:ClaimCode:TtlMinutes", options.ClaimCode.TtlMinutes, 1, 1440);
 
@@ -342,6 +358,7 @@ public sealed class AttributionOptionsValidator
 
         Range(failures, "Kyberware:RateLimits:ResolvePerNetworkPerMinute", options.ResolvePerNetworkPerMinute, 0, 1_000_000);
         Range(failures, "Kyberware:RateLimits:EventsPerNetworkPerMinute", options.EventsPerNetworkPerMinute, 0, 10_000_000);
+        Range(failures, "Kyberware:RateLimits:LinkResolvePerNetworkPerMinute", options.LinkResolvePerNetworkPerMinute, 0, 1_000_000);
 
         if (options.EventsTokensPerPeriod > options.EventsBurstLimit)
         {

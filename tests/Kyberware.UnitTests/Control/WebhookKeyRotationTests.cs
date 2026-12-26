@@ -9,6 +9,7 @@ using Kyberware.Control.Workers;
 using Kyberware.Crypto;
 using Kyberware.Domain.Crypto;
 using Kyberware.Domain.Serialization;
+using Kyberware.UnitTests.Crypto;
 
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -789,12 +790,10 @@ public sealed class WebhookKeyRotationTests
             store.LoadAsync(SigningKeyPurposes.Webhook, CancellationToken.None);
     }
 
-    /// <summary>The in-memory store of the product, with an outage.</summary>
+    /// <summary>The in-memory store, with an outage.</summary>
     private sealed class SharedStore : ISigningKeyStore
     {
-        private readonly ConfigurationSigningKeyStore _keys = new(
-            Microsoft.Extensions.Options.Options.Create(new CryptoOptions()),
-            NullLogger<ConfigurationSigningKeyStore>.Instance);
+        private readonly InMemorySigningKeyStore _keys = new();
 
         internal Exception? Failure { get; set; }
 

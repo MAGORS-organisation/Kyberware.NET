@@ -32,6 +32,11 @@ public sealed record AttributedLink(
     bool IsServable = true,
     ConsentMode? DomainConsentMode = null);
 
+/// <summary>A custom domain of the tenant, reduced to what decides about an SDK call.</summary>
+/// <param name="ConsentMode">The consent mode override of the domain, if it has one.</param>
+/// <param name="IsActive">Whether the domain serves its links.</param>
+public sealed record OwnDomain(ConsentMode? ConsentMode, bool IsActive);
+
 /// <summary>
 /// Outcome of one attribution decision: what was stored, and what became of the claim code it was
 /// made from.
@@ -218,6 +223,13 @@ public interface IAttributionStore
     /// <returns>The most restrictive override, or <see langword="null"/> when no domain of the
     /// tenant has one. An unreadable override counts as <see cref="ConsentMode.Off"/>.</returns>
     Task<ConsentMode?> GetStrictestDomainConsentModeAsync(Guid tenantId, CancellationToken cancellationToken);
+
+    /// <summary>Finds a domain of the tenant by the host of a reported URL, also when it is switched off.</summary>
+    /// <param name="tenantId">The tenant of the SDK key.</param>
+    /// <param name="host">Normalized host.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The domain, or <see langword="null"/> when the tenant has no domain with this host.</returns>
+    Task<OwnDomain?> FindDomainAsync(Guid tenantId, string host, CancellationToken cancellationToken);
 
     /// <summary>Resolves the URL reported by a <c>link_open</c> event to one of this tenant's links.</summary>
     /// <param name="host">Normalized host.</param>

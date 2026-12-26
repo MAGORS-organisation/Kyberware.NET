@@ -2905,7 +2905,7 @@
           "Analytics"
         ],
         "summary": "Erases all stored data associated with one installId in scope.",
-        "description": "Removes attributions, installation records and SDK event rows belonging to the given install_id within the authenticated caller's tenant. The administrative audit entry records only aggregate counts and never writes the install_id.",
+        "description": "Removes attributions, installation records and SDK event rows belonging to the given install_id within the authenticated caller's tenant. The administrative audit entry records only aggregate counts and never writes the install_id. An identifier with white space, a control character or a slash (%2F), and one with more than 512 characters, is refused: the SDK routes do not store such an installation.",
         "operationId": "EraseInstallData",
         "parameters": [
           {
@@ -3040,7 +3040,7 @@
           "SDK"
         ],
         "summary": "Resolves the destination context of a short link opened directly by an installed app.",
-        "description": "Called when an installed application is opened via a Universal Link or App Link. Accepts the short URL delivered by the operating system, looks up the link, evaluates routing rules for the platform, and answers with the target deeplink_path and link parameters. It records nothing: the SDK reports the open as a link_open event through /v1/events. Rate limited per install_id, or per caller network when install_id is absent.",
+        "description": "Called when an installed application is opened via a Universal Link or App Link. Accepts the short URL delivered by the operating system, looks up the link, evaluates routing rules for the platform, and answers with the target deeplink_path and link parameters. It records nothing: the SDK reports the open as a link_open event through /v1/events. Two limits apply: a bucket per install_id (60 calls, refilled at 30 a minute; without an install_id, 30 calls a minute per caller network), and 600 calls a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:LinkResolvePerNetworkPerMinute, 0 = off). One of 30 calls of a network can name a slug that does not exist (20 of 600), and the link_open events of /v1/events count too. After these, each call of the network is refused until the minute is over. The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares it across all its users and has to raise it. With 0, each person who has an SDK key can test any number of slugs. Each refusal is a 429 with Retry-After.",
         "operationId": "ResolveLinkContext",
         "requestBody": {
           "content": {
@@ -3112,7 +3112,7 @@
           "SDK"
         ],
         "summary": "Records a batch of client events, link opens included.",
-        "description": "Batched, at most 100 events per request. The link_open event is what makes a direct open through a verified Universal or App Link measurable at all: the operating system opens the application without any request reaching the engine, so without this report the most successful campaigns are the most under-counted. A link_open whose URL resolves to one of the caller's links creates a direct_open attribution with confidence 1.00. Each event counts against two limits: a bucket per install_id (120 events, refilled at 60 a minute), and 6,000 events a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:EventsPerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing is stored, and each event counts as rejected. A link_open on a link of a domain whose own consent mode is off is rejected too, also when the link is switched off or expired.",
+        "description": "Batched, at most 100 events per request. The link_open event is what makes a direct open through a verified Universal or App Link measurable at all: the operating system opens the application without any request reaching the engine, so without this report the most successful campaigns are the most under-counted. A link_open whose URL resolves to one of the caller's links creates a direct_open attribution with confidence 1.00. Each event counts against two limits: a bucket per install_id (120 events, refilled at 60 a minute), and 6,000 events a minute per tenant and caller network (/24 or /48) by default (Kyberware:RateLimits:EventsPerNetworkPerMinute, 0 = off). The network limit applies only to public caller addresses. A server that relays SDK calls from one address shares that budget across all its users and has to raise or switch off the limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing is stored, and each event counts as rejected. A link_open with a URL on a domain of the tenant whose own consent mode is off is rejected too, whatever the path is. An event with the character U+0000 in its name or its properties is rejected. A link_open whose slug does not exist counts for the limit of /v1/resolve-link. When a network has named too many of them, a link_open of this network makes no attribution until the minute is over. The event is stored as usual, and the answer does not change.",
         "operationId": "RecordSdkEvents",
         "requestBody": {
           "content": {
@@ -4868,7 +4868,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "Human readable name, so a key can be identified without revealing it."
+            "description": "Display name: 1 to 200 characters, without control characters. It identifies the key without its secret."
           },
           "role": {
             "type": "string",
@@ -5417,7 +5417,7 @@
         "properties": {
           "install_id": {
             "type": "string",
-            "description": "Installation the events belong to."
+            "description": "Installation the events belong to. The rule is the same as on `/v1/resolve`."
           },
           "platform": {
             "type": [
@@ -5458,7 +5458,7 @@
               "null",
               "string"
             ],
-            "description": "Name of a conversion or custom event, for example `purchase`."
+            "description": "Name of a conversion or custom event, for example `purchase`. Only the first 128 characters are\r\n            stored."
           },
           "url": {
             "type": [
@@ -5850,7 +5850,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "Template name, unique within the tenant by convention rather than by constraint."
+            "description": "Display name: 1 to 200 characters, without control characters. Two templates can have the same name."
           },
           "utm": {
             "type": "object",
@@ -6581,7 +6581,7 @@
               "null",
               "string"
             ],
-            "description": "Identifier the SDK generated and persisted for this installation, if available."
+            "description": "Identifier the SDK generated and persisted for this installation, if available. The rule is the same as\r\n            on `/v1/resolve`."
           },
           "platform": {
             "type": [
@@ -6609,7 +6609,7 @@
         "properties": {
           "install_id": {
             "type": "string",
-            "description": "Identifier the SDK generated and persisted for this installation. Deduplication and\r\n            replay protection key off it."
+            "description": "Identifier the SDK generated and persisted for this installation. Deduplication and\r\n            replay protection key off it. By default 1 to 128 characters, without white space, control characters and\r\n            slashes, and not `.` or `..`."
           },
           "platform": {
             "type": "string",

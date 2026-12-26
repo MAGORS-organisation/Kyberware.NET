@@ -27,6 +27,12 @@ public sealed partial class ValkeyRateLimitStore
     internal const string KeyPrefix = "kyberware:rl:";
     internal const string BanKeyPrefix = "kyberware:rl:ban:";
 
+    /// <summary>
+    /// Longest wait for one answer. The client of the control plane itself waits 5 s, so that a message to the edge nodes
+    /// arrives, and a request must not wait for that long only to be counted.
+    /// </summary>
+    private static readonly TimeSpan LongestWait = TimeSpan.FromMilliseconds(500);
+
     private static readonly TimeSpan FailureBackoff = TimeSpan.FromSeconds(5);
 
     private const string FixedWindowScript = """
@@ -198,7 +204,7 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            RedisValue value = await db.StringGetAsync(KeyPrefix + partitionKey).ConfigureAwait(false);
+            RedisValue value = await db.StringGetAsync(KeyPrefix + partitionKey).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
 
             if (value.IsNullOrEmpty)
             {
@@ -279,7 +285,7 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            RedisValue value = await db.StringGetAsync(BanKeyPrefix + partitionKey).ConfigureAwait(false);
+            RedisValue value = await db.StringGetAsync(BanKeyPrefix + partitionKey).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
             return !value.IsNull;
         }
         catch (Exception ex)
@@ -305,7 +311,7 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            _ = await db.StringSetAsync(BanKeyPrefix + partitionKey, "1", duration).ConfigureAwait(false);
+            _ = await db.StringSetAsync(BanKeyPrefix + partitionKey, "1", duration).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -327,7 +333,7 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            RedisResult raw = await db.ScriptEvaluateAsync(script, [fullKey], arguments).ConfigureAwait(false);
+            RedisResult raw = await db.ScriptEvaluateAsync(script, [fullKey], arguments).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
             return ParseDecision(raw);
         }
         catch (Exception ex)
@@ -371,9 +377,15 @@ public sealed partial class ValkeyRateLimitStore
     /// </remarks>
     private void TripBackoff(Exception ex)
     {
-        long nextAttempt = _timeProvider.GetUtcNow().Add(FailureBackoff).UtcTicks;
-        Interlocked.Exchange(ref _backoffUntilTicks, nextAttempt);
-        ValkeyFallbackActive(_logger, ex);
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        long before = Interlocked.Exchange(ref _backoffUntilTicks, now.Add(FailureBackoff).UtcTicks);
+
+        // When Valkey hangs, all requests of half a second fail together, and a visit asks two questions. One line is
+        // enough for them.
+        if (before <= now.UtcTicks)
+        {
+            ValkeyFallbackActive(_logger, ex);
+        }
     }
 
     [LoggerMessage(
