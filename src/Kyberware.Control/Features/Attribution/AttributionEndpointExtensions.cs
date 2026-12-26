@@ -102,12 +102,12 @@ public static class AttributionEndpointExtensions
                 + "event through /v1/events. Two limits apply: a bucket per install_id (60 calls, refilled at 30 a "
                 + "minute; without an install_id, 30 calls a minute per caller network), and 600 calls a minute per "
                 + "tenant and caller network (/24 or /48) by default "
-                + "(Kyberware:RateLimits:LinkResolvePerNetworkPerMinute, 0 = off). One of 30 calls of a network can name "
-                + "a slug that does not exist (20 of 600), and the link_open events of /v1/events count too. After these, "
-                + "each call of the network is refused until the minute is over. The network limit applies only to public "
-                + "caller addresses. A server that relays SDK calls from one address shares it across all its users and "
-                + "has to raise it. With 0, each person who has an SDK key can test any number of slugs. Each refusal is "
-                + "a 429 with Retry-After.")
+                + "(Kyberware:RateLimits:LinkResolvePerNetworkPerMinute, 0 = off). For each 30 calls of this limit, a "
+                + "network can name one slug that does not exist (20 for 600). The same slug counts once, and the link_open "
+                + "events of /v1/events count too. After these, each call of the network is refused until the minute is "
+                + "over. The network limit applies only to public caller addresses. A server that relays SDK calls from one "
+                + "address shares it across all its users and has to raise it. With 0, each person who has an SDK key can "
+                + "test any number of slugs. Each refusal is a 429 with Retry-After.")
             .Accepts<ResolveLinkRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
@@ -781,7 +781,7 @@ public static class AttributionEndpointExtensions
         // off gives the same answer for each slug. The budget is asked for once more, again for each slug.
         if (limitsNetwork
             && domain is { IsActive: true }
-            && !await limiters.MayTellAsync(networkKey, slugExists: found is not null, cancellationToken))
+            && !await limiters.MayTellAsync(networkKey, reported, exists: found is not null, cancellationToken))
         {
             return RefuseNetwork(retryAfter: null);
         }

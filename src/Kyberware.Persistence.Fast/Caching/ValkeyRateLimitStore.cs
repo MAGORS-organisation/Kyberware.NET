@@ -56,6 +56,19 @@ public sealed partial class ValkeyRateLimitStore
         return { 1, math.max(0, limit - updated), math.max(0, pttl) }
         """;
 
+    private const string DistinctWindowScript = """
+        local limit = tonumber(ARGV[1])
+        local current = redis.call('SCARD', KEYS[1])
+        if current >= limit then
+          return { 0, 0, math.max(1000, redis.call('PTTL', KEYS[1])) }
+        end
+        if ARGV[3] ~= '' then
+          current = current + redis.call('SADD', KEYS[1], ARGV[3])
+          if redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
+        end
+        return { 1, limit - current, 0 }
+        """;
+
     private const string SlidingWindowScript = """
         local t = redis.call('TIME')
         local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -181,6 +194,30 @@ public sealed partial class ValkeyRateLimitStore
             FixedWindowScript,
             KeyPrefix + partitionKey,
             [permitLimit, windowMs, cost],
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Attempts to count a value in a distributed fixed window that counts each value once. Without a value, it only asks
+    /// whether the window has room.
+    /// </summary>
+    public ValueTask<ValkeyRateLimitDecision?> TryAcquireDistinctAsync(
+        string partitionKey,
+        int permitLimit,
+        TimeSpan window,
+        string? value,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(partitionKey);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(permitLimit);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+
+        long windowMs = Math.Max(1, (long)Math.Ceiling(window.TotalMilliseconds));
+
+        return EvaluateScriptAsync(
+            DistinctWindowScript,
+            KeyPrefix + partitionKey,
+            [permitLimit, windowMs, value ?? string.Empty],
             cancellationToken);
     }
 

@@ -3,9 +3,12 @@ using System.Threading.RateLimiting;
 using Kyberware.Control.Features.Attribution;
 using Kyberware.Persistence.Fast.Caching;
 using Kyberware.UnitTests.Crypto;
+using Kyberware.UnitTests.Persistence;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+
+using StackExchange.Redis;
 
 using Xunit;
 
@@ -54,14 +57,14 @@ public sealed class SdkNetworkRateLimitTests
         for (int i = 0; i < 3; i++)
         {
             // A slug that exists costs nothing.
-            Assert.True(await limiters.MayTellAsync(NetworkA, slugExists: true, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link("campaign"), exists: true, Ct));
             Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
-            Assert.True(await limiters.MayTellAsync(NetworkA, slugExists: false, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), exists: false, Ct));
         }
 
         // A call that passed the check before the others were charged gets no answer either, whether its slug exists or not.
-        Assert.False(await limiters.MayTellAsync(NetworkA, slugExists: false, Ct));
-        Assert.False(await limiters.MayTellAsync(NetworkA, slugExists: true, Ct));
+        Assert.False(await limiters.MayTellAsync(NetworkA, Link("guess-3"), exists: false, Ct));
+        Assert.False(await limiters.MayTellAsync(NetworkA, Link("campaign"), exists: true, Ct));
         Assert.True(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
         Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkB, Ct));
 
@@ -83,9 +86,58 @@ public sealed class SdkNetworkRateLimitTests
             using RateLimitLease lease = await limiters.AcquireLinkResolveFromNetworkAsync(NetworkA, Ct);
             Assert.True(lease.IsAcquired);
             Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
-            Assert.True(await limiters.MayTellAsync(NetworkA, slugExists: false, Ct));
-            Assert.True(await limiters.MayTellAsync(NetworkA, slugExists: true, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), exists: false, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link("campaign"), exists: true, Ct));
         }
+    }
+
+    /// <summary>
+    /// An app asks for the link and reports the open too, and many people can tap the same deleted link. This is no guessing,
+    /// and only the first look-up costs the network something.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSameUnknownSlug_IsChargedOnce(bool withValkey)
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 60 }, withValkey);
+
+        for (int i = 0; i < 100; i++)
+        {
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link("deleted"), exists: false, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkB, Link("deleted"), exists: false, Ct));
+        }
+
+        // The same slug on another domain is another short link.
+        Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
+        Assert.True(await limiters.MayTellAsync(NetworkA, new ReportedLink("other.example.com", "deleted"), exists: false, Ct));
+        Assert.True(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
+        Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkB, Ct));
+
+        // After that, the network learns nothing, also about a slug that it paid for.
+        Assert.False(await limiters.MayTellAsync(NetworkA, Link("deleted"), exists: false, Ct));
+    }
+
+    /// <summary>
+    /// The answers of Valkey come after all of these calls started. If the question and the charge were two steps, each call
+    /// would pass the question, and the last slug would be found.
+    /// </summary>
+    [Fact]
+    public async Task SlugsOfTheSameMoment_GetNoMoreAnswersThanOneAfterTheOther()
+    {
+        (IConnectionMultiplexer redis, ValkeyRateLimitStoreTests.MockRedisState valkey) = MockRedis.Create();
+        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 60 }, redis);
+        valkey.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Task<bool>[] calls =
+        [
+            .. Enumerable.Range(0, 3).Select(i => limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), exists: false, Ct).AsTask()),
+            limiters.MayTellAsync(NetworkA, Link("campaign"), exists: true, Ct).AsTask(),
+        ];
+        valkey.Hold.SetResult();
+        bool[] answers = await Task.WhenAll(calls);
+
+        Assert.Equal([true, true, false, false], answers);
     }
 
     [Fact]
@@ -164,12 +216,17 @@ public sealed class SdkNetworkRateLimitTests
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static AttributionRateLimiters Limiters(AttributionRateLimitOptions options, bool withValkey = false) => new(
+    private static ReportedLink Link(string slug) => new("go.example.com", slug);
+
+    private static AttributionRateLimiters Limiters(AttributionRateLimitOptions options, bool withValkey = false) =>
+        Limiters(options, withValkey ? MockRedis.Create().Multiplexer : null);
+
+    private static AttributionRateLimiters Limiters(AttributionRateLimitOptions options, IConnectionMultiplexer? redis) => new(
         Options.Create(options),
-        withValkey
-            ? new ValkeyRateLimitStore(
+        redis is null
+            ? null
+            : new ValkeyRateLimitStore(
                 new CryptoTestClock(new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero)),
                 NullLogger<ValkeyRateLimitStore>.Instance,
-                MockRedis.Create().Multiplexer)
-            : null);
+                redis));
 }

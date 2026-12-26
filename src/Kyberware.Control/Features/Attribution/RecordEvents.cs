@@ -328,7 +328,7 @@ public sealed partial class RecordEvents
                 // After the look-up, because batches that arrive together would all pass a question before it.
                 guessingIsBlocked = guessingIsBlocked
                     || (limitedNetwork is not null
-                        && !await _limiters.MayTellAsync(limitedNetwork, slugExists: link is not null, cancellationToken));
+                        && !await _limiters.MayTellAsync(limitedNetwork, reported, exists: link is not null, cancellationToken));
 
                 found = (link is not null && link.TenantId == caller.TenantId ? link : null, !guessingIsBlocked);
                 links[reported] = found;

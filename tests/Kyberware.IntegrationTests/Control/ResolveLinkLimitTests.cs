@@ -60,6 +60,30 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
     }
 
     /// <summary>
+    /// An app that asks for the link and reports the open names the slug two times, and many people of a mobile network can
+    /// tap the same deleted link. This is no guessing.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ManyPeopleWhoTapTheSameDeletedLink_CostTheirNetworkOneSlug()
+    {
+        // 60 / 30 = 2 unknown slugs.
+        (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 60);
+        string deleted = $"https://{host}/deleted";
+        string campaign = $"https://{host}/campaign";
+
+        for (int i = 0; i < 15; i++)
+        {
+            string installId = $"install-{i}";
+            Assert.Equal([HttpStatusCode.OK], await AskAsync(client, key, 1, _ => (deleted, installId)));
+            Assert.Equal((1, 0), await SendOpensAsync(client, key, installId, deleted));
+        }
+
+        Assert.Equal([HttpStatusCode.OK], await AskAsync(client, key, 1, _ => (campaign, "install")));
+        Assert.Equal((1, 0), await SendOpensAsync(client, key, "install", campaign));
+        Assert.True(await IsMatchedAsync(client, key, "install"));
+    }
+
+    /// <summary>
     /// An open of a slug that exists makes a match, and <c>/v1/resolve</c> can tell the match to the client. So a batch of
     /// opens is a test of slugs too, and it has the same budget. The event itself keeps its link for the statistics.
     /// </summary>
@@ -71,13 +95,13 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         // 300 / 30 = 10 unknown slugs.
         (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 300);
 
-        Assert.Equal((100, 0), await SendOpensAsync(client, key, host, "install", campaignAt: position));
+        Assert.Equal((100, 0), await SendOpensAsync(client, key, "install", Guesses(host, campaignAt: position)));
         Assert.Equal(found, await IsMatchedAsync(client, key, "install"));
         Assert.Equal((1L, 1L, found ? 1L : 0L), await CountAsync());
 
         // The guesses of the batch closed this route too, and a new installation in the next batch finds nothing.
         Assert.Equal([HttpStatusCode.TooManyRequests], await AskAsync(client, key, 1, _ => ($"https://{host}/campaign", "install-2")));
-        Assert.Equal((100, 0), await SendOpensAsync(client, key, host, "install-2", campaignAt: 0));
+        Assert.Equal((100, 0), await SendOpensAsync(client, key, "install-2", Guesses(host, campaignAt: 0)));
         Assert.False(await IsMatchedAsync(client, key, "install-2"));
         Assert.Equal((2L, 2L, found ? 1L : 0L), await CountAsync());
 
@@ -120,7 +144,7 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         List<HttpStatusCode> answers = await AskAsync(client, key, 40, i => ($"https://{host}/guess-{i}", $"install-{i}"));
 
         Assert.All(answers, static answer => Assert.Equal(HttpStatusCode.OK, answer));
-        Assert.Equal((100, 0), await SendOpensAsync(client, key, host, "install", campaignAt: 99));
+        Assert.Equal((100, 0), await SendOpensAsync(client, key, "install", Guesses(host, campaignAt: 99)));
         Assert.True(await IsMatchedAsync(client, key, "install"));
 
         // The same calls from a public address. The addresses for documentation, for example 203.0.113.7, are not public.
@@ -155,12 +179,15 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         return answers;
     }
 
-    /// <summary>Reports 100 opens in one batch: one of a slug that exists, and the others of slugs that do not.</summary>
+    /// <summary>The URLs of a full batch: one of a slug that exists, and the others of slugs that do not.</summary>
+    private static string[] Guesses(string host, int campaignAt) =>
+        [.. Enumerable.Range(0, EventBatchDto.MaxEventsPerBatch).Select(i => $"https://{host}/{(i == campaignAt ? "campaign" : "guess-" + i)}")];
+
+    /// <summary>Reports an open of each URL, in one batch.</summary>
     private static async Task<(int Accepted, int Rejected)> SendOpensAsync(
-        HttpClient client, ControlCredentials key, string host, string installId, int campaignAt)
+        HttpClient client, ControlCredentials key, string installId, params string[] urls)
     {
-        string opens = string.Join(", ", Enumerable.Range(0, EventBatchDto.MaxEventsPerBatch).Select(i =>
-            $$"""{"type": "link_open", "url": "https://{{host}}/{{(i == campaignAt ? "campaign" : "guess-" + i)}}"}"""));
+        string opens = string.Join(", ", urls.Select(static url => $$"""{"type": "link_open", "url": "{{url}}"}"""));
         using HttpResponseMessage response = await key.PostRawAsync(
             client, "/v1/events", $$"""{"install_id": "{{installId}}", "platform": "ios", "events": [{{opens}}]}""", Ct);
         using JsonDocument counters = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));

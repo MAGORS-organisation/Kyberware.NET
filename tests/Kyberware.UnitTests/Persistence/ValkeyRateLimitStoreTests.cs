@@ -318,6 +318,7 @@ public sealed class ValkeyRateLimitStoreTests
 
         public ConcurrentDictionary<string, long> Counters { get; } = new(StringComparer.Ordinal);
         public ConcurrentDictionary<string, string> Strings { get; } = new(StringComparer.Ordinal);
+        public ConcurrentDictionary<string, HashSet<string>> Sets { get; } = new(StringComparer.Ordinal);
 
         public int NextCall() => Interlocked.Increment(ref _calls);
     }
@@ -413,8 +414,27 @@ public sealed class ValkeyRateLimitStoreTests
                     return Task.FromResult(DecisionResult(1, next, 0));
                 }
 
-                // FixedWindow & SlidingWindow: ARGV[1]=limit, ARGV[last]=cost
                 long limit = (long)values[0];
+
+                if (script.Contains("SADD", StringComparison.Ordinal))
+                {
+                    // Distinct values: ARGV[1]=limit, ARGV[3]=value
+                    HashSet<string> named = State.Sets.GetOrAdd(key, static _ => new(StringComparer.Ordinal));
+
+                    lock (named)
+                    {
+                        bool hasRoom = named.Count < limit;
+
+                        if (hasRoom && values[2].HasValue && !values[2].IsNullOrEmpty)
+                        {
+                            _ = named.Add(values[2].ToString());
+                        }
+
+                        return Task.FromResult(DecisionResult(hasRoom ? 1 : 0, limit - named.Count, 5000));
+                    }
+                }
+
+                // FixedWindow & SlidingWindow: ARGV[1]=limit, ARGV[last]=cost
                 long windowCost = (long)values[^1];
                 long current = State.Counters.GetOrAdd(key, 0L);
                 if (current + windowCost > limit)

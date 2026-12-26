@@ -202,13 +202,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     request as queued for a short time.
 - **Control plane (`kyberware-control`), `POST /v1/resolve-link`:** one caller network can call this route 600
   times per minute for each tenant. Before, a client that sent a new `install_id` with each call had no limit.
-  When a network asks in one minute for 20 slugs that do not exist, each further call of this route gets HTTP
-  `429` until the minute is over. The limits do not apply to private addresses.
+  In one minute, a network can ask for 20 different slugs that do not exist. After that, each further call of this
+  route gets HTTP `429` until the minute is over. The limits do not apply to private addresses.
   - The `link_open` events of `POST /v1/events` count for the same 20 slugs, because an app can read the match of an
-    open with `/v1/resolve`. After 20 slugs, the control plane makes no `direct_open` attribution from a `link_open`
-    of this network until the minute is over. It stores the event with its short link as usual, and the answer to the
-    app does not change. The metric `kyberware.attribution.rejected` counts such a batch with the outcome
-    `network_rate_limited`.
+    open with `/v1/resolve`. A slug counts once in a minute, also when many people of the network tap the same deleted
+    short link.
+  - After 20 slugs, the control plane makes no `direct_open` attribution from a `link_open` of this network until the
+    minute is over. It stores the event with its short link as usual, and the answer to the app does not change. The
+    metric `kyberware.attribution.rejected` counts each such batch with the outcome `network_rate_limited`.
 - **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
   exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The

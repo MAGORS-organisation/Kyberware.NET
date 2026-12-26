@@ -176,8 +176,8 @@ public sealed class RecordEventsConsentTests : IDisposable
         AddLink(77, "open", domain: null);
         _store.DuringLookUp = async () =>
         {
-            Assert.True(await _limiters.MayTellAsync("a", slugExists: false, TestContext.Current.CancellationToken));
-            Assert.True(await _limiters.MayTellAsync("a", slugExists: false, TestContext.Current.CancellationToken));
+            Assert.True(await _limiters.MayTellAsync("a", new("go.example.com", "guess-1"), exists: false, TestContext.Current.CancellationToken));
+            Assert.True(await _limiters.MayTellAsync("a", new("go.example.com", "guess-2"), exists: false, TestContext.Current.CancellationToken));
         };
 
         EventBatchOutcome outcome = await RecordFromAsync("a", Open("open"));
@@ -200,6 +200,21 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Equal(new EventBatchOutcome(Accepted: 6, Rejected: 0, DirectOpenAttributed: true), outcome);
         Assert.Equal([null, 77L, null, null, 78L, 77L], _writer.Events.Select(static stored => stored.LinkId));
         Assert.Equal(77L, Assert.Single(_store.Attributions).LinkId);
+    }
+
+    /// <summary>Many people of one network can tap the same deleted link, and the opens of the good links still make a match.</summary>
+    [Fact]
+    public async Task Record_TheSameUnknownSlugInManyBatches_CostsTheNetworkOneSlug()
+    {
+        AddLink(77, "open", domain: null);
+
+        for (int i = 0; i < 10; i++)
+        {
+            Assert.Equal(new EventBatchOutcome(Accepted: 1, Rejected: 0, DirectOpenAttributed: false), await RecordFromAsync("a", Open("deleted")));
+        }
+
+        Assert.True((await RecordFromAsync("a", Open("open"))).DirectOpenAttributed);
+        Assert.Empty(_metrics.Outcomes);
     }
 
     [Fact]

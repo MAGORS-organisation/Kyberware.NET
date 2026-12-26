@@ -6,6 +6,7 @@ using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Primitives;
 using Kyberware.Persistence.Fast.Caching;
 
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 
 namespace Kyberware.Control.Features.Attribution;
@@ -60,8 +61,8 @@ public sealed class AttributionRateLimiters : IDisposable
     private readonly PartitionedRateLimiter<string> _resolveNetwork;
     private readonly PartitionedRateLimiter<string> _eventsNetwork;
     private readonly PartitionedRateLimiter<string> _linkResolveNetwork;
-    private readonly PartitionedRateLimiter<string> _unknownSlugs;
     private readonly int _unknownSlugLimit;
+    private readonly MemoryCache _unknownSlugs = new(new MemoryCacheOptions());
     private readonly int _eventsNetworkLimit;
     private readonly ValkeyRateLimitStore? _distributedStore;
     private bool _disposed;
@@ -162,7 +163,6 @@ public sealed class AttributionRateLimiters : IDisposable
         _unknownSlugLimit = limits.LinkResolvePerNetworkPerMinute <= 0
             ? 0
             : Math.Max(1, limits.LinkResolvePerNetworkPerMinute / AttributionRateLimitOptions.LinkResolvesPerUnknownSlug);
-        _unknownSlugs = PerNetworkPerMinute(UnknownSlugPrefix, _unknownSlugLimit, distributedStore);
     }
 
     /// <summary>Whether the per-network limits apply to a caller address.</summary>
@@ -256,28 +256,72 @@ public sealed class AttributionRateLimiters : IDisposable
     /// <c>/v1/resolve-link</c> and the opens in <c>/v1/events</c> share the budget. It is asked for also when a slug exists: a
     /// refusal only of the unknown ones would say which slugs exist.
     /// </remarks>
-    public ValueTask<bool> IsSlugGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken) =>
-        IsSpentAsync(_unknownSlugs, UnknownSlugPrefix, _unknownSlugLimit, callerKey, cancellationToken);
+    public async ValueTask<bool> IsSlugGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken) =>
+        !await HasRoomForAsync(callerKey, unknownSlug: null, cancellationToken);
 
     /// <summary>Whether a client may see an effect of the look-up of a slug. A slug that does not exist is charged.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
-    /// <param name="slugExists">Whether a link has the slug.</param>
+    /// <param name="link">The host and the slug that were looked up.</param>
+    /// <param name="exists">Whether a link has the slug.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="false"/> when the budget of the current minute was spent before.</returns>
     /// <remarks>
+    /// <para>
     /// Asked after each look-up. Requests that arrive together all pass <see cref="IsSlugGuessingBlockedAsync"/> before the
     /// first of them is charged.
+    /// </para>
+    /// <para>
+    /// A slug costs the network something only once in a minute. An app calls <c>/v1/resolve-link</c> and reports the open
+    /// too, and many people can tap the same deleted link. Otherwise one such link would spend the budget of their whole
+    /// network. A client that guesses learns nothing from the same slug again.
+    /// </para>
     /// </remarks>
-    public async ValueTask<bool> MayTellAsync(string callerKey, bool slugExists, CancellationToken cancellationToken)
+    public ValueTask<bool> MayTellAsync(string callerKey, ReportedLink link, bool exists, CancellationToken cancellationToken) =>
+        HasRoomForAsync(callerKey, exists ? null : string.Concat(link.Host, "/", link.Slug), cancellationToken);
+
+    /// <summary>Whether the budget for unknown slugs has room. An unknown slug takes a place, if it has none yet.</summary>
+    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
+    /// <param name="unknownSlug">The host and the slug, or <see langword="null"/> to take no place.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="false"/> when the budget of the current minute was spent before.</returns>
+    /// <remarks>
+    /// The question and the charge are one step. Otherwise, slugs of the same moment would pass between them. When the budget
+    /// is spent, the step is the same for each slug, so the time of the answer does not tell a slug either.
+    /// </remarks>
+    private async ValueTask<bool> HasRoomForAsync(string callerKey, string? unknownSlug, CancellationToken cancellationToken)
     {
-        if (slugExists)
+        if (_unknownSlugLimit == 0)
         {
-            return !await IsSlugGuessingBlockedAsync(callerKey, cancellationToken);
+            return true;
         }
 
-        using RateLimitLease lease = await _unknownSlugs.AcquireAsync(callerKey, 1, cancellationToken);
+        TimeSpan window = TimeSpan.FromMinutes(1);
 
-        return lease.IsAcquired;
+        if (_distributedStore is not null
+            && await _distributedStore.TryAcquireDistinctAsync(
+                UnknownSlugPrefix + callerKey, _unknownSlugLimit, window, unknownSlug, cancellationToken) is { } decision)
+        {
+            return decision.IsAcquired;
+        }
+
+        // Without Valkey, each replica counts for itself.
+        lock (_unknownSlugs)
+        {
+            HashSet<string>? named = _unknownSlugs.Get<HashSet<string>>(callerKey);
+
+            if (named?.Count >= _unknownSlugLimit)
+            {
+                return false;
+            }
+
+            if (unknownSlug is not null)
+            {
+                named ??= _unknownSlugs.Set(callerKey, new HashSet<string>(StringComparer.Ordinal), window);
+                _ = named.Add(unknownSlug);
+            }
+
+            return true;
+        }
     }
 
     /// <summary>Takes one permit from the resolve limit of an installation.</summary>
@@ -314,35 +358,15 @@ public sealed class AttributionRateLimiters : IDisposable
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when the budget of the current window is spent.</returns>
-    public ValueTask<bool> IsClaimCodeGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken = default) =>
-        IsSpentAsync(_claimCodeFailures, ClaimCodeFailurePrefix, _claimCodeFailurePermitLimit, callerKey, cancellationToken);
-
-    /// <summary>Reads whether a budget is spent, without a charge: in Valkey, or in this replica without Valkey.</summary>
-    /// <param name="budget">The limiter that is charged.</param>
-    /// <param name="valkeyPrefix">Key prefix of this limiter in the shared Valkey store.</param>
-    /// <param name="limit">Permits of one window; 0 when the limit is switched off.</param>
-    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns><see langword="true"/> when no permit is left in the current window.</returns>
-    private async ValueTask<bool> IsSpentAsync(
-        PartitionedRateLimiter<string> budget,
-        string valkeyPrefix,
-        int limit,
-        string callerKey,
-        CancellationToken cancellationToken)
+    public async ValueTask<bool> IsClaimCodeGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken = default)
     {
-        if (limit <= 0)
+        if (_distributedStore is not null
+            && await _distributedStore.GetCounterAsync(ClaimCodeFailurePrefix + callerKey, cancellationToken) is { } used)
         {
-            return false;
+            return used >= _claimCodeFailurePermitLimit;
         }
 
-        if (_distributedStore is { IsAvailable: true }
-            && await _distributedStore.GetCounterAsync(valkeyPrefix + callerKey, cancellationToken) is { } used)
-        {
-            return used >= limit;
-        }
-
-        return budget.GetStatistics(callerKey) is { CurrentAvailablePermits: <= 0 };
+        return _claimCodeFailures.GetStatistics(callerKey) is { CurrentAvailablePermits: <= 0 };
     }
 
     /// <summary>Charges one wrong claim code to a caller (distributed via Valkey when available).</summary>
