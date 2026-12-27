@@ -76,6 +76,10 @@ When you change a check, show one time that it can fail. Two examples for a temp
    services, the expected answers (`before.json`), and the state of the containers or of the cluster.
 3. Run the same test on your computer with `--keep`. The installation then continues to run at `https://localhost:18443`. The
    last lines of the log say how to remove it.
+4. Make sure that the computer is not the reason. On a very busy computer, an edge node can need one minute to start. Then
+   `docker compose up -d` ends with `is unhealthy`, or the check `a visitor waits` fails. The log of the edge node has the time
+   in the line with `compiled its expressions in`. The normal time is less than 10 seconds (10000 ms). If it is much longer,
+   run the test again when the computer has less work.
 
 If somebody stops the test, for example with `kill -9`, the installation stays. Remove it before the next run:
 
