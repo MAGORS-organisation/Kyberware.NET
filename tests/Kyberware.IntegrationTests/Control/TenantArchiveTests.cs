@@ -270,6 +270,35 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
             campaign["routing_rules"]));
     }
 
+    /// <summary>An answer leaves out what the control plane cannot read. The archive must not, because its owner leaves with it.</summary>
+    [RequiresDockerFact]
+    public async Task OtherValuesThatNobodyCanRead_AreInTheArchiveAsTheyAreStored()
+    {
+        const string utm = """{"utm_source":7,"utm_medium":"email"}""";
+        const string og = """{"title":"A","video_url":"https://example.com/v"}""";
+        Fixture fixture = await SeedAsync("archive-values");
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE links SET utm = $1::jsonb, og_meta = $2::jsonb", [utm, og], Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "UPDATE campaigns SET utm = $1::jsonb WHERE name = 'Winter sale'",
+            [$$"""{"utm": {{utm}}, "og": {{og}}, "tags": "winter"}"""],
+            Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
+
+        JsonObject campaign = archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Winter sale");
+        Assert.All(
+            new[] { Assert.Single(archive["links.ndjson"]), campaign },
+            row =>
+            {
+                Assert.True(JsonNode.DeepEquals(JsonNode.Parse(utm), row["utm"]), row["utm"]?.ToJsonString());
+                Assert.True(JsonNode.DeepEquals(JsonNode.Parse(og), row["og"]), row["og"]?.ToJsonString());
+            });
+        Assert.Equal("winter", (string?)campaign["tags"]);
+    }
+
     [RequiresDockerFact]
     public async Task AConditionOfALaterRelease_IsInTheArchive_WithTheNamesOfTheApi()
     {

@@ -388,9 +388,15 @@ public static class ExportTenantData
         WriteNullableString(writer, "target_url", values.TargetUrl);
         WriteNullableString(writer, "deeplink_path", values.DeeplinkPath);
         WriteJson(writer, "routing_rules", CampaignStore.RulesForExport(campaign.Utm));
-        WriteJson(writer, "og", ControlJson.WriteOgMeta(values.Og));
-        WriteJson(writer, "utm", ControlJson.WriteStringMap(values.Utm));
-        WriteStringArray(writer, "tags", values.Tags);
+        WriteJson(writer, "og", CampaignStore.Unreadable<OgMeta>(campaign.Utm, "og") ?? ControlJson.WriteOgMeta(values.Og));
+        WriteJson(
+            writer,
+            "utm",
+            CampaignStore.Unreadable<Dictionary<string, string>>(campaign.Utm, "utm") ?? ControlJson.WriteStringMap(values.Utm));
+        WriteJson(
+            writer,
+            "tags",
+            CampaignStore.Unreadable<string[]>(campaign.Utm, "tags") ?? JsonSerializer.Serialize(values.Tags, KyberwareJson.Default));
         writer.WriteString("created_at", campaign.CreatedAt);
         writer.WriteEndObject();
     }
@@ -407,7 +413,7 @@ public static class ExportTenantData
         WriteNullableString(writer, "deeplink_path", link.DeeplinkPath);
         WriteJson(writer, "routing_rules", RulesOf(link));
         WriteJson(writer, "og", link.OgMeta);
-        WriteJson(writer, "utm", ControlJson.WriteStringMap(ControlJson.ReadStringMap(link.Utm)));
+        WriteJson(writer, "utm", ControlJson.CanReadUtm(link) ? ControlJson.WriteStringMap(ControlJson.ReadStringMap(link.Utm)) : link.Utm);
         WriteNullableGuid(writer, "campaign_id", link.CampaignId);
         WriteStringArray(writer, "tags", link.Tags);
         writer.WriteBoolean("is_active", link.IsActive);

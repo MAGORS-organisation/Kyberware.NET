@@ -53,10 +53,10 @@ public sealed class CampaignStore
         PageOrder.Descending("campaigns", (Campaign c) => c.CreatedAt, c => c.Id);
 
     /// <summary>
-    /// The format of a rule. A member that an answer would leave out is an error. A condition that this release does not know is
+    /// The format of a value. A member that an answer would leave out is an error. A condition that this release does not know is
     /// not left out (<see cref="RuleCondition.Unknown"/>).
     /// </summary>
-    private static readonly JsonSerializerOptions RuleFormat = new(KyberwareJson.Default)
+    private static readonly JsonSerializerOptions StrictFormat = new(KyberwareJson.Default)
     {
         UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
     };
@@ -259,6 +259,17 @@ public sealed class CampaignStore
             : asStored.ToJsonString();
     }
 
+    /// <summary>
+    /// A member of a stored campaign column that an answer cannot show, or only in part, for a copy of the data of the tenant.
+    /// </summary>
+    /// <typeparam name="T">The type of the member.</typeparam>
+    /// <param name="json">The stored document.</param>
+    /// <param name="member">The name of the member.</param>
+    /// <returns>The member as it is stored, or <see langword="null"/> when an answer has all of it.</returns>
+    public static string? Unreadable<T>(string? json, string member)
+        where T : class =>
+        Document(json)[member] is { } stored && Read<T>(stored, StrictFormat) is null ? stored.ToJsonString() : null;
+
     /// <summary>A text of a campaign: without white space at its ends, and absent when nothing is left.</summary>
     /// <param name="value">The text, or <see langword="null"/>.</param>
     /// <returns>The text, or <see langword="null"/>.</returns>
@@ -311,7 +322,7 @@ public sealed class CampaignStore
             }
         }
 
-        return Read<RoutingRule>(stored, RuleFormat);
+        return Read<RoutingRule>(stored, StrictFormat);
     }
 
     private static T? Read<T>(JsonNode? value, JsonSerializerOptions? options = null)

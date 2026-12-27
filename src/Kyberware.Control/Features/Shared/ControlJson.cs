@@ -90,7 +90,12 @@ internal static class ControlJson
     internal static bool CanRead(Link link) =>
         CanReadRoutingRules(link)
         && TryRead(link.OgMeta, KnownMembers.OgMeta, out _)
-        && TryRead(link.Utm, KnownMembers.DictionaryStringString, out _);
+        && CanReadUtm(link);
+
+    /// <summary>Whether this release can read the stored UTM parameters of a link.</summary>
+    /// <param name="link">The link.</param>
+    /// <returns><see langword="false"/> for example when a parameter has a number as its value.</returns>
+    internal static bool CanReadUtm(Link link) => TryRead(link.Utm, KnownMembers.DictionaryStringString, out _);
 
     /// <summary>Renders Open Graph metadata for the <c>links.og_meta</c> column.</summary>
     /// <param name="og">The metadata, or <see langword="null"/>.</param>
