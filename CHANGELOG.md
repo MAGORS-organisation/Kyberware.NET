@@ -706,6 +706,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   PostgreSQL (`docker compose up -d --wait postgres`). Before, the next command could fail when you ran it
   immediately, because a new database needs some seconds for its first start. If you have a script with these
   commands, add `--wait`. On a slow server, this wait can be too short. `README.md` says what to do then.
+- **Documentation (`README.md`), releases that you skip:** the procedures for an upgrade now say that you must also
+  do the steps of the releases between. The way back to `1.0.0-a1` now has the same warning as the one to
+  `1.0.0-a2`: the `migrate` service waits only 30 seconds for a running backup.
 
 <!-- manuals -->
 
