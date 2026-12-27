@@ -48,7 +48,10 @@ dependencyResolutionManagement {
 dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-a3") }
 ```
 
-Each computer that builds your app needs the folder, so add it to your version control.
+Each computer that builds your app needs the folder, so add it to your version control. With Git, first
+add the line `libs/kyberware/** -text` at the end of your `.gitattributes`. Without this line, Git for
+Windows changes the line ends of two files, and a build that verifies its dependencies stops. If your
+`.gitignore` has the line `*.aar` or `*.jar`, add the line `!libs/kyberware/**` below it.
 
 The release has a signature for the archive.
 [SECURITY.md](../../SECURITY.md#verifying-releases) says how to verify it.
