@@ -1,3 +1,5 @@
+using Kyberware.Persistence.Roles;
+
 using Microsoft.EntityFrameworkCore.Design;
 
 namespace Kyberware.Persistence;
@@ -48,6 +50,23 @@ public sealed class KyberwareDesignTimeDbContextFactory : IDesignTimeDbContextFa
                 Environment.GetEnvironmentVariable(ConfigurationEnvironmentVariable))
             ?? LocalDevelopmentConnection;
 
+        return CreateDbContext(
+            connectionString,
+            Environment.GetEnvironmentVariable(ServiceRoles.ControlVariable),
+            Environment.GetEnvironmentVariable(ServiceRoles.EdgeVariable),
+            Console.Out);
+    }
+
+    /// <summary>Opens the context that the migration bundle uses, with its settings.</summary>
+    /// <param name="connectionString">The connection of the role that owns the tables.</param>
+    /// <param name="controlLogin">The login of the control plane, or <see langword="null"/> when it uses the same role.</param>
+    /// <param name="edgeLogin">The login of the edge node, or <see langword="null"/> when it uses the same role.</param>
+    /// <param name="output">Receives what the bundle did with the roles.</param>
+    /// <returns>The context.</returns>
+    public static KyberwareDbContext CreateDbContext(string connectionString, string? controlLogin, string? edgeLogin, TextWriter output)
+    {
+        ServiceRoles roles = new(connectionString, controlLogin, edgeLogin, output);
+
         DbContextOptionsBuilder<KyberwareDbContext> builder = new();
         builder.UseNpgsql(
             connectionString,
@@ -57,6 +76,11 @@ public sealed class KyberwareDesignTimeDbContextFactory : IDesignTimeDbContextFa
                 npgsql.MigrationsHistoryTable(KyberwarePersistenceOptions.MigrationsHistoryTable);
                 npgsql.CommandTimeout(CommandTimeoutSeconds);
             });
+
+        // The hook of EF Core that runs after each migration run, also when no migration was pending. It has nothing to
+        // do with data here. The bundle calls the first one.
+        builder.UseSeeding((context, _) => roles.ApplyAsync(context, CancellationToken.None).GetAwaiter().GetResult());
+        builder.UseAsyncSeeding((context, _, token) => roles.ApplyAsync(context, token));
 
         // The model is built here, and building it evaluates nothing that needs a tenant: the query
         // filters only read ITenantContext when a query executes. A context that throws on the

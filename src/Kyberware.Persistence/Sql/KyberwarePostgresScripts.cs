@@ -200,15 +200,16 @@ internal static class KyberwarePostgresScripts
     /// Creates the partition maintenance used when pg_partman is unavailable:
     /// <c>kyberware_partitions_maintain()</c>, which does the work for either event stream, and the two
     /// per-table entry points <c>kyberware_click_events_maintain()</c> and
-    /// <c>kyberware_sdk_events_maintain()</c> that a cron entry or the maintenance worker calls.
+    /// <c>kyberware_sdk_events_maintain()</c> that a cron entry calls. The workers of the control plane do not own the
+    /// tables, so they call the functions of <see cref="KyberwarePartitionScripts"/>.
     /// </summary>
     /// <remarks>
     /// pg_partman is optional: it is not in a stock PostgreSQL image and a managed instance may
     /// refuse to install it. A partitioned table with no partitions rejects every insert, so
     /// "degrade gracefully" cannot mean "do nothing" — it has to mean both event streams still
     /// work. These functions pre-create the days ahead and drop the days past retention, which is
-    /// the whole of what pg_partman is asked to do here, and a cron entry or a hosted worker can
-    /// call them on the same daily schedule.
+    /// the whole of what pg_partman is asked to do here, and a cron entry can call them on the same
+    /// daily schedule.
     /// </remarks>
     internal const string CreateFallbackMaintenanceFunction = """
         CREATE OR REPLACE FUNCTION kyberware_partitions_maintain(
@@ -225,7 +226,7 @@ internal static class KyberwarePostgresScripts
             part_name      text;
             range_from     timestamptz;
             range_to       timestamptz;
-            stranded       bigint;
+            stranded       boolean;
             created        int := 0;
             victim         record;
         BEGIN
@@ -235,6 +236,11 @@ internal static class KyberwarePostgresScripts
 
             default_name := p_parent || '_default';
 
+            -- One call at a time, and none while a partition is dropped: each of them needs both the
+            -- parent and the default partition, and without an order they wait for each other. A writer
+            -- of events does not wait for this lock.
+            EXECUTE format('LOCK TABLE ONLY public.%I IN SHARE UPDATE EXCLUSIVE MODE', p_parent);
+
             IF to_regclass('public.' || quote_ident(default_name)) IS NULL THEN
                 EXECUTE format(
                     'CREATE TABLE public.%I PARTITION OF public.%I DEFAULT',
@@ -242,19 +248,27 @@ internal static class KyberwarePostgresScripts
                     p_parent);
             END IF;
 
-            -- The days to cover: yesterday through p_days_ahead, plus every day that already has
-            -- rows in the default partition. Rows land there whenever a day arrives before its
+            -- The days to cover: yesterday through p_days_ahead, plus every earlier day that already
+            -- has rows in the default partition. Rows land there whenever a day arrives before its
             -- partition exists (this function was not run for longer than p_days_ahead days), and
             -- PostgreSQL then refuses to create that day's partition while the rows stay where they
             -- are. Enumerating those days makes the function self-healing instead of wedging on
             -- the first of them forever.
+            --
+            -- The writer of an event sends its time, so a row can have any time. 'infinity' has no day,
+            -- and each day more makes the call slower. Therefore a call takes the earlier days only
+            -- since 1970 and at most 100 of them. The next call takes the next ones. A row of a later
+            -- day waits in the default partition until p_days_ahead reaches its day. The newest day
+            -- comes first, so that the next days never wait for the rows of earlier ones.
             FOR partition_day IN EXECUTE format(
-                'SELECT d::date FROM generate_series(%L::date, %L::date, interval ''1 day'') AS g(d) '
-                'UNION SELECT DISTINCT (occurred_at AT TIME ZONE ''UTC'')::date FROM public.%I '
-                'ORDER BY 1',
+                'SELECT d::date FROM generate_series(%1$L::date, %2$L::date, interval ''1 day'') AS g(d) '
+                'UNION (SELECT DISTINCT (occurred_at AT TIME ZONE ''UTC'')::date FROM public.%3$I '
+                       'WHERE occurred_at >= ''1970-01-01Z'' AND occurred_at < %4$L ORDER BY 1 DESC LIMIT 100) '
+                'ORDER BY 1 DESC',
                 today_utc - 1,
                 today_utc + p_days_ahead,
-                default_name)
+                default_name,
+                (today_utc - 1)::timestamp AT TIME ZONE 'UTC')
             LOOP
                 part_name := p_parent || '_p' || to_char(partition_day, 'YYYYMMDD');
 
@@ -266,14 +280,22 @@ internal static class KyberwarePostgresScripts
                 range_to   := (partition_day + 1)::timestamp AT TIME ZONE 'UTC';
 
                 EXECUTE format(
-                    'SELECT count(*) FROM public.%I WHERE occurred_at >= %L AND occurred_at < %L',
+                    'SELECT EXISTS (SELECT FROM public.%I WHERE occurred_at >= %L AND occurred_at < %L)',
                     default_name, range_from, range_to)
                    INTO stranded;
 
-                IF stranded > 0 THEN
+                -- The rows of a day can be many. Their move must not hold up the other days, and it must
+                -- not undo them when it ends with an error. Therefore the control plane, which passes no
+                -- retention, calls again and again until nothing is left, and the move of each day has a
+                -- call, thus a transaction, of its own. The daily job of an operator has one call for all.
+                EXIT WHEN stranded AND created > 0 AND p_retention_days IS NULL;
+
+                IF stranded THEN
                     -- Detach the default, create the day, move the day's rows over, attach again.
                     -- All of it is one transaction: a concurrent COPY into the parent waits on the
-                    -- lock and finds both tables in place when it proceeds.
+                    -- lock and finds both tables in place when it proceeds. A weaker lock is not enough:
+                    -- a statement that waits only for the default partition does not find the rows after
+                    -- the move, and an erasure would then leave them in the table.
                     EXECUTE format('ALTER TABLE public.%I DETACH PARTITION public.%I', p_parent, default_name);
                     EXECUTE format(
                         'CREATE TABLE public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)',
@@ -315,8 +337,9 @@ internal static class KyberwarePostgresScripts
 
         COMMENT ON FUNCTION kyberware_partitions_maintain(text, int, int) IS
             'Daily partition maintenance for click_events and sdk_events: creates partitions
-             p_days_ahead days ahead, adopts any day whose rows landed in the default partition,
-             and (unless p_retention_days is NULL) drops partitions older than p_retention_days.
+             p_days_ahead days ahead, adopts the earlier days since 1970 whose rows landed in the
+             default partition (at most 100 in one call), and (unless p_retention_days is NULL)
+             drops partitions older than p_retention_days.
              Called by the control plane retention job; the fallback when pg_partman is absent.';
 
         CREATE OR REPLACE FUNCTION kyberware_click_events_maintain(
@@ -400,10 +423,11 @@ internal static class KyberwarePostgresScripts
 
             IF partman_schema IS NULL THEN
                 RAISE WARNING
-                    'pg_partman is not installed, so click_events and sdk_events partitions will be '
-                    'maintained by kyberware_click_events_maintain(7, 180) and kyberware_sdk_events_maintain(7, 180) '
-                    'instead. Schedule both daily (cron, pg_cron or the Kyberware maintenance worker), or '
-                    'install pg_partman and re-run this migration to hand the tables over to it.';
+                    'pg_partman is not installed, so functions of Kyberware create and drop the partitions of '
+                    'click_events and sdk_events. The control plane calls them while its rollup and retention '
+                    'workers run. If they do not run, schedule kyberware_click_events_maintain(7, 180) and '
+                    'kyberware_sdk_events_maintain(7, 180) daily (cron or pg_cron) with the role that owns the '
+                    'tables, or install pg_partman and re-run this migration to hand the tables over to it.';
                 PERFORM kyberware_click_events_maintain(7, 180);
                 PERFORM kyberware_sdk_events_maintain(7, 180);
                 RETURN;

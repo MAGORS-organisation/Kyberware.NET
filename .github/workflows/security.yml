@@ -365,6 +365,10 @@ jobs:
           pg="$(openssl rand -hex 24)"; vk="$(openssl rand -hex 24)"; ms="$(openssl rand -base64 48 | tr -d '\n')"; es="$(openssl rand -base64 48 | tr -d '\n')"
           echo "::add-mask::$pg"; echo "::add-mask::$vk"; echo "::add-mask::$ms"; echo "::add-mask::$es"
           echo "POSTGRES_PASSWORD=$pg" >> "$GITHUB_ENV"
+          # The two services with roles of their own, as .env.example recommends.
+          cdb="$(openssl rand -hex 24)"; edb="$(openssl rand -hex 24)"; echo "::add-mask::$cdb"; echo "::add-mask::$edb"
+          { echo "KYBERWARE_CONTROL_DB_USER=kyberware_control"; echo "KYBERWARE_CONTROL_DB_PASSWORD=$cdb"
+            echo "KYBERWARE_EDGE_DB_USER=kyberware_edge"; echo "KYBERWARE_EDGE_DB_PASSWORD=$edb"; } >> "$GITHUB_ENV"
           echo "VALKEY_PASSWORD=$vk" >> "$GITHUB_ENV"
           echo "KYBERWARE_MASTER_SECRET=$ms" >> "$GITHUB_ENV"
           echo "KYBERWARE_EDGE_SECRET=$es" >> "$GITHUB_ENV"
@@ -378,6 +382,21 @@ jobs:
           curl -fsS http://127.0.0.1:8080/healthz && echo " edge healthy"
           curl -fsS http://127.0.0.1:8081/healthz && echo " control healthy"
           curl -fsS http://127.0.0.1:8081/readyz  && echo " control ready (DB reachable)"
+
+      - name: Each service has a database role of its own
+        run: |
+          set -euo pipefail
+          # The edge node signs in to PostgreSQL only when it needs it, and its readiness check does.
+          docker compose $COMPOSE_FILES exec -T kyberware-edge curl -s -o /dev/null http://127.0.0.1:8080/readyz
+          roles="$(docker compose $COMPOSE_FILES exec -T postgres psql -U kyberware -d kyberware -qAt \
+            -c "SELECT string_agg(DISTINCT usename, ' ') FROM pg_stat_activity WHERE application_name LIKE 'kyberware-%'")"
+          [ "$roles" = "kyberware_control kyberware_edge" ] || { echo "::error::the services are signed in as: $roles"; exit 1; }
+          for service in kyberware-edge kyberware-control; do
+            environment="$(docker compose $COMPOSE_FILES ps -q "$service" | xargs docker inspect -f '{{json .Config.Env}}')"
+            case "$environment" in
+              *"$POSTGRES_PASSWORD"*) echo "::error::$service has the password of the role that owns the tables"; exit 1 ;;
+            esac
+          done
 
       - name: ZAP baseline scan of the edge
         # Report-only on pull requests (a first run needs its findings reviewed and the rules file

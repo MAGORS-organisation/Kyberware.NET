@@ -33,7 +33,7 @@
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
   </ItemGroup>
 
-  <ItemGroup Label="Embedded DDL and rollup maintenance statements">
+  <ItemGroup Label="Embedded rollup and retention statements">
     <EmbeddedResource Include="Sql\*.sql">
       <LogicalName>Kyberware.Analytics.Postgres.Sql.%(Filename)%(Extension)</LogicalName>
     </EmbeddedResource>

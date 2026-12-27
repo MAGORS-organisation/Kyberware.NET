@@ -233,7 +233,7 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
         Guid otherDomainId = await TestSeed.DomainAsync(replica, otherTenantId, otherHost, cancellationToken: Ct);
         _ = await TestSeed.LinkAsync(replica, otherTenantId, otherDomainId, "all-links", "https://example.test/before", cancellationToken: Ct);
 
-        KyberwareTestHost<EdgeOptions> edge = StartEdge(settings => settings["ConnectionStrings:PostgresRead"] = replica.ConnectionString);
+        KyberwareTestHost<EdgeOptions> edge = StartEdge(settings => settings["ConnectionStrings:PostgresRead"] = replica.EdgeConnectionString);
         using HttpClient client = edge.CreateDirectClient();
         await ListensForChangesAsync(edge);
 

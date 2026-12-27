@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 
 using Kyberware.Cli.Infrastructure;
 
@@ -30,6 +31,23 @@ public sealed class CliServicesTests
         string text = await reader.ReadToEndAsync(TestContext.Current.CancellationToken);
 
         Assert.True(string.Equals(Key + "\r\n", text, StringComparison.Ordinal), "The key file did not read back as the key.");
+    }
+
+    /// <summary>
+    /// With HTTP/3, .NET listens for changes of the network as soon as a server offers it, as Caddy does. The end of the
+    /// program can then hang when a network interface comes or goes at this moment, for example because of Docker (#69).
+    /// </summary>
+    [Fact]
+    public void The_program_does_not_use_http3()
+    {
+        using JsonDocument configuration = JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "kyberware.runtimeconfig.json")));
+
+        Assert.True(
+            configuration.RootElement.GetProperty("runtimeOptions").GetProperty("configProperties")
+                .TryGetProperty("System.Net.SocketsHttpHandler.Http3Support", out JsonElement http3),
+            "The setting is not in the project file.");
+        Assert.Equal(JsonValueKind.False, http3.ValueKind);
     }
 
     [Fact]

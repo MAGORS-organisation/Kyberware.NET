@@ -4,7 +4,6 @@ using Kyberware.Crypto;
 using Kyberware.Domain.Crypto;
 using Kyberware.Domain.Serialization;
 
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 using Xunit;
@@ -32,7 +31,7 @@ public sealed class KeyRingTests
     }
 
     private static KeyRing Create(CryptoOptions options, CryptoTestClock clock) =>
-        new(Options.Create(options), clock, NullLogger<KeyRing>.Instance);
+        new(Options.Create(options), clock);
 
     /// <summary>A key as the operator writes it.</summary>
     private static SigningKeyOptions Configured(string kid, byte[] privateKey, DateTimeOffset? notAfter = null) => new()
@@ -175,22 +174,6 @@ public sealed class KeyRingTests
         Assert.DoesNotContain("webhook-key", Create(options, new CryptoTestClock(Now)).KeyIds);
     }
 
-    /// <summary>The other keys still work, and the service starts.</summary>
-    [Fact]
-    public void AKeyWhosePublicHalfCannotBeRead_IsLeftOut()
-    {
-        CryptoOptions options = OptionsFor();
-        SigningKeyOptions malformed = Configured("malformed", CryptoTestKeys.Primary);
-        malformed.Algorithm = SignatureAlgorithms.Ed25519;
-        malformed.PublicKey = Convert.ToBase64String([1, 2, 3]);
-        options.Keys.Add(malformed);
-
-        KeyRing ring = Create(options, new CryptoTestClock(Now));
-
-        Assert.Equal(ring.CurrentSigner.KeyId, Assert.Single(ring.KeyIds));
-        Assert.Empty(ring.GetJwks().Keys);
-    }
-
     [Fact]
     public void AKeyPastItsWindow_StopsBeingAccepted()
     {
@@ -217,8 +200,7 @@ public sealed class KeyRingTests
         CryptoTestClock clock = new(Now);
         IOptions<CryptoOptions> options = Options.Create(OptionsFor());
 
-        Assert.Throws<ArgumentNullException>(() => new KeyRing(null!, clock, NullLogger<KeyRing>.Instance));
-        Assert.Throws<ArgumentNullException>(() => new KeyRing(options, null!, NullLogger<KeyRing>.Instance));
-        Assert.Throws<ArgumentNullException>(() => new KeyRing(options, clock, null!));
+        Assert.Throws<ArgumentNullException>(() => new KeyRing(null!, clock));
+        Assert.Throws<ArgumentNullException>(() => new KeyRing(options, null!));
     }
 }

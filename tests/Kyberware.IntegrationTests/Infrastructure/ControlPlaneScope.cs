@@ -56,14 +56,21 @@ public sealed class ControlPlaneScope : IAsyncDisposable
     /// </param>
     /// <returns>The scope.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="database"/> is <see langword="null"/>.</exception>
-    public static ControlPlaneScope Open(TestDatabase database, Guid? tenantId = null)
-    {
-        ArgumentNullException.ThrowIfNull(database);
+    public static ControlPlaneScope Open(TestDatabase database, Guid? tenantId = null) =>
+        OpenAs((database ?? throw new ArgumentNullException(nameof(database))).ControlConnectionString, tenantId);
 
+    /// <summary>Opens the persistence stack with the role that owns the tables, for a test of the migrations.</summary>
+    /// <param name="database">The test database.</param>
+    /// <returns>The scope.</returns>
+    public static ControlPlaneScope OpenAsOwner(TestDatabase database) =>
+        OpenAs((database ?? throw new ArgumentNullException(nameof(database))).ConnectionString, tenantId: null);
+
+    private static ControlPlaneScope OpenAs(string connectionString, Guid? tenantId)
+    {
         IConfiguration configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>(StringComparer.Ordinal)
             {
-                ["ConnectionStrings:Postgres"] = database.ConnectionString,
+                ["ConnectionStrings:Postgres"] = connectionString,
             })
             .Build();
 

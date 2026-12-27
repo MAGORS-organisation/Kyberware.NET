@@ -7,6 +7,7 @@ Labels    kyberware.labels / kyberware.selectorLabels (release-wide) and the per
           kyberware.edge.*, kyberware.control.*, kyberware.migrate.* (component label added)
 Images    kyberware.image.edge, kyberware.image.control — repository:tag, tag defaulting to appVersion
 Secrets   kyberware.secretName (existingSecret or the rendered one), kyberware.migrate.secretName
+Database  kyberware.postgres.controlKey, .edgeKey — the key with the connection string of each service
 Accounts  kyberware.serviceAccountName, kyberware.migrate.serviceAccountName (hook-scoped)
 Config    kyberware.env — ONE environment entry from an ASP.NET Core configuration key:
             {{ include "kyberware.env" (dict "key" "Kyberware:Edge:Cache:L1Seconds" "value" 30) }}
@@ -192,13 +193,74 @@ pre-install,pre-upgrade
 {{- end -}}
 {{- end -}}
 
+{{/*
+Roles of the two services. Empty: the service uses the connection string above, thus the role that owns the tables.
+With the bundled PostgreSQL, postgres-roles-secret.yaml creates the two roles. A value can also be absent, for example
+with null in a values file. Without a default, `include` then returns the text "<no value>", which is not empty.
+*/}}
+{{- define "kyberware.postgres.controlConnectionString" -}}
+{{- if .Values.postgresql.enabled -}}
+{{- with .Values.postgresql.auth.controlPassword -}}
+{{- printf "Host=%s;Port=5432;Database=%s;Username=kyberware_control;Password=%s" (include "kyberware.postgresql.primaryHost" $) $.Values.postgresql.auth.database . -}}
+{{- end -}}
+{{- else -}}
+{{- default "" .Values.externalPostgres.controlConnectionString -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "kyberware.postgres.edgeConnectionString" -}}
+{{- if .Values.postgresql.enabled -}}
+{{- with .Values.postgresql.auth.edgePassword -}}
+{{- printf "Host=%s;Port=5432;Database=%s;Username=kyberware_edge;Password=%s" (include "kyberware.postgresql.primaryHost" $) $.Values.postgresql.auth.database . -}}
+{{- end -}}
+{{- else -}}
+{{- default "" .Values.externalPostgres.edgeConnectionString -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "kyberware.postgres.readConnectionString" -}}
 {{- if .Values.postgresql.enabled -}}
+{{- $auth := .Values.postgresql.auth -}}
 {{- with (include "kyberware.postgresql.readHost" .) -}}
-{{- printf "Host=%s;Port=5432;Database=%s;Username=%s;Password=%s" . $.Values.postgresql.auth.database $.Values.postgresql.auth.username $.Values.postgresql.auth.password -}}
+{{- printf "Host=%s;Port=5432;Database=%s;Username=%s;Password=%s" . $auth.database (ternary "kyberware_edge" $auth.username (not (empty $auth.edgePassword))) (default $auth.password $auth.edgePassword) -}}
 {{- end -}}
 {{- else -}}
 {{- .Values.externalPostgres.readConnectionString -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+kyberware.postgres.controlKey, kyberware.postgres.edgeKey — the key of the Secret from which a service gets its
+connection string. The chart cannot look into an existing Secret, so there the values name the keys. Without a name, a
+service gets the role that owns the tables. This must not happen silently when the values also have its own role.
+*/}}
+{{- define "kyberware.postgres.controlKey" -}}
+{{- $keys := .Values.secrets.keys -}}
+{{- $own := include "kyberware.postgres.controlConnectionString" . -}}
+{{- if .Values.secrets.existingSecret -}}
+{{- if and $own (not $keys.postgresControlConnectionString) -}}
+{{- fail "secrets.existingSecret is set, so the chart does not use externalPostgres.controlConnectionString or postgresql.auth.controlPassword: put this connection string into the Secret, and set secrets.keys.postgresControlConnectionString to the name of its key" -}}
+{{- end -}}
+{{- default $keys.postgresConnectionString $keys.postgresControlConnectionString -}}
+{{- else if $own -}}
+{{- default "postgres-control-connection-string" $keys.postgresControlConnectionString -}}
+{{- else -}}
+{{- $keys.postgresConnectionString -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "kyberware.postgres.edgeKey" -}}
+{{- $keys := .Values.secrets.keys -}}
+{{- $own := include "kyberware.postgres.edgeConnectionString" . -}}
+{{- if .Values.secrets.existingSecret -}}
+{{- if and $own (not $keys.postgresEdgeConnectionString) -}}
+{{- fail "secrets.existingSecret is set, so the chart does not use externalPostgres.edgeConnectionString or postgresql.auth.edgePassword: put this connection string into the Secret, and set secrets.keys.postgresEdgeConnectionString to the name of its key" -}}
+{{- end -}}
+{{- default $keys.postgresConnectionString $keys.postgresEdgeConnectionString -}}
+{{- else if $own -}}
+{{- default "postgres-edge-connection-string" $keys.postgresEdgeConnectionString -}}
+{{- else -}}
+{{- $keys.postgresConnectionString -}}
 {{- end -}}
 {{- end -}}
 
@@ -219,6 +281,12 @@ pre-install,pre-upgrade
 {{ .Values.secrets.keys.masterSecret }}: {{ required "secrets.masterSecret is required (at least 32 characters) unless secrets.existingSecret is set" .Values.secrets.masterSecret | quote }}
 {{ .Values.secrets.keys.edgeSecret }}: {{ required "secrets.edgeSecret is required (at least 32 characters, different from masterSecret) unless secrets.existingSecret is set" .Values.secrets.edgeSecret | quote }}
 {{ .Values.secrets.keys.postgresConnectionString }}: {{ include "kyberware.postgres.connectionString" . | quote }}
+{{- with (include "kyberware.postgres.controlConnectionString" .) }}
+{{ include "kyberware.postgres.controlKey" $ }}: {{ . | quote }}
+{{- end }}
+{{- with (include "kyberware.postgres.edgeConnectionString" .) }}
+{{ include "kyberware.postgres.edgeKey" $ }}: {{ . | quote }}
+{{- end }}
 {{- with (include "kyberware.postgres.readConnectionString" .) }}
 {{ $.Values.secrets.keys.postgresReadConnectionString }}: {{ . | quote }}
 {{- end }}
