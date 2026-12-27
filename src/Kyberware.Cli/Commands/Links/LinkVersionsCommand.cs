@@ -243,7 +243,7 @@ internal sealed class LinkVersionsCommand
             context.Output.WriteDetails(selected, LinkDetailRows.ForVersion(selected, context.LocalTimeZone));
             if (selected.Snapshot is { } link)
             {
-                context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, RuleDescriber.Describe(link.RoutingRules));
+                context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, LinkDetailRows.Routing(link.RoutingRules));
             }
         }
 

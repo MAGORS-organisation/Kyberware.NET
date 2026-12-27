@@ -348,7 +348,7 @@ internal sealed class LinkEditCommand
 
         if (changes.Contains(LinkChangeComparer.RoutingRules, StringComparer.Ordinal))
         {
-            context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, RuleDescriber.Describe(after.RoutingRules));
+            context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, LinkDetailRows.Routing(after.RoutingRules));
         }
 
         return ExitCodes.Success;

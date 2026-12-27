@@ -145,7 +145,9 @@ public sealed record LinkResponse
     /// <summary>Deep link path handed to the application.</summary>
     public string? DeeplinkPath { get; init; }
 
-    /// <summary>Routing rules in evaluation order.</summary>
+    /// <summary>
+    /// Routing rules in evaluation order. Empty when the control plane cannot read the stored rules. Such a link answers 404.
+    /// </summary>
     public IReadOnlyList<RoutingRule> RoutingRules { get; init; } = [];
 
     /// <summary>Open Graph metadata.</summary>
@@ -320,7 +322,7 @@ public sealed record LinkVersionResponse
 
     /// <summary>
     /// The link as it was at this version, with the members of <c>GET /api/v1/links/{id}</c>. Absent when the control
-    /// plane cannot read what is stored.
+    /// plane cannot read one of the stored values, for example a routing rule that a later release stored.
     /// </summary>
     public LinkResponse? Snapshot { get; init; }
 }

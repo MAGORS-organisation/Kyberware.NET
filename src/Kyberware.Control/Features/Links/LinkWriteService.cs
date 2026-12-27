@@ -523,7 +523,10 @@ public sealed class LinkWriteService
         link.Description = Trim(request.Description.Or(link.Description));
         link.TargetUrl = targetUrl;
         link.DeeplinkPath = Trim(request.DeeplinkPath.Or(link.DeeplinkPath));
-        link.RoutingRules = ControlJson.WriteRoutingRules(rules);
+        // Rules that this release cannot read stay as they are stored, because nobody asked to remove them.
+        link.RoutingRules = request.RoutingRules.IsGiven || ControlJson.CanReadRoutingRules(link)
+            ? ControlJson.WriteRoutingRules(rules)
+            : link.RoutingRules;
         link.OgMeta = request.Og.IsGiven ? ControlJson.WriteOgMeta(request.Og.Value) : link.OgMeta;
         link.Utm = request.Utm.IsGiven ? ControlJson.WriteStringMap(request.Utm.Value) : link.Utm;
         link.CampaignId = request.CampaignId.Or(link.CampaignId);

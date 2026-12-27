@@ -510,9 +510,9 @@ public static class ExportTenantData
     /// visitor to the target, and its owner would not know that there were rules.
     /// </remarks>
     private static string RulesOf(Link link) =>
-        ControlJson.ReadRoutingRules(link.RoutingRules) is { Count: > 0 } rules ? RulesOf(rules) : link.RoutingRules;
-
-    private static string RulesOf(IReadOnlyList<RoutingRule> rules) => JsonSerializer.Serialize(rules, KyberwareJson.Default);
+        ControlJson.CanReadRoutingRules(link)
+            ? JsonSerializer.Serialize(ControlJson.ReadRoutingRules(link.RoutingRules), KyberwareJson.Default)
+            : link.RoutingRules;
 
     private static void WriteNullableString(Utf8JsonWriter writer, string name, string? value)
     {

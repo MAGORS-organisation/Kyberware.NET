@@ -117,7 +117,8 @@ public static class ListLinks
     /// Each version has the whole link as it was, so nobody has to replay a chain of changes after an incident. The
     /// snapshot has the members of <c>GET /api/v1/links/{id}</c>, also for a version that an earlier release stored.
     /// Thus a client can send a value of it back, for example the routing rules from before a mistake. The host and the
-    /// two URLs with it are the ones of today. A version whose stored values cannot be read has no snapshot.
+    /// two URLs with it are the ones of today. A version has no snapshot when one of its stored values cannot be read, for
+    /// example a routing rule with an action that only a later release knows.
     /// </remarks>
     public static async Task<IResult> GetVersionsAsync(
         string id,
@@ -154,7 +155,9 @@ public static class ListLinks
             ChangedBy = revision.ChangedBy,
             ChangedAt = revision.ChangedAt,
             ChangeNote = revision.ChangeNote,
-            Snapshot = LinkRepository.StateAt(revision, link) is { } state ? presenter.Project(state, host) : null,
+            Snapshot = LinkRepository.StateAt(revision, link) is { } state && ControlJson.CanRead(state)
+                ? presenter.Project(state, host)
+                : null,
         }));
     }
 

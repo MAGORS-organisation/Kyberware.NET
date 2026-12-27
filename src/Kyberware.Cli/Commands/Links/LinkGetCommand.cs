@@ -5,7 +5,6 @@ using Kyberware.Cli.Http;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Links;
 using Kyberware.Cli.Output;
-using Kyberware.Cli.Rules;
 using Kyberware.Domain.Contracts;
 
 namespace Kyberware.Cli.Commands.Links;
@@ -73,7 +72,7 @@ internal sealed class LinkGetCommand
                 ? await DescribeTemplateAsync(api, campaignId, cancellationToken)
                 : null;
             context.Output.WriteDetails(link, LinkDetailRows.For(link, context.Now, context.LocalTimeZone, template));
-            context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, RuleDescriber.Describe(link.RoutingRules));
+            context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, LinkDetailRows.Routing(link.RoutingRules));
         }
         else
         {

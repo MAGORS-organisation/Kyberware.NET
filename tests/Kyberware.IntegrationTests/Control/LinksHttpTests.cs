@@ -699,6 +699,39 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         Assert.False(version.ContainsKey("snapshot"));
     }
 
+    /// <summary>
+    /// A client can send the values of a snapshot back. With an empty value in place of one that cannot be read, it would remove
+    /// all rules, for example the one that blocks a country.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("routing_rules", """[{"id": "blocked", "when": {"country": ["US"]}, "then": {"action": "Teleport"}}, {"id": "default", "then": {"action": "Block"}}]""")]
+    [InlineData("utm", """{"utm_source": 7}""")]
+    [InlineData("og_meta", "[]")]
+    public async Task AChange_KeepsAValueThatNobodyCanRead_AndNoVersionShowsItAsEmpty(string column, string stored)
+    {
+        Fixture fixture = await SeedAsync("links-unreadable");
+        long id = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "future", SafeTarget, cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(Database.DataSource, $"UPDATE links SET {column} = $1::jsonb", [stored], Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(client, LinkPath(id), """{"title": "Changed"}""", Ct);
+        using HttpResponseMessage history = await fixture.Key.GetAsync(client, LinkPath(id) + "/versions", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        string? kept = await Sql.ScalarAsync<string>(Database.DataSource, $"SELECT {column}::text FROM links", cancellationToken: Ct);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(stored), JsonNode.Parse(kept!)), kept);
+        JsonObject version = Assert.Single((await ReadAsync(history))["items"]!.AsArray())!.AsObject();
+        Assert.Equal(2, (int?)version["version"]);
+        Assert.False(version.ContainsKey("snapshot"));
+
+        // What the request names is replaced.
+        using HttpResponseMessage replaced = await fixture.Key.PatchRawAsync(
+            client, LinkPath(id), """{"routing_rules": null, "utm": null, "og": null}""", Ct);
+        using HttpResponseMessage newer = await fixture.Key.GetAsync(client, LinkPath(id) + "/versions?limit=1", Ct);
+        Assert.Equal(HttpStatusCode.OK, replaced.StatusCode);
+        Assert.Equal("Changed", (string?)(await ReadAsync(newer))["items"]?[0]?["snapshot"]?["title"]);
+    }
+
     [RequiresDockerFact]
     public async Task Patch_OfTheTargetAlone_MovesTheRuleThatWasFollowingIt()
     {

@@ -2,8 +2,10 @@ using System.Globalization;
 
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Links;
+using Kyberware.Cli.Rules;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Links;
+using Kyberware.Domain.Routing;
 
 namespace Kyberware.Cli.Commands.Links;
 
@@ -16,6 +18,9 @@ internal static class LinkDetailRows
 {
     /// <summary>The heading of the section that describes the routing rules.</summary>
     public const string RoutingHeading = "Routing";
+
+    /// <summary>The line of the routing section when the link has no rules, or when the server cannot read them.</summary>
+    public const string NoRules = "No rules: the link answers 404.";
 
     /// <summary>Separates the parts of the Open Graph row.</summary>
     private const string Separator = " · ";
@@ -104,6 +109,16 @@ internal static class LinkDetailRows
         }
 
         return rows;
+    }
+
+    /// <summary>The lines of the routing section.</summary>
+    /// <param name="rules">The routing rules.</param>
+    /// <returns>One line for each rule, or <see cref="NoRules"/>.</returns>
+    public static IReadOnlyList<string> Routing(IReadOnlyList<RoutingRule> rules)
+    {
+        ArgumentNullException.ThrowIfNull(rules);
+
+        return rules.Count == 0 ? [NoRules] : RuleDescriber.Describe(rules);
     }
 
     /// <summary>A text value; an empty or blank one counts as absent.</summary>

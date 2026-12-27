@@ -230,6 +230,22 @@ public sealed class LinkVersionsTests
     }
 
     [Fact]
+    public async Task A_version_without_rules_says_what_the_link_answered()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        JsonObject version = Version(4);
+        version["snapshot"]!["routing_rules"] = new JsonArray();
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5), version));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(["", "Routing", "  No rules: the link answers 404."], cli.StdoutLines[^3..]);
+    }
+
+    [Fact]
     public async Task The_row_of_the_database_that_an_older_server_sends_is_not_shown_as_empty_values()
     {
         // Until 1.0.0-a3, the snapshot had a number as its id, and texts that held JSON.
