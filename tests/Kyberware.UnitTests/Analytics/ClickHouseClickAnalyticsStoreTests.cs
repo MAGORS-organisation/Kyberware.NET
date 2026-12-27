@@ -72,6 +72,23 @@ public sealed class ClickHouseClickAnalyticsStoreTests
     }
 
     [Fact]
+    public async Task EachStatement_HasTheAliasOfATable_BeforeFinal()
+    {
+        // ClickHouse reads "installs FINAL AS i" as a syntax error, so a report with it never gives an answer.
+        using ClickHouseStub server = new([]);
+        ClickHouseClickAnalyticsStore store = Store(server);
+
+        _ = await store.GetTimeSeriesAsync(Query, TestContext.Current.CancellationToken);
+        _ = await store.GetFunnelAsync(Query, TestContext.Current.CancellationToken);
+        _ = await store.GetMatchTypesAsync(Query, TestContext.Current.CancellationToken);
+        _ = await store.GetBreakdownAsync(Query, "campaign", TestContext.Current.CancellationToken);
+
+        Assert.Equal(4, server.Statements.Count);
+        Assert.All(server.Statements, statement => Assert.Contains(" FINAL", statement, StringComparison.Ordinal));
+        Assert.All(server.Statements, statement => Assert.DoesNotContain("FINAL AS", statement, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task TheTwoProviders_HaveTheSameDimensions()
     {
         using ClickHouseStub server = new([]);

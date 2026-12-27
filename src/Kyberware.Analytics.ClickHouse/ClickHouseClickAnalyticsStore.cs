@@ -95,7 +95,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                        toInt64(0) AS clicks,
                        toInt64(count()) AS installs,
                        toInt64(0) AS conversions
-                FROM installs FINAL AS i
+                FROM installs AS i FINAL
                 WHERE {{installWhere}}
                 GROUP BY bucket
                 UNION ALL
@@ -254,10 +254,10 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                 (SELECT toInt64(count()) FROM installs AS i WHERE {{installWhere}}) AS installs,
                 (
                     SELECT toInt64(count())
-                    FROM attributions FINAL AS a
+                    FROM attributions AS a FINAL
                     WHERE a.tenant_id = toUUID({tenantId:String})
                       AND a.match_type != 'none'
-                      AND a.install_id IN (SELECT i.id FROM installs FINAL AS i WHERE {{installWhere}})
+                      AND a.install_id IN (SELECT i.id FROM installs AS i FINAL WHERE {{installWhere}})
                 ) AS attributed,
                 (SELECT toInt64(count()) FROM sdk_events AS s WHERE {{conversionWhere}}) AS conversions
             """;
@@ -303,17 +303,17 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
             FROM
             (
                 SELECT a.match_type AS match_type, toFloat64(a.confidence) AS confidence
-                FROM attributions FINAL AS a
+                FROM attributions AS a FINAL
                 WHERE a.tenant_id = toUUID({tenantId:String})
                   AND a.install_id IN (SELECT i.id FROM installs AS i WHERE {{installWhere}})
                 UNION ALL
                 SELECT 'none' AS match_type, toFloat64(0) AS confidence
-                FROM installs FINAL AS i
+                FROM installs AS i FINAL
                 WHERE {{installWhere}}
                   AND i.id NOT IN
                   (
                       SELECT a.install_id
-                      FROM attributions FINAL AS a
+                      FROM attributions AS a FINAL
                       WHERE a.tenant_id = toUUID({tenantId:String})
                   )
             )
@@ -334,7 +334,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
     }
 
     private static string LinkJoin(string alias) =>
-        $"LEFT JOIN links FINAL AS l ON l.id = {alias}.link_id AND l.tenant_id = {alias}.tenant_id";
+        $"LEFT JOIN links AS l FINAL ON l.id = {alias}.link_id AND l.tenant_id = {alias}.tenant_id";
 
     private static decimal ConversionRate(long clicks, long conversions) => clicks <= 0
         ? 0m
