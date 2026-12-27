@@ -130,13 +130,16 @@ An operator upgrades a running installation, and can go back. Thus each migratio
   makes an index on `click_events` or `sdk_events`, no service can store a click event or an SDK event. When
   you change the service `postgres` or `valkey` in `deploy/docker-compose.yml`, for example its health check,
   the upgrade makes the container again. The short links then do not answer for some seconds more.
+- **Each service can have a database role of its own.** A new table, or a statement that needs a new right,
+  needs an entry in the list of the rights ("Database roles" in [docs/arch.md](docs/arch.md#5-deployment)).
+  Take a right away one release later than the last statement that needs it.
 - **An upgraded installation does not get your changes of `deploy/Caddyfile` and `deploy/postgres`.** The
   procedure in `README.md` replaces only `deploy/docker-compose.yml`. PostgreSQL runs the files in
   `deploy/postgres/init` only once, for a new database.
 
 `tests/upgrade/upgrade.py` checks this on an installation of a published release that has test data. It plays
-the procedures of `README.md` for the installation, the backup, the upgrade, the way back, and the restore, and
-takes the commands from that file. If you change one of these procedures,
+the procedures of `README.md` for the installation, the backup, the upgrade, the way back, the database roles,
+and the restore, and takes the commands from that file. If you change one of these procedures,
 `python3 tests/upgrade/test_upgrade.py` fails until the test plays the new one.
 [tests/upgrade/README.md](tests/upgrade/README.md) says what the tests need when you change a procedure, a
 setting, a route, the CLI client, or the database, and what to do when a run fails.
@@ -148,8 +151,8 @@ openssl:
 
 | Command | What it tests |
 | :--- | :--- |
-| `python3 tests/upgrade/upgrade.py compose --build --restore` | The last release with Docker Compose, and the restore of its backup. It takes about 7 minutes. |
-| `python3 tests/upgrade/upgrade.py helm --build` | The last release with Helm. It takes about 8 minutes, and you also need kind, kubectl and helm. |
+| `python3 tests/upgrade/upgrade.py compose --build --restore` | The last release with Docker Compose, and the restore of its backup. It takes about 9 minutes. |
+| `python3 tests/upgrade/upgrade.py helm --build` | The last release with Helm. It takes about 11 minutes, and you also need kind, kubectl and helm. |
 | `python3 tests/upgrade/upgrade.py size --build` | Each migration on 1 million short links. It takes about 10 minutes and 12 GB of disk. |
 
 `--build` makes the images of your source. `--from` selects a different release. `--cli <folder>` also compares the

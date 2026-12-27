@@ -4,8 +4,9 @@
 **Purpose:** this file says what to change in the upgrade tests when you change Kyberware, and what to do when a run fails.
 
 `upgrade.py` installs a published release and fills it with test data through its own API. Then it upgrades the
-installation to this version, goes back, and upgrades it again. Each of these three is a **move**. The steps and the commands
-of a move come from the procedures in the main [README.md](../../README.md#upgrade).
+installation to this version, goes back, and upgrades it again. An installation from before `1.0.0-b1` has one database role
+for all services. The test then gives each service a role of its own, and goes back one more time. Each of these changes is a
+**move**. The steps and the commands of a move come from the procedures in the main [README.md](../../README.md#upgrade).
 
 After each move, the test compares each stored value and each answer with the ones from before. It asks for the answers two
 times. The first time, Valkey still has the entries of the other release, because a move does not start it again. Only when
@@ -23,7 +24,8 @@ python3 tests/upgrade/upgrade.py size --build
 ```
 
 `--restore` also plays the procedure "Restore the Database", and `--cli` compares the CLI clients of both versions. Without
-these options, the log says what the run left out. `--from` selects a different old release.
+these options, the log says what the run left out. `--from` selects a different old release. If it is the version of the
+source, for example `1.0.0-b1-dev`, the test makes only a first start of this version.
 [CONTRIBUTING.md](../../CONTRIBUTING.md#database-migrations-and-upgrades) has the rules for a database migration.
 
 ## 1. Adapt the Tests to Your Change
@@ -33,11 +35,12 @@ Do this in the pull request that has your change.
 | Your change | What the tests need |
 | :--- | :--- |
 | A column or a table has no use anymore. | The release before still reads it, so keep it for one release. A shadow property keeps a column in the model of EF Core, for example `builder.Property<string?>("Name").HasColumnName("name")`. Without it, the next migration removes the column. One release later, remove it and name it in `REMOVED`. |
-| A migration needs more rights, for example to create a PostgreSQL role. | In the Helm run, the PostgreSQL user owns its database and has no other right, as with a managed service. The run fails when a migration needs more. With Docker Compose, the files in `deploy/postgres/init` do not run for a database that exists. |
-| A procedure to back up, restore, upgrade, or go back in `README.md` has a new step, has a step less, or a step starts with other words. | Change the list of the steps in `installation.py` (`back_up`, `restore`, `upgrade`, or `go_back` of the classes `Compose` and `Helm`). Each entry has the first words of a step and its action. `test_upgrade.py` fails until both agree. Run the test with `--restore` when you change "Restore the Database". |
-| The same for "Option A" or "Option B" in `README.md`. | `install` plays the `README.md` of the release that it installs: the one of each of the last three releases, and the one of this version. So keep the list for the old releases, and accept the new form too, for example `if steps[0].text.startswith("…"): known.insert(0, ("…", action))`. `test_upgrade.py` plays both options of this `README.md`. Only a run plays the ones of the old releases. |
+| A migration needs more rights, for example to create a database role. | In the Helm run, the role of the migration owns its database and has no other right, as with a managed service. The run fails when a migration needs more. With Docker Compose, the files in `deploy/postgres/init` do not run for a database that exists. |
+| A service needs a new right in the database, for example for a new table. | Nothing. Add the right to the list of the migration ([docs/arch.md](../../docs/arch.md#5-deployment), "Database roles"). Without it, the check `PostgreSQL reports no error` fails with `permission denied`, but only when each service has a role of its own: after the fourth move, and at the first start of this version. |
+| A procedure to back up, restore, upgrade, go back, or change the database roles in `README.md` has a new step, has a step less, or a step starts with other words. | Change the list of the steps in `installation.py` (`back_up`, `restore`, `upgrade`, `go_back`, or `give_roles` of the classes `Compose` and `Helm`). Each entry has the first words of a step and its action. `test_upgrade.py` fails until both agree. When you change "Restore the Database", run the test with `--restore` two times: from the last release, and with a first start. Only the backup of the first start has the rights of the database roles. |
+| The same for "Option A" or "Option B" in `README.md`. | `install` plays the `README.md` of the release that it installs: the one of each of the last three releases, and the one of this version. So keep the list for the old releases, and accept the new form too, as `Helm.install` does for the step that creates the database roles. `test_upgrade.py` plays both options of this `README.md`. Only a run plays the ones of the old releases. |
 | An operator must do something during the upgrade, for example add a variable to `deploy/.env`. | Write a step into the procedure "Upgrade" of `README.md`, and give it an action, for example `self.set_value(name, value)`. The tests do not read `CHANGELOG.md`, so a step that is only there is not tested. |
-| An operator can change to something new after the upgrade, for example to more PostgreSQL roles. | Do not change the three moves: they show that an installation works without it. In `upgrade()` of `upgrade.py`, play the new procedure after the last move, with `play(readme.steps("<heading>"), [...])` between `data.prepare_move()` and `data.after_move(started)`. |
+| An operator can change to something new after the upgrade, for example to three database roles. | Do not change the first three moves: they show that an installation works without it. Write the new procedure as a method of the classes `Compose` and `Helm`, as `give_roles`. In `upgrade()` of `upgrade.py`, add this method to the end of `moves`, and after it one more way back. |
 | A new installation needs a new variable in `deploy/.env`. | Add it to `_values` of the class `Compose`. An old release gets only the variables that are in its own `deploy/.env.example`. Thus the upgrade also shows what happens to an operator who does not have the new variable. |
 | An operator needs a new value of the chart. | Each Helm run starts with the chart of an old release, and an old chart refuses a value that it does not know. So do not add the value to `kind/my-values.yaml`. The action of the step that asks for it writes it (`_write_values()`). |
 | A setting gets a new name. | The upgrade keeps the `.env`, the `docker-compose.override.yml`, and the `my-values.yaml` of the operator. To show what the old name does, add it to `OWN_SETTINGS` (`installation.py`). If the operator must write the new name, the action of the step in `README.md` does it. |
