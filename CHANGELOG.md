@@ -402,12 +402,18 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - The first run of each background worker waits until PostgreSQL answers and the tables exist. Before, the worker
     skipped this run, and the next one came only after its interval, for example 6 hours later for the refresh of the
     GeoIP database.
+  - On a new database, the control plane computes the statistics and deletes old events without a restart. Before, both
+    failed until its next start, and some reports answered `500`.
+  - A server that accepts connections and then does not answer, for example PgBouncer without PostgreSQL, no longer stops
+    the control plane. Before, this was possible when the connection string had a `Timeout` shorter than
+    `Kyberware:Workers:LockTimeoutSeconds` (10 seconds by default).
   - While the control plane waits, its log gives the reason once, and then every 5 minutes. You do not have to
     restart it. Only a change of the configuration needs a new start, for example a new value of
     `secrets.bootstrapOwnerKey` or `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`.
 - **Control plane (`kyberware-control`), generated bootstrap owner key (`Kyberware:Bootstrap:ExportKeyPath`):** when the
   connection to PostgreSQL breaks while the control plane stores the first tenant, it keeps the file with the key.
-  Before, it could delete the only copy of the key.
+  Before, it could delete the only copy of the key. This was also possible when two replicas had the same file and
+  started at the same time. Now they can share the file.
 
 - **Android SDK:** when the user withdraws the attribution consent, the SDK now deletes the stored match and the install
   referrer. Before, it kept both, and `resolve()` continued to give the match.
