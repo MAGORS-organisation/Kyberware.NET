@@ -267,10 +267,11 @@ export interface KyberwareClient {
   /** Flush the queue now. Resolves to `true` when the queue is empty afterwards. */
   flush(): Promise<boolean>;
   /**
-   * Replace part of the consent state and apply it at once. When this call returns, the data of a
-   * missing consent is deleted, also when a different page stored it: the events that wait
-   * (`analytics`), or the install id and the stored answer of {@link resolve} (`attribution`). It works
-   * also after {@link destroy}.
+   * Replace part of the consent state and apply it at once. A consent that you do not name keeps its
+   * newest decision, also one from a different tab. When this call returns, the data of a missing
+   * consent is deleted, also when a different page stored it: the events that wait (`analytics`), or
+   * the install id and the stored answer of {@link resolve} (`attribution`). It works also after
+   * {@link destroy}.
    */
   setConsent(consent: Partial<KyberwareConsent>): KyberwareConsent;
   /** Read the current consent state. */
