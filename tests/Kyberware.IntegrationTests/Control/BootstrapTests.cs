@@ -215,38 +215,49 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         Assert.DoesNotContain(log.Everything, line => line.Contains("42P01: relation", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// The replicas can share the file of a generated key. The second one must not replace the key of the first one in it, lose
+    /// in PostgreSQL, and then delete the only copy.
+    /// </summary>
     [RequiresDockerFact]
-    public async Task TwoReplicasThatWriteAtTheSameTime_CreateOneTenant_AndTheOtherOneSaysSo()
+    public async Task TwoReplicasThatSeeNoTenant_CreateOne_AndTheFileThatTheyShareHasItsKey()
     {
+        await using KeyFile file = new();
         BootstrapLog log = new();
-        KyberwareTestHost<KyberwareControlOptions>[] replicas = [StartControl(Database, log), StartControl(Database, log)];
-        Task<HttpClient>[] starts;
+        List<Task<HttpClient>> starts = [];
 
         await using (NpgsqlConnection blocker = await Database.OpenAsync(Ct))
         await using (NpgsqlTransaction transaction = await blocker.BeginTransactionAsync(Ct))
         {
-            // Both replicas see that there is no tenant, and none of them can write yet.
-            await using (NpgsqlCommand command = new("LOCK TABLE tenants IN SHARE MODE", blocker, transaction))
+            // The first replica writes its file and its tenant, and then it waits before its key. The second one sees no tenant.
+            await using (NpgsqlCommand command = new("LOCK TABLE api_keys IN SHARE MODE", blocker, transaction))
             {
                 _ = await command.ExecuteNonQueryAsync(Ct);
             }
 
-            starts = [.. replicas.Select(static replica => Task.Run(replica.CreateDirectClient, Ct))];
-            await Eventually.TrueAsync(
-                async () => await Sql.ScalarAsync<long>(
-                    Database.DataSource,
-                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
-                    cancellationToken: Ct) == replicas.Length,
-                "both replicas write",
-                Ct,
-                NextTry);
+            for (int replicas = 1; replicas <= 2; replicas++)
+            {
+                KyberwareTestHost<KyberwareControlOptions> replica = StartControl(Database, log, file.Configure);
+                starts.Add(Task.Run(replica.CreateDirectClient, Ct));
+                await Eventually.TrueAsync(
+                    async () => await Sql.ScalarAsync<long>(
+                        Database.DataSource,
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+                        cancellationToken: Ct) == replicas,
+                    "the replica waits",
+                    Ct,
+                    NextTry);
+            }
+
             await transaction.CommitAsync(Ct);
         }
 
-        foreach (Task<HttpClient> start in starts)
+        foreach (HttpClient client in await Task.WhenAll(starts))
         {
-            using HttpClient client = await start;
-            Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/tenants"));
+            using (client)
+            {
+                Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, "/api/v1/tenants", await file.ReadAsync()));
+            }
         }
 
         Assert.Equal((1L, 1L), await TenantsAndKeysAsync(Database));
@@ -366,6 +377,25 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         await log.HasAsync("The bootstrap waited");
         Assert.False(File.Exists(file.Path), "The key in the file was never stored.");
         _ = Assert.Single(log.Lines, line => line.Contains("Another control-plane replica", StringComparison.Ordinal));
+    }
+
+    /// <summary>The next start knows only that there is a tenant. It cannot say that the key in the file is not the right one.</summary>
+    [RequiresDockerFact]
+    public async Task AControlPlaneThatStopsBeforeItsKeyIsStored_SaysWhichFileCanHaveADeadKey()
+    {
+        await using KeyFile file = new();
+        BootstrapLog log = new();
+        await using WriteFault refusal = await WriteFault.RefuseInsertsAsync(Database.DataSource, "api_keys", "true", Ct);
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(Database, log, file.Configure);
+        using HttpClient client = host.CreateDirectClient();
+        await log.HasAsync("waits for the database");
+
+        await host.DisposeAsync();
+
+        Assert.True(File.Exists(file.Path), "The key can be the only one: PostgreSQL can have stored it without an answer.");
+        _ = Assert.Single(
+            log.Lines,
+            line => line.Contains("stops before PostgreSQL has confirmed the owner key in " + file.Path, StringComparison.Ordinal));
     }
 
     /// <summary>

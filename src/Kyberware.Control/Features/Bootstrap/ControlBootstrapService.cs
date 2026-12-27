@@ -1,6 +1,7 @@
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
+using Kyberware.Control.Workers;
 using Kyberware.Crypto;
 using Kyberware.Domain.Entities;
 using Kyberware.Persistence;
@@ -40,8 +41,8 @@ namespace Kyberware.Control.Features.Bootstrap;
 /// </para>
 /// <para>
 /// <b>Several replicas.</b> Two control-plane replicas starting on an empty database both see no
-/// tenant. The unique constraint on the tenant lets exactly one insert win; the loser recognises the
-/// unique violation, provisions nothing, prints nothing and just discovers the winner's tenant.
+/// tenant. An advisory lock lets one of them provision at a time; the other one then finds the
+/// winner's tenant, provisions nothing, prints nothing and does not touch a file with the winner's key.
 /// </para>
 /// <para>
 /// <b>A database that is not ready.</b> When the Helm chart brings its own PostgreSQL, the migration runs after the pods
@@ -68,6 +69,9 @@ public sealed class ControlBootstrapService : BackgroundService
         + "`restart`; Helm: `helm upgrade`, or `kubectl rollout restart` after editing an existing Secret).";
 
     private const string UniqueViolation = "23505";
+
+    /// <summary>Key of the advisory lock that a replica holds while it creates the first tenant.</summary>
+    private static readonly long ProvisioningLock = PostgresLeaderLock.KeyOf("kyberware.bootstrap");
 
     /// <summary>The waits between the tries of the start-up, while PostgreSQL does not answer.</summary>
     private static readonly TimeSpan[] RetryDelays =
@@ -240,6 +244,14 @@ public sealed class ControlBootstrapService : BackgroundService
             catch (Exception)
 #pragma warning restore CA1031
             {
+                if (_unconfirmed?.ExportedTo is { } path)
+                {
+                    _logger.LogWarning(
+                        "The control plane stops before PostgreSQL has confirmed the owner key in {ExportPath}. If the key in "
+                        + "this file does not sign in later, another replica has created the first tenant: use its key.",
+                        path);
+                }
+
                 return;
             }
         }
@@ -346,13 +358,7 @@ public sealed class ControlBootstrapService : BackgroundService
             ? "default"
             : options.DefaultTenantSlug.Trim().ToLowerInvariant();
 
-        bool anyTenants;
-        using (db.BeginCrossTenantScope("checking whether initial tenant bootstrap is needed"))
-        {
-            anyTenants = await db.Tenants.AcrossTenants().AnyAsync(cancellationToken);
-        }
-
-        if (!anyTenants)
+        if (!await AnyTenantAsync(db, cancellationToken))
         {
             string keyName = scope.ServiceProvider.GetRequiredService<IOptions<CryptoOptions>>().Value.ApiKeyPrefix;
             FirstKeySource source = ResolveFirstKeySource(options, keyName);
@@ -386,6 +392,14 @@ public sealed class ControlBootstrapService : BackgroundService
         }
 
         await DiscoverOperatorAsync(db, slug, cancellationToken);
+    }
+
+    private static async Task<bool> AnyTenantAsync(KyberwareDbContext db, CancellationToken cancellationToken)
+    {
+        using (db.BeginCrossTenantScope("checking whether initial tenant bootstrap is needed"))
+        {
+            return await db.Tenants.AcrossTenants().AnyAsync(cancellationToken);
+        }
     }
 
     /// <summary>Makes sure that PostgreSQL answers, that the tables exist, and that EF Core knows their types.</summary>
@@ -509,16 +523,35 @@ public sealed class ControlBootstrapService : BackgroundService
             Scopes = [],
         };
 
+        // One replica at a time looks for a tenant and creates it, because the replicas can share the file of the key. Without
+        // the lock, the one that loses in PostgreSQL has replaced the key of the other one in the file, and then deletes the
+        // file. The lock ends with its transaction, thus after the commit of EF Core, or when this connection breaks.
+        await using NpgsqlConnection gate =
+            await services.GetRequiredService<NpgsqlDataSource>().OpenConnectionAsync(cancellationToken);
+        await using NpgsqlTransaction turn = await gate.BeginTransactionAsync(cancellationToken);
+
+        await using (NpgsqlCommand wait = new("SELECT pg_advisory_xact_lock($1)", gate, turn))
+        {
+            _ = wait.Parameters.Add(new NpgsqlParameter<long> { TypedValue = ProvisioningLock });
+            _ = await wait.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        FirstTenant first = new(tenant.Id, tenant.Slug, credential, hasPresetToken, ExportedTo: null);
+
+        if (await AnyTenantAsync(db, cancellationToken))
+        {
+            await SettleAsync(db, options, _unconfirmed ?? first, cancellationToken);
+            return;
+        }
+
         // A minted key is handed out BEFORE anything is stored. Committed first, a failed hand-out
         // would leave a tenant whose only key nobody holds, and no later start would provision again.
-        bool exported = false;
-
         if (!hasPresetToken && !string.IsNullOrWhiteSpace(options.ExportKeyPath))
         {
             try
             {
                 await ExportKeyAsync(options.ExportKeyPath, credential.Token, cancellationToken);
-                exported = true;
+                first = first with { ExportedTo = options.ExportKeyPath };
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -541,7 +574,6 @@ public sealed class ControlBootstrapService : BackgroundService
             }
         }
 
-        FirstTenant first = new(tenant.Id, tenant.Slug, credential, hasPresetToken, exported ? options.ExportKeyPath : null);
         _unconfirmed = first;
 
         try
