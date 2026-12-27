@@ -159,7 +159,7 @@ public sealed class LegacyCompletionValuesTests
         "apps add" =>
         [
             "<platform>", "<bundle-id>", "--team-id <id>", "--fingerprint <sha256>", "--store-id <id>", "--store-url <url>",
-            "--custom-scheme <scheme>", "--min-version <version>", "--app-clip <bundle-id>", "--domain <host|id>", "--no-domain",
+            "--custom-scheme <scheme>", "--app-clip <bundle-id>", "--domain <host|id>", "--no-domain",
             "--profile <name>", "--server <url>", "--output <table|json|yaml|csv>", "--json", "--no-color", "--verbose", "--yes",
         ],
         _ =>

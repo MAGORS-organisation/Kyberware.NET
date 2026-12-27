@@ -36,13 +36,6 @@ public sealed record UpdateAppRequest
     /// <summary>Custom URI scheme, used only as a last-resort fallback.</summary>
     public Change<string?> CustomScheme { get; init; }
 
-    /// <summary>
-    /// Minimum application version that understands the deep link format. It is stored and exported
-    /// for reference only: no routing decision and no SDK answer reads it. To route by application
-    /// version, use an <c>app_version</c> condition in the link's routing rules.
-    /// </summary>
-    public Change<string?> MinAppVersion { get; init; }
-
     /// <summary>App Clip bundle identifier published in the association file.</summary>
     public Change<string?> AppClipBundleId { get; init; }
 

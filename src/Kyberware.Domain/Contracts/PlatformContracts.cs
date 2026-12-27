@@ -141,13 +141,6 @@ public sealed record CreateAppRequest
     /// it: any application can claim the same scheme (CVE-2026-26123).</summary>
     public string? CustomScheme { get; init; }
 
-    /// <summary>
-    /// Minimum application version that understands the deep link format. It is stored and exported
-    /// for reference only: no routing decision and no SDK answer reads it. To route by application
-    /// version, use an <c>app_version</c> condition in the link's routing rules.
-    /// </summary>
-    public string? MinAppVersion { get; init; }
-
     /// <summary>App Clip bundle identifier, published in the association file.</summary>
     public string? AppClipBundleId { get; init; }
 

@@ -52,9 +52,6 @@ public sealed class AppConfiguration : IEntityTypeConfiguration<App>
         builder.Property(a => a.CustomScheme)
             .HasColumnName("custom_scheme");
 
-        builder.Property(a => a.MinAppVersion)
-            .HasColumnName("min_app_version");
-
         builder.Property(a => a.AppClipBundleId)
             .HasColumnName("appclip_bundle_id");
 

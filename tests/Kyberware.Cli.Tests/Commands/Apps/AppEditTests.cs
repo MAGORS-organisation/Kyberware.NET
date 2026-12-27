@@ -81,14 +81,14 @@ public sealed class AppEditTests
         cli.AnswerWith(HttpMethod.Patch, IosPath, AppTestData.Returning(WorkspaceFixtures.IosAppObject(storeId: null)));
 
         int exit = await cli.RunAsync(
-            "apps", "edit", "com.example.shop", "--store-id", "", "--custom-scheme", "", "--app-clip", "", "--min-version", "");
+            "apps", "edit", "com.example.shop", "--store-id", "", "--custom-scheme", "", "--app-clip", "");
 
         Assert.Equal(ExitCodes.Success, exit);
         AppTestData.AssertBody(
-            """{"store_id":"","custom_scheme":"","min_app_version":"","app_clip_bundle_id":""}""",
+            """{"store_id":"","custom_scheme":"","app_clip_bundle_id":""}""",
             Assert.Single(cli.RequestsTo(HttpMethod.Patch, IosPath)));
         Assert.Equal(
-            ["✓ App com.example.shop updated.", "· Changed: store id, custom scheme, minimum version, App Clip."],
+            ["✓ App com.example.shop updated.", "· Changed: store id, custom scheme, App Clip."],
             cli.StdoutLines);
         Assert.Equal(
             [
@@ -108,16 +108,16 @@ public sealed class AppEditTests
 
         int exit = await cli.RunAsync(
             "apps", "edit", "com.example.shop",
-            "--app-clip", "com.example.shop.clip", "--min-version", "3.0", "--store-url", WorkspaceFixtures.AppStoreUrl, "--team-id", "fghij67890");
+            "--app-clip", "com.example.shop.clip", "--store-url", WorkspaceFixtures.AppStoreUrl, "--team-id", "fghij67890");
 
         Assert.Equal(ExitCodes.Success, exit);
         AppTestData.AssertBody(
             """
-            {"team_id":"FGHIJ67890","store_url":"https://apps.apple.com/app/id123456789","min_app_version":"3.0",
+            {"team_id":"FGHIJ67890","store_url":"https://apps.apple.com/app/id123456789",
              "app_clip_bundle_id":"com.example.shop.clip"}
             """,
             Assert.Single(cli.RequestsTo(HttpMethod.Patch, IosPath)));
-        Assert.Equal("· Changed: team id, store URL, minimum version, App Clip.", cli.StdoutLines[1]);
+        Assert.Equal("· Changed: team id, store URL, App Clip.", cli.StdoutLines[1]);
     }
 
     [Fact]
@@ -223,21 +223,6 @@ public sealed class AppEditTests
         Assert.Empty(cli.RequestsTo(HttpMethod.Patch, IosPath));
         Assert.Equal(WorkspaceFixtures.IosAppId, JsonNode.Parse(cli.Stdout)!["id"]!.GetValue<string>());
         Assert.Equal(["· App com.example.shop already has these values, so nothing was saved."], cli.StderrLines);
-    }
-
-    [Fact]
-    public async Task The_minimum_version_always_counts_as_a_change()
-    {
-        using CliHarness cli = new();
-        await cli.SeedSignedInAsync();
-        WorkspaceFixtures.AnswerApps(cli, WorkspaceFixtures.IosAppObject());
-        cli.AnswerWith(HttpMethod.Patch, IosPath, AppTestData.Returning(WorkspaceFixtures.IosAppObject()));
-
-        int exit = await cli.RunAsync("apps", "edit", "com.example.shop", "--min-version", "2.0", "--store-id", "123456789");
-
-        Assert.Equal(ExitCodes.Success, exit);
-        AppTestData.AssertBody("""{"min_app_version":"2.0"}""", Assert.Single(cli.RequestsTo(HttpMethod.Patch, IosPath)));
-        Assert.Equal("· Changed: minimum version.", cli.StdoutLines[1]);
     }
 
     [Fact]

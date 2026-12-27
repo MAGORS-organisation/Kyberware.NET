@@ -345,7 +345,6 @@ public static class ExportTenantData
         WriteStringArray(writer, "play_signing_fingerprints", app.PlaySigningFingerprints);
         WriteNullableString(writer, "store_id", app.StoreId);
         WriteNullableString(writer, "custom_scheme", app.CustomScheme);
-        WriteNullableString(writer, "min_app_version", app.MinAppVersion);
         WriteNullableString(writer, "appclip_bundle_id", app.AppClipBundleId);
         WriteNullableString(writer, "store_url", app.StoreUrl);
         writer.WriteString("created_at", app.CreatedAt);

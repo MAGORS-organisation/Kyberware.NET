@@ -44,7 +44,7 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
         """
         {
           "team_id": "ABCDE12345", "store_id": "id1", "store_url": "https://example.com/store", "custom_scheme": "full",
-          "min_app_version": "1.0", "app_clip_bundle_id": "com.example.clip", "domain_ids": ["#"],
+          "app_clip_bundle_id": "com.example.clip", "domain_ids": ["#"],
           "cert_fingerprints": ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"],
           "play_signing_fingerprints": ["BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"]
         }

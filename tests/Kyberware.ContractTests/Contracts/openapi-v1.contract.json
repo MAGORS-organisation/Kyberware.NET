@@ -4609,12 +4609,6 @@
             "format": "uuid"
           }
         },
-        "min_app_version": {
-          "type": [
-            "null",
-            "string"
-          ]
-        },
         "platform": {
           "type": [
             "string"
@@ -7060,12 +7054,6 @@
             ],
             "format": "uuid"
           }
-        },
-        "min_app_version": {
-          "type": [
-            "null",
-            "string"
-          ]
         },
         "play_signing_fingerprints": {
           "type": [

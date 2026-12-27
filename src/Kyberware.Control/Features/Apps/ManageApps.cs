@@ -153,7 +153,6 @@ public static class ManageApps
             StoreId = Trim(request.StoreId),
             StoreUrl = Trim(request.StoreUrl),
             CustomScheme = Trim(request.CustomScheme)?.ToLowerInvariant(),
-            MinAppVersion = Trim(request.MinAppVersion),
             AppClipBundleId = Trim(request.AppClipBundleId),
         };
 
@@ -261,7 +260,6 @@ public static class ManageApps
         app.StoreId = Trim(request.StoreId.Or(app.StoreId));
         app.StoreUrl = Trim(request.StoreUrl.Or(app.StoreUrl));
         app.CustomScheme = Trim(request.CustomScheme.Or(app.CustomScheme))?.ToLowerInvariant();
-        app.MinAppVersion = Trim(request.MinAppVersion.Or(app.MinAppVersion));
         app.AppClipBundleId = Trim(request.AppClipBundleId.Or(app.AppClipBundleId));
 
         (IReadOnlyList<Guid> previouslyAttached, IReadOnlyList<Guid> attached) = await audit.RecordAsync(

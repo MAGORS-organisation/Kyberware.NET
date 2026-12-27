@@ -5806,13 +5806,6 @@
             ],
             "description": "Custom URI scheme, used only as a last resort fallback. Never carry secrets over\r\n            it: any application can claim the same scheme (CVE-2026-26123)."
           },
-          "min_app_version": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Minimum application version that understands the deep link format. It is stored and exported\r\nfor reference only: no routing decision and no SDK answer reads it. To route by application\r\nversion, use an `app_version` condition in the link's routing rules."
-          },
           "app_clip_bundle_id": {
             "type": [
               "null",
@@ -8184,13 +8177,6 @@
               "string"
             ],
             "description": "Custom URI scheme, used only as a last-resort fallback."
-          },
-          "min_app_version": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Minimum application version that understands the deep link format. It is stored and exported\r\nfor reference only: no routing decision and no SDK answer reads it. To route by application\r\nversion, use an `app_version` condition in the link's routing rules."
           },
           "app_clip_bundle_id": {
             "type": [

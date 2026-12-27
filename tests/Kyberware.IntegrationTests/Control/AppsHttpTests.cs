@@ -159,6 +159,32 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
     }
 
     [RequiresDockerFact]
+    public async Task AMinimumAppVersion_IsRefused_InPostAndPatch()
+    {
+        // 1.0.0-a3 stored it, but no rule and no SDK read it. A client that sends it must not believe that it has an effect.
+        Fixture fixture = await SeedAsync("apps-min-version");
+        Guid id = await TestSeed.AppAsync(
+            Database, fixture.TenantId, fixture.DomainId, "android", "sk.example.known", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, "/api/v1/apps", """{"platform": "android", "bundle_id": "sk.example.new", "min_app_version": "2.0"}""", Ct);
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+            client, "/api/v1/apps/" + id.ToString(), """{"min_app_version": "2.0", "store_id": "id1"}""", Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[created, changed])
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal("min_app_version", Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        }
+
+        Assert.Equal(
+            ["sk.example.known"],
+            await Sql.StringsAsync(Database.DataSource, "SELECT concat(bundle_id, store_id) FROM apps", cancellationToken: Ct));
+    }
+
+    [RequiresDockerFact]
     public async Task Create_TheSamePlatformAndBundleTwice_Is409AppTaken()
     {
         Fixture fixture = await SeedAsync("apps-duplicate");

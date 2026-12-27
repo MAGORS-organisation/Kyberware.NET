@@ -37,12 +37,6 @@ public class App
     /// <summary>Custom URI scheme, used only as a last resort fallback.</summary>
     public string? CustomScheme { get; set; }
 
-    /// <summary>
-    /// Lowest application version that understands the deep links of this tenant. Kept and exported
-    /// for the operator's reference only: nothing in routing or attribution reads it.
-    /// </summary>
-    public string? MinAppVersion { get; set; }
-
     /// <summary>Bundle identifier of the App Clip, when one is published.</summary>
     public string? AppClipBundleId { get; set; }
 
