@@ -951,8 +951,8 @@ class Data:
         check(count == dead > 0 and left == "0", f"replay-dead sends {dead} dead deliveries again", count)
 
     def _each_event_once(self) -> None:
-        """The receiver refused each delivery from `prepare_move` until the checks of this move. So each event arrives one time, also
-        when the worker had some more passes since then."""
+        """The receiver refused each delivery from `prepare_move` until the checks of this move. So each event arrives one time,
+        also after some more passes of the worker."""
         got = collections.Counter(
             json.loads(item.body)["id"] for item in list(self.receiver.deliveries) if item.path == "/accepted"
         )
@@ -960,9 +960,8 @@ class Data:
         self.check(not again, f"the receiver gets each of {len(got)} events one time", f"again: {again}")
 
     def _write_each_table(self) -> None:
-        """The release writes into each of its tables. It first changes and ends the entries of the release before, and then it makes
-        its own ones. A migration must permit this to the old release too: after the way back, and in Kubernetes while its pods still
-        serve."""
+        """The release changes and ends the entries of the release before, and then it makes its own ones, in each of its tables. A
+        migration must permit this to the old release too: after the way back, and in Kubernetes while its pods still serve."""
         run, refused = f"run-{self.run}", []
 
         def call(method: str, path: str, body: object = None, key: str = "owner") -> dict:
@@ -1053,7 +1052,7 @@ class Data:
         )
 
     def _consent_modes(self, source: str = "") -> None:
-        """What a click event has, in the consent mode of its domain. The last one has no mode of its own, but its tenant has one."""
+        """What a click event has, in the consent mode of its domain. The last domain has none, so the mode of its tenant counts."""
         wanted_modes = {"silent": "off|t|t", "counted": "aggregate_only|f|f", "other tenant": "aggregate_only|f|f"}
         for name, wanted in wanted_modes.items():
             link = self.links[name]

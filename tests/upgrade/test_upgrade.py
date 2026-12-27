@@ -311,13 +311,13 @@ class ClientTests(unittest.TestCase):
     REFUSED = SECOND + "if test $second; then echo 'too old' >&2; exit 5; fi; "
 
     def test_a_refused_client_does_not_hide_a_wrong_answer_of_the_own_one(self) -> None:
-        """Since 1.0.0-b1, the server refuses each client of 1.0.0-a1 to 1.0.0-a3, so only this answer shows that a client works."""
+        """Since 1.0.0-b1, the server refuses each older client. So only the answer of its own client shows that a client works."""
         for answer in ("""echo '{"items": []}'""", "true", "echo '<html>502</html>'"):
             with self.subTest(answer=answer):
                 self.assertEqual(len(self.compare(self.REFUSED + answer).failed), 1)
 
     def test_the_list_of_the_own_client_has_each_known_short_link(self) -> None:
-        """README.md verifies an upgrade with `kyberware links list`. A client that reads one page only prints a good answer too."""
+        """README.md verifies an upgrade with this list. When a client reads only one page, its answer looks good too."""
         script = self.REFUSED + """echo '{"items": [{"slug": "a"}, {"slug": "new"}]}'"""
         self.assertEqual(self.compare(script, name="all short links", before=("a",)).failed, [])
         failed = self.compare(script, name="all short links", before=("a", "b")).failed
