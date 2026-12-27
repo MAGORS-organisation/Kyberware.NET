@@ -93,8 +93,8 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   `{}`. Only the files in the archive of `GET /api/v1/exports/tenant` have `null`. They have a layout of their own, and
   `manifest.json` has its version. For example, their routing rules and UTM parameters are texts that hold JSON. In a
   `POST` of the management API, `null` is the same as an absent member, if the OpenAPI document permits `null` for this
-  member. Each other member refuses `null` (`400`), also a parameter in `utm`. For example, `scopes` of a new API key
-  cannot be `null`, because a key without scopes can do all that its role permits.
+  member. Each other member refuses `null` (`400`). The same is true for a parameter in `utm` and for an item of a list.
+  For example, `scopes` of a new API key cannot be `null`, because a key without scopes can do all that its role permits.
   In a query string of the management API, an empty text is the same as an absent parameter, for example `search=`. A
   parameter of another type (a number, a time, a UUID, or `true` and `false`) and `cursor` cannot be empty (`400`).
 - **Changes:** in the body of a `PATCH`, an absent member does not change. `null` clears the member, and another value

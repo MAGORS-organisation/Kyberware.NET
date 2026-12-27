@@ -158,6 +158,43 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
         Assert.Equal(0, document.RootElement.GetProperty("domain_ids").GetArrayLength());
     }
 
+    [RequiresDockerTheory]
+    [InlineData("cert_fingerprints", "null")]
+    [InlineData("cert_fingerprints", "\" \"")]
+    [InlineData("play_signing_fingerprints", "null")]
+    [InlineData("play_signing_fingerprints", "\"\"")]
+    [InlineData("play_signing_fingerprints", "\"not-a-digest\"")]
+    public async Task AFingerprintThatIsNone_IsRefusedWithTheNameOfItsList_InPostAndPatch(string member, string value)
+    {
+        // 1.0.0-a3 left an empty place out. So a PATCH with only an empty place removed each fingerprint without a sign, and
+        // the App Links of the application did not verify anymore.
+        Fixture fixture = await SeedAsync("apps-no-fingerprint");
+        Guid id = await TestSeed.AppAsync(
+            Database, fixture.TenantId, fixture.DomainId, "android", "sk.example.known", cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE apps SET cert_fingerprints = ARRAY['A'], play_signing_fingerprints = ARRAY['A']", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, "/api/v1/apps", $$"""{"platform": "android", "bundle_id": "sk.example.new", "{{member}}": [{{value}}]}""", Ct);
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+            client, "/api/v1/apps/" + id.ToString(), $$"""{"{{member}}": ["{{Sha256Lower}}", {{value}}]}""", Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[created, changed])
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(member, Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        }
+
+        Assert.Equal(
+            ["sk.example.known A A"],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                "SELECT concat_ws(' ', bundle_id, cert_fingerprints[1], play_signing_fingerprints[1]) FROM apps",
+                cancellationToken: Ct));
+    }
+
     [RequiresDockerFact]
     public async Task AMinimumAppVersion_IsRefused_InPostAndPatch()
     {

@@ -130,10 +130,9 @@ public static class ManageApps
             ];
         }
 
-        List<string> fingerprints = NormalizeFingerprints(request.CertFingerprints, errors);
-        List<string> playSigningFingerprints = request.PlaySigningFingerprints is null
-            ? []
-            : NormalizeFingerprints(request.PlaySigningFingerprints, errors);
+        List<string> fingerprints = NormalizeFingerprints("cert_fingerprints", request.CertFingerprints, errors);
+        List<string> playSigningFingerprints =
+            NormalizeFingerprints("play_signing_fingerprints", request.PlaySigningFingerprints ?? [], errors);
 
         ValidateStoreUrl(request.StoreUrl, errors);
 
@@ -225,8 +224,9 @@ public static class ManageApps
         }
 
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
-        List<string> fingerprints = NormalizeFingerprints(request.CertFingerprints.Value ?? [], errors);
-        List<string> playSigningFingerprints = NormalizeFingerprints(request.PlaySigningFingerprints.Value ?? [], errors);
+        List<string> fingerprints = NormalizeFingerprints("cert_fingerprints", request.CertFingerprints.Value ?? [], errors);
+        List<string> playSigningFingerprints =
+            NormalizeFingerprints("play_signing_fingerprints", request.PlaySigningFingerprints.Value ?? [], errors);
 
         if (request.TeamId.IsGiven
             && string.IsNullOrWhiteSpace(request.TeamId.Value)
@@ -464,35 +464,38 @@ public static class ManageApps
     /// <summary>
     /// Normalizes SHA-256 certificate fingerprints to the colon separated uppercase hex form.
     /// </summary>
+    /// <param name="member">The name of the list, for an error.</param>
     /// <param name="fingerprints">The values supplied.</param>
     /// <param name="errors">Field errors collected so far.</param>
     /// <returns>The normalized fingerprints.</returns>
     /// <remarks>
+    /// <para>
     /// Google prints the fingerprint with colons and Java prints it without, and an operator will
     /// paste whichever they have in front of them. Both forms are accepted and stored in one shape,
     /// so a comparison against the published association file never fails on punctuation.
+    /// </para>
+    /// <para>
+    /// An empty place is an error too. If it were left out, a change with only an empty place would
+    /// remove each fingerprint, and the association file of the application with them.
+    /// </para>
     /// </remarks>
     private static List<string> NormalizeFingerprints(
+        string member,
         IReadOnlyList<string> fingerprints,
         Dictionary<string, string[]> errors)
     {
         List<string> normalized = new(fingerprints.Count);
 
-        foreach (string raw in fingerprints)
+        foreach (string? raw in fingerprints)
         {
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                continue;
-            }
-
-            string hex = raw.Replace(":", string.Empty, StringComparison.Ordinal)
+            string hex = (raw ?? string.Empty).Replace(":", string.Empty, StringComparison.Ordinal)
                 .Replace(" ", string.Empty, StringComparison.Ordinal)
                 .Trim()
                 .ToUpperInvariant();
 
             if (hex.Length != 64 || !IsHex(hex))
             {
-                errors["cert_fingerprints"] =
+                errors[member] =
                 [
                     "A signing certificate fingerprint is the SHA-256 digest: 64 hexadecimal "
                     + "characters, with or without colons.",
