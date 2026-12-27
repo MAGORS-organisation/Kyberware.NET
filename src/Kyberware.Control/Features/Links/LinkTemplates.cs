@@ -197,7 +197,12 @@ public sealed class LinkTemplateStore
             LinkTemplateDocument template = JsonSerializer.Deserialize<LinkTemplateDocument>(json, KyberwareJson.Default)
                 ?? new LinkTemplateDocument();
 
-            return template with { Utm = ControlJson.WithoutNulls(template.Utm) };
+            return template with
+            {
+                Utm = ControlJson.WithoutNulls(template.Utm),
+                RoutingRules = ControlJson.WithoutNulls(template.RoutingRules),
+                Tags = ControlJson.WithoutNulls(template.Tags),
+            };
         }
         catch (JsonException)
         {
@@ -433,7 +438,7 @@ public static class LinkTemplates
             errors["og.image_url"] = [ogError];
         }
 
-        ControlJson.ValidateUtm(request.Utm, errors);
+        ControlJson.ValidateNulls(ToDocument(request), errors);
         failure = errors.Count == 0 ? null : KyberwareProblem.Validation(errors);
 
         return failure is null;

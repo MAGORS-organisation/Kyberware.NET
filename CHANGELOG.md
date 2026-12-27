@@ -218,8 +218,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - an empty `Idempotency-Key`. Before, the control plane ignored it, so a repetition was not safe. A bulk import
     also refuses a key with more than 255 characters now, as each other route does. Send a shorter key;
   - `null` for `scopes` of a new API key, because a key without scopes can do all that its role permits;
-  - `null` for a UTM parameter. Before, the control plane stored it, and each answer had it too. An answer omits a
-    parameter that is stored so.
+  - `null` for `target_url` of a new short link that has routing rules or a template. Send an empty text;
+  - `null` for a UTM parameter, and `null` in a list of a template, for example in `tags`. Before, the control
+    plane stored it, and each answer had it too. An answer omits a UTM parameter, a tag, or a rule that is stored
+    so, also an answer to an SDK. The target URL had an empty parameter before, and now it has none.
 - **Control plane (`kyberware-control`), errors:** each cause has one problem type
   (`https://kyberware.net/problems/…`):
   - HTTP `401` is `unauthorized`, and `403` is `forbidden`. A body or a parameter that the control plane cannot
@@ -333,6 +335,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   It is now as fast as the first page, and the last page is not empty anymore.
 - **Management API, `null` in a new object:** `null` for `tags` of a short link, and for `cert_fingerprints` or
   `domain_ids` of an application, gave HTTP `500`. It is now the same as an absent member.
+- **Management API, templates:** a template with `null` for the `id` or for `then` of a routing rule lost all its
+  other values without an error. It now gets HTTP `400`.
 - **Management API, bulk import:** the result of a row that the control plane cannot read had no `ref`, and its text
   had the name of a .NET type. It now has the `ref` of the row, and the text names the member.
 - **Management API, abuse reports:** a `status` in capital letters gave an empty list.

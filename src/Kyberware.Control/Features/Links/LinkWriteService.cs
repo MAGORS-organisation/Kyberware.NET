@@ -245,6 +245,13 @@ public sealed class LinkWriteService
 
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
+        if (request.TargetUrl is null)
+        {
+            // The member is required, so null is a mistake. An empty text says that the rules or the campaign have the target.
+            fieldErrors["target_url"] =
+                ["The value cannot be null. Send an empty text if the routing rules or the campaign have the target."];
+        }
+
         ValidateTags(tags, fieldErrors);
         ControlJson.ValidateUtm(request.Utm, fieldErrors);
         ValidateWindow(request.StartsAt, request.ExpiresAt, fieldErrors);

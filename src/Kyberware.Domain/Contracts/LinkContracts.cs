@@ -19,7 +19,7 @@ public sealed record CreateLinkRequest
     /// <summary>Internal description.</summary>
     public string? Description { get; init; }
 
-    /// <summary>Web fallback target used when no application can handle the link.</summary>
+    /// <summary>Web fallback target used when no application can handle the link. It can be empty when the routing rules or the campaign have a target.</summary>
     public required string TargetUrl { get; init; }
 
     /// <summary>Path handed to the application, for example <c>/product/123</c>.</summary>

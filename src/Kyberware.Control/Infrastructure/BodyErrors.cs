@@ -56,12 +56,20 @@ internal static partial class BodyErrors
     /// <returns>The member and what is wrong with it.</returns>
     internal static string Describe(JsonException exception)
     {
-        ArgumentNullException.ThrowIfNull(exception);
-
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
-        Add(errors, exception.Path ?? "$", exception.Message);
+        Add(errors, exception);
 
         return string.Join(' ', errors.Select(static error => error.Key + ": " + error.Value[0]));
+    }
+
+    /// <summary>Adds what the reader said about a document to the errors of a request.</summary>
+    /// <param name="errors">Per member, what is wrong.</param>
+    /// <param name="exception">What the reader said.</param>
+    internal static void Add(Dictionary<string, string[]> errors, JsonException exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+
+        Add(errors, exception.Path ?? "$", exception.Message);
     }
 
     private static void Add(Dictionary<string, string[]> errors, string path, string text)

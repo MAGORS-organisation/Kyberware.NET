@@ -5835,7 +5835,7 @@
           },
           "target_url": {
             "type": "string",
-            "description": "Web fallback target used when no application can handle the link."
+            "description": "Web fallback target used when no application can handle the link. It can be empty when the routing rules or the campaign have a target."
           },
           "deeplink_path": {
             "type": [
