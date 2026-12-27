@@ -26,6 +26,8 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | :--- | :--- | :--- | :--- |
 | **Short link** | Krátky odkaz | A compact URL on a registered domain that routes a visitor to a web target, a mobile app, or an app store. | Vanity URL, shortened link, alias |
 | **Slug** | Identifikátor odkazu | The unique path segment at the end of a short link that identifies a specific routing rule. | Short code, hash, path ID |
+| **Campaign** | Kampaň | A named set of values, for example UTM parameters and routing rules, that the control plane copies into a new short link. The CLI client calls it a template. | Link template (in the API) |
+| **A/B bucket** | Skupina testu A/B | A number from 0 to 99 that Kyberware calculates from the click identifier. The percentages of an A/B test divide these numbers among its variants. | A/B variant (for the number) |
 | **Deep link** | Hlboký odkaz | A URI scheme or universal path that opens a specific screen or content item inside an installed mobile app. | In-app link, app route |
 | **Deferred deep link** | Odložený hlboký odkaz | A deep link that opens a specific screen inside a mobile app after the visitor installs and opens the app for the first time. | Post-install link, delayed link |
 | **Interstitial** | Prechodová stránka | An intermediate web page that Kyberware shows to mobile visitors to open the installed app or direct them to the app store. | Splash page, landing page |

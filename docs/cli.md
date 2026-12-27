@@ -579,7 +579,9 @@ kyberware links delete autumn
   that reads a long list comes to the rate limit of the server, it waits for up to one minute and then continues. If it
   must wait for more than 30 seconds before the first page, it ends with exit code 1.
 - `links versions` shows the newest 50 versions of a link. `--limit` shows up to 500, and `--version <n>` shows one
-  version in full, however old it is.
+  version in full, however old it is. When the server cannot read a stored version, the command warns you and shows only
+  who changed it and when.
+- `links edit` with an empty value removes it, for example `--expires-at ""`, `--starts-at ""`, or `--template ""`.
 - Times without an offset, such as `2026-12-31T23:59`, are local time.
 - `links archive <link>` switches a link off; its slug stays reserved and its history readable.
   `links delete <link>` deletes the link with its history and asks you to type its slug.
@@ -606,7 +608,7 @@ kyberware links rules move autumn android-sk-cz --position 1
 
 ### `links templates`
 
-Manage the templates that prefill new links (campaigns).
+Manage the templates that prefill new links. The API calls them campaigns.
 
 ```sh
 kyberware links templates create --name "Winter sale" --target-url https://shop.example.com/winter --tag winter
@@ -615,6 +617,7 @@ kyberware links create --template "Winter sale" --slug winter
 ```
 
 - A link created with `--template` takes the template's values for everything it does not set itself.
+- `links templates edit` changes only the values that you name.
 - `links templates delete <template>` asks you to type the template's name; links created from it keep their values.
 
 ### `links test`, `qr`, `import`
@@ -630,6 +633,8 @@ kyberware links qr autumn -o autumn.png --size 512
 kyberware links import links.csv --dry-run --report import.ndjson
 ```
 
+- `links test --output csv` writes one row for each rule, with the values of the API: `rule_number`, `rule_id`,
+  `result`, `reason` and `detail`. In a script, use `reason`: the text in `detail` can change.
 - `links import`: `--dry-run` checks every row and creates nothing; `--report <path>` writes the result of every row;
   `--resume <report>` skips the rows an earlier run created, for example
   `kyberware links import links.csv --resume import.ndjson --report import2.ndjson`.
@@ -883,8 +888,10 @@ kyberware stats quality --last 90d
   longest 731 days.
 - `--country` and `--platform` narrow the clicks; what else they narrow depends on the report.
 - `stats breakdown <dimension>` ranks by `country`, `region`, `platform`, `os-family`, `device-class`, `channel`,
-  `language`, `referrer-host`, `decision`, `link`, `template` or `ab-variant`, for example
+  `language`, `referrer-host`, `decision`, `link`, `template` or `ab-bucket`, for example
   `kyberware stats breakdown link --template "Winter sale"`.
+- `stats breakdown` also shows the conversion values, with one amount for each currency. They belong to the click of an
+  attributed installation, so they need the consent mode `full`.
 - `stats export` saves a report as CSV or Parquet:
   `kyberware stats export --report breakdown --dimension channel -o channels.csv`,
   `kyberware stats export --format parquet -o clicks.parquet`.

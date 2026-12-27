@@ -40,6 +40,7 @@ These parts can change in each release, also after `1.0.0-b1`:
 - the database schema;
 - a configuration key that is not in these files;
 - the log messages and the HTML of the interstitial;
+- the text in `detail` of a step in the `trace` of a simulation. Use `reason`;
 - the commands, the options, and the output of the CLI client. `CHANGELOG.md` names each change. In a script, use
   `--output json` and the [exit codes](cli.md#exit-codes).
 
@@ -72,7 +73,8 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 - **Names:** query and path parameters, members, and the values that Kyberware defines are in snake_case. Some values have
   more than one part, for example the event type `link.created` and the scope `links:read`. Problem types are in
   kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. The same is true for a value that has a name:
-  send `web`, not `Web` and not a number.
+  send `web`, not `Web` and not a number. The values in the `snapshot` of a version and in the archive of a tenant have
+  these names too, also when an older release stored them. Thus you can send their routing rules back without a change.
 - **Unknown names:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and one that is in
   the request more than once. The answer is `400` with the type `validation-failed`, and `errors` has the name. `/v1/*`
   ignores an unknown member, because an app can be newer than the server. `POST /abuse-reports` ignores it too, because
@@ -89,11 +91,16 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   seconds.
 - **Absent values:** an answer omits a member that has no value. An empty list or object stays in the answer as `[]` or
   `{}`. Only the files in the archive of `GET /api/v1/exports/tenant` have `null`. They have a layout of their own, and
-  `manifest.json` has its version. In a `POST` of the management API, `null` is the same as an absent member, if the
-  OpenAPI document permits `null` for this member. Each other member refuses `null` (`400`), also a parameter in `utm`.
-  For example, `scopes` of a new API key cannot be `null`, because a key without scopes can do all that its role permits.
+  `manifest.json` has its version. For example, their routing rules and UTM parameters are texts that hold JSON. In a
+  `POST` of the management API, `null` is the same as an absent member, if the OpenAPI document permits `null` for this
+  member. Each other member refuses `null` (`400`), also a parameter in `utm`. For example, `scopes` of a new API key
+  cannot be `null`, because a key without scopes can do all that its role permits.
   In a query string of the management API, an empty text is the same as an absent parameter, for example `search=`. A
   parameter of another type (a number, a time, a UUID, or `true` and `false`) and `cursor` cannot be empty (`400`).
+- **Changes:** in the body of a `PATCH`, an absent member does not change. `null` clears the member, and another value
+  replaces it. A list or an object is replaced as a whole. A member that must have a value, for example `target_url`,
+  refuses `null` (`400`). The OpenAPI document says which members permit `null`. For a text that you can clear, an empty
+  text is the same as `null`.
 - **Lists:** a list has the query parameters `limit` (1 to 200, 50 by default) and `cursor`. It answers with an object
   that has `items`. If this object has `next_cursor`, there can be more items: send this value as `cursor`, with the same
   filters. The last page can be empty. An item that somebody adds or removes in the meantime does not move the other
@@ -109,27 +116,8 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 ## 4. Planned Breaking Changes
 
 Each change in this section is planned for `1.0.0-b1`. The change that corrects an item also removes it from this list.
-The other items keep their numbers, so the numbers can have gaps. `1.0.0-b1` is possible only when the list is empty.
-
-### 4.1 Management API
-
-| No. | Now | From `1.0.0-b1` |
-| :--- | :--- | :--- |
-| 5 | In the body of a `PATCH`, `null` does not change a member, and an empty text clears it. Thus you cannot clear `starts_at`, `expires_at`, and `campaign_id` of a short link. `PATCH` replaces a full template. | An absent member does not change. `null` clears the member. Another value replaces it. This is the same for each resource. |
-| 8 | `POST /v1/claim-codes` is for your server. It needs an API key with the scope `links:read`, but it stores data. | `POST /api/v1/claim-codes` with the scope `links:write`. Then `/v1/*` has only routes for SDK keys. |
-| 9 | Two routes do the same as a different one. `GET /api/v1/analytics/installs` answers as `GET /api/v1/analytics/clicks`. `GET /api/v1/links/{id}/simulate` does the same as `POST`, but its parameter for the browser is `ua` and not `user_agent`. | `GET /api/v1/analytics/timeseries` and `POST /api/v1/links/{id}/simulate`. |
-| 10 | `value` in `GET /api/v1/analytics/breakdown` adds amounts of different currencies. | `values` has one amount for each currency. |
-| 11 | The keys of the analytics dimension `ab_variant` are the numbers of the buckets, not the names of the variants. | The dimension is `ab_bucket`. |
-| 12 | `trace` in the answer of a simulation is a list of English sentences. | `trace` is a list of objects with the rule, the result, and the reason. |
-| 13 | `min_app_version` of an application has no function. Only the export of the tenant shows it. | The member is removed. |
-| 14 | One resource has two names. Its routes are `/api/v1/links/templates`, but a short link has a `campaign_id`. | The routes are `/api/v1/campaigns`. |
-| 20 | `snapshot` in `GET /api/v1/links/{id}/versions` is the row of the database. Its `id` is a number. `routing_rules`, `utm`, and `og_meta` are texts that hold JSON, and the values in the rules have a different spelling, for example `AppOrStore`. `created_at` and `updated_at` can be wrong. | `snapshot` has the members of `GET /api/v1/links/{id}`, also for a version that was stored before. |
-
-### 4.2 SDK Routes
-
-| No. | Now | From `1.0.0-b1` |
-| :--- | :--- | :--- |
-| 15 | `POST /v1/login-hints` answers with the current time in `expires_at` when `accepted` is `false`. | `expires_at` is absent when `accepted` is `false`. |
+The other items and the other parts of this section keep their numbers, so the numbers can have gaps. `1.0.0-b1` is
+possible only when the list is empty.
 
 ### 4.3 Configuration
 
@@ -155,9 +143,14 @@ An answer must have each member that a request can set. Now, `play_signing_finge
 ## 5. Decisions to Keep an Interface
 
 - The identifier of a short link is a string, because not each JSON reader can hold a number of 64 bits.
+- A `PATCH` replaces an object as a whole. It is not a JSON Merge Patch (RFC 7396), which changes single members of an
+  object.
 - Each value in `data` of a webhook event is a string.
 - `tz_offset` is in minutes, and `ts` is the time of an event or of a consent. The SDKs send these names.
 - `POST /abuse-reports` has no version in its path, because it is a public address for each person.
+- `POST /api/v1/claim-codes` does not accept `Idempotency-Key`. The control plane stores only a hash of the code, so it
+  cannot give the same answer again.
+- An amount in `values` of a breakdown has no `currency` when the app sent no currency code of three letters.
 - When the control plane refuses a value that is not valid, the status is `400`. Only a target URL that is not safe and a
   short link that is too large give `422`. In a bulk import, the row has the error.
 - No setting changes the limits of a list or of a report, because each client must know them.
