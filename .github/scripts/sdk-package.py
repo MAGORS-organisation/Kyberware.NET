@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import base64
-import gzip
 import hashlib
 import http.client
 import io
@@ -49,6 +48,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -128,17 +128,35 @@ def order(version: str) -> tuple[int, ...]:
 # ==== The npm package =================================================================================================
 
 
+def npm_header(file: tarfile.TarInfo) -> bytes:
+    """The header of a file as npm 8 to 12 write it: no owner, no link, and a space behind each number."""
+
+    def number(value: int, length: int) -> bytes:
+        return f"{value:0{length - 2}o} \0".encode()
+
+    begin = file.name.encode().ljust(100, b"\0") + number(file.mode, 8) + bytes(16) + number(file.size, 12) + number(file.mtime, 12)
+    end = (b"0".ljust(101, b"\0") + b"ustar\x0000".ljust(72, b"\0") + number(0, 8) * 2).ljust(356, b"\0")
+    # The checksum counts its own eight bytes as spaces.
+    return begin + number(sum(begin + end) + 8 * ord(" "), 8) + end
+
+
 def check_web(archive: Path, version: str) -> None:
     require(archive.name == f"kyberware-web-{version}.tgz", f"the file must be kyberware-web-{version}.tgz, not {archive.name}")
     size = archive.stat().st_size
     require(size <= NPM_MAX_BYTES, f"{archive.name} has {size} bytes, more than {NPM_MAX_BYTES}")
-    # Unpacked completely first, because the checksum of a gzip file is at its end, where tarfile does not look. By default,
-    # tarfile also stops at the first block of zeros. npm reads on after a single one, so files can stand behind it.
-    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes())), ignore_zeros=True) as tar:
+    unpacker = zlib.decompressobj(wbits=31)  # 31: a gzip file, with its checksum
+    data = unpacker.decompress(archive.read_bytes())
+    require(unpacker.eof and not unpacker.unused_data, f"{archive.name} must be one gzip file, with nothing behind it")
+    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         members = tar.getmembers()
         require_names((m.name for m in members), (f"package/{name}" for name in NPM_FILES))
         require(all(m.isfile() for m in members), "the package has something that is not a file")
-        text = {m.name.removeprefix("package/"): tar.extractfile(m).read().decode("utf-8") for m in members}
+        content = {m.name: tar.extractfile(m).read() for m in members}
+    # Python and npm do not read each unusual archive in the same way, so npm could install a file that Python does not see.
+    # Therefore the archive must have exactly the bytes that npm writes for the files that Python found.
+    usual = b"".join(npm_header(m) + content[m.name] + bytes(-m.size % 512) for m in members)
+    require(data.rstrip(b"\0") == usual.rstrip(b"\0"), f"{archive.name} is not exactly what npm writes for these files")
+    text = {name.removeprefix("package/"): file.decode("utf-8") for name, file in content.items()}
 
     package = json_object("package.json", text["package.json"])
     expected = {"name": NPM_NAME, "version": version, "license": "MIT", "type": "module", "repository": NPM_REPOSITORY}
@@ -261,8 +279,13 @@ def check_module(module: dict, version: str, files: dict[str, bytes], scopes: di
         # For example the address of a different module, or a version that wins over the one of a dependency.
         more = sorted(variant.keys() - {"name", "attributes", "dependencies", "files"})
         require(not more, f"{label} has more than its dependencies and its file: {more}")
-        has = {coordinates(entry, entry.get("version", {}).get("requires")) for entry in variant.get("dependencies", [])}
+        dependencies = variant.get("dependencies", [])
+        has = {coordinates(entry, entry.get("version", {}).get("requires")) for entry in dependencies}
         require(has == needs, f"{label} must depend on {sorted(needs)}, not on {sorted(has)}")
+        # A rule for a dependency applies to the whole app. For example, a strict version permits no newer one.
+        rules = [entry for entry in dependencies
+                 if entry.keys() != {"group", "module", "version"} or entry["version"].keys() != {"requires"}]
+        require(not rules, f"{label} has a rule for a dependency: {rules}")
         name = f"{ARTIFACT}-{version}{suffix}"
         digests = {kind: hashlib.new(kind, files[name]).hexdigest() for kind in CHECKSUMS}
         require(variant.get("files") == [{"name": name, "url": name, "size": len(files[name])} | digests],

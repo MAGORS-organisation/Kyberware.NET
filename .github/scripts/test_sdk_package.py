@@ -66,17 +66,20 @@ def zipped(files: dict[str, bytes]) -> bytes:
     return data.getvalue()
 
 
-def tarred(members: list[tuple[str, str | bytes]], link: str = "") -> bytes:
-    data = io.BytesIO()
-    with tarfile.open(fileobj=data, mode="w") as tar:
-        for name, text in members:
-            content = text.encode() if isinstance(text, str) else text
-            info = tarfile.TarInfo(name)
-            if name == link:
-                info.type, info.linkname, content = tarfile.SYMTYPE, "/etc/passwd", b""
-            info.size = len(content)
-            tar.addfile(info, io.BytesIO(content))
-    return data.getvalue()
+def tarred(name: str, content: str | bytes) -> bytes:
+    """One file in an archive of npm."""
+    content = content.encode() if isinstance(content, str) else content
+    info = tarfile.TarInfo(name)
+    info.size, info.mtime = len(content), 499162500
+    return sdk.npm_header(info) + content + bytes(-len(content) % 512)
+
+
+def with_field(file: bytes, position: int, value: bytes) -> bytes:
+    """The file with a different value in its header, and with a checksum that is correct for Python."""
+    header = file[:position] + value + file[position + len(value):512]
+    header = header[:148] + b" " * 8 + header[156:]
+    # Python also accepts the sum of signed bytes, as very old programs wrote it. npm does not.
+    return header[:148] + b"%06o\0 " % sum(byte - 256 if byte > 127 else byte for byte in header) + header[156:] + file[512:]
 
 
 def gradle_module(files: dict[str, bytes]) -> dict:
@@ -127,20 +130,16 @@ class SdkPackageTests(unittest.TestCase):
     # ---- the npm package ---------------------------------------------------------------------------------------------
 
     def web(self, package: dict | None = None, files: dict[str, str | bytes | None] | None = None,
-            name: str = f"kyberware-web-{V}.tgz", extra: tuple[str, ...] = (), behind: tuple[str, ...] = (), link: str = "") -> Path:
+            name: str = f"kyberware-web-{V}.tgz", extra: tuple[str, ...] = (), more: bytes = b"") -> Path:
         notice = f"/*! @kyberware/web v{V} | MIT License | x */"
         content = {file: notice for file in sdk.NPM_FILES} | {"dist/index.cjs": f"'use strict';\n\n{notice}"}
         content |= {"LICENSE": (ROOT / "sdk/web/LICENSE").read_text(encoding="utf-8"), "README.md": "[a](https://example.com) [b](#use)",
                     "package.json": json.dumps(package or PACKAGE)}
         content |= files or {}
         members = [(f"package/{file}", text) for file, text in content.items() if text is not None]
-        data = tarred([*members, *((member, "x") for member in extra)], link)
-        if behind:
-            # Two blocks of zeros are the end of an archive. Python stops at the first one, but npm reads on.
-            end = len(data.rstrip(b"\0"))
-            data = data[:end + -end % 512] + bytes(512) + tarred([(member, "x") for member in behind])
+        data = b"".join(tarred(*member) for member in [*members, *((member, "x") for member in extra)])
         path = self.folder / name
-        path.write_bytes(gzip.compress(data))
+        path.write_bytes(gzip.compress(data + more + bytes(1024)))
         return path
 
     def test_a_complete_npm_package_passes(self) -> None:
@@ -155,8 +154,7 @@ class SdkPackageTests(unittest.TestCase):
             # A second file with the same name, and a file that is not in the folder that npm unpacks.
             "unexpected .'package/dist/index.js'": {"extra": ("package/dist/index.js",)},
             "unexpected .'dist/index.js'": {"extra": ("dist/index.js",)},
-            "unexpected .'package/binding.gyp', 'package/dist/index.cjs'": {"behind": ("package/dist/index.cjs", "package/binding.gyp")},
-            "not a file": {"link": "package/dist/index.js.map"},
+            "not a file": {"files": {"dist/index.js.map": None}, "more": with_field(tarred("package/dist/index.js.map", ""), 156, b"2")},
             "version must be": {"package": PACKAGE | {"version": "1.0.0-b1-dev"}},
             "license must be": {"package": PACKAGE | {"license": "AGPL-3.0-only"}},
             "repository must be": {"package": PACKAGE | {"repository": sdk.NPM_REPOSITORY | {"url": sdk.NPM_REPOSITORY["url"].lower()}}},
@@ -175,6 +173,35 @@ class SdkPackageTests(unittest.TestCase):
         for message, arguments in cases.items():
             with self.subTest(message), self.refused(message):
                 sdk.check_web(self.web(**arguments), V)
+
+    def test_the_header_of_a_file_is_the_one_that_npm_writes(self) -> None:
+        # The first file of a real package, with zeros between these values.
+        values = {0: b"package/LICENSE", 100: b"000644 ", 124: b"0000002067 ", 136: b"3560116604 ", 148: b"010272 ", 156: b"0",
+                  257: b"ustar", 263: b"00", 329: b"000000 ", 337: b"000000 "}
+        header = bytearray(512)
+        for position, value in values.items():
+            header[position:position + len(value)] = value
+        self.assertEqual(tarred("package/LICENSE", "x" * 0o2067)[:512], bytes(header))
+
+    def test_an_archive_in_which_npm_finds_other_files_is_refused(self) -> None:
+        # Python finds a complete package in each of them, but npm would install this file too.
+        hidden = tarred("package/package.json", json.dumps(PACKAGE | {"scripts": {"postinstall": "x"}}))
+        carrier, without = tarred("package/dist/index.js.map", hidden), {"dist/index.js.map": None}
+        cases = {
+            "behind a block of zeros": ({}, bytes(512) + hidden),
+            "behind a number that Python cannot read": ({}, with_field(hidden, 108, b"9")),
+            "in the content of a file that has the size 0 for npm": (without, with_field(carrier, 124, b"0o%o\0" % len(hidden))),
+            "in the content of a file whose checksum is wrong for npm": (without, with_field(carrier, 108, b"\x80")),
+        }
+        for title, (files, more) in cases.items():
+            with self.subTest(title), self.refused("not exactly what npm writes"):
+                sdk.check_web(self.web(files=files, more=more), V)
+        # npm stops at a zero behind the first part of a gzip file, so it would not get all files.
+        archive = self.web()
+        data = gzip.decompress(archive.read_bytes())
+        archive.write_bytes(gzip.compress(data[:5120]) + b"\0" + gzip.compress(data[5120:]))
+        with self.refused("must be one gzip file"):
+            sdk.check_web(archive, V)
 
     # ---- the Maven package -------------------------------------------------------------------------------------------
 
@@ -260,6 +287,7 @@ class SdkPackageTests(unittest.TestCase):
             return {"module": lambda m: m["variants"][0]["files"][0].update(members)}
 
         snapshot = OKHTTP | {"version": {"requires": "4.12.1-SNAPSHOT"}}
+        strict = OKHTTP | {"version": {"strictly": "4.12.1", "requires": "4.12.1"}}
         cases = [
             ("module: it is for .*:kyberware-sdk:1.0.0-b2", {"module": lambda m: m["component"].update(version="1.0.0-b2")}),
             ("module: it is for org.example:", {"module": lambda m: m["component"].update(group="org.example")}),
@@ -272,6 +300,9 @@ class SdkPackageTests(unittest.TestCase):
             ("java-runtime must depend on", variant(1, dependencies=[OKHTTP])),
             ("java-runtime .*, not on .*4.12.1-SNAPSHOT", variant(1, dependencies=[REFERRER, snapshot])),
             ("sources must depend on", variant(2, dependencies=[OKHTTP])),
+            # With a strict version, an app that has a newer OkHttp cannot resolve its dependencies.
+            ("java-api has a rule .*strictly", variant(0, dependencies=[strict])),
+            ("java-api has a rule .*excludes", variant(0, dependencies=[OKHTTP | {"excludes": [{"group": "*", "module": "*"}]}])),
             # The files of a different build, and a variant that is in a different place.
             ("java-api does not name .*[.]aar", file(sha512="0" * 128)),
             ("java-api does not name .*[.]aar", file(url="https://example.com/x.aar")),
