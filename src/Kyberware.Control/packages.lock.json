@@ -30,12 +30,6 @@
           "Microsoft.EntityFrameworkCore.Analyzers": "[11.0.1, 12.0.0-a)"
         }
       },
-      "Microsoft.Extensions.ApiDescription.Server": {
-        "type": "Direct",
-        "requested": "[11.0.1, )",
-        "resolved": "11.0.1",
-        "contentHash": "l5v0D3yguQYvE/6m6Y92PE8BlQIrXeL1iG1gIMWtTOySzNf3s67twnbecf6RYfnE8et5rT8Eppk1nPRecyLrEg=="
-      },
       "Microsoft.Extensions.Caching.Hybrid": {
         "type": "Direct",
         "requested": "[11.1.0, )",

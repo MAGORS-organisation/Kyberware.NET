@@ -41,7 +41,7 @@ public static class GetAnalytics
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> TimeSeriesAsync(
         [AsParameters] ReportQuery report,
-        [FromQuery(Name = "grain")] string? grain,
+        [FromQuery(Name = "grain"), DefaultValue("day")] string? grain,
         HttpContext context,
         IClickAnalyticsStore store,
         TimeProvider timeProvider,

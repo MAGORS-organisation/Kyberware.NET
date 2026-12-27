@@ -39,15 +39,11 @@ public static class AbuseEndpointExtensions
             .RequireRateLimiting(AbuseServiceCollectionExtensions.ReportRateLimitPolicy)
             .WithName("SubmitAbuseReport")
             .WithTags("Abuse")
-            .WithSummary("Reports a short URL as abusive. Public and rate limited.")
+            .WithSummary("Reports the abuse of a short link.")
             .WithDescription(
-                "The acknowledgement never reveals whether the reported link exists. A form that "
-                + "answered \"unknown link\" would tell anyone with a list of candidate slugs which "
-                + "ones are live, which is slug enumeration with the rate limit of a public form "
-                + "rather than of the resolve path.")
-            .Produces<AbuseReportResponse>(StatusCodes.Status202Accepted)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests);
+                "Each person can send a report, without a credential. The answer is the same when the short link does not "
+                + "exist, so nobody can use this route to find short links.")
+            .Produces<AbuseReportResponse>(StatusCodes.Status202Accepted);
 
         RouteGroupBuilder tenant = app.MapGroup("/api/v1/abuse-reports").WithTags("Abuse");
 
@@ -55,10 +51,9 @@ public static class AbuseEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListTenantAbuseReports")
-            .WithSummary("Lists the reports filed against this tenant's links.")
+            .WithSummary("Lists the abuse reports about the short links of your tenant, oldest first.")
             .WithPaging(AbuseRepository.Order)
-            .Produces<PagedResponse<AbuseReportDetailResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized);
+            .Produces<PagedResponse<AbuseReportDetailResponse>>();
 
         RouteGroupBuilder triage = app.MapGroup("/api/v1/admin/abuse-reports").WithTags("Abuse triage");
 
@@ -66,22 +61,19 @@ public static class AbuseEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListAbuseTriageQueue")
-            .WithSummary("The instance operator's triage queue across every tenant.")
-            .WithDescription("Oldest first: the reaction target runs from submission, not from triage.")
+            .WithSummary("Lists the abuse reports about the short links of all tenants, oldest first.")
             .WithPaging(AbuseRepository.TriageOrder)
-            .Produces<PagedResponse<AbuseReportDetailResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden);
+            .Produces<PagedResponse<AbuseReportDetailResponse>>();
 
         triage.MapPost("/{report_id:guid}/decision", TriageAbuseReport.HandleAsync)
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("TriageAbuseReport")
-            .WithSummary("Records a decision on one report.")
+            .WithSummary("Records the decision about an abuse report.")
+            .WithDescription(
+                "The decision does not change the short link. To withdraw the short link, use `POST "
+                + "/api/v1/admin/links/{link_id}/quarantine`.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         RouteGroupBuilder quarantine = app.MapGroup("/api/v1/admin/links").WithTags("Abuse triage");
@@ -90,15 +82,11 @@ public static class AbuseEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("QuarantineLink")
-            .WithSummary("Withdraws a link from service.")
+            .WithSummary("Puts a short link into quarantine.")
             .WithDescription(
-                "A quarantined link is not deleted. It keeps answering 410 with an explanation, "
-                + "because quiet deletion destroys the forensic trail a later complaint has to be "
-                + "answered from.")
+                "Visitors get HTTP `410` with an explanation. The tenant can read the short link, but not change, archive, "
+                + "or delete it. The webhooks of the tenant get the event `link.quarantined` with the reason.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         // Release is a POST rather than a DELETE on the quarantine resource: the decision carries a
@@ -108,11 +96,10 @@ public static class AbuseEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("ReleaseLinkFromQuarantine")
-            .WithSummary("Returns a wrongly withdrawn link to service.")
+            .WithSummary("Takes a short link out of quarantine.")
+            .WithDescription(
+                "The short link works again. The webhooks of the tenant get the event `link.released` with the reason.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;

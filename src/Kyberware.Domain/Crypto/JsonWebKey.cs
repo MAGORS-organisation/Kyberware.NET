@@ -1,9 +1,6 @@
 namespace Kyberware.Domain.Crypto;
 
-/// <summary>
-/// One public key published at <c>/.well-known/jwks.json</c> so that integrators can verify
-/// webhook signatures without holding a shared secret.
-/// </summary>
+/// <summary>A public key, for example for the <c>v2</c> signature of a webhook.</summary>
 /// <remarks>
 /// Only public material appears here. The post-quantum algorithms have no registered JWK
 /// representation yet, which is why <see cref="PublicKey"/> exists next to the standard
@@ -12,34 +9,33 @@ namespace Kyberware.Domain.Crypto;
 /// </remarks>
 public sealed record JsonWebKey
 {
-    /// <summary>Key identifier, matching the <c>kid</c> segment of a signed token.</summary>
+    /// <summary>The key identifier. A signature names it as <c>kid</c>.</summary>
     public required string Kid { get; init; }
 
-    /// <summary>Key type, for example <c>OKP</c> for Ed25519 or <c>oct</c> for a symmetric key.</summary>
+    /// <summary>The key type, for example <c>OKP</c> for Ed25519.</summary>
     public required string Kty { get; init; }
 
-    /// <summary>Algorithm the key is used with, one of the constants on
-    /// <see cref="SignatureAlgorithms"/>.</summary>
+    /// <summary>The algorithm of the key, for example <c>Ed25519</c>.</summary>
     public required string Alg { get; init; }
 
-    /// <summary>Intended use. Always <c>sig</c> for the keys this engine publishes.</summary>
+    /// <summary>The use of the key: <c>sig</c>, for signatures.</summary>
     public required string Use { get; init; }
 
-    /// <summary>Curve name for elliptic curve keys, for example <c>Ed25519</c>.</summary>
+    /// <summary>The curve, for example <c>Ed25519</c>. Absent for a key without a curve.</summary>
     public string? Crv { get; init; }
 
-    /// <summary>Base64url encoded public coordinate of an elliptic curve key.</summary>
+    /// <summary>The public key of a key with a curve, in base64url.</summary>
     public string? X { get; init; }
 
-    /// <summary>Base64url encoded raw public key, for post-quantum algorithms that have no JWK
-    /// registration.</summary>
+    /// <summary>The public key of a key without a curve, in base64url.</summary>
     public string? PublicKey { get; init; }
 
-    /// <summary>Instant from which the key may be used, in UTC. A key is published before it
-    /// starts signing so that verifiers have time to fetch it.</summary>
+    /// <summary>
+    /// When the key starts to sign, in UTC. The control plane publishes a key before this time, so that a receiver can
+    /// read it in time.
+    /// </summary>
     public DateTimeOffset? NotBefore { get; init; }
 
-    /// <summary>Instant after which the key must no longer be accepted, in UTC. A retired key
-    /// stays published until every signature it produced has expired.</summary>
+    /// <summary>After this time, in UTC, do not accept a signature of the key anymore.</summary>
     public DateTimeOffset? NotAfter { get; init; }
 }

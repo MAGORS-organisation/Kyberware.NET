@@ -62,13 +62,13 @@ public static class VerifyDomain
         VerificationCheckResult check = matched
             ? new VerificationCheckResult
             {
-                Kind = "ownership",
+                Kind = DomainVerificationService.OwnershipKind,
                 Status = DomainVerificationService.OkStatus,
                 Detail = $"DNS TXT record verified at {txtHost}.",
             }
             : new VerificationCheckResult
             {
-                Kind = "ownership",
+                Kind = DomainVerificationService.OwnershipKind,
                 Status = DomainVerificationService.FailedStatus,
                 Codes = ["dns.txt_mismatch"],
                 Detail = $"Expected TXT record at {txtHost} with value '{ownership.GetExpectedTxtValue(domain.TenantId, domain.Host)}'.",

@@ -1,11 +1,11 @@
 namespace Kyberware.Domain.Contracts;
 
-/// <summary>Result of re-queueing failed or dead webhook deliveries.</summary>
+/// <summary>The deliveries that the control plane sends again.</summary>
 public sealed record WebhookDeliveryReplayResponse
 {
-    /// <summary>Number of deliveries transitioned back to <c>pending</c>.</summary>
+    /// <summary>The number of these deliveries.</summary>
     public required int ReplayedCount { get; init; }
 
-    /// <summary>Identifiers of the re-queued deliveries.</summary>
+    /// <summary>The identifiers of these deliveries. Their status is <c>pending</c> again.</summary>
     public required IReadOnlyList<Guid> DeliveryIds { get; init; }
 }

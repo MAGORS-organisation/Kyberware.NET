@@ -1,7 +1,10 @@
 namespace Kyberware.Domain.Routing;
 
 /// <summary>
-/// What a routing rule does once it has matched.
+/// What a routing rule does. <c>web</c> sends the client to <c>url</c>. <c>app_or_store</c> opens the application, or
+/// goes to the store when it is not installed. A desktop computer normally gets the web URL then. <c>store_only</c>
+/// always goes to the store. <c>app_only</c> opens the application and never goes to the store. <c>block</c> gives the
+/// client no target.
 /// </summary>
 /// <remarks>
 /// The wire format is snake_case, produced by the shared naming policy:

@@ -22,9 +22,6 @@ public static class KyberwareProblem
     /// <summary>Media type of an RFC 9457 problem document.</summary>
     public const string ContentType = "application/problem+json";
 
-    /// <summary>Extension member carrying the per-field validation errors.</summary>
-    public const string ErrorsExtension = "errors";
-
     /// <summary>Builds a problem result with a caller-chosen status and type.</summary>
     /// <param name="statusCode">HTTP status code.</param>
     /// <param name="type">Problem type from <see cref="ProblemCodes"/>.</param>
@@ -75,7 +72,7 @@ public static class KyberwareProblem
             detail ?? (errors.Count == 1 ? errors.Values.First().FirstOrDefault() : null),
             new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                [ErrorsExtension] = errors,
+                [ProblemMembers.Errors] = errors,
             });
     }
 
@@ -193,16 +190,16 @@ public static class KyberwareProblem
         // The trace identifier is what turns "it returned 500" into a log query. Nothing else is added: a caller
         // without a credential can get this document, so it has no header value and no address.
         problem.Extensions.Remove("traceId");
-        problem.Extensions["trace_id"] = http.TraceIdentifier;
+        problem.Extensions[ProblemMembers.TraceId] = http.TraceIdentifier;
 
         if (problem.Type?.StartsWith(ProblemCodes.Base, StringComparison.Ordinal) == true)
         {
             // A client of the management API finds each reason in the same place, also a reason that names no member.
             if (problem.Type == ProblemCodes.ValidationFailed
                 && ManagementApi.Owns(http.Request)
-                && !problem.Extensions.ContainsKey(ErrorsExtension))
+                && !problem.Extensions.ContainsKey(ProblemMembers.Errors))
             {
-                problem.Extensions[ErrorsExtension] = new Dictionary<string, string[]>(StringComparer.Ordinal)
+                problem.Extensions[ProblemMembers.Errors] = new Dictionary<string, string[]>(StringComparer.Ordinal)
                 {
                     [BodyErrors.Body] = [problem.Detail ?? "The control plane cannot use the body."],
                 };
@@ -224,7 +221,7 @@ public static class KyberwareProblem
             }
             else
             {
-                problem.Extensions[ErrorsExtension] = errors;
+                problem.Extensions[ProblemMembers.Errors] = errors;
             }
         }
     }

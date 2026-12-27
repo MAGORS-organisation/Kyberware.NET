@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
 using Kyberware.Control.Features.Shared;
@@ -130,7 +132,7 @@ public static class ManageTenants
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The tenants, oldest first.</returns>
     public static async Task<IResult> ListAsync(
-        [FromQuery(Name = "include_deleted")] bool? includeDeleted,
+        [FromQuery(Name = "include_deleted"), DefaultValue(false)] bool? includeDeleted,
         [AsParameters] PageQuery page,
         TenantRepository tenants,
         CancellationToken cancellationToken)

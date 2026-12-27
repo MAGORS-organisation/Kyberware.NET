@@ -26,10 +26,9 @@ public static class AppEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.AppsRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListApps")
-            .WithSummary("Lists the registered mobile applications.")
+            .WithSummary("Lists the applications, sorted by platform and bundle identifier.")
             .WithPaging(AppRepository.Order)
-            .Produces<PagedResponse<AppResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized);
+            .Produces<PagedResponse<AppResponse>>();
 
         apps.MapGet("/{id:guid}", ManageApps.GetAsync)
             .RequireAuthorization(KyberwarePolicies.AppsRead)
@@ -37,7 +36,6 @@ public static class AppEndpointExtensions
             .WithName("GetApp")
             .WithSummary("Reads one application.")
             .Produces<AppResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         apps.MapPost("/", ManageApps.CreateAsync)
@@ -45,17 +43,14 @@ public static class AppEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("CreateApp")
-            .WithSummary("Registers a mobile application.")
+            .WithSummary("Registers an application.")
             .WithDescription(
-                "iOS needs the Apple team identifier; Android needs the SHA-256 signing certificate "
-                + "fingerprints. An Android registration whose fingerprints are not declared as Play "
-                + "App Signing fingerprints is accepted, but the response carries a warning: an "
-                + "upload certificate verifies in a debug build and silently fails for every install "
-                + "from the Play Store.")
+                "An iOS application needs `team_id`. An Android application needs the SHA-256 fingerprints of its signing "
+                + "certificates: `play_signing_fingerprints` for the ones from the Play Console, and `cert_fingerprints` for the "
+                + "others. The association file has both. With only the fingerprint of your upload certificate, the App Links "
+                + "work in a build from your computer, but not in an installation from Google Play. `warnings` of the answer says "
+                + "what can go wrong.")
             .Produces<AppResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         apps.MapPatch("/{id:guid}", ManageApps.UpdateAsync)
@@ -65,12 +60,9 @@ public static class AppEndpointExtensions
             .WithName("UpdateApp")
             .WithSummary("Changes an application.")
             .WithDescription(
-                "Neither the platform nor the bundle identifier can be changed: both are part of the "
-                + "identity the association file publishes. Declaring the Play App Signing "
-                + "fingerprints here is what silences the upload-certificate warning.")
+                "An absent member does not change, `null` clears the member, and another value replaces it. A list is "
+                + "replaced as a whole. The platform and the bundle identifier cannot change.")
             .Produces<AppResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         apps.MapDelete("/{id:guid}", ManageApps.DeleteAsync)
@@ -78,19 +70,21 @@ public static class AppEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("DeleteApp")
-            .WithSummary("Removes an application.")
+            .WithSummary("Deletes an application and its SDK keys.")
+            .WithDescription(
+                "An app that uses one of these keys gets `401` on the routes below `/v1`. The association files of the "
+                + "domains do not have the application anymore.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         apps.MapGet("/{id:guid}/sdk-keys", AppSdkKeys.ListAsync)
             .RequireAuthorization(KyberwarePolicies.AppsRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListSdkKeys")
-            .WithSummary("Lists the keys embedded in this application, without their secrets.")
+            .WithSummary("Lists the SDK keys of an application, newest first, without their secrets.")
+            .WithDescription("A revoked key stays in the list with `is_active: false`.")
             .WithPaging(AppSdkKeys.Order)
             .Produces<PagedResponse<SdkKeyResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         apps.MapPost("/{id:guid}/sdk-keys", AppSdkKeys.CreateAsync)
@@ -98,14 +92,11 @@ public static class AppEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency(IdempotentReplay.NeverReplayOneTimeSecret)
             .WithName("CreateSdkKey")
-            .WithSummary("Issues a key for this application.")
+            .WithSummary("Creates an SDK key for an application.")
             .WithDescription(
-                "The secret appears in this response and nowhere else. The key authenticates only the "
-                + "four SDK ingestion routes and can never write configuration, which is what makes it "
-                + "safe to ship inside an application binary.")
+                "Only this answer has the secret. The key works only on the routes below `/v1`, and it can change no "
+                + "configuration. So it can be a part of an app.")
             .Produces<SdkKeyCreatedResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -114,9 +105,9 @@ public static class AppEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("RevokeSdkKey")
-            .WithSummary("Revokes a key embedded in this application.")
+            .WithSummary("Revokes an SDK key.")
+            .WithDescription("The key does not work anymore. It stays in the list with `is_active: false`.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;

@@ -198,18 +198,20 @@ the installation and its data, but not the images. `--keep` leaves the installat
 ## Contracts
 
 The HTTP API is a public contract, so a deliberate change to it shows up in review:
-- `tests/Kyberware.ContractTests` compares the running API with the baseline
-  `tests/Kyberware.ContractTests/Contracts/openapi-v1.contract.json`.
-- If you change the API on purpose, regenerate that baseline in the same pull request. The run that
-  rewrites it reports a failure on purpose; read the diff afterwards.
+- `tests/Kyberware.ContractTests` compares the document that the control plane serves with
+  `src/Kyberware.Control/openapi/kyberware-control.json`.
+- If you change the API on purpose, write this file again in the same pull request. The run that
+  writes it fails on purpose. Run the tests again without the variable, and read the difference.
 
   ```sh
   KYBERWARE_UPDATE_CONTRACT_BASELINE=1 dotnet run --project tests/Kyberware.ContractTests -c Release
   ```
 
-- Regenerate the readable copy `src/Kyberware.Control/openapi/kyberware-control.json` as well, with
-  `dotnet build src/Kyberware.Control -p:KyberwareGenerateOpenApi=true`. The host starts during that
-  build, so it needs a connection string and `Kyberware__Crypto__MasterSecret` in the environment.
+- Declare only the answers of your handler with `.ProducesProblem()`, for example `404`. The document takes
+  the others, for example `401` and `429`, from the pipeline.
+- Write the texts of a route with `.WithSummary()` and `.WithDescription()`. The XML comment of a handler is for
+  the developers of Kyberware, and the document does not have it.
+- If a member has a fixed list of values, add it to `KnownValues`.
 
 Problem `type` identifiers (`src/Kyberware.Domain/Contracts/ProblemCodes.cs`) may be added, never
 changed or removed.

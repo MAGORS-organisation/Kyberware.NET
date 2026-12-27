@@ -1,22 +1,20 @@
 namespace Kyberware.Domain.Contracts;
 
-/// <summary>
-/// Public authentication and OIDC configuration for sign-in clients such as the Kyberware CLI.
-/// </summary>
+/// <summary>How a person signs in with single sign-on (OIDC).</summary>
 public sealed class AuthConfigResponse
 {
-    /// <summary>Whether an OpenID Connect provider is configured for SSO.</summary>
+    /// <summary>Whether the installation has an identity provider (OpenID Connect).</summary>
     public bool OidcEnabled { get; set; }
 
-    /// <summary>Issuer / Authority URL of the identity provider, if configured.</summary>
+    /// <summary>The URL of the identity provider. Absent without one.</summary>
     public string? Authority { get; set; }
 
-    /// <summary>Client identifier for interactive PKCE login, if configured.</summary>
+    /// <summary>The client identifier for the sign-in with PKCE. Absent when the operator did not configure it.</summary>
     public string? ClientId { get; set; }
 
-    /// <summary>Token audience expected by the API, if configured.</summary>
+    /// <summary>The audience that an access token must have. Absent when the operator did not configure it.</summary>
     public string? Audience { get; set; }
 
-    /// <summary>Scopes to request during interactive sign in.</summary>
+    /// <summary>The OIDC scopes that a client requests at the sign-in.</summary>
     public IList<string> Scopes { get; set; } = [];
 }

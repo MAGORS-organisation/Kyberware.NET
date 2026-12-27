@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Serialization;
 
@@ -6,21 +7,26 @@ namespace Kyberware.Domain.Contracts;
 /// <summary>Body of <c>POST /api/v1/domains</c>.</summary>
 public sealed record CreateDomainRequest
 {
-    /// <summary>Host to serve links from, for example <c>link.customer.sk</c>. Each subdomain needs
-    /// its own association file and its own entitlement; nothing is inherited.</summary>
+    /// <summary>
+    /// The host of the short links, for example <c>link.customer.sk</c>. Each subdomain is a domain of its own.
+    /// </summary>
     public required string Host { get; init; }
 
-    /// <summary>Make this the default domain for new links in the tenant.</summary>
+    /// <summary>
+    /// Whether this is a default domain. The CLI client takes it when you do not name a domain. The control plane does
+    /// not change a different default domain.
+    /// </summary>
+    [DefaultValue(false)]
     public bool IsDefault { get; init; }
 
-    /// <summary>Consent mode override for this domain. It may only tighten the tenant setting.</summary>
+    /// <summary>The consent mode of this domain. It can only be stricter than the consent mode of the tenant.</summary>
     public string? ConsentModeOverride { get; init; }
 
-    /// <summary>Default Open Graph metadata used when a link supplies none.</summary>
+    /// <summary>The Open Graph metadata of a short link that has none of its own.</summary>
     public OgMeta? DefaultOg { get; init; }
 }
 
-/// <summary>Representation of a registered domain and its verification state.</summary>
+/// <summary>A domain and the state of its checks.</summary>
 public sealed record DomainResponse
 {
     /// <summary>Domain identifier.</summary>
@@ -29,48 +35,48 @@ public sealed record DomainResponse
     /// <summary>Owning tenant.</summary>
     public required Guid TenantId { get; init; }
 
-    /// <summary>Normalized host.</summary>
+    /// <summary>The host, in lower case.</summary>
     public required string Host { get; init; }
 
-    /// <summary>Whether this is the tenant default.</summary>
+    /// <summary>Whether this is a default domain. The CLI client takes it when you do not name a domain.</summary>
     public required bool IsDefault { get; init; }
 
-    /// <summary>Whether the domain currently serves links.</summary>
+    /// <summary>Whether the short links of the domain work.</summary>
     public required bool IsActive { get; init; }
 
-    /// <summary>TLS verification state: <c>pending</c>, <c>ok</c> or <c>failed</c>.</summary>
+    /// <summary>The state of the certificate: <c>pending</c>, <c>ok</c>, <c>warning</c> or <c>failed</c>.</summary>
     public required string TlsStatus { get; init; }
 
-    /// <summary>Apple association file state: <c>pending</c>, <c>ok</c> or <c>failed</c>.</summary>
+    /// <summary>
+    /// The state of the association file for iOS: <c>pending</c>, <c>ok</c>, <c>warning</c> or <c>failed</c>.
+    /// </summary>
     public required string AasaStatus { get; init; }
 
-    /// <summary>Android association file state: <c>pending</c>, <c>ok</c> or <c>failed</c>.</summary>
+    /// <summary>
+    /// The state of the association file for Android: <c>pending</c>, <c>ok</c>, <c>warning</c> or <c>failed</c>.
+    /// </summary>
     public required string AssetlinksStatus { get; init; }
 
-    /// <summary>When verification last ran.</summary>
+    /// <summary>When the checks ran the last time.</summary>
     public DateTimeOffset? LastVerifiedAt { get; init; }
 
-    /// <summary>Consent mode override, when one is set.</summary>
+    /// <summary>The consent mode of this domain. Absent when the consent mode of the tenant applies.</summary>
     public string? ConsentModeOverride { get; init; }
 
-    /// <summary>When DNS TXT ownership was verified, or <see langword="null"/> if pending.</summary>
+    /// <summary>When a DNS TXT record proved the ownership of the host. Absent without such a proof.</summary>
     public DateTimeOffset? OwnershipVerifiedAt { get; init; }
 
-    /// <summary>DNS TXT host name to publish for multi-tenant ownership verification.</summary>
+    /// <summary>The name of the DNS TXT record that proves the ownership of the host.</summary>
     public string? OwnershipTxtHost { get; init; }
 
-    /// <summary>Expected DNS TXT record value (<c>kyberware-verify=...</c>) for this tenant and host.</summary>
+    /// <summary>The value of this record: <c>kyberware-verify=...</c>.</summary>
     public string? OwnershipTxtValue { get; init; }
 
     /// <summary>Creation instant.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 }
 
-/// <summary>
-/// Result of <c>POST /api/v1/domains/{id}/verify</c>. The warning list matters as much as
-/// the error list: an Android fingerprint taken from the local keystore instead of Play App Signing
-/// verifies fine in a debug build and then fails silently in production.
-/// </summary>
+/// <summary>The result of the checks of a domain.</summary>
 public sealed record DomainVerificationResponse
 {
     /// <summary>Domain that was checked.</summary>
@@ -79,33 +85,32 @@ public sealed record DomainVerificationResponse
     /// <summary>Host that was checked.</summary>
     public required string Host { get; init; }
 
-    /// <summary>Whether every mandatory check passed.</summary>
+    /// <summary>Whether no check failed.</summary>
     public required bool Ok { get; init; }
 
-    /// <summary>When the check ran.</summary>
+    /// <summary>When the checks ran.</summary>
     public required DateTimeOffset CheckedAt { get; init; }
 
-    /// <summary>Per check outcome.</summary>
+    /// <summary>The result of each check.</summary>
     public IReadOnlyList<VerificationCheckResult> Checks { get; init; } = [];
 
-    /// <summary>Operator facing reminder that association file changes take up to seven days to
-    /// reach devices on both platforms.</summary>
+    /// <summary>A reminder for a person: a device can keep an old association file for up to seven days.</summary>
     public string? PropagationNotice { get; init; }
 }
 
-/// <summary>Outcome of one verification check.</summary>
+/// <summary>The result of one check.</summary>
 public sealed record VerificationCheckResult
 {
-    /// <summary>What was checked: <c>dns</c>, <c>tls</c>, <c>aasa</c> or <c>assetlinks</c>.</summary>
+    /// <summary>What was checked: <c>dns</c>, <c>tls</c>, <c>aasa</c>, <c>assetlinks</c> or <c>ownership</c>.</summary>
     public required string Kind { get; init; }
 
     /// <summary>Result: <c>ok</c>, <c>warning</c> or <c>failed</c>.</summary>
     public required string Status { get; init; }
 
-    /// <summary>Stable issue codes, for example <c>well_known.redirect</c>.</summary>
+    /// <summary>Codes for a program, for example <c>well_known.redirect</c>. Empty when the check found nothing.</summary>
     public IReadOnlyList<string> Codes { get; init; } = [];
 
-    /// <summary>Human readable explanation of what to fix.</summary>
+    /// <summary>What to correct, as an English text for a person.</summary>
     public string? Detail { get; init; }
 }
 
@@ -125,27 +130,34 @@ public sealed record CreateAppRequest
     /// </summary>
     public string? TeamId { get; init; }
 
-    /// <summary>SHA-256 signing certificate fingerprints. On Android these must come from Play
-    /// Console App signing, not from the local upload keystore.</summary>
+    /// <summary>
+    /// SHA-256 fingerprints of the signing certificates of an Android application. The association file
+    /// (<c>assetlinks.json</c>) has them.
+    /// </summary>
     [AllowNull]
     public IReadOnlyList<string> CertFingerprints { get; init => field = value ?? []; } = [];
 
-    /// <summary>Optional Google Play App Signing SHA-256 certificate fingerprints published alongside
-    /// <see cref="CertFingerprints"/> in <c>assetlinks.json</c>.</summary>
+    /// <summary>
+    /// The SHA-256 fingerprints that the Play Console shows for the application. The association file has them too.
+    /// When <c>cert_fingerprints</c> has a different one, <c>warnings</c> of the answer says it, because it can be the
+    /// one of your upload certificate.
+    /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? PlaySigningFingerprints { get; init; }
 
     /// <summary>Store identifier, for example <c>id123456789</c> or the package name.</summary>
     public string? StoreId { get; init; }
 
-    /// <summary>Full store URL used as the redirect target.</summary>
+    /// <summary>The URL of the application in the store.</summary>
     public string? StoreUrl { get; init; }
 
-    /// <summary>Custom URI scheme, used only as a last resort fallback. Never carry secrets over
-    /// it: any application can claim the same scheme (CVE-2026-26123).</summary>
+    /// <summary>
+    /// Custom URI scheme. Kyberware uses it only when no other way opens the application. Do not send secrets with it,
+    /// because each application can claim the same scheme.
+    /// </summary>
     public string? CustomScheme { get; init; }
 
-    /// <summary>App Clip bundle identifier, published in the association file. It has the form of a bundle identifier.</summary>
+    /// <summary>App Clip bundle identifier, for the association file. It has the form of a bundle identifier.</summary>
     public string? AppClipBundleId { get; init; }
 
     /// <summary>
@@ -156,7 +168,7 @@ public sealed record CreateAppRequest
     public IReadOnlyList<Guid> DomainIds { get; init => field = value ?? []; } = [];
 }
 
-/// <summary>Representation of a registered application.</summary>
+/// <summary>An application.</summary>
 public sealed record AppResponse
 {
     /// <summary>Application identifier.</summary>
@@ -189,11 +201,13 @@ public sealed record AppResponse
     /// <summary>App Clip bundle identifier.</summary>
     public string? AppClipBundleId { get; init; }
 
-    /// <summary>Associated domains.</summary>
+    /// <summary>The domains whose association files have this application.</summary>
     public IReadOnlyList<Guid> DomainIds { get; init; } = [];
 
-    /// <summary>Warnings that do not block registration but will bite in production, most often the
-    /// Play App Signing fingerprint mismatch.</summary>
+    /// <summary>
+    /// What can go wrong although the application is registered, for example with the fingerprint of an upload
+    /// certificate. Each item is an English text for a person.
+    /// </summary>
     public IReadOnlyList<string> Warnings { get; init; } = [];
 
     /// <summary>Creation instant.</summary>

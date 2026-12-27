@@ -59,23 +59,14 @@ internal sealed class IdempotencyFilter : IEndpointFilter
     /// <summary>The header this filter reads.</summary>
     internal const string HeaderName = "Idempotency-Key";
 
-    /// <summary>
-    /// Value of the <c>reason</c> member when a retry is refused because the first response carried a
-    /// one-time secret.
-    /// </summary>
-    internal const string OneTimeSecretReason = "one_time_secret";
-
-    /// <summary>Value of the <c>reason</c> member when a key is reused for a different request.</summary>
-    internal const string DifferentRequestReason = "different_request";
-
-    /// <summary>Value of the <c>reason</c> member when the first request with a key is still running.</summary>
-    internal const string InProgressReason = "in_progress";
+    /// <summary>The header of a stored answer.</summary>
+    internal const string ReplayedHeaderName = "Idempotency-Replayed";
 
     /// <summary>The members of an issued credential that are kept so that a retry can name it.</summary>
     private static readonly string[] CredentialReferenceMembers = ["id", "prefix"];
 
     /// <summary>Longest key accepted. Long enough for a UUID or a hash, short enough to index.</summary>
-    private const int MaxKeyLength = 255;
+    internal const int MaxKeyLength = 255;
 
     /// <summary>Status below which a response is worth storing for replay.</summary>
     private const int ServerErrorFloor = 500;
@@ -114,7 +105,7 @@ internal sealed class IdempotencyFilter : IEndpointFilter
 
             case IdempotencyOutcome.Conflict:
                 return IdempotencyConflict(
-                    DifferentRequestReason,
+                    ProblemReasons.DifferentRequest,
                     "The idempotency key has already been used for a different request.",
                     "This Idempotency-Key was first seen with a different body or on a different "
                     + "route. Reusing one key for two requests is a client mistake, so the stored "
@@ -122,7 +113,7 @@ internal sealed class IdempotencyFilter : IEndpointFilter
 
             case IdempotencyOutcome.InProgress:
                 return IdempotencyConflict(
-                    InProgressReason,
+                    ProblemReasons.InProgress,
                     "The first attempt with this idempotency key has not finished.",
                     replay == IdempotentReplay.NeverReplayOneTimeSecret
                         ? "An earlier request carrying this Idempotency-Key is still being handled. "
@@ -199,7 +190,7 @@ internal sealed class IdempotencyFilter : IEndpointFilter
         Dictionary<string, object?>? more = null)
     {
         Dictionary<string, object?> extensions = more ?? new Dictionary<string, object?>(StringComparer.Ordinal);
-        extensions["reason"] = reason;
+        extensions[ProblemMembers.Reason] = reason;
 
         return KyberwareProblem.Create(
             StatusCodes.Status409Conflict,
@@ -236,8 +227,8 @@ internal sealed class IdempotencyFilter : IEndpointFilter
 
                 if (issued.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    CopyIdentifier(issued.RootElement, "id", "issued_id", extensions);
-                    CopyIdentifier(issued.RootElement, "prefix", "issued_prefix", extensions);
+                    CopyIdentifier(issued.RootElement, "id", ProblemMembers.IssuedId, extensions);
+                    CopyIdentifier(issued.RootElement, "prefix", ProblemMembers.IssuedPrefix, extensions);
                 }
             }
             catch (JsonException)
@@ -248,7 +239,7 @@ internal sealed class IdempotencyFilter : IEndpointFilter
         }
 
         return IdempotencyConflict(
-            OneTimeSecretReason,
+            ProblemReasons.OneTimeSecret,
             "The credential was already issued; its secret cannot be shown again.",
             "The first request with this Idempotency-Key succeeded and issued the credential named in "
             + "issued_id. Its secret is shown exactly once and is not stored, so this retry cannot "
@@ -506,7 +497,7 @@ internal sealed class IdempotencyFilter : IEndpointFilter
             ArgumentNullException.ThrowIfNull(httpContext);
 
             httpContext.Response.StatusCode = _status;
-            httpContext.Response.Headers["Idempotency-Replayed"] = "true";
+            httpContext.Response.Headers[ReplayedHeaderName] = "true";
 
             if (string.IsNullOrEmpty(_body))
             {

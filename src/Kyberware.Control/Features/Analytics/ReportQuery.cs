@@ -27,11 +27,11 @@ public readonly record struct ReportQuery(
     [Description("Only the short links that this campaign has now.")]
     Guid? CampaignId,
     [FromQuery(Name = "country")]
-    [Description("Only the clicks from this country, a code of two letters, for example SK.")]
+    [Description("Only the clicks from this country, a code of two letters, for example `SK`.")]
     string? Country,
     [FromQuery(Name = "platform")]
-    [Description("Only this platform: ios, android, desktop, other, bot or unknown.")]
+    [Description("Only this platform: `ios`, `android`, `desktop`, `other`, `bot` or `unknown`.")]
     string? Platform,
     [FromQuery(Name = "include_bots")]
-    [Description("Whether the clicks of crawlers count too. Default: false.")]
+    [Description("Whether the clicks of crawlers count too. Default: `false`.")]
     bool? IncludeBots);

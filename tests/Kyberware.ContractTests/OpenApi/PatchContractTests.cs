@@ -78,7 +78,7 @@ public sealed class PatchContractTests(OpenApiDocumentFixture api)
         ];
     }
 
-    private JsonNode? SchemaOf(string body, string member) => api.Contract["schemas"]?[body]?["properties"]?[member];
+    private JsonNode? SchemaOf(string body, string member) => api.Schemas[body]?["properties"]?[member];
 
     /// <summary>The type of the value in a <see cref="Change{T}"/>, or <see langword="null"/> for a member with a plain type.</summary>
     private static Type? ValueOf(PropertyInfo property) =>
@@ -92,6 +92,6 @@ public sealed class PatchContractTests(OpenApiDocumentFixture api)
             : new NullabilityInfoContext().Create(property).GenericTypeArguments is [{ WriteState: NullabilityState.Nullable }];
 
     private static bool PermitsNull(JsonNode? schema) =>
-        (schema?["type"] as JsonArray ?? []).Any(type => type?.GetValue<string>() == "null")
+        (schema?["type"] as JsonArray ?? [schema?["type"]?.DeepClone()]).Any(type => type?.GetValue<string>() == "null")
         || (schema?["oneOf"] as JsonArray ?? []).Any(PermitsNull);
 }

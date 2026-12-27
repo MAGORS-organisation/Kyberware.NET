@@ -38,8 +38,7 @@ public static class CampaignEndpointExtensions
             .WithName("ListCampaigns")
             .WithSummary("Lists the campaigns, newest first.")
             .WithPaging(CampaignStore.Order)
-            .Produces<PagedResponse<CampaignResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized);
+            .Produces<PagedResponse<CampaignResponse>>();
 
         campaigns.MapGet("/{id:guid}", ManageCampaigns.GetAsync)
             .RequireAuthorization(KyberwarePolicies.LinksRead)
@@ -47,7 +46,6 @@ public static class CampaignEndpointExtensions
             .WithName("GetCampaign")
             .WithSummary("Reads one campaign.")
             .Produces<CampaignResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         campaigns.MapPost("/", ManageCampaigns.CreateAsync)
@@ -57,12 +55,10 @@ public static class CampaignEndpointExtensions
             .WithName("CreateCampaign")
             .WithSummary("Creates a campaign.")
             .WithDescription(
-                "A campaign is a named set of values. When a new link names the campaign in "
-                + "campaign_id, it gets the UTM parameters, the routing rules, the tags and the "
-                + "defaults that it does not state for itself. " + CheckedInALink)
+                "A campaign is a named set of values. When a new short link names it in `campaign_id`, the short link gets "
+                + "the UTM parameters, the routing rules, the tags, and the defaults that the request does not have. "
+                + CheckedInALink)
             .Produces<CampaignResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         campaigns.MapPatch("/{id:guid}", ManageCampaigns.UpdateAsync)
@@ -72,12 +68,10 @@ public static class CampaignEndpointExtensions
             .WithName("UpdateCampaign")
             .WithSummary("Changes a campaign.")
             .WithDescription(
-                "An absent member does not change, null clears the member, and another value replaces "
-                + "it. Links already created from the campaign keep the values they were given. A "
-                + "campaign is a starting point, not a live inheritance. " + CheckedInALink)
+                "An absent member does not change, `null` clears the member, and another value replaces it. Short links "
+                + "that were created from the campaign keep their values. "
+                + CheckedInALink)
             .Produces<CampaignResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         campaigns.MapDelete("/{id:guid}", ManageCampaigns.DeleteAsync)
@@ -85,11 +79,10 @@ public static class CampaignEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("DeleteCampaign")
-            .WithSummary("Removes a campaign.")
+            .WithSummary("Deletes a campaign.")
             .WithDescription(
-                "Links already created from the campaign keep the values they were given, and its identifier in campaign_id.")
+                "Short links that were created from the campaign keep their values, and its identifier in `campaign_id`.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;

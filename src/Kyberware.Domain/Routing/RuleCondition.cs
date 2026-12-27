@@ -1,8 +1,8 @@
 namespace Kyberware.Domain.Routing;
 
 /// <summary>
-/// The <c>when</c> half of a routing rule. An answer can have a member that is not in this list: a condition that only a
-/// later release knows. A request with such a member is refused.
+/// The conditions of a routing rule. The rule matches when all of them are true. An answer can have a member that is
+/// not in this list: a condition that only a later release knows. A request with such a member is refused.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -22,49 +22,38 @@ namespace Kyberware.Domain.Routing;
 /// </remarks>
 public sealed record RuleCondition
 {
-    /// <summary>
-    /// Platforms the rule applies to, using the canonical names in <see cref="PlatformNames"/>:
-    /// <c>"ios"</c>, <c>"android"</c>, <c>"desktop"</c>, <c>"other"</c>, <c>"unknown"</c>.
-    /// </summary>
+    /// <summary>The platforms: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c> or <c>unknown</c>.</summary>
     public string[]? Platform { get; init; }
 
-    /// <summary>Constraint on the operating system version reported by the client.</summary>
+    /// <summary>The version of the operating system.</summary>
     public VersionPredicate? OsVersion { get; init; }
 
     /// <summary>
-    /// Constraint on the host application version. Only the application knows it, so this matches
-    /// only a request the application made: a direct open the SDK resolves through
-    /// <c>POST /v1/resolve-link</c>, or a request to the link whose user agent carries the version
-    /// as <c>KyberwareSdk/3.2.0</c>. A click in a browser or an in-app browser has no application
-    /// version, so it never matches and falls through to the next rule.
+    /// The version of the app. Only a request of the app itself has it: <c>POST /v1/resolve-link</c>, or a request to
+    /// the short link with a user agent such as <c>KyberwareSdk/3.2.0</c>. A click in a browser never matches.
     /// </summary>
     public VersionPredicate? AppVersion { get; init; }
 
-    /// <summary>Countries the rule applies to, as ISO-3166-1 alpha-2 codes in upper case, for example <c>"SK"</c>.</summary>
+    /// <summary>The countries, as ISO 3166-1 codes with two capital letters, for example <c>SK</c>.</summary>
     public string[]? Country { get; init; }
 
-    /// <summary>
-    /// Sub-national regions the rule applies to, in the notation produced by the GeoIP provider: the
-    /// subdivision part of an ISO 3166-2 code, for example <c>"BL"</c> for SK-BL.
-    /// </summary>
+    /// <summary>The regions in a country: the second part of an ISO 3166-2 code, for example <c>BL</c> for SK-BL.</summary>
     public string[]? Region { get; init; }
 
     /// <summary>
-    /// Languages the rule applies to, as lowercase primary subtags, for example <c>"sk"</c>. A longer tag
-    /// such as <c>"sk-SK"</c> is accepted and compared on its primary subtag.
+    /// The languages, for example <c>sk</c>. The rule compares only the first part of a tag such as <c>sk-SK</c>.
     /// </summary>
     public string[]? Language { get; init; }
 
-    /// <summary>Client channels the rule applies to, using the canonical names in <see cref="ChannelNames"/>.</summary>
+    /// <summary>The channels, for example <c>browser</c> or <c>in_app_ig</c>.</summary>
     public string[]? Channel { get; init; }
 
-    /// <summary>Time constraint evaluated in UTC.</summary>
+    /// <summary>The time, in UTC.</summary>
     public TimeWindowPredicate? TimeWindow { get; init; }
 
     /// <summary>
-    /// Deterministic A/B split. The variants are laid out as consecutive percentage ranges over the
-    /// bucket space produced by <see cref="ConsistentBucket.Of(string)"/>; if the bucket falls beyond the
-    /// accumulated total, the rule does not match and evaluation continues with the next rule.
+    /// A deterministic A/B test. The variants divide the A/B buckets from 0 to 99 in their order. If the percentages
+    /// are less than 100, the rule does not match the other buckets, and the next rule follows.
     /// </summary>
     public AbVariant[]? Ab
     {

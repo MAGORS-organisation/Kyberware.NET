@@ -1,38 +1,40 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 
 namespace Kyberware.Domain.Contracts;
 
 /// <summary>Body of <c>POST /api/v1/tenants</c>.</summary>
 public sealed record CreateTenantRequest
 {
-    /// <summary>Short unique identifier used in URLs and logs.</summary>
+    /// <summary>A short name that is unique in the installation. Nobody can change it later.</summary>
     public required string Slug { get; init; }
 
     /// <summary>Display name: 1 to 200 characters, without control characters.</summary>
     public required string Name { get; init; }
 
-    /// <summary>Consent mode: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. Without it, the tenant gets the
-    /// default of the deployment (<c>Kyberware:Privacy:ConsentMode</c>), which is <c>aggregate_only</c> unless the
-    /// operator sets another.</summary>
+    /// <summary>
+    /// Consent mode: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. Without it, the tenant gets the default of the
+    /// installation (<c>Kyberware:Privacy:ConsentMode</c>).
+    /// </summary>
     public string? ConsentMode { get; init; }
 }
 
-/// <summary>Representation of a tenant.</summary>
+/// <summary>A tenant.</summary>
 public sealed record TenantResponse
 {
     /// <summary>Tenant identifier.</summary>
     public required Guid Id { get; init; }
 
-    /// <summary>Short unique identifier.</summary>
+    /// <summary>The short name of the tenant. It never changes.</summary>
     public required string Slug { get; init; }
 
     /// <summary>Display name.</summary>
     public required string Name { get; init; }
 
-    /// <summary>Lifecycle status: <c>active</c>, <c>suspended</c> or <c>deleted</c>.</summary>
+    /// <summary>The status: <c>active</c>, <c>suspended</c> or <c>deleted</c>.</summary>
     public required string Status { get; init; }
 
-    /// <summary>Effective consent mode.</summary>
+    /// <summary>The consent mode of the tenant.</summary>
     public required string ConsentMode { get; init; }
 
     /// <summary>Creation instant.</summary>
@@ -57,8 +59,8 @@ public sealed record CreateApiKeyRequest
 }
 
 /// <summary>
-/// Response to key creation. The secret appears here and nowhere else: only an Argon2id hash is
-/// stored, so a lost key is replaced, never recovered.
+/// A new API key. Only this answer has its secret: the control plane stores only a hash (Argon2id), so nobody can read
+/// a lost key again.
 /// </summary>
 public sealed record ApiKeyCreatedResponse
 {
@@ -68,10 +70,10 @@ public sealed record ApiKeyCreatedResponse
     /// <summary>Human readable name.</summary>
     public required string Name { get; init; }
 
-    /// <summary>The secret, shown exactly once.</summary>
+    /// <summary>The secret. Send it as a bearer token or in the header <c>X-Api-Key</c>.</summary>
     public required string Secret { get; init; }
 
-    /// <summary>Non secret prefix, used to identify the key in listings and logs.</summary>
+    /// <summary>The part of the key that is not secret. It identifies the key in a list and in a log.</summary>
     public required string Prefix { get; init; }
 
     /// <summary>Assigned role.</summary>
@@ -81,7 +83,7 @@ public sealed record ApiKeyCreatedResponse
     public DateTimeOffset? ExpiresAt { get; init; }
 }
 
-/// <summary>Representation of an API key, without the secret.</summary>
+/// <summary>An API key, without its secret.</summary>
 public sealed record ApiKeyResponse
 {
     /// <summary>Key identifier.</summary>
@@ -90,13 +92,13 @@ public sealed record ApiKeyResponse
     /// <summary>Human readable name.</summary>
     public required string Name { get; init; }
 
-    /// <summary>Non secret prefix.</summary>
+    /// <summary>The part of the key that is not secret.</summary>
     public required string Prefix { get; init; }
 
     /// <summary>Assigned role.</summary>
     public required string Role { get; init; }
 
-    /// <summary>Granted scopes.</summary>
+    /// <summary>The scopes of the key. Empty when the key can do all that its role permits.</summary>
     public IReadOnlyList<string> Scopes { get; init; } = [];
 
     /// <summary>When the key was last used, for spotting keys that can be retired.</summary>
@@ -112,81 +114,78 @@ public sealed record ApiKeyResponse
     public required DateTimeOffset CreatedAt { get; init; }
 }
 
-/// <summary>A time series plus the totals for the same window.</summary>
+/// <summary>The numbers of a period over time.</summary>
 public sealed record TimeSeriesResponse
 {
-    /// <summary>Bucket size actually applied.</summary>
+    /// <summary>The length of an interval.</summary>
     public required string Grain { get; init; }
 
-    /// <summary>The buckets, oldest first.</summary>
+    /// <summary>The intervals, oldest first.</summary>
     public IReadOnlyList<TimeSeriesPoint> Points { get; init; } = [];
 
-    /// <summary>Totals across the window.</summary>
+    /// <summary>The totals of the period.</summary>
     public FunnelSummary? Totals { get; init; }
 }
 
-/// <summary>A breakdown of one dimension over the queried window.</summary>
+/// <summary>The clicks of a period, grouped by one dimension.</summary>
 public sealed record BreakdownResponse
 {
-    /// <summary>Dimension that was grouped by, for example <c>country</c> or <c>channel</c>.</summary>
+    /// <summary>The dimension, for example <c>country</c> or <c>channel</c>.</summary>
     public required string Dimension { get; init; }
 
-    /// <summary>The rows, most significant first.</summary>
+    /// <summary>The rows. The one with the most clicks is the first.</summary>
     public IReadOnlyList<BreakdownRow> Rows { get; init; } = [];
 }
 
-/// <summary>
-/// The honest attribution split. This is the number commercial measurement partners systematically
-/// blur, and stating it plainly is the product argument, not a footnote.
-/// </summary>
+/// <summary>How the control plane matched the installations of a period with clicks.</summary>
 public sealed record AttributionQualityResponse
 {
-    /// <summary>Attributed installs whose match is deterministic, confidence exactly 1.00.</summary>
+    /// <summary>The installations with a deterministic match. Its confidence is 1.00.</summary>
     public required long Deterministic { get; init; }
 
-    /// <summary>Attributed installs matched probabilistically.</summary>
+    /// <summary>The installations with a probabilistic match.</summary>
     public required long Probabilistic { get; init; }
 
-    /// <summary>Installs that could not be attributed at all.</summary>
+    /// <summary>The installations without a match.</summary>
     public required long Unmatched { get; init; }
 
-    /// <summary>Mean confidence across the probabilistic matches only.</summary>
+    /// <summary>The mean confidence of the probabilistic matches. Zero without such a match.</summary>
     public required decimal AverageProbabilisticConfidence { get; init; }
 
-    /// <summary>Per strategy detail.</summary>
+    /// <summary>The numbers for each kind of match.</summary>
     public IReadOnlyList<MatchTypeSummary> ByMatchType { get; init; } = [];
 }
 
 /// <summary>Body of <c>POST /api/v1/webhooks</c>.</summary>
 public sealed record CreateWebhookRequest
 {
-    /// <summary>Destination URL. Validated against the same target policy as a link, so a webhook
-    /// cannot be pointed at a cloud metadata endpoint.</summary>
+    /// <summary>Where the deliveries go: an absolute URL with <c>https</c>. Its host must have a public address.</summary>
     public required string Url { get; init; }
 
-    /// <summary>Event types to deliver, for example <c>attribution.created</c>.</summary>
+    /// <summary>The events that the webhook gets, for example <c>attribution.created</c>.</summary>
     public required IReadOnlyList<string> EventTypes { get; init; }
 
     /// <summary>
-    /// Whether the subscription is active. Default: <c>true</c>. A subscription with <c>false</c> receives nothing, and no
-    /// request can activate it later. The list has it only with <c>include_deleted=true</c>, as a removed one.
+    /// Whether the webhook gets deliveries. A webhook with <c>false</c> gets nothing, and no request can activate it
+    /// later. The list has it only with <c>include_deleted=true</c>, as a removed one.
     /// </summary>
+    [DefaultValue(true)]
     public bool? IsActive { get; init; }
 }
 
-/// <summary>Representation of a webhook subscription. The signing secret is never returned.</summary>
+/// <summary>A webhook, without its secret.</summary>
 public sealed record WebhookResponse
 {
-    /// <summary>Subscription identifier.</summary>
+    /// <summary>The identifier of the webhook.</summary>
     public required Guid Id { get; init; }
 
-    /// <summary>Destination URL.</summary>
+    /// <summary>Where the deliveries go.</summary>
     public required string Url { get; init; }
 
-    /// <summary>Subscribed event types.</summary>
+    /// <summary>The events that the webhook gets.</summary>
     public IReadOnlyList<string> EventTypes { get; init; } = [];
 
-    /// <summary>Whether the subscription is active. A removed subscription is not.</summary>
+    /// <summary>Whether the webhook gets deliveries. A removed webhook gets none.</summary>
     public required bool IsActive { get; init; }
 
     /// <summary>Creation instant.</summary>
@@ -213,7 +212,7 @@ public sealed record WebhookPayload
     public IReadOnlyDictionary<string, string> Data { get; init; } = ReadOnlyDictionary<string, string>.Empty;
 }
 
-/// <summary>Body of <c>POST /abuse-reports</c>. Public and rate limited.</summary>
+/// <summary>Body of <c>POST /abuse-reports</c>.</summary>
 /// <remarks>
 /// The bodies of the management API refuse an unknown member. This one ignores it: a notice with one member too many is
 /// still a notice.
@@ -221,25 +220,24 @@ public sealed record WebhookPayload
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 public sealed record CreateAbuseReportRequest
 {
-    /// <summary>The reported short URL.</summary>
+    /// <summary>The URL of the reported short link.</summary>
     public required string Url { get; init; }
 
     /// <summary>Reason: <c>phishing</c>, <c>malware</c>, <c>spam</c>, <c>illegal</c>,
     /// <c>copyright</c> or <c>other</c>.</summary>
     public required string Reason { get; init; }
 
-    /// <summary>Free text detail from the reporter.</summary>
+    /// <summary>A text about the report.</summary>
     public string? Details { get; init; }
 
-    /// <summary>Reporter contact address. Stored only as a hash, so follow up is possible without
-    /// keeping an identifiable address.</summary>
+    /// <summary>The e-mail address of the reporter. The control plane stores only its hash.</summary>
     public string? ReporterEmail { get; init; }
 }
 
-/// <summary>Acknowledgement of an abuse report. Deliberately does not confirm the link exists.</summary>
+/// <summary>The answer to an abuse report. It does not say whether the short link exists.</summary>
 public sealed record AbuseReportResponse
 {
-    /// <summary>Report identifier the reporter can quote when following up.</summary>
+    /// <summary>The identifier of the report, for a question about it later.</summary>
     public required Guid Id { get; init; }
 
     /// <summary>Report status: <c>new</c>, <c>triaged</c>, <c>confirmed</c>, <c>rejected</c> or

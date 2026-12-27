@@ -222,8 +222,8 @@ public static class ManageDomains
                     {
                         record = new Dictionary<string, object?>(StringComparer.Ordinal)
                         {
-                            ["ownership_txt_host"] = DomainOwnershipVerifier.GetTxtHost(host),
-                            ["ownership_txt_value"] = ownership.GetExpectedTxtValue(caller.TenantId, host),
+                            [ProblemMembers.OwnershipTxtHost] = DomainOwnershipVerifier.GetTxtHost(host),
+                            [ProblemMembers.OwnershipTxtValue] = ownership.GetExpectedTxtValue(caller.TenantId, host),
                         };
                     }
                 }

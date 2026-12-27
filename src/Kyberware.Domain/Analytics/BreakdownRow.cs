@@ -1,15 +1,10 @@
 namespace Kyberware.Domain.Analytics;
 
-/// <summary>
-/// One row of a dimensional breakdown report, for example clicks per country or per
-/// campaign. Rows are ordered by <c>clicks</c> descending and truncated to the <c>limit</c>
-/// query parameter.
-/// </summary>
-/// <param name="Key">Value of the grouped dimension. Never <see langword="null"/>: rows whose
-/// dimension is unknown are reported under the literal key <c>unknown</c> rather than dropped,
-/// so the sum of the rows always matches the totals.</param>
-/// <param name="Clicks">Number of clicks in the group.</param>
-/// <param name="Installs">Number of installs attributed to the group.</param>
+/// <summary>One value of the dimension with its numbers.</summary>
+/// <param name="Key">The value of the dimension. The clicks whose value is not known have the key
+/// <c>unknown</c>.</param>
+/// <param name="Clicks">The clicks of the group.</param>
+/// <param name="Installs">The installations that are attributed to these clicks.</param>
 public sealed record BreakdownRow(string Key, long Clicks, long Installs)
 {
     /// <summary>

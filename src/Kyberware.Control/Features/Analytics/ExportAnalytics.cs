@@ -62,12 +62,12 @@ public static class ExportAnalytics
     /// <returns>200 with the file, or a problem document.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> HandleAsync(
-        [FromQuery(Name = "report")] string? report,
-        [FromQuery(Name = "format")] string? format,
+        [FromQuery(Name = "report"), DefaultValue(TimeSeriesReport)] string? report,
+        [FromQuery(Name = "format"), DefaultValue(AnalyticsExportFormats.Csv)] string? format,
         [AsParameters] ReportQuery period,
         [FromQuery(Name = "grain")] string? grain,
         [FromQuery(Name = "dimension")] string? dimension,
-        [FromQuery(Name = "limit"), Range(1, AnalyticsLimits.MaxExportRows), DefaultValue(AnalyticsLimits.MaxExportRows)] int? limit,
+        [FromQuery(Name = "limit"), Range(1, AnalyticsLimits.MaxExportRows)] int? limit,
         HttpContext context,
         IClickAnalyticsStore store,
         IEnumerable<IAnalyticsExporter> exporters,

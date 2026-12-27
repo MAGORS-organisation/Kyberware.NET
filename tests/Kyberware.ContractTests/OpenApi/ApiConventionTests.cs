@@ -1,70 +1,47 @@
-using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
+
+using Kyberware.ContractTests.Released;
 
 using Xunit.Sdk;
 
 namespace Kyberware.ContractTests.OpenApi;
 
-/// <summary>
-/// Keeps the published API on the conventions of <c>docs/api-stability.md</c>, except where that document plans the
-/// change for <c>1.0.0-b1</c>.
-/// </summary>
+/// <summary>Keeps the published API on the conventions of <c>docs/api-stability.md</c>.</summary>
 /// <remarks>
-/// A route that follows the conventions needs no change here. Each list below holds the deviations that exist today and
-/// are planned. A new deviation fails, because after the freeze it could not be corrected any more. A corrected one fails
-/// too, until it leaves the list and the document, so that both stay true. The freeze is possible when every list is
-/// empty.
+/// A route that follows the conventions needs no change here. A deviation fails, because after a release nobody can correct it
+/// without a new major version.
 /// </remarks>
 [Collection(ControlApiTests.Name)]
 public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
 {
-    /// <summary>The document with the conventions and the planned changes, relative to the repository root.</summary>
-    private const string PlanPath = "docs/api-stability.md";
-
-    /// <summary>Query and path parameters that are not in snake_case. There is none.</summary>
-    private static readonly string[] PlannedParameterNames = [];
-
-    /// <summary>Members that are not in snake_case. There is none.</summary>
-    private static readonly string[] PlannedMemberNames = [];
-
-    /// <summary>Lists that answer with a bare array. There is none.</summary>
-    private static readonly string[] PlannedArrays = [];
-
-    /// <summary>Lists without <c>limit</c>, <c>cursor</c> or <c>next_cursor</c>. There is none.</summary>
-    private static readonly string[] PlannedListsWithoutPaging = [];
-
-    /// <summary>Problem types that the control plane writes outside <see cref="ProblemCodes.All"/>. There is none.</summary>
-    private static readonly string[] PlannedProblemTypes = [];
+    /// <summary>The document with the conventions, relative to the repository root.</summary>
+    private const string Conventions = "docs/api-stability.md";
 
     [Fact]
-    public void Parameters_AreSnakeCase_ExceptThePlannedOnes() =>
+    public void Parameters_AreSnakeCase() =>
         AssertFollowed(
-            PlannedParameterNames,
-            ParametersNotInSnakeCase(api.Contract),
+            ParametersNotInSnakeCase(api.Document),
             "The API has query or path parameters that are not in snake_case",
             "Rename them. A query parameter needs [FromQuery(Name = \"owner_id\")]. A path parameter needs {owner_id} in the route and [FromRoute(Name = \"owner_id\")] in the handler: with the new route alone, the handler reads a query parameter.");
 
     [Fact]
     public void Members_AreSnakeCase() =>
         AssertFollowed(
-            PlannedMemberNames,
-            MembersNotInSnakeCase(api.Contract),
+            MembersNotInSnakeCase(api.Document),
             "The API has members that are not in snake_case",
             "The serializer writes snake_case by itself, so look for a [JsonPropertyName] with a different name.");
 
     [Fact]
-    public void Lists_AnswerWithAnObject_ExceptThePlannedOnes() =>
+    public void Lists_AnswerWithAnObject() =>
         AssertFollowed(
-            PlannedArrays,
-            Lists(api.Contract).Where(list => list.IsArray).Select(list => list.Operation),
+            Lists(api.Document).Where(list => list.IsArray).Select(list => list.Operation),
             "The API has lists that answer with a bare array",
             "Answer with PagedResponse<T>: an array has no place for next_cursor.");
 
     [Fact]
-    public void Lists_HaveLimitAndCursor_ExceptThePlannedOnes() =>
+    public void Lists_HaveLimitAndCursor() =>
         AssertFollowed(
-            PlannedListsWithoutPaging,
-            Lists(api.Contract).Where(list => !list.IsPaged).Select(list => list.Operation),
+            Lists(api.Document).Where(list => !list.IsPaged).Select(list => list.Operation),
             "The API has lists that do not say that there are more items",
             "Take [AsParameters] PageQuery in the handler, read the rows with ToPageAsync, and add WithPaging to the route, as the list of the domains does.");
 
@@ -73,15 +50,15 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
     {
         // A short link names it in campaign_id. Until 1.0.0-a3, its routes had a different name, so a client had to know
         // that both are the same resource.
-        string[] operations = [.. api.Contract["operations"]!.AsObject().Select(operation => operation.Key)];
+        IReadOnlyCollection<string> operations = OpenApiComparison.Operations(api.Document).Keys;
 
-        Assert.NotNull(api.Contract["schemas"]?["LinkResponse"]?["properties"]?["campaign_id"]);
+        Assert.NotNull(api.Schemas["LinkResponse"]?["properties"]?["campaign_id"]);
         Assert.Contains("GET /api/v1/campaigns/{id}", operations);
         Assert.DoesNotContain(operations, operation => operation.Contains("template", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]
-    public void ProblemTypes_AreInTheCatalogue_ExceptThePlannedOnes()
+    public void ProblemTypes_AreInTheCatalogue()
     {
         string source = Path.Combine(RepositoryLayout.Root, "src", "Kyberware.Control");
         string separator = Path.DirectorySeparatorChar.ToString();
@@ -92,83 +69,16 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
             select type;
 
         AssertFollowed(
-            PlannedProblemTypes,
             written.Where(type => !ProblemCodes.All.Contains(ProblemCodes.Base + type)),
             "The control plane writes problem types that are not in ProblemCodes.All, so the OpenAPI document does not name them",
             "Add a constant to ProblemCodes and to ProblemCodes.All, and use the constant.");
     }
 
     [Fact]
-    public void ThePlan_NamesEveryDeviation()
-    {
-        string plan = File.ReadAllText(Path.Combine(RepositoryLayout.Root, PlanPath));
-        IEnumerable<string> names =
-        [
-            .. PlannedParameterNames.Select(NameOfParameter),
-            .. PlannedMemberNames,
-            .. PlannedArrays,
-            .. PlannedListsWithoutPaging,
-            .. PlannedProblemTypes,
-        ];
-
-        string[] missing =
-            [.. names.Distinct(StringComparer.Ordinal).Where(name => !plan.Contains("`" + name + "`", StringComparison.Ordinal))];
-
-        Assert.True(
-            missing.Length == 0,
-            $"""
-             {PlanPath} does not name these deviations, although the lists in this test plan them:
-
-             {Lines(missing)}
-
-             Describe the change in section 4 of the document, and write the name in backticks. A client reads there what will change.
-             """);
-    }
-
-    [Theory]
-    [InlineData(1, nameof(PlannedParameterNames), "^[a-z]+([A-Z][a-z]*)+$")]
-    [InlineData(3, nameof(PlannedArrays), "^GET /")]
-    [InlineData(4, nameof(PlannedListsWithoutPaging), "^GET /")]
-    [InlineData(6, nameof(PlannedProblemTypes), "^[a-z]+(-[a-z]+)+$")]
-    public void ThePlan_NamesNoDeviationThatIsCorrected(int change, string list, string form)
-    {
-        string[] planned = list switch
-        {
-            nameof(PlannedParameterNames) => [.. PlannedParameterNames.Select(NameOfParameter)],
-            nameof(PlannedArrays) => PlannedArrays,
-            nameof(PlannedListsWithoutPaging) => PlannedListsWithoutPaging,
-            _ => PlannedProblemTypes,
-        };
-
-        // A type of the catalogue is not a deviation. The text can name one to explain the others.
-        string[] named =
-        [
-            .. from name in NamesInColumnNow(change)
-               where Regex.IsMatch(name, form, RegexOptions.CultureInvariant)
-               where !ProblemCodes.All.Contains(ProblemCodes.Base + name)
-               select name,
-        ];
-        string[] corrected = [.. named.Except(planned, StringComparer.Ordinal)];
-
-        Assert.True(
-            named.Length > 0 || planned.Length == 0,
-            $"Section 4 of {PlanPath} has no change {change} with the deviations of {list} in this test. A change keeps its number until it is removed.");
-        Assert.True(
-            corrected.Length == 0,
-            $"""
-             Change {change} in section 4 of {PlanPath} names these deviations, but {list} in this test does not:
-
-             {Lines(corrected)}
-
-             If the API does not have them any more, remove them from the column "Now" of this change. Remove the whole change when it names no deviation. The other changes keep their numbers.
-             """);
-    }
-
-    [Fact]
     public void ARouteThatFollowsTheConventions_NeedsNoChangeHere()
     {
         // The guard must not stand in the way of a new route, so the search is tested on its own.
-        JsonObject contract = Contract(
+        JsonObject document = Parse(
             """
             {
               "paths": {
@@ -217,15 +127,15 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
             }
             """);
 
-        Assert.Empty(ParametersNotInSnakeCase(contract));
-        Assert.Empty(MembersNotInSnakeCase(contract));
-        Assert.True(Assert.Single(Lists(contract)) is { IsArray: false, IsPaged: true });
+        Assert.Empty(ParametersNotInSnakeCase(document));
+        Assert.Empty(MembersNotInSnakeCase(document));
+        Assert.True(Assert.Single(Lists(document)) is { IsArray: false, IsPaged: true });
     }
 
     [Fact]
     public void ARouteThatDoesNot_IsFound()
     {
-        JsonObject contract = Contract(
+        JsonObject document = Parse(
             """
             {
               "paths": {
@@ -255,12 +165,12 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
             """);
 
         Assert.Equal(
-            ["GET /api/v1/widgets/{widgetId}/parts: OnlyNew", "GET /api/v1/widgets/{widgetId}/parts: widgetId"],
-            ParametersNotInSnakeCase(contract));
-        Assert.Equal(["GadgetList.totalCount"], MembersNotInSnakeCase(contract));
+            ["GET /api/v1/widgets/{widgetId}/parts: widgetId", "GET /api/v1/widgets/{widgetId}/parts: OnlyNew"],
+            ParametersNotInSnakeCase(document));
+        Assert.Equal(["GadgetList.totalCount"], MembersNotInSnakeCase(document));
         Assert.Equal(
             [("GET /api/v1/gadgets", false, false), ("GET /api/v1/widgets/{widgetId}/parts", true, false)],
-            Lists(contract));
+            Lists(document));
     }
 
     [Theory]
@@ -274,142 +184,85 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
     [Fact]
     public void AFailure_NamesTheDeviation_AndSaysWhatToDo()
     {
-        string[] plannedNames = ["GET /api/v1/gadgets: ownerId"];
+        string message = Assert.ThrowsAny<XunitException>(() =>
+            AssertFollowed(["GET /api/v1/widgets: ownerId"], "The API has a wrong name", "Rename it.")).Message;
 
-        string added = Assert.ThrowsAny<XunitException>(() => AssertFollowed(
-            plannedNames,
-            ["GET /api/v1/gadgets: ownerId", "GET /api/v1/widgets: ownerId"],
-            "The API has a wrong name",
-            "Rename it.")).Message;
-
-        Assert.Contains("The API has a wrong name", added, StringComparison.Ordinal);
-        Assert.Contains("  GET /api/v1/widgets: ownerId", added, StringComparison.Ordinal);
-        Assert.DoesNotContain("GET /api/v1/gadgets", added, StringComparison.Ordinal);
-        Assert.Contains("Rename it.", added, StringComparison.Ordinal);
-        Assert.Contains(nameof(plannedNames), added, StringComparison.Ordinal);
-        Assert.Contains(PlanPath, added, StringComparison.Ordinal);
-
-        string corrected = Assert.ThrowsAny<XunitException>(() => AssertFollowed(plannedNames, [], "", "")).Message;
-
-        Assert.Contains("  GET /api/v1/gadgets: ownerId", corrected, StringComparison.Ordinal);
-        Assert.Contains(nameof(plannedNames), corrected, StringComparison.Ordinal);
-        Assert.Contains(PlanPath, corrected, StringComparison.Ordinal);
+        Assert.Contains("The API has a wrong name", message, StringComparison.Ordinal);
+        Assert.Contains("  GET /api/v1/widgets: ownerId", message, StringComparison.Ordinal);
+        Assert.Contains("Rename it.", message, StringComparison.Ordinal);
+        Assert.Contains(Conventions, message, StringComparison.Ordinal);
     }
 
-    /// <summary>Compares the deviations of the API with the planned ones and says what to do about a difference.</summary>
-    /// <param name="planned">The deviations that the document plans.</param>
+    /// <summary>Fails for each deviation of the API, and says what to do.</summary>
     /// <param name="found">The deviations of the API.</param>
     /// <param name="deviation">What is wrong, as the start of a sentence.</param>
     /// <param name="correction">How to follow the convention.</param>
-    /// <param name="list">The name of the list with the planned deviations; the compiler supplies it.</param>
-    private static void AssertFollowed(
-        string[] planned,
-        IEnumerable<string> found,
-        string deviation,
-        string correction,
-        [CallerArgumentExpression(nameof(planned))] string list = "")
+    private static void AssertFollowed(IEnumerable<string> found, string deviation, string correction)
     {
         string[] deviations = [.. found.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-        string[] added = [.. deviations.Except(planned, StringComparer.Ordinal)];
-        string[] corrected = [.. planned.Except(deviations, StringComparer.Ordinal)];
 
         Assert.True(
-            added.Length == 0,
+            deviations.Length == 0,
             $"""
              {deviation}:
 
-             {Lines(added)}
+             {Lines(deviations)}
 
-             {correction} The conventions are in section 3 of {PlanPath}.
-
-             Correct it now, because after 1.0.0-b1 a correction breaks the clients. Only if it must wait until 1.0.0-b1, plan it: add the lines above to {list} in this test, and describe the change in section 4 of {PlanPath}.
-             """);
-        Assert.True(
-            corrected.Length == 0,
-            $"""
-             The API does not have these planned deviations any more:
-
-             {Lines(corrected)}
-
-             Remove them from {list} in this test, and from section 4 of {PlanPath}. If a client must change something, say it in CHANGELOG.md.
+             {correction} The conventions are in section 3 of {Conventions}.
              """);
     }
+
+    private static JsonObject Parse(string document) => JsonNode.Parse(document)!.AsObject();
 
     private static string Lines(IEnumerable<string> entries) =>
         string.Join(Environment.NewLine, entries.Select(entry => "  " + entry));
-
-    /// <summary>The parameter in an entry of <see cref="PlannedParameterNames"/>.</summary>
-    private static string NameOfParameter(string entry) => entry[(entry.LastIndexOf(' ') + 1)..];
-
-    /// <summary>The names in backticks in the column "Now" of a planned change, or none when the document has no such change.</summary>
-    private static IEnumerable<string> NamesInColumnNow(int change)
-    {
-        string start = string.Create(CultureInfo.InvariantCulture, $"| {change} | ");
-        string? row = File.ReadLines(Path.Combine(RepositoryLayout.Root, PlanPath))
-            .SingleOrDefault(line => line.StartsWith(start, StringComparison.Ordinal));
-
-        return row is null ? [] : InBackticks().Matches(row.Split(" | ")[1]).Select(match => match.Groups[1].Value);
-    }
 
     /// <summary>The problem types that a source file writes without a constant of <see cref="ProblemCodes"/>.</summary>
     private static IEnumerable<string> ProblemTypesIn(string source) =>
         LiteralProblemType().Matches(source).Select(match => match.Groups[1].Value);
 
     /// <summary>The query and path parameters. A header has the usual form of HTTP, for example <c>Idempotency-Key</c>.</summary>
-    private static IEnumerable<string> ParametersNotInSnakeCase(JsonObject contract) =>
-        from operation in Members(contract, "operations")
-        from parameter in Members(operation.Value, "parameters")
-        let end = parameter.Key.LastIndexOf('@')
-        let name = parameter.Key[..end]
-        where parameter.Key[(end + 1)..] is "query" or "path" && !SnakeCase().IsMatch(name)
+    private static IEnumerable<string> ParametersNotInSnakeCase(JsonObject document) =>
+        from operation in OpenApiComparison.Operations(document)
+        from parameter in operation.Value["parameters"] as JsonArray ?? []
+        let name = (string?)parameter["name"]
+        where (string?)parameter["in"] is "query" or "path" && !SnakeCase().IsMatch(name)
         select operation.Key + ": " + name;
 
-    private static IEnumerable<string> MembersNotInSnakeCase(JsonObject contract) =>
-        from schema in Members(contract, "schemas")
-        from member in Members(schema.Value, "properties")
+    private static IEnumerable<string> MembersNotInSnakeCase(JsonObject document) =>
+        from schema in document["components"]?["schemas"] as JsonObject ?? []
+        from member in schema.Value?["properties"] as JsonObject ?? []
         where !SnakeCase().IsMatch(member.Key)
         select schema.Key + "." + member.Key;
 
     /// <summary>The <c>GET</c> operations that answer with an array, or with an object that has <c>items</c>.</summary>
-    /// <param name="contract">The projection of an OpenAPI document.</param>
+    /// <param name="document">An OpenAPI document.</param>
     /// <returns>The operation, whether it answers with a bare array, and whether a client can read all items page by page.</returns>
-    private static IEnumerable<(string Operation, bool IsArray, bool IsPaged)> Lists(JsonObject contract)
+    private static IEnumerable<(string Operation, bool IsArray, bool IsPaged)> Lists(JsonObject document)
     {
-        foreach (KeyValuePair<string, JsonNode?> operation in Members(contract, "operations"))
+        foreach ((string operation, JsonObject node) in OpenApiComparison.Operations(document))
         {
-            JsonNode? answer = operation.Value?["responses"]?["200"]?["content"]?["application/json"];
+            JsonNode? answer = node["responses"]?["200"]?["content"]?["application/json"]?["schema"];
 
-            if (answer?["$ref"]?.GetValue<string>() is { } reference)
+            if ((string?)answer?["$ref"] is { } pointer)
             {
-                answer = contract["schemas"]?[reference[(reference.LastIndexOf('/') + 1)..]];
+                answer = document["components"]?["schemas"]?[pointer.Split('/')[^1]];
             }
 
             bool isArray = answer?["items"] is not null;
-            JsonObject members = Members(answer, "properties");
+            JsonObject members = answer?["properties"] as JsonObject ?? [];
 
-            if (operation.Key.StartsWith("GET ", StringComparison.Ordinal) && (isArray || members.ContainsKey("items")))
+            if (operation.StartsWith("GET ", StringComparison.Ordinal) && (isArray || members.ContainsKey("items")))
             {
-                JsonObject parameters = Members(operation.Value, "parameters");
+                string?[] parameters = [.. (node["parameters"] as JsonArray ?? []).Select(parameter => (string?)parameter!["name"])];
 
-                yield return (
-                    operation.Key,
-                    isArray,
-                    parameters.ContainsKey("limit@query")
-                        && parameters.ContainsKey("cursor@query")
-                        && members.ContainsKey("next_cursor"));
+                yield return (operation, isArray, parameters.Contains("limit") && parameters.Contains("cursor") && members.ContainsKey("next_cursor"));
             }
         }
     }
 
-    private static JsonObject Contract(string document) => OpenApiContract.Project(OpenApiContract.Parse(document));
-
-    private static JsonObject Members(JsonNode? node, string name) => node?[name] as JsonObject ?? [];
-
     [GeneratedRegex("^[a-z][a-z0-9]*(_[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex SnakeCase();
-
-    [GeneratedRegex("`([^`]+)`", RegexOptions.CultureInvariant)]
-    private static partial Regex InBackticks();
 
     [GeneratedRegex("""(?:ProblemCodes\.Base\s*[+,]\s*\$?"|ProblemCodes\.Base\}|kyberware\.net/problems/)([a-z0-9-]+)""", RegexOptions.CultureInvariant)]
     private static partial Regex LiteralProblemType();

@@ -180,6 +180,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   and `campaign.deleted`, and the subject type `campaign`. The stored entries keep the old names, for example
   `template.created`.
 
+- **Generated clients of the API:** if you generate a client from the OpenAPI document, generate it again and compile
+  your program. The document has more facts now, so the types of the client can be different.
+
 <!-- api-contract -->
 
 - **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
@@ -281,6 +284,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **CLI client (`kyberware`), `links edit`:** `--starts-at ""`, `--expires-at ""`, and `--template ""` remove the value
   from a short link.
+
+- **OpenAPI document:** the document has all that a client needs. For each route, it has the credential, the scope, the role,
+  and each answer. It also has the headers `Idempotency-Key`, `Idempotency-Replayed`, `Kyberware-Api-Version`, and
+  `Retry-After`, the permitted values and the defaults of the parameters, and the extension members of an error. Kyberware
+  takes these facts from its own code.
 
 <!-- api-contract -->
 
@@ -785,6 +793,12 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **ClickHouse provider (experimental):** no report gave an answer, because the statements had a syntax error. If you stream
   the changes of PostgreSQL to ClickHouse, use the new `row_version` of the attributions in
   [docs/clickhouse-sync.md](docs/clickhouse-sync.md).
+
+- **OpenAPI document, texts:** many texts were notes for the developers of Kyberware, and some were not true. Now each text is
+  for the developer of a client. For example, the state of a webhook delivery is `pending`, `delivered`, or `dead` (`failed`
+  never existed), and the state of a domain check can also be `warning`.
+- **OpenAPI document, answers:** `POST /api/v1/links` and `POST /api/v1/domains` can answer `404`, and the three routes for
+  downloads and for the analytics stream now have their media types.
 
 <!-- api-contract -->
 

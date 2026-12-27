@@ -26,12 +26,6 @@ namespace Kyberware.Control.Features.Attribution;
 /// </remarks>
 public static class AttributionProblem
 {
-    /// <summary>Extension member naming the machine readable reason of a claim code failure.</summary>
-    public const string ReasonExtension = "reason";
-
-    /// <summary>Extension member telling the client whether asking for a new claim code helps.</summary>
-    public const string CanReissueExtension = "can_reissue";
-
     /// <summary>The request body failed validation.</summary>
     /// <param name="detail">What was wrong, in terms the integrator can act on.</param>
     /// <returns>A 400 problem document.</returns>
@@ -71,8 +65,7 @@ public static class AttributionProblem
     };
 
     /// <summary>The claim code is unknown, already consumed or past its time to live, or none is issued.</summary>
-    /// <param name="reason">Machine readable reason: <c>expired</c>, <c>consumed</c>,
-    /// <c>unknown</c>, <c>disabled</c> or <c>consent_mode</c>.</param>
+    /// <param name="reason">Machine readable reason, one of <see cref="ProblemReasons"/>.</param>
     /// <param name="detail">Sentence for a human reading the log.</param>
     /// <param name="canReissue">Whether obtaining a fresh code is a sensible next step.</param>
     /// <returns>A 400 problem document.</returns>
@@ -84,8 +77,8 @@ public static class AttributionProblem
             "Claim code cannot be redeemed",
             detail);
 
-        problem.Extensions[ReasonExtension] = reason;
-        problem.Extensions[CanReissueExtension] = canReissue;
+        problem.Extensions[ProblemMembers.Reason] = reason;
+        problem.Extensions[ProblemMembers.CanReissue] = canReissue;
 
         return problem;
     }

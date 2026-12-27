@@ -60,7 +60,7 @@ public static class AnalyticsQueryBinder
     private const int LastYear = 9998;
 
     /// <summary>The platforms that a report can name.</summary>
-    private static readonly string[] Platforms = ["ios", "android", "desktop", "other", "bot", "unknown"];
+    internal static readonly string[] Platforms = ["ios", "android", "desktop", "other", "bot", "unknown"];
 
     /// <summary>
     /// Binds a query.

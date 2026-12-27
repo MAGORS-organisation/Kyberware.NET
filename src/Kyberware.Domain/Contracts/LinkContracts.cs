@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 
 namespace Kyberware.Domain.Contracts;
@@ -6,17 +7,19 @@ namespace Kyberware.Domain.Contracts;
 /// <summary>Body of <c>POST /api/v1/links</c>.</summary>
 public sealed record CreateLinkRequest
 {
-    /// <summary>Domain that will serve the link.</summary>
+    /// <summary>The domain of the short link.</summary>
     public required Guid DomainId { get; init; }
 
-    /// <summary>Custom slug, 3 to 64 characters of <c>a-z</c>, <c>0-9</c>, <c>-</c> and <c>_</c>. Omit to
-    /// have one generated (8 base62 characters).</summary>
+    /// <summary>
+    /// The slug: 3 to 64 characters of <c>a-z</c>, <c>0-9</c>, <c>-</c> and <c>_</c>. Without it, the control plane
+    /// makes one with 8 characters.
+    /// </summary>
     public string? Slug { get; init; }
 
-    /// <summary>Human readable title shown in the control plane.</summary>
+    /// <summary>The title. The preview of the short link has it when there is no <c>og:title</c>.</summary>
     public string? Title { get; init; }
 
-    /// <summary>Internal description.</summary>
+    /// <summary>A note for your team. Visitors do not see it.</summary>
     public string? Description { get; init; }
 
     /// <summary>Web fallback target used when no application can handle the link. It can be empty when the routing rules or the campaign have a target.</summary>
@@ -29,7 +32,10 @@ public sealed record CreateLinkRequest
     [AllowNull]
     public IReadOnlyList<RoutingRule> RoutingRules { get; init => field = value ?? []; } = [];
 
-    /// <summary>Open Graph metadata for crawler previews. Falls back to the domain default.</summary>
+    /// <summary>
+    /// Open Graph metadata for the preview of the short link. Without it, the short link has the metadata of the
+    /// domain.
+    /// </summary>
     public OgMeta? Og { get; init; }
 
     /// <summary>UTM parameters appended to the web target.</summary>
@@ -37,23 +43,26 @@ public sealed record CreateLinkRequest
     public IReadOnlyDictionary<string, string> Utm { get; init => field = value ?? ReadOnlyDictionary<string, string>.Empty; } =
         ReadOnlyDictionary<string, string>.Empty;
 
-    /// <summary>Campaign this link belongs to.</summary>
+    /// <summary>The campaign of the short link. Its values fill the members that this request does not have.</summary>
     public Guid? CampaignId { get; init; }
 
     /// <summary>Free form tags used for filtering and search.</summary>
     [AllowNull]
     public IReadOnlyList<string> Tags { get; init => field = value ?? []; } = [];
 
-    /// <summary>Instant the link starts serving. Before it the link answers as not found.</summary>
+    /// <summary>When the short link starts to work. Before this time, it answers <c>404</c>.</summary>
     public DateTimeOffset? StartsAt { get; init; }
 
-    /// <summary>Instant the link stops serving.</summary>
+    /// <summary>When the short link stops to work.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
-    /// <summary>Where an expired link redirects instead of answering 404.</summary>
+    /// <summary>
+    /// The target of a short link after <c>expires_at</c>. Without it, the short link then answers <c>404</c>.
+    /// </summary>
     public string? ExpiredUrl { get; init; }
 
-    /// <summary>Whether the link is active on creation.</summary>
+    /// <summary>Whether the short link works.</summary>
+    [DefaultValue(true)]
     public bool IsActive { get; init; } = true;
 }
 
@@ -91,56 +100,56 @@ public sealed record UpdateLinkRequest
     /// <summary>Replacement UTM parameters.</summary>
     public Change<IReadOnlyDictionary<string, string>?> Utm { get; init; }
 
-    /// <summary>New campaign assignment. The values of the campaign are not copied into the link.</summary>
+    /// <summary>The campaign of the short link. The values of the campaign are not copied into the short link.</summary>
     public Change<Guid?> CampaignId { get; init; }
 
     /// <summary>Replacement tag list.</summary>
     public Change<IReadOnlyList<string>?> Tags { get; init; }
 
-    /// <summary>New activation instant.</summary>
+    /// <summary>When the short link starts to work.</summary>
     public Change<DateTimeOffset?> StartsAt { get; init; }
 
-    /// <summary>New expiry instant.</summary>
+    /// <summary>When the short link stops to work.</summary>
     public Change<DateTimeOffset?> ExpiresAt { get; init; }
 
-    /// <summary>New expiry redirect target.</summary>
+    /// <summary>The target of the short link after <c>expires_at</c>.</summary>
     public Change<string?> ExpiredUrl { get; init; }
 
-    /// <summary>Activate or deactivate the link.</summary>
+    /// <summary>Whether the short link works.</summary>
     public Change<bool> IsActive { get; init; }
 
-    /// <summary>Note recorded in the link version history. It is about this change and not a member of the link.</summary>
+    /// <summary>A note about this change, for the list of the versions. The short link does not have it.</summary>
     public string? ChangeNote { get; init; }
 }
 
-/// <summary>Representation of a link returned by the control plane.</summary>
+/// <summary>A short link.</summary>
 public sealed record LinkResponse
 {
-    /// <summary>Link identifier as a string, because the value is a 64 bit Snowflake.</summary>
+    /// <summary>The identifier of the short link. It is a text, because the number has 64 bits.</summary>
     public required string Id { get; init; }
 
     /// <summary>Owning tenant.</summary>
     public required Guid TenantId { get; init; }
 
-    /// <summary>Serving domain.</summary>
+    /// <summary>The domain of the short link.</summary>
     public required Guid DomainId { get; init; }
 
-    /// <summary>Host the link is served from.</summary>
+    /// <summary>The host of the domain.</summary>
     public required string Host { get; init; }
 
-    /// <summary>Slug within the domain.</summary>
+    /// <summary>The slug.</summary>
     public required string Slug { get; init; }
 
-    /// <summary>The full public URL, ready to paste.</summary>
+    /// <summary>The full URL of the short link.</summary>
     public required string ShortUrl { get; init; }
 
-    /// <summary>URL of the QR image for this link.</summary>
+    /// <summary>The URL of the QR code of the short link.</summary>
     public required string QrUrl { get; init; }
 
-    /// <summary>Human readable title.</summary>
+    /// <summary>The title. The preview of the short link has it when there is no <c>og:title</c>.</summary>
     public string? Title { get; init; }
 
-    /// <summary>Internal description.</summary>
+    /// <summary>A note for your team. Visitors do not see it.</summary>
     public string? Description { get; init; }
 
     /// <summary>Web fallback target. Absent when only the routing rules have a target.</summary>
@@ -169,22 +178,25 @@ public sealed record LinkResponse
     /// <summary>Tags.</summary>
     public required IReadOnlyList<string> Tags { get; init; }
 
-    /// <summary>Whether the link is active.</summary>
+    /// <summary>
+    /// Whether somebody switched the short link on. A short link with <c>true</c> can still be expired or in
+    /// quarantine.
+    /// </summary>
     public required bool IsActive { get; init; }
 
-    /// <summary>Activation instant.</summary>
+    /// <summary>When the short link starts to work.</summary>
     public DateTimeOffset? StartsAt { get; init; }
 
-    /// <summary>Expiry instant.</summary>
+    /// <summary>When the short link stops to work.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 
-    /// <summary>Expiry redirect target.</summary>
+    /// <summary>The target of the short link after <c>expires_at</c>.</summary>
     public string? ExpiredUrl { get; init; }
 
-    /// <summary>Set when the link is quarantined after an abuse report.</summary>
+    /// <summary>When the short link was put into quarantine. Absent when it is not in quarantine.</summary>
     public DateTimeOffset? QuarantinedAt { get; init; }
 
-    /// <summary>Version counter, incremented on every change.</summary>
+    /// <summary>The number of the version. Each change makes a new one.</summary>
     public required int Version { get; init; }
 
     /// <summary>Creation instant.</summary>
@@ -207,23 +219,20 @@ public sealed record PagedResponse<T>
     public string? NextCursor { get; init; }
 }
 
-/// <summary>
-/// One line of a bulk create request. Streamed as NDJSON so a ten thousand row batch never has to
-/// be buffered whole.
-/// </summary>
+/// <summary>One line of the body of <c>POST /api/v1/links/bulk</c>.</summary>
 public sealed record BulkLinkItem
 {
-    /// <summary>Caller supplied correlation key, echoed back in the result line.</summary>
+    /// <summary>A value of your own. The line of the answer has it too.</summary>
     public string? Ref { get; init; }
 
     /// <summary>The link to create.</summary>
     public required CreateLinkRequest Link { get; init; }
 }
 
-/// <summary>Result of one line of a bulk create request.</summary>
+/// <summary>The result of one line of <c>POST /api/v1/links/bulk</c>.</summary>
 public sealed record BulkLinkResult
 {
-    /// <summary>Correlation key from the request line.</summary>
+    /// <summary>The value of your own from the line of the request.</summary>
     public string? Ref { get; init; }
 
     /// <summary>Whether the line succeeded.</summary>
@@ -244,12 +253,12 @@ public sealed record BulkLinkResult
 }
 
 /// <summary>
-/// Body of <c>POST /api/v1/links/{id}/simulate</c>. Answers "what happens for an iPhone 15 on
-/// iOS 18 in Slovakia, opened from Instagram" without generating a click event.
+/// Body of <c>POST /api/v1/links/{id}/simulate</c>: the client of the simulation, for example an iPhone in Slovakia
+/// that opens the short link from Instagram.
 /// </summary>
 public sealed record SimulateRequest
 {
-    /// <summary>User agent string to classify. Alternative to the explicit fields below.</summary>
+    /// <summary>The user agent of the client. The control plane reads from it what the other members do not say.</summary>
     public string? UserAgent { get; init; }
 
     /// <summary>Platform override: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c> or <c>unknown</c>.</summary>
@@ -273,15 +282,17 @@ public sealed record SimulateRequest
     /// <summary>Channel name, for example <c>in_app_ig</c>.</summary>
     public string? Channel { get; init; }
 
-    /// <summary>Instant to evaluate time windows against. Defaults to now.</summary>
+    /// <summary>The time of the click, for a routing rule with <c>time_window</c>. Without it, the time is now.</summary>
     public DateTimeOffset? At { get; init; }
 
-    /// <summary>Click identifier used for deterministic A/B bucketing. Defaults to a fixed sample
-    /// value so repeated simulations are reproducible.</summary>
+    /// <summary>
+    /// The identifier of the click, for an A/B test. Without it, each simulation has the same one, so its result does
+    /// not change.
+    /// </summary>
     public string? ClickId { get; init; }
 }
 
-/// <summary>Outcome of a rule simulation, including why each rule did or did not match.</summary>
+/// <summary>What a client would get from a short link, and why.</summary>
 public sealed record SimulateResponse
 {
     /// <summary>The identifier of the rule that decides. Absent when no rule matched.</summary>
@@ -295,43 +306,47 @@ public sealed record SimulateResponse
     public required string Decision { get; init; }
 
     /// <summary>
-    /// Web URL that would be produced. Absent when the decision is <c>blocked</c> or <c>not_found</c>, and when neither the rule
-    /// nor the short link has a web URL.
+    /// The web URL for the client. Absent when the client gets nothing (<c>blocked</c>, <c>not_found</c>), and when
+    /// neither the rule nor the short link has a web URL.
     /// </summary>
     public string? Url { get; init; }
 
-    /// <summary>Deep link path that would be handed to the application.</summary>
+    /// <summary>The deep link path for the application.</summary>
     public string? DeeplinkPath { get; init; }
 
-    /// <summary>Store URL that would be produced, including the referrer parameter on Android.</summary>
+    /// <summary>The URL in the store. For Android, it has the parameter for the install referrer.</summary>
     public string? StoreUrl { get; init; }
 
-    /// <summary>A/B bucket derived from the click identifier, 0 to 99. The reports have this number.</summary>
+    /// <summary>The A/B bucket of the click, 0 to 99. The reports have this number.</summary>
     public required short AbBucket { get; init; }
 
     /// <summary>Name of the A/B variant that was selected. Absent when the rule that decides has no A/B test.</summary>
     public string? AbVariant { get; init; }
 
-    /// <summary>Effective consent mode applied during evaluation.</summary>
+    /// <summary>The consent mode that is in force for this client.</summary>
     public required string ConsentMode { get; init; }
 
-    /// <summary>One item for each routing rule, in their order, so a marketer can see why rule 2 lost. Empty for a link without rules.</summary>
+    /// <summary>
+    /// What the simulation did with each routing rule, in their order. Empty for a short link without rules.
+    /// </summary>
     public required IReadOnlyList<SimulationStep> Trace { get; init; }
 }
 
-/// <summary>One historical version of a link.</summary>
+/// <summary>One version of a short link.</summary>
 public sealed record LinkVersionResponse
 {
-    /// <summary>Version number.</summary>
+    /// <summary>The number of the version.</summary>
     public required int Version { get; init; }
 
-    /// <summary>Who made the change.</summary>
+    /// <summary>
+    /// The identifier of the API key or of the person that made the change, when the control plane knows it.
+    /// </summary>
     public Guid? ChangedBy { get; init; }
 
     /// <summary>When the change was made.</summary>
     public required DateTimeOffset ChangedAt { get; init; }
 
-    /// <summary>Note supplied with the change.</summary>
+    /// <summary>The <c>change_note</c> of the change.</summary>
     public string? ChangeNote { get; init; }
 
     /// <summary>

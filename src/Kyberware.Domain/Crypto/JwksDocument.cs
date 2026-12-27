@@ -1,8 +1,6 @@
 namespace Kyberware.Domain.Crypto;
 
-/// <summary>
-/// The document served at <c>/.well-known/jwks.json</c>.
-/// </summary>
+/// <summary>The public keys for the signatures of Kyberware.</summary>
 /// <remarks>
 /// The set holds every key a verifier may currently encounter, not only the current signer: during
 /// a rotation the outgoing key stays published until the last signature it produced has expired,

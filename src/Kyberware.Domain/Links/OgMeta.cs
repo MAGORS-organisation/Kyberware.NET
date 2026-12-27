@@ -1,8 +1,6 @@
 namespace Kyberware.Domain.Links;
 
-/// <summary>
-/// Open Graph and Twitter Card metadata rendered on the preview and interstitial pages.
-/// </summary>
+/// <summary>Open Graph and Twitter Card metadata for the preview of a short link and for the interstitial.</summary>
 /// <remarks>
 /// Social crawlers do not follow redirects reliably and do not run JavaScript, so a link shared on a
 /// social network is only ever as good as the static HTML the edge returns to the crawler.
@@ -22,16 +20,16 @@ public sealed record OgMeta
     /// <summary><c>og:description</c>.</summary>
     public string? Description { get; init; }
 
-    /// <summary><c>og:image</c>. An absolute URL; relative values are not resolvable by a crawler.</summary>
+    /// <summary><c>og:image</c>. It must be an absolute URL.</summary>
     public string? ImageUrl { get; init; }
 
     /// <summary><c>og:site_name</c>.</summary>
     public string? SiteName { get; init; }
 
-    /// <summary><c>og:type</c>. Defaults to <c>website</c>.</summary>
+    /// <summary><c>og:type</c>. Without it, the page has <c>website</c>.</summary>
     public string? Type { get; init; }
 
-    /// <summary><c>twitter:card</c>. Defaults to <c>summary_large_image</c>.</summary>
+    /// <summary><c>twitter:card</c>. Without it, the page has <c>summary_large_image</c>.</summary>
     public string? TwitterCard { get; init; }
 
     /// <summary>Metadata with nothing set beyond the two format defaults.</summary>

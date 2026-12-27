@@ -64,12 +64,6 @@
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     <PackageVersion Include="Scalar.AspNetCore" Version="3.6.0" />
-    <!--
-      Emits the OpenAPI document to disk during the build so a contract test can diff it
-      against the committed copy; a breaking change to the public surface then shows up in a
-      pull request rather than in an integrator's logs.
-    -->
-    <PackageVersion Include="Microsoft.Extensions.ApiDescription.Server" Version="11.0.1" />
   </ItemGroup>
 
   <!-- ====================================================================

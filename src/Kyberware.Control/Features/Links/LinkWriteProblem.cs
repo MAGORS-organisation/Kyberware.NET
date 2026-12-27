@@ -188,6 +188,6 @@ internal static class LinkWriteProblem
             ? null
             : new Dictionary<string, object?>(StringComparer.Ordinal)
             {
-                [KyberwareProblem.ErrorsExtension] = outcome.FieldErrors,
+                [ProblemMembers.Errors] = outcome.FieldErrors,
             };
 }

@@ -1,8 +1,6 @@
 namespace Kyberware.Domain.Contracts;
 
-/// <summary>
-/// An abuse report as an operator sees it.
-/// </summary>
+/// <summary>An abuse report, for the tenant of the short link and for the instance operator.</summary>
 /// <remarks>
 /// Wider than <see cref="AbuseReportResponse"/>, which is what the anonymous reporter receives and
 /// deliberately carries nothing but an identifier, a status and a time. The reporter's address
@@ -17,22 +15,22 @@ public sealed record AbuseReportDetailResponse
     /// <summary>Tenant that owns the reported link.</summary>
     public required Guid TenantId { get; init; }
 
-    /// <summary>Reported link, as text because link identifiers are 64 bit.</summary>
+    /// <summary>The reported short link. It is a text, because the number has 64 bits.</summary>
     public required string LinkId { get; init; }
 
     /// <summary>Reported reason.</summary>
     public required string Reason { get; init; }
 
-    /// <summary>Free text supplied by the reporter.</summary>
+    /// <summary>The text of the reporter.</summary>
     public string? Details { get; init; }
 
     /// <summary>Current status.</summary>
     public required string Status { get; init; }
 
-    /// <summary>Whether the reporter left a contact address, which is stored only as a hash.</summary>
+    /// <summary>Whether the reporter left an e-mail address. The control plane stores only its hash.</summary>
     public required bool HasReporterContact { get; init; }
 
-    /// <summary>When the report was received. The reaction target runs from here.</summary>
+    /// <summary>When the report was received.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
     /// <summary>When the report was closed, if it has been.</summary>

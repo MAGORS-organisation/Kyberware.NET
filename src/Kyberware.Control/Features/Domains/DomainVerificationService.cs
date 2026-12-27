@@ -50,6 +50,9 @@ public sealed class DomainVerificationService
     /// <summary>Stored verification kind for the Android association file.</summary>
     public const string AssetLinksKind = "assetlinks";
 
+    /// <summary>The DNS TXT record that proves who owns the host.</summary>
+    public const string OwnershipKind = "ownership";
+
     /// <summary>Outcome recorded when a check passed.</summary>
     public const string OkStatus = "ok";
 
