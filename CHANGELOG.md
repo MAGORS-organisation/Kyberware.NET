@@ -274,7 +274,7 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Android SDK:** `Kyberware.track()`, the name that the other SDKs have.
 
 - **Packages of the SDKs:** each release has the Web SDK (`kyberware-web-<version>.tgz`) and the Android SDK
-  (`kyberware-sdk-android-<version>-maven.zip`) as signed files. npm installs the Web SDK from the address of its file.
+  (`kyberware-sdk-android-<version>-maven.zip`) as signed files. npm installs the Web SDK from this file.
   The Android SDK is a Maven repository in an archive, with the sources and the documentation. The SDKs are not on npm
   or Maven Central yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
 

@@ -12,18 +12,24 @@ MIT-licensed. Version `1.0.0-a3`, an alpha.
 
 ## Install
 
-The package is not on npm yet. Each release from `1.0.0-b1` on has it as a file, which npm can install
-from its address:
+Each release from `1.0.0-b1` on has the package as a file. Download it into the folder of your project, and
+install it from there:
 
 ```sh
-npm install https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-web-1.0.0-a3.tgz
+curl -fsSLO https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-web-1.0.0-a3.tgz
+npm install ./kyberware-web-1.0.0-a3.tgz
 ```
+
+In Windows PowerShell 5.1, write `curl.exe` instead of `curl`.
+
+Each computer that builds your site needs this file, so add it to your version control. If your `.gitignore`
+has the line `*.tgz`, add the line `!kyberware-web-*.tgz` below it.
 
 The package has an ES module, a CommonJS module, and the type declarations. It has no dependencies.
 
 For a site without a bundler, the package also has `dist/kyberware.global.js`, a single file (under 10 kB
-gzipped). Copy it from `node_modules/@kyberware/web` to your own server. If you do not use npm, download
-the package and unpack it with `tar -xzf`: the file is then in `package/dist`.
+gzipped). Copy it from `node_modules/@kyberware/web` to your own server. If you do not use npm, unpack the
+package with `tar -xzf`: the file is then in `package/dist`.
 
 The release has a signature for the package.
 [SECURITY.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/SECURITY.md#verifying-releases)
@@ -133,4 +139,4 @@ npm run lint && npm run typecheck && npm test && npm run build && npm run size
 ```
 
 `npm pack` makes the package. `npm run consumer -- <package.tgz>` installs it in an empty project and
-checks that each public name is there.
+compiles `consumer/consumer.ts` there, a file that uses each public name.

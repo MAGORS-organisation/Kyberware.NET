@@ -43,8 +43,8 @@ RELEASE_FILES = {
     "deploy/helm/kyberware/values-production.yaml": '    tag: "{version}"\n',
     "sdk/web/README.md": (
         "Version `{version}`, an alpha.\n"
-        "npm install https://example.com/releases/download/v{version}/x.tgz\n"
-        "tar -xzf kyberware-web-{version}.tgz\n"
+        "curl -O https://example.com/releases/download/v{version}/x.tgz\n"
+        "npm install ./kyberware-web-{version}.tgz\n"
     ),
     "sdk/android/README.md": (
         "Version `{version}`, an alpha.\n"
