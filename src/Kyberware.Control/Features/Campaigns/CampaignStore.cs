@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Kyberware.Control.Features.Shared;
 
@@ -52,6 +53,9 @@ public sealed class CampaignStore
 
     /// <summary>The member that each stored document has. A document without it is a bare map of UTM parameters.</summary>
     private const string DocumentMarker = "utm";
+
+    /// <summary>The member with the routing rules.</summary>
+    private const string RulesMember = "routing_rules";
 
     private readonly KyberwareDbContext _db;
 
@@ -201,8 +205,7 @@ public sealed class CampaignStore
                 };
             }
 
-            CampaignDocument stored = JsonSerializer.Deserialize<CampaignDocument>(json, KyberwareJson.Default)
-                ?? new CampaignDocument();
+            CampaignDocument stored = Read(document.RootElement);
 
             return stored with
             {
@@ -214,6 +217,43 @@ public sealed class CampaignStore
         catch (JsonException)
         {
             return new CampaignDocument();
+        }
+    }
+
+    /// <summary>Reads a document, and leaves out each routing rule that cannot be read.</summary>
+    /// <param name="document">The stored document.</param>
+    /// <returns>The values.</returns>
+    /// <exception cref="JsonException">A different value cannot be read.</exception>
+    /// <remarks>
+    /// <c>1.0.0-a3</c> stored a rule also without its identifier or its action. One such rule must not hide the other values
+    /// of the campaign: a <c>PATCH</c> would then write the document without them.
+    /// </remarks>
+    private static CampaignDocument Read(JsonElement document)
+    {
+        try
+        {
+            return document.Deserialize<CampaignDocument>(KyberwareJson.Default) ?? new CampaignDocument();
+        }
+        catch (JsonException) when (document.TryGetProperty(RulesMember, out JsonElement rules)
+            && rules.ValueKind == JsonValueKind.Array)
+        {
+            JsonObject readable = JsonObject.Create(document)!;
+            readable[RulesMember] = new JsonArray(
+                [.. rules.EnumerateArray().Where(IsRule).Select(static rule => (JsonNode?)JsonObject.Create(rule))]);
+
+            return readable.Deserialize<CampaignDocument>(KyberwareJson.Default) ?? new CampaignDocument();
+        }
+    }
+
+    private static bool IsRule(JsonElement value)
+    {
+        try
+        {
+            return value.Deserialize<RoutingRule>(KyberwareJson.Default) is not null;
+        }
+        catch (JsonException)
+        {
+            return false;
         }
     }
 }
