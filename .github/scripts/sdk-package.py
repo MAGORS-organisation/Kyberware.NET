@@ -10,9 +10,10 @@ publish-sdks.yml checks the files of the GitHub release again before it publishe
   android FILE.zip --version V                 checks such an archive again
 
   npm-tag VERSION                              prints the dist-tag of npm for this version
-  npm-state PACKAGE.tgz --version V            prints "absent" or "published". Fails when npm has other bytes, or when the
-                                               publication would give a dist-tag to an older version
-  npm-verify PACKAGE.tgz --version V           waits for npm, then checks the bytes, the dist-tags and the provenance
+  npm-state PACKAGE.tgz --version V            prints "absent", or "published" when the version is complete: the same
+                                               bytes, the dist-tags and the provenance. Fails when it is not complete, or
+                                               when the publication would give a dist-tag to an older version
+  npm-verify PACKAGE.tgz --version V           waits until npm has the version, then checks that it is complete
 
   central-state FILE.zip --version V           prints "absent", "incomplete" or "published". Fails when Maven Central has
                                                other bytes
@@ -48,7 +49,6 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -88,20 +88,25 @@ class Unavailable(PackageError):
     """A registry does not answer, or has a problem of its own. The same request can work later."""
 
 
-# What the command line reports in one line: also a file that is missing or that nobody can unpack.
-PROBLEMS = (PackageError, OSError, EOFError, tarfile.TarError, zipfile.BadZipFile, zlib.error)
-
-
 def require(condition: object, message: str) -> None:
     if not condition:
         raise PackageError(message)
 
 
-def require_names(actual: Iterable[str], expected: Iterable[str]) -> None:
+def require_names(actual: Iterable[str], expected: Iterable[str], what: str = "the content") -> None:
     """Exactly these names, and each only once: when an archive has two files with one name, each program can take another."""
     has, needs = Counter(actual), Counter(expected)
     wrong = {"unexpected": sorted((has - needs).elements()), "missing": sorted((needs - has).elements())}
-    require(has == needs, "the content is wrong: " + ", ".join(f"{word} {names}" for word, names in wrong.items() if names))
+    require(has == needs, f"{what} is wrong: " + ", ".join(f"{word} {names}" for word, names in wrong.items() if names))
+
+
+def json_object(name: str, data: str | bytes) -> dict:
+    try:
+        value = json.loads(data)
+    except ValueError:
+        value = None
+    require(isinstance(value, dict), f"{name} is not a JSON object, but {data[:200]!r}")
+    return value
 
 
 def parse(version: str) -> re.Match[str]:
@@ -127,14 +132,15 @@ def check_web(archive: Path, version: str) -> None:
     require(archive.name == f"kyberware-web-{version}.tgz", f"the file must be kyberware-web-{version}.tgz, not {archive.name}")
     size = archive.stat().st_size
     require(size <= NPM_MAX_BYTES, f"{archive.name} has {size} bytes, more than {NPM_MAX_BYTES}")
-    # Unpacked completely first, because the checksum of a gzip file is at its end, where tarfile does not look.
-    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes()))) as tar:
+    # Unpacked completely first, because the checksum of a gzip file is at its end, where tarfile does not look. By default,
+    # tarfile also stops at the first block of zeros. npm reads on after a single one, so files can stand behind it.
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes())), ignore_zeros=True) as tar:
         members = tar.getmembers()
         require_names((m.name for m in members), (f"package/{name}" for name in NPM_FILES))
         require(all(m.isfile() for m in members), "the package has something that is not a file")
         text = {m.name.removeprefix("package/"): tar.extractfile(m).read().decode("utf-8") for m in members}
 
-    package = json.loads(text["package.json"])
+    package = json_object("package.json", text["package.json"])
     expected = {"name": NPM_NAME, "version": version, "license": "MIT", "type": "module", "repository": NPM_REPOSITORY}
     for key, value in expected.items():
         require(package.get(key) == value, f"package.json: {key} must be {value}, not {package.get(key)}")
@@ -201,7 +207,8 @@ def read_maven(source: Path, version: str) -> dict[str, bytes]:
     return {Path(file).name: content[file] for file in files}
 
 
-def check_pom(pom: str, version: str) -> None:
+def check_pom(pom: str, version: str) -> dict[str, str]:
+    """Returns the scope of each dependency."""
     # Gradle writes no document type. Without one, the parser has no entities to expand.
     require("<!DOCTYPE" not in pom, "POM: a document type is not permitted")
     root = ET.fromstring(pom)
@@ -220,19 +227,53 @@ def check_pom(pom: str, version: str) -> None:
         require(value(path), f"POM: {path} is missing")
     scopes = {}
     for dependency in root.findall("m:dependencies/m:dependency", space):
-        name = dependency.findtext("m:artifactId", namespaces=space)
-        number = dependency.findtext("m:version", default="", namespaces=space)
+        group, name, number, scope = (dependency.findtext(f"m:{key}", default="", namespaces=space)
+                                      for key in ("groupId", "artifactId", "version", "scope"))
         require(re.fullmatch(r"[0-9]+(\.[0-9]+)+", number), f"POM: {name} needs a stable version, not '{number}'")
-        scopes[name] = dependency.findtext("m:scope", namespaces=space)
+        scopes[f"{group}:{name}:{number}"] = scope
     # KyberwareConfig.Builder.okHttpClient has a type of OkHttp.
-    require(scopes.get("okhttp") == "compile", "POM: okhttp must have the scope compile, because the public API needs it")
+    require(any(name.startswith("com.squareup.okhttp3:okhttp:") and scope == "compile" for name, scope in scopes.items()),
+            "POM: okhttp must have the scope compile, because the public API needs it")
+    return scopes
+
+
+def check_module(module: dict, version: str, files: dict[str, bytes], scopes: dict[str, str]) -> None:
+    """Gradle reads this file and not the POM, so an Android app gets what stands here. Both must say the same."""
+
+    def coordinates(entry: dict, number: object) -> str:
+        return f"{entry.get('group')}:{entry.get('module')}:{number}"
+
+    def usage(variant: dict) -> str:
+        attributes = variant.get("attributes", {})
+        return str(attributes.get("org.gradle.docstype") or attributes.get("org.gradle.usage"))
+
+    component = module.get("component", {})
+    own = coordinates(component, component.get("version"))
+    require(own == f"{GROUP}:{ARTIFACT}:{version}", f".module: it is for {own}")
+    public = {name for name, scope in scopes.items() if scope == "compile"}
+    expected = {"java-api": (".aar", public), "java-runtime": (".aar", set(scopes)),
+                "sources": ("-sources.jar", set()), "javadoc": ("-javadoc.jar", set())}
+    variants = module.get("variants", [])
+    require_names(map(usage, variants), list(expected), ".module: the list of the variants")
+    for variant in variants:
+        label = f".module: the variant {usage(variant)}"
+        suffix, needs = expected[usage(variant)]
+        # For example the address of a different module, or a version that wins over the one of a dependency.
+        more = sorted(variant.keys() - {"name", "attributes", "dependencies", "files"})
+        require(not more, f"{label} has more than its dependencies and its file: {more}")
+        has = {coordinates(entry, entry.get("version", {}).get("requires")) for entry in variant.get("dependencies", [])}
+        require(has == needs, f"{label} must depend on {sorted(needs)}, not on {sorted(has)}")
+        name = f"{ARTIFACT}-{version}{suffix}"
+        digests = {kind: hashlib.new(kind, files[name]).hexdigest() for kind in CHECKSUMS}
+        require(variant.get("files") == [{"name": name, "url": name, "size": len(files[name])} | digests],
+                f"{label} does not name the {name} of this package")
 
 
 def check_android(source: Path, version: str, out: Path | None) -> None:
     files = read_maven(source, version)
-    aar, pom, _, sources, javadoc = files.values()
+    aar, pom, module, sources, javadoc = files.values()
     require(len(aar) <= AAR_MAX_BYTES, f"the AAR has {len(aar)} bytes, more than {AAR_MAX_BYTES}")
-    check_pom(pom.decode("utf-8"), version)
+    check_module(json_object("the file .module", module), version, files, check_pom(pom.decode("utf-8"), version))
     with zipfile.ZipFile(io.BytesIO(aar)) as z, zipfile.ZipFile(io.BytesIO(z.read("classes.jar"))) as classes:
         require("proguard.txt" in z.namelist(), "the AAR has no rules for R8")
         licence = classes.read(MAVEN_LICENCE) if MAVEN_LICENCE in classes.namelist() else b""
@@ -265,20 +306,36 @@ def write_maven(path: Path, files: dict[str, bytes], version: str) -> None:
 # ==== Requests ========================================================================================================
 
 
+def address_of(request: str | urllib.request.Request) -> str:
+    return request if isinstance(request, str) else request.full_url
+
+
 def fetch(request: str | urllib.request.Request) -> bytes | None:
     """The body of an answer, or None for 404."""
-    address = request if isinstance(request, str) else request.full_url
     try:
-        with urllib.request.urlopen(request, timeout=60) as answer:
-            return answer.read()
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        body = error.read().decode("utf-8", "replace")[:2000]
-        kind = Unavailable if error.code == 429 or error.code >= 500 else PackageError
-        raise kind(f"HTTP {error.code} from {address}: {body}") from error
+        try:
+            answer = urllib.request.urlopen(request, timeout=60)
+        except urllib.error.HTTPError as error:
+            answer = error  # an answer too, and its body can also stop in the middle
+        with answer:
+            status, body = answer.status, answer.read()
     except (OSError, http.client.HTTPException) as error:
-        raise Unavailable(f"no answer from {address}: {error}") from error
+        raise Unavailable(f"no answer from {address_of(request)}: {error}") from error
+    if status == 404:
+        return None
+    if not 200 <= status < 300:
+        kind = Unavailable if status == 429 or status >= 500 else PackageError
+        raise kind(f"HTTP {status} from {address_of(request)}: {body.decode('utf-8', 'replace')[:2000]}")
+    return body
+
+
+def fetch_json(request: str | urllib.request.Request) -> dict | None:
+    """The JSON object of an answer, or None for 404. Something else, such as the page of a proxy, is no answer."""
+    body = fetch(request)
+    try:
+        return None if body is None else json_object(address_of(request), body)
+    except PackageError as error:
+        raise Unavailable(str(error)) from error
 
 
 def wait_until(ready: Callable[[], bool], seconds: float, failure: str) -> None:
@@ -299,28 +356,39 @@ def wait_until(ready: Callable[[], bool], seconds: float, failure: str) -> None:
 
 
 def npm_document(registry: str) -> dict:
-    body = fetch(f"{registry}/{NPM_NAME.replace('/', '%2f')}")
-    require(body is not None, f"npm does not know {NPM_NAME}. A person must publish its first version, which is empty: "
+    # The answer can be five minutes old, but not with this parameter. The npm client also sends it before a change.
+    document = fetch_json(f"{registry}/{NPM_NAME.replace('/', '%2f')}?write=true")
+    require(document is not None, f"npm does not know {NPM_NAME}. A person must publish its first version, which is empty: "
             "the header of publish-sdks.yml has the set-up")
-    return json.loads(body)
+    return document
 
 
 def npm_state(document: dict, archive: Path, version: str) -> str:
     versions, tags, tag = document.get("versions", {}), document.get("dist-tags", {}), npm_tag(version)
+
+    def newest(name: str) -> str | None:
+        """The version that this dist-tag must name. npm has another order, and it does not compare the versions."""
+        return max((v for v in versions if VERSION.fullmatch(v) and npm_tag(v) == name), key=order, default=None)
+
+    def correction(name: str, wanted: str) -> str:
+        return f"Correct it with your npm account: npm dist-tag add {NPM_NAME}@{wanted} {name}"
+
     # npm can give latest to the first version of a package, whatever --tag says.
     latest = tags.get("latest", "")
-    stable = max((v for v in versions if "-" not in v), key=order, default="0.0.0")
-    require("-" not in latest, f"latest is the pre-release {latest}, and `npm install {NPM_NAME}` installs it. Correct it with "
-            f"your npm account: npm dist-tag add {NPM_NAME}@{stable} latest")
+    require("-" not in latest, f"latest is the pre-release {latest}, and `npm install {NPM_NAME}` installs it. "
+            + correction("latest", newest("latest") or "0.0.0"))
+    last = newest(tag)
     if version not in versions:
         # A version cannot come without a dist-tag, and `npm install <name>@<tag>` must not go back to an older one.
-        newer = tags.get(tag)
-        require(newer is None or order(newer) < order(version), f"npm has {newer} with the dist-tag {tag}, and the older "
-                f"{version} would take the tag away from it")
+        require(last is None or order(last) < order(version),
+                f"npm has {last} already, and the older {version} would take the dist-tag {tag} away from it")
         return "absent"
+    dist = versions[version]["dist"]
     own = "sha512-" + base64.b64encode(hashlib.sha512(archive.read_bytes()).digest()).decode()
-    require(versions[version]["dist"].get("integrity") == own,
-            f"npm has {NPM_NAME}@{version} with other bytes than {archive.name}")
+    require(dist.get("integrity") == own, f"npm has {NPM_NAME}@{version} with other bytes than {archive.name}")
+    # A person can correct the dist-tag, but not a missing provenance. So the dist-tag comes first.
+    require(tags.get(tag) == last, f"the dist-tag {tag} names {tags.get(tag)}, not {last}. {correction(tag, last)}")
+    require("attestations" in dist, f"npm has no provenance for {version}, and nobody can add it to a published version")
     return "published"
 
 
@@ -334,9 +402,6 @@ def npm_verify(registry: str, archive: Path, version: str, wait: float) -> None:
 
     wait_until(ready, wait, f"npm does not show {version}")
     npm_state(document, archive, version)
-    tag, tags = npm_tag(version), document["dist-tags"]
-    require(tags.get(tag) == version, f"the dist-tag {tag} must be {version}, not {tags.get(tag)}")
-    require("attestations" in document["versions"][version]["dist"], "npm has no provenance for this version")
 
 
 # ==== Maven Central ===================================================================================================
@@ -381,15 +446,15 @@ def central_bundle(archive: Path, version: str, out: Path) -> None:
     write_maven(out, signed, version)
 
 
-def central_request(central: str, path: str, data: bytes = b"", content_type: str | None = None) -> bytes:
+def central_request(
+    central: str, path: str, data: bytes = b"", content_type: str | None = None
+) -> urllib.request.Request:
     user, password = os.environ["MAVEN_CENTRAL_USERNAME"], os.environ["MAVEN_CENTRAL_PASSWORD"]
     request = urllib.request.Request(f"{central}/api/v1/publisher/{path}", data=data, method="POST")
     request.add_header("Authorization", "Bearer " + base64.b64encode(f"{user}:{password}".encode()).decode())
     if content_type is not None:
         request.add_header("Content-Type", content_type)
-    body = fetch(request)
-    require(body is not None, f"Maven Central does not know {path}")
-    return body
+    return request
 
 
 def central_publish(central: str, bundle: Path, version: str, wait: float) -> None:
@@ -400,9 +465,11 @@ def central_publish(central: str, bundle: Path, version: str, wait: float) -> No
     # AUTOMATIC: a person has approved the job already.
     path = f"upload?name={GROUP}:{ARTIFACT}:{version}&publishingType=AUTOMATIC"
     try:
-        deployment = central_request(central, path, body, f"multipart/form-data; boundary={boundary}").decode().strip()
+        answer = fetch(central_request(central, path, body, f"multipart/form-data; boundary={boundary}"))
     except Unavailable as error:
         raise PackageError(f"{error}. The bundle can be there in spite of this: look at {DEPLOYMENTS}") from error
+    require(answer is not None, f"{central} does not know {path}")
+    deployment = answer.decode("utf-8", "replace").strip()
     require(re.fullmatch(r"[0-9A-Za-z-]+", deployment), f"unexpected answer of the upload: {deployment[:200]}")
     print(f"deployment {deployment}", flush=True)
 
@@ -410,8 +477,9 @@ def central_publish(central: str, bundle: Path, version: str, wait: float) -> No
 
     def published() -> bool:
         nonlocal seen
-        status = json.loads(central_request(central, f"status?id={deployment}"))
-        state = status["deploymentState"]
+        # The bundle is there, so an answer that does not say its state is only a reason to ask again.
+        status = fetch_json(central_request(central, f"status?id={deployment}")) or {}
+        state = str(status.get("deploymentState"))
         require(state != "FAILED", f"Maven Central refused the bundle: {json.dumps(status.get('errors'), indent=2)}")
         if state != seen and re.fullmatch(r"[A-Z_]+", state):
             print(state, flush=True)
@@ -422,7 +490,8 @@ def central_publish(central: str, bundle: Path, version: str, wait: float) -> No
 
 
 def central_verify(repository: str, archive: Path, version: str, wait: float) -> None:
-    wait_until(lambda: central_state(repository, archive, version) == "published", wait, f"{repository} does not have {version}")
+    wait_until(lambda: central_state(repository, archive, version) == "published", wait,
+               f"{repository} does not have the complete {version}")
 
 
 # ======================================================================================================================
@@ -469,9 +538,10 @@ def main(arguments: list[str] | None = None) -> int:
     options = parser.parse_args(arguments)
     try:
         options.handler(options)
-    except PROBLEMS as error:
+    except Exception as error:  # all of them: a damaged package can raise many types, and a traceback is not one line
+        message = str(error) if isinstance(error, PackageError) else f"{type(error).__name__}: {error}"
         # A command for the workflow is one line, so the line breaks are encoded as the runner expects them.
-        message = str(error).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::error::{message}", file=sys.stderr)
         return 1
     return 0
