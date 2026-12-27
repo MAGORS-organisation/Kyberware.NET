@@ -82,6 +82,9 @@ class Clients:
             "KYBERWARE_CONFIG_DIR": str(on.work / "cli"),
             "SSL_CERT_FILE": str(on.work / "ca.crt"),
             "NO_COLOR": "1",
+            # Caddy offers HTTP/3 in each answer. The client then listens for changes of the network, and it can hang at its own
+            # end when a container starts or stops at this moment (issue #69, in each release). Without HTTP/3, it does not listen.
+            "DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT": "false",
         }
         try:
             return subprocess.run(
@@ -94,13 +97,11 @@ class Clients:
                 env=environment,
             )
         except subprocess.TimeoutExpired as error:
-            # The client says on standard error when it waits, for example for a rate limit. A client whose output is complete
-            # hangs at its own end (issue #69): this can happen when the network interfaces of the computer change at the same
-            # moment, for example because containers start and stop.
+            # The client says on standard error when it waits, for example for a rate limit.
             printed, said = ((part or b"").decode("utf-8", "replace").strip() for part in (error.stdout, error.stderr))
             raise CommandFailed(
                 f"kyberware {release} {' '.join(arguments)} did not end after {SECONDS} s. It printed {len(printed)} characters, "
-                f"and it says: {said or ('nothing. This can be issue #69' if printed else 'nothing')}"
+                f"and it says: {said or 'nothing'}"
             ) from None
 
     def compare(self, checks: Checks, server: str, other: str) -> None:

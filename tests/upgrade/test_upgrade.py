@@ -270,6 +270,11 @@ class ClientTests(unittest.TestCase):
             checks.failed[0][1],
         )
 
+    def test_a_client_does_not_listen_for_changes_of_the_network(self) -> None:
+        """With HTTP/3, a client can hang at its end when a container starts at this moment (issue #69)."""
+        clients = self.client('echo "$DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT"')
+        self.assertEqual(clients._run("1.0.0", ["links", "list"]).stdout, "false\n")
+
     def test_the_same_values_are_good(self) -> None:
         checks = self.compare("""echo '{"items": [{"slug": "a", "new": 1}, {"slug": "b"}]}'""")
         self.assertEqual((len(checks.results), checks.failed), (1, []))
