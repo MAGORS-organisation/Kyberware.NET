@@ -70,6 +70,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   so this key works with both releases. Make the key before the upgrade, and change the path during the upgrade. If
   your proxy does not send `/api` to the control plane on the host that your server calls, use the host of the control
   plane.
+- **Login hints without our SDKs (`POST /v1/login-hints`):** if a client of yours calls this route itself, read `accepted`
+  first. `expires_at` is absent when `accepted` is `false`.
 
 <!-- api-contract -->
 
@@ -352,7 +354,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
     client, or that does not have the operation, gives exit code `1`.
   - The form of the output with `--json` changes only for `links test`, `links versions`, `stats breakdown`, and
-    `stats summary` (see below).
+    `stats summary` (see below). Two values change: `og` of a template is `{}` when it has no Open Graph values, and
+    `target_url` is absent for a short link that has its target only in its rules.
 
 - **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
   member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.
@@ -366,12 +369,17 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     request in `fields`, also the ones that it cleared. Before, only `link.updated` had this list. If the consent mode
     of a domain changes, `domain.updated` also has `consent_mode_override_from` and `consent_mode_override_to`. The
     value is `none` when the domain has no consent mode of its own.
+- **Management API, new short link with an unknown `domain_id`:** the answer is HTTP `400` with the type
+  `validation-failed` and the name of the member, as for an unknown `campaign_id`. Before, it was `404`. A row of a bulk
+  import has this type too.
 - **Management API, short links without `target_url`:** a short link can have its target only in its routing rules. Then
   its answers have no `target_url`. Before, the member was an empty text, and a `PATCH` refused this text. A `PATCH` now
   accepts an empty `target_url` together with routing rules that have a target, as a `POST` does.
 - **Management API, campaigns:** the routes are `/api/v1/campaigns`, because a short link has a `campaign_id`. Before,
   they were `/api/v1/links/templates`. `PATCH` changes only the members in the body. Before, it replaced the full
-  campaign. An empty `target_url` or `deeplink_path` is the same as an absent one.
+  campaign. In a `POST`, an empty `target_url` or `deeplink_path` is the same as an absent one. In a `PATCH`, an empty
+  text clears the member. Each answer has `og`, which is `{}` for a campaign without Open Graph values. Before, it was
+  absent.
 - **Management API, claim codes:** `POST /api/v1/claim-codes` replaces `POST /v1/claim-codes`. It needs the role
   `editor` or higher, and `links:write` if the key has scopes. Before, the role `viewer` and `links:read` were enough,
   although the route stores a code. An unknown member in the body gets HTTP `400`. Now all routes below `/v1` are for

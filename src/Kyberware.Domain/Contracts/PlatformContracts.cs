@@ -144,7 +144,10 @@ public sealed record CreateAppRequest
     /// <summary>App Clip bundle identifier, published in the association file.</summary>
     public string? AppClipBundleId { get; init; }
 
-    /// <summary>Domains this application is associated with.</summary>
+    /// <summary>
+    /// Domains this application is associated with. An identifier that is not a domain of the tenant is ignored, and the
+    /// answer has the domains that are stored.
+    /// </summary>
     [AllowNull]
     public IReadOnlyList<Guid> DomainIds { get; init => field = value ?? []; } = [];
 }

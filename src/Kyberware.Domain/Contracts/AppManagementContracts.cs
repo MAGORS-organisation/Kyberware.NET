@@ -39,7 +39,10 @@ public sealed record UpdateAppRequest
     /// <summary>App Clip bundle identifier published in the association file.</summary>
     public Change<string?> AppClipBundleId { get; init; }
 
-    /// <summary>Replacement set of domains this application is associated with.</summary>
+    /// <summary>
+    /// Replacement set of domains this application is associated with. An identifier that is not a domain of the tenant is
+    /// ignored, and the answer has the domains that are stored. Thus a list with only such identifiers removes all domains.
+    /// </summary>
     public Change<IReadOnlyList<Guid>?> DomainIds { get; init; }
 }
 

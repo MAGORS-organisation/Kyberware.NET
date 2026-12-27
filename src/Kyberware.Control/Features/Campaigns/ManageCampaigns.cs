@@ -16,7 +16,7 @@ namespace Kyberware.Control.Features.Campaigns;
 /// </remarks>
 public static class ManageCampaigns
 {
-    /// <summary>Lists the tenant's campaigns.</summary>
+    /// <summary>Lists the campaigns, newest first.</summary>
     /// <param name="page">Which page.</param>
     /// <param name="campaigns">Campaign storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -165,9 +165,9 @@ public static class ManageCampaigns
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>204, or 404.</returns>
     /// <remarks>
-    /// Links already created from the campaign keep the values they were given. A campaign is a
-    /// starting point, not a live inheritance: an edit to a campaign that silently rewrote every link
-    /// created from it would make a link's stored definition untrustworthy.
+    /// Links already created from the campaign keep the values they were given, and its identifier in
+    /// <c>campaign_id</c>. A campaign is a starting point, not a live inheritance: a change of a campaign
+    /// that silently rewrote every link created from it would make a link's stored definition untrustworthy.
     /// </remarks>
     public static async Task<IResult> DeleteAsync(
         Guid id,
@@ -227,7 +227,7 @@ public static class ManageCampaigns
             RoutingRules = document.RoutingRules,
             TargetUrl = document.TargetUrl,
             DeeplinkPath = document.DeeplinkPath,
-            Og = document.Og,
+            Og = document.Og ?? OgMeta.Empty,
             Tags = document.Tags,
             CreatedAt = campaign.CreatedAt,
         };

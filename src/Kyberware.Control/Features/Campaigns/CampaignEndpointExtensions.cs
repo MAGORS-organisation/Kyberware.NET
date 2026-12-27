@@ -80,7 +80,8 @@ public static class CampaignEndpointExtensions
             .WithIdempotency()
             .WithName("DeleteCampaign")
             .WithSummary("Removes a campaign.")
-            .WithDescription("Links already created from the campaign keep the values they were given, and its identifier.")
+            .WithDescription(
+                "Links already created from the campaign keep the values they were given, and its identifier in campaign_id.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);

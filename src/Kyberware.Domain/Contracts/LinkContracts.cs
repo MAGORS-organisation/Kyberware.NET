@@ -151,19 +151,22 @@ public sealed record LinkResponse
     /// <summary>
     /// Routing rules in evaluation order. Empty when the control plane cannot read the stored rules. Such a link answers 404.
     /// </summary>
-    public IReadOnlyList<RoutingRule> RoutingRules { get; init; } = [];
+    public required IReadOnlyList<RoutingRule> RoutingRules { get; init; }
 
     /// <summary>Open Graph metadata.</summary>
-    public OgMeta? Og { get; init; }
+    public required OgMeta Og { get; init; }
 
     /// <summary>UTM parameters.</summary>
-    public IReadOnlyDictionary<string, string> Utm { get; init; } = ReadOnlyDictionary<string, string>.Empty;
+    public required IReadOnlyDictionary<string, string> Utm { get; init; }
 
-    /// <summary>Campaign assignment.</summary>
+    /// <summary>
+    /// The campaign of the link. The link keeps this identifier when somebody deletes the campaign. The campaign then
+    /// answers 404.
+    /// </summary>
     public Guid? CampaignId { get; init; }
 
     /// <summary>Tags.</summary>
-    public IReadOnlyList<string> Tags { get; init; } = [];
+    public required IReadOnlyList<string> Tags { get; init; }
 
     /// <summary>Whether the link is active.</summary>
     public required bool IsActive { get; init; }
@@ -283,10 +286,13 @@ public sealed record SimulateResponse
     /// <summary>The identifier of the rule that decides. Absent when no rule matched.</summary>
     public string? MatchedRuleId { get; init; }
 
-    /// <summary>Resulting decision kind, for example <c>interstitial</c> or <c>store</c>.</summary>
+    /// <summary>
+    /// What the client gets: <c>web</c>, <c>store_ios</c>, <c>store_android</c>, <c>app_open</c>, <c>interstitial</c>,
+    /// <c>blocked</c> or <c>not_found</c>. A later release can have more values.
+    /// </summary>
     public required string Decision { get; init; }
 
-    /// <summary>Web URL that would be produced, when the decision leads to one.</summary>
+    /// <summary>Web URL that would be produced. Absent when the decision is <c>blocked</c> or <c>not_found</c>.</summary>
     public string? Url { get; init; }
 
     /// <summary>Deep link path that would be handed to the application.</summary>
@@ -295,17 +301,17 @@ public sealed record SimulateResponse
     /// <summary>Store URL that would be produced, including the referrer parameter on Android.</summary>
     public string? StoreUrl { get; init; }
 
-    /// <summary>A/B bucket derived from the click identifier.</summary>
-    public short? AbBucket { get; init; }
+    /// <summary>A/B bucket derived from the click identifier, 0 to 99. The reports have this number.</summary>
+    public required short AbBucket { get; init; }
 
-    /// <summary>A/B variant that was selected.</summary>
+    /// <summary>Name of the A/B variant that was selected. Absent when the rule that decides has no A/B test.</summary>
     public string? AbVariant { get; init; }
 
     /// <summary>Effective consent mode applied during evaluation.</summary>
     public required string ConsentMode { get; init; }
 
     /// <summary>One item for each routing rule, in their order, so a marketer can see why rule 2 lost. Empty for a link without rules.</summary>
-    public IReadOnlyList<SimulationStep> Trace { get; init; } = [];
+    public required IReadOnlyList<SimulationStep> Trace { get; init; }
 }
 
 /// <summary>One historical version of a link.</summary>

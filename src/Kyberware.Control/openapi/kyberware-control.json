@@ -188,16 +188,6 @@
               }
             }
           },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
           "409": {
             "description": "Conflict",
             "content": {
@@ -725,7 +715,7 @@
         "tags": [
           "Campaigns"
         ],
-        "summary": "Lists the tenant's campaigns.",
+        "summary": "Lists the campaigns, newest first.",
         "operationId": "ListCampaigns",
         "parameters": [
           {
@@ -974,7 +964,7 @@
           "Campaigns"
         ],
         "summary": "Removes a campaign.",
-        "description": "Links already created from the campaign keep the values they were given. A campaign is a\r\nstarting point, not a live inheritance: an edit to a campaign that silently rewrote every link\r\ncreated from it would make a link's stored definition untrustworthy.",
+        "description": "Links already created from the campaign keep the values they were given, and its identifier in\r\n`campaign_id`. A campaign is a starting point, not a live inheritance: a change of a campaign\r\nthat silently rewrote every link created from it would make a link's stored definition untrustworthy.",
         "operationId": "DeleteCampaign",
         "parameters": [
           {
@@ -4854,7 +4844,7 @@
         "properties": {
           "variant": {
             "type": "string",
-            "description": "Variant name reported in analytics, for example `\"a\"` or `\"control\"`. Unique within a rule."
+            "description": "Name of the variant, for example `\"a\"` or `\"control\"`. Unique within a rule. A simulation names the variant that\r\nwas selected. The reports have the number of the bucket (`ab_bucket`), not this name."
           },
           "percent": {
             "type": "integer",
@@ -5361,6 +5351,10 @@
         "required": [
           "id",
           "name",
+          "utm",
+          "routing_rules",
+          "og",
+          "tags",
           "created_at"
         ],
         "type": "object",
@@ -5386,7 +5380,7 @@
             "items": {
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Routing rules."
+            "description": "Routing rules. A stored rule that the control plane cannot read is not in the list."
           },
           "target_url": {
             "type": [
@@ -5403,15 +5397,8 @@
             "description": "Default deep link path."
           },
           "og": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "description": "Default Open Graph metadata.",
-                "$ref": "#/components/schemas/OgMeta"
-              }
-            ]
+            "description": "Default Open Graph metadata.",
+            "$ref": "#/components/schemas/OgMeta"
           },
           "tags": {
             "type": "array",
@@ -5620,7 +5607,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Domains this application is associated with."
+            "description": "Domains this application is associated with. An identifier that is not a domain of the tenant is ignored, and the\r\nanswer has the domains that are stored."
           }
         },
         "additionalProperties": false,
@@ -6438,6 +6425,10 @@
           "slug",
           "short_url",
           "qr_url",
+          "routing_rules",
+          "og",
+          "utm",
+          "tags",
           "is_active",
           "version",
           "created_at",
@@ -6511,15 +6502,8 @@
             "description": "Routing rules in evaluation order. Empty when the control plane cannot read the stored rules. Such a link answers 404."
           },
           "og": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "description": "Open Graph metadata.",
-                "$ref": "#/components/schemas/OgMeta"
-              }
-            ]
+            "description": "Open Graph metadata.",
+            "$ref": "#/components/schemas/OgMeta"
           },
           "utm": {
             "type": "object",
@@ -6533,7 +6517,7 @@
               "null",
               "string"
             ],
-            "description": "Campaign assignment.",
+            "description": "The campaign of the link. The link keeps this identifier when somebody deletes the campaign. The campaign then\r\nanswers 404.",
             "format": "uuid"
           },
           "tags": {
@@ -7674,7 +7658,9 @@
       "SimulateResponse": {
         "required": [
           "decision",
-          "consent_mode"
+          "ab_bucket",
+          "consent_mode",
+          "trace"
         ],
         "type": "object",
         "properties": {
@@ -7687,14 +7673,14 @@
           },
           "decision": {
             "type": "string",
-            "description": "Resulting decision kind, for example `interstitial` or `store`."
+            "description": "What the client gets: `web`, `store_ios`, `store_android`, `app_open`, `interstitial`,\r\n`blocked` or `not_found`. A later release can have more values."
           },
           "url": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Web URL that would be produced, when the decision leads to one."
+            "description": "Web URL that would be produced. Absent when the decision is `blocked` or `not_found`."
           },
           "deeplink_path": {
             "type": [
@@ -7711,11 +7697,8 @@
             "description": "Store URL that would be produced, including the referrer parameter on Android."
           },
           "ab_bucket": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "description": "A/B bucket derived from the click identifier.",
+            "type": "integer",
+            "description": "A/B bucket derived from the click identifier, 0 to 99. The reports have this number.",
             "format": "int16"
           },
           "ab_variant": {
@@ -7723,7 +7706,7 @@
               "null",
               "string"
             ],
-            "description": "A/B variant that was selected."
+            "description": "Name of the A/B variant that was selected. Absent when the rule that decides has no A/B test."
           },
           "consent_mode": {
             "type": "string",
@@ -8061,7 +8044,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Replacement set of domains this application is associated with."
+            "description": "Replacement set of domains this application is associated with. An identifier that is not a domain of the tenant is\r\nignored, and the answer has the domains that are stored. Thus a list with only such identifiers removes all domains."
           }
         },
         "additionalProperties": false,

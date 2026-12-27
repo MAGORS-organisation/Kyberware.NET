@@ -11,7 +11,10 @@ namespace Kyberware.Domain.Routing;
 /// </remarks>
 public sealed record AbVariant
 {
-    /// <summary>Variant name reported in analytics, for example <c>"a"</c> or <c>"control"</c>. Unique within a rule.</summary>
+    /// <summary>
+    /// Name of the variant, for example <c>"a"</c> or <c>"control"</c>. Unique within a rule. A simulation names the variant that
+    /// was selected. The reports have the number of the bucket (<c>ab_bucket</c>), not this name.
+    /// </summary>
     public required string Variant { get; init; }
 
     /// <summary>Share of traffic assigned to this variant, 1..100. The sum over one rule must not exceed 100.</summary>

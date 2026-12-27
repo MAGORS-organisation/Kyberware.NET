@@ -86,10 +86,10 @@ public sealed record CampaignResponse
     public required string Name { get; init; }
 
     /// <summary>UTM parameters.</summary>
-    public IReadOnlyDictionary<string, string> Utm { get; init; } = ReadOnlyDictionary<string, string>.Empty;
+    public required IReadOnlyDictionary<string, string> Utm { get; init; }
 
-    /// <summary>Routing rules.</summary>
-    public IReadOnlyList<RoutingRule> RoutingRules { get; init; } = [];
+    /// <summary>Routing rules. A stored rule that the control plane cannot read is not in the list.</summary>
+    public required IReadOnlyList<RoutingRule> RoutingRules { get; init; }
 
     /// <summary>Default web fallback target.</summary>
     public string? TargetUrl { get; init; }
@@ -98,10 +98,10 @@ public sealed record CampaignResponse
     public string? DeeplinkPath { get; init; }
 
     /// <summary>Default Open Graph metadata.</summary>
-    public OgMeta? Og { get; init; }
+    public required OgMeta Og { get; init; }
 
     /// <summary>Tags.</summary>
-    public IReadOnlyList<string> Tags { get; init; } = [];
+    public required IReadOnlyList<string> Tags { get; init; }
 
     /// <summary>Creation instant.</summary>
     public required DateTimeOffset CreatedAt { get; init; }

@@ -314,7 +314,7 @@ internal sealed class LinkTestCommand
         }
 
         details.Add(("Deep link path", string.IsNullOrWhiteSpace(result.DeeplinkPath) ? null : result.DeeplinkPath));
-        details.Add(("A/B bucket", result.AbBucket?.ToString(CultureInfo.InvariantCulture)));
+        details.Add(("A/B bucket", result.AbBucket.ToString(CultureInfo.InvariantCulture)));
         details.Add(("A/B variant", string.IsNullOrWhiteSpace(result.AbVariant) ? null : result.AbVariant));
         details.Add(("Consent mode", DescribeConsentMode(result.ConsentMode)));
         context.Output.WriteSection(null, details);

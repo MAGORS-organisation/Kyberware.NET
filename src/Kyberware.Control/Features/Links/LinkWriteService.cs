@@ -37,10 +37,7 @@ public enum LinkWriteError
     /// <summary>The supplied rule set is otherwise invalid.</summary>
     InvalidRoutingRules = 6,
 
-    /// <summary>
-    /// The domain does not exist, or belongs to another tenant. The two are deliberately the same
-    /// answer.
-    /// </summary>
+    /// <summary>The domain of a stored link does not exist anymore.</summary>
     DomainNotFound = 7,
 
     /// <summary>The link does not exist, or belongs to another tenant.</summary>
@@ -209,8 +206,9 @@ public sealed class LinkWriteService
 
         if (domain is null)
         {
-            return LinkWriteOutcome.Failure(
-                LinkWriteError.DomainNotFound,
+            return Unknown(
+                "domain_id",
+                "The domain does not exist.",
                 "There is no such domain. Register the host first, or use one of the tenant's own.");
         }
 
@@ -225,13 +223,7 @@ public sealed class LinkWriteService
 
             if (campaign is null)
             {
-                return LinkWriteOutcome.Failure(
-                    LinkWriteError.Validation,
-                    "There is no such campaign.",
-                    new Dictionary<string, string[]>(StringComparer.Ordinal)
-                    {
-                        ["campaign_id"] = ["The campaign does not exist."],
-                    });
+                return UnknownCampaign();
             }
 
             defaults = CampaignStore.Parse(campaign.Utm);
@@ -518,13 +510,7 @@ public sealed class LinkWriteService
 
             if (campaign is null)
             {
-                return LinkWriteOutcome.Failure(
-                    LinkWriteError.Validation,
-                    "There is no such campaign.",
-                    new Dictionary<string, string[]>(StringComparer.Ordinal)
-                    {
-                        ["campaign_id"] = ["The campaign does not exist."],
-                    });
+                return UnknownCampaign();
             }
         }
 
@@ -654,6 +640,19 @@ public sealed class LinkWriteService
             },
         ];
     }
+
+    /// <summary>The refusal of a request that names an object that the tenant does not have.</summary>
+    /// <param name="member">The member with the identifier.</param>
+    /// <param name="message">What is wrong with it.</param>
+    /// <param name="detail">Human readable explanation.</param>
+    /// <returns>The outcome. It is the same for an object of another tenant, so it does not tell that this object exists.</returns>
+    private static LinkWriteOutcome Unknown(string member, string message, string detail) => LinkWriteOutcome.Failure(
+        LinkWriteError.Validation,
+        detail,
+        new Dictionary<string, string[]>(StringComparer.Ordinal) { [member] = [message] });
+
+    private static LinkWriteOutcome UnknownCampaign() =>
+        Unknown("campaign_id", "The campaign does not exist.", "There is no such campaign.");
 
     /// <summary>The refusal of a link that has no URL at all, neither as its target nor in its rules.</summary>
     private static LinkWriteOutcome MissingTarget() => LinkWriteOutcome.Failure(

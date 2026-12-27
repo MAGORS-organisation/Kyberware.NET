@@ -62,6 +62,7 @@ internal static class LinkFixtures
             ["title"] = "Autumn sale",
             ["target_url"] = TargetUrl,
             ["routing_rules"] = new JsonArray(DefaultRule()),
+            ["og"] = new JsonObject(),
             ["utm"] = new JsonObject(),
             ["tags"] = new JsonArray(),
             ["is_active"] = true,
@@ -178,6 +179,7 @@ internal static class LinkFixtures
             ["name"] = name,
             ["utm"] = new JsonObject { ["utm_campaign"] = "autumn" },
             ["routing_rules"] = new JsonArray(),
+            ["og"] = new JsonObject(),
             ["tags"] = new JsonArray((JsonNode?)"q4"),
             ["created_at"] = "2026-11-10T10:00:00+00:00",
         };

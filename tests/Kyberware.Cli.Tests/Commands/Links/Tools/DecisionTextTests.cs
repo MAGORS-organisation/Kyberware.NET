@@ -78,7 +78,9 @@ public sealed class DecisionTextTests
             Decision = decision,
             Url = "https://shop.example.com/autumn",
             StoreUrl = storeUrl,
+            AbBucket = 82,
             ConsentMode = "off",
+            Trace = [],
         };
 
     private static RuleAction Action(RoutingActionKind kind) => new() { Action = kind };

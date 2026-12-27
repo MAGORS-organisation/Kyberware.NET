@@ -567,7 +567,7 @@ public static class RoutingRuleValidator
             {
                 errors.Add(new RoutingValidationError(
                     RulePath(index, FormattableString.Invariant($".when.ab[{v}].variant")),
-                    "The variant name is required; it is reported in analytics."));
+                    "The variant name is required; a simulation names the variant that was selected."));
             }
             else if (!seenVariants.Add(variant.Variant.Trim()))
             {

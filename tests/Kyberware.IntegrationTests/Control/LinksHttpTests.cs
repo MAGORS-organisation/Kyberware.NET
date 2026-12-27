@@ -349,16 +349,28 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     }
 
     [RequiresDockerFact]
-    public async Task Create_OnAnotherTenantsDomain_Is404AndNever403()
+    public async Task Create_OnADomainOfAnotherTenant_IsRefusedAsOneThatDoesNotExist()
     {
         Fixture fixture = await SeedAsync("links-foreign");
         Guid otherTenant = await TestSeed.TenantAsync(Database, "links-foreign-other", cancellationToken: Ct);
         Guid otherDomain = await TestSeed.DomainAsync(Database, otherTenant, TestSeed.UniqueHost("links-foreign-other"), cancellationToken: Ct);
         using HttpClient client = fixture.Host.CreateDirectClient();
 
-        using HttpResponseMessage response = await fixture.Key.PostRawAsync(client, "/api/v1/links", Body(otherDomain), Ct);
+        List<string> answers = [];
 
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        foreach (Guid domain in new[] { otherDomain, Guid.NewGuid() })
+        {
+            using HttpResponseMessage response = await fixture.Key.PostRawAsync(client, "/api/v1/links", Body(domain), Ct);
+            JsonObject problem = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!.AsObject();
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal(ProblemCodes.ValidationFailed, (string?)problem["type"]);
+            Assert.Equal("""{"domain_id":["The domain does not exist."]}""", problem["errors"]?.ToJsonString());
+            _ = problem.Remove("trace_id");
+            answers.Add(problem.ToJsonString());
+        }
+
+        // Any difference would tell that the domain exists.
+        Assert.Equal(answers[0], answers[1]);
         Assert.Equal(
             0L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE domain_id = $1", [otherDomain], Ct));

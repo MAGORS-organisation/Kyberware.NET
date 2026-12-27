@@ -72,9 +72,12 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 
 - **Names:** query and path parameters, members, and the values that Kyberware defines are in snake_case. Some values have
   more than one part, for example the event type `link.created` and the scope `links:read`. Problem types are in
-  kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. The same is true for a value that has a name:
-  send `web`, not `Web` and not a number. The values in the `snapshot` of a version and in the archive of a tenant have
-  these names too, also when an older release stored them. Thus you can send their routing rules back without a change.
+  kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. Send a value that has a name as the OpenAPI
+  document writes it, for example `web`, and not as a number. The spelling must be exact for `action` and `interstitial`
+  of a routing rule and for an event type of a webhook: `Web` is refused. For each other value, for example `platform`,
+  `grain`, or `consent_mode`, upper and lower case make no difference. The values in the `snapshot` of a version and in
+  the archive of a tenant have these names too, also when an older release stored them. Thus you can send their routing
+  rules back without a change.
 - **Unknown names:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and one that is in
   the request more than once. The answer is `400` with the type `validation-failed`, and `errors` has the name. `/v1/*`
   ignores an unknown member, because an app can be newer than the server. `POST /abuse-reports` ignores it too, because
@@ -154,7 +157,11 @@ An answer must have each member that a request can set. Now, `play_signing_finge
 - An amount in `values` of a breakdown has no `currency` when the app sent no currency code of three letters.
 - When the control plane refuses a value that is not valid, the status is `400`. Only a target URL that is not safe and a
   short link that is too large give `422`. In a bulk import, the row has the error.
+- An identifier in a body that names no object of the tenant is a value that is not valid, for example `domain_id` or
+  `campaign_id` of a short link. The answer is the same for an object of a different tenant. Only
+  `POST /api/v1/claim-codes` gives `404`, because the click is the resource that this route exchanges.
 - No setting changes the limits of a list or of a report, because each client must know them.
-- `domain_ids` of an application ignores a domain that is not in the tenant. The answer has only the stored domains.
+- `domain_ids` of an application ignores a domain that is not in the tenant. The answer has only the stored domains, so
+  compare it with your request. A list with only such domains removes all domains of the application.
 - The edge node reads `KYBERWARE_EDGE_SECRET` from the key `Kyberware:Crypto:MasterSecret`. Docker Compose and Helm set
   this key.

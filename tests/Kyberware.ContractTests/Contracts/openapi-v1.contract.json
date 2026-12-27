@@ -2271,13 +2271,6 @@
             }
           }
         },
-        "404": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
         "409": {
           "content": {
             "application/problem\u002Bjson": {
@@ -4168,7 +4161,11 @@
       "required": [
         "created_at",
         "id",
-        "name"
+        "name",
+        "og",
+        "routing_rules",
+        "tags",
+        "utm"
       ],
       "properties": {
         "created_at": {
@@ -4195,16 +4192,7 @@
           ]
         },
         "og": {
-          "oneOf": [
-            {
-              "type": [
-                "null"
-              ]
-            },
-            {
-              "$ref": "#/components/schemas/OgMeta"
-            }
-          ]
+          "$ref": "#/components/schemas/OgMeta"
         },
         "routing_rules": {
           "type": [
@@ -5301,11 +5289,15 @@
         "host",
         "id",
         "is_active",
+        "og",
         "qr_url",
+        "routing_rules",
         "short_url",
         "slug",
+        "tags",
         "tenant_id",
         "updated_at",
+        "utm",
         "version"
       ],
       "properties": {
@@ -5369,16 +5361,7 @@
           ]
         },
         "og": {
-          "oneOf": [
-            {
-              "type": [
-                "null"
-              ]
-            },
-            {
-              "$ref": "#/components/schemas/OgMeta"
-            }
-          ]
+          "$ref": "#/components/schemas/OgMeta"
         },
         "qr_url": {
           "type": [
@@ -6548,14 +6531,15 @@
         "object"
       ],
       "required": [
+        "ab_bucket",
         "consent_mode",
-        "decision"
+        "decision",
+        "trace"
       ],
       "properties": {
         "ab_bucket": {
           "type": [
-            "integer",
-            "null"
+            "integer"
           ],
           "format": "int16"
         },
