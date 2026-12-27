@@ -5632,8 +5632,7 @@
         "object"
       ],
       "required": [
-        "accepted",
-        "expires_at"
+        "accepted"
       ],
       "properties": {
         "accepted": {
@@ -5643,6 +5642,7 @@
         },
         "expires_at": {
           "type": [
+            "null",
             "string"
           ],
           "format": "date-time"

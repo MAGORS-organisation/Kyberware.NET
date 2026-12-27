@@ -6770,8 +6770,7 @@
       },
       "LoginHintResponseDto": {
         "required": [
-          "accepted",
-          "expires_at"
+          "accepted"
         ],
         "type": "object",
         "properties": {
@@ -6780,8 +6779,11 @@
             "description": "Whether consent permitted storing the hint for S2 attribution."
           },
           "expires_at": {
-            "type": "string",
-            "description": "Expiry instant in UTC (or current timestamp when declined by consent).",
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the hint stops to count, in UTC. Absent when `accepted` is `false`.",
             "format": "date-time"
           }
         },

@@ -60,7 +60,8 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
   `retriable`, which says whether to try again.
 - **Login hints:** `recordLoginHint({ loginKey })` lets an app installed later recognise the same
   person after they sign in. Use a pseudonymous key such as a hash of the account ID; the server
-  re-keys it before storing it.
+  re-keys it before storing it. When the server refuses the hint, `accepted` is `false` and
+  `expiresAt` is absent.
 
 ### Without a bundler
 

@@ -980,7 +980,7 @@ public static class AttributionEndpointExtensions
         if (!decision.AllowClickIdLinking)
         {
             return TypedResults.Json(
-                new LoginHintResponseDto { Accepted = false, ExpiresAt = now },
+                new LoginHintResponseDto { Accepted = false },
                 AttributionJsonContext.Default.LoginHintResponseDto,
                 statusCode: StatusCodes.Status202Accepted);
         }
@@ -1039,7 +1039,7 @@ public static class AttributionEndpointExtensions
                     if (!ConsentGate.Evaluate(tenantMode, clickedDomain, signal).AllowClickIdLinking)
                     {
                         return TypedResults.Json(
-                            new LoginHintResponseDto { Accepted = false, ExpiresAt = now },
+                            new LoginHintResponseDto { Accepted = false },
                             AttributionJsonContext.Default.LoginHintResponseDto,
                             statusCode: StatusCodes.Status202Accepted);
                     }
@@ -1064,7 +1064,7 @@ public static class AttributionEndpointExtensions
                     if (!ConsentGate.Evaluate(tenantMode, strictestDomain, signal).AllowClickIdLinking)
                     {
                         return TypedResults.Json(
-                            new LoginHintResponseDto { Accepted = false, ExpiresAt = now },
+                            new LoginHintResponseDto { Accepted = false },
                             AttributionJsonContext.Default.LoginHintResponseDto,
                             statusCode: StatusCodes.Status202Accepted);
                     }
@@ -1097,7 +1097,7 @@ public static class AttributionEndpointExtensions
             if (!ConsentGate.Evaluate(tenantMode, link.DomainConsentMode, signal).AllowClickIdLinking)
             {
                 return TypedResults.Json(
-                    new LoginHintResponseDto { Accepted = false, ExpiresAt = now },
+                    new LoginHintResponseDto { Accepted = false },
                     AttributionJsonContext.Default.LoginHintResponseDto,
                     statusCode: StatusCodes.Status202Accepted);
             }
