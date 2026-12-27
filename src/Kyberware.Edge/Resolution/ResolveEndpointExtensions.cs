@@ -53,7 +53,7 @@ public static class ResolveEndpointExtensions
             .Produces(StatusCodes.Status200OK, contentType: "text/html")
             .Produces(StatusCodes.Status404NotFound, contentType: "text/html")
             .Produces(StatusCodes.Status410Gone, contentType: "text/html")
-            .Produces(StatusCodes.Status429TooManyRequests, contentType: "text/html")
+            .Produces(StatusCodes.Status429TooManyRequests, contentType: "text/html", additionalContentTypes: "application/problem+json")
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AllowAnonymous();
 
@@ -70,7 +70,7 @@ public static class ResolveEndpointExtensions
             .ProducesProblem(StatusCodes.Status403Forbidden)
             .Produces(StatusCodes.Status404NotFound, contentType: "text/html")
             .Produces(StatusCodes.Status410Gone, contentType: "text/html")
-            .Produces(StatusCodes.Status429TooManyRequests, contentType: "text/html")
+            .Produces(StatusCodes.Status429TooManyRequests, contentType: "text/html", additionalContentTypes: "application/problem+json")
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AllowAnonymous();
 

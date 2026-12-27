@@ -72,6 +72,7 @@ public static class WellKnownEndpointExtensions
             .Produces(StatusCodes.Status200OK, contentType: WellKnownDocument.JsonContentType)
             .Produces(StatusCodes.Status304NotModified)
             .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AllowAnonymous();
 
         app.MapMethods(WellKnownPaths.AssetLinks, [HttpMethods.Get, HttpMethods.Head], GetAssetLinksAsync)
@@ -85,6 +86,7 @@ public static class WellKnownEndpointExtensions
             .Produces(StatusCodes.Status200OK, contentType: WellKnownDocument.JsonContentType)
             .Produces(StatusCodes.Status304NotModified)
             .Produces(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AllowAnonymous();
 
         return app;

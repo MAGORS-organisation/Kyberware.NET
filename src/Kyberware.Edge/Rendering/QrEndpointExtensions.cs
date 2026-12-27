@@ -2,6 +2,7 @@ using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
 using Kyberware.Domain.Primitives;
 using Kyberware.Edge.Rendering;
+using Kyberware.Edge.Telemetry;
 using Kyberware.Persistence.Fast.Caching;
 
 using Microsoft.Extensions.Caching.Hybrid;
@@ -92,6 +93,8 @@ public static class QrEndpointExtensions
             .Produces(StatusCodes.Status304NotModified)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status429TooManyRequests, contentType: "text/html", additionalContentTypes: "application/problem+json")
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AllowAnonymous();
 
         if (!string.IsNullOrWhiteSpace(rateLimitPolicyName))
@@ -108,18 +111,23 @@ public static class QrEndpointExtensions
     /// <param name="store">Source of the link domain's runtime configuration.</param>
     /// <param name="cache">The two-level cache the configuration is read through.</param>
     /// <param name="options">The page configuration, which decides whether tenant branding is used.</param>
+    /// <param name="loggers">Creates the logger of this route.</param>
     /// <param name="format">Requested image format.</param>
     /// <param name="size">Requested size in pixels.</param>
     /// <param name="ecc">Requested error correction level.</param>
     /// <param name="logo">Whether the centre mark is drawn.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The image, a 304, a 400 problem document, or 404 for a host this instance does not serve.</returns>
+    /// <returns>
+    /// The image, a 304, a 400 problem document, 404 for a host this instance does not serve, or a 503 problem document
+    /// when it cannot know whether it serves the host.
+    /// </returns>
     private static async Task<IResult> GetQrAsync(
         string slug,
         HttpContext context,
         IDomainConfigStore store,
         HybridCache cache,
         IOptions<InterstitialOptions> options,
+        ILoggerFactory loggers,
         string? format,
         int? size,
         string? ecc,
@@ -148,27 +156,26 @@ public static class QrEndpointExtensions
             return Invalid("logo", "Supported values are 1, 0, true and false.");
         }
 
-        var domainState = new DomainLookupState(store, host);
-        DomainRuntimeConfig? domain = await cache.GetOrCreateAsync(
-            LinkCacheKeys.Domain(host),
-            domainState,
-            static (state, token) =>
-            {
-                state.FactoryRan = true;
-                return state.Store.GetDomainAsync(state.Host, token);
-            },
-            DomainEntryOptions,
-            tags: [LinkCacheKeys.HostTag(host)],
-            cancellationToken: cancellationToken);
+        DomainRuntimeConfig? domain;
 
-        if (domainState.FactoryRan && domain is not null)
+        try
         {
-            await cache.SetAsync<DomainRuntimeConfig?>(
-                LinkCacheKeys.Domain(host),
-                domain,
-                DomainEntryOptions,
-                tags: [LinkCacheKeys.HostTag(host), LinkCacheKeys.TenantTag(domain.TenantId)],
-                cancellationToken: cancellationToken);
+            domain = await GetDomainAsync(host, store, cache, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            // 503 for the reason of the other two routes: a 500 says that this instance is broken, and a 404 that the host is
+            // unknown.
+            EdgeLog.QrDomainUnavailable(loggers.CreateLogger("Kyberware.Edge.Qr"), host, exception);
+
+            return Results.Problem(
+                title: "The link domain is temporarily unavailable.",
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                type: ProblemCodes.DependencyUnavailable);
         }
 
         if (domain is null || !domain.IsActive)
@@ -193,6 +200,36 @@ public static class QrEndpointExtensions
         return new QrImageResult(
             image,
             imageFormat is QrFormat.Png ? QrCodeRenderer.PngContentType : QrCodeRenderer.SvgContentType);
+    }
+
+    /// <summary>Reads the runtime configuration of a host through the cache.</summary>
+    private static async Task<DomainRuntimeConfig?> GetDomainAsync(
+        string host, IDomainConfigStore store, HybridCache cache, CancellationToken cancellationToken)
+    {
+        var domainState = new DomainLookupState(store, host);
+        DomainRuntimeConfig? domain = await cache.GetOrCreateAsync(
+            LinkCacheKeys.Domain(host),
+            domainState,
+            static (state, token) =>
+            {
+                state.FactoryRan = true;
+                return state.Store.GetDomainAsync(state.Host, token);
+            },
+            DomainEntryOptions,
+            tags: [LinkCacheKeys.HostTag(host)],
+            cancellationToken: cancellationToken);
+
+        if (domainState.FactoryRan && domain is not null)
+        {
+            await cache.SetAsync<DomainRuntimeConfig?>(
+                LinkCacheKeys.Domain(host),
+                domain,
+                DomainEntryOptions,
+                tags: [LinkCacheKeys.HostTag(host), LinkCacheKeys.TenantTag(domain.TenantId)],
+                cancellationToken: cancellationToken);
+        }
+
+        return domain;
     }
 
     /// <summary>Builds the RFC 9457 document for a parameter the endpoint will not accept.</summary>

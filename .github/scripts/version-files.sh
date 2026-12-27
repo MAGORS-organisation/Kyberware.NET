@@ -178,6 +178,11 @@ if present CHANGELOG.md && present README.md; then
 fi
 line CHANGELOG.md "[Unreleased]: https://github.com/$repo/compare/v$release...HEAD"
 line CHANGELOG.md "[$release]: https://github.com/$repo/releases/tag/v$release"
+# A release has the contract of its own interfaces: the next pull requests are compared with its tag. Between two releases,
+# the contract tests check the folder.
+if [ "$source" = "$release" ]; then
+  line tests/Kyberware.ContractTests/Contracts/released/version.txt "$release"
+fi
 
 # ==== What this tree builds: the in-progress version, or the release ================================================
 expected=$source

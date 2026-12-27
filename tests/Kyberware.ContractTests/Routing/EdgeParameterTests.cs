@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 
+using Kyberware.ContractTests.Released;
 using Kyberware.Domain.Routing;
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.Resolution;
@@ -7,15 +8,14 @@ using Kyberware.Edge.Resolution;
 namespace Kyberware.ContractTests.Routing;
 
 /// <summary>
-/// <c>docs/api-stability.md</c> names each query parameter that <c>/{slug}</c> of the edge node reads or copies, because
-/// they become a stable interface with <c>1.0.0-b1</c>.
+/// <c>docs/api-stability.md</c> names each query parameter that the edge node reads or copies, because they are a stable
+/// interface.
 /// </summary>
 public sealed partial class EdgeParameterTests
 {
     private const string Section = "The edge node has these query parameters:";
 
-    private static readonly string Document =
-        File.ReadAllText(Path.Combine(RepositoryLayout.Root, "docs", "api-stability.md"));
+    private static readonly string Document = RepositoryLayout.Read("docs/api-stability.md");
 
     [Fact]
     public void TheDocument_NamesTheParametersThatReachTheTargetUrl()
@@ -37,10 +37,20 @@ public sealed partial class EdgeParameterTests
     }
 
     [Fact]
+    public void TheDocument_NamesTheParametersOfAQrCode()
+    {
+        JsonArray parameters = EdgeNodeInterface.Build()["paths"]!["/{slug}/qr"]!["get"]!["parameters"]!.AsArray();
+
+        Assert.Equal(["ecc", "format", "logo", "size"], parameters.Select(parameter => (string)parameter!["name"]!));
+        Assert.Superset(
+            parameters.SelectMany(parameter => (parameter!["schema"]!["examples"] as JsonArray ?? []).Select(value => (string)value!).Append((string)parameter["name"]!)).ToHashSet(),
+            NamesInTheSection());
+    }
+
+    [Fact]
     public void TheDocument_NamesTheParametersThatTheEdgeNodeReads()
     {
         EdgeOptions options = new();
-        string section = Document[Document.IndexOf(Section, StringComparison.Ordinal)..];
 
         Assert.Superset(
             new HashSet<string>(
@@ -53,7 +63,14 @@ public sealed partial class EdgeParameterTests
                 ConsentSignalReader.GlobalPrivacyControlHeader + ": 1",
                 options.PreviewQueryKey + "=" + options.PreviewQueryValue,
             ]),
-            new HashSet<string>(NamesInBackticks(section[..section.IndexOf("\n## ", StringComparison.Ordinal)])));
+            NamesInTheSection());
+    }
+
+    private static HashSet<string> NamesInTheSection()
+    {
+        string section = Document[Document.IndexOf(Section, StringComparison.Ordinal)..];
+
+        return [.. NamesInBackticks(section[..section.IndexOf("\n## ", StringComparison.Ordinal)])];
     }
 
     private static IEnumerable<string> NamesInBackticks(string text) =>

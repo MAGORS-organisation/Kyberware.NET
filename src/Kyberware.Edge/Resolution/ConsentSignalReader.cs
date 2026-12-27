@@ -39,9 +39,6 @@ public static class ConsentSignalReader
     /// <summary>IAB parameter declaring whether GDPR applies to this transfer.</summary>
     public const string GdprAppliesQueryKey = "gdpr";
 
-    /// <summary>IAB parameter carrying the Transparency and Consent string.</summary>
-    public const string GdprConsentQueryKey = "gdpr_consent";
-
     /// <summary>Value of <see cref="ConsentQueryKey"/> granting analytics and attribution.</summary>
     public const string ConsentAll = "all";
 

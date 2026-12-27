@@ -861,6 +861,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   them, for example `ios`. Before, an answer had the spelling of the request, for example `iOS`. A value of `interstitial`
   that has no name is a text now, for example `"9"`. It was a number, and only `1.0.0-a3` and earlier versions could store it.
 
+- **Edge node (`kyberware-edge`), QR codes:** when the edge node cannot read the domain from PostgreSQL, `/{slug}/qr`
+  answers `503` with the problem type `dependency-unavailable`, like the other public routes. Before, it answered `500`.
+
 <!-- api-contract -->
 
 - **Daily partitions:** one event with an impossible time in the database, for example `infinity`, stopped the

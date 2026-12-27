@@ -152,6 +152,16 @@ public static partial class EdgeLog
         Message = "The {Document} document for host {Host} could not be built; answering 503 rather than 500 or 404.")]
     public static partial void WellKnownUnavailable(ILogger logger, string document, string host, Exception exception);
 
+    /// <summary>Logs that a QR code could not be made because a dependency failed.</summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="host">Normalized host.</param>
+    /// <param name="exception">The failure.</param>
+    [LoggerMessage(
+        EventId = 1034,
+        Level = LogLevel.Error,
+        Message = "The domain of a QR code for host {Host} could not be read; answering 503 rather than 500 or 404.")]
+    public static partial void QrDomainUnavailable(ILogger logger, string host, Exception exception);
+
     /// <summary>Logs that every claim code drawn for one interstitial was already live in the tenant.</summary>
     /// <param name="logger">The logger.</param>
     /// <param name="attempts">How many codes were drawn.</param>

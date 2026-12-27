@@ -72,16 +72,22 @@ def write(root: Path, path: str, version: str) -> None:
     target.write_text(template.format(version=version, core=core, pre=pre), encoding="utf-8", newline="\n")
 
 
+# The contract of the interfaces that a release keeps.
+CONTRACT_FILE = "tests/Kyberware.ContractTests/Contracts/released/version.txt"
+
+
 def run_script(
     arguments: tuple[str, ...],
     source: str,
     release: str,
     override: tuple[str, str] | None = None,
     edit: tuple[str, str, str] | None = None,
+    contract: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     """Runs the script in a tree of its own.
 
-    override is one (path, version) that differs from the rest, and edit is one (path, line, replacement) in a file.
+    override is one (path, version) that differs from the rest, and edit is one (path, line, replacement) in a file. contract is
+    the release that the contract belongs to.
     """
     bash = shutil.which("bash")
     assert bash is not None
@@ -94,6 +100,8 @@ def run_script(
             write(root, path, source)
         for path in RELEASE_FILES:
             write(root, path, release)
+        (root / CONTRACT_FILE).parent.mkdir(parents=True)
+        (root / CONTRACT_FILE).write_text(f"{contract or release}\n", encoding="utf-8", newline="\n")
         if override is not None:
             write(root, *override)
         if edit is not None:
@@ -165,6 +173,15 @@ class VersionFilesTests(unittest.TestCase):
             with self.subTest(sentence=sentence):
                 edit = ("README.md", "`0.9.0` works", sentence)
                 self.assert_exit(expected, run_script((RELEASE, OWNER, REPO), RELEASE, RELEASE, edit=edit))
+
+    def test_a_release_has_the_contract_of_its_own_interfaces(self) -> None:
+        result = run_script((RELEASE, OWNER, REPO), RELEASE, RELEASE, contract="0.9.0")
+        self.assert_exit(1, result)
+        self.assertIn(f"::error file={CONTRACT_FILE}::", result.stdout)
+
+    def test_the_sources_of_the_first_stable_release_can_prepare_its_contract(self) -> None:
+        arguments = (RELEASE, OWNER, REPO, IN_PROGRESS)
+        self.assert_exit(0, run_script(arguments, IN_PROGRESS, RELEASE, contract=IN_PROGRESS.removesuffix("-dev")))
 
     def test_every_stage_of_the_versioning_rule_is_accepted(self) -> None:
         stages = [

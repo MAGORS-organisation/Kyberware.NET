@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Kyberware webhook payload: link.quarantined",
+  "description": "A link was withdrawn from service following an abuse decision.",
+  "type": "object",
+  "required": [
+    "event",
+    "id",
+    "occurred_at",
+    "data"
+  ],
+  "properties": {
+    "event": {
+      "const": "link.quarantined",
+      "description": "Event type. Fixed for this schema."
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Identifier of the event. It is the same for each attempt and for each webhook, so a receiver uses it to recognize an event that it already has."
+    },
+    "occurred_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "When the underlying event happened, ISO 8601 with an offset."
+    },
+    "data": {
+      "type": "object",
+      "description": "Event payload. Every member is a string: the envelope is a flat string map on purpose, so a receiver never has to guess at a type it was not told about.",
+      "required": [
+        "link_id",
+        "reason",
+        "decided_at"
+      ],
+      "properties": {
+        "link_id": {
+          "type": "string",
+          "description": "Identifier of the link, as a decimal string.",
+          "pattern": "^-?[0-9]+$"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the link was withdrawn, in the operator's words."
+        },
+        "decided_at": {
+          "type": "string",
+          "description": "When the decision was taken.",
+          "format": "date-time"
+        }
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

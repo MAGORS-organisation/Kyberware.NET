@@ -131,6 +131,9 @@ release workflow runs it again on the tag:
   that says whether the release before works with the database of this one;
 - `SECURITY.md` (the current pre-release), `docs/clickhouse-sync.md` (the prerequisites) and the
   install snippets of `docs/cli.md`;
+- `tests/Kyberware.ContractTests/Contracts/released/`: change the version, and then run the command of the
+  section [Contracts](#contracts). It compares the source tree with the release before. If it finds a break,
+  or a change that `CHANGELOG.md` does not name, it does not write the folder;
 - `CHANGELOG.md`: a dated section with its link, and the `[Unreleased]` link, which starts from the
   release.
 
@@ -197,37 +200,62 @@ the installation and its data, but not the images. `--keep` leaves the installat
 
 ## Contracts
 
-The HTTP API is a public contract, so a deliberate change to it shows up in review:
-- `tests/Kyberware.ContractTests` compares the document that the control plane serves with
-  `src/Kyberware.Control/openapi/kyberware-control.json`.
-- If you change the API on purpose, write this file again in the same pull request. The run that
-  writes it fails on purpose. Run the tests again without the variable, and read the difference.
+The interfaces in [docs/api-stability.md](docs/api-stability.md) are stable. `tests/Kyberware.ContractTests`
+compares the source tree with two things:
+- `src/Kyberware.Control/openapi/kyberware-control.json` must be the document that the control plane serves.
+- `tests/Kyberware.ContractTests/Contracts/released/` has the interfaces of the last release: the API, the
+  edge node, the webhooks, the routing rules and the settings. `version.txt` names the release. A change must
+  not break them.
 
-  ```sh
-  KYBERWARE_UPDATE_CONTRACT_BASELINE=1 dotnet run --project tests/Kyberware.ContractTests -c Release
+If you change an interface:
+1. Run the command below. The run that writes the files fails on purpose. Run the tests again without the
+   variable, and read the difference.
+
+   ```sh
+   KYBERWARE_UPDATE_CONTRACT_BASELINE=1 dotnet run --project tests/Kyberware.ContractTests -c Release
+   ```
+
+2. Name each new or changed part in backticks in `CHANGELOG.md`. The test lists the names that are missing.
+
+If a change breaks the contract, the test fails and names the break:
+- Keep the old interface and mark it as deprecated. For a route, use `.Deprecated(…)`. For a setting, add the
+  old name to `RenamedControlSettings` or `RenamedEdgeSettings` with `StillWorks: true`. Name the interface in
+  section 4 of `docs/api-stability.md`.
+- Only the correction of a vulnerability can break the contract. Add the break to
+  `tests/Kyberware.ContractTests/Contracts/accepted-breaks.json`, and remove it again after the next release.
+  `change` is the line of the test:
+
+  ```json
+  [
+    {
+      "change": "GET /api/v1/links ?tag: the parameter is removed, or it has a new name.",
+      "advisory": "GHSA-xxxx-xxxx-xxxx",
+      "reason": "Each value of the parameter exposed links of other tenants."
+    }
+  ]
   ```
 
+More rules:
+- Between two releases, nobody changes `Contracts/released/`. CI compares the source tree with the tag of the
+  last release, and not with this folder.
+- After a merge conflict in a file that the command writes, take one side and run the command again.
 - Declare only the answers of your handler with `.ProducesProblem()`, for example `404`. The document takes
   the others, for example `401` and `429`, from the pipeline.
 - Write the texts of a route with `.WithSummary()` and `.WithDescription()`. The XML comment of a handler is for
   the developers of Kyberware, and the document does not have it.
 - If a member has a fixed list of values, add it to `KnownValues`.
-
-Problem `type` identifiers (`src/Kyberware.Domain/Contracts/ProblemCodes.cs`) may be added, never
-changed or removed.
-
-[docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking
-changes that are planned for `1.0.0-b1`. A new route that follows the conventions needs no entry there.
-`ApiConventionTests` fails when a new parameter, member, list or problem type does not follow them, and
-its message says what to do. If you correct a planned item, remove it from the test and from the list.
+- A new parameter, member, list or problem type must follow the conventions in section 3 of
+  `docs/api-stability.md`. If it does not, `ApiConventionTests` fails, and its message says what to do.
+- Problem `type` identifiers (`src/Kyberware.Domain/Contracts/ProblemCodes.cs`) may be added, never changed
+  or removed.
 
 For a route of the management API (`/api/v1/*`):
 - **Query parameter:** give it `[FromQuery(Name = "…")]`. Without this attribute, the control plane refuses
   the parameter. A range comes from `[Range]`.
 - **List:** take `PageQuery`, and add `WithPaging` with the `PageOrder` of the list to the route. The last key
   of the order must be unique. If you change the order, also change the name of the list in it.
-- **CLI client:** `Kyberware.Cli.Tests` compares each request of a command with the readable copy. If a test
-  says that the document has no such request, change the command, or generate the copy again. A command that
+- **CLI client:** `Kyberware.Cli.Tests` compares each request of a command with the OpenAPI document. If a test
+  says that the document has no such request, change the command, or run the command above. A command that
   sends a request with a new meaning must read something first: only then does it notice an older server
   before it changes something.
 
