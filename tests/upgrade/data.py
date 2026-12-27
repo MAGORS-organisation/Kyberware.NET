@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import functools
 import json
 import re
@@ -43,6 +44,21 @@ RIGHTS = {
     "suspended tenant": [401, 401, 401, 401],
 }
 
+# The lists of the API, and the member that says which entry it is. Two releases can differ in the other members.
+LISTS = {
+    "short links": ("/api/v1/links", "slug"),
+    "domains": ("/api/v1/domains", "host"),
+    "apps": ("/api/v1/apps", "bundle_id"),
+    "API keys": ("/api/v1/api-keys", "prefix"),
+    "webhooks": ("/api/v1/webhooks?include_deleted=true", "url"),  # 1.0.0-a1 to 1.0.0-a3 always show the deleted ones
+    "webhook deliveries": ("/api/v1/webhooks/deliveries", "event_type"),
+    "abuse reports": ("/api/v1/abuse-reports", "reason"),
+    "tenants": ("/api/v1/tenants", "slug"),
+}
+
+# The words of the operator in the previews. The other words of a page belong to the release, and it can change them.
+WORDS = {"Jar", "Popis", "Shop", "Example"}
+
 # What PostgreSQL says about a connection, not about a release: it starts or stops, or a move stops a pod in the middle of an
 # answer. A statement that a service gives up ("canceling statement") is not in this list: it can wait for a migration. "The
 # database system is in recovery mode" is not in it either: PostgreSQL says this after a crash.
@@ -56,17 +72,19 @@ APP_STORE = "https://apps.apple.com/app/id123456789"
 GOOGLE_PLAY = "https://play.google.com/store/apps/details?id=com.example.shop"
 
 
-def app_or_store(path: str) -> list[dict]:
+def app_or_store(path: str = "") -> list[dict]:
+    """Without a path, these are the rules that `kyberware links create --app` makes: the path of the short link counts."""
+    own = {"deeplink_path": path} if path else {}
     return [
         {
             "id": "ios",
             "when": {"platform": ["ios"]},
-            "then": {"action": "app_or_store", "deeplink_path": path, "store_url": APP_STORE},
+            "then": {"action": "app_or_store", "store_url": APP_STORE, **own},
         },
         {
             "id": "android",
             "when": {"platform": ["android"]},
-            "then": {"action": "app_or_store", "deeplink_path": path, "store_url": GOOGLE_PLAY},
+            "then": {"action": "app_or_store", "store_url": GOOGLE_PLAY, **own},
         },
         {"id": "default", "then": {"action": "web", "url": "https://example.com/web" + path}},
     ]
@@ -127,6 +145,8 @@ class Data:
         self.links: dict[str, dict] = {}
         self.before: dict[str, object] = {}
         self.flying: dict[str, object] = {}
+        self.made: list[str | None] = []
+        self.tables_of: dict[str, set[str]] = {}
         self.valkey = ""
         self.run = 0
 
@@ -208,13 +228,12 @@ class Data:
         api("PATCH", f"/api/v1/domains/{counted}", {"default_og": {"title": "Shop", "site_name": "Example"}})
         api("POST", f"/api/v1/domains/{localhost}/verify")
 
-        # 1.0.0-b1 gives the templates a new route and does not know min_app_version anymore (docs/api-stability.md, 4.1). The
-        # releases before it have both, so an upgrade has to keep what they stored.
-        frozen = api("GET", "/api/v1/campaigns", expect=()).status == 200
+        # 1.0.0-b1 does not know min_app_version anymore (docs/api-stability.md, 4.1). An upgrade has to keep what the releases
+        # before it stored.
+        templates = self._templates(release)
+        frozen = templates == "/api/v1/campaigns"
         campaign = api(
-            "POST",
-            "/api/v1/campaigns" if frozen else "/api/v1/links/templates",
-            {"name": "Zľava – jar", "utm": {"utm_source": "newsletter"}, "tags": ["spring"]},
+            "POST", templates, {"name": "Zľava – jar", "utm": {"utm_source": "newsletter"}, "tags": ["spring"]}
         ).json["id"]
         ios = api(
             "POST",
@@ -262,6 +281,12 @@ class Data:
                 "target_url": "https://example.com/app",
                 "deeplink_path": "/product/7",
                 "routing_rules": app_or_store("/product/7"),
+            },
+            "path": {
+                "slug": "path",
+                "target_url": "https://example.com/path",
+                "deeplink_path": "/product/9",
+                "routing_rules": app_or_store(),
             },
             "rules": {
                 "slug": "rules",
@@ -456,18 +481,22 @@ class Data:
         self.api("DELETE", "/api/v1/privacy/installs/install-erased")
 
     def _seed_old_clicks(self, domain: str) -> None:
-        """1,200 clicks in 120 days, in daily partitions. Only an installation with its own RawDays keeps them."""
+        """1,200 clicks in 120 days, in daily partitions. Only an installation with its own RawDays keeps them. The first
+        installations and the purchase are 40 days old, so each table of the statistics has rows."""
         self.on.sql("""
             DO $$
-            DECLARE d date;
+            DECLARE t text; d date;
             BEGIN
               -- As the owner of the table: a migration that changes click_events needs the rights on each partition.
               EXECUTE format('SET LOCAL ROLE %I', (SELECT tableowner FROM pg_tables WHERE schemaname = 'public' AND tablename = 'click_events'));
-              FOR d IN SELECT ((now() AT TIME ZONE 'UTC')::date - g)::date FROM generate_series(2, 121) g LOOP
-                EXECUTE format('CREATE TABLE IF NOT EXISTS click_events_p%s PARTITION OF click_events FOR VALUES FROM (%L) TO (%L)',
-                               to_char(d, 'YYYYMMDD'), d::timestamp AT TIME ZONE 'UTC', (d + 1)::timestamp AT TIME ZONE 'UTC');
+              FOR t, d IN SELECT 'click_events', (now() AT TIME ZONE 'UTC')::date - g FROM generate_series(2, 121) g
+                          UNION ALL SELECT 'sdk_events', (now() AT TIME ZONE 'UTC')::date - 40 LOOP
+                EXECUTE format('CREATE TABLE IF NOT EXISTS %I PARTITION OF %I FOR VALUES FROM (%L) TO (%L)', t || '_p' || to_char(d, 'YYYYMMDD'),
+                               t, d::timestamp AT TIME ZONE 'UTC', (d + 1)::timestamp AT TIME ZONE 'UTC');
               END LOOP;
             END $$;
+            UPDATE installs SET first_open_at = first_open_at - interval '40 days';
+            UPDATE sdk_events SET occurred_at = occurred_at - interval '40 days';
             INSERT INTO click_events (occurred_at, tenant_id, link_id, click_id, ip_hash, ua_family, os_family, device_class, country, language, channel, decision, consent_mode)
             SELECT date_trunc('day', now(), 'UTC') - make_interval(days => 2 + n % 119, hours => n % 24), l.tenant_id, l.id, 'old-' || n, decode(md5(n::text), 'hex'),
                    'Chrome', 'Windows', 'desktop', 'SK', 'sk', 'browser', 'web_redirect', 'aggregate_only'
@@ -536,19 +565,9 @@ class Data:
                         f"/api/v1/links/{self.links['custom']['id']}",
                     )
                 }
-        # A release that reads a column which is gone answers 500 on the routes of this table, and only there.
-        seen["routes of the API"] = {
-            path: self.api("GET", path, expect=()).status
-            for path in (
-                "/api/v1/abuse-reports",
-                "/api/v1/apps",
-                "/api/v1/domains",
-                "/api/v1/tenants/me",
-                "/api/v1/webhooks",
-                "/api/v1/webhooks/deliveries",
-                f"/api/v1/links/{self.links['edited']['id']}/versions",
-            )
-        }
+        tenant = self.api("GET", "/api/v1/tenants/me", expect=()).json
+        seen["the first tenant"] = {member: tenant.get(member) for member in ("slug", "status", "consent_mode")}
+        seen |= self._lists()
         for name in ("sdk", "revoked sdk"):
             seen[f"SDK key {name}"] = self.api(
                 "POST", "/v1/resolve-link", {"url": "https://localhost/app", "platform": "ios"}, key=name, expect=()
@@ -570,40 +589,74 @@ class Data:
         seen["key that signs the webhooks"] = self.api(
             "POST", f"/api/v1/webhooks/{self.hooks['accepted']['id']}/test"
         ).json.get("signing_key_id")
-        seen["clicks of the last months"] = self._old_clicks()
-        seen["short links in the list"] = sorted(link["id"] for link in self._all_links())
+        seen["clicks of the last months, by the day"] = self._old_clicks("day", 125, 1)
+        seen["clicks of 20 days, by the hour"] = self._old_clicks("hour", 30, 10)
         return seen
 
     @staticmethod
     def _essence(answer: Answer) -> list:
+        """The status, where the visitor goes, the addresses in the page, and the words that the operator wrote for a preview."""
         mask = lambda text: re.sub(r"dl_cid(=|%3D)[^&\"'%]+", r"dl_cid\1…", text)
-        addresses = (
-            sorted(set(re.findall(r'(?:href|content)="((?:https?|shop|itms-apps|intent|market)[^"]*)"', answer.text)))
-            if answer.status == 200
-            else []
-        )
-        return [answer.status, mask(answer.headers.get("location", "")), [mask(address) for address in addresses]]
+        page = answer.text if answer.status == 200 else ""
+        addresses = set(re.findall(r'(?:href|content)="((?:https?|shop|itms-apps|intent|market)[^"]*)"', page))
+        words = WORDS & set(re.findall(r'content="([^"]*)"', page))
+        return [
+            answer.status,
+            mask(answer.headers.get("location", "")),
+            [mask(address) for address in sorted(addresses)],
+            sorted(words),
+        ]
 
-    def _old_clicks(self) -> int:
-        end = time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() - 86400))
-        start = time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() - 125 * 86400))
+    def _old_clicks(self, grain: str, first: int, last: int) -> int:
+        """The clicks from `first` to `last` days ago. By the hour and by the day, they come from two tables."""
+        start, end = (
+            time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() - days * 86400)) for days in (first, last)
+        )
         for path in (
             "/api/v1/analytics/timeseries",
             "/api/v1/analytics/clicks",
         ):  # the name from 1.0.0-b1, and the one before
-            answer = self.api("GET", f"{path}?from={start}&to={end}&grain=day", expect=())
+            answer = self.api("GET", f"{path}?from={start}&to={end}&grain={grain}", expect=())
             if answer.status == 200:
                 return sum(point["clicks"] for point in answer.json["points"])
         raise AssertionError(f"the statistics answer {answer.status}: {answer.text[:300]}")
 
-    def _all_links(self) -> list[dict]:
+    @functools.cache
+    def _templates(self, release: str) -> str:
+        """The route of the templates: the one from 1.0.0-b1, or the one before (docs/api-stability.md, 4.1)."""
+        new, old = "/api/v1/campaigns", "/api/v1/links/templates"
+        return new if self.api("GET", new, expect=()).status == 200 else old
+
+    def _lists(self) -> dict[str, object]:
+        """What the lists of the API show. A release that hides the old entries answers 200 too."""
+        lists = {
+            **LISTS,
+            "templates": (self._templates(self.on.release), "name"),
+            "versions": (f"/api/v1/links/{self.links['edited']['id']}/versions", "version"),
+        }
+        own, other = (
+            {name: self._entries(*place, key=key) for name, place in lists.items()} for key in ("owner", "other tenant")
+        )
+        both = {f"{name}: {entry}" for name in lists for entry in {*own[name][1]} & {*other[name][1]}}
+        return {
+            # A release that reads a column which is gone answers 500 on the routes of this table, and only there.
+            "status of the lists": {name: status for name, (status, _) in own.items()},
+            **{f"{name} in the list": entries for name, (_, entries) in own.items()},
+            "entries that two tenants see": sorted(both),  # a list without the filter of the tenant shows the ones of all
+        }
+
+    def _entries(self, path: str, member: str, key: str = "owner") -> tuple[int, list[str]]:
+        """The status of a list, and the entries of all its pages: the identifier, and the member that says which entry it is."""
         found, cursor = [], ""
         while True:
-            page = self.api("GET", f"/api/v1/links?limit=100{cursor}").json
-            found += page["items"]
+            answer = self.api("GET", f"{path}{'&' if '?' in path else '?'}limit=100{cursor}", key=key, expect=())
+            if answer.status != 200:
+                return answer.status, []
+            page = answer.json if isinstance(answer.json, dict) else {"items": answer.json}  # the webhooks before 1.0.0-b1
+            found += [f"{item.get('id', '')} {item.get(member)}".strip() for item in page["items"]]
             if not page.get("next_cursor"):
-                assert len({link["id"] for link in found}) == len(found), "the list has a short link two times"
-                return found
+                assert len(set(found)) == len(found), f"{path} has an entry two times"
+                return 200, sorted(found)
             cursor = "&cursor=" + urllib.parse.quote(page["next_cursor"])
 
     def _is_as_planned(self, seen: dict[str, object]) -> None:
@@ -613,10 +666,16 @@ class Data:
         assert links == {name: CLOSED.get(name, 302) for name in self.links}, f"the short links answer {links}"
         rights = {name: list(seen[f"API key {name}"].values()) for name in RIGHTS}
         assert rights == RIGHTS, f"the API keys get {rights}"
-        assert set(seen["routes of the API"].values()) == {200}, seen["routes of the API"]
+        assert set(seen["status of the lists"].values()) == {200}, seen["status of the lists"]
+        assert not seen["entries that two tenants see"], f"two tenants see {seen['entries that two tenants see']}"
         assert [seen["SDK key sdk"], seen["SDK key revoked sdk"]] == [200, 401], "an SDK key has other rights"
-        assert seen["clicks of the last months"] == 1200, f"the statistics have {seen['clicks of the last months']} clicks"
-        assert seen["paths that no app opens"] and seen["keys of the webhooks"], "a list is empty"
+        clicks = [number for name, number in seen.items() if name.startswith("clicks of")]
+        assert clicks == [1200, 203], f"the statistics have {clicks} clicks"
+        empty = [name for name, entries in seen.items() if entries == [] and name != "entries that two tenants see"]
+        assert not empty, f"nothing in {empty}"
+        words = [seen[f"short link {name}, crawler"][3] for name in ("custom", "counted")]
+        assert words == [["Jar", "Popis"], ["Example", "Shop"]], f"the previews have {words}"
+        assert "shop://product/9" in " ".join(seen["short link path, iphone"][2]), "the app gets no path of the short link"
 
     # ---- before a move -------------------------------------------------------------------------
 
@@ -650,13 +709,20 @@ class Data:
             "link": self.api("POST", "/api/v1/links", body, headers={"Idempotency-Key": key}).json["id"],
         }
         self.valkey = self.on.start_of_valkey()
+        # The next release must also show what this one made after the last move.
+        lists = {name: entries for name, entries in self._lists().items() if name.endswith(" in the list")}
+        self.before = {**self.before, **lists}
         self.tables = rows.take(self.on.sql)
+        self.tables_of.setdefault(self.on.release, set(self.tables))
+        empty = rows.empty(self.on.sql)
+        self.check(not empty, "each table has a row before the move", ", ".join(empty))
 
     # ---- after a move --------------------------------------------------------------------------
 
-    def after_move(self, started: float) -> None:
+    def after_move(self, started: float, visits: int = 0) -> None:
         self.started = started
         self.check.group(
+            functools.partial(self._clicks_of_the_visitor, visits),
             self._entries_of_valkey,
             self.stored_values,
             self.same_answers,
@@ -670,7 +736,34 @@ class Data:
             self._consent_modes,
             self._no_service_ended,  # before the next check starts the edge nodes again
             self._from_the_database,
+            self._other_entries,  # after the comparisons, because it ends entries
+            self._each_event_once,
         )
+
+    def after_restore(self, started: float, tables: dict[str, dict], before: dict[str, object]) -> None:
+        """The state is the one of the backup, with the copy of the tables that it has. The settings come first: without them, the
+        retention worker deletes the old partitions some seconds later."""
+        self.started, self.tables, self.before = started, tables, before
+        self.run, self.made = self.run + 1, []  # the entries of the last move are not in the backup
+        self.check.group(
+            self.settings_of_the_operator,
+            self.database_roles,
+            self.stored_values,
+            self.same_answers,
+            self._new_data,
+            self._consent_modes,
+            self._other_entries,
+            self.logs,
+        )
+
+    def _clicks_of_the_visitor(self, visits: int) -> None:
+        """An edge node has the last clicks in its memory. When a move stops it, it must still store them."""
+        query = f"""select count(*) from click_events c join links l on l.id = c.link_id
+                     where l.slug = 'promo' and c.occurred_at >= to_timestamp({self.started})"""
+        if visits:
+            what = f"the edge nodes do not store each of the {visits} visits of /promo during the move"
+            wait_for(lambda: int(self.on.sql(query)), lambda stored: stored >= visits, 20, what)
+            self.check(True, f"each of the {visits} visits during the move is a stored click")
 
     def _entries_of_valkey(self) -> None:
         """A move does not empty Valkey, so the first answers come from entries of the release before, and they show that this
@@ -698,7 +791,7 @@ class Data:
     def same_answers(self, source: str = "") -> None:
         check, now = self.check, self._read()
         for name, before in self.before.items():
-            if name in ("keys of the webhooks", "paths that no app opens", "short links in the list"):  # it can have more
+            if name in ("keys of the webhooks", "paths that no app opens") or name.endswith(" in the list"):  # it can have more
                 check(
                     set(before) <= set(now[name]),
                     f"{name}: all {len(before)} are still there{source}",
@@ -850,13 +943,80 @@ class Data:
         self.receiver.answers["/refused"] = 410
         check(count == dead > 0 and left == "0", f"replay-dead sends {dead} dead deliveries again", count)
 
+    def _each_event_once(self) -> None:
+        """The receiver refused each delivery from `prepare_move` until the checks of this move. So each event arrives one time, also
+        when the worker had some more passes since then."""
+        got = collections.Counter(
+            json.loads(item.body)["id"] for item in list(self.receiver.deliveries) if item.path == "/accepted"
+        )
+        again = sorted(event for event, count in got.items() if count > 1)
+        self.check(not again, f"the receiver gets each of {len(got)} events one time", f"again: {again}")
+
+    def _other_entries(self) -> None:
+        """The release writes into each of its tables. It first changes and ends the entries of the release before, and then it makes
+        its own ones. A migration must permit this to the old release too: after the way back, and in Kubernetes while its pods still
+        serve."""
+        run, refused = f"run-{self.run}", []
+
+        def call(method: str, path: str, body: object = None, key: str = "owner") -> dict:
+            answer = self.api(method, path, body, key=key, expect=())
+            if answer.status >= 300:
+                refused.append(f"{method} {path} answers {answer.status}: {answer.text[:200]}")
+                return {}
+            entry = answer.json or {}
+            if "secret" in entry:
+                hide(entry["secret"])
+            return entry
+
+        app = {
+            "platform": "android",
+            "bundle_id": f"com.example.run{self.run}",
+            "cert_fingerprints": [":".join(["CD"] * 32)],
+            "domain_ids": [self.links["silent"]["domain_id"]],
+        }
+        kinds = (  # the route, a new entry, and what changes in it before its end
+            ("/api/v1/apps", app, {"custom_scheme": "changed"}),
+            ("/api/v1/domains", {"host": f"{run}.example.com"}, {"is_active": False}),
+            (self._templates(self.on.release), {"name": run}, {"name": f"{run}, changed"}),
+            ("/api/v1/tenants", {"slug": run, "name": run}, {"name": f"{run}, changed"}),
+            ("/api/v1/api-keys", {"name": run, "role": "viewer"}, None),
+            (
+                "/api/v1/webhooks",
+                {"url": f"{self.hooks['accepted']['url']}/{run}", "event_types": ["link.created"], "is_active": False},
+                None,
+            ),
+        )
+        for (path, _, change), entry in zip(kinds, self.made):
+            if entry and change:
+                call("PATCH", f"{path}/{entry}", change)
+            if entry:
+                call("DELETE", f"{path}/{entry}")
+        self.made = [call("POST", path, body).get("id") for path, body, _ in kinds]
+        call("POST", f"/api/v1/apps/{self.made[0]}/sdk-keys")
+        call("POST", f"/api/v1/domains/{self.made[1]}/verify")  # it changes the domain, so not one of the data
+        call("POST", "/abuse-reports", {"url": "https://localhost/promo", "reason": "spam"}, key="")
+        self.visit("app", IPHONE, "?dl_consent=all")  # the page has a claim code
+        click, install = self.click(), {"install_id": f"install-{run}", "platform": "android"}
+        hint = {"login_key": f"user-{run}@example.com", "click_id": click, "consent": CONSENT}
+        call("POST", "/v1/login-hints", hint, key="sdk")
+        call("POST", "/v1/resolve", {**install, "referrer": f"dl_cid={click}", "consent": CONSENT}, key="sdk")
+        events = [{"type": "conversion", "name": "purchase", "value": 1, "currency": "EUR"}]
+        call("POST", "/v1/events", {**install, "events": events}, key="sdk")
+        self.check(not refused, "the release ends the entries of the one before, and makes its own", "; ".join(refused))
+
+        # After a way back, the old release does not know the tables that this version added.
+        known = self.tables_of.setdefault(self.on.release, set(rows.tables(self.on.sql))) - set(rows.NO_NEW_ROW)
+        silent = rows.without_new_rows(self.on.sql, known)
+        self.check(not silent, f"each of {len(known)} tables has a new row from the release", ", ".join(silent))
+
     def _new_data(self) -> None:
         check, run = self.check, self.run
-        known = {link["slug"] for link in self._all_links()}
+        known = {entry.split()[-1] for entry in self._entries("/api/v1/links", "slug")[1]}
         link = self.api(
             "POST",
             "/api/v1/links",
             {"domain_id": self.links["custom"]["domain_id"], "target_url": f"https://example.com/new/{run}"},
+            headers={"Idempotency-Key": f"new-{uuid.uuid4()}"},
         ).json
 
         def addresses() -> set[str]:
@@ -886,8 +1046,9 @@ class Data:
         )
 
     def _consent_modes(self, source: str = "") -> None:
-        """What a click event has, in the consent mode of its domain."""
-        for name, wanted in {"silent": "off|t|t", "counted": "aggregate_only|f|f"}.items():
+        """What a click event has, in the consent mode of its domain. The last one has no mode of its own, but its tenant has one."""
+        wanted_modes = {"silent": "off|t|t", "counted": "aggregate_only|f|f", "other tenant": "aggregate_only|f|f"}
+        for name, wanted in wanted_modes.items():
             link = self.links[name]
             count = int(self.on.sql(f"select count(*) from click_events where link_id = {link['id']}"))
             self.on.on_edge(link["host"], f"/{link['slug']}?dl_consent=all")
@@ -917,6 +1078,9 @@ class Data:
             "webhook_subscriptions: secret_encrypted changed": "update webhook_subscriptions set secret_encrypted = '\\x00'",
             "apps: the column team_id does not exist": "alter table apps drop column team_id",
             "campaigns: the table does not exist": "alter table campaigns rename to campaigns_new",
+            "click_rollup_hourly: clicks changed": "update click_rollup_hourly set clicks = 0 where bucket < now() - interval '4 days'",
+            "webhook_deliveries: delivered_at changed": "update webhook_deliveries set delivered_at = null where status = 'delivered'",
+            "sdk_keys: each new row needs a value for source": "alter table sdk_keys add column source text not null default 'x'; alter table sdk_keys alter column source drop default",
         }
         tables = rows.take(self.on.sql)
         self.on.sql(";\n".join(losses.values()) + ";")

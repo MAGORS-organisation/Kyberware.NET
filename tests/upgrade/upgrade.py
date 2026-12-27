@@ -68,12 +68,14 @@ class Visitor(threading.Thread):
 
     def __init__(self, installation: Installation) -> None:
         super().__init__(daemon=True)
+        self.visits = 0  # with an answer
         self._on, self._end = installation, threading.Event()
         self._longest, self._last = 0.0, time.monotonic()
 
     def run(self) -> None:
         while not self._end.wait(0.1):
             if self._on.status("/promo") == 302:
+                self.visits += 1
                 self._answered()
 
     def _answered(self) -> None:
@@ -133,7 +135,7 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
     if old == new:
         # The first start of the new version: its procedure in README.md, the seed data in its own API, and each check once.
         data.prepare_move()
-        first = data.tables
+        first = data.tables, data.before
         data.after_move(started)
         checks.group(data.logs)
     by_backup = old in ONLY_WITH_THE_BACKUP
@@ -157,14 +159,14 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
             f"a visitor waits {away:.1f} s for an answer at most",
             f"longer than {LONGEST_BREAK[type(installation)]:.0f} s",
         )
-        data.after_move(started)
+        data.after_move(started, visitor.visits)
         if clients and before != after:
             checks.group(functools.partial(clients.compare, checks, after, before))
         elif not clients:
             print("   --    the CLI clients of both versions: not compared without --cli", flush=True)
         checks.group(data.logs)
         if number == 0 and isinstance(installation, Compose):
-            first = data.tables
+            first = data.tables, data.before
             installation.keep_backup()
 
     if isinstance(installation, Compose):
@@ -173,10 +175,9 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
             if old == new:  # no upgrade made a backup
                 installation.back_up(readme)
                 installation.keep_backup()
+            started = time.time()
             installation.restore(readme, old)
-            data.tables = first
-            # The settings too: without them, the retention worker deletes the old partitions some seconds later.
-            checks.group(data.settings_of_the_operator, data.database_roles, data.stored_values, data.same_answers)
+            data.after_restore(started, *first)
         else:
             print("   --    the restore of the backup: not played without --restore", flush=True)
 

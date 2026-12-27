@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import functools
 import hashlib
 import hmac
 import json
@@ -27,10 +28,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import installation
+import rows
 import size
 import upgrade
 from clients import Clients
-from data import Checks, Data, known_part
+from data import DESKTOP, Checks, Data, app_or_store, known_part
 from hooks import Delivery, signature_problem
 from readme import ProcedureChanged, Readme, play
 
@@ -351,19 +353,22 @@ class DataTests(unittest.TestCase):
         )
         found = Data(on, mock.Mock(), Checks())
         for name in """stored_values same_answers settings_of_the_operator database_roles _tokens_in_flight _login_hint
-                _consent_form_in_flight _request_in_flight _deliveries_in_flight _new_data _consent_modes""".split():
+                _consent_form_in_flight _request_in_flight _deliveries_in_flight _new_data _consent_modes _other_entries
+                _each_event_once""".split():
             setattr(found, name, note(name))
         with mock.patch("data.print", create=True):
             found.after_move(0.0)
         # The number of the restarts is 0 again after a restart by the test, so the test looks at it before.
         self.assertEqual(
-            done[-5:],
+            done[-7:],
             [
                 "look for restarts",
                 "empty the caches",
                 "same_answers, from the database",
                 "_login_hint2, from the database",
                 "_consent_modes, from the database",
+                "_other_entries",  # it ends entries that the comparisons need
+                "_each_event_once",
             ],
         )
         self.assertEqual(done[:3], ["look at Valkey", "stored_values", "same_answers"])
@@ -391,12 +396,197 @@ class DataTests(unittest.TestCase):
             found.same_answers()
         self.assertEqual(checks.failed, [("", f"{name}: all 2 are still there: missing ['1']")])
 
-    def test_a_short_link_that_is_two_times_in_the_list_is_an_error(self) -> None:
+    def test_an_entry_that_is_two_times_in_a_list_is_an_error(self) -> None:
         pages = [{"items": [{"id": "1"}, {"id": "2"}], "next_cursor": "x"}, {"items": [{"id": "2"}]}]
         found = Data(mock.Mock(), mock.Mock(), Checks())
-        found.api = lambda *_: mock.Mock(json=pages.pop(0))  # type: ignore[method-assign]
+        found.api = lambda *_, **__: mock.Mock(status=200, json=pages.pop(0))  # type: ignore[method-assign]
         with self.assertRaisesRegex(AssertionError, "two times"):
-            found._all_links()
+            found._entries("/api/v1/links", "slug")
+
+    def lists(self, *hidden: str, all_tenants: bool = False, failing: str = "none") -> dict[str, object]:
+        """What the test reads from an API with one app of the first tenant and one domain of each tenant."""
+        found = Data(mock.Mock(release="1.0.0"), mock.Mock(), Checks())
+        found.links = {"edited": {"id": "7"}}
+        stored = {"apps": [("owner", "a1")], "domains": [("owner", "d1"), ("other tenant", "d2")]}
+
+        def api(_: str, path: str, *, key: str, expect: tuple) -> mock.Mock:
+            kind = path.partition("?")[0].split("/")[-1]
+            items = [
+                {"id": entry, "host": f"{entry}.example.com", "bundle_id": entry}
+                for owner, entry in stored.get(kind, [])
+                if (owner == key or all_tenants) and entry not in hidden
+            ]
+            # Before 1.0.0-b1, the list of the webhooks had no pages.
+            return mock.Mock(status=500 if kind == failing else 200, json=items if kind == "webhooks" else {"items": items})
+
+        found._templates, found.api = lambda _: "/templates", api  # type: ignore[method-assign]
+        return found._lists()
+
+    def test_a_list_that_hides_an_old_entry_is_a_failure(self) -> None:
+        """Its status is 200, and the row is still in the database."""
+        checks = Checks()
+        found = Data(mock.Mock(), mock.Mock(), checks)
+        found.before, found._read = self.lists(), lambda: self.lists("d1")  # type: ignore[method-assign]
+        with mock.patch("data.print", create=True):
+            found.same_answers()
+        said = "domains in the list: all 1 are still there: missing ['d1 d1.example.com']"
+        self.assertEqual(checks.failed, [("", said)])
+
+    def test_a_list_without_the_filter_of_the_tenant_is_a_failure(self) -> None:
+        self.assertEqual(self.lists()["entries that two tenants see"], [])
+        self.assertEqual(
+            self.lists(all_tenants=True)["entries that two tenants see"],
+            ["apps: a1 a1", "domains: d1 d1.example.com", "domains: d2 d2.example.com"],
+        )
+
+    def test_a_list_that_fails_does_not_end_the_comparison_of_the_others(self) -> None:
+        found = self.lists(failing="apps")
+        self.assertEqual([name for name, status in found["status of the lists"].items() if status != 200], ["apps"])
+        self.assertEqual(found["domains in the list"], ["d1 d1.example.com"])
+
+    def test_the_words_of_the_operator_are_a_part_of_a_preview(self) -> None:
+        page = '<meta property="og:title" content="{}"><meta content="Popis"><meta content="https://example.com/a.png">'
+        found = [
+            Data._essence(installation.Answer(200, {}, page.format(title).encode())) for title in ("Jar", "Open the app")
+        ]
+        self.assertEqual(found[0], [200, "", ["https://example.com/a.png"], ["Jar", "Popis"]])
+        self.assertEqual(found[1][3], ["Popis"])
+
+    def test_a_rule_of_the_cli_client_has_no_path(self) -> None:
+        """The path of the short link counts then, and an entry of Valkey can lose it."""
+        self.assertEqual([rule["then"].get("deeplink_path") for rule in app_or_store()], [None] * 3)
+        self.assertEqual([rule["then"].get("deeplink_path") for rule in app_or_store("/x")], ["/x", "/x", None])
+
+    def test_a_click_that_an_edge_node_loses_is_a_failure(self) -> None:
+        for stored, count in ((7, 0), (6, 1)):
+            checks = Checks()
+            found = Data(mock.Mock(sql=lambda _, stored=stored: str(stored)), mock.Mock(), checks)
+            found.started = 0.0
+            with self.subTest(stored=stored), mock.patch("data.print", create=True):
+                with mock.patch("installation.time.monotonic", side_effect=[0, 21]):
+                    checks.group(functools.partial(found._clicks_of_the_visitor, 7))
+                self.assertEqual((len(checks.results), len(checks.failed)), (1, count))
+
+    def test_an_event_that_arrives_two_times_is_a_failure(self) -> None:
+        def arrive(*events: tuple[str, str]) -> list[str]:
+            checks, body = Checks(), lambda event: json.dumps({"id": event, "data": {}}).encode()
+            receiver = mock.Mock(deliveries=[Delivery(path, {}, body(event), 0) for path, event in events])
+            with mock.patch("data.print", create=True):
+                Data(mock.Mock(), receiver, checks)._each_event_once()
+            return [text for _, text in checks.failed]
+
+        # The deliveries to /refused are sent again on purpose.
+        self.assertEqual(arrive(("/accepted", "1"), ("/accepted", "2"), ("/refused", "1"), ("/refused", "1")), [])
+        said = "the receiver gets each of 2 events one time: again: ['1']"
+        self.assertEqual(arrive(("/accepted", "1"), ("/accepted", "2"), ("/accepted", "1")), [said])
+
+    def entries(self, broken: str = "none", silent: tuple[str, ...] = ()) -> tuple[list[list[str]], list[str], set[str]]:
+        """The calls of two moves, their failures, and the tables that need a new row. The route `broken` answers 500."""
+        checks, calls, asked = Checks(), [], []
+
+        def api(method: str, path: str, body: object = None, *, key: str, expect: tuple) -> mock.Mock:
+            calls[-1].append(f"{method} {path}")
+            status = 500 if calls[-1][-1] == broken else 200
+            return mock.Mock(status=status, text="no", json={"id": path.split("/")[-1], "secret": "s"})
+
+        found = Data(mock.Mock(release="1.0.0"), mock.Mock(), checks)
+        found.links = {name: {"domain_id": name} for name in ("silent", "custom")}
+        found.hooks = {"accepted": {"url": "http://receiver/accepted"}}
+        found.api, found.click, found.visit = api, lambda: "c", lambda *_: None  # type: ignore[method-assign]
+        found._templates = lambda _: "/templates"  # type: ignore[method-assign]
+        tables = {"apps": {}, "signing_keys": {}}
+        with (
+            mock.patch("data.print", create=True),
+            mock.patch("installation._hidden", set()),
+            mock.patch("rows.tables", lambda _: tables),
+            mock.patch("rows.without_new_rows", lambda _, names: asked.append(names) or list(silent)),
+        ):
+            for found.run in (1, 2):
+                calls.append([])
+                found._other_entries()
+                tables["new"] = {}  # a table of a later version, which this release does not know
+        self.assertEqual(asked[0], asked[1])
+        return calls, [text for _, text in checks.failed], asked[0]
+
+    def test_a_release_ends_the_entries_of_the_one_before(self) -> None:
+        (first, second), failed, tables = self.entries()
+        self.assertEqual((failed, tables), ([], {"apps"}))
+        self.assertEqual({call.split()[0] for call in first}, {"POST"})
+        changed = ["/api/v1/apps/apps", "/api/v1/domains/domains", "/templates/templates", "/api/v1/tenants/tenants"]
+        ended = [*changed, "/api/v1/api-keys/api-keys", "/api/v1/webhooks/webhooks"]
+        self.assertEqual([call.split()[1] for call in second if call.startswith("PATCH")], changed)
+        self.assertEqual([call.split()[1] for call in second if call.startswith("DELETE")], ended)
+        self.assertEqual(second[-len(first) :], first)
+
+    def test_a_table_that_the_old_release_cannot_write_to_is_a_failure(self) -> None:
+        """For example, a migration adds a column that needs a value, and only the new release fills it."""
+        _, failed, _ = self.entries(broken="POST /v1/events", silent=("sdk_events",))
+        self.assertEqual(len(failed), 4)
+        self.assertTrue(failed[0].endswith("and makes its own: POST /v1/events answers 500: no"))
+        self.assertTrue(failed[1].endswith("has a new row from the release: sdk_events"))
+
+
+class RowTests(unittest.TestCase):
+    """The comparison of the stored values, with a database that only says which tables and columns it has."""
+
+    def table(self, name: str, *columns: str, required: tuple[str, ...] = ("id",)) -> dict:
+        return {"name": name, "columns": ["id", *columns], "key": ["id"], "required": list(required)}
+
+    def compare(self, before: dict, now: dict) -> tuple[list[str], str]:
+        """The differences, and the queries for the values."""
+        asked: list[str] = []
+
+        def sql(query: str) -> str:
+            asked.append(query)
+            return json.dumps([now]) if "json_agg(t ORDER" in query else "[]"
+
+        return [str(difference) for difference in rows.compare(sql, {before["name"]: before})], asked[-1]
+
+    def test_a_new_column_that_needs_a_value_is_a_difference(self) -> None:
+        """The release before does not know this column. After the way back, it cannot store a row anymore."""
+        before = self.table("sdk_events", "url")
+        for now, count in (
+            (self.table("sdk_events", "url", "source"), 0),
+            (self.table("sdk_events", "url", "source", required=("id", "source")), 1),
+            (self.table("sdk_events", "url", required=("id", "url")), 1),  # it can write NULL there
+        ):
+            with self.subTest(now=now):
+                self.assertEqual(len(self.compare(before, now)[0]), count)
+        said = "sdk_events: each new row needs a value for source now, and the release before does not know this"
+        self.assertEqual(self.compare(before, self.table("sdk_events", "source", "url", required=("id", "source")))[0], [said])
+
+    def test_a_settled_row_keeps_also_the_values_that_a_service_changes(self) -> None:
+        """A migration can empty the statistics of the last months, or put each old delivery into the queue again."""
+        for name, column, settled in (
+            ("click_rollup_hourly", "clicks", "o.bucket < now() - interval '3 days'"),
+            ("webhook_deliveries", "status", "o.status = 'delivered'"),
+            ("claim_codes", "consumed_at", "o.consumed_at IS NOT NULL"),
+        ):
+            table = self.table(name, column)
+            with self.subTest(table=name):
+                self.assertRegex(self.compare(table, table)[1], rf"SELECT '{column}'.* AND \({re.escape(settled)}\)")
+        table = self.table("click_rollup_hourly", "updated_at", "country")
+        query = self.compare(table, table)[1]
+        self.assertNotIn("'updated_at'", query)
+        self.assertRegex(query, r"SELECT 'country'.*IS DISTINCT FROM n\.\"country\"::text\) d")
+
+    def test_a_table_of_the_new_release_counts_when_it_has_a_row(self) -> None:
+        """The copy has only the tables from before the migration."""
+        apps = {**self.table("apps", "tenant"), "key": ["id", "tenant"]}
+        found = {"public": [apps, self.table("new"), self.table("unknown")], rows.SCHEMA: [apps]}
+
+        def sql(query: str) -> str:
+            schema = re.search("nspname = '(\\w+)'", query)
+            return json.dumps(found[schema[1]]) if schema else query
+
+        self.assertEqual(
+            rows.without_new_rows(sql, {"apps", "new"}),
+            [
+                "SELECT 'apps' WHERE NOT EXISTS (SELECT FROM public.\"apps\" n WHERE NOT EXISTS "
+                "(SELECT FROM upgrade_test.\"apps\" o WHERE o.\"id\" = n.\"id\" AND o.\"tenant\" = n.\"tenant\"));",
+                "SELECT 'new' WHERE NOT EXISTS (SELECT FROM public.\"new\" n);",
+            ],
+        )
 
 
 class RoleTests(unittest.TestCase):
@@ -457,7 +647,10 @@ class MoveTests(unittest.TestCase):
             mock.patch.object(installation.Compose, "own_roles", False),
             mock.patch.dict(upgrade.ONLY_WITH_THE_BACKUP, {old: "a reason"} if by_backup else {}),
         ):
-            data.return_value.after_move.side_effect = lambda _: done.append("check")
+            found, copies = data.return_value, iter(range(1, 9))
+            found.prepare_move.side_effect = lambda: setattr(found, "tables", f"copy {next(copies)}")
+            found.after_move.side_effect = lambda *_: done.append("check")
+            found.after_restore.side_effect = lambda _, tables, before: done.append(f"check with {tables}")
             upgrade.upgrade(mock.Mock(old=old, new=new, cli=None, restore=restore), on, checks, mock.Mock())
         self.assertEqual(checks.failed, [])
         return done
@@ -478,13 +671,14 @@ class MoveTests(unittest.TestCase):
     def test_a_release_that_cannot_use_the_new_database_goes_back_only_with_the_backup(self) -> None:
         self.assertEqual(
             [line for line in self.moves("1.0.0-a3", by_backup=True) if line != "check"],
-            ["install 1.0.0-a3", "upgrade 1.0.0-b1", "give_roles 1.0.0-b1", "restore 1.0.0-a3"],
+            ["install 1.0.0-a3", "upgrade 1.0.0-b1", "give_roles 1.0.0-b1", "restore 1.0.0-a3", "check with copy 1"],
         )
 
     def test_a_first_start_restores_its_own_backup(self) -> None:
         self.assertEqual(self.moves("1.0.0-b1"), ["install 1.0.0-b1", "check"])
         self.assertEqual(
-            self.moves("1.0.0-b1", restore=True), ["install 1.0.0-b1", "check", "back_up", "restore 1.0.0-b1"]
+            self.moves("1.0.0-b1", restore=True),
+            ["install 1.0.0-b1", "check", "back_up", "restore 1.0.0-b1", "check with copy 1"],
         )
 
 
@@ -576,7 +770,7 @@ class VisitorTests(unittest.TestCase):
             return not waiting  # the move ends after the last request
 
         with mock.patch("upgrade.time.monotonic", lambda: clock[0]):
-            visitor = upgrade.Visitor(mock.Mock(status=status))
+            visitor = self.visitor = upgrade.Visitor(mock.Mock(status=status))
             visitor._end, visitor.join = mock.Mock(wait=wait), lambda: None  # type: ignore[method-assign]
             visitor.run()
             return visitor.stop()
@@ -592,6 +786,11 @@ class VisitorTests(unittest.TestCase):
 
     def test_quick_answers_are_no_wait(self) -> None:
         self.assertAlmostEqual(self.longest(*[(0, 302)] * 50), 0.1)
+
+    def test_only_a_visit_with_an_answer_counts(self) -> None:
+        """Each of them must become a click. For the other ones, nobody knows."""
+        self.longest((0, 302), (0, 0), (5, 502), (0, 302))
+        self.assertEqual(self.visitor.visits, 2)
 
 
 class PinTests(unittest.TestCase):
@@ -637,7 +836,7 @@ class ProcedureTests(unittest.TestCase):
             "installation.Compose.command": self.record,
             "installation.Helm.command": self.record,
             "installation.wait_for": lambda *_: "",
-            "installation.git_show": lambda *_: README.read_text(encoding="utf-8"),
+            "installation.git_show": lambda _, path: (installation.ROOT / path).read_text(encoding="utf-8"),
             "installation.Installation.follow": lambda *_: None,
             "installation._hidden": set(),
             "installation.print": lambda *_, **__: None,
@@ -709,6 +908,45 @@ class ProcedureTests(unittest.TestCase):
         with self.assertRaisesRegex(installation.CommandFailed, "Retention__RawDays"):
             found.upgrade(Readme(README), "1.0.0")
         self.assertNotIn("docker compose up -d", self.lines)
+
+    def test_a_variable_of_the_operator_without_an_effect_stops_the_upgrade(self) -> None:
+        """No service has an error then: it uses the default value."""
+        text = (installation.ROOT / "deploy/docker-compose.yml").read_text(encoding="utf-8")
+        for lost, old, new in (
+            ("Kyberware__Privacy__IpStorage KYBERWARE_IP_STORAGE", "{KYBERWARE_IP_STORAGE:", "{KYBERWARE_IP_STORAGE_MODE:"),
+            # The network itself still uses the variable, but the edge nodes do not trust its proxy anymore.
+            (
+                "Kyberware__Edge__Network__KnownNetworks__0 KYBERWARE_NETWORK_SUBNET",
+                "Edge__Network__KnownNetworks__0: ${KYBERWARE_NETWORK_SUBNET:",
+                "Edge__Network__KnownNetworks__0: ${KYBERWARE_PROXY_NETWORK:",
+            ),
+        ):
+            self.assertEqual(text.count(old), 1)
+            self.lines.clear()
+            with self.subTest(lost=lost), mock.patch("installation.git_show", lambda *_: text.replace(old, new)):
+                with self.assertRaisesRegex(installation.CommandFailed, f"anymore: {lost}$"):
+                    self.compose().upgrade(Readme(README), "1.0.0")
+                self.assertNotIn("docker compose up -d", self.lines)
+                with mock.patch.dict(installation.REMOVED_VARIABLES, {lost: "a reason"}):
+                    self.compose().upgrade(Readme(README), "1.0.0")
+
+    def test_the_variables_of_a_compose_file(self) -> None:
+        text = """
+# A comment with ${COMMENT}
+x-connection: &connection
+  "Host=${HOST:-postgres};Password=${PASSWORD:?required}"
+services:
+  postgres:
+    image: ${IMAGE:-postgres:${TAG:-19}}
+    environment:
+      Kyberware__A_B: "a"
+    ports:
+      - "${PORT:-80}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${IN_THE_CONTAINER}"]
+"""
+        wanted = {"x-connection HOST", "x-connection PASSWORD", "image IMAGE", "image TAG", "ports PORT"}
+        self.assertEqual(installation.variables(text), wanted)
 
     def test_go_back(self) -> None:
         self.compose().go_back(Readme(README), "1.0.0")

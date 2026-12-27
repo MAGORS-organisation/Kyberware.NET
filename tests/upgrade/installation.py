@@ -48,6 +48,7 @@ OWN_SETTINGS = {
         "Kyberware__RateLimits__LinkCreatePerMinute": "600",
         "Kyberware__RateLimits__ReadPerMinute": "6000",
         "Kyberware__RateLimits__WritePerMinute": "6000",
+        "Kyberware__Abuse__ReportsPerHourPerIp": "100",
     },
     "edge": {
         # The visitor of this test opens a short link ten times in a second, and some short links of the data answer 404.
@@ -57,6 +58,10 @@ OWN_SETTINGS = {
     },
 }
 
+
+# A setting of `deploy/docker-compose.yml` that a release does not take from its variable of `deploy/.env` anymore, on purpose:
+# "<setting> <variable>", and where the changelog says what the operator must do.
+REMOVED_VARIABLES: dict[str, str] = {}
 
 # As the superuser of the server. One line for each row, with | between the values.
 PSQL = ("psql", "-d", "kyberware", "-v", "ON_ERROR_STOP=1", "-qAtF", "|", "-f", "-", "-U")
@@ -136,6 +141,17 @@ def tree_version() -> str:
     prefix = re.search(r"<VersionPrefix>([^<]+)", props)[1]
     suffix = re.search(r"<VersionSuffix>([^<]*)", props)
     return f"{prefix}-{suffix[1]}" if suffix and suffix[1] else prefix
+
+
+def variables(compose_file: str) -> set[str]:
+    """Each setting of a Compose file with a variable of `deploy/.env` that gives its value: "<setting> <variable>"."""
+    found, setting = set(), ""
+    for line in compose_file.splitlines():
+        if not line.lstrip().startswith("#"):
+            name = re.match(r" *([\w-]+):", line)  # an item of a list belongs to the name above it
+            setting = name[1] if name else setting
+            found |= {f"{setting} {variable}" for variable in re.findall(r"(?<!\$)\$\{(\w+)", line)}
+    return found
 
 
 def random_text(length: int) -> str:
@@ -518,6 +534,15 @@ class Compose(Installation):
         )
 
     def upgrade(self, readme: Readme, release: str) -> None:
+        file = self.deploy / "docker-compose.yml"
+
+        def take_compose_file(_: Step) -> None:
+            before = variables(file.read_text(encoding="utf-8"))
+            self._take_compose_file(release)
+            lost = before - variables(file.read_text(encoding="utf-8")) - set(REMOVED_VARIABLES)
+            if lost:  # the service then uses the default value, and nobody sees an error
+                raise CommandFailed(f"these settings do not use their variable of deploy/.env anymore: {', '.join(sorted(lost))}")
+
         def set_version(step: Step) -> None:
             self.set_value("KYBERWARE_VERSION", release)
             output = self.command(step.command("docker compose config"))
@@ -530,7 +555,7 @@ class Compose(Installation):
             [
                 ("If you changed `deploy/docker-compose.yml`", lambda _: self._write_override_file()),
                 ("Back up the database and the secrets", lambda _: self.back_up(readme)),
-                ("Replace `deploy/docker-compose.yml`", lambda _: self._take_compose_file(release)),
+                ("Replace `deploy/docker-compose.yml`", take_compose_file),
                 ("In `deploy/.env`, set `KYBERWARE_VERSION`", set_version),
                 ("Run `docker compose pull`", lambda step: self._pull(step.command("docker compose pull"), release)),
                 ("Make sure that no backup", lambda _: self._no_backup_runs()),
