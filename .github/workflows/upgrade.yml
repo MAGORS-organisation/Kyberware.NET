@@ -1,10 +1,11 @@
-# Upgrade — an installation of each of the last releases, with test data, goes to this version, back, and here again.
+# Upgrade — an installation of each of the last releases, with test data, goes to this version, back, and here again. One from
+# before 1.0.0-b1 then gets a database role for each service, and goes back one more time.
 #
 #   plan      which releases (the newest three of CHANGELOG.md), and which version
 #   build     both images and the kyberware CLI for Linux, from this commit. Not for a release: it has them already
 #   compose   one job for each release: deploy/docker-compose.yml with PostgreSQL 19, and the CLI clients of both versions.
-#             The job of the newest release also restores its backup. One more job has only the first start of this version,
-#             with the same data and checks
+#             One more job has only the first start of this version, with a database role for each service, and with the same
+#             data and checks. This job and the one of the newest release also restore their backup
 #   helm      the published chart of the newest release, in a kind cluster with two edge and two control pods, and with
 #             PostgreSQL 16, the oldest version that README.md permits
 #   size      each migration since 1.0.0-a1 on 1 million short links and 5 million clicks
@@ -176,7 +177,7 @@ jobs:
       # Empty for this commit: --to means that the images are in the registry. The job `build` made the ones of this commit.
       TO: ${{ inputs.version }}
       RELEASE: ${{ matrix.release }}
-      RESTORE: ${{ matrix.release == needs.plan.outputs.newest && '--restore' || '' }}
+      RESTORE: ${{ (matrix.release == needs.plan.outputs.newest || matrix.release == needs.plan.outputs.version) && '--restore' || '' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
