@@ -8,7 +8,8 @@ License: MIT. Version `1.0.0-a3`, an alpha.
 [Kyberware](../../README.md) is a self-hosted engine for deep links and attribution. It makes short links on your own
 domain, for example `https://go.example.com/aB3xK9pQ`. The SDK connects your app with these links:
 
-- **Deep link:** a short link opens the installed app. The SDK reports this, and it gives your app the path of the screen.
+- **Deep link:** a short link opens the installed app. The SDK reports this, and it gives your app the path of the
+  screen.
 - **Deferred deep link:** a user without the app opens a short link and installs the app. The SDK then finds the short
   link, and your app can open the same screen. On Android, the SDK uses the install referrer of Google Play.
 - **Events:** your app reports sessions, conversions, and events of its own. The SDK sends them in batches.
@@ -29,14 +30,14 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 
 - **Custom domain:** the host of your short links, for example `go.example.com`. It must have a publicly trusted
   certificate. Without one, Android does not open your app with a short link.
-- **Endpoint:** the host that sends `/v1/*` to the control plane, for example `https://go.example.com`. With Docker Compose
-  and with the default values of the Helm chart, it is the custom domain. With `values-production.yaml`, it is
+- **Endpoint:** the host that sends `/v1/*` to the control plane, for example `https://go.example.com`. With Docker
+  Compose and with the default values of the Helm chart, it is the custom domain. With `values-production.yaml`, it is
   `ingress.controlHost`.
-- **Access:** the [CLI client](../../docs/cli.md) and an API key with the role `admin`. If you do not have them, give the
-  steps below to the administrator of Kyberware.
+- **Access:** the [CLI client](../../docs/cli.md) and an API key with the role `admin`. If you do not have them, give
+  the steps below to the administrator of Kyberware.
 
-The endpoint must start with `https://`. Only `localhost` and `10.0.2.2` permit `http://`. `10.0.2.2` is the address of your
-computer in the emulator. For `http://`, your app also needs a network security configuration, as the
+The endpoint must start with `https://`. Only `localhost` and `10.0.2.2` permit `http://`. `10.0.2.2` is the address of
+your computer in the emulator. For `http://`, your app also needs a network security configuration, as the
 [sample app](sample) has it for debug builds.
 
 ### Prepare Kyberware
@@ -48,8 +49,8 @@ computer in the emulator. For `http://`, your app also needs a network security 
 3. Create an SDK key: `kyberware apps sdk-keys create android:<package>`. Kyberware shows the key only one time.
 4. If you need deferred deep links, run `kyberware workspace edit --consent-mode full`. This command needs the role
    `owner`, and it changes the consent mode for all apps of the tenant.
-5. **Verification:** Run `kyberware domains verify <host>`. The check `Android file` must say that the association file is
-   present. With this file (`/.well-known/assetlinks.json`), your domain permits your app to open its links.
+5. **Verification:** Run `kyberware domains verify <host>`. The check `Android file` must say that the association file
+   is present. With this file (`/.well-known/assetlinks.json`), your domain permits your app to open its links.
 
 ## Install
 
@@ -110,14 +111,15 @@ repository. The archive also has the sources and the documentation.
 
 ## Start the SDK
 
-`Kyberware.initialize()` starts the SDK. Call it in your `Application` class, because the SDK can then also report the short
-link that starts the app.
+`Kyberware.initialize()` starts the SDK. Call it in your `Application` class, because the SDK can then also report the
+short link that starts the app.
 
-> **WARNING — Credential Security:** Each person can read a key in an app. With an API key (`kyberware_…`), this person has
-> access to your tenant. Use only an SDK key (`kybsdk_…`) in the app.
+> **WARNING — Credential Security:** Each person can read a key in an app. With an API key (`kyberware_…`), this person
+> has access to your tenant. Use only an SDK key (`kybsdk_…`) in the app.
 
-> **CAUTION — Installation ID Without a Consent:** `initialize()` stores a random installation ID on the device, also after
-> a refusal. If you need a consent for this ID, read [Start Only After a Consent](#start-only-after-a-consent) first.
+> **CAUTION — Installation ID Without a Consent:** `initialize()` stores a random installation ID on the device, also
+> after a refusal. If you need a consent for this ID, read [Start Only After a Consent](#start-only-after-a-consent)
+> first.
 
 1. Call `Kyberware.initialize()` in your `Application` class:
 
@@ -147,9 +149,9 @@ In Java, use `KyberwareConfig.builder()`, and give a `KyberwareCallback` to `res
 
 ## Deep Links
 
-When the app is on the device, Android opens it directly with the short link. Kyberware gets no request, so only the SDK can
-report this. The address of a short link does not name a screen. Thus your app asks the control plane for the path of the
-screen with `resolveLink()`. This works in each consent mode, also without a consent of the user.
+When the app is on the device, Android opens it directly with the short link. Kyberware gets no request, so only the SDK
+can report this. The address of a short link does not name a screen. Thus your app asks the control plane for the path
+of the screen with `resolveLink()`. This works in each consent mode, also without a consent of the user.
 
 1. Declare your custom domain in the activity that opens the links, in `AndroidManifest.xml`:
 
@@ -165,8 +167,8 @@ screen with `resolveLink()`. This works in each consent mode, also without a con
    </activity>
    ```
 
-   > **WARNING — Untrusted Links:** Each web page and each app can open your app with a link of its own. Open a screen only
-   > when a list of your own has its path, for example a `DeepLinkAllowlist`.
+   > **WARNING — Untrusted Links:** Each web page and each app can open your app with a link of its own. Open a screen
+   > only when a list of your own has its path, for example a `DeepLinkAllowlist`.
 
 2. Give each intent of this activity to the SDK, and open the screen:
 
@@ -212,12 +214,12 @@ The SDK reports each intent one time, also when your app gives it to `handleInte
 
 ## Deferred Deep Links
 
-A match is the connection between an installation and an earlier click on a short link. `resolve()` asks the control plane
-for it. The answer has a match only when all of these are true:
+A match is the connection between an installation and an earlier click on a short link. `resolve()` asks the control
+plane for it. The answer has a match only when all of these are true:
 
 - The consent mode of the tenant is `full`, and your custom domain has no stricter consent mode.
-- The user gave the attribution consent for the click. The interstitial, the page before Google Play, asks for it. A short
-  link has this page when its routing rule for Android is `app_or_store`.
+- The user gave the attribution consent for the click. The interstitial, the page before Google Play, asks for it. A
+  short link has this page when its routing rule for Android is `app_or_store`.
 - The user gave the attribution consent in your app, and your app gave it to the SDK
   ([Consent and Privacy](#consent-and-privacy)).
 
@@ -243,22 +245,22 @@ In each other case, the answer has no match, and your app starts as usual.
 3. If your app must act only one time on a match, also store a note of your own. The [sample app](sample) shows this.
 4. **Verification:** Do the [test of a deferred deep link](#test-a-deferred-deep-link).
 
-The SDK stores the answer, and each later `resolve()` gives it again. Without the check of `cachedLink`, your app opens the
-same screen at each start. The note of step 3 is for a different case: the user withdraws the attribution consent and agrees
-again. `resolve()` then gives the match one more time, and `cachedLink` is `null` before it. Do not use the note alone: after
-an update from an older SDK, the match is on the device, but there is no note.
+The SDK stores the answer, and each later `resolve()` gives it again. Without the check of `cachedLink`, your app opens
+the same screen at each start. The note of step 3 is for a different case: the user withdraws the attribution consent
+and agrees again. `resolve()` then gives the match one more time, and `cachedLink` is `null` before it. Do not use the
+note alone: after an update from an older SDK, the match is on the device, but there is no note.
 
 There are more methods for a match:
 
-- **Login:** when the user signs in, call `Kyberware.resolve(ResolveOptions.loginKey(key))`. This finds the click when your
-  website recorded a [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the account
-  from your server. Never use an e-mail address or a user ID.
+- **Login:** when the user signs in, call `Kyberware.resolve(ResolveOptions.loginKey(key))`. This finds the click when
+  your website recorded a [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the
+  account from your server. Never use an e-mail address or a user ID.
 - **Claim code:** a page of your own can show a claim code. When the user types it into the app, call
   `Kyberware.resolve(ResolveOptions.claimCode(code))`.
-- **Probabilistic match:** this method compares the language, the screen size, the UTC offset, and the device model. It is a
-  guess, so `isDeterministic` is `false`. It is off by default. To use it, set `probabilisticSignals(true)`. The
-  administrator must also switch it on in the control plane (`Kyberware:Attribution:Probabilistic:Enabled` and
-  `Kyberware:Attribution:Strategies`).
+- **Probabilistic match:** the control plane compares the language, the screen size, the UTC offset, and the device
+  model with the last clicks. This is a guess, so `isDeterministic` is `false`. The method is off by default. To use it,
+  set `probabilisticSignals(true)`. The administrator must also switch it on in the control plane
+  (`Kyberware:Attribution:Probabilistic:Enabled` and `Kyberware:Attribution:Strategies`).
 
 ## Events
 
@@ -272,15 +274,16 @@ The SDK sends the first two events itself. Your app sends the others:
 | `conversion` | The user does something that you count, for example a purchase. | `Kyberware.track(KyberwareEvent.conversion("purchase", 24.9, "EUR"))` |
 | `custom` | An event of your own. | `Kyberware.track(KyberwareEvent.custom("search", mapOf("category" to "shoes")))` |
 
-> **CAUTION — Personal Data:** The control plane stores the name and the properties of an event without a change. Do not put
-> personal data into them.
+> **CAUTION — Personal Data:** The control plane stores the name and the properties of an event without a change. Do not
+> put personal data into them.
 
 - **Consent:** without the analytics consent, the SDK drops each event except `link_open`.
-  `requireAnalyticsConsentForEvents(false)` in the configuration switches this rule off. Do this only if you do not need the
-  consent for your events.
-- **Delivery:** the SDK sends the events some seconds later. Without a network, it keeps up to 500 events for up to 30 days.
-- **Limit:** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the other events
-  later.
+  `requireAnalyticsConsentForEvents(false)` in the configuration switches this rule off. Do this only if you do not need
+  the consent for your events.
+- **Delivery:** the SDK sends the events some seconds later. Without a network, it keeps up to 500 events for up to 30
+  days.
+- **Limit:** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the other
+  events later.
 - **Wrong values:** `KyberwareEvent` throws an `IllegalArgumentException`, for example for an empty name.
 
 ## Consent and Privacy
@@ -290,8 +293,8 @@ The SDK never asks the user. Your app asks for two consents, and it gives each d
 - **Attribution consent:** Kyberware can connect the installation with an earlier click on a short link.
 - **Analytics consent:** the SDK can store and send the events of your app.
 
-Without a decision, the SDK works as after a refusal. [docs/sdk-consent.md](../../docs/sdk-consent.md) has the rules of all
-SDKs, and what the control plane stores.
+Without a decision, the SDK works as after a refusal. [docs/sdk-consent.md](../../docs/sdk-consent.md) has the rules of
+all SDKs, and what the control plane stores.
 
 1. Give the decision of the user to the SDK:
 
@@ -301,7 +304,8 @@ SDKs, and what the control plane stores.
 
 2. If the user gave the attribution consent, call `resolve()` again.
 3. Add a setting to your app with which the user can withdraw each consent.
-4. Give each withdrawal to `setConsent()` too. When this call returns, the data of this consent is not on the device anymore.
+4. Give each withdrawal to `setConsent()` too. When this call returns, the data of this consent is not on the device
+   anymore.
 5. **Verification:** Do the [test of a withdrawal](#test-the-events-and-a-withdrawal).
 
 ### What the SDK Stores and Sends
@@ -324,19 +328,19 @@ The SDK sends this data to the control plane:
 | `resolveLink()` | The short link without its query, the installation ID, the platform, and the version of the app |
 | Events | The events, the installation ID, the platform, and the version of the app |
 
-`link_open` has the short link without its query. The SDK sends it also after a refusal, because it measures your own short
-link and not the user.
+`link_open` has the short link without its query. The SDK sends it also after a refusal, because it measures your own
+short link and not the user.
 
 ### Start Only After a Consent
 
 Do these steps only if you need a consent for the installation ID or for `link_open`:
 
 1. Call `Kyberware.initialize()` only after the user agrees. Until then, the SDK stores nothing and sends nothing.
-2. After `initialize()`, give the intent that started the app to the SDK, as in [Deep Links](#deep-links). The SDK then reports
-   the short link and finds its screen.
+2. After `initialize()`, give the intent that started the app to the SDK, as in [Deep Links](#deep-links). The SDK then
+   reports the short link and finds its screen.
 
-   > **WARNING — Lost Installation ID:** Step 4 deletes the installation ID. Without the ID, nobody can erase the data of this
-   > installation in the control plane. Do step 3 first.
+   > **WARNING — Lost Installation ID:** Step 4 deletes the installation ID. Without the ID, nobody can erase the data
+   > of this installation in the control plane. Do step 3 first.
 
 3. When the user withdraws this consent, send `Kyberware.installId` to your server for the
    [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
@@ -351,8 +355,8 @@ While the SDK does not run, its functions work like this:
 | `handleIntent()` | Returns `null`. Read `intent.data` yourself, and check it with a `DeepLinkAllowlist`. | Returns a link of your `linkHosts`, but does not report it |
 | `resolve()`, `resolveLink()`, `setConsent()`, `installId`, `shared` | Throws `KyberwareException.Configuration` | Throws `KyberwareException.Configuration` |
 
-A callback gets this exception too. A `KyberwareClient` from before `deleteLocalData()` stays closed. Use the one that the
-next `initialize()` returns.
+A callback gets this exception too. A `KyberwareClient` from before `deleteLocalData()` stays closed. Use the one that
+the next `initialize()` returns.
 
 ## Verify on a Device
 
@@ -370,13 +374,14 @@ Use the package name of your app, and a path that your allowlist permits.
 1. Install the app on the device.
 2. Wait for 20 seconds or more. Android reads the association file during this time.
 3. Run `adb shell pm get-app-links <package>`. Your custom domain must have the state `verified`.
-4. Run `adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d <short link>`. The app must
-   open the correct screen.
+4. Run `adb shell am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d <short link>`. The app
+   must open the correct screen.
 5. **Verification:** Run `adb logcat -d -s Kyberware`. The output must have a line with `link_open reported for host`.
 
 ### Test a Deferred Deep Link
 
-Google Play gives the install referrer only to an app from Google Play. Thus this test needs a version of your app there.
+Google Play gives the install referrer only to an app from Google Play. Thus this test needs a version of your app
+there.
 
 1. Remove the app from the device.
 2. Open the short link in the browser of the device. The interstitial must open.
@@ -397,8 +402,8 @@ Google Play gives the install referrer only to an app from Google Play. Thus thi
 
 ## Troubleshooting
 
-`resolve()` and `resolveLink()` throw a `KyberwareException`. If `isRetriable` is `true`, the same call can work later. The log
-has the tag `Kyberware`.
+`resolve()` and `resolveLink()` throw a `KyberwareException`. If `isRetriable` is `true`, the same call can work later.
+The log has the tag `Kyberware`.
 
 | Symptom | Cause | Remedy |
 |---|---|---|
@@ -419,12 +424,12 @@ has the tag `Kyberware`.
 
 ## Remove the SDK
 
-1. Release a version of your app that calls `Kyberware.deleteLocalData(context)` at its start, and not `initialize()`. It
-   deletes the data of the SDK on the devices of your users.
+1. Release a version of your app that calls `Kyberware.deleteLocalData(context)` at its start, and not `initialize()`.
+   It deletes the data of the SDK on the devices of your users.
 2. In a later version, remove the calls, the library, the folder `libs/kyberware`, and the `intent-filter`.
 
-   > **WARNING — Old App Versions:** After step 3, each version of your app with this SDK key gets HTTP `401`, and it opens no
-   > screen from a short link. You cannot undo this. Wait until your users have the new version.
+   > **WARNING — Old App Versions:** After step 3, each version of your app with this SDK key gets HTTP `401`, and it
+   > opens no screen from a short link. You cannot undo this. Wait until your users have the new version.
 
 3. Revoke the SDK key: `kyberware apps sdk-keys revoke <app> <key>`.
 
@@ -443,5 +448,6 @@ You need JDK 17, the Android SDK (`ANDROID_HOME`), and Gradle 9.9.4, the version
 gradle --no-daemon :kyberware-sdk:assembleRelease :kyberware-sdk:testDebugUnitTest :sample:assembleDebug
 ```
 
-`gradle :kyberware-sdk:publishReleasePublicationToFolderRepository` writes the library to `kyberware-sdk/build/maven`, in the
-layout of a Maven repository. The folder [consumer](consumer) has an app that uses each public name of this library.
+`gradle :kyberware-sdk:publishReleasePublicationToFolderRepository` writes the library to `kyberware-sdk/build/maven`,
+in the layout of a Maven repository. The folder [consumer](consumer) has an app that uses each public name of this
+library.

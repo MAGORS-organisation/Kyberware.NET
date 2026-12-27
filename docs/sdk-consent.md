@@ -4,16 +4,16 @@
 **Purpose:** this file says what the SDKs store, send, and delete when the user gives or withdraws a consent. The rules
 are the same for the Web SDK, the Android SDK, and the iOS SDK. Section 4 gives the differences.
 
-On a website, the user is the visitor, the installation is the browser, and each page load is a start of the SDK. The guides
-of the [Web SDK](../sdk/web/README.md), the [Android SDK](../sdk/android/README.md), and the
+On a website, the user is the visitor, the installation is the browser, and each page load is a start of the SDK. The
+guides of the [Web SDK](../sdk/web/README.md), the [Android SDK](../sdk/android/README.md), and the
 [iOS SDK](../sdk/ios/README.md) say how to give a decision to the SDK.
 
 ---
 
 ## 1. The Two Consents
 
-- **Attribution consent:** Kyberware can connect the installation with an earlier click on a short link. `resolve()` can then
-  give a match.
+- **Attribution consent:** Kyberware can connect the installation with an earlier click on a short link. `resolve()` can
+  then give a match.
 - **Analytics consent:** the SDK can store and send the events of your app or page.
 
 The SDK never asks the user. Both consents are `false` until you give the decision of the user to the SDK:
@@ -22,47 +22,48 @@ The SDK never asks the user. Both consents are `false` until you give the decisi
   configuration.
 - **In the configuration:** the SDK does not store the decision, so give it at each start.
 
-If the SDK cannot store a withdrawal, for example because the storage of the device is full, it deletes the stored decision.
-The next start then uses the configuration. Thus set a consent in the configuration only when the user gave it.
+If the SDK cannot store a withdrawal, for example because the storage of the device is full, it deletes the stored
+decision. The next start then uses the configuration. Thus set a consent in the configuration only when the user gave
+it.
 
-iOS can start an app before the first unlock of the device. Nobody can read the stored decision then, and the iOS SDK permits
-nothing until the unlock.
+iOS can start an app before the first unlock of the device. Nobody can read the stored decision then, and the iOS SDK
+permits nothing until the unlock.
 
 ## 2. Rules for the Attribution Consent
 
 After a withdrawal, the SDK works as for a user that never agreed.
 
-1. **No match without the consent:** `resolve()` answers without a match, also when the control plane has one. The SDK stores
-   no match. The answer is not final (`expiresIn` is not zero), because the user can agree later.
-2. **No evidence without the consent:** the SDK sends no install referrer, claim code, login key, device signals, or login
-   hint.
-3. **Withdrawal:** the SDK deletes the stored match and the install referrer before `setConsent()` returns. The Web SDK also
-   deletes the installation ID and each stored answer.
+1. **No match without the consent:** `resolve()` answers without a match, also when the control plane has one. The SDK
+   stores no match. The answer is not final (`expiresIn` is not zero), because the user can agree later.
+2. **No evidence without the consent:** the SDK sends no install referrer, claim code, login key, device signals, or
+   login hint.
+3. **Withdrawal:** the SDK deletes the stored match and the install referrer before `setConsent()` returns. The Web SDK
+   also deletes the installation ID and each stored answer.
 4. **Change during a request:** the user can give or withdraw the consent while `resolve()` waits for the control plane.
    `resolve()` then answers without a match, and the SDK does not store the answer. Call it again after the user agrees.
-5. **Start without the consent:** the SDK also deletes the data of rule 3 at its start. Thus the rules also apply when you
-   give the decision only in the configuration.
-6. **Consent after a refusal or a withdrawal:** an answer from a time without the consent does not count anymore. The next
-   `resolve()` asks the control plane, and the SDK stores the new answer. The control plane keeps a match until you erase it.
-   Thus an app gets the same match one more time after a withdrawal and a new consent. A page does not (section 4). If your
-   app must act only one time on a match, keep a note of your own. The note needs no click identifier, so it can stay after a
-   withdrawal.
+5. **Start without the consent:** the SDK also deletes the data of rule 3 at its start. Thus the rules also apply when
+   you give the decision only in the configuration.
+6. **Consent after a refusal or a withdrawal:** an answer from a time without the consent does not count anymore. The
+   next `resolve()` asks the control plane, and the SDK stores the new answer. The control plane keeps a match until you
+   erase it. Thus an app gets the same match one more time after a withdrawal and a new consent. A page does not
+   (section 4). If your app must act only one time on a match, keep a note of your own. The note needs no click
+   identifier, so it can stay after a withdrawal.
 
-`resolveLink()` in the Android SDK and the iOS SDK is not part of these rules. It asks the control plane which screen a short
-link opens, and it sends the installation ID. The SDK and the control plane do not store the answer.
+`resolveLink()` in the Android SDK and the iOS SDK is not part of these rules. It asks the control plane which screen a
+short link opens, and it sends the installation ID. The SDK and the control plane do not store the answer.
 
 ## 3. Rules for the Analytics Consent
 
-7. **Events:** without the consent, the SDK drops each event and does not keep it for later. A withdrawal deletes the events
-   that wait, before `setConsent()` returns. A start without the consent deletes them too. The SDK cannot stop a request that
-   is on its way.
+7. **Events:** without the consent, the SDK drops each event and does not keep it for later. A withdrawal deletes the
+   events that wait, before `setConsent()` returns. A start without the consent deletes them too. The SDK cannot stop a
+   request that is on its way.
 8. **Independence:** the withdrawal of one consent does not delete the data of the other one.
 
 An app can switch rule 7 off: `requireAnalyticsConsentForEvents(false)` in the Android SDK, and
 `gateEventsOnAnalyticsConsent: false` in the iOS SDK. Do this only if you do not need the consent for your events.
 
-The Android SDK and the iOS SDK send the event `first_open` one time for each installation. If a withdrawal deletes this event,
-the SDK does not send it later. In these cases, the SDK can send it a second time:
+The Android SDK and the iOS SDK send the event `first_open` one time for each installation. If a withdrawal deletes this
+event, the SDK does not send it later. In these cases, the SDK can send it a second time:
 
 - The SDK could not store that it sent the event, for example because the storage of the device was full.
 - An iOS app calls `configure(_:)` again while the first request runs.
@@ -80,53 +81,55 @@ the SDK does not send it later. In these cases, the SDK can send it a second tim
 | What you must do for this | Use `setConsent()`. If you give the decision only in the configuration, load the page again when the event `pageshow` has `persisted: true`. | Start the Android SDK only in the main process. Give an app extension its own `storageNamespace`, and pass each decision to the app and to the extension. |
 | Deletion of all data | Withdraw both consents. The decision stays, and the note that the visitor closed the smart banner. They have no identifier. | Call `Kyberware.deleteLocalData()`. It stops the SDK, and it deletes the installation ID, the decision, and all other data of the SDK on the device. |
 
-If you need a consent for the installation ID, start the Android SDK or the iOS SDK only after the user agrees. When the user
-withdraws this consent, call `deleteLocalData()`, and do not start the SDK again. The guides describe this.
+If you need a consent for the installation ID, start the Android SDK or the iOS SDK only after the user agrees. When the
+user withdraws this consent, call `deleteLocalData()`, and do not start the SDK again. The guides describe this.
 
 ## 5. Data in the Control Plane
 
-The consent mode of the tenant decides what the control plane stores, and if it makes a match. It does not limit what the SDK
-sends. A custom domain can have a stricter consent mode than its tenant.
+The consent mode of the tenant decides what the control plane stores, and if it makes a match. It does not limit what
+the SDK sends. A custom domain can have a stricter consent mode than its tenant.
 
 | Consent mode | Data of the SDK in the control plane |
 | :--- | :--- |
 | `off` | None in the database. The rate limits keep the installation ID and the network of the request, for one hour at most by default. |
 | `aggregate_only` (default) | The installation ID, the platform, the version of the app, the time of the first request, and the events. After a `link_open`, also which short link opened the app. |
-| `full` | The same as in `aggregate_only`. With the attribution consent, also the match, the install referrer, and a hash of the login key. |
+| `full` | The same as in `aggregate_only`. With the attribution consent, also the match, the install referrer, and each login hint. The control plane stores only a hash of a login key. |
 
-If only the custom domain has the consent mode `off`, the control plane does not store a `link_open` with a URL on this domain.
-[Privacy and Data Lifecycle](../README.md#privacy-and-data-lifecycle) says how long the control plane keeps the data.
+If only the custom domain has the consent mode `off`, the control plane does not store a `link_open` with a URL on this
+domain. [Privacy and Data Lifecycle](../README.md#privacy-and-data-lifecycle) says how long the control plane keeps the
+data.
 
 ### Erase the Data of an Installation
 
-A withdrawal deletes nothing in the control plane. The SDK cannot delete data there, because each person can read the SDK key in
-an app or a page. Your server erases the data.
+A withdrawal deletes nothing in the control plane. The SDK cannot delete data there, because each person can read the
+SDK key in an app or a page. Your server erases the data.
 
-**Prerequisites:** a server of your own, and an API key with the role `owner`. If the key has scopes, it needs `keys:write`.
+**Prerequisites:** a server of your own, and an API key with the role `owner`. If the key has scopes, it needs
+`keys:write`.
 
 1. Read the installation ID in the app or the page. Use `getInstallId()` in the Web SDK, and `installId` in the others.
 2. Send the installation ID to your server.
 
-   > **CAUTION — Lost Installation ID:** Step 3 deletes the installation ID on the device. Without the ID, nobody can find the
-   > data in the control plane. Do step 2 first.
+   > **CAUTION — Lost Installation ID:** Step 3 deletes the installation ID on the device. Without the ID, nobody can
+   > find the data in the control plane. Do step 2 first.
 
 3. In an app, call `deleteLocalData()`. In a page, withdraw both consents. If you do not do this, the SDK sends the
    installation ID again, and the control plane stores it again.
 
-   > **WARNING — Irreversible Data Loss:** Step 4 deletes the installation, its matches, and its events. You cannot get them
-   > back. Compare the installation ID with the request of the user first.
+   > **WARNING — Irreversible Data Loss:** Step 4 deletes the installation, its matches, and its events. You cannot get
+   > them back. Compare the installation ID with the request of the user first.
 
 4. On your server, call `DELETE /api/v1/privacy/installs/{install_id}` with the API key. The CLI client has the command
    [`privacy erase`](cli.md#privacy) for this.
-5. **Verification:** Send the same request again. `erased_installs`, `erased_attributions`, and `erased_sdk_events` in the answer
-   must be `0`.
+5. **Verification:** Send the same request again. `erased_installs`, `erased_attributions`, and `erased_sdk_events` in
+   the answer must be `0`.
 
 ## 6. Older SDKs
 
-From `1.0.0-b1` on, `POST /v1/resolve` gives a stored match only to a request with the attribution consent. Thus an SDK of
-`1.0.0-a1` to `1.0.0-a3` also gets no match from the control plane after a withdrawal. But the match can still be on the device.
-Only an update of the SDK in the app deletes it:
+From `1.0.0-b1` on, `POST /v1/resolve` gives a stored match only to a request with the attribution consent. Thus an SDK
+of `1.0.0-a1` to `1.0.0-a3` also gets no match from the control plane after a withdrawal. But the match can still be on
+the device. Only an update of the SDK in the app deletes it:
 
 - **Android SDK of `1.0.0-a1` to `1.0.0-a3`:** it keeps the match after each withdrawal.
-- **iOS SDK of `1.0.0-a1` to `1.0.0-a3`:** it keeps the match when the app gives the decision only in the configuration. It
-  deletes the match when the app gives the withdrawal to `setConsent(_:)` or `updateConsent(_:)`.
+- **iOS SDK of `1.0.0-a1` to `1.0.0-a3`:** it keeps the match when the app gives the decision only in the configuration.
+  It deletes the match when the app gives the withdrawal to `setConsent(_:)` or `updateConsent(_:)`.

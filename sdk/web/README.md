@@ -6,12 +6,12 @@
 License: MIT. Version `1.0.0-a3`, an alpha.
 
 [Kyberware](https://github.com/MAGORS-organisation/Kyberware.NET#readme) is a self-hosted engine for deep links and
-attribution. It makes short links on your own domain, for example `https://go.example.com/aB3xK9pQ`. The SDK connects your
-website with these links:
+attribution. It makes short links on your own domain, for example `https://go.example.com/aB3xK9pQ`. The SDK connects
+your website with these links:
 
 - **Deep link:** a smart banner on your page opens your app. If the app is not on the phone, the visitor can install it.
-- **Deferred deep link:** the SDK finds the short link that brought a visitor to your page. It can also record a login hint.
-  With this hint, your app finds the short link after its installation.
+- **Deferred deep link:** the SDK finds the short link that brought a visitor to your page. It can also record a login
+  hint. With this hint, your app finds the short link when the visitor installs the app later.
 - **Events:** your page reports sessions, conversions, and events of its own. The SDK sends them in batches.
 
 The SDK sends its requests to the control plane, the part of Kyberware with the API. The
@@ -29,27 +29,29 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 
 **Your Kyberware installation:**
 
-- **Endpoint:** the host that sends `/v1/*` to the control plane, for example `https://go.example.com`. With Docker Compose
-  and with the default values of the Helm chart, it is the custom domain of your short links. With `values-production.yaml`,
-  it is `ingress.controlHost`.
-- **Access:** the [CLI client](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/cli.md) and an API key
-  with the role `admin`. If you do not have them, give the steps below to the administrator of Kyberware.
+- **Endpoint:** the host that sends `/v1/*` to the control plane, for example `https://go.example.com`. With Docker
+  Compose and with the default values of the Helm chart, it is the custom domain of your short links. With
+  `values-production.yaml`, it is `ingress.controlHost`.
+- **Access:** the [CLI client](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/cli.md) and an API
+  key with the role `admin`. If you do not have them, give the steps below to the administrator of Kyberware.
 
 The endpoint must start with `https://`. Only `localhost` permits `http://`. For a different test host, set
 `allowInsecureHttp: true`.
 
 ### Prepare Kyberware
 
-1. Find the app that belongs to your website: `kyberware apps list`. Each SDK key belongs to an iOS app or an Android app. The
-   statistics count the installations and the events of your website for this app.
-2. Create an SDK key of its own for the website: `kyberware apps sdk-keys create <app>`. Kyberware shows the key only one time.
-3. If you need deferred deep links, run `kyberware workspace edit --consent-mode full`. This command needs the role `owner`,
-   and it changes the consent mode for all apps of the tenant.
+1. Find the app that belongs to your website: `kyberware apps list`. Each SDK key belongs to an iOS app or an Android
+   app. The statistics count the installations and the events of your website for this app.
+2. Create an SDK key of its own for the website: `kyberware apps sdk-keys create <app>`. Kyberware shows the key only
+   one time.
+3. If you need deferred deep links, run `kyberware workspace edit --consent-mode full`. This command needs the role
+   `owner`, and it changes the consent mode for all apps of the tenant.
 4. **Verification:** Run `kyberware apps sdk-keys list <app>`. The list must have the new key.
 
 A website needs no association file. For the smart banner, your app must open short links. The guides of the
-[Android SDK](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/sdk/android/README.md#deep-links) and of the
-[iOS SDK](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/sdk/ios/README.md#deep-links) describe this.
+[Android SDK](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/sdk/android/README.md#deep-links) and of
+the [iOS SDK](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/sdk/ios/README.md#deep-links) describe
+this.
 
 ## Install
 
@@ -62,7 +64,8 @@ The package is not on npm yet. Each release from `1.0.0-b1` on has it as a file.
    ```
 
 2. Check the signature of the package, as
-   [SECURITY.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/SECURITY.md#verifying-releases) describes.
+   [SECURITY.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/SECURITY.md#verifying-releases)
+   describes.
 
 **With a bundler,** continue with these steps:
 
@@ -91,8 +94,8 @@ The package is not on npm yet. Each release from `1.0.0-b1` on has it as a file.
 
 The SDK sends nothing to Kyberware before the visitor gives a consent.
 
-> **WARNING — Credential Security:** Each person can read a key in a page. With an API key (`kyberware_…`), this person has
-> access to your tenant. Use only an SDK key (`kybsdk_…`) in the page.
+> **WARNING — Credential Security:** Each person can read a key in a page. With an API key (`kyberware_…`), this person
+> has access to your tenant. Use only an SDK key (`kybsdk_…`) in the page.
 
 1. Create the client in a module of your site:
 
@@ -120,8 +123,8 @@ The SDK sends nothing to Kyberware before the visitor gives a consent.
 
 ## Deep Links
 
-On a phone, the smart banner opens your app from your page. Its button is a short link. If the app is not on the phone, the
-short link leads to the app store.
+On a phone, the smart banner opens your app from your page. Its button is a short link. If the app is not on the phone,
+the short link leads to the app store.
 
 1. Create a short link that opens your app. This command needs an API key with the role `editor`:
 
@@ -146,23 +149,25 @@ short link leads to the app store.
 - The smart banner is only for iOS and Android. After the visitor closes it, it does not open again for 7 days. The type
   `SmartBannerOptions` has options for this, and for the texts and the colors.
 - `iconUrl` must start with `https://`. The browser loads the icon also without a consent.
-- If the visitor gave both consents on your page, add `?dl_consent=all` to `openUrl`. The interstitial, the page before the
-  app store, then does not ask for the consent again.
+- If the visitor gave both consents on your page, add `?dl_consent=all` to `openUrl`. The interstitial, the page before
+  the app store, then does not ask for the consent again.
 
 ## Deferred Deep Links
 
 ### Find the Short Link of a Visitor
 
-A match is the connection between an installation and an earlier click on a short link. On a website, the installation is the
-browser of the visitor. `resolve()` asks the control plane for the match. The answer has one only when all of these are true:
+A match is the connection between an installation and an earlier click on a short link. On a website, the installation
+is the browser of the visitor. `resolve()` asks the control plane for the match. The answer has one only when all of
+these are true:
 
 - The consent mode of the tenant is `full`, and the custom domain of the short link has no stricter consent mode.
-- The visitor gave the attribution consent for the click. A short link that goes directly to a web page does not ask for it. In
-  this case, add `?dl_consent=all` to the short link, but only for a visitor who gave both consents before.
+- The visitor gave the attribution consent for the click. A short link that goes directly to a web page does not ask for
+  it. In this case, add `?dl_consent=all` to the short link, but only for a visitor who gave both consents before.
 - The visitor gave the attribution consent on your page, and your page gave it to the SDK
   ([Consent and Privacy](#consent-and-privacy)).
 
-When the first two conditions are true, the address of your page has the parameter `dl_cid`. The SDK reads the click from it.
+When the first two conditions are true, the address of your page has the parameter `dl_cid`. The SDK reads the click
+from it.
 
 1. Add this function to your site:
 
@@ -188,20 +193,22 @@ When the first two conditions are true, the address of your page has the paramet
 4. If your page must act only one time on a match, store a note of your own.
 5. **Verification:** Do the [test of a deferred deep link](#test-a-deferred-deep-link).
 
-The SDK keeps the answer for the tab. `resolve({ force: true })` asks the control plane again. The control plane keeps the first
-match of an installation. Thus `resolve()` gives this match again at each later visit, also after a click on a different short
-link.
+The SDK keeps the answer for the tab. `resolve({ force: true })` asks the control plane again. The control plane keeps
+the first match of an installation. Thus `resolve()` gives this match again at each later visit, also after a click on a
+different short link.
 
-`probabilisticSignals: true` permits a guess when there is no `dl_cid`. It compares the language, the screen size, and the UTC
-offset. `isDeterministic()` is then `false`. The administrator must also switch this method on in the control plane
+The option `probabilisticSignals: true` permits a guess when there is no `dl_cid`. The control plane then compares the
+language, the screen size, and the UTC offset of the browser with the last clicks. For such a match, `isDeterministic()`
+is `false`. The administrator must also switch this method on in the control plane
 (`Kyberware:Attribution:Probabilistic:Enabled` and `Kyberware:Attribution:Strategies`).
 
 ### Record a Login Hint
 
-A login hint connects a click with an account. When the same user signs in to your app later, the app finds the click with it.
+A login hint connects a click with an account. When the same user signs in to your app later, the app finds the click
+with it.
 
-> **CAUTION — Personal Data:** The SDK sends the login key to the control plane. Do not use an e-mail address or a user ID as the
-> key. Use a hash that only your server can calculate, for example an HMAC of the user ID.
+> **CAUTION — Personal Data:** The SDK sends the login key to the control plane. Do not use an e-mail address or a user
+> ID as the key. Use a hash that only your server can calculate, for example an HMAC of the user ID.
 
 1. On your server, calculate the login key of the account. Your app needs the same key later.
 2. When the visitor signs in, record the login hint:
@@ -212,9 +219,9 @@ A login hint connects a click with an account. When the same user signs in to yo
 
 3. **Verification:** Read `accepted`. It must be `true`.
 
-The SDK needs the attribution consent for this, and it reads the click from `dl_cid` in the address of the page. On a page
-without `dl_cid`, give the short link of the click: `recordLoginHint({ loginKey, url })`. A login hint is valid for 24 hours by
-default. If `accepted` is `false`, the control plane did not store the login hint.
+The SDK needs the attribution consent for this, and it reads the click from `dl_cid` in the address of the page. On a
+page without `dl_cid`, give the short link of the click: `recordLoginHint({ loginKey, url })`. A login hint is valid for
+24 hours by default. If `accepted` is `false`, the control plane did not store the login hint.
 
 ## Events
 
@@ -226,14 +233,14 @@ The SDK sends no event itself. Your page sends each event:
 | `conversion` | The visitor does something that you count, for example a purchase. | `kyberware.track({ type: 'conversion', name: 'purchase', value: 24.9, currency: 'EUR' })` |
 | `custom` | An event of your own. | `kyberware.track({ type: 'custom', name: 'search', properties: { category: 'shoes' } })` |
 
-> **CAUTION — Personal Data:** The control plane stores the name and the properties of an event without a change. Do not put
-> personal data into them.
+> **CAUTION — Personal Data:** The control plane stores the name and the properties of an event without a change. Do not
+> put personal data into them.
 
 - **Consent:** without the analytics consent, the SDK drops each event.
-- **Delivery:** the SDK sends the events some seconds later, or when the visitor leaves the page. Without a network, it keeps
-  up to 200 events for up to 30 days.
-- **Limit:** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the other events
-  later.
+- **Delivery:** the SDK sends the events some seconds later, or when the visitor leaves the page. Without a network, it
+  keeps up to 200 events for up to 30 days.
+- **Limit:** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the other
+  events later.
 
 ## Consent and Privacy
 
@@ -243,8 +250,8 @@ The SDK never asks the visitor. Your consent tool asks for two consents, and you
 - **Analytics consent:** the SDK can store and send the events of your page.
 
 Without a decision, the SDK works as after a refusal.
-[docs/sdk-consent.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/sdk-consent.md) has the rules of all
-SDKs, and what the control plane stores.
+[docs/sdk-consent.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/sdk-consent.md) has the
+rules of all SDKs, and what the control plane stores.
 
 1. Let your consent tool call this function after each decision of the visitor:
 
@@ -258,15 +265,17 @@ SDKs, and what the control plane stores.
    }
    ```
 
-2. Give each withdrawal to `setConsent()` too. When this call returns, the data of this consent is not in the browser anymore.
+2. Give each withdrawal to `setConsent()` too. When this call returns, the data of this consent is not in the browser
+   anymore.
 3. **Verification:** Do the [test of a withdrawal](#test-the-events-and-a-withdrawal).
 
-`createKyberware()` also has the option `consent`. A stored decision from `setConsent()` wins over it, and other open tabs do not
-see it. Thus use `setConsent()`.
+`createKyberware()` also has the option `consent`. A stored decision from `setConsent()` wins over it, and other open
+tabs do not see it. Thus use `setConsent()`.
 
 ### What the SDK Stores and Sends
 
-The SDK uses no cookies. It keeps this data in the browser. The option `storageNamespace` changes the first part of the names.
+The SDK uses no cookies. It keeps this data in the browser. The option `storageNamespace` changes the first part of the
+names.
 
 | Entry | Storage | When |
 |---|---|---|
@@ -276,18 +285,19 @@ The SDK uses no cookies. It keeps this data in the browser. The option `storageN
 | `kyberware.queue` | `localStorage` | With the analytics consent: the events, until the SDK sends them |
 | `kyberware.banner.dismissed_until` | `localStorage` | After the visitor closes the smart banner |
 
-If the browser does not permit this storage, or if the storage is full, the SDK keeps the data in memory until the page closes.
+If the browser does not permit this storage, or if the storage is full, the SDK keeps the data in memory until the page
+closes.
 
 The SDK sends this data to the control plane:
 
 | Request | Data |
 |---|---|
-| `resolve()` | Only with the attribution consent: the installation ID, the platform, the version of the system, and the consent decision. Also `dl_cid` and the UTM parameters of the address. If your page uses them, also a login key, a claim code, and the signals for a probabilistic match. |
+| `resolve()` | Only with the attribution consent: the installation ID, the platform, the version of the system, and the consent decision. Also `dl_cid` and the UTM parameters of the address. If your page uses them, also `appVersion`, a login key, a claim code, and the signals for a probabilistic match. |
 | `recordLoginHint()` | Only with the attribution consent: the login key, `dl_cid` or the short link, and the consent decision |
 | Events | Only with the analytics consent: the events, the installation ID, and the platform |
 
-With the analytics consent alone, the events have a temporary installation ID that the SDK does not store. It changes at each page
-load. Thus the statistics count each page load with events as one installation.
+With the analytics consent alone, the events have a temporary installation ID that the SDK does not store. It changes at
+each page load. Thus the statistics count each page load with events as one installation.
 
 ## Verify on a Device
 
@@ -300,7 +310,7 @@ You need a phone with your app for the first test, and a browser with developer 
 
 ### Test a Deferred Deep Link
 
-1. Create a short link to a page with the SDK: `kyberware links create https://www.example.com/autumn`.
+1. Create a short link to a page with the SDK, for example `kyberware links create https://www.example.com/autumn`.
 2. Open a private window of the browser, and show the network requests in the developer tools.
 3. Open the short link with `?dl_consent=all` at its end. The address of your page must have the parameter `dl_cid`.
 4. Give the attribution consent.
@@ -317,8 +327,9 @@ You need a phone with your app for the first test, and a browser with developer 
 
 ## Troubleshooting
 
-A failed call throws a `KyberwareError`. Its `code` is `config`, `network`, `timeout`, `http`, or `malformed`. If `retriable` is
-`true`, the same call can work later. An error with the code `http` also has `status`, `problem`, and `retryAfterMs`.
+A failed call throws a `KyberwareError`. Its `code` is `config`, `network`, `timeout`, `http`, or `malformed`. If
+`retriable` is `true`, the same call can work later. An error with the code `http` also has `status`, `problem`, and
+`retryAfterMs`.
 
 | Symptom | Cause | Remedy |
 |---|---|---|
@@ -351,8 +362,8 @@ A failed call throws a `KyberwareError`. Its `code` is `config`, `network`, `tim
    </script>
    ```
 
-   > **WARNING — Other Pages:** After step 3, each page and each app with this SDK key gets HTTP `401`. You cannot undo this. Make
-   > sure that nobody uses the key anymore.
+   > **WARNING — Other Pages:** After step 3, each page and each app with this SDK key gets HTTP `401`. You cannot undo
+   > this. Make sure that nobody uses the key anymore.
 
 3. Revoke the SDK key: `kyberware apps sdk-keys revoke <app> <key>`.
 4. **Verification:** Run `kyberware apps sdk-keys list <app>`. The list must show the key as `revoked`.
