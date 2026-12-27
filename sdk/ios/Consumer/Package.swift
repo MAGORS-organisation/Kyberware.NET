@@ -3,8 +3,8 @@
 // A package that gets the SDK as an app does: from a git repository, by a version tag, through the manifest at the root of
 // the repository. .github/workflows/sdk-ios.yml makes that repository from the checkout and then builds this package.
 //
-// Consumer.swift uses each public name, so one that is gone or that has a different type is an error there. An argument that
-// becomes mandatory is an error too. A new name also gets a line there.
+// Consumer.swift uses each public name. So a name that is gone or that gives a different type is an error there, and so is an
+// argument that becomes mandatory or that does not take nil anymore. A new name also gets a line there.
 
 import PackageDescription
 

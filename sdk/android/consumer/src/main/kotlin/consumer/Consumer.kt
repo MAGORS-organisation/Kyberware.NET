@@ -30,6 +30,9 @@ import kotlin.reflect.KClass
 /** Does not compile when one of the values has a different type. */
 private fun <T> expect(vararg values: T): Int = values.size
 
+/** For a parameter that takes null. With a value that is never null, nobody would notice when it does not take null anymore. */
+private fun <T> optional(value: T): T? = value
+
 /** The calls with coroutines. */
 suspend fun use(context: Context, intent: Intent?) {
     val client: KyberwareClient = Kyberware.initialize(context, configure())
@@ -45,8 +48,8 @@ suspend fun use(context: Context, intent: Intent?) {
     client.setConsent(KyberwareConsent(analytics = true, attribution = false, timestampMillis = 1L))
 
     try {
-        expect<DeferredLink>(Kyberware.resolve(), Kyberware.resolve(ResolveOptions.claimCode("ACDEFG")))
-        expect<DeferredLink>(client.resolve(), client.resolve(ResolveOptions.loginKey("hash")))
+        expect<DeferredLink>(Kyberware.resolve(), Kyberware.resolve(ResolveOptions.claimCode(code = "ACDEFG")))
+        expect<DeferredLink>(client.resolve(), client.resolve(ResolveOptions.loginKey(key = "hash")))
     } catch (error: KyberwareException) {
         read(error)
     }
@@ -77,6 +80,14 @@ suspend fun useTheLeast(context: Context, callback: KyberwareCallback<DeferredLi
     expect<KyberwareEvent>(
         KyberwareEvent.linkOpen("https://go.example.com/x"), KyberwareEvent.conversion("purchase"), KyberwareEvent.custom("x"),
         KyberwareEvent(KyberwareEventType.SESSION),
+    )
+    // For the tests and the previews of an app.
+    expect<DeferredLink>(DeferredLink(matched = false, matchType = MatchType.NONE, confidence = 0.0))
+    expect<ResolvedLink>(ResolvedLink(id = "1"))
+    expect<ProblemDocument>(ProblemDocument())
+    expect<KyberwareException>(
+        KyberwareException.Configuration("x"), KyberwareException.InvalidArgument("x"), KyberwareException.Network("x"),
+        KyberwareException.Timeout("x"), KyberwareException.Http(429), KyberwareException.Malformed("x"), KyberwareException.Internal("x"),
     )
 }
 
@@ -111,9 +122,9 @@ fun configure(): KyberwareConfig {
         flushDelayMillis(KyberwareConfig.DEFAULT_FLUSH_DELAY_MILLIS)
         maxQueueSize(KyberwareConfig.DEFAULT_MAX_QUEUE_SIZE)
         logLevel(KyberwareLogLevel.WARN)
-        logger(logger)
-        appVersion("1.0.0")
-        okHttpClient(OkHttpClient())
+        logger(optional(logger))
+        appVersion(optional("1.0.0"))
+        okHttpClient(optional(OkHttpClient()))
         linkHosts(setOf("go.example.com"))
     }
     expect<String>(config.endpoint, config.sdkKey)
@@ -135,13 +146,16 @@ fun configure(): KyberwareConfig {
 fun read(consent: KyberwareConsent) {
     expect<Boolean>(consent.analytics, consent.attribution, consent.isRecorded, consent.allowsDeviceSignals)
     expect<Long?>(consent.timestampMillis)
-    expect<KyberwareConsent>(KyberwareConsent.granted(timestampMillis = 1L), KyberwareConsent.analyticsOnly(timestampMillis = 1L))
+    expect<KyberwareConsent>(
+        KyberwareConsent.granted(timestampMillis = optional(1L)), KyberwareConsent.analyticsOnly(timestampMillis = optional(1L)),
+        KyberwareConsent(analytics = true, attribution = false, timestampMillis = optional(1L)),
+    )
 }
 
 fun read(options: ResolveOptions) {
     expect<String?>(options.claimCode, options.loginKey)
     expect<Boolean>(options.hasExplicitEvidence)
-    expect<ResolveOptions>(ResolveOptions(claimCode = "ACDEFG", loginKey = "hash"))
+    expect<ResolveOptions>(ResolveOptions(claimCode = optional("ACDEFG"), loginKey = optional("hash")))
 }
 
 fun read(answer: DeferredLink) {
@@ -150,7 +164,14 @@ fun read(answer: DeferredLink) {
     expect<Int>(answer.expiresIn)
     expect<String?>(answer.clickId)
     expect<Map<String, String>>(answer.params)
-    expect<DeferredLink>(DeferredLink.none())
+    expect<DeferredLink>(
+        DeferredLink.none(),
+        DeferredLink(
+            matched = true, matchType = MatchType.LOGIN, confidence = 1.0, clickId = optional("x"),
+            link = optional(ResolvedLink("1", deeplinkPath = optional("/x"), campaign = optional("x"), title = optional("x"))),
+            params = emptyMap(), expiresIn = 0,
+        ),
+    )
 
     val link: ResolvedLink? = answer.link
     if (link != null) {
@@ -182,7 +203,16 @@ fun read(error: KyberwareException) {
     expect<String?>(problem.type, problem.title, problem.detail, problem.instance, problem.reason, problem.code)
     expect<Int?>(problem.status)
     expect<Boolean?>(problem.canReissue)
-    expect<String?>(ProblemDocument.codeOf(problem.type))
+    expect<String?>(ProblemDocument.codeOf(optional("x")))
+    val other = ProblemDocument(
+        type = optional("x"), title = optional("x"), status = optional(429), detail = optional("x"), instance = optional("x"),
+        reason = optional("x"), canReissue = optional(true),
+    )
+    expect<KyberwareException>(
+        KyberwareException.Http(status = 429, problem = optional(other), retryAfterMillis = optional(1L), message = "x"),
+        KyberwareException.Network("x", cause = optional(error)), KyberwareException.Timeout("x", cause = optional(error)),
+        KyberwareException.Malformed("x", cause = optional(error)), KyberwareException.Internal("x", cause = optional(error)),
+    )
     expect<String>(
         ProblemDocument.CODE_VALIDATION_FAILED, ProblemDocument.CODE_PAYLOAD_TOO_LARGE, ProblemDocument.CODE_RATE_LIMITED,
         ProblemDocument.CODE_UNAUTHORIZED, ProblemDocument.CODE_FORBIDDEN, ProblemDocument.CODE_CLAIM_CODE_INVALID,
@@ -196,14 +226,16 @@ fun read(event: KyberwareEvent) {
     expect<Long?>(event.timestampMillis)
     expect<Map<String, String>?>(event.properties)
     expect<KyberwareEvent>(
-        KyberwareEvent.linkOpen("https://go.example.com/x", timestampMillis = 1L),
+        KyberwareEvent.linkOpen(url = "https://go.example.com/x", timestampMillis = optional(1L)),
         KyberwareEvent.firstOpen(),
         KyberwareEvent.session(),
-        KyberwareEvent.conversion("purchase", value = 24.9, currency = "EUR", properties = mapOf("a" to "b")),
-        KyberwareEvent.custom("x", properties = mapOf("a" to "b")),
+        KyberwareEvent.conversion(
+            name = "purchase", value = optional(24.9), currency = optional("EUR"), properties = optional(mapOf("a" to "b")),
+        ),
+        KyberwareEvent.custom(name = "x", properties = optional(mapOf("a" to "b"))),
         KyberwareEvent(
-            type = KyberwareEventType.CONVERSION, name = "x", url = null, value = 1.0, currency = "EUR", timestampMillis = 1L,
-            properties = emptyMap(),
+            type = KyberwareEventType.CONVERSION, name = optional("x"), url = optional("x"), value = optional(1.0),
+            currency = optional("EUR"), timestampMillis = optional(1L), properties = optional(emptyMap()),
         ),
     )
     expect<Int>(KyberwareEvent.CURRENCY_LENGTH, KyberwareEvent.MAX_PROPERTIES)
@@ -222,7 +254,7 @@ fun read(event: KyberwareEvent) {
 fun check(url: String?) {
     val builder: DeepLinkAllowlist.Builder = DeepLinkAllowlist.builder()
     val allowlist: DeepLinkAllowlist = builder.host("go.example.com").pathPrefix("/promo").param("code").maxParamLength(64).build()
-    val link: SafeDeepLink = allowlist.parse(url) ?: allowlist.parsePath("/promo/x") ?: return
+    val link: SafeDeepLink = allowlist.parse(url) ?: allowlist.parsePath(optional("/promo/x")) ?: return
     expect<String>(link.host, link.path)
     expect<Map<String, String>>(link.params)
     expect<Int>(DeepLinkAllowlist.MAX_URL_LENGTH, DeepLinkAllowlist.DEFAULT_MAX_PARAM_LENGTH)

@@ -9,6 +9,12 @@ import UIKit
 /// Does not compile when one of the values has a different type.
 func expect<T>(_ type: T.Type, _ values: T...) {}
 
+/// Does not compile when one of the properties has a different type, or when an app cannot set it anymore.
+func expectVar<Root, T>(_ root: Root.Type, _ type: T.Type, _ properties: WritableKeyPath<Root, T>...) {}
+
+/// For an argument that takes nil. With a value that is never nil, nobody would notice when it does not take nil anymore.
+func optional<T>(_ value: T) -> T? { value }
+
 func use(url: URL, activity: NSUserActivity) async throws {
     let kyberware: Kyberware = try Kyberware.configure(configure(endpoint: url))
     expect(Kyberware.self, try Kyberware.shared)
@@ -22,7 +28,7 @@ func use(url: URL, activity: NSUserActivity) async throws {
     kyberware.setConsent(.granted())
     do {
         inspect(try await kyberware.resolve())
-        inspect(try await kyberware.resolve(claimCode: "ACDEFG", loginKey: nil))
+        inspect(try await kyberware.resolve(claimCode: optional("ACDEFG"), loginKey: nil))
         inspect(try await kyberware.submitClaimCode("ACDEFG"))
         inspect(try await kyberware.reconcileLogin(loginKey: "hash"))
         inspect(try await kyberware.resolveLink(url))
@@ -70,11 +76,12 @@ func useDeprecated(kyberware: Kyberware) {
 func configure(endpoint: URL) -> KyberwareConfig {
     let sink: KyberwareLog.Sink = { (level: KyberwareLogLevel, line: String) in print(level, line) }
     KyberwareLog.setSink(sink)
+    KyberwareLog.setSink(nil)
     KyberwareLog.level = .warning
     expect(KyberwareLogLevel.self, KyberwareLog.level, .off, .error, .warning, .info, .debug)
     expect(Bool.self, KyberwareLogLevel.error < KyberwareLogLevel.debug)
 
-    var config = KyberwareConfig(
+    let config = KyberwareConfig(
         endpoint: endpoint,
         sdkKey: "kybsdk_x",
         linkHosts: ["go.example.com"],
@@ -89,24 +96,25 @@ func configure(endpoint: URL) -> KyberwareConfig {
         flushOnForeground: true,
         storageNamespace: "default",
         logLevel: .info)
-    config.deferredStrategies = [.claimCode, .login, .probabilistic]
-    expect(KyberwareDeferredStrategies.self, config.deferredStrategies, KyberwareDeferredStrategies(rawValue: 1))
+    expect(KyberwareDeferredStrategies.self, [.claimCode, .login, .probabilistic], KyberwareDeferredStrategies(rawValue: 1))
     expect(UInt8.self, config.deferredStrategies.rawValue)
-    expect(URL.self, config.endpoint)
-    expect(String.self, config.sdkKey, config.storageNamespace)
-    expect([String].self, config.linkHosts)
-    expect(KyberwareConsent.self, config.consent)
-    expect(TimeInterval.self, config.requestTimeout, config.flushDelay, config.maxEventAge)
-    expect(String?.self, config.appVersion)
-    expect(Int.self, config.maxQueuedEvents)
-    expect(Bool.self, config.gateEventsOnAnalyticsConsent, config.flushOnForeground)
-    expect(KyberwareLogLevel.self, config.logLevel)
+    expectVar(KyberwareConfig.self, URL.self, \.endpoint)
+    expectVar(KyberwareConfig.self, String.self, \.sdkKey, \.storageNamespace)
+    expectVar(KyberwareConfig.self, [String].self, \.linkHosts)
+    expectVar(KyberwareConfig.self, KyberwareConsent.self, \.consent)
+    expectVar(KyberwareConfig.self, KyberwareDeferredStrategies.self, \.deferredStrategies)
+    expectVar(KyberwareConfig.self, TimeInterval.self, \.requestTimeout, \.flushDelay, \.maxEventAge)
+    expectVar(KyberwareConfig.self, String?.self, \.appVersion)
+    expectVar(KyberwareConfig.self, Int.self, \.maxQueuedEvents)
+    expectVar(KyberwareConfig.self, Bool.self, \.gateEventsOnAnalyticsConsent, \.flushOnForeground)
+    expectVar(KyberwareConfig.self, KyberwareLogLevel.self, \.logLevel)
     return config
 }
 
 func inspect(_ consent: KyberwareConsent) {
-    expect(Bool.self, consent.analytics, consent.attribution, consent.allowsDeviceSignals)
-    expect(Date.self, consent.timestamp)
+    expect(Bool.self, consent.allowsDeviceSignals)
+    expectVar(KyberwareConsent.self, Bool.self, \.analytics, \.attribution)
+    expectVar(KyberwareConsent.self, Date.self, \.timestamp)
     expect(KyberwareConsent.self, .denied(at: Date()), .granted(at: Date()), .analyticsOnly(at: Date()))
     expect(KyberwareConsent.self, KyberwareConsent(analytics: true, attribution: false, timestamp: Date()))
 }
@@ -117,14 +125,15 @@ func inspect(_ answer: DeferredLink) {
     expect(Int.self, answer.expiresIn)
     expect(String?.self, answer.clickId, answer.deeplinkPath)
     expect([String: String].self, answer.params)
-    let link = DeferredLink.Link(id: "1", deeplinkPath: "/x", campaign: nil, title: nil)
+    let link = DeferredLink.Link(id: "1", deeplinkPath: optional("/x"), campaign: optional("x"), title: optional("x"))
     expect(DeferredLink.Link?.self, answer.link, link)
     expect(String.self, link.id)
     expect(String?.self, link.deeplinkPath, link.campaign, link.title)
     expect(DeferredLink.self, .unmatched)
     expect(
         DeferredLink.self,
-        DeferredLink(matched: true, matchType: .login, confidence: 1, clickId: nil, link: link, params: [:], expiresIn: 0))
+        DeferredLink(
+            matched: true, matchType: .login, confidence: 1, clickId: optional("x"), link: optional(link), params: [:], expiresIn: 0))
 
     let type: KyberwareMatchType = answer.matchType
     expect(Bool.self, type.isDeterministic)
@@ -138,7 +147,7 @@ func inspect(_ error: KyberwareError) {
     expect(
         KyberwareError.self, .notConfigured, .invalidConfiguration("x"), .strategyDisabled(.login), .claimCodeMalformed,
         .claimCodeRejected(reason: .expired, canReissue: true), .installIdUnavailable, .network("x"), .timeout,
-        .http(status: 429, problem: error.problem, retryAfter: 1), .malformedResponse("x"), .invalidBatch(count: 0))
+        .http(status: 429, problem: error.problem, retryAfter: optional(1)), .malformedResponse("x"), .invalidBatch(count: 0))
     expect(KyberwareClaimCodeRejection.self, .expired, .consumed, .malformed, .disabled, .unknown)
 
     let problem = error.problem ?? KyberwareProblem(
@@ -147,7 +156,7 @@ func inspect(_ error: KyberwareError) {
     expect(Int?.self, problem.status)
     expect(Bool?.self, problem.canReissue)
     expect(KyberwareClaimCodeRejection?.self, problem.claimCodeRejection)
-    expect(String?.self, KyberwareProblem.code(of: problem.type))
+    expect(String?.self, KyberwareProblem.code(of: optional("x")))
     expect(
         String.self, KyberwareProblem.Code.validationFailed, KyberwareProblem.Code.payloadTooLarge,
         KyberwareProblem.Code.rateLimited, KyberwareProblem.Code.unauthorized, KyberwareProblem.Code.forbidden,
@@ -155,17 +164,21 @@ func inspect(_ error: KyberwareError) {
 }
 
 func inspect(_ event: KyberwareEvent, url: URL) {
-    expect(String?.self, event.name, event.url, event.currency)
-    expect(Double?.self, event.value)
-    expect(Date?.self, event.timestamp)
-    expect([String: String]?.self, event.properties)
+    expectVar(KyberwareEvent.self, KyberwareEventType.self, \.type)
+    expectVar(KyberwareEvent.self, String?.self, \.name, \.url, \.currency)
+    expectVar(KyberwareEvent.self, Double?.self, \.value)
+    expectVar(KyberwareEvent.self, Date?.self, \.timestamp)
+    expectVar(KyberwareEvent.self, [String: String]?.self, \.properties)
     expect(
         KyberwareEvent.self,
-        .linkOpen(url: url, at: Date()),
-        .session(at: Date(), properties: ["a": "b"]),
-        .conversion(name: "purchase", value: 24.9, currency: "EUR", at: Date(), properties: ["a": "b"]),
-        .custom(name: "x", at: Date(), properties: ["a": "b"]),
-        KyberwareEvent(type: .custom, name: "x", url: nil, value: 1, currency: "EUR", timestamp: Date(), properties: nil))
+        .linkOpen(url: url, at: optional(Date())),
+        .session(at: optional(Date()), properties: optional(["a": "b"])),
+        .conversion(
+            name: "purchase", value: optional(24.9), currency: optional("EUR"), at: optional(Date()), properties: optional(["a": "b"])),
+        .custom(name: "x", at: optional(Date()), properties: optional(["a": "b"])),
+        KyberwareEvent(
+            type: .custom, name: optional("x"), url: optional("x"), value: optional(1), currency: optional("EUR"),
+            timestamp: optional(Date()), properties: optional([:])))
 
     let type: KyberwareEventType = event.type
     expect(Bool.self, type.isBehavioural)
@@ -174,7 +187,7 @@ func inspect(_ event: KyberwareEvent, url: URL) {
 
 func check(url: URL) {
     let code: String = KyberwareClaimCode.normalize("acd-efg")
-    expect(Bool.self, KyberwareClaimCode.isWellFormed(code))
+    expect(Bool.self, KyberwareClaimCode.isWellFormed(optional(code)))
     expect(Int.self, KyberwareClaimCode.length)
     expect(String.self, KyberwareClaimCode.alphabet)
 

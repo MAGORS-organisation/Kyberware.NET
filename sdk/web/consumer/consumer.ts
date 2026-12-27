@@ -1,6 +1,7 @@
 // What a site with a bundler writes. `npm run consumer` compiles this file against the packed package. It uses each public
-// name and member, so one that is gone or that has a different type is an error. useTheLeast() leaves out all that a page
-// can leave out, so an option that becomes mandatory is an error too. A new name also gets a line here.
+// name and member. So one that is gone or that gives a different type is an error, and so is a parameter that does not take
+// a readonly list or a part of an object anymore. useTheLeast() leaves out all that a page can leave out, so an option that
+// becomes mandatory is an error too. A new name also gets a line here.
 import {
   BANNER_STRINGS,
   CHANNELS,
@@ -43,9 +44,10 @@ function expect<T>(...values: T[]): void {
 }
 
 const strings: Partial<SmartBannerStrings> = { regionLabel: '', tagline: '', open: '', dismiss: '', inAppHint: '' };
+const platforms: readonly DevicePlatform[] = ['ios', 'android'];
 const banner: SmartBannerOptions = {
   enabled: true, appName: 'Example', openUrl: 'https://go.example.com/aB3xK9pQ', allowInsecureHttp: false,
-  iconUrl: 'https://example.com/icon.png', tagline: '', position: 'bottom', showOn: ['ios', 'android'], dismissForDays: 7,
+  iconUrl: 'https://example.com/icon.png', tagline: '', position: 'bottom', showOn: platforms, dismissForDays: 7,
   theme: 'auto', zIndex: 1, strings, onOpen: (url: string) => void url, onDismiss: (reason: DismissReason) => void reason,
 };
 const config: KyberwareConfig = {
@@ -81,7 +83,8 @@ export async function use(): Promise<void> {
     type: 'conversion', name: 'purchase', url: '', value: 1, currency: 'EUR', ts: '', properties: { a: 'b' },
   };
   client.track(event);
-  client.track(types.map((type) => ({ type })));
+  const events: readonly KyberwareEvent[] = types.map((type) => ({ type }));
+  client.track(events);
   expect<boolean>(await client.flush());
   expect<string | null>(client.getInstallId());
 
@@ -90,7 +93,7 @@ export async function use(): Promise<void> {
   expect<PlatformInfo>(info, detect('', hints));
   expect<DevicePlatform>(info.platform, 'ios', 'android', 'desktop', 'other');
   expect<Channel>(info.channel, ...CHANNELS);
-  expect<boolean>(info.isInAppWebView, info.isCrawler, requiresUserTapForAppLink(info));
+  expect<boolean>(info.isInAppWebView, info.isCrawler, requiresUserTapForAppLink({ channel: 'browser', platform: 'ios' }));
   expect<string | undefined>(info.osVersion);
 
   const handle: SmartBannerHandle | null = client.showSmartBanner(banner);
@@ -108,7 +111,7 @@ export async function use(): Promise<void> {
 }
 
 function read(result: ResolveResult): void {
-  expect<boolean>(result.matched, isDeterministic(result));
+  expect<boolean>(result.matched, isDeterministic({ matched: true, matchType: 'login', confidence: 1 }));
   expect<MatchType>(
     result.matchType, 'none', 'install_referrer', 'login', 'claim_code', 'probabilistic', 'direct_open',
   );
@@ -128,6 +131,12 @@ function readError(error: KyberwareError): void {
   expect<number | undefined>(error.status, error.retryAfterMs);
   expect<string | undefined>(error.problemType, error.problemCode);
   expect<unknown>(error.cause);
+  // For the tests of a site.
+  expect<KyberwareError>(
+    new KyberwareError('network', 'x'),
+    new KyberwareError('timeout', 'x', {}),
+    new KyberwareError('http', 'x', { status: 429, problem: error.problem, retryAfterMs: 1, retriable: true, cause: error }),
+  );
   const problem: ProblemDocument | undefined = error.problem;
   if (problem !== undefined) {
     expect<string | undefined>(problem.type, problem.title, problem.detail, problem.instance);
