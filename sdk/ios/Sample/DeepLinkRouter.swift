@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import KyberwareSDK
 
@@ -86,9 +87,12 @@ final class DeepLinkRouter: ObservableObject {
     /// and also after the user withdraws the consent and agrees again, so the app keeps a note.
     func resolveDeferredLinkIfNeeded() async {
         guard let kyberware = try? Kyberware.shared else { return }
+        // An earlier start acted on a match that is stored already. With an SDK before 1.0.0-b1, it left no note.
+        let isStored = kyberware.deferredLink?.matched == true
         do {
             let link = try await kyberware.resolve()
-            if link.matched, UserDefaults.standard.bool(forKey: Self.matchHandledKey) {
+            if link.matched, isStored || UserDefaults.standard.bool(forKey: Self.matchHandledKey) {
+                UserDefaults.standard.set(true, forKey: Self.matchHandledKey)
                 resolveSummary = "matched=\(link.matched) type=\(link.matchType.rawValue) (already routed)"
             } else {
                 apply(link)

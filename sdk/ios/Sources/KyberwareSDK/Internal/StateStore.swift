@@ -85,46 +85,62 @@ struct PersistedState: Codable, Sendable, Equatable {
 /// The presence of the file doubles as the "this app has run before" marker that
 /// ``InstallIdStore`` uses to tell an update (file present, Keychain item present) from a
 /// reinstall (file gone, Keychain item still there).
+///
+/// iOS can start an app before the first unlock after a restart of the device, for example for a VoIP push. The file
+/// then exists, but nobody can read or write it. So each access first reads a file that could not be read until now, and
+/// the SDK never writes an empty state over the stored one.
 final class StateStore: Sendable {
     /// File name inside the storage directory.
     static let fileName = "state.json"
 
     private struct State {
-        var value: PersistedState
+        var value = PersistedState()
+        /// The file exists, but it could not be read yet. ``value`` has only what came since the start.
+        var isUnread = false
         var isClosed = false
+        /// See ``begin(_:)``.
+        var decide: (@Sendable (PersistedState) -> Bool)?
+        /// Why the file could not be written. ``access(_:)`` logs it.
+        var failure: (any Error)?
     }
 
     private let storage: KyberwareStorage?
     private let state: Locked<State>
     private let existedAtLaunch: Bool
 
-    /// Loads the state from `storage`, or starts empty.
+    /// Starts with the state in `storage`, or empty.
     init(storage: KyberwareStorage?) {
         self.storage = storage
         let existed = storage?.exists(Self.fileName) ?? false
         self.existedAtLaunch = existed
-        var loaded = PersistedState()
-        if existed, let data = storage?.read(Self.fileName),
-           let decoded = try? KyberwareAPI.makeDecoder().decode(PersistedState.self, from: data)
-        {
-            loaded = decoded
-        }
-        self.state = Locked(State(value: loaded))
+        self.state = Locked(State(isUnread: existed))
+    }
+
+    /// `false` while the file exists, but nobody can read it.
+    var isReadable: Bool {
+        access { !$0.isUnread }
     }
 
     /// Snapshot of the current state.
     var current: PersistedState {
-        state.current.value
+        access { $0.value }
     }
 
     /// The persisted resolve result, if any.
     var deferredLink: DeferredLink? {
-        state.current.value.deferredLink
+        access { $0.value.deferredLink }
     }
 
-    /// Reads the state while nothing can change it.
-    func read<R>(_ body: (PersistedState) -> R) -> R {
-        state.withLock { body($0.value) }
+    /// Puts a decision in force: now, or as soon as the file can be read. An answer that does not agree with it goes,
+    /// because the app can give a decision only in its configuration, and then nothing else reports the change. When
+    /// everything agrees, this writes no file: the file is also the install marker.
+    /// - Parameter decide: Takes the decision from the stored state. Returns whether it permits the attribution.
+    func begin(_ decide: @escaping @Sendable (PersistedState) -> Bool) {
+        // A file that can be read only now must not meet the decision of an earlier instance.
+        state.withLock { $0.decide = decide }
+        access { s in
+            if !s.isUnread { applyDecision(&s, stored: s.value) }
+        }
     }
 
     /// Mutates the state and writes it through.
@@ -132,60 +148,78 @@ final class StateStore: Sendable {
     ///   state, and the next process reads the file.
     @discardableResult
     func update(_ body: (inout PersistedState) -> Void) -> Bool {
-        report(state.withLock { s in
+        access { s in
             body(&s.value)
-            return save(s)
-        })
-    }
-
-    /// Applies the consent in force at a start. The app can give a decision only in its configuration, and then nothing
-    /// else reports the change. When everything agrees, this writes no file: the file is also the install marker.
-    func applyConsent(attribution isGiven: () -> Bool) {
-        _ = report(state.withLock { s in
-            let before = s.value
-            s.value.applyConsent(attribution: isGiven())
-            return s.value == before ? nil : save(s)
-        })
+            return save(&s)
+        }
     }
 
     /// Empties a file that could not be written, and tries once more, because there can be room for it now. The empty
     /// file reads as an empty state, and it stays as the install marker.
     /// - Returns: `false` when the state is not in the file.
     func replaceFile() -> Bool {
-        report(state.withLock { s in
+        access { s in
             if !s.isClosed { storage?.empty(Self.fileName) }
-            return save(s)
-        })
-    }
-
-    /// Replaces the state with an empty one and writes it through, which also creates the
-    /// install marker.
-    func reset() {
-        update { $0 = PersistedState() }
+            return save(&s)
+        }
     }
 
     /// Forgets everything and writes nothing anymore. Used before the files are deleted.
     func close() {
-        state.withLock { $0 = State(value: PersistedState(), isClosed: true) }
+        state.withLock { $0 = State(isClosed: true) }
     }
 
-    /// - Returns: Why the file could not be written, or `nil`.
-    private func save(_ s: State) -> (any Error)? {
-        guard let storage, !s.isClosed else { return nil }
+    /// Runs `body` under the lock, after it has read a file that could not be read until now. A failed write is logged
+    /// after that, because an app can read the state of the SDK in its log sink.
+    private func access<R>(_ body: (inout State) -> R) -> R {
+        let (result, failure) = state.withLock { s -> (R, (any Error)?) in
+            s.failure = nil
+            if s.isUnread, let data = storage?.read(Self.fileName) { load(data, into: &s) }
+            let result = body(&s)
+            return (result, s.failure)
+        }
+        if let failure {
+            KyberwareLog.warning("could not persist SDK state (\(Swift.type(of: failure)))")
+        }
+        return result
+    }
+
+    private func load(_ data: Data, into s: inout State) {
+        let stored = (try? KyberwareAPI.makeDecoder().decode(PersistedState.self, from: data)) ?? PersistedState()
+        // A decision that the app gave in the meantime is newer than the stored one.
+        let decision = s.value.consent ?? stored.consent
+        s.value = stored
+        s.value.consent = decision
+        s.isUnread = false
+        applyDecision(&s, stored: stored)
+    }
+
+    private func applyDecision(_ s: inout State, stored: PersistedState) {
+        let isPermitted = s.decide?(s.value)
+        if let isPermitted { s.value.applyConsent(attribution: isPermitted) }
+        guard s.value != stored, !save(&s) else { return }
+        // On a full disk, the file still has the match that must go. A stored decision is worth more than that: with it,
+        // no later start gives the match out, and the next write that works removes it.
+        guard isPermitted == false, s.value.consent == nil else { return }
+        storage?.empty(Self.fileName)
+        s.failure = nil
+        save(&s)
+    }
+
+    /// Before the first unlock, this fails, as reading does. A file that nobody can read for a different reason is damaged,
+    /// and this replaces it.
+    /// - Returns: `false` when the file could not be written.
+    @discardableResult
+    private func save(_ s: inout State) -> Bool {
+        guard let storage, !s.isClosed else { return true }
         do {
             try storage.write(try KyberwareAPI.makeEncoder().encode(s.value), to: Self.fileName)
-            return nil
+            s.isUnread = false
+            return true
         } catch {
-            return error
+            s.failure = error
+            return false
         }
-    }
-
-    /// Logs a failure outside of the lock, because an app can read the state of the SDK in its log sink.
-    /// - Returns: `true` when there is none.
-    private func report(_ failure: (any Error)?) -> Bool {
-        guard let failure else { return true }
-        KyberwareLog.warning("could not persist SDK state (\(Swift.type(of: failure)))")
-        return false
     }
 }
 
@@ -199,6 +233,11 @@ extension StateStore: InstallMarker {
     }
 
     func write() {
-        reset()
+        update { s in
+            // A new installation has nothing but the decision that the app gave before the Keychain could be used.
+            let decision = s.consent
+            s = PersistedState()
+            s.consent = decision
+        }
     }
 }

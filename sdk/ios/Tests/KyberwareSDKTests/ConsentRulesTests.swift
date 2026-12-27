@@ -314,6 +314,31 @@ final class ConsentRulesTests: XCTestCase {
         XCTAssertEqual(next.installId, kyberware.installId, "a missing file would look like a new installation")
     }
 
+    func testAStartWithoutTheConsentOnAFullDiskLeavesNoMatchInTheFile() async throws {
+        // This app passes the decision with the configuration and never calls setConsent.
+        let earlier = try start(consent: Self.granted)
+        _ = try await earlier.resolve()
+        earlier.shutdown()
+
+        let next = try start(consent: Self.denied, on: TestSupport.onADisk(storage, isFull: Locked(true)))
+
+        XCTAssertNil(stored.deferredLink)
+        XCTAssertEqual(next.installId, earlier.installId, "a missing file would look like a new installation")
+    }
+
+    func testAStartOnAFullDiskNeverDeletesAStoredDecision() async throws {
+        let earlier = try start(consent: Self.granted)
+        _ = try await earlier.resolve()
+        earlier.shutdown()
+        StateStore(storage: storage).update { $0.consent = Self.denied }
+        XCTAssertNotNil(stored.deferredLink)
+
+        let next = try start(consent: Self.granted, on: TestSupport.onADisk(storage, isFull: Locked(true)))
+
+        XCTAssertNil(next.deferredLink)
+        XCTAssertEqual(stored.consent, Self.denied, "without it, the next start would use the consent of the configuration")
+    }
+
     func testALogSinkCanReadTheStateWhenAWriteFails() throws {
         let isFull = Locked(false)
         let kyberware = try start(on: TestSupport.onADisk(storage, isFull: isFull))
@@ -384,6 +409,162 @@ final class ConsentRulesTests: XCTestCase {
 
         XCTAssertNotEqual(second.installId, first.installId, "the first ID could not be stored")
         XCTAssertEqual(second.queue.events.map(\.type), [.linkOpen])
+    }
+
+    func testADecisionStaysInForceAfterASecondConfigure() async throws {
+        for isKeychainLocked in [false, true] {
+            StateStore(storage: storage).reset()
+            // The second instance can then create the first installation ID.
+            try keychain.delete(service: InstallIdStore.service, account: "tests")
+            keychain.isLocked.withLock { $0 = isKeychainLocked }
+            let first = try start(consent: Self.denied)
+            first.setConsent(Self.granted)
+            keychain.isLocked.withLock { $0 = false }
+
+            let second = try start(consent: Self.denied, replacing: first)
+
+            XCTAssertEqual(second.consent, Self.granted, "Keychain locked at first: \(isKeychainLocked)")
+            XCTAssertEqual(stored.consent, Self.granted, "Keychain locked at first: \(isKeychainLocked)")
+        }
+    }
+
+    /// An installation with a decision, a match and two waiting events. Then the device restarts, and iOS starts the app
+    /// before the first unlock. `keychain.isLocked` stands for the files too.
+    private func startBeforeTheFirstUnlock(
+        consent: KyberwareConsent, gateEvents: Bool = true
+    ) async throws -> (earlier: Kyberware, disk: KyberwareStorage, now: Kyberware) {
+        let earlier = try start()
+        earlier.setConsent(Self.granted)
+        _ = try await earlier.resolve()
+        earlier.track(.session())
+        earlier.shutdown()
+        keychain.isLocked.withLock { $0 = true }
+        let disk = TestSupport.onALockedDevice(storage, isLocked: keychain.isLocked)
+        return (earlier, disk, try start(consent: consent, on: disk, gateEvents: gateEvents))
+    }
+
+    func testBeforeTheFirstUnlockNothingIsPermittedAndNothingIsLost() async throws {
+        let (earlier, disk, first) = try await startBeforeTheFirstUnlock(consent: Self.granted)
+
+        XCTAssertFalse(first.consent.attribution, "the stored decision can be a refusal")
+        first.track(.session())
+        XCTAssertEqual(first.pendingEventCount, 0)
+        first.track(Self.open)
+        let stillLocked = try start(consent: Self.granted, on: disk, replacing: first)
+        keychain.isLocked.withLock { $0 = false }
+        let second = try start(consent: Self.denied, on: disk, replacing: stillLocked)
+
+        XCTAssertEqual(second.consent, Self.granted)
+        XCTAssertEqual(second.deferredLink?.matched, true)
+        XCTAssertEqual(second.installId, earlier.installId)
+        XCTAssertEqual(second.queue.events.map(\.type), [.firstOpen, .session, .linkOpen], "first_open is not sent two times")
+        second.track(.session())
+        XCTAssertEqual(stored.consent, Self.granted)
+        XCTAssertEqual(stored.deferredLink?.matched, true)
+        let done = await second.flush()
+        XCTAssertTrue(done)
+        XCTAssertEqual(try server.lastBody()["install_id"] as? String, earlier.installId)
+    }
+
+    func testAfterTheFirstUnlockTheStoredDecisionIsInForceAlsoWithoutASecondConfigure() async throws {
+        let (earlier, _, kyberware) = try await startBeforeTheFirstUnlock(consent: Self.denied)
+        let requests = server.requestCount
+        keychain.isLocked.withLock { $0 = false }
+
+        kyberware.track(.session())
+
+        XCTAssertEqual(kyberware.consent, Self.granted)
+        XCTAssertEqual(kyberware.deferredLink?.matched, true)
+        XCTAssertEqual(kyberware.queue.events.map(\.type), [.firstOpen, .session, .session])
+        let done = await kyberware.flush()
+        XCTAssertFalse(done)
+        XCTAssertEqual(server.requestCount, requests, "the events must not go out with the temporary ID")
+        kyberware.shutdown()
+        let next = try start()
+        XCTAssertEqual(next.installId, earlier.installId)
+        XCTAssertEqual(next.pendingEventCount, 3)
+    }
+
+    func testAfterTheFirstUnlockTheConsentIsTheStoredOne() async throws {
+        let (_, _, kyberware) = try await startBeforeTheFirstUnlock(consent: Self.denied)
+        keychain.isLocked.withLock { $0 = false }
+
+        XCTAssertEqual(kyberware.consent, Self.granted, "an app shows it in its settings")
+    }
+
+    func testWithoutAUsableKeychainTheEventsAreStillSent() async throws {
+        keychain.isLocked.withLock { $0 = true }
+        let kyberware = try start()
+        kyberware.track(Self.open)
+
+        let done = await kyberware.flush()
+
+        XCTAssertTrue(done)
+        XCTAssertEqual(server.requestCount, 1)
+    }
+
+    func testAfterTheFirstUnlockResolveGivesTheStoredMatch() async throws {
+        let (_, _, kyberware) = try await startBeforeTheFirstUnlock(consent: Self.denied)
+        keychain.isLocked.withLock { $0 = false }
+
+        let link = try await kyberware.resolve()
+
+        XCTAssertTrue(link.matched)
+        XCTAssertEqual(server.requestCount, 1, "the one of the first start")
+    }
+
+    func testBeforeTheFirstUnlockTheFirstOpenIsNotSentAgainAlsoWithoutTheGate() async throws {
+        let (_, _, kyberware) = try await startBeforeTheFirstUnlock(consent: Self.denied, gateEvents: false)
+
+        XCTAssertEqual(kyberware.pendingEventCount, 0)
+    }
+
+    func testAWithdrawalAfterTheFirstUnlockDeletesTheStoredData() async throws {
+        let (_, _, kyberware) = try await startBeforeTheFirstUnlock(consent: Self.denied)
+        keychain.isLocked.withLock { $0 = false }
+
+        kyberware.setConsent(Self.denied)
+
+        XCTAssertEqual(stored.consent, Self.denied)
+        XCTAssertNil(stored.deferredLink)
+        XCTAssertTrue(stored.firstOpenTracked)
+        XCTAssertEqual(waiting, "")
+    }
+
+    func testADecisionFromBeforeTheFirstUnlockIsNewerThanTheStoredOne() async throws {
+        let (_, _, kyberware) = try await startBeforeTheFirstUnlock(consent: Self.denied)
+
+        for event in [[], [Self.open]] {
+            kyberware.setConsent(Self.granted)
+            for e in [.session()] + event { kyberware.track(e) }
+            kyberware.setConsent(Self.denied)
+        }
+        XCTAssertEqual(kyberware.queue.events.map(\.type), [.linkOpen])
+        kyberware.setConsent(Self.analyticsOnly)
+        XCTAssertEqual(stored.consent, Self.granted, "nobody can write the files yet, and the SDK does not delete them")
+        XCTAssertTrue(waiting.contains("session"))
+        keychain.isLocked.withLock { $0 = false }
+
+        XCTAssertEqual(kyberware.consent, Self.analyticsOnly)
+        XCTAssertNil(kyberware.deferredLink)
+        XCTAssertEqual(stored.consent, Self.analyticsOnly)
+        XCTAssertNil(stored.deferredLink)
+        XCTAssertEqual(kyberware.queue.events.map(\.type), [.firstOpen, .session, .linkOpen])
+    }
+
+    func testAnAppThatGivesTheConsentOnlyWithTheConfigurationKeepsItsMatchAfterTheFirstUnlock() async throws {
+        let earlier = try start(consent: Self.granted)
+        _ = try await earlier.resolve()
+        earlier.shutdown()
+        keychain.isLocked.withLock { $0 = true }
+        let disk = TestSupport.onALockedDevice(storage, isLocked: keychain.isLocked)
+        let first = try start(consent: Self.denied, on: disk)
+        keychain.isLocked.withLock { $0 = false }
+
+        let second = try start(consent: Self.granted, on: disk, replacing: first)
+
+        XCTAssertEqual(second.deferredLink?.matched, true)
+        XCTAssertEqual(second.pendingEventCount, 1, "only the first_open of the first start")
     }
 
     func testASecondConfigureWithTheConsentAsksTheServerAgain() async throws {
@@ -467,6 +648,10 @@ final class ConsentRulesTests: XCTestCase {
         kyberware.track(.session())
         kyberware.setConsent(Self.granted)
 
+        let log = RecordedLog()
+        kyberware.setConsent(Self.granted)
+        log.stop()
+        XCTAssertEqual(log.lines.current.filter { $0.contains("the decision is not recorded") }.count, 1)
         XCTAssertNil(try keychain.read(service: InstallIdStore.service, account: "tests"))
         XCTAssertFalse(FileManager.default.fileExists(atPath: storage.directory.path))
         XCTAssertNil(kyberware.deferredLink)
@@ -497,6 +682,25 @@ final class ConsentRulesTests: XCTestCase {
 
         XCTAssertEqual(link, Self.noMatch)
         XCTAssertFalse(FileManager.default.fileExists(atPath: storage.directory.path))
+    }
+
+    func testDeleteLocalDataWhileEventsAreOnTheirWayLeavesTheNextInstallationAlone() async throws {
+        let kyberware = try start(consent: Self.granted)
+        let next = Locked<Kyberware?>(nil)
+        server.whileRunning.withLock { [server, keychain, storage] in
+            $0 = {
+                Kyberware.deleteLocalData(of: kyberware, keychain: keychain, storage: storage, storageNamespace: "tests")
+                try? FileManager.default.createDirectory(at: storage!.directory, withIntermediateDirectories: true)
+                let instance = try? TestSupport.makeKyberware(transport: server, storage: storage, keychain: keychain)
+                instance?.track(Self.open)
+                next.withLock { $0 = instance }
+            }
+        }
+
+        _ = await kyberware.flush()
+
+        XCTAssertEqual(next.current?.pendingEventCount, 1)
+        XCTAssertTrue(waiting.contains("link_open"), "the end of the old request deletes nothing of the new installation")
     }
 
     func testDeleteLocalDataThatEndedInTheMiddleIsCompletedByTheNextStart() throws {

@@ -57,6 +57,53 @@ final class StaticFunctionsTests: XCTestCase {
         XCTAssertFalse(try hasFolder(other))
     }
 
+    // An app with two namespaces holds its instances itself, because `shared` is only the newest of all.
+
+    func testDeleteLocalDataStopsAnInstanceThatIsNotTheSharedOne() async throws {
+        let first = try configure(namespace)
+        first.setConsent(.granted())
+        let shared = try configure(other)
+
+        Kyberware.deleteLocalData(storageNamespace: namespace)
+
+        XCTAssertTrue(try Kyberware.shared === shared)
+        XCTAssertFalse(try hasFolder(namespace))
+        do {
+            _ = try await first.resolve()
+            XCTFail("it would send the deleted installation ID")
+        } catch let error as KyberwareError {
+            XCTAssertEqual(error, .notConfigured)
+        }
+        XCTAssertNotEqual(try configure(namespace).installId, first.installId)
+    }
+
+    func testASecondConfigureGoesOnWithTheStateOfTheFirstAlsoWhenADifferentNamespaceCameInBetween() throws {
+        let first = try configure(namespace)
+        first.setConsent(.granted())
+        _ = try configure(other)
+        let third = try configure(namespace)
+        XCTAssertTrue(third.consent.attribution)
+
+        first.setConsent(.denied())
+
+        XCTAssertFalse(third.consent.attribution)
+        third.track(.linkOpen(url: URL(string: "https://links.example.test/x")!))
+        XCTAssertEqual(StateStore(storage: KyberwareStorage.location(namespace: namespace)).current.consent?.attribution, false)
+    }
+
+    func testAWithdrawalDeletesTheEventsAlsoWhenADifferentNamespaceIsTheSharedOne() throws {
+        let first = try configure(namespace)
+        first.setConsent(.granted())
+        first.track(.session())
+        _ = try configure(other)
+        let storage = try XCTUnwrap(KyberwareStorage.location(namespace: namespace))
+        XCTAssertTrue(storage.exists(EventQueue.fileName))
+
+        first.setConsent(.denied())
+
+        XCTAssertFalse(storage.exists(EventQueue.fileName))
+    }
+
     func testASecondConfigureGoesOnWithTheStateOfTheFirst() throws {
         let first = try configure(namespace)
         let second = try configure(namespace)

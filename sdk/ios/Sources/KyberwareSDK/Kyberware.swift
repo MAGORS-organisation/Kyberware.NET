@@ -43,7 +43,14 @@ public final class Kyberware: Sendable {
     /// SDK version, reported in the `User-Agent` header.
     public static let version = "1.0.0-b1-dev"
 
-    private static let registry = Locked<Kyberware?>(nil)
+    private struct Registry {
+        /// The newest instance of all.
+        var shared: Kyberware?
+        /// The newest instance over the files of each storage namespace. An app with two namespaces can hold both.
+        var newest: [String: Kyberware] = [:]
+    }
+
+    private static let registry = Locked(Registry())
 
     /// Held while an instance is created or its data is deleted, so the two never work on the same files at once.
     private static let lifecycle = Locked(())
@@ -65,6 +72,11 @@ public final class Kyberware: Sendable {
     /// decision, the stored answer and the waiting events of the previous one. If your app still holds the previous
     /// one, a decision that it passes to ``setConsent(_:)`` there is in force in the new one too.
     ///
+    /// iOS can start an app before the first unlock after a restart of the device, for example for a VoIP push. Nobody
+    /// can read the Keychain and the stored decision then. Until the unlock, the SDK permits nothing that needs a
+    /// consent. Call this function again after the unlock (`applicationProtectedDataDidBecomeAvailable(_:)`). Until then,
+    /// ``resolve(claimCode:loginKey:)`` throws ``KyberwareError/installIdUnavailable``, and the events wait.
+    ///
     /// - Throws: ``KyberwareError/invalidConfiguration(_:)`` naming the first unusable field.
     /// - Returns: The configured instance, also available as ``shared``.
     @discardableResult
@@ -72,7 +84,7 @@ public final class Kyberware: Sendable {
         // Validate before creating anything on disk; `init` validates again, cheaply.
         let validated = try config.validated()
         return try lifecycle.withLock { _ in
-            let previous = registry.current
+            let previous = registry.current.newest[validated.storageNamespace]
             let instance = try Kyberware(
                 config: validated,
                 transport: URLSessionTransport(timeout: validated.requestTimeout),
@@ -81,7 +93,7 @@ public final class Kyberware: Sendable {
                 clock: KyberwareSystemClock(),
                 random: KyberwareSystemRandomSource(),
                 signals: { await MainActor.run { DeviceSignalsCollector.collect() } },
-                replacing: previous?.config.storageNamespace == validated.storageNamespace ? previous : nil)
+                replacing: previous)
             install(instance)
             return instance
         }
@@ -89,9 +101,12 @@ public final class Kyberware: Sendable {
 
     /// Makes `instance` the shared one, retiring the previous one.
     static func install(_ instance: Kyberware) {
-        let previous: Kyberware? = registry.withLock { current in
-            defer { current = instance }
-            return current
+        let previous: Kyberware? = registry.withLock { registry in
+            defer {
+                registry.shared = instance
+                registry.newest[instance.config.storageNamespace] = instance
+            }
+            return registry.shared
         }
         previous?.shutdown()
         KyberwareLog.info("KyberwareSDK \(version) configured (\(instance.config.deferredStrategies.names.joined(separator: ",")))")
@@ -101,14 +116,14 @@ public final class Kyberware: Sendable {
     /// - Throws: ``KyberwareError/notConfigured`` before ``configure(_:)`` has been called.
     public static var shared: Kyberware {
         get throws {
-            guard let instance = registry.current else { throw KyberwareError.notConfigured }
+            guard let instance = registry.current.shared else { throw KyberwareError.notConfigured }
             return instance
         }
     }
 
     /// `true` once ``configure(_:)`` has succeeded.
     public static var isConfigured: Bool {
-        registry.current != nil
+        registry.current.shared != nil
     }
 
     /// Stops the SDK and deletes everything that it keeps on this device: the installation id in the Keychain,
@@ -127,10 +142,10 @@ public final class Kyberware: Sendable {
             return
         }
         lifecycle.withLock { _ in
-            let current: Kyberware? = registry.withLock { shared in
-                guard shared?.config.storageNamespace == storageNamespace else { return nil }
-                defer { shared = nil }
-                return shared
+            let current: Kyberware? = registry.withLock { registry in
+                let current = registry.newest.removeValue(forKey: storageNamespace)
+                if registry.shared === current { registry.shared = nil }
+                return current
             }
             deleteLocalData(
                 of: current,
@@ -222,10 +237,16 @@ public final class Kyberware: Sendable {
             clock: clock)
         self.api = api
         self.newest = previous?.newest ?? Locked(WeakInstance())
-        let consentState = previous?.consentState ?? Locked(ConsentState(consent: validated.consent))
-        // In the lock order of `setConsent`, which can run for the previous instance at the same time.
-        stateStore.read { stored in
-            consentState.withLock { $0.consent = stored.consent ?? validated.consent }
+        // While nobody can read the stored decision, it can be a refusal, so nothing is permitted.
+        let consentState = previous?.consentState
+            ?? Locked(ConsentState(consent: stateStore.isReadable ? validated.consent : .denied()))
+        // An earlier start can have had a different decision, when the app passes it with the configuration and never calls
+        // `setConsent`. This is the lock order of `setConsent`, which can run for the previous instance at the same time.
+        stateStore.begin { stored in
+            consentState.withLock { state in
+                state.consent = stored.consent ?? validated.consent
+                return state.consent.attribution
+            }
         }
         self.consentState = consentState
 
@@ -234,10 +255,12 @@ public final class Kyberware: Sendable {
         let platform = KyberwarePlatform.wireName
         let appVersion = validated.appVersion
         let isGated = validated.gateEventsOnAnalyticsConsent
-        // Two queues that write the same file would lose events. This one goes on with the file.
-        previous?.queue.shutdown()
         let queue = EventQueue(
             storage: storage,
+            // Two queues that write the same file would lose events. This one goes on with the file.
+            waiting: previous?.queue.handOver() ?? [],
+            // Before the first unlock, the installation id is a temporary one. The events belong to the lasting one.
+            isPaused: !loaded.persisted && !stateStore.isReadable,
             // `link_open` is never gated (see `KyberwareConfig.gateEventsOnAnalyticsConsent`).
             permits: { event in !isGated || !event.type.isBehavioural || consentState.current.consent.analytics },
             sender: { events in
@@ -256,9 +279,6 @@ public final class Kyberware: Sendable {
             queue.enqueue(event)
         }
 
-        // An earlier start can have had a different decision, when the app passes it with the configuration and never calls
-        // `setConsent`. The queue does the same with its events.
-        stateStore.applyConsent { consentState.current.consent.attribution }
         newest.withLock { $0.instance = self }
         // A decision that the previous instance got until now did not reach this queue.
         if previous != nil { queue.applyConsent() }
@@ -275,7 +295,13 @@ public final class Kyberware: Sendable {
 
     /// The consent currently in force.
     public var consent: KyberwareConsent {
-        consentState.current.consent
+        currentConsent.consent
+    }
+
+    /// The consent in force. The stored decision can be readable only since the last call, see ``StateStore``.
+    private var currentConsent: ConsentState {
+        _ = stateStore.isReadable
+        return consentState.current
     }
 
     /// The persisted answer of the once-per-installation resolve, or `nil` before it happened. Also `nil` when the user
@@ -358,7 +384,7 @@ public final class Kyberware: Sendable {
     }
 
     private func performResolve(claimCode: String?, loginKey: String?) async throws -> DeferredLink {
-        let start = consentState.current
+        let start = currentConsent
         guard !start.isClosed else { throw KyberwareError.notConfigured }
         // Without attribution consent, a claim code or a login key is no evidence, and it is not sent.
         let isPermitted = start.consent.attribution
@@ -471,6 +497,8 @@ public final class Kyberware: Sendable {
     /// ``KyberwareConsent/analytics`` is granted, while ``KyberwareConfig/gateEventsOnAnalyticsConsent`` is
     /// on. `link_open` is never gated. Keep `properties` free of personal data.
     public func track(_ event: KyberwareEvent) {
+        // The queue asks for the consent in force.
+        _ = currentConsent
         if !queue.enqueue(event) {
             KyberwareLog.debug("dropping \(event.type.rawValue) event: analytics consent not granted, or the instance is replaced")
         }
@@ -491,7 +519,8 @@ public final class Kyberware: Sendable {
     /// changes, so an installation whose user granted analytics consent after the first launch
     /// still reports it — once.
     private func emitFirstOpenIfNeeded() {
-        guard !stateStore.current.firstOpenTracked else { return }
+        // While nobody can read the file, the event can have been sent already.
+        guard stateStore.isReadable, !stateStore.current.firstOpenTracked else { return }
         if config.gateEventsOnAnalyticsConsent, !consent.analytics { return }
         var isFirst = false
         stateStore.update { s in
@@ -583,8 +612,14 @@ public final class Kyberware: Sendable {
     /// * Without ``KyberwareConsent/analytics``, the SDK deletes the behavioural events that are not sent yet.
     ///
     /// Nothing is deleted on the server.
+    ///
+    /// After ``deleteLocalData(storageNamespace:)``, this instance is stopped. It does not record a decision anymore, and
+    /// the log has an error. Give the decision to the instance of the next ``configure(_:)``.
     public func setConsent(_ consent: KyberwareConsent) {
-        guard !consentState.current.isClosed else { return }
+        guard !consentState.current.isClosed else {
+            KyberwareLog.error("setConsent: the decision is not recorded, because deleteLocalData stopped this instance")
+            return
+        }
         var isWithdrawal = false
         // The lock of the stored state is the outer one here and in `keep`, so the stored answer always agrees with the
         // consent. The decision and what it deletes are one write, so a process that ends in the middle leaves the old
@@ -599,8 +634,8 @@ public final class Kyberware: Sendable {
             isWithdrawal = previous.attribution && !consent.attribution || previous.analytics && !consent.analytics
         }
         // The file still has the old decision and the data that it permitted, and the next start would use both. No
-        // decision is better than the old one.
-        if isWithdrawal, !isStored, !stateStore.replaceFile() {
+        // decision is better than the old one. Before the first unlock, the file waits for the decision in memory.
+        if isWithdrawal, !isStored, stateStore.isReadable, !stateStore.replaceFile() {
             KyberwareLog.error("the consent decision could not be stored; the next start uses KyberwareConfig.consent")
         }
         // The events wait in the queue of the newest instance.

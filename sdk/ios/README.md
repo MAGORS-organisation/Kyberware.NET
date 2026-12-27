@@ -38,6 +38,15 @@ try Kyberware.configure(KyberwareConfig(
     deferredStrategies: .deterministic))
 ```
 
+If iOS can start your app before the first unlock after a restart of the device, for example for a VoIP
+push, call `configure` again in `applicationProtectedDataDidBecomeAvailable(_:)`. Before the unlock,
+nobody can read the installation ID and the stored consent decision, so the SDK permits nothing that
+needs a consent. Until you call `configure` again, `resolve()` throws `installIdUnavailable`, and the
+events wait.
+
+If an app extension uses the SDK too, give it a `storageNamespace` of its own. With the same one and a
+shared Keychain group, the app and the extension replace the installation ID of each other.
+
 Report Universal Link opens and route on the URL the SDK hands back:
 
 ```swift
@@ -61,8 +70,9 @@ if !alreadyDelivered, link.isDeterministic, let path = link.link?.deeplinkPath {
 ```
 
 When the user withdraws the attribution consent and agrees again, the SDK gives the same match one more
-time, and `deferredLink` is `nil` before it. If your app must not act two times on one match, keep a note
-of your own, as the [sample app](Sample) does.
+time, and `deferredLink` is `nil` before it. If your app must not act two times on one match, keep this
+check and add a note of your own, as the [sample app](Sample) does. The note alone is not enough: after
+an update from an older SDK, the match is stored, but there is no note.
 
 A match needs two things:
 - the tenant in consent mode `full`, and no stricter consent mode on the domain of the link;
@@ -116,7 +126,9 @@ and deletes when the user gives or withdraws a consent.
   the SDK stores nothing and sends nothing, and `Kyberware.shared` throws `notConfigured`. Route the
   Universal Links yourself for that time. When the user withdraws this consent, call
   `Kyberware.deleteLocalData()`: it stops the SDK and deletes everything that it keeps on the device,
-  also the installation ID in the Keychain. If you set a `storageNamespace`, pass it to this call.
+  also the installation ID in the Keychain. If you set a `storageNamespace`, pass it to this call. An
+  instance from before this call stays stopped. It drops each event and does not record a decision, so
+  use the one that the next `configure` returns.
 - **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
   installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
   the app sends, except the installation ID in its rate limits, for one hour at most by default. In the

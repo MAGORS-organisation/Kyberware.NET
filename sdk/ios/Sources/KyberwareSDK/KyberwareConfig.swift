@@ -109,6 +109,8 @@ public struct KyberwareConfig: Sendable {
 
     /// Namespace of the on-device state (Keychain account and storage directory), so two
     /// engines in one app do not share an installation identifier. Default `default`.
+    /// If an app extension uses the SDK too, and shares a Keychain group with the app, give the extension a namespace of
+    /// its own. With the same one, each of them replaces the installation identifier of the other.
     public var storageNamespace: String
 
     /// Verbosity of ``KyberwareLog``. Default ``KyberwareLogLevel/warning``.

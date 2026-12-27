@@ -64,7 +64,7 @@ final class StateStoreTests: XCTestCase {
                 $0.hadConsent = hadConsent
             }
 
-            StateStore(storage: storage).applyConsent { true }
+            StateStore(storage: storage).begin { _ in true }
 
             XCTAssertEqual(StateStore(storage: storage).deferredLink, stays ? answer : nil, "\(answer) \(String(describing: hadConsent))")
         }
@@ -74,7 +74,7 @@ final class StateStoreTests: XCTestCase {
         // The file is also the install marker, and only the store of the installation ID writes the first one.
         let storage = try TestSupport.makeStorage()
 
-        StateStore(storage: storage).applyConsent { false }
+        StateStore(storage: storage).begin { _ in false }
 
         XCTAssertFalse(storage.exists(StateStore.fileName))
     }

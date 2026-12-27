@@ -53,11 +53,15 @@ final class EventQueue: Sendable {
 
     private struct State {
         var items: [QueuedEvent]
+        /// The file exists, but it could not be read yet, see ``StateStore``. ``items`` has only the new events then.
+        var isUnread: Bool
         var attempt = 0
         var nextAttemptAt: Date?
         var worker: Task<Void, Never>?
-        /// The queue refuses events and writes nothing anymore, because its file can belong to a new queue.
+        /// The queue refuses events and sends no further batch.
         var isShutDown = false
+        /// `false` when the file belongs to a new queue. This one writes nothing anymore then.
+        var ownsFile = true
         /// Why the file could not be written. ``change(_:)`` logs it.
         var failure: (any Error)?
     }
@@ -69,11 +73,17 @@ final class EventQueue: Sendable {
     private let clock: KyberwareClock
     private let random: KyberwareRandomSource
     private let options: EventQueueOptions
+    private let isPaused: Bool
     private let flushes = FlushCoordinator()
 
     /// Creates the queue, loading whatever an earlier process left on disk.
+    /// - Parameters:
+    ///   - waiting: What the queue that this one replaces gave up, see ``handOver()``.
+    ///   - isPaused: `true` for a queue that only stores events. A later one sends them.
     init(
         storage: KyberwareStorage?,
+        waiting: [QueuedEvent] = [],
+        isPaused: Bool = false,
         permits: @escaping @Sendable (KyberwareEvent) -> Bool = { _ in true },
         sender: @escaping EventSender,
         clock: KyberwareClock,
@@ -86,20 +96,21 @@ final class EventQueue: Sendable {
         self.clock = clock
         self.random = random
         self.options = options
-        let loaded = Self.load(from: storage, now: clock.now, options: options)
-        self.state = Locked(State(items: loaded))
+        self.isPaused = isPaused
+        self.state = Locked(State(items: waiting, isUnread: storage?.exists(Self.fileName) ?? false))
+        if !waiting.isEmpty { change { _ = persist(&$0) } }
         applyConsent()
         schedule(after: options.flushDelay)
     }
 
     /// Number of queued events.
     var count: Int {
-        state.current.items.count
+        change { $0.items.count }
     }
 
     /// Snapshot of the queued events, oldest first.
     var events: [KyberwareEvent] {
-        state.current.items.map(\.event)
+        change { $0.items.map(\.event) }
     }
 
     /// Appends an event, stamping it with the current time when it has no timestamp, and
@@ -149,6 +160,7 @@ final class EventQueue: Sendable {
     /// Sends what is queued. Returns `true` when the queue is empty afterwards.
     @discardableResult
     func flush() async -> Bool {
+        if isPaused { return count == 0 }
         let done = await flushes.run { [self] in await self.drain() }
         if !done {
             schedule(after: 0)
@@ -167,10 +179,21 @@ final class EventQueue: Sendable {
         worker?.cancel()
     }
 
+    /// Shuts the queue down for a new one, which goes on with the file.
+    /// - Returns: The events that are not in the file, because there is none, or because nobody can use it yet.
+    func handOver() -> [QueuedEvent] {
+        shutdown()
+        return change { s in
+            s.ownsFile = false
+            return storage == nil || s.isUnread ? s.items : []
+        }
+    }
+
     /// Drops every queued event and deletes the file. Call it after ``shutdown()``.
     func discard() {
         state.withLock { s in
             s.items = []
+            s.ownsFile = false
             storage?.remove(Self.fileName)
         }
     }
@@ -188,7 +211,7 @@ final class EventQueue: Sendable {
 
     private func schedule(after delay: TimeInterval) {
         state.withLock { (s: inout State) in
-            guard !s.isShutDown, s.worker == nil, !s.items.isEmpty else { return }
+            guard !isPaused, !s.isShutDown, s.worker == nil, !s.items.isEmpty else { return }
             s.worker = Task { [self] in await self.runWorker(initialDelay: delay) }
         }
     }
@@ -228,7 +251,6 @@ final class EventQueue: Sendable {
             let now = clock.now
             var discarded = 0
             let batch = change { s -> [QueuedEvent] in
-                // A new queue can have the same events.
                 if s.isShutDown { return [] }
                 if let at = s.nextAttemptAt, at > now { return [] }
                 let cutoff = now.addingTimeInterval(-options.maxAge)
@@ -279,11 +301,12 @@ final class EventQueue: Sendable {
 
     // MARK: - Persistence
 
-    /// Changes the state under the lock. A failed write is logged after that, because an app can read the state of the
-    /// SDK in its log sink.
+    /// Changes the state under the lock, after it has read a file that could not be read until now. A failed write is
+    /// logged after that, because an app can read the state of the SDK in its log sink.
     private func change<R>(_ body: (inout State) -> R) -> R {
         let (result, failure) = state.withLock { s -> (R, (any Error)?) in
             s.failure = nil
+            if s.isUnread, let data = storage?.read(Self.fileName) { load(data, into: &s) }
             let result = body(&s)
             return (result, s.failure)
         }
@@ -299,21 +322,22 @@ final class EventQueue: Sendable {
         let before = s.items.count
         s.items.removeAll { predicate($0.event) }
         // A file that cannot be replaced still has these events.
-        if s.items.count != before, !persist(&s) { storage?.remove(Self.fileName) }
+        if s.items.count != before, !persist(&s), !s.isUnread { storage?.remove(Self.fileName) }
         return before - s.items.count
     }
 
-    /// Writes the events through, unless the queue is shut down.
+    /// Writes the events through, unless the file belongs to a new queue.
     /// - Returns: `false` when the file could not be written and still has the previous events.
     @discardableResult
     private func persist(_ s: inout State) -> Bool {
-        guard let storage, !s.isShutDown else { return true }
+        guard let storage, s.ownsFile else { return true }
         if s.items.isEmpty {
-            storage.remove(Self.fileName)
+            if !s.isUnread { storage.remove(Self.fileName) }
             return true
         }
         do {
             try storage.write(try KyberwareAPI.makeEncoder().encode(s.items), to: Self.fileName)
+            s.isUnread = false
             return true
         } catch {
             s.failure = error
@@ -321,15 +345,19 @@ final class EventQueue: Sendable {
         }
     }
 
-    private static func load(from storage: KyberwareStorage?, now: Date, options: EventQueueOptions) -> [QueuedEvent] {
-        guard let storage, let data = storage.read(fileName) else { return [] }
+    /// Puts the events of the file before the new ones.
+    private func load(_ data: Data, into s: inout State) {
+        s.isUnread = false
         guard let decoded = try? KyberwareAPI.makeDecoder().decode([FailableDecodable<QueuedEvent>].self, from: data) else {
-            storage.remove(fileName)
-            return []
+            if s.ownsFile { storage?.remove(Self.fileName) }
+            return
         }
+        let now = clock.now
         let cutoff = now.addingTimeInterval(-options.maxAge)
-        let items = decoded.compactMap(\.value).filter { ($0.event.timestamp ?? now) >= cutoff }
-        return Array(items.suffix(options.maxSize))
+        let stored = decoded.compactMap(\.value).filter { ($0.event.timestamp ?? now) >= cutoff }
+        let hasNew = !s.items.isEmpty
+        s.items = Array((stored + s.items).suffix(options.maxSize))
+        if hasNew { persist(&s) }
     }
 }
 

@@ -145,6 +145,13 @@ final class RecordedLog: Sendable {
     }
 }
 
+extension StateStore {
+    /// Forgets everything, as if the app was new.
+    func reset() {
+        update { $0 = PersistedState() }
+    }
+}
+
 enum TestDates {
     /// `2026-09-03T10:00:00+00:00`, the instant of every literal in
     /// `tests/Kyberware.ContractTests/Wire/SdkWireContractTests.cs`.
@@ -178,6 +185,18 @@ enum TestSupport {
             if isFull.current { throw CocoaError(.fileWriteOutOfSpace) }
             try storage.writer(data, file)
         }
+    }
+
+    /// The same directory before the first unlock after a restart of the device, while `isLocked` is `true`: the files
+    /// exist, but nobody can read or write them.
+    static func onALockedDevice(_ storage: KyberwareStorage, isLocked: Locked<Bool>) -> KyberwareStorage {
+        KyberwareStorage(
+            directory: storage.directory,
+            writer: { data, file in
+                if isLocked.current { throw CocoaError(.fileWriteNoPermission) }
+                try storage.writer(data, file)
+            },
+            reader: { isLocked.current ? nil : storage.reader($0) })
     }
 
     /// A configuration pointing at a test endpoint with link hosts set.

@@ -255,14 +255,14 @@ final class EventQueueTests: XCTestCase {
         XCTAssertEqual(counts.current, [1])
     }
 
-    func testAQueueThatIsShutDownLeavesTheFileOfANewQueueAlone() async throws {
+    func testAQueueThatHandedOverItsFileLeavesItAlone() async throws {
         let storage = try TestSupport.makeStorage()
         let old = Locked<EventQueue?>(nil)
         let queue = EventQueue(
             storage: storage,
             sender: { _ in
                 // The new queue starts while the batch of the old one is on its way.
-                old.current?.shutdown()
+                XCTAssertEqual(old.current?.handOver(), [])
                 let new = EventQueue(
                     storage: storage, sender: { _ in }, clock: FakeClock(), random: FakeRandom(), options: EventQueueOptions())
                 new.enqueue(.custom(name: "next"))
@@ -278,6 +278,43 @@ final class EventQueueTests: XCTestCase {
 
         let file = try XCTUnwrap(storage.read(EventQueue.fileName))
         XCTAssertTrue(String(decoding: file, as: UTF8.self).contains("next"))
+    }
+
+    /// A clock on which each wait ends at once, so the worker of the queue runs.
+    private struct InstantClock: KyberwareClock {
+        var now: Date { TestDates.moment }
+
+        func sleep(seconds: TimeInterval) async throws {}
+    }
+
+    func testAPausedQueueSendsNothing() async throws {
+        for isPaused in [false, true] {
+            let spy = SenderSpy()
+            let queue = EventQueue(
+                storage: nil, isPaused: isPaused, sender: spy.sender, clock: InstantClock(), random: FakeRandom(),
+                options: EventQueueOptions())
+
+            queue.enqueue(.session())
+            queue.requestFlush()
+            for _ in 0..<100 where spy.batches.current.isEmpty { try await Task.sleep(nanoseconds: 2_000_000) }
+            let isEmpty = await queue.flush()
+
+            XCTAssertEqual(spy.batches.current.count, isPaused ? 0 : 1)
+            XCTAssertEqual(isEmpty, !isPaused)
+        }
+    }
+
+    func testANewQueueGoesOnWithEventsThatWereOnlyInMemory() throws {
+        let storage = try TestSupport.makeStorage()
+        let old = makeQueue(spy: SenderSpy(), clock: FakeClock())
+        old.enqueue(.custom(name: "a"))
+
+        let new = EventQueue(
+            storage: storage, waiting: old.handOver(), sender: { _ in }, clock: FakeClock(), random: FakeRandom(),
+            options: EventQueueOptions())
+
+        XCTAssertEqual(new.events.map(\.name), ["a"])
+        XCTAssertTrue(storage.exists(EventQueue.fileName))
     }
 
     func testRemoveAllDropsMatchingEventsOnly() {

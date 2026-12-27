@@ -24,6 +24,9 @@ struct KyberwareStorage: Sendable {
         try data.write(to: file, options: options)
     }
 
+    /// Reads one file, or returns `nil`. A test puts a device before its first unlock in its place.
+    var reader: @Sendable (URL) -> Data? = { try? Data(contentsOf: $0) }
+
     /// The production location for a namespace, or `nil` when the container is unavailable —
     /// the SDK then keeps its state in memory for the lifetime of the process.
     static func standard(namespace: String) -> KyberwareStorage? {
@@ -67,7 +70,7 @@ struct KyberwareStorage: Sendable {
 
     /// Reads a file, or `nil` when it does not exist or cannot be read.
     func read(_ name: String) -> Data? {
-        try? Data(contentsOf: directory.appendingPathComponent(name, isDirectory: false))
+        reader(directory.appendingPathComponent(name, isDirectory: false))
     }
 
     /// Writes a file atomically.
