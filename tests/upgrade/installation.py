@@ -662,9 +662,9 @@ class Compose(Installation):
         ).strip()
 
     def restarts(self) -> list[str]:
-        """The edge nodes and the control plane that ended by themselves and that Docker started again, with the reason. The
-        reason comes from the events, because Docker forgets it at the next start. A restart by the test sets the number to 0."""
-        containers = self.command("docker compose ps -aq kyberware-edge kyberware-control").split()
+        """The services that ended by themselves and that Docker started again, with the reason. The reason comes from the
+        events, because Docker forgets it at the next start. A restart by the test sets the number to 0."""
+        containers = self.command("docker compose ps -aq").split()
         rows = run(["docker", "inspect", "-f", "{{.Name}} {{.RestartCount}}", *containers]).splitlines()
         events = [line.split() for line in (self.work / "events.txt").read_text(encoding="utf-8").splitlines()]
         found = []

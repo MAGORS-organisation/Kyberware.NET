@@ -589,13 +589,16 @@ class ProcedureTests(unittest.TestCase):
 
     def test_a_service_that_docker_started_again(self) -> None:
         # The first two lines are from the move, which stops the old containers.
-        events = ["edge-2 die 0", "control-1 die 143", "control-1 oom <no value>", "control-1 die 137"]
-        (self.work / "events.txt").write_text("\n".join(f"t-kyberware-{event}" for event in events), encoding="utf-8")
-        rows = "/t-kyberware-edge-1 0\n/t-kyberware-edge-2 0\n/t-kyberware-control-1 1\n"
+        events = ["edge-2 die 0", "control-1 die 143", "control-1 oom <no value>", "control-1 die 137", "valkey-1 die 1"]
+        (self.work / "events.txt").write_text("\n".join(f"t-{event}" for event in events), encoding="utf-8")
+        rows = "/t-edge-1 0\n/t-edge-2 0\n/t-control-1 1\n/t-migrate-1 0\n/t-valkey-1 1\n"
         with mock.patch("installation.run", return_value=rows):
             self.assertEqual(
-                self.compose().restarts(), ["t-kyberware-control-1 (restarts: 1), exit code 137 (out of memory)"]
+                self.compose().restarts(),
+                ["t-control-1 (restarts: 1), exit code 137 (out of memory)", "t-valkey-1 (restarts: 1), exit code 1"],
             )
+        # The Compose file of a release also has the memory and the options of PostgreSQL, Valkey and Caddy.
+        self.assertEqual(self.lines, ["docker compose ps -aq"])
 
     def test_the_caches_are_empty_after_the_restart(self) -> None:
         """An edge node that still runs could write an entry again."""

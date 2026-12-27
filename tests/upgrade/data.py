@@ -712,7 +712,7 @@ class Data:
         """Docker and Kubernetes start a service again that ends by itself, and it is healthy some seconds later. Without an
         exception, for example at the memory limit, its log says nothing."""
         ended = self.on.restarts()
-        self.check(not ended, "no edge node and no control plane ended by itself", "; ".join(ended))
+        self.check(not ended, "no service ended by itself", "; ".join(ended))
 
     def logs(self) -> None:
         """The last check of a move: it also sees the errors that the checks before it made, and the clients."""
