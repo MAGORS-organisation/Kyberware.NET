@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 
+using Kyberware.Control.Features.Campaigns;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
@@ -49,11 +50,19 @@ namespace Kyberware.Control.Features.Analytics;
 /// ten million attributions must not become ten million rows in memory, so every table is streamed
 /// row by row with no tracking and nothing is buffered but one entry's worth of JSON.
 /// </para>
+/// <para>
+/// Each value has the spelling that the API has, also when the database has a different one. Thus a client
+/// can send, for example, the routing rules of a link back without a change.
+/// </para>
 /// </remarks>
 public static class ExportTenantData
 {
     /// <summary>Version of the export layout, published in the manifest.</summary>
-    public const string SchemaVersion = "1.0";
+    /// <remarks>
+    /// <c>1.0</c> had all values of a campaign in the member <c>utm</c>, and the routing rules of a link with
+    /// the names of .NET, for example <c>AppOrStore</c>.
+    /// </remarks>
+    public const string SchemaVersion = "2.0";
 
     /// <summary>Producer string published in the manifest.</summary>
     private const string Producer = "Kyberware";
@@ -353,10 +362,17 @@ public static class ExportTenantData
 
     private static void WriteCampaign(Utf8JsonWriter writer, Campaign campaign)
     {
+        CampaignDocument values = CampaignStore.Parse(campaign.Utm);
+
         writer.WriteStartObject();
         writer.WriteString("id", campaign.Id);
         writer.WriteString("name", campaign.Name);
-        writer.WriteString("utm", campaign.Utm);
+        WriteNullableString(writer, "target_url", values.TargetUrl);
+        WriteNullableString(writer, "deeplink_path", values.DeeplinkPath);
+        writer.WriteString("routing_rules", RulesOf(values.RoutingRules));
+        writer.WriteString("og_meta", ControlJson.WriteOgMeta(values.Og));
+        writer.WriteString("utm", ControlJson.WriteStringMap(values.Utm));
+        WriteStringArray(writer, "tags", values.Tags);
         writer.WriteString("created_at", campaign.CreatedAt);
         writer.WriteEndObject();
     }
@@ -371,9 +387,9 @@ public static class ExportTenantData
         WriteNullableString(writer, "description", link.Description);
         writer.WriteString("target_url", link.TargetUrl);
         WriteNullableString(writer, "deeplink_path", link.DeeplinkPath);
-        writer.WriteString("routing_rules", link.RoutingRules);
+        writer.WriteString("routing_rules", RulesOf(link));
         writer.WriteString("og_meta", link.OgMeta);
-        writer.WriteString("utm", link.Utm);
+        writer.WriteString("utm", ControlJson.WriteStringMap(ControlJson.ReadStringMap(link.Utm)));
         WriteNullableGuid(writer, "campaign_id", link.CampaignId);
         WriteStringArray(writer, "tags", link.Tags);
         writer.WriteBoolean("is_active", link.IsActive);
@@ -487,6 +503,16 @@ public static class ExportTenantData
         writer.WriteString("occurred_at", entry.OccurredAt);
         writer.WriteEndObject();
     }
+
+    /// <summary>The routing rules of a link, with the names of the API.</summary>
+    /// <remarks>
+    /// Rules that nobody can read are in the archive as they are stored. Without them, a copy of the link would send each
+    /// visitor to the target, and its owner would not know that there were rules.
+    /// </remarks>
+    private static string RulesOf(Link link) =>
+        ControlJson.ReadRoutingRules(link.RoutingRules) is { Count: > 0 } rules ? RulesOf(rules) : link.RoutingRules;
+
+    private static string RulesOf(IReadOnlyList<RoutingRule> rules) => JsonSerializer.Serialize(rules, KyberwareJson.Default);
 
     private static void WriteNullableString(Utf8JsonWriter writer, string name, string? value)
     {

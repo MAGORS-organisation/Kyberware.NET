@@ -4,7 +4,7 @@ namespace Kyberware.Cli.Exports;
 
 /// <summary>
 /// The words of the export summary: a label for each file of the archive, and the phrases of the
-/// <c>Not in the archive:</c> line, from the manifest's omissions and from what export layout 1.0 leaves out
+/// <c>Not in the archive:</c> line, from the manifest's omissions and from what the export layout leaves out
 /// without a word.
 /// </summary>
 /// <remarks>
@@ -47,8 +47,10 @@ internal static class ExportWords
         ["app_domains"] = AppDomains,
     };
 
-    /// <summary>What export layout 1.0 leaves out without naming it in the manifest, in the order the line names it.</summary>
-    private static readonly string[] Layout10Gaps =
+    /// <summary>
+    /// What the export layout that this CLI knows leaves out without naming it in the manifest, in the order the line names it.
+    /// </summary>
+    private static readonly string[] UnnamedGaps =
     [
         "quarantined links",
         "revoked API keys",
@@ -97,11 +99,11 @@ internal static class ExportWords
     /// <summary>
     /// The phrases of the <c>Not in the archive:</c> line: the manifest's omissions, each by its CLI phrase (an
     /// identifier the CLI does not know as it is; the raw clicks not at all, they have a line of their own); then,
-    /// for layout 1.0, what that layout leaves out without a word, each only when the manifest did not name it.
+    /// for the layout this CLI knows, what it leaves out without a word, each only when the manifest did not name it.
     /// Every phrase once, in that order.
     /// </summary>
     /// <param name="manifestOmissions">The omission sentences of the manifest.</param>
-    /// <param name="schemaVersion">The export layout of the archive, for example <c>1.0</c>.</param>
+    /// <param name="schemaVersion">The export layout of the archive, for example <c>2.0</c>.</param>
     /// <returns>The phrases; empty when there is nothing to name.</returns>
     public static IReadOnlyList<string> Omissions(IReadOnlyList<string> manifestOmissions, string? schemaVersion)
     {
@@ -124,7 +126,7 @@ internal static class ExportWords
 
         if (string.Equals(schemaVersion, ExportArchiveCheck.KnownSchemaVersion, StringComparison.Ordinal))
         {
-            foreach (string gap in Layout10Gaps)
+            foreach (string gap in UnnamedGaps)
             {
                 if (!phrases.Contains(gap, StringComparer.Ordinal))
                 {
