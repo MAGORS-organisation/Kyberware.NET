@@ -1,20 +1,11 @@
 namespace Kyberware.Crypto;
 
 /// <summary>
-/// Durable home of the signing keys. The seam between this module and the <c>signing_keys</c>
-/// table.
+/// Durable home of the webhook signing keys, which the control plane replaces on a schedule.
 /// </summary>
 /// <remarks>
-/// <para>
-/// This project ships the configuration backed implementation and nothing else, on purpose:
-/// <c>Kyberware.Crypto</c> must not know about EF Core or Npgsql. The control plane, which rotates its
-/// webhook keys, registers a store over the <c>signing_keys</c> table instead.
-/// </para>
-/// <para>
-/// Loading is asynchronous, which is why <see cref="KeyRing"/> never depends on it to produce its
-/// first signer: a key ring that could not sign until a database answered would make the control
-/// plane fail to start whenever the database is slow.
-/// </para>
+/// The control plane has the only implementation, over the <c>signing_keys</c> table, because this project must not know
+/// about EF Core or Npgsql. The token keys are not here (<see cref="KeyRing"/>).
 /// </remarks>
 public interface ISigningKeyStore
 {

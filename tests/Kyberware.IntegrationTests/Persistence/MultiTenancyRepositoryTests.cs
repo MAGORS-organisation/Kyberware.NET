@@ -1,5 +1,6 @@
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
+using Kyberware.Persistence.Paging;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
@@ -40,7 +41,7 @@ public sealed class MultiTenancyRepositoryTests(KyberwareInfrastructureFixture i
 
         Assert.Null(await links.FindBySlugAsync(seeded.DomainB, "b-link", includeQuarantined: false, Ct));
 
-        PagedResponse<Link> page = await links.ListAsync(new LinkListQuery { Limit = 50 }, Ct);
+        PagedResponse<Link> page = await links.ListAsync(new LinkListQuery(), new PageRequest(50), Ct);
 
         Assert.All(page.Items, link => Assert.Equal(seeded.TenantA, link.TenantId));
         Assert.Single(page.Items);
@@ -58,7 +59,7 @@ public sealed class MultiTenancyRepositoryTests(KyberwareInfrastructureFixture i
         Assert.Null(await domains.GetAsync(seeded.DomainB, Ct));
         Assert.Null(await domains.FindByHostAsync(seeded.HostB, Ct));
 
-        IReadOnlyList<LinkDomain> all = await domains.ListAsync(Ct);
+        IReadOnlyList<LinkDomain> all = (await domains.ListAsync(new PageRequest(50), Ct)).Items;
 
         Assert.All(all, domain => Assert.Equal(seeded.TenantA, domain.TenantId));
         Assert.Single(all);
@@ -75,7 +76,7 @@ public sealed class MultiTenancyRepositoryTests(KyberwareInfrastructureFixture i
         Assert.NotNull(await apps.GetAsync(seeded.AppA, Ct));
         Assert.Null(await apps.GetAsync(seeded.AppB, Ct));
 
-        IReadOnlyList<App> all = await apps.ListAsync(Ct);
+        IReadOnlyList<App> all = (await apps.ListAsync(new PageRequest(50), Ct)).Items;
 
         Assert.All(all, app => Assert.Equal(seeded.TenantA, app.TenantId));
         Assert.Single(all);
@@ -156,7 +157,7 @@ public sealed class MultiTenancyRepositoryTests(KyberwareInfrastructureFixture i
         LinkRepository links = scope.Resolve<LinkRepository>();
 
         Exception failure = await Assert.ThrowsAnyAsync<Exception>(
-            () => links.ListAsync(new LinkListQuery { Limit = 50 }, Ct));
+            () => links.ListAsync(new LinkListQuery(), new PageRequest(50), Ct));
 
         // Anywhere in the chain: the provider is free to wrap what the filter's parameter threw, and
         // what matters is that the query refused rather than answered.

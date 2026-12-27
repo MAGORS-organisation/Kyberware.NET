@@ -67,6 +67,10 @@ internal static class UnknownRowSettler
     /// <param name="row">The row, with its domain.</param>
     /// <param name="cancellationToken">Cancels the requests.</param>
     /// <returns>The link, or <see langword="null"/> when there is none or the row names no slug of its own.</returns>
+    /// <remarks>
+    /// Each row is a request of its own, so many rows meet the rate limit as the pages of a long list do. Thus the first
+    /// page waits as long as a later one: a resumed import that stops here writes no report, and would stop here again.
+    /// </remarks>
     public static async Task<LinkResponse?> FindAsync(KyberwareApiClient api, ImportRow row, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(api);
@@ -79,7 +83,8 @@ internal static class UnknownRowSettler
 
         LinkQuery query = new() { Search = slug, DomainId = domainId };
         int pages = 0;
-        await foreach (LinkPage page in LinkPages.ReadAsync(api, query, () => LinkApi.MaxPageSize, cancellationToken))
+        await foreach (PagedResponse<LinkResponse> page in LinkPages.ReadAsync(
+            api, query, () => LinkApi.MaxPageSize, cancellationToken, firstWait: WriteRetryPolicy.MaxPageRetryAfter))
         {
             LinkResponse? match = page.Items.FirstOrDefault(link => string.Equals(link.Slug, slug, StringComparison.Ordinal));
             if (match is not null || ++pages >= LinkResolver.MaxPages)

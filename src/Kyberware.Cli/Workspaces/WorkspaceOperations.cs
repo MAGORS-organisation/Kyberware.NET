@@ -45,7 +45,7 @@ internal static class WorkspaceOperations
         {
             throw AccessDenied.ChangeWorkspace(ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw WorkspaceProblems.OwnGone(ex);
         }
@@ -92,7 +92,7 @@ internal static class WorkspaceOperations
         {
             throw AccessDenied.InstanceOperator(operatorAction, ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw WorkspaceProblems.Gone(WorkspaceDisplay.Slug(workspace), ex);
         }

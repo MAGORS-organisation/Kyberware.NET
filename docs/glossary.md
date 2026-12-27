@@ -44,6 +44,9 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **Login hint** | Prihlasovacia nápoveda | A temporary identifier recorded by the web SDK before user registration that matches a web click to a subsequent app sign-in. | Auth hint, user match key |
 | **Probabilistic match** | Pravdepodobnostné párovanie | A heuristic attribution method that connects a click to an install through shared device signals when deterministic tokens are absent. | Fingerprinting, heuristic match |
 | **Consent mode** | Režim súhlasu | A tenant privacy setting (`off`, `aggregate_only`, or `full`) that controls which data about visitors and app installations Kyberware stores, and whether it matches a click to an installation. | Privacy level, GDPR mode |
+| **Attribution consent** | Súhlas s atribúciou | The decision of a user that Kyberware can connect the installation with an earlier click on a short link. | Tracking consent |
+| **Analytics consent** | Súhlas s analytikou | The decision of a user that an SDK can store and send the events of an app or a page. | Statistics consent |
+| **Installation ID** | Identifikátor inštalácie | A random UUID (`install_id`) that an SDK creates for one installation of an app or for one browser. | Device ID, user ID |
 
 ---
 

@@ -2,10 +2,11 @@ using System.Globalization;
 
 using Kyberware.Cli.Apps;
 using Kyberware.Cli.Domains;
+using Kyberware.Domain.Contracts;
 
 namespace Kyberware.Cli.Links;
 
-/// <summary>The control-plane paths the link commands call, and the page size limit of the link list.</summary>
+/// <summary>The control-plane paths the link commands call, and the filters and the page size of the link list.</summary>
 internal static class LinkApi
 {
     /// <summary><c>GET</c> lists the links, <c>POST</c> creates one.</summary>
@@ -14,7 +15,7 @@ internal static class LinkApi
     /// <summary><c>POST</c> creates links from NDJSON rows.</summary>
     public const string Bulk = "/api/v1/links/bulk";
 
-    /// <summary><c>GET</c> lists the templates (the 200 newest), <c>POST</c> creates one.</summary>
+    /// <summary><c>GET</c> lists the templates, newest first, <c>POST</c> creates one.</summary>
     public const string Templates = "/api/v1/links/templates";
 
     /// <summary><c>GET</c> lists the domains of the workspace; the same path as <see cref="DomainApi.Domains"/>.</summary>
@@ -23,8 +24,17 @@ internal static class LinkApi
     /// <summary><c>GET</c> lists the registered apps; the same path as <see cref="AppApi.Apps"/>.</summary>
     public const string Apps = AppApi.Apps;
 
-    /// <summary>The largest page the link list accepts; larger values are refused with 400, not clamped.</summary>
-    public const int MaxPageSize = 200;
+    /// <summary>The query parameter of the link list that keeps the links of one domain.</summary>
+    public const string DomainId = "domain_id";
+
+    /// <summary>
+    /// The query parameter of the link list that adds the links quarantined after an abuse report:
+    /// <c>include_quarantined=true</c>. Archived links are in the list anyway.
+    /// </summary>
+    public const string IncludeQuarantined = "include_quarantined";
+
+    /// <summary>The largest page of the link list, as of each list of the API.</summary>
+    public const int MaxPageSize = PageLimits.Max;
 
     /// <summary>The path of one link: <c>GET</c>, <c>PATCH</c>, <c>DELETE</c>.</summary>
     /// <param name="id">The link id, a decimal string.</param>

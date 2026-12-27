@@ -5,6 +5,7 @@ using Kyberware.Cli.Http;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Output;
 using Kyberware.Cli.Stats;
+using Kyberware.Domain.Analytics;
 
 namespace Kyberware.Cli.Commands.Stats;
 
@@ -30,8 +31,8 @@ internal static class StatsExportCommand
     /// <summary>The description of the command in help.</summary>
     public const string Description = "Save a report of a period as a CSV or Parquet file.";
 
-    /// <summary>The most rows <c>--limit</c> may ask for, and what is asked for without it.</summary>
-    public const int MaxLimit = 100_000;
+    /// <summary>The most rows <c>--limit</c> may ask for, and the rows that the server gives without it.</summary>
+    public const int MaxLimit = AnalyticsLimits.MaxExportRows;
 
     /// <summary>How long the body may send nothing before the download stops.</summary>
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(2);
@@ -240,7 +241,7 @@ internal static class StatsExportCommand
             report,
             dimension,
             report == StatsExportNames.TimeSeries ? grain ?? StatsGrain.Day : null,
-            report == StatsExportNames.Breakdown ? limit ?? MaxLimit : null,
+            limit,
             format,
             file,
             toStandardOutput,
@@ -300,7 +301,9 @@ internal static class StatsExportCommand
 
     /// <summary>
     /// The query of the export: the period and the filters, then <c>report</c>, <c>format</c>, and
-    /// <c>dimension</c> and <c>limit</c> for a breakdown or <c>grain</c> for a time series.
+    /// <c>dimension</c> and a given <c>limit</c> for a breakdown or <c>grain</c> for a time series. The server refuses a
+    /// parameter that the report does not use. For the quality report that includes <c>include_bots</c>, which
+    /// <c>--platform bot</c> sets.
     /// </summary>
     /// <param name="request">What is exported.</param>
     /// <param name="plan">The counting plan.</param>
@@ -308,7 +311,7 @@ internal static class StatsExportCommand
     /// <returns>The query parameters, in order.</returns>
     private static Dictionary<string, string?> Query(ExportRequest request, StatsPlan plan, AnalyticsFilter filter)
     {
-        Dictionary<string, string?> query = filter.ToQuery(plan.Counted);
+        Dictionary<string, string?> query = filter.ToQuery(plan.Counted, clicks: request.Report != StatsExportNames.Quality);
         query["report"] = request.Report;
         query["format"] = request.Format;
         if (request.Dimension is { } dimension)
@@ -426,7 +429,7 @@ internal static class StatsExportCommand
     /// <param name="Report">The API name of the report.</param>
     /// <param name="Dimension">The dimension of a breakdown, or <see langword="null"/>.</param>
     /// <param name="Grain">The grain of a time series, or <see langword="null"/>.</param>
-    /// <param name="Limit">The rows of a breakdown, or <see langword="null"/>.</param>
+    /// <param name="Limit">The most rows of a breakdown, or <see langword="null"/> for as many as the server gives.</param>
     /// <param name="Format">The file format.</param>
     /// <param name="File">The value of <c>-o</c>, or <see langword="null"/> for the default name.</param>
     /// <param name="ToStandardOutput">Whether the report goes to standard output (<c>-o -</c>).</param>

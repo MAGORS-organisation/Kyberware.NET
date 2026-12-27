@@ -3,7 +3,7 @@
 
 Talks to the control plane only through its public API (snake_case JSON):
 
-  GET  /api/v1/domains                      {"items": [DomainResponse...], "next_cursor": null, "total": n}
+  GET  /api/v1/domains?limit=200&cursor=…   {"items": [DomainResponse...], "next_cursor": "…"}, without next_cursor on the last page
   POST /api/v1/domains/{id}/verify          DomainVerificationResponse, `ok` true when every check passed
 
 Both need an API key with rights on the tenant whose domains are to be checked; an instance-wide
@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 TIMEOUT_SECONDS = 60
@@ -48,16 +49,19 @@ def request(method: str, url: str, key: str, body: dict | None = None):
 
 
 def list_domains(base: str, key: str) -> list[dict] | None:
-    """Every domain of the key's tenant. The endpoint returns them all in one response."""
-    payload = request("GET", f"{base}/api/v1/domains", key)
-    if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
-        print(f"::error::unexpected domain list payload: {payload!r}"[:600])
-        return None
-    if payload.get("next_cursor"):
-        # The list became paged. Checking only the first page would report a partial sweep as green.
-        print("::error::GET /api/v1/domains returned next_cursor; this script reads a single page and must learn to page")
-        return None
-    return payload["items"]
+    """Every domain of the key's tenant, page by page. None when an answer is not a page of a list."""
+    domains: list[dict] = []
+    query = {"limit": "200"}
+    while True:
+        payload = request("GET", f"{base}/api/v1/domains?{urllib.parse.urlencode(query)}", key)
+        if not isinstance(payload, dict) or not isinstance(payload.get("items"), list):
+            # Also for a later page: a part of the domains must not look like all of them.
+            print(f"::error::unexpected domain list payload: {payload!r}"[:600])
+            return None
+        domains += payload["items"]
+        if not payload.get("next_cursor"):
+            return domains
+        query["cursor"] = payload["next_cursor"]
 
 
 def outcome(payload) -> tuple[bool | None, str]:

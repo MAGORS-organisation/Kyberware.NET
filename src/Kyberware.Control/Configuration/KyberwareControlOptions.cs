@@ -7,9 +7,10 @@ namespace Kyberware.Control.Configuration;
 /// </summary>
 /// <remarks>
 /// Everything here is a policy decision an operator may reasonably want to change without a
-/// rebuild: how a short URL is composed and how large a page or a bulk batch may be. Validation runs
-/// at startup (<c>ValidateOnStart</c>), so a mistyped value refuses to boot rather than surfacing as
-/// a malformed short URL a week later.
+/// rebuild: how a short URL is composed and how large a bulk batch may be. The size of a page is not:
+/// each client must know it (<see cref="PageLimits"/>). Validation runs at startup
+/// (<c>ValidateOnStart</c>), so a mistyped value refuses to boot rather than surfacing as a malformed
+/// short URL a week later.
 /// </remarks>
 public sealed class KyberwareControlOptions
 {
@@ -34,14 +35,6 @@ public sealed class KyberwareControlOptions
     [StringLength(32, MinimumLength = 1)]
     public string QrPathSuffix { get; set; } = "/qr";
 
-    /// <summary>Default number of items returned by a list endpoint.</summary>
-    [Range(1, 500)]
-    public int DefaultPageSize { get; set; } = 50;
-
-    /// <summary>Largest page a caller may ask for.</summary>
-    [Range(1, 500)]
-    public int MaxPageSize { get; set; } = 200;
-
     /// <summary>
     /// Largest number of rows accepted by one NDJSON bulk create request.
     /// </summary>
@@ -59,10 +52,6 @@ public sealed class KyberwareControlOptions
     /// </summary>
     [Range(1, 30)]
     public int AssociationPropagationDays { get; set; } = 7;
-
-    /// <summary>How many historical link revisions a single request may read.</summary>
-    [Range(1, 500)]
-    public int MaxLinkVersions { get; set; } = 50;
 
     /// <summary>
     /// Tenant whose owners administer the instance: the only ones who may provision, edit or

@@ -17,13 +17,14 @@ import net.kyberware.sdk.KyberwareEvent
  * device: the engine does not use them and they may carry personal data. The full
  * URL is never logged.
  *
- * @param enqueue where the event goes.
+ * @param enqueue where the event goes. Returns `false` when the SDK does not run and nothing takes it.
  * @param log the SDK log.
+ * @property linkHosts the hosts whose links are reported and returned. Empty: each host.
  */
 internal class AppLinkHandler(
-    private val enqueue: (KyberwareEvent) -> Unit,
+    private val enqueue: (KyberwareEvent) -> Boolean,
     private val log: SdkLog,
-    private val linkHosts: Set<String> = emptySet(),
+    internal val linkHosts: Set<String>,
 ) {
     /**
      * Reports the intent's link when it is an `http(s)` `ACTION_VIEW`.
@@ -46,8 +47,12 @@ internal class AppLinkHandler(
             if (intent.getBooleanExtra(EXTRA_REPORTED, false)) return open
             intent.putExtra(EXTRA_REPORTED, true)
             if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return open
-            enqueue(KyberwareEvent.linkOpen(reported))
-            log.info("link_open reported for host ${data.host ?: "?"}")
+            if (enqueue(KyberwareEvent.linkOpen(reported))) {
+                log.info("link_open reported for host ${data.host ?: "?"}")
+            } else {
+                // The SDK does not run. After the next start, the application can hand in the intent again.
+                intent.removeExtra(EXTRA_REPORTED)
+            }
             open
         } catch (e: RuntimeException) {
             // A hostile intent with an unparcelable extra must not crash the host.

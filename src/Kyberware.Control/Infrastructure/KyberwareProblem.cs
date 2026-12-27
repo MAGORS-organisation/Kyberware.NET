@@ -12,11 +12,9 @@ namespace Kyberware.Control.Infrastructure;
 /// on the fly.
 /// </para>
 /// <para>
-/// Writing goes through <see cref="IProblemDetailsService"/> so that whatever the host has
-/// configured (the trace identifier, an instance URI, a correlation header) is applied uniformly to
-/// hand-written failures and to framework-produced ones alike. The direct write is only a fallback
-/// for the case where no registered writer accepts the request, which happens when a browser asks
-/// for HTML; answering with the document anyway is better than answering with nothing.
+/// All documents go through <see cref="WriteAsync"/>, also those of the SDK routes, of an unhandled exception and of the
+/// framework (<see cref="KyberwareProblemWriter"/>). So each of them has the same members, and a client gets it whatever its
+/// <c>Accept</c> header says: for a browser that asks for HTML, the document is still the most useful answer.
 /// </para>
 /// </remarks>
 public static class KyberwareProblem
@@ -62,7 +60,7 @@ public static class KyberwareProblem
 
     /// <summary>The request body or query failed validation.</summary>
     /// <param name="errors">Field path to messages.</param>
-    /// <param name="detail">Optional summary.</param>
+    /// <param name="detail">Optional summary. For one message, the default is this message.</param>
     /// <returns>A 400 problem document carrying an <c>errors</c> member.</returns>
     public static IResult Validation(
         IReadOnlyDictionary<string, string[]> errors,
@@ -74,7 +72,7 @@ public static class KyberwareProblem
             StatusCodes.Status400BadRequest,
             ProblemCodes.ValidationFailed,
             "The request failed validation.",
-            detail,
+            detail ?? (errors.Count == 1 ? errors.Values.First().FirstOrDefault() : null),
             new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 [ErrorsExtension] = errors,
@@ -104,7 +102,7 @@ public static class KyberwareProblem
     public static IResult NotFound(string detail) =>
         Create(
             StatusCodes.Status404NotFound,
-            ProblemCodes.Base + "not-found",
+            ProblemCodes.NotFound,
             "The requested resource does not exist.",
             detail);
 
@@ -169,9 +167,94 @@ public static class KyberwareProblem
             },
             retryAfterSeconds);
 
-    /// <summary>
-    /// A problem document written through <see cref="IProblemDetailsService"/>.
-    /// </summary>
+    /// <summary>The document of a status that has no document yet.</summary>
+    /// <param name="status">The HTTP status code.</param>
+    /// <returns>A result that writes the document.</returns>
+    internal static IResult ForStatus(int status) => new KyberwareProblemResult(new ProblemDetails { Status = status });
+
+    /// <summary>Writes a document, whatever the client accepts.</summary>
+    /// <param name="http">The request. The status of its response is set already.</param>
+    /// <param name="problem">The document.</param>
+    /// <returns>A task that completes when the document is written.</returns>
+    internal static Task WriteAsync(HttpContext http, ProblemDetails problem)
+    {
+        ArgumentNullException.ThrowIfNull(http);
+        ArgumentNullException.ThrowIfNull(problem);
+
+        Complete(http, problem);
+
+        // The type of the object, because the framework has its errors in a type of its own.
+        return http.Response.WriteAsJsonAsync(problem, problem.GetType(), options: null, contentType: ContentType);
+    }
+
+    /// <summary>Makes each document the same, also one that the framework made.</summary>
+    private static void Complete(HttpContext http, ProblemDetails problem)
+    {
+        // The trace identifier is what turns "it returned 500" into a log query. Nothing else is added: a caller
+        // without a credential can get this document, so it has no header value and no address.
+        problem.Extensions.Remove("traceId");
+        problem.Extensions["trace_id"] = http.TraceIdentifier;
+
+        if (problem.Type?.StartsWith(ProblemCodes.Base, StringComparison.Ordinal) == true)
+        {
+            // A client of the management API finds each reason in the same place, also a reason that names no member.
+            if (problem.Type == ProblemCodes.ValidationFailed
+                && ManagementApi.Owns(http.Request)
+                && !problem.Extensions.ContainsKey(ErrorsExtension))
+            {
+                problem.Extensions[ErrorsExtension] = new Dictionary<string, string[]>(StringComparer.Ordinal)
+                {
+                    [BodyErrors.Body] = [problem.Detail ?? "The control plane cannot use the body."],
+                };
+            }
+
+            return;
+        }
+
+        int status = problem.Status ??= http.Response.StatusCode;
+        (problem.Type, problem.Title, problem.Detail) = Default(status);
+
+        if (status == StatusCodes.Status400BadRequest)
+        {
+            Dictionary<string, string[]> errors = BodyErrors.From(problem);
+
+            if (problem is HttpValidationProblemDetails validation)
+            {
+                validation.Errors = errors;
+            }
+            else
+            {
+                problem.Extensions[ErrorsExtension] = errors;
+            }
+        }
+    }
+
+    private static (string Type, string Title, string? Detail) Default(int status) => status switch
+    {
+        StatusCodes.Status400BadRequest =>
+            (ProblemCodes.ValidationFailed, "The request failed validation.", null),
+        StatusCodes.Status401Unauthorized =>
+            (ProblemCodes.Unauthorized, "Unauthorized", null),
+        StatusCodes.Status403Forbidden =>
+            (ProblemCodes.Forbidden, "Forbidden", null),
+        StatusCodes.Status404NotFound =>
+            (ProblemCodes.NotFound, "Not Found", null),
+        StatusCodes.Status405MethodNotAllowed =>
+            (ProblemCodes.MethodNotAllowed, "Method Not Allowed", "The Allow header has the methods that this path accepts."),
+        StatusCodes.Status413PayloadTooLarge =>
+            (ProblemCodes.PayloadTooLarge, "Content Too Large", "The body is larger than this route accepts."),
+        StatusCodes.Status415UnsupportedMediaType =>
+            (ProblemCodes.UnsupportedMediaType, "Unsupported Media Type", "Send the body with a Content-Type that this route accepts."),
+        StatusCodes.Status429TooManyRequests =>
+            (ProblemCodes.RateLimited, "Too Many Requests", null),
+        StatusCodes.Status503ServiceUnavailable =>
+            (ProblemCodes.DependencyUnavailable, "Service Unavailable", null),
+        >= StatusCodes.Status500InternalServerError =>
+            (ProblemCodes.InternalError, "Internal Server Error", "The request was not completed. trace_id finds the cause in the log of the server."),
+        _ => ("about:blank", Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status), null),
+    };
+
+    /// <summary>A problem document as the result of a handler.</summary>
     private sealed class KyberwareProblemResult : IResult, IStatusCodeHttpResult
     {
         private readonly ProblemDetails _details;
@@ -187,7 +270,7 @@ public static class KyberwareProblem
         public int? StatusCode => _details.Status;
 
         /// <inheritdoc />
-        public async Task ExecuteAsync(HttpContext httpContext)
+        public Task ExecuteAsync(HttpContext httpContext)
         {
             ArgumentNullException.ThrowIfNull(httpContext);
 
@@ -199,31 +282,26 @@ public static class KyberwareProblem
                     retryAfter.ToString(CultureInfo.InvariantCulture);
             }
 
-            IProblemDetailsService? service =
-                httpContext.RequestServices.GetService<IProblemDetailsService>();
-
-            if (service is not null)
-            {
-                bool written = await service.TryWriteAsync(new ProblemDetailsContext
-                {
-                    HttpContext = httpContext,
-                    ProblemDetails = _details,
-                });
-
-                if (written)
-                {
-                    return;
-                }
-            }
-
-            // No registered writer accepted the request — a browser asking for HTML, typically. The
-            // document is still the most useful thing to return, so it is written directly.
-            httpContext.Response.ContentType = ContentType;
-            await httpContext.Response.WriteAsJsonAsync(
-                _details,
-                options: null,
-                contentType: ContentType,
-                cancellationToken: httpContext.RequestAborted);
+            return WriteAsync(httpContext, _details);
         }
+    }
+}
+
+/// <summary>Writes the documents of the framework as the control plane writes its own.</summary>
+/// <remarks>
+/// The framework finds, for example, a body that it cannot read. Its own writer refuses a client that does not accept JSON.
+/// Such a client would get only the status, and the member with the error would be lost.
+/// </remarks>
+internal sealed class KyberwareProblemWriter : IProblemDetailsWriter
+{
+    /// <inheritdoc />
+    public bool CanWrite(ProblemDetailsContext context) => true;
+
+    /// <inheritdoc />
+    public ValueTask WriteAsync(ProblemDetailsContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        return new ValueTask(KyberwareProblem.WriteAsync(context.HttpContext, context.ProblemDetails));
     }
 }

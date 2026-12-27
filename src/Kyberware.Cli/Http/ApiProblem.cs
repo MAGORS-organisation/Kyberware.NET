@@ -8,14 +8,13 @@ namespace Kyberware.Cli.Http;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Parsing is tolerant on purpose: Kyberware's own problem documents, the framework documents that
-/// the server's authentication pipeline writes for 401 and 403 (whose <c>type</c> is an RFC 9110 URI),
-/// and plain JSON error bodies all produce a value. Members of the wrong JSON kind are treated as
-/// absent instead of failing the whole document.
+/// Parsing is tolerant on purpose: Kyberware's own problem documents, the ones of a proxy in front of the server and
+/// plain JSON error bodies all produce a value. Members of the wrong JSON kind are treated as absent instead of failing
+/// the whole document.
 /// </para>
 /// <para>
-/// The server's extension members are kept: <c>trace_id</c> (or the framework's <c>traceId</c>) in
-/// <see cref="TraceId"/>, <c>errors</c> in <see cref="Errors"/>, and every other member, such as
+/// The server's extension members are kept: <c>trace_id</c> in <see cref="TraceId"/>, <c>errors</c> in
+/// <see cref="Errors"/>, and every other member, such as
 /// <c>reason</c>, <c>issued_id</c>, <c>issued_prefix</c>, <c>can_reissue</c> and <c>instance</c>, in
 /// <see cref="Extensions"/> under its JSON name.
 /// </para>
@@ -45,7 +44,10 @@ internal sealed record ApiProblem
     /// <summary>Explanation of this occurrence of the problem.</summary>
     public string? Detail { get; init; }
 
-    /// <summary>The server's trace identifier (<c>trace_id</c>, or the framework's <c>traceId</c>).</summary>
+    /// <summary>
+    /// The server's trace identifier, <c>trace_id</c>. Every problem document of a Kyberware server has it, and a document
+    /// of a proxy does not.
+    /// </summary>
     public string? TraceId { get; init; }
 
     /// <summary>
@@ -140,8 +142,7 @@ internal sealed record ApiProblem
         string? title = null;
         int? status = null;
         string? detail = null;
-        string? snakeTraceId = null;
-        string? camelTraceId = null;
+        string? traceId = null;
         Dictionary<string, IReadOnlyList<string>>? errors = null;
         Dictionary<string, JsonElement> extensions = new(StringComparer.Ordinal);
 
@@ -163,10 +164,7 @@ internal sealed record ApiProblem
                     detail = AsString(value);
                     break;
                 case "trace_id":
-                    snakeTraceId = AsString(value);
-                    break;
-                case "traceId":
-                    camelTraceId = AsString(value);
+                    traceId = AsString(value);
                     break;
                 case "errors" when value.ValueKind == JsonValueKind.Object:
                     errors = ReadErrors(value);
@@ -183,7 +181,7 @@ internal sealed record ApiProblem
             Title = title,
             Status = status,
             Detail = detail,
-            TraceId = snakeTraceId ?? camelTraceId,
+            TraceId = traceId,
             // The dictionaries were built for this value alone and are handed over as read-only views.
             Errors = errors is { Count: > 0 } ? errors : ReadOnlyDictionary<string, IReadOnlyList<string>>.Empty,
             Extensions = extensions.Count > 0 ? extensions : ReadOnlyDictionary<string, JsonElement>.Empty,

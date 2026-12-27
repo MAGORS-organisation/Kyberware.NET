@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Kyberware.Domain.Contracts;
 
@@ -18,26 +19,30 @@ public sealed record CreateLinkRequest
     /// <summary>Internal description.</summary>
     public string? Description { get; init; }
 
-    /// <summary>Web fallback target used when no application can handle the link.</summary>
+    /// <summary>Web fallback target used when no application can handle the link. It can be empty when the routing rules or the campaign have a target.</summary>
     public required string TargetUrl { get; init; }
 
     /// <summary>Path handed to the application, for example <c>/product/123</c>.</summary>
     public string? DeeplinkPath { get; init; }
 
     /// <summary>Routing rules. Must contain exactly one default rule and it must be last.</summary>
-    public IReadOnlyList<RoutingRule> RoutingRules { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<RoutingRule> RoutingRules { get; init => field = value ?? []; } = [];
 
     /// <summary>Open Graph metadata for crawler previews. Falls back to the domain default.</summary>
     public OgMeta? Og { get; init; }
 
     /// <summary>UTM parameters appended to the web target.</summary>
-    public IReadOnlyDictionary<string, string> Utm { get; init; } = ReadOnlyDictionary<string, string>.Empty;
+    [AllowNull]
+    public IReadOnlyDictionary<string, string> Utm { get; init => field = value ?? ReadOnlyDictionary<string, string>.Empty; } =
+        ReadOnlyDictionary<string, string>.Empty;
 
     /// <summary>Campaign this link belongs to.</summary>
     public Guid? CampaignId { get; init; }
 
     /// <summary>Free form tags used for filtering and search.</summary>
-    public IReadOnlyList<string> Tags { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<string> Tags { get; init => field = value ?? []; } = [];
 
     /// <summary>Instant the link starts serving. Before it the link answers as not found.</summary>
     public DateTimeOffset? StartsAt { get; init; }
@@ -183,11 +188,10 @@ public sealed record PagedResponse<T>
     /// <summary>The items on this page.</summary>
     public required IReadOnlyList<T> Items { get; init; }
 
-    /// <summary>Opaque cursor for the next page, or <see langword="null"/> at the end.</summary>
+    /// <summary>
+    /// The value to send as <c>cursor</c> for the next page. Absent on the last page.
+    /// </summary>
     public string? NextCursor { get; init; }
-
-    /// <summary>Total matching items when the store can supply it cheaply.</summary>
-    public long? Total { get; init; }
 }
 
 /// <summary>
@@ -235,7 +239,7 @@ public sealed record SimulateRequest
     /// <summary>User agent string to classify. Alternative to the explicit fields below.</summary>
     public string? UserAgent { get; init; }
 
-    /// <summary>Platform override: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
+    /// <summary>Platform override: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c> or <c>unknown</c>.</summary>
     public string? Platform { get; init; }
 
     /// <summary>ISO 3166-1 alpha-2 country code.</summary>

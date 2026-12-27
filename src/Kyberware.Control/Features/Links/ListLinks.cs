@@ -1,9 +1,9 @@
 using System.Text.Json;
 
-using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Infrastructure;
 
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Links;
 
@@ -18,51 +18,34 @@ namespace Kyberware.Control.Features.Links;
 public static class ListLinks
 {
     /// <summary>Lists the tenant's links.</summary>
-    /// <param name="search">Case-insensitive fragment matched against the slug and the title.</param>
-    /// <param name="tags">Comma separated tags; a link must carry every one of them.</param>
-    /// <param name="domainId">Restrict to one domain.</param>
-    /// <param name="campaignId">Restrict to one campaign or template.</param>
-    /// <param name="isActive">Restrict to switched-on or switched-off links.</param>
-    /// <param name="includeArchived">Include links withdrawn by abuse handling.</param>
-    /// <param name="limit">Page size.</param>
-    /// <param name="cursor">Cursor from the previous page.</param>
+    /// <param name="search">Text that the slug or the title must have. The case does not matter.</param>
+    /// <param name="tags">Tags with a comma between them. A short link must have all of them.</param>
+    /// <param name="domainId">Only the short links of this domain.</param>
+    /// <param name="campaignId">Only the short links of this campaign.</param>
+    /// <param name="isActive">Only the short links that are switched on, or only those that are switched off.</param>
+    /// <param name="includeQuarantined">Whether quarantined short links are in the list too.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="links">Link storage.</param>
-    /// <param name="domains">Domain storage, read once to resolve every host on the page.</param>
+    /// <param name="domains">Domain storage, for the hosts of the page.</param>
     /// <param name="presenter">Builds the short URL and the QR URL.</param>
-    /// <param name="options">Control-plane options, for the page size bounds.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The page and the cursor for the next one.</returns>
     public static async Task<IResult> HandleAsync(
-        string? search,
-        string? tags,
-        Guid? domainId,
-        Guid? campaignId,
-        bool? isActive,
-        bool? includeArchived,
-        int? limit,
-        string? cursor,
+        [FromQuery(Name = "search")] string? search,
+        [FromQuery(Name = "tags")] string? tags,
+        [FromQuery(Name = "domain_id")] Guid? domainId,
+        [FromQuery(Name = "campaign_id")] Guid? campaignId,
+        [FromQuery(Name = "is_active")] bool? isActive,
+        [FromQuery(Name = "include_quarantined")] bool? includeQuarantined,
+        [AsParameters] PageQuery page,
         LinkRepository links,
         DomainRepository domains,
         LinkPresentation presenter,
-        IOptions<KyberwareControlOptions> options,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(links);
         ArgumentNullException.ThrowIfNull(domains);
         ArgumentNullException.ThrowIfNull(presenter);
-        ArgumentNullException.ThrowIfNull(options);
-
-        KyberwareControlOptions control = options.Value;
-        int pageSize = limit ?? control.DefaultPageSize;
-
-        if (pageSize < 1 || pageSize > control.MaxPageSize)
-        {
-            return KyberwareProblem.Validation(
-                "limit",
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The page size must be between 1 and {control.MaxPageSize}."));
-        }
 
         LinkListQuery query = new()
         {
@@ -71,37 +54,18 @@ public static class ListLinks
             DomainId = domainId,
             CampaignId = campaignId,
             IsActive = isActive,
-            IncludeQuarantined = includeArchived ?? false,
-            Limit = pageSize,
-            Cursor = cursor,
+            IncludeQuarantined = includeQuarantined ?? false,
         };
 
-        PagedResponse<Link> page = await links.ListAsync(query, cancellationToken);
+        PagedResponse<Link> rows = await links.ListAsync(query, page.Request, cancellationToken);
 
-        // One read for every host on the page rather than one per row: a page of fifty links on one
-        // domain would otherwise be fifty identical lookups.
-        IReadOnlyList<LinkDomain> tenantDomains = await domains.ListAsync(cancellationToken);
-        Dictionary<Guid, string> hosts = new(tenantDomains.Count);
+        // One read for all hosts on the page rather than one per row.
+        Dictionary<Guid, string> hosts = await domains.GetHostsAsync(
+            [.. rows.Items.Select(link => link.DomainId).Distinct()],
+            cancellationToken);
 
-        foreach (LinkDomain domain in tenantDomains)
-        {
-            hosts[domain.Id] = domain.Host;
-        }
-
-        List<LinkResponse> items = new(page.Items.Count);
-
-        foreach (Link link in page.Items)
-        {
-            items.Add(presenter.Project(
-                link,
-                hosts.TryGetValue(link.DomainId, out string? host) ? host : string.Empty));
-        }
-
-        return TypedResults.Ok(new PagedResponse<LinkResponse>
-        {
-            Items = items,
-            NextCursor = page.NextCursor,
-        });
+        return TypedResults.Ok(rows.Map(link =>
+            presenter.Project(link, hosts.GetValueOrDefault(link.DomainId, string.Empty))));
     }
 
     /// <summary>Reads one link.</summary>
@@ -145,9 +109,8 @@ public static class ListLinks
 
     /// <summary>Reads the revisions of a link, newest first.</summary>
     /// <param name="id">The link identifier.</param>
-    /// <param name="limit">How many revisions to read.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="links">Link storage.</param>
-    /// <param name="options">Control-plane options, for the cap.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The revisions, or 404 when there is no such link.</returns>
     /// <remarks>
@@ -158,21 +121,16 @@ public static class ListLinks
     /// </remarks>
     public static async Task<IResult> GetVersionsAsync(
         string id,
-        int? limit,
+        [AsParameters] PageQuery page,
         LinkRepository links,
-        IOptions<KyberwareControlOptions> options,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(links);
-        ArgumentNullException.ThrowIfNull(options);
 
         if (!LinkRoute.TryParseId(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
-
-        int cap = options.Value.MaxLinkVersions;
-        int take = Math.Clamp(limit ?? cap, 1, cap);
 
         Link? link = await links.GetAsync(linkId, includeQuarantined: true, cancellationToken);
 
@@ -181,28 +139,17 @@ public static class ListLinks
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
 
-        IReadOnlyList<LinkVersion> revisions =
-            await links.GetRevisionsAsync(linkId, take, cancellationToken);
+        PagedResponse<LinkVersion> revisions =
+            await links.GetRevisionsAsync(linkId, page.Request, cancellationToken);
 
-        List<LinkVersionSummary> items = new(revisions.Count);
-
-        foreach (LinkVersion revision in revisions)
+        return TypedResults.Ok(revisions.Map(static revision => new LinkVersionSummary
         {
-            items.Add(new LinkVersionSummary
-            {
-                Version = revision.Version,
-                ChangedBy = revision.ChangedBy,
-                ChangedAt = revision.ChangedAt,
-                ChangeNote = revision.ChangeNote,
-                Snapshot = ParseSnapshot(revision.Snapshot),
-            });
-        }
-
-        return TypedResults.Ok(new PagedResponse<LinkVersionSummary>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+            Version = revision.Version,
+            ChangedBy = revision.ChangedBy,
+            ChangedAt = revision.ChangedAt,
+            ChangeNote = revision.ChangeNote,
+            Snapshot = ParseSnapshot(revision.Snapshot),
+        }));
     }
 
     /// <summary>

@@ -46,14 +46,15 @@ internal static class ReportLinks
         ArgumentNullException.ThrowIfNull(api);
         ArgumentNullException.ThrowIfNull(reports);
 
-        List<string> ids = [];
-        foreach (AbuseReportDetailResponse report in reports)
-        {
-            if (!string.IsNullOrWhiteSpace(report.LinkId) && !ids.Contains(report.LinkId, StringComparer.Ordinal))
-            {
-                ids.Add(report.LinkId);
-            }
-        }
+        // One more than is looked up says that the cap was reached. The listing can have 50,000 reports.
+        List<string> ids =
+        [
+            .. reports
+                .Select(report => report.LinkId)
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.Ordinal)
+                .Take(MaxLookups + 1),
+        ];
 
         Dictionary<string, LinkResponse> links = new(StringComparer.Ordinal);
         bool failed = false;

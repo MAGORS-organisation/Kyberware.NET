@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Kyberware.Cli.Credentials;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Output;
+using Kyberware.Domain.Primitives;
 
 namespace Kyberware.Cli.Commands.Privacy;
 
@@ -13,13 +14,14 @@ namespace Kyberware.Cli.Commands.Privacy;
 /// </summary>
 /// <remarks>
 /// The id travels as a path segment. The server's router decodes every escape but <c>%2F</c>, so an id that holds
-/// <c>/</c> would arrive changed and match nothing, and the dot segments <c>.</c> and <c>..</c> disappear from the
-/// path before it is sent; such ids cannot be erased through this route.
+/// <c>/</c> would arrive changed, and the dot segments <c>.</c> and <c>..</c> disappear from the path before it is sent.
+/// Such ids cannot be erased through this route, and since 1.0.0-b1 the server does not store them
+/// (<see cref="InstallIdentifier"/>).
 /// </remarks>
 internal static partial class InstallIdInput
 {
     /// <summary>The most characters an install id may have (UTF-16 code units, as the server counts).</summary>
-    public const int MaxLength = 256;
+    public const int MaxLength = InstallIdentifier.MaxLength;
 
     /// <summary>An install id as the Kyberware SDKs report one.</summary>
     public const string Example = "3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13";
@@ -40,6 +42,10 @@ internal static partial class InstallIdInput
     /// <summary>The message for an id with white space or control characters.</summary>
     internal const string UnsafeCharacters = "An install id has no spaces or control characters.";
 
+    /// <summary>The hint for an id with white space or control characters: an older server can have stored such an id.</summary>
+    internal const string UnsafeCharactersHint =
+        CopyHint + " If it has such a character there too, ask the operator of your Kyberware server to erase it.";
+
     /// <summary>The message for an id the path cannot carry.</summary>
     internal const string NotAddressable =
         "The CLI cannot erase an install id that contains / or is . or ..: the API reads the id from the URL path, where these change its meaning.";
@@ -51,17 +57,16 @@ internal static partial class InstallIdInput
     private const string Placeholder = "<install-id>";
 
     /// <summary>
-    /// Reads the argument: trimmed (as the server trims it), not empty, not shaped like a key, at most
-    /// <see cref="MaxLength"/> characters, without white space or control characters, and neither holding
-    /// <c>/</c> nor being <c>.</c> or <c>..</c>; the checks run in this order.
+    /// Reads the argument: not empty, not shaped like a key, at most <see cref="MaxLength"/> characters, without white
+    /// space or control characters, also at its ends, and neither holding <c>/</c> nor being <c>.</c> or <c>..</c>; the
+    /// checks run in this order.
     /// </summary>
-    /// <param name="text">The argument as typed.</param>
-    /// <returns>The trimmed id, its case kept.</returns>
+    /// <param name="id">The argument as typed. Without its white space it would be another id, so nothing is removed.</param>
+    /// <returns>The same id.</returns>
     /// <exception cref="CliException">The id fails a check (exit code <see cref="ExitCodes.Usage"/>).</exception>
-    public static string Parse(string? text)
+    public static string Parse(string? id)
     {
-        string id = (text ?? string.Empty).Trim();
-        if (id.Length == 0)
+        if (string.IsNullOrWhiteSpace(id))
         {
             throw new CliException(Missing, ExitCodes.Usage, CopyHint);
         }
@@ -82,7 +87,7 @@ internal static partial class InstallIdInput
 
         if (id.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
         {
-            throw new CliException(UnsafeCharacters, ExitCodes.Usage, CopyHint);
+            throw new CliException(UnsafeCharacters, ExitCodes.Usage, UnsafeCharactersHint);
         }
 
         if (id.Contains('/', StringComparison.Ordinal) || id is "." or "..")

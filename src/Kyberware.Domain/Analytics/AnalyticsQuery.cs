@@ -35,5 +35,5 @@ public sealed record AnalyticsQuery
     public bool IncludeBots { get; init; }
 
     /// <summary>Maximum number of rows returned for breakdown queries.</summary>
-    public int Limit { get; init; } = 500;
+    public int Limit { get; init; } = AnalyticsLimits.DefaultBreakdownRows;
 }

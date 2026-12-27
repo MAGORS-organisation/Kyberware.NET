@@ -243,18 +243,19 @@ public sealed class StatsReaderTests
     }
 
     [Fact]
-    public async Task The_quality_is_one_read_of_the_whole_period()
+    public async Task The_quality_is_one_read_of_the_whole_period_without_the_filters_of_clicks()
     {
         using CliHarness cli = StatsFixtures.Harness();
         StatsFixtures.AnswerJson(cli, StatsFixtures.QualityPath, StatsFixtures.ExampleQuality());
         StatsReader reader = new(await ApiAsync(cli));
         TimeWindow window = new(Utc(2026, 9, 7), Now);
+        AnalyticsFilter filter = new(LinkFixtures.LinkId, null, "SK", "ios", IncludeBots: true);
 
-        AttributionQualityResponse quality = await reader.QualityAsync(window, AnalyticsFilter.None, TestContext.Current.CancellationToken);
+        AttributionQualityResponse quality = await reader.QualityAsync(window, filter, TestContext.Current.CancellationToken);
 
         Assert.Equal(5088, quality.Deterministic);
         Assert.Equal(
-            ["GET /api/v1/analytics/attribution-quality?from=2026-09-07T00:00:00Z&to=2026-12-05T17:42:13Z"],
+            ["GET /api/v1/analytics/attribution-quality?from=2026-09-07T00:00:00Z&to=2026-12-05T17:42:13Z&link_id=" + LinkFixtures.LinkId + "&platform=ios"],
             StatsFixtures.RequestLines(cli));
     }
 

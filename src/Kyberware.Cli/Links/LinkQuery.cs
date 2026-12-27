@@ -12,17 +12,17 @@ internal sealed record LinkQuery
     /// <summary><c>tags</c>: a link must carry every one of them. Empty for no filter.</summary>
     public IReadOnlyList<string> Tags { get; init; } = [];
 
-    /// <summary><c>domainId</c>: only the links of one domain.</summary>
+    /// <summary><c>domain_id</c>: only the links of one domain.</summary>
     public Guid? DomainId { get; init; }
 
-    /// <summary><c>campaignId</c>: only the links created from one template.</summary>
+    /// <summary><c>campaign_id</c>: only the links created from one template.</summary>
     public Guid? CampaignId { get; init; }
 
-    /// <summary><c>isActive</c>: only switched-on (<see langword="true"/>) or switched-off links.</summary>
+    /// <summary><c>is_active</c>: only switched-on (<see langword="true"/>) or switched-off links.</summary>
     public bool? IsActive { get; init; }
 
     /// <summary>
-    /// <c>includeArchived=true</c>: also the links quarantined after an abuse report. Archived links
+    /// <c>include_quarantined=true</c>: also the links quarantined after an abuse report. Archived links
     /// are listed anyway unless <see cref="IsActive"/> is <see langword="true"/>.
     /// </summary>
     public bool IncludeQuarantined { get; init; }

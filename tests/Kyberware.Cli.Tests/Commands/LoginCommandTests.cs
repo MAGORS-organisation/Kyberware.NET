@@ -483,8 +483,9 @@ public sealed class LoginCommandTests
     [InlineData(HttpStatusCode.MethodNotAllowed)]
     public async Task An_address_that_is_not_a_Kyberware_server_is_named_as_the_problem(HttpStatusCode status)
     {
-        using CliHarness cli = new();
-        cli.AnswerStatus(AuthCommands.TenantPath, status);
+        // For example the address of an edge node: it answers this path with 404 and without a body.
+        using CliHarness cli = new() { ServerNamesItsApi = false };
+        cli.AnswerWith(HttpMethod.Get, AuthCommands.TenantPath, _ => new HttpResponseMessage(status));
         cli.StandardInput = CliHarness.ApiKey;
 
         int exit = await cli.RunAsync("login", "--server", CliHarness.Server, "--with-token");
@@ -497,6 +498,21 @@ public sealed class LoginCommandTests
             StringComparison.Ordinal);
         Assert.Contains("Check the server address", cli.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("identifier", cli.Stderr, StringComparison.Ordinal);
+        Assert.Equal(0, cli.Store.Count);
+        Assert.False(cli.ConfigExists);
+    }
+
+    [Fact]
+    public async Task A_key_for_a_server_that_is_too_old_is_not_stored()
+    {
+        using CliHarness cli = new() { ServerNamesItsApi = false };
+        cli.AnswerTenant();
+        cli.StandardInput = CliHarness.ApiKey;
+
+        int exit = await cli.RunAsync("login", "--server", CliHarness.Server, "--with-token");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Contains("✗ " + KyberwareApiClient.OldServer, cli.StderrLines);
         Assert.Equal(0, cli.Store.Count);
         Assert.False(cli.ConfigExists);
     }
@@ -995,6 +1011,21 @@ public sealed class LoginCommandTests
         Assert.Equal(CliHarness.Server, config.Profiles[ProfileNames.Default].Server);
         Assert.Equal(new[] { "links:read" }, config.Profiles[ProfileNames.Default].Scopes);
         cli.AssertNoSecretLeaked();
+    }
+
+    [Fact]
+    public async Task In_a_terminal_a_server_that_is_too_old_is_named_before_the_key_is_asked_for()
+    {
+        using CliHarness cli = new() { Interactive = true, ServerNamesItsApi = false };
+        cli.Answer("/api/v1/auth/config", HttpStatusCode.OK, """{"oidc_enabled":false,"scopes":[]}""");
+        cli.Prompt.Answers.Enqueue("go.example.test");
+
+        int exit = await cli.RunAsync("login");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Contains("✗ " + KyberwareApiClient.OldServer, cli.StderrLines);
+        Assert.Empty(cli.Prompt.SecretQuestions);
+        Assert.Equal(0, cli.Store.Count);
     }
 
     [Fact]
@@ -1616,7 +1647,8 @@ public sealed class LoginCommandTests
     [Fact]
     public async Task An_address_that_does_not_publish_sign_in_settings_is_not_a_Kyberware_server()
     {
-        using CliHarness cli = new() { Interactive = true };
+        using CliHarness cli = new() { Interactive = true, ServerNamesItsApi = false };
+        cli.AnswerWith(HttpMethod.Get, "/api/v1/auth/config", _ => new HttpResponseMessage(HttpStatusCode.NotFound));
 
         int exit = await cli.RunAsync("login", "--server", CliHarness.Server, "--sso");
 

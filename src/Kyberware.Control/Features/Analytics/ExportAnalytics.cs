@@ -1,10 +1,12 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Ports;
 
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Analytics;
 
@@ -44,33 +46,36 @@ public static class ExportAnalytics
     ];
 
     /// <summary>
-    /// Handles an export.
+    /// A report as a CSV or Parquet download.
     /// </summary>
-    /// <param name="report">Which report, from <see cref="Reports"/>.</param>
-    /// <param name="format">Which format, from <see cref="AnalyticsExportFormats.All"/>. Blank means CSV.</param>
-    /// <param name="dimension">Dimension to group by, for the breakdown report.</param>
+    /// <param name="report">The report: <c>timeseries</c>, <c>breakdown</c> or <c>attribution_quality</c>. Default: <c>timeseries</c>.</param>
+    /// <param name="format">The format of the file: <c>csv</c> or <c>parquet</c>. Default: <c>csv</c>.</param>
+    /// <param name="period">The period and the filters.</param>
+    /// <param name="grain">The bucket size of a time series: <c>hour</c>, <c>day</c>, <c>week</c> or <c>month</c>. Default: <c>day</c>.</param>
+    /// <param name="dimension">The dimension of a breakdown, for example <c>country</c>. The error for a wrong name lists all names.</param>
+    /// <param name="limit">The most rows of a breakdown.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
     /// <param name="exporters">Every registered exporter.</param>
-    /// <param name="options">Analytics options.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the file, or a problem document.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> HandleAsync(
-        string? report,
-        string? format,
-        string? dimension,
+        [FromQuery(Name = "report")] string? report,
+        [FromQuery(Name = "format")] string? format,
+        [AsParameters] ReportQuery period,
+        [FromQuery(Name = "grain")] string? grain,
+        [FromQuery(Name = "dimension")] string? dimension,
+        [FromQuery(Name = "limit"), Range(1, AnalyticsLimits.MaxExportRows), DefaultValue(AnalyticsLimits.MaxExportRows)] int? limit,
         HttpContext context,
         IClickAnalyticsStore store,
         IEnumerable<IAnalyticsExporter> exporters,
-        IOptionsMonitor<AnalyticsOptions> options,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(exporters);
-        ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         string requested = string.IsNullOrWhiteSpace(report)
@@ -90,6 +95,11 @@ public static class ExportAnalytics
                             $"Supported reports: {string.Join(", ", Reports)}."),
                     ],
                 });
+        }
+
+        if (Misplaced(requested, period, grain, dimension, limit) is { Count: > 0 } misplaced)
+        {
+            return KyberwareProblemResults.ValidationFailed("The report does not use all of the parameters.", misplaced);
         }
 
         if (!AnalyticsExportFormats.TryResolve(format, out string? normalizedFormat))
@@ -127,9 +137,11 @@ public static class ExportAnalytics
         }
 
         AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(
+            period,
             context,
             timeProvider,
-            options.CurrentValue.MaxBreakdownRows);
+            grain,
+            limit ?? AnalyticsLimits.MaxExportRows);
 
         if (binding.Query is not { } query)
         {
@@ -182,6 +194,34 @@ public static class ExportAnalytics
                 cancellationToken),
             exporter.ContentType,
             fileName);
+    }
+
+    /// <summary>Finds the parameters that have no effect on the requested report.</summary>
+    private static Dictionary<string, string[]> Misplaced(
+        string requested,
+        ReportQuery period,
+        string? grain,
+        string? dimension,
+        int? limit)
+    {
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+
+        // An empty text is the same as an absent one, as in each report.
+        Check("grain", !string.IsNullOrWhiteSpace(grain), TimeSeriesReport);
+        Check("dimension", !string.IsNullOrWhiteSpace(dimension), BreakdownReport);
+        Check("limit", limit is not null, BreakdownReport);
+        Check("country", !string.IsNullOrWhiteSpace(period.Country), TimeSeriesReport, BreakdownReport);
+        Check("include_bots", period.IncludeBots is not null, TimeSeriesReport, BreakdownReport);
+
+        return errors;
+
+        void Check(string name, bool isSent, params string[] reports)
+        {
+            if (isSent && !reports.Contains(requested, StringComparer.Ordinal))
+            {
+                errors[name] = ["This parameter is only for the report " + string.Join(" or ", reports) + "."];
+            }
+        }
     }
 
     /// <summary>Writes the materialised report through the chosen exporter.</summary>

@@ -417,6 +417,74 @@ public sealed class LinkImportDryRunTests
             candidates);
     }
 
+    [Theory]
+    [InlineData("\"og\":{\"title\":\"A\",\"image\":\"https://a.example/i.png\"}", "the field \"og.image\" is unknown or appears twice.")]
+    [InlineData("\"og\":{\"title\":\"A\",\"title\":\"B\"}", "the field \"og.title\" is unknown or appears twice.")]
+    [InlineData(
+        "\"routing_rules\":[{\"id\":\"default\",\"then\":{\"action\":\"web\",\"url\":\"https://a.example/\",\"link\":\"x\"}}]",
+        "the field \"routing_rules[0].then.link\" is unknown or appears twice.")]
+    [InlineData(
+        "\"routing_rules\":[{\"id\":\"default\",\"then\":{\"action\":0,\"url\":\"https://a.example/\"}}]",
+        "the value of \"routing_rules[0].then.action\" must be one of: web, app_or_store, store_only, app_only, block.")]
+    [InlineData(
+        "\"routing_rules\":[{\"id\":\"default\",\"then\":{\"action\":\"web\",\"url\":\"https://a.example/\",\"interstitial\":\"Auto\"}}]",
+        "the value of \"routing_rules[0].then.interstitial\" must be one of: auto, always, never.")]
+    [InlineData("\"routing_rules\":[{\"id\":\"default\"}]", "the value of \"routing_rules[0]\" is not complete or does not have the correct type.")]
+    [InlineData("\"tags\":\"q4\"", "the value of \"tags\" is not complete or does not have the correct type.")]
+    [InlineData(
+        "\"starts_at\":\"2026-12-24T18:00:00\"",
+        "the value of \"starts_at\" must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
+    [InlineData(
+        "\"expires_at\":\"2026-12-24\"",
+        "the value of \"expires_at\" must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
+    [InlineData(
+        "\"expires_at\":1798135200",
+        "the value of \"expires_at\" must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
+    public async Task A_row_that_the_server_cannot_read_is_invalid_and_names_the_field(string member, string detail)
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+
+        (int exit, List<JsonObject> results) = await DryRunAsync(cli, "{\"target_url\":\"https://a.example/1\"," + member + "}");
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal("The row is not a valid link: " + detail, Detail(Assert.Single(results)));
+    }
+
+    [Theory]
+    [InlineData("2026-12-24T18:00:00Z")]
+    [InlineData("2026-12-24T18:00:00+01:00")]
+    [InlineData("2026-12-24T18:00:00.5-05:00")]
+    [InlineData("2026-12-24T18:00:00.0000000Z")]
+    [InlineData("2026-12-24T18:00:00.123456789Z")]
+    [InlineData("2026-12-24T18:00+01:00")]
+    public async Task A_time_with_z_or_an_offset_keeps_the_row_valid(string time)
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+
+        (int exit, List<JsonObject> results) = await DryRunAsync(cli, "{\"target_url\":\"https://a.example/1\",\"starts_at\":\"" + time + "\"}");
+
+        Assert.True(exit == ExitCodes.Success, Detail(results[0]));
+        Assert.Equal(["valid"], Statuses(results));
+    }
+
+    [Fact]
+    public async Task A_utm_parameter_without_a_value_makes_the_row_invalid()
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+
+        (int exit, List<JsonObject> results) = await DryRunAsync(
+            cli,
+            """{"target_url":"https://a.example/1","utm":{"utm_medium":"email","utm_source":null}}""",
+            """{"target_url":"https://a.example/2","utm":null}""");
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal(["invalid", "valid"], Statuses(results));
+        Assert.Equal("The UTM parameter \"utm_source\" has no value. Leave it out.", Detail(results[0]));
+    }
+
     private static async Task SetUpAsync(CliHarness cli)
     {
         await cli.SeedSignedInAsync();

@@ -1,3 +1,5 @@
+using Kyberware.Domain.Contracts;
+
 namespace Kyberware.Cli.Tests.Http;
 
 /// <summary>
@@ -19,6 +21,12 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
     {
         _respond = respond;
     }
+
+    /// <summary>
+    /// Whether an answer of the management API names the API, as each server does since <c>1.0.0-b1</c>. An answer without
+    /// the header comes from an older server, from a proxy or from a wrong address.
+    /// </summary>
+    public bool NamesItsApi { get; set; } = true;
 
     /// <summary>The requests seen so far, in order.</summary>
     public List<CapturedRequest> Requests { get; } = [];
@@ -50,6 +58,12 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             Requests.Add(captured);
         }
 
-        return await _respond(request, cancellationToken);
+        HttpResponseMessage response = await _respond(request, cancellationToken);
+        if (NamesItsApi && request.RequestUri!.AbsolutePath.Contains("/api/v1/", StringComparison.Ordinal))
+        {
+            _ = response.Headers.TryAddWithoutValidation(ManagementApiVersion.Header, ManagementApiVersion.Value);
+        }
+
+        return response;
     }
 }

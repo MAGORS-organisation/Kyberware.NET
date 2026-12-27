@@ -56,8 +56,8 @@ public static class LinkEndpointExtensions
                 "Search matches the slug and the title case-insensitively. The tag filter is a "
                 + "comma separated list and a link must carry every tag in it. Paging is by cursor: "
                 + "pass the next_cursor of the previous page.")
+            .WithPaging(LinkRepository.Order)
             .Produces<PagedResponse<LinkResponse>>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
@@ -171,6 +171,7 @@ public static class LinkEndpointExtensions
                 "Newest first. Each revision carries the whole link as it was, so the question after "
                 + "an incident — what was this link serving at that moment — is answered without "
                 + "replaying a chain of diffs.")
+            .WithPaging(LinkRepository.RevisionOrder)
             .Produces<PagedResponse<LinkVersionSummary>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -180,14 +181,14 @@ public static class LinkEndpointExtensions
                 static (
                     string id,
                     [FromQuery(Name = "ua")] string? userAgent,
-                    [FromQuery] string? platform,
-                    [FromQuery] string? country,
-                    [FromQuery] string? region,
-                    [FromQuery] string? language,
+                    [FromQuery(Name = "platform")] string? platform,
+                    [FromQuery(Name = "country")] string? country,
+                    [FromQuery(Name = "region")] string? region,
+                    [FromQuery(Name = "language")] string? language,
                     [FromQuery(Name = "os_version")] string? osVersion,
                     [FromQuery(Name = "app_version")] string? appVersion,
-                    [FromQuery] string? channel,
-                    [FromQuery] DateTimeOffset? at,
+                    [FromQuery(Name = "channel")] string? channel,
+                    [FromQuery(Name = "at")] DateTimeOffset? at,
                     [FromQuery(Name = "click_id")] string? clickId,
                     LinkRepository linkStore,
                     DomainRepository domainStore,
@@ -266,6 +267,7 @@ public static class LinkEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListLinkTemplates")
             .WithSummary("Lists the campaign templates that prefill new links.")
+            .WithPaging(LinkTemplateStore.Order)
             .Produces<PagedResponse<LinkTemplateResponse>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 

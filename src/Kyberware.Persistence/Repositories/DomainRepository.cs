@@ -9,6 +9,13 @@ namespace Kyberware.Persistence.Repositories;
 /// </summary>
 public sealed class DomainRepository
 {
+    /// <summary>The order of the domains: by host.</summary>
+    public static readonly PageOrder<LinkDomain> Order = PageOrder.Ascending("domains", (LinkDomain d) => d.Host);
+
+    /// <summary>The order of the verification runs of a domain: newest first.</summary>
+    public static readonly PageOrder<DomainVerification> VerificationOrder =
+        PageOrder.Descending("domain-verifications", (DomainVerification v) => v.CheckedAt, v => v.Id);
+
     private readonly KyberwareDbContext _db;
     private readonly TimeProvider _timeProvider;
 
@@ -36,15 +43,23 @@ public sealed class DomainRepository
     }
 
     /// <summary>Lists the domains of the tenant in scope.</summary>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The domains, ordered by host.</returns>
-    public async Task<IReadOnlyList<LinkDomain>> ListAsync(CancellationToken cancellationToken)
-    {
-        return await _db.Domains
+    public Task<PagedResponse<LinkDomain>> ListAsync(PageRequest page, CancellationToken cancellationToken) =>
+        _db.Domains.AsNoTracking().ToPageAsync(Order, page, cancellationToken);
+
+    /// <summary>Reads the hosts of some domains of the tenant in scope.</summary>
+    /// <param name="ids">The domain identifiers.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The host of each domain that the tenant has.</returns>
+    public Task<Dictionary<Guid, string>> GetHostsAsync(
+        IReadOnlyCollection<Guid> ids,
+        CancellationToken cancellationToken) =>
+        _db.Domains
             .AsNoTracking()
-            .OrderBy(d => d.Host)
-            .ToListAsync(cancellationToken);
-    }
+            .Where(d => ids.Contains(d.Id))
+            .ToDictionaryAsync(d => d.Id, d => d.Host, cancellationToken);
 
     /// <summary>Finds a domain of the tenant in scope by host.</summary>
     /// <param name="host">The host, normalized before the lookup.</param>
@@ -356,25 +371,21 @@ public sealed class DomainRepository
 
     /// <summary>Reads the recent verification runs of a domain, newest first.</summary>
     /// <param name="domainId">The domain identifier.</param>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The runs, or an empty list when the domain is not the tenant's.</returns>
-    public async Task<IReadOnlyList<DomainVerification>> GetVerificationHistoryAsync(
+    public Task<PagedResponse<DomainVerification>> GetVerificationHistoryAsync(
         Guid domainId,
-        int limit,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-
         // The join through Domains is what applies the tenant filter to a table that has no tenant
         // column of its own.
-        return await _db.DomainVerifications
+        return _db.DomainVerifications
             .AsNoTracking()
             .Where(v => v.DomainId == domainId
                 && _db.Domains.Any(d => d.Id == v.DomainId))
-            .OrderByDescending(v => v.CheckedAt)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
+            .ToPageAsync(VerificationOrder, page, cancellationToken);
     }
 
     /// <summary>

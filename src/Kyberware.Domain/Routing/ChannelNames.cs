@@ -73,33 +73,26 @@ public static class ChannelNames
         _ => Unknown,
     };
 
+    /// <summary>Every canonical name.</summary>
+    public static IReadOnlyList<string> All { get; } = [.. Enum.GetValues<ClientChannel>().Select(From).Distinct()];
+
     /// <summary>Maps a canonical name back to a channel.</summary>
-    /// <param name="name">A canonical name; comparison ignores case and surrounding whitespace.</param>
-    /// <returns>The matching channel, or <see cref="ClientChannel.Unknown"/> for an unrecognised name.</returns>
-    public static ClientChannel Parse(string? name)
+    /// <param name="name">A name. The case and the white space around it do not matter.</param>
+    /// <param name="channel">The channel, when there is one with this name.</param>
+    /// <returns><see langword="true"/> for a name of <see cref="All"/>.</returns>
+    public static bool TryParse(string? name, out ClientChannel channel)
     {
-        if (string.IsNullOrWhiteSpace(name))
+        foreach (ClientChannel candidate in Enum.GetValues<ClientChannel>())
         {
-            return ClientChannel.Unknown;
+            if (string.Equals(name?.Trim(), From(candidate), StringComparison.OrdinalIgnoreCase))
+            {
+                channel = candidate;
+                return true;
+            }
         }
 
-        string trimmed = name.Trim();
-
-        return
-            Is(trimmed, Browser) ? ClientChannel.Browser :
-            Is(trimmed, Crawler) ? ClientChannel.Crawler :
-            Is(trimmed, InAppFacebook) ? ClientChannel.InAppFacebook :
-            Is(trimmed, InAppInstagram) ? ClientChannel.InAppInstagram :
-            Is(trimmed, InAppTikTok) ? ClientChannel.InAppTikTok :
-            Is(trimmed, InAppLinkedIn) ? ClientChannel.InAppLinkedIn :
-            Is(trimmed, InAppSnapchat) ? ClientChannel.InAppSnapchat :
-            Is(trimmed, InAppTwitter) ? ClientChannel.InAppTwitter :
-            Is(trimmed, InAppWhatsApp) ? ClientChannel.InAppWhatsApp :
-            Is(trimmed, InAppTelegram) ? ClientChannel.InAppTelegram :
-            Is(trimmed, InAppPinterest) ? ClientChannel.InAppPinterest :
-            Is(trimmed, InAppGeneric) ? ClientChannel.InAppGeneric :
-            Is(trimmed, NativeApp) ? ClientChannel.NativeApp :
-            ClientChannel.Unknown;
+        channel = ClientChannel.Unknown;
+        return false;
     }
 
     /// <summary>
@@ -127,7 +120,4 @@ public static class ChannelNames
         ClientChannel.InAppGeneric => true,
         _ => false,
     };
-
-    private static bool Is(string value, string canonical) =>
-        string.Equals(value, canonical, StringComparison.OrdinalIgnoreCase);
 }

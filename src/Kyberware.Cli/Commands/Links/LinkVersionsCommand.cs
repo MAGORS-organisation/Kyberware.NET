@@ -16,8 +16,8 @@ namespace Kyberware.Cli.Commands.Links;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Versions are numbered from 1 without gaps, and the server returns only the newest ones (50 unless
-/// configured otherwise), so older versions exist exactly when the oldest returned one is above 1.
+/// The list shows the newest versions, <see cref="DefaultLimit"/> without <c>--limit</c>. <c>--version</c> reads the pages
+/// until it comes to the version, so it finds each version of the link.
 /// </para>
 /// <para>
 /// A version's values come from its stored snapshot (<see cref="VersionSnapshot"/>). JSON and YAML
@@ -29,8 +29,17 @@ internal sealed class LinkVersionsCommand
     /// <summary>The help text of the command.</summary>
     public const string Description = "Show the change history of a link, newest first.";
 
-    /// <summary>The largest <c>--limit</c>, and the limit sent to find one version.</summary>
+    /// <summary>How many versions are listed without <c>--limit</c>.</summary>
+    public const int DefaultLimit = 50;
+
+    /// <summary>The largest <c>--limit</c>.</summary>
     public const int MaxLimit = 500;
+
+    /// <summary>The information line after a list that the limit cut.</summary>
+    public const string OlderVersions = "There are older versions. Show more with --limit, at most 500.";
+
+    /// <summary>The information line after a list that the largest limit cut.</summary>
+    public const string OlderVersionsAtMax = "There are older versions. Show one of them with --version <n>.";
 
     /// <summary>The CSV columns.</summary>
     private static readonly Column<LinkVersionSummary>[] CsvColumns =
@@ -50,7 +59,7 @@ internal sealed class LinkVersionsCommand
     /// <summary><c>--limit &lt;n&gt;</c>.</summary>
     private readonly Option<int?> _limit = new("--limit")
     {
-        Description = "Show at most this many versions, from 1 to 500. The server returns at most its own limit, usually 50.",
+        Description = "Show at most this many versions, from 1 to 500. Default: 50.",
         HelpName = "n",
     };
 
@@ -113,42 +122,68 @@ internal sealed class LinkVersionsCommand
         ResolvedLink resolved = await new LinkResolver(api, new DomainResolver(api)).ResolveAsync(reference, domainText, cancellationToken);
         LinkResponse link = resolved.Link;
 
-        int? sent = number is null ? limit : MaxLimit;
-        Dictionary<string, string?>? query = sent is int size
-            ? new Dictionary<string, string?>(StringComparer.Ordinal) { ["limit"] = size.ToString(CultureInfo.InvariantCulture) }
-            : null;
-        PagedResponse<LinkVersionSummary> page =
-            await api.GetAsync<PagedResponse<LinkVersionSummary>>(LinkApi.Versions(link.Id), query, cancellationToken);
-        IReadOnlyList<LinkVersionSummary> items = page.Items;
-
         if (number is int wanted)
         {
-            return ShowVersion(context, resolved, items, wanted);
+            return ShowVersion(context, resolved, await ReadUntilAsync(api, link.Id, wanted, cancellationToken), wanted);
         }
 
+        int most = limit ?? DefaultLimit;
+        ApiList<LinkVersionSummary> versions =
+            await api.GetListAsync<LinkVersionSummary>(LinkApi.Versions(link.Id), null, cancellationToken, most);
         Column<LinkVersionSummary>[] columns = context.Output.Format == OutputFormat.Csv
             ? CsvColumns
             : TableColumns(context.LocalTimeZone);
-        context.Output.WriteList(items, columns, "Link " + LinkDisplay.ShortLink(link) + " has no versions.");
+        context.Output.WriteList(versions.Items, columns, "Link " + LinkDisplay.ShortLink(link) + " has no versions.");
 
-        int oldest = items.Count > 0 ? items.Min(version => version.Version) : 1;
-        if (oldest > 1)
+        if (versions.HasMore)
         {
-            context.Output.Info(oldest == 2
-                ? "Version 1 is older than the server returns."
-                : "Versions 1 to " + (oldest - 1).ToString(CultureInfo.InvariantCulture) + " are older than the server returns.");
+            context.Output.Info(most < MaxLimit ? OlderVersions : OlderVersionsAtMax);
         }
 
         return ExitCodes.Success;
     }
 
+    /// <summary>Reads the versions, newest first, up to the page that has a version or would have it.</summary>
+    /// <param name="api">The API client.</param>
+    /// <param name="linkId">The identifier of the link.</param>
+    /// <param name="number">The version to look for.</param>
+    /// <param name="cancellationToken">Cancels the requests.</param>
+    /// <returns>The newest version, and the versions of the last page that was read.</returns>
+    /// <remarks>Each version has the full link in it, so only the newest one and the last page stay in memory.</remarks>
+    private static async Task<IReadOnlyList<LinkVersionSummary>> ReadUntilAsync(
+        KyberwareApiClient api,
+        string linkId,
+        int number,
+        CancellationToken cancellationToken)
+    {
+        LinkVersionSummary? newest = null;
+        IReadOnlyList<LinkVersionSummary> items = [];
+        await foreach (PagedResponse<LinkVersionSummary> page in
+            api.GetPagesAsync<LinkVersionSummary>(LinkApi.Versions(linkId), null, () => PageLimits.Max, cancellationToken))
+        {
+            items = page.Items;
+            if (items.Count == 0)
+            {
+                break;
+            }
+
+            newest ??= items[0];
+            if (items[^1].Version <= number)
+            {
+                break;
+            }
+        }
+
+        return newest is null ? items : [newest, .. items];
+    }
+
     /// <summary>Shows one version: its details and its routing rules.</summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="resolved">The link.</param>
-    /// <param name="items">The versions the server returned.</param>
+    /// <param name="items">The newest version, and the versions around the one asked for.</param>
     /// <param name="number">The version asked for.</param>
     /// <returns>The exit code.</returns>
-    /// <exception cref="CliException">The version is not among the ones returned (exit code <see cref="ExitCodes.NotFound"/>).</exception>
+    /// <exception cref="CliException">The link has no such version (exit code <see cref="ExitCodes.NotFound"/>).</exception>
     private static int ShowVersion(CliContext context, ResolvedLink resolved, IReadOnlyList<LinkVersionSummary> items, int number)
     {
         string hint = "`kyberware links versions " + LinkDisplay.HintReference(resolved) + "` lists them.";
@@ -162,16 +197,11 @@ internal sealed class LinkVersionsCommand
                 hint);
         }
 
-        LinkVersionSummary? selected = items.FirstOrDefault(candidate => candidate.Version == number);
-        if (selected is null)
-        {
-            throw new CliException(
-                "Version " + number.ToString(CultureInfo.InvariantCulture) + " is older than the newest "
-                    + items.Count.ToString(CultureInfo.InvariantCulture) + " versions the server returns.",
+        LinkVersionSummary selected = items.FirstOrDefault(candidate => candidate.Version == number)
+            ?? throw new CliException(
+                "Link " + LinkDisplay.ShortLink(resolved.Link) + " has no version " + number.ToString(CultureInfo.InvariantCulture) + ".",
                 ExitCodes.NotFound,
                 hint);
-        }
-
         VersionSnapshot snapshot = VersionSnapshot.Read(selected.Snapshot);
         if (context.Output.Format == OutputFormat.Csv)
         {

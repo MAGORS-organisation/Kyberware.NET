@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Diagnostics.CodeAnalysis;
 using System.Net.ServerSentEvents;
 using System.Runtime.CompilerServices;
@@ -8,7 +10,7 @@ using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Ports;
 
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Analytics;
 
@@ -65,13 +67,12 @@ public static class StreamAnalytics
     private static readonly Dictionary<Guid, int> ActiveStreamsByTenant = [];
 
     /// <summary>
-    /// Opens the stream.
+    /// A live view of the window over Server-Sent Events.
     /// </summary>
-    /// <param name="intervalSeconds">Polling interval, clamped to
-    /// [<see cref="MinIntervalSeconds"/>, <see cref="MaxIntervalSeconds"/>].</param>
+    /// <param name="report">The period and the filters. Without an end, the period moves with the clock.</param>
+    /// <param name="intervalSeconds">How often the server counts again, in seconds.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
-    /// <param name="options">Analytics options.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <returns>The event stream, or a problem document when the query is not valid.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
@@ -80,21 +81,17 @@ public static class StreamAnalytics
         "CA2000:Dispose objects before losing scope",
         Justification = "StreamLease ownership transfers to HttpResponse.RegisterForDispose and PollAsync's finally block.")]
     public static IResult Handle(
-        int? intervalSeconds,
+        [AsParameters] ReportQuery report,
+        [FromQuery(Name = "interval_seconds"), Range(MinIntervalSeconds, MaxIntervalSeconds), DefaultValue(DefaultIntervalSeconds)] int? intervalSeconds,
         HttpContext context,
         IClickAnalyticsStore store,
-        IOptionsMonitor<AnalyticsOptions> options,
         TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(store);
-        ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
-        AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(
-            context,
-            timeProvider,
-            options.CurrentValue.MaxBreakdownRows);
+        AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(report, context, timeProvider);
 
         if (binding.Query is not { } query)
         {
@@ -105,20 +102,19 @@ public static class StreamAnalytics
         {
             return Kyberware.Control.Infrastructure.KyberwareProblem.Create(
                 StatusCodes.Status429TooManyRequests,
-                ProblemCodes.Base + "too-many-streams",
+                ProblemCodes.TooManyStreams,
                 "Too Many Concurrent Streams",
                 $"A tenant may open at most {MaxConcurrentStreamsPerTenant} concurrent analytics streams.");
         }
 
         context.Response.RegisterForDispose(lease);
 
-        TimeSpan interval = TimeSpan.FromSeconds(
-            Math.Clamp(intervalSeconds ?? DefaultIntervalSeconds, MinIntervalSeconds, MaxIntervalSeconds));
+        TimeSpan interval = TimeSpan.FromSeconds(intervalSeconds ?? DefaultIntervalSeconds);
 
         // Without an explicit end the window is "until now", and now moves. The binder resolved it to
         // one instant at connect; holding on to that would keep asking for the same closed window, so
         // a live view would show its first snapshot and then heartbeats for ever.
-        bool follow = !context.Request.Query.ContainsKey("to");
+        bool follow = report.To is null;
 
         return TypedResults.ServerSentEvents(
             PollAsync(query, follow, store, timeProvider, interval, lease, context.RequestAborted));

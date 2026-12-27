@@ -30,7 +30,7 @@ public sealed class DeliveryReplayDeadCommandTests
         Assert.Empty(cli.StderrLines);
         CapturedRequest post = Assert.Single(cli.Requests);
         Assert.Equal(HttpMethod.Post, post.Method);
-        Assert.Equal("?limit=100", post.Uri.Query);
+        Assert.Equal("?limit=200", post.Uri.Query);
         Assert.Null(post.Body);
         WebhookFixtures.AssertFreshKey(post);
         cli.AssertBearerOnEveryRequest();
@@ -49,29 +49,29 @@ public sealed class DeliveryReplayDeadCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(["✓ 37 given-up deliveries queued again.", CheckLine], cli.StdoutLines);
         Assert.Empty(cli.StderrLines);
-        Assert.Equal(["?limit=100", "?limit=100"], Queries(cli));
+        Assert.Equal(["?limit=200", "?limit=200"], Queries(cli));
     }
 
     [Fact]
-    public async Task Every_batch_has_a_fresh_key_and_asks_for_100()
+    public async Task Every_batch_has_a_fresh_key_and_asks_for_200()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        AnswerBatches(cli, WebhookFixtures.Ids(1, 100), WebhookFixtures.Ids(101, 100), WebhookFixtures.Ids(201, 37), []);
+        AnswerBatches(cli, WebhookFixtures.Ids(1, 200), WebhookFixtures.Ids(201, 200), WebhookFixtures.Ids(401, 37), []);
 
         int exit = await cli.RunAsync("webhooks", "deliveries", "replay-dead");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(["✓ 237 given-up deliveries queued again.", CheckLine], cli.StdoutLines);
+        Assert.Equal(["✓ 437 given-up deliveries queued again.", CheckLine], cli.StdoutLines);
         List<CapturedRequest> posts = cli.RequestsTo(HttpMethod.Post, Path);
         Assert.Equal(4, posts.Count);
         Assert.All(posts, WebhookFixtures.AssertFreshKey);
         Assert.Equal(4, posts.Select(WebhookFixtures.KeyOf).Distinct(StringComparer.Ordinal).Count());
-        Assert.Equal(["?limit=100", "?limit=100", "?limit=100", "?limit=100"], Queries(cli));
+        Assert.Equal(["?limit=200", "?limit=200", "?limit=200", "?limit=200"], Queries(cli));
     }
 
     [Fact]
-    public async Task A_server_that_caps_its_batches_lower_is_drained_to_the_end()
+    public async Task An_older_server_that_caps_its_batches_lower_is_drained_to_the_end()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -90,13 +90,13 @@ public sealed class DeliveryReplayDeadCommandTests
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        AnswerBatches(cli, WebhookFixtures.Ids(1, 100), WebhookFixtures.Ids(101, 50), WebhookFixtures.Ids(151, 100));
+        AnswerBatches(cli, WebhookFixtures.Ids(1, 200), WebhookFixtures.Ids(201, 50), WebhookFixtures.Ids(251, 200));
 
-        int exit = await cli.RunAsync("webhooks", "deliveries", "replay-dead", "--limit", "150");
+        int exit = await cli.RunAsync("webhooks", "deliveries", "replay-dead", "--limit", "250");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(["✓ 150 given-up deliveries queued again.", CheckLine, MayRemain], cli.StdoutLines);
-        Assert.Equal(["?limit=100", "?limit=50"], Queries(cli));
+        Assert.Equal(["✓ 250 given-up deliveries queued again.", CheckLine, MayRemain], cli.StdoutLines);
+        Assert.Equal(["?limit=200", "?limit=50"], Queries(cli));
     }
 
     [Fact]
@@ -109,7 +109,7 @@ public sealed class DeliveryReplayDeadCommandTests
         int exit = await cli.RunAsync("webhooks", "deliveries", "replay-dead", "--limit", "120");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(["?limit=100", "?limit=70", "?limit=20"], Queries(cli));
+        Assert.Equal(["?limit=120", "?limit=70", "?limit=20"], Queries(cli));
         Assert.Equal(["✓ 120 given-up deliveries queued again.", CheckLine, MayRemain], cli.StdoutLines);
     }
 
@@ -145,7 +145,7 @@ public sealed class DeliveryReplayDeadCommandTests
             ],
             cli.StdoutLines);
         Assert.Equal(WebhookFixtures.WebhooksPath, cli.Requests[0].Uri.AbsolutePath);
-        Assert.Equal(["?limit=20&subscriptionId=" + WebhookFixtures.ActiveId], Queries(cli));
+        Assert.Equal(["?limit=20&subscription_id=" + WebhookFixtures.ActiveId], Queries(cli));
     }
 
     [Fact]

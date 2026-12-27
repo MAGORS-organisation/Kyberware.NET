@@ -133,7 +133,7 @@ public sealed class KyberwareDbContext : DbContext
     /// <summary>Administrative audit trail. Table <c>audit_log</c>.</summary>
     public DbSet<AuditLogEntry> AuditLog => Set<AuditLogEntry>();
 
-    /// <summary>The signing key ring. Table <c>signing_keys</c>.</summary>
+    /// <summary>Webhook signing keys. Table <c>signing_keys</c>.</summary>
     public DbSet<SigningKeyRecord> SigningKeys => Set<SigningKeyRecord>();
 
     /// <summary>Recorded domain verification runs. Table <c>domain_verifications</c>.</summary>

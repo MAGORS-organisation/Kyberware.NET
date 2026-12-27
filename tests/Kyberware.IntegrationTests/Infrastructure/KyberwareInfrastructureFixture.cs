@@ -208,13 +208,18 @@ public sealed class KyberwareInfrastructureFixture : IAsyncLifetime
             await create.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        return new TestDatabase(
-            name,
-            DatabaseConnectionString(name),
-            AdminConnectionString,
-            controlConnectionString: ServiceConnectionString(name, "kyberware_control"),
-            edgeConnectionString: ServiceConnectionString(name, "kyberware_edge"));
+        return OpenDatabase(name);
     }
+
+    /// <summary>The handle of a named database on the container, with the logins of the two services.</summary>
+    /// <param name="name">The database name. The database does not have to exist yet.</param>
+    /// <returns>The handle.</returns>
+    public TestDatabase OpenDatabase(string name) => new(
+        name,
+        DatabaseConnectionString(name),
+        AdminConnectionString,
+        controlConnectionString: ServiceConnectionString(name, "kyberware_control"),
+        edgeConnectionString: ServiceConnectionString(name, "kyberware_edge"));
 
     /// <summary>Connection string for a named database on the container.</summary>
     /// <param name="database">The database name.</param>
@@ -235,7 +240,9 @@ public sealed class KyberwareInfrastructureFixture : IAsyncLifetime
         }.ConnectionString;
 
     /// <summary>The login of a service, as the migration bundle gets it. The password is the name of the role.</summary>
-    private static string Login(string role) =>
+    /// <param name="role">The role of the service.</param>
+    /// <returns>The connection string, which has only the login.</returns>
+    public static string Login(string role) =>
         new NpgsqlConnectionStringBuilder { Username = role, Password = role }.ConnectionString;
 
     /// <summary>

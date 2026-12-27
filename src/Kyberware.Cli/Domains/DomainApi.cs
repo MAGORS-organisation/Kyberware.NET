@@ -5,7 +5,7 @@ namespace Kyberware.Cli.Domains;
 /// <summary>The control-plane paths of the domain commands; ids are formatted <c>D</c>.</summary>
 internal static class DomainApi
 {
-    /// <summary><c>GET</c> lists the domains of the workspace (all of them, by host), <c>POST</c> adds one.</summary>
+    /// <summary><c>GET</c> lists the domains of the workspace, by host, <c>POST</c> adds one.</summary>
     public const string Domains = "/api/v1/domains";
 
     /// <summary>The path of one domain: <c>GET</c>, <c>PATCH</c>, <c>DELETE</c>.</summary>
@@ -29,7 +29,7 @@ internal static class DomainApi
     /// <returns>The path.</returns>
     public static string Verify(Guid id) => Domain(id) + "/verify";
 
-    /// <summary>The path of the recorded check results of a domain, newest first (<c>GET</c>, at most 50 rows).</summary>
+    /// <summary>The path of the recorded check results of a domain, newest first (<c>GET</c>).</summary>
     /// <param name="id">The domain id.</param>
     /// <returns>The path.</returns>
     public static string Verifications(Guid id) => Domain(id) + "/verifications";

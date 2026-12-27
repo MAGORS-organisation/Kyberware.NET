@@ -53,6 +53,7 @@ public static class TenantEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListTenants")
             .WithSummary("Lists every tenant on the instance.")
+            .WithPaging(TenantRepository.Order)
             .Produces<PagedResponse<TenantResponse>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);

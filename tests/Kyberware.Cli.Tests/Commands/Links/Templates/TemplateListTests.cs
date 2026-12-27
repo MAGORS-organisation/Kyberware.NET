@@ -61,45 +61,18 @@ public sealed class TemplateListTests
     }
 
     [Fact]
-    public async Task A_full_list_of_200_warns_that_older_templates_are_left_out()
+    public async Task More_than_200_templates_are_all_listed_without_a_warning()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        cli.Answer(HttpMethod.Get, TemplateTestData.TemplatesPath, HttpStatusCode.OK, LinkFixtures.Templates(ManyTemplates(200)));
+        cli.AnswerPages(TemplateTestData.TemplatesPath, ManyTemplates(201));
 
         int exit = await cli.RunAsync("links", "templates", "list");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(201, cli.StdoutLines.Length);
-        Assert.Equal(["! The server lists only the 200 newest templates."], cli.StderrLines);
-    }
-
-    [Fact]
-    public async Task A_shorter_list_has_no_warning()
-    {
-        using CliHarness cli = new();
-        await cli.SeedSignedInAsync();
-        cli.Answer(HttpMethod.Get, TemplateTestData.TemplatesPath, HttpStatusCode.OK, LinkFixtures.Templates(ManyTemplates(199)));
-
-        int exit = await cli.RunAsync("links", "templates", "list");
-
-        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(202, cli.StdoutLines.Length);
+        Assert.StartsWith("Template 201 ", cli.StdoutLines[^1], StringComparison.Ordinal);
         Assert.Equal(string.Empty, cli.Stderr);
-    }
-
-    [Fact]
-    public async Task The_warning_goes_to_standard_error_in_json_too()
-    {
-        using CliHarness cli = new();
-        await cli.SeedSignedInAsync();
-        cli.Answer(HttpMethod.Get, TemplateTestData.TemplatesPath, HttpStatusCode.OK, LinkFixtures.Templates(ManyTemplates(200)));
-
-        int exit = await cli.RunAsync("links", "templates", "list", "--json");
-
-        Assert.Equal(ExitCodes.Success, exit);
-        using JsonDocument document = JsonDocument.Parse(cli.Stdout);
-        Assert.Equal(200, document.RootElement.GetArrayLength());
-        Assert.Equal(["! " + TemplateListCommand.LimitWarning], cli.StderrLines);
     }
 
     [Fact]
@@ -179,7 +152,7 @@ public sealed class TemplateListTests
         CapturedRequest request = Assert.Single(cli.Requests);
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal(TemplateTestData.TemplatesPath, request.Uri.AbsolutePath);
-        Assert.Equal(string.Empty, request.Uri.Query);
+        Assert.Equal("?limit=200", request.Uri.Query);
         cli.AssertBearerOnEveryRequest();
         cli.AssertNoSecretLeaked();
     }

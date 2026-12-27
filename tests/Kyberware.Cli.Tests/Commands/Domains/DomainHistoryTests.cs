@@ -93,29 +93,71 @@ public sealed class DomainHistoryTests
         Assert.Empty(cli.StderrLines);
     }
 
-    [Fact]
-    public async Task Fifty_rows_are_the_most_the_server_shows()
+    [Theory]
+    [InlineData(50, null)]
+    [InlineData(51, "· There are older results. Show more with --limit, at most 5000.")]
+    public async Task Without_a_limit_the_newest_200_results_are_shown(int runs, string? note)
     {
         using CliHarness cli = await SignedInAsync(false, WorkspaceFixtures.DomainObject());
-        DateTimeOffset start = new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero);
-        List<JsonObject> records = [];
-        for (int run = 0; run < 13; run++)
-        {
-            string checkedAt = start.AddHours(-run).ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture);
-            JsonObject[] rows = WorkspaceFixtures.RunRecords(checkedAt);
-            records.AddRange(run < 12 ? rows : rows[2..]);
-        }
-
-        AnswerHistory(cli, [.. records]);
+        cli.AnswerPages(WorkspaceFixtures.VerificationsPath(), Runs(runs));
 
         int exit = await cli.RunAsync("domains", "history", "go.example.com");
 
         Assert.Equal(ExitCodes.Success, exit);
         string[] lines = cli.StdoutLines;
-        Assert.Equal(15, lines.Length);
-        Assert.Equal(["2026-11-29 21:00", "-", "-", "ok", "ok"], Cells(lines[13]));
-        Assert.Equal("· The server shows only the newest 50 results, about 12 checks.", lines[14]);
+        Assert.Equal(note is null ? 51 : 52, lines.Length);
+        Assert.Equal(["2026-11-28 08:00", "ok", "ok", "ok", "ok"], Cells(lines[50]));
+        if (note is not null)
+        {
+            Assert.Equal(note, lines[^1]);
+        }
+
         Assert.Empty(cli.StderrLines);
+        Assert.Equal("?limit=200", Assert.Single(cli.RequestsTo(HttpMethod.Get, WorkspaceFixtures.VerificationsPath())).Uri.Query);
+    }
+
+    [Fact]
+    public async Task A_run_that_the_limit_cuts_has_no_result_for_the_other_kinds()
+    {
+        using CliHarness cli = await SignedInAsync(false, WorkspaceFixtures.DomainObject());
+        cli.AnswerPages(WorkspaceFixtures.VerificationsPath(), Runs(2));
+
+        int exit = await cli.RunAsync("domains", "history", "go.example.com", "--limit", "6");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        string[] lines = cli.StdoutLines;
+        Assert.Equal(4, lines.Length);
+        Assert.Equal(["2026-11-30 08:00", "ok", "ok", "-", "-"], Cells(lines[2]));
+        Assert.Equal("· There are older results. Show more with --limit, at most 5000.", lines[3]);
+        Assert.Equal("?limit=6", Assert.Single(cli.RequestsTo(HttpMethod.Get, WorkspaceFixtures.VerificationsPath())).Uri.Query);
+    }
+
+    [Fact]
+    public async Task The_largest_limit_reads_page_by_page_and_offers_no_larger_one()
+    {
+        using CliHarness cli = await SignedInAsync(false, WorkspaceFixtures.DomainObject());
+        cli.AnswerPages(WorkspaceFixtures.VerificationsPath(), Runs(1251));
+
+        int exit = await cli.RunAsync("domains", "history", "go.example.com", "--limit", "5000", "--json");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(5000, JsonNode.Parse(cli.Stdout)!.AsArray().Count);
+        Assert.Equal(["· There are older results."], cli.StderrLines);
+        Assert.Equal(25, cli.RequestsTo(HttpMethod.Get, WorkspaceFixtures.VerificationsPath()).Count);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("5001")]
+    public async Task A_limit_out_of_range_is_refused_before_any_request(string limit)
+    {
+        using CliHarness cli = new();
+
+        int exit = await cli.RunAsync("domains", "history", "go.example.com", "--limit", limit);
+
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Equal("✗ --limit must be between 1 and 5000.", cli.StderrLines[0]);
+        Assert.Empty(cli.Requests);
     }
 
     [Fact]
@@ -202,6 +244,17 @@ public sealed class DomainHistoryTests
 
         Assert.Equal(ExitCodes.Unauthorized, exit);
         Assert.Equal([ReadDomainsMessage, WhoamiHint], cli.StderrLines);
+    }
+
+    /// <summary>The results of checks without a fault, one check each hour before 2026-11-30 09:00 UTC, newest first.</summary>
+    private static JsonObject[] Runs(int count)
+    {
+        DateTimeOffset start = new(2026, 11, 30, 9, 0, 0, TimeSpan.Zero);
+        return
+        [
+            .. Enumerable.Range(0, count).SelectMany(run => WorkspaceFixtures.RunRecords(
+                start.AddHours(-run).ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture))),
+        ];
     }
 
     /// <summary>Answers the history of the fixture domain with the rows, newest first as given.</summary>

@@ -29,6 +29,7 @@ public static class ApiKeyEndpointExtensions
             .WithSummary("Lists the tenant's keys, without their secrets.")
             .WithDescription(
                 "The last-used instant is here so that keys nobody uses can be found and retired.")
+            .WithPaging(ApiKeyRepository.Order)
             .Produces<PagedResponse<ApiKeyResponse>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);

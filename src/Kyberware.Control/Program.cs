@@ -45,20 +45,38 @@ if (app.Services.GetRequiredService<IOptions<ControlNetworkOptions>>().Value.Use
 // An unhandled exception leaves as an RFC 9457 document like every other failure, so an integrator
 // never has to parse two error formats. UseStatusCodePages turns a bare status — a 405, a 415 the
 // framework produced before any handler ran — into the same shape.
-app.UseExceptionHandler();
-app.UseStatusCodePages();
+app.UseExceptionHandler(static errors => errors.Run(static context =>
+    KyberwareProblem.ForStatus(context.Response.StatusCode).ExecuteAsync(context)));
+app.UseStatusCodePages(static context =>
+    KyberwareProblem.ForStatus(context.HttpContext.Response.StatusCode).ExecuteAsync(context.HttpContext));
 
-// Baseline security headers on all control-plane responses (API, health, docs).
+// The headers of all control-plane responses (API, health, docs). They are set when the response starts,
+// because the exception handler clears what is set before.
 app.Use(static (context, next) =>
 {
-    IHeaderDictionary headers = context.Response.Headers;
-    headers.TryAdd("X-Content-Type-Options", "nosniff");
-    headers.TryAdd("X-Frame-Options", "DENY");
-    headers.TryAdd("Referrer-Policy", "no-referrer");
+    context.Response.OnStarting(
+        static state =>
+        {
+            HttpContext http = (HttpContext)state;
+            IHeaderDictionary headers = http.Response.Headers;
+            headers.TryAdd("X-Content-Type-Options", "nosniff");
+            headers.TryAdd("X-Frame-Options", "DENY");
+            headers.TryAdd("Referrer-Policy", "no-referrer");
+
+            if (ManagementApi.Owns(http.Request))
+            {
+                headers.TryAdd(ManagementApiVersion.Header, ManagementApiVersion.Value);
+            }
+
+            return Task.CompletedTask;
+        },
+        context);
+
     return next();
 });
 
 app.UseRouting();
+app.UseMiddleware<RouteRefusalMiddleware>();
 app.UseCors();
 
 // Buffering has to be switched on before minimal APIs bind the body, which happens before endpoint
@@ -83,6 +101,7 @@ app.UseAuthorization();
 app.UseMiddleware<KyberwareTenantScopeMiddleware>();
 
 app.UseRateLimiter();
+app.UseMiddleware<QueryCheckMiddleware>();
 
 app.MapLinks();
 app.MapDomains();

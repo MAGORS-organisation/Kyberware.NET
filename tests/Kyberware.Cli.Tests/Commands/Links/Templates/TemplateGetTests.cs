@@ -144,26 +144,25 @@ public sealed class TemplateGetTests
     }
 
     [Fact]
-    public async Task A_name_older_than_the_200_newest_templates_needs_its_id()
+    public async Task A_name_that_no_page_of_the_templates_has_is_not_found()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        JsonObject[] templates = Enumerable.Range(1, 200)
-            .Select(index => LinkFixtures.TemplateObject(
-                "Template " + index.ToString(CultureInfo.InvariantCulture),
-                "0193a7c2-0000-7000-8000-" + index.ToString("D12", CultureInfo.InvariantCulture)))
-            .ToArray();
-        cli.Answer(HttpMethod.Get, TemplateTestData.TemplatesPath, HttpStatusCode.OK, LinkFixtures.Templates(templates));
+        cli.AnswerPages(
+            TemplateTestData.TemplatesPath,
+            [
+                .. Enumerable.Range(1, 201).Select(index => LinkFixtures.TemplateObject(
+                    "Template " + index.ToString(CultureInfo.InvariantCulture),
+                    "0193a7c2-0000-7000-8000-" + index.ToString("D12", CultureInfo.InvariantCulture))),
+            ]);
 
         int exit = await cli.RunAsync("links", "templates", "get", "Autumn");
 
         Assert.Equal(ExitCodes.NotFound, exit);
-        string[] expected =
-        [
-            "✗ There is no template named \"Autumn\".",
-            "  The server lists only the 200 newest templates, so an older one needs its id; `kyberware links templates list` shows the templates.",
-        ];
-        Assert.Equal(expected, cli.StderrLines);
+        Assert.Equal(
+            ["✗ There is no template named \"Autumn\".", "  `kyberware links templates list` shows the templates."],
+            cli.StderrLines);
+        Assert.Equal(2, cli.RequestsTo(HttpMethod.Get, TemplateTestData.TemplatesPath).Count);
     }
 
     [Fact]

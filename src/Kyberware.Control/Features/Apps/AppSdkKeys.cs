@@ -2,6 +2,7 @@ using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
 namespace Kyberware.Control.Features.Apps;
@@ -26,14 +27,20 @@ namespace Kyberware.Control.Features.Apps;
 /// </remarks>
 public static class AppSdkKeys
 {
+    /// <summary>The order of the SDK keys of an application: newest first.</summary>
+    internal static readonly PageOrder<SdkKey> Order =
+        PageOrder.Descending("sdk-keys", (SdkKey k) => k.CreatedAt, k => k.Id);
+
     /// <summary>Lists the keys issued for one application.</summary>
     /// <param name="id">The application identifier.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="apps">Application storage, which scopes the lookup to the tenant.</param>
     /// <param name="db">The control-plane context.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The keys, without their secrets.</returns>
     public static async Task<IResult> ListAsync(
         Guid id,
+        [AsParameters] PageQuery page,
         AppRepository apps,
         KyberwareDbContext db,
         CancellationToken cancellationToken)
@@ -46,31 +53,19 @@ public static class AppSdkKeys
             return KyberwareProblem.NotFound("There is no application with that identifier.");
         }
 
-        List<SdkKey> keys = await db.SdkKeys
+        PagedResponse<SdkKey> keys = await db.SdkKeys
             .AsNoTracking()
             .Where(k => k.AppId == id)
-            .OrderByDescending(k => k.CreatedAt)
-            .ToListAsync(cancellationToken);
+            .ToPageAsync(Order, page.Request, cancellationToken);
 
-        List<SdkKeyResponse> items = new(keys.Count);
-
-        foreach (SdkKey key in keys)
+        return TypedResults.Ok(keys.Map(static key => new SdkKeyResponse
         {
-            items.Add(new SdkKeyResponse
-            {
-                Id = key.Id,
-                AppId = key.AppId,
-                Prefix = key.KeyPrefix,
-                IsActive = key.IsActive,
-                CreatedAt = key.CreatedAt,
-            });
-        }
-
-        return TypedResults.Ok(new PagedResponse<SdkKeyResponse>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+            Id = key.Id,
+            AppId = key.AppId,
+            Prefix = key.KeyPrefix,
+            IsActive = key.IsActive,
+            CreatedAt = key.CreatedAt,
+        }));
     }
 
     /// <summary>Issues a key for one application.</summary>
@@ -165,7 +160,7 @@ public static class AppSdkKeys
     /// </remarks>
     public static async Task<IResult> RevokeAsync(
         Guid id,
-        Guid keyId,
+        [FromRoute(Name = "key_id")] Guid keyId,
         HttpContext http,
         AppRepository apps,
         KyberwareDbContext db,
@@ -219,7 +214,7 @@ public static class AppSdkKeys
             return KyberwareProblem.NotFound("There is no key with that identifier.");
         }
 
-        await credentialCache.InvalidateKeyAsync(revoked.Id, CancellationToken.None);
+        await credentialCache.InvalidateKeyAsync(revoked.Id);
 
         return TypedResults.NoContent();
     }

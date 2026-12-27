@@ -19,6 +19,8 @@ client now, follow the conventions in section 3, and read section 4 for the inte
 | Public routes of the edge node: `/{slug}`, `/{slug}/qr`, and the association files, with the query parameters below | [docs/arch.md](arch.md) |
 | Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
 
+Each answer of `/api/v1/*` has the header `Kyberware-Api-Version`. Its value is the major version of the management API.
+
 The edge node has these query parameters:
 
 - `/{slug}` reads the consent of the visitor from `dl_consent`: `all`, `analytics`, or `none`. Each other value is a
@@ -69,21 +71,40 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 
 - **Names:** query and path parameters, members, and the values that Kyberware defines are in snake_case. Some values have
   more than one part, for example the event type `link.created` and the scope `links:read`. Problem types are in
-  kebab-case.
+  kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. The same is true for a value that has a name:
+  send `web`, not `Web` and not a number.
+- **Unknown names:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and one that is in
+  the request more than once. The answer is `400` with the type `validation-failed`, and `errors` has the name. `/v1/*`
+  ignores an unknown member, because an app can be newer than the server. `POST /abuse-reports` ignores it too, because
+  such a report is still a report. But it refuses a member that is there more than once.
 - **Identifiers:** an identifier is a string. A short link has a decimal number, and each other resource has a UUID. Other
   identifiers, for example `click_id` and `kid`, have no fixed form.
-- **Times:** a time is an ISO 8601 text. In an answer, it is in UTC. In a request, write `Z` or an offset, for example
-  `2026-12-24T18:00:00+01:00`: the control plane converts the time to UTC. The name of a time ends with `_at`. The only
-  other names are `ts`, `at`, `bucket`, `from` and `to` for a period, and `not_before` and `not_after` for a signing key.
+- **Times:** a time is an ISO 8601 text. In an answer, it is in UTC. In a request, write `Z` or an offset of hours and
+  minutes, for example `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00`: the control plane converts the time to UTC.
+  The seconds and their fraction are optional. `/api/v1/*` refuses each other form (`400`). A time without `Z` and
+  without an offset would be a different time on each server, because a server reads it in its own time zone. In a query
+  string, write `+` as `%2B`. The name of a time ends with `_at`. The only other names are `ts`, `at`, `bucket`, `from`
+  and `to` for a period, and `not_before` and `not_after` for a signing key.
 - **Durations:** a duration has its unit in its name, for example `elapsed_ms`. Only `expires_in` has no unit: it is in
   seconds.
 - **Absent values:** an answer omits a member that has no value. An empty list or object stays in the answer as `[]` or
   `{}`. Only the files in the archive of `GET /api/v1/exports/tenant` have `null`. They have a layout of their own, and
-  `manifest.json` has its version.
-- **Lists:** a list has the query parameters `limit` and `cursor`. It answers with an object that has `items`. If this
-  object has `next_cursor`, there can be more items: send this value as `cursor`. The last page can be empty.
+  `manifest.json` has its version. In a `POST` of the management API, `null` is the same as an absent member, if the
+  OpenAPI document permits `null` for this member. Each other member refuses `null` (`400`), also a parameter in `utm`.
+  For example, `scopes` of a new API key cannot be `null`, because a key without scopes can do all that its role permits.
+  In a query string of the management API, an empty text is the same as an absent parameter, for example `search=`. A
+  parameter of another type (a number, a time, a UUID, or `true` and `false`) and `cursor` cannot be empty (`400`).
+- **Lists:** a list has the query parameters `limit` (1 to 200, 50 by default) and `cursor`. It answers with an object
+  that has `items`. If this object has `next_cursor`, there can be more items: send this value as `cursor`, with the same
+  filters. The last page can be empty. An item that somebody adds or removes in the meantime does not move the other
+  items. The form of a cursor is not a part of the API, and a new release can refuse an old cursor. Then read the list
+  from the start. A report of `/api/v1/analytics/*` is not a list: it has no pages, and its `limit` has a range of its own.
 - **Errors:** an error of the control plane is a problem document (RFC 9457). Use its `type`, not its `title` or its
-  `detail`.
+  `detail`. One cause has one type, and `about:blank` is the type of an error that has no type of its own.
+  `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It can
+  have only some of the wrong parameters or members. Correct them, and send the request again.
+  `not-found` with the `reason` `unknown_path` is about the path. Without it, the resource does not exist. `trace_id`
+  finds the request in the log of the control plane.
 
 ## 4. Planned Breaking Changes
 
@@ -94,13 +115,7 @@ The other items keep their numbers, so the numbers can have gaps. `1.0.0-b1` is 
 
 | No. | Now | From `1.0.0-b1` |
 | :--- | :--- | :--- |
-| 1 | Some parameters are in camelCase: `domainId`, `campaignId`, `isActive`, `includeArchived`, `includeDeleted`, `includeRevoked`, `onlyActive`, `subscriptionId`, `includePayload`, and `intervalSeconds`. `includeArchived` adds the quarantined short links, not the archived ones. The path parameters `linkId`, `reportId`, `keyId`, and `installId` have such names in the OpenAPI document. | `domain_id`, `campaign_id`, `is_active`, `include_quarantined`, `include_deleted`, `include_revoked`, `subscription_id`, `include_payload`, and `interval_seconds`. `include_deleted` replaces `onlyActive` (change 3). The path parameters are `link_id`, `report_id`, `key_id`, and `install_id`. |
-| 2 | Each route ignores a query parameter that it does not know, and most routes ignore such a member. For example, `GET /api/v1/links?domain_id=…` answers with the short links of all domains. | `/api/v1/*` answers `400` (`validation-failed`) and names the unknown parameter or member. The SDK routes continue to ignore an unknown member, because an app can be newer than the server. |
-| 3 | `GET /api/v1/webhooks` and `GET /api/v1/webhooks/deliveries` answer with an array. The list of webhooks also has the removed ones. | They answer with `items`, as each list. The removed webhooks are in the list only with `include_deleted=true`. |
-| 4 | These lists have no `cursor`, and most of them have no `limit`: `GET /api/v1/abuse-reports`, `GET /api/v1/admin/abuse-reports`, `GET /api/v1/api-keys`, `GET /api/v1/apps`, `GET /api/v1/apps/{id}/sdk-keys`, `GET /api/v1/domains`, `GET /api/v1/domains/{id}/verifications`, `GET /api/v1/links/templates`, `GET /api/v1/links/{id}/versions`, `GET /api/v1/tenants`, `GET /api/v1/webhooks`, and `GET /api/v1/webhooks/deliveries`. Some of them stop at a fixed size and do not say so, for example templates at 200 and tenants at 500. If the answer has `total`, it is the number of items in the answer, not of all items. | Each list has `limit` (50 by default), `cursor`, and `next_cursor`. `total` is removed. |
 | 5 | In the body of a `PATCH`, `null` does not change a member, and an empty text clears it. Thus you cannot clear `starts_at`, `expires_at`, and `campaign_id` of a short link. `PATCH` replaces a full template. | An absent member does not change. `null` clears the member. Another value replaces it. This is the same for each resource. |
-| 6 | One cause can have different problem types. `401`, `403`, and a body or a parameter that the control plane cannot read have a type of RFC 9110. A body that is too large has one of three types. A quota has the type `rate-limited` with `409`. The types `not-found`, `tenant-slug-taken`, `single-tenant-limit`, `payload-too-large`, and `too-many-streams` are not in the OpenAPI document. A problem has two members for the trace: `traceId` and `trace_id`. | Each cause has one type: `unauthorized`, `forbidden`, `validation-failed` with the name of the member or the parameter, `payload-too-large`, and the new type `quota-exceeded`. The OpenAPI document has all types. A problem has only `trace_id`. |
-| 7 | A route that does not exist answers `401` without a key, and `403` with a key. A wrong method and a wrong `Content-Type` get the same answers, also on a route that needs no key. | `404` (`not-found`), `405`, and `415`. Thus a client knows that the server does not have the route, and a wrong request does not look like a wrong key. |
 | 8 | `POST /v1/claim-codes` is for your server. It needs an API key with the scope `links:read`, but it stores data. | `POST /api/v1/claim-codes` with the scope `links:write`. Then `/v1/*` has only routes for SDK keys. |
 | 9 | Two routes do the same as a different one. `GET /api/v1/analytics/installs` answers as `GET /api/v1/analytics/clicks`. `GET /api/v1/links/{id}/simulate` does the same as `POST`, but its parameter for the browser is `ua` and not `user_agent`. | `GET /api/v1/analytics/timeseries` and `POST /api/v1/links/{id}/simulate`. |
 | 10 | `value` in `GET /api/v1/analytics/breakdown` adds amounts of different currencies. | `values` has one amount for each currency. |
@@ -109,7 +124,6 @@ The other items keep their numbers, so the numbers can have gaps. `1.0.0-b1` is 
 | 13 | `min_app_version` of an application has no function. Only the export of the tenant shows it. | The member is removed. |
 | 14 | One resource has two names. Its routes are `/api/v1/links/templates`, but a short link has a `campaign_id`. | The routes are `/api/v1/campaigns`. |
 | 20 | `snapshot` in `GET /api/v1/links/{id}/versions` is the row of the database. Its `id` is a number. `routing_rules`, `utm`, and `og_meta` are texts that hold JSON, and the values in the rules have a different spelling, for example `AppOrStore`. `created_at` and `updated_at` can be wrong. | `snapshot` has the members of `GET /api/v1/links/{id}`, also for a version that was stored before. |
-| 21 | Some values that are not valid give no error. A `cursor` that is not valid gives the first page again. An unknown value of `include_bots` is the same as `false`. Most routes replace a `limit` that is too small or too large with the nearest permitted value, and `GET /api/v1/analytics/stream` does this with `intervalSeconds`. The simulation accepts each text as `platform` and `channel`. | `400` (`validation-failed`) with the name of the parameter. |
 
 ### 4.2 SDK Routes
 
@@ -129,8 +143,6 @@ The other items keep their numbers, so the numbers can have gaps. `1.0.0-b1` is 
 
 The OpenAPI document must also be complete before `1.0.0-b1`:
 
-- the query parameters of the analytics routes: `from`, `to`, `grain`, `link_id`, `campaign_id`, `country`, `platform`,
-  `include_bots`, and `limit`;
 - the credential that each route needs;
 - the answers `400`, `401`, `403`, `409`, `413`, `429`, and `503` of each route that can give them;
 - the header `Idempotency-Key`, and the headers `Retry-After` and `Idempotency-Replayed` of the answers;
@@ -147,8 +159,8 @@ An answer must have each member that a request can set. Now, `play_signing_finge
 - `tz_offset` is in minutes, and `ts` is the time of an event or of a consent. The SDKs send these names.
 - `POST /abuse-reports` has no version in its path, because it is a public address for each person.
 - When the control plane refuses a value that is not valid, the status is `400`. Only a target URL that is not safe and a
-  short link that is too large give `422`. In a bulk import, the row has the error. Section 4 names the values that the
-  control plane does not refuse yet.
+  short link that is too large give `422`. In a bulk import, the row has the error.
+- No setting changes the limits of a list or of a report, because each client must know them.
 - `domain_ids` of an application ignores a domain that is not in the tenant. The answer has only the stored domains.
 - The edge node reads `KYBERWARE_EDGE_SECRET` from the key `Kyberware:Crypto:MasterSecret`. Docker Compose and Helm set
   this key.

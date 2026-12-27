@@ -337,6 +337,19 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using HttpResponseMessage again = await fixture.Key.DeleteAsync(client, path, Ct);
         Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
 
+        // The list has it only when the operator asks for the deleted tenants.
+        foreach ((string query, string[] slugs) in new (string, string[])[]
+        {
+            (string.Empty, ["tenants-delete"]),
+            ("?include_deleted=false", ["tenants-delete"]),
+            ("?include_deleted=true", ["tenants-delete", "tenants-delete-customer"]),
+        })
+        {
+            using HttpResponseMessage list = await fixture.Key.GetAsync(client, "/api/v1/tenants" + query, Ct);
+            using JsonDocument page = JsonDocument.Parse(await list.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(slugs, page.RootElement.GetProperty("items").EnumerateArray().Select(tenant => tenant.GetProperty("slug").GetString()));
+        }
+
         using HttpResponseMessage lockedOut = await customerKey.GetAsync(client, "/api/v1/links", Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, lockedOut.StatusCode);
 
@@ -410,9 +423,40 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using JsonDocument active = JsonDocument.Parse(await hidden.Content.ReadAsStringAsync(Ct));
         Assert.DoesNotContain(active.RootElement.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetGuid() == keyId);
 
-        using HttpResponseMessage shown = await fixture.Key.GetAsync(client, "/api/v1/api-keys?includeRevoked=true", Ct);
+        using HttpResponseMessage shown = await fixture.Key.GetAsync(client, "/api/v1/api-keys?include_revoked=true", Ct);
         using JsonDocument all = JsonDocument.Parse(await shown.Content.ReadAsStringAsync(Ct));
         Assert.NotEqual(JsonValueKind.Null, FindKey(all.RootElement.GetProperty("items"), keyId).GetProperty("revoked_at").ValueKind);
+    }
+
+    [RequiresDockerFact]
+    public async Task ApiKeys_NullForTheScopes_IsRefused_BecauseAKeyWithoutScopesHasAllRightsOfItsRole()
+    {
+        Fixture fixture = await SeedAsync("keys-null-scopes", asOperator: false);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage refused = await fixture.Key.PostRawAsync(
+            client, "/api/v1/api-keys", """{"name": "Mistake", "role": "owner", "scopes": null}""", Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal("scopes", Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM api_keys WHERE name = 'Mistake'", cancellationToken: Ct));
+
+        // A client that leaves the member out, or sends an empty list, says it on purpose.
+        foreach (string scopes in (string[])["", ", \"scopes\": []"])
+        {
+            using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+                client, "/api/v1/api-keys", "{\"name\": \"Full\", \"role\": \"viewer\"" + scopes + "}", Ct);
+            Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        }
+
+        Assert.Equal(
+            2L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM api_keys WHERE name = 'Full' AND scopes = '{}'", cancellationToken: Ct));
     }
 
     [RequiresDockerFact]
@@ -630,6 +674,10 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
 
         using HttpResponseMessage editorList = await editor.GetAsync(client, "/api/v1/api-keys", Ct);
         Assert.Equal(HttpStatusCode.Forbidden, editorList.StatusCode);
+
+        // The right comes before the parameters: this key does not learn that the name is wrong.
+        using HttpResponseMessage editorListWithAWrongName = await editor.GetAsync(client, "/api/v1/api-keys?includeRevoked=true", Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, editorListWithAWrongName.StatusCode);
 
         // An owner issuing an owner key is allowed; nothing can issue a key above its own rank, and
         // the owner rank is the top, so the refusal is exercised through the role catalogue instead.

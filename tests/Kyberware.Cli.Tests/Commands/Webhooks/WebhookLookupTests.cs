@@ -264,7 +264,7 @@ public sealed class WebhookLookupTests
 
         CapturedRequest list = Assert.Single(cli.Requests);
         Assert.Equal(WebhookFixtures.WebhooksPath, list.Uri.AbsolutePath);
-        Assert.Equal(string.Empty, list.Uri.Query);
+        Assert.Equal("?include_deleted=true&limit=200", list.Uri.Query);
     }
 
     [Fact]

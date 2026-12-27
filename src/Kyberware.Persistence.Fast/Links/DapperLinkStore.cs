@@ -60,11 +60,16 @@ public sealed partial class DapperLinkStore : ILinkStore
     // citext -> text as an implicit one, so `host = @host` with a text parameter resolves to text = text:
     // case sensitive, and unable to use the citext index. Casting the parameter instead keeps the
     // comparison citext = citext.
+    //
+    // l.slug::text costs nothing, and the statement then also works in a pool that does not know citext. Npgsql
+    // reads the types of the database when a pool opens its first connection, and then keeps them. On a new
+    // installation with the bundled PostgreSQL of the Helm chart, a request can open the pool before the migration
+    // creates the type. Without the cast, that replica would answer 503 for each link until its next start.
     private const string Sql = """
         SELECT l.id,
                l.tenant_id,
                l.domain_id,
-               l.slug,
+               l.slug::text                  AS slug,
                l.target_url,
                l.deeplink_path,
                l.routing_rules,
@@ -243,7 +248,10 @@ public sealed partial class DapperLinkStore : ILinkStore
         return meta is null ? OgMeta.Empty : meta.MergeWith(OgMeta.Empty);
     }
 
-    /// <summary>Decodes the <c>utm</c> JSON document.</summary>
+    /// <summary>
+    /// Decodes the <c>utm</c> JSON document, without the parameters that have no value. The control plane stored such a
+    /// parameter until <c>1.0.0-a3</c>, and the SDKs for iOS and Android cannot read an answer that has it.
+    /// </summary>
     private static IReadOnlyDictionary<string, string> ReadUtm(DbDataReader reader, int ordinal)
     {
         if (reader.IsDBNull(ordinal))
@@ -254,7 +262,20 @@ public sealed partial class DapperLinkStore : ILinkStore
         Dictionary<string, string>? utm =
             JsonSerializer.Deserialize(reader.GetString(ordinal), KyberwareDomainJsonContext.Default.DictionaryStringString);
 
-        return utm is null || utm.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : utm;
+        if (utm is null)
+        {
+            return ReadOnlyDictionary<string, string>.Empty;
+        }
+
+        foreach (KeyValuePair<string, string> parameter in utm)
+        {
+            if (parameter.Value is null)
+            {
+                _ = utm.Remove(parameter.Key);
+            }
+        }
+
+        return utm.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : utm;
     }
 
     /// <summary>Decodes the optional per-domain consent override.</summary>

@@ -20,9 +20,8 @@ namespace Kyberware.Control.Features.Webhooks;
 /// discipline the edge is held to.
 /// </para>
 /// <para>
-/// The management contracts are listed here too, so the CRUD endpoints write through the same
-/// context rather than through whatever the host configured for its default binder. That keeps the
-/// wire format of this module stable regardless of another slice's serializer options.
+/// The answers of the routes that change or send something are here too. The lists and the request body use the JSON
+/// options of the host, as each other route of the management API does.
 /// </para>
 /// </remarks>
 [JsonSourceGenerationOptions(
@@ -30,12 +29,7 @@ namespace Kyberware.Control.Features.Webhooks;
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     UseStringEnumConverter = true)]
 [JsonSerializable(typeof(WebhookPayload))]
-[JsonSerializable(typeof(CreateWebhookRequest))]
-[JsonSerializable(typeof(WebhookResponse))]
-[JsonSerializable(typeof(List<WebhookResponse>))]
 [JsonSerializable(typeof(WebhookCreatedResponse))]
-[JsonSerializable(typeof(WebhookDeliveryResponse))]
-[JsonSerializable(typeof(List<WebhookDeliveryResponse>))]
 [JsonSerializable(typeof(WebhookDeliveryReplayResponse))]
 [JsonSerializable(typeof(TestWebhookResponse))]
 [JsonSerializable(typeof(Dictionary<string, string>))]

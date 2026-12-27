@@ -7,6 +7,8 @@ using System.Net.Sockets;
 
 using DotNet.Testcontainers.Builders;
 
+using Kyberware.Control.Configuration;
+using Kyberware.Control.Identity;
 using Kyberware.Edge.Configuration;
 using Kyberware.Persistence.Fast.Caching;
 
@@ -109,7 +111,7 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
     public async Task ValkeyStops_NoVisitorWaits_AndTheNodeHearsOfChangesAfterItsRestart()
     {
         using HttpClient visitor = StartNode();
-        await VisitAsync(visitor, "known", HttpStatusCode.Found);
+        await WarmUpAsync(visitor);
 
         await Valkey.StopAsync(Ct);
         await VisitEverythingAsync(visitor);
@@ -122,7 +124,7 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
     public async Task ValkeyHangs_NoVisitorWaitsForLongOrGetsAnError_AndTheNodeHearsOfChangesAfterwards()
     {
         using HttpClient visitor = StartNode();
-        await VisitAsync(visitor, "known", HttpStatusCode.Found);
+        await WarmUpAsync(visitor);
 
         // The connections stay open and nothing answers, as with a host that swaps or a network that drops packets.
         await Valkey.PauseAsync(Ct);
@@ -149,7 +151,7 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
                 services => services.AddSingleton<ILoggerProvider>(log)));
         DisposeWithTest(node);
         using HttpClient visitor = node.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        await VisitAsync(visitor, "known", HttpStatusCode.Found);
+        await WarmUpAsync(visitor);
 
         await Valkey.StopAsync(Ct);
         await Valkey.StartAsync(Ct);
@@ -165,11 +167,77 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
             TimeSpan.FromSeconds(15));
     }
 
+    [RequiresDockerFact]
+    public async Task ValkeyHangs_NoRequestOfTheManagementApiWaitsForLong()
+    {
+        KyberwareTestHost<KyberwareControlOptions> replica = StartControl(valkey: _connectionString);
+        Guid tenantId = await TestSeed.TenantAsync(Database, "hangs", cancellationToken: Ct);
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(replica, Database, tenantId, KyberwareRoles.Owner, Ct);
+        using HttpClient client = replica.CreateDirectClient();
+        using (HttpResponseMessage first = await key.GetAsync(client, "/api/v1/tenants/me", Ct))
+        {
+            Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        }
+
+        await Valkey.PauseAsync(Ct);
+        long started = Stopwatch.GetTimestamp();
+        TimeSpan longest = TimeSpan.Zero;
+
+        while (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(12))
+        {
+            long request = Stopwatch.GetTimestamp();
+            using HttpResponseMessage response = await key.GetAsync(client, "/api/v1/tenants/me", Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            longest = TimeSpan.FromTicks(Math.Max(longest.Ticks, Stopwatch.GetElapsedTime(request).Ticks));
+            await Task.Delay(100, Ct);
+        }
+
+        await Valkey.UnpauseAsync(Ct);
+        Assert.True(longest < Patience, string.Create(CultureInfo.InvariantCulture, $"A request took {longest.TotalSeconds:0.0} s."));
+    }
+
+    [RequiresDockerFact]
+    public async Task AKeyThatWasRevokedDuringTheInterruption_StopsWorking_WhenTheControlPlaneListensAgain()
+    {
+        KyberwareTestHost<KyberwareControlOptions> replica = StartControl(valkey: _connectionString);
+        Guid tenantId = await TestSeed.TenantAsync(Database, "revoked", cancellationToken: Ct);
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(replica, Database, tenantId, KyberwareRoles.Owner, Ct);
+        using HttpClient client = replica.CreateDirectClient();
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync());
+
+        await Valkey.StopAsync(Ct);
+
+        // Another replica revoked the key, and its message found no subscriber.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE api_keys SET revoked_at = now()", cancellationToken: Ct);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync());
+
+        await Valkey.StartAsync(Ct);
+
+        // The cache keeps a verified key for 60 s.
+        await Eventually.TrueAsync(
+            async () => await StatusAsync() == HttpStatusCode.Unauthorized,
+            "the control plane to refuse the revoked key",
+            Ct,
+            TimeSpan.FromSeconds(20));
+
+        async Task<HttpStatusCode> StatusAsync()
+        {
+            using HttpResponseMessage response = await key.GetAsync(client, "/api/v1/tenants/me", Ct);
+
+            return response.StatusCode;
+        }
+    }
+
     [RequiresDockerTheory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task ANodeThatStartsWithoutValkey_LetsNoVisitorWait_AndHearsOfChangesWhenValkeyComes(bool hangs)
     {
+        using (HttpClient other = StartNode())
+        {
+            await WarmUpAsync(other);
+        }
+
         await (hangs ? Valkey.PauseAsync(Ct) : Valkey.StopAsync(Ct));
 
         using HttpClient visitor = StartNode();
@@ -180,6 +248,14 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
     }
 
     private HttpClient StartNode() => StartEdge(valkey: _connectionString).CreateDirectClient();
+
+    /// <summary>The first visit of the process. The runtime compiles the code, so its time says nothing about Valkey.</summary>
+    private async Task WarmUpAsync(HttpClient visitor)
+    {
+        using HttpResponseMessage response = await GetAsync(visitor, "known");
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+    }
 
     /// <summary>One visit of each kind. No cache has the links, except perhaps the first one.</summary>
     private async Task VisitEverythingAsync(HttpClient visitor)

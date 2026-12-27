@@ -62,7 +62,7 @@ public sealed class LinkResolverTests
         Assert.Equal(LinkFixtures.LinkId, resolved.Link.Id);
         Assert.Equal(LinkReferenceKind.Slug, resolved.Kind);
         Assert.Equal("Autumn", resolved.Reference);
-        Assert.Equal("search=autumn&includeArchived=true&limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
+        Assert.Equal("search=autumn&include_quarantined=true&limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public sealed class LinkResolverTests
         Assert.Equal(LinkReferenceKind.Slug, resolved.Kind);
         Assert.True(resolved.DomainGiven);
         Assert.Equal(
-            "search=autumn&domainId=" + LinkFixtures.DomainId + "&includeArchived=true&limit=200",
+            "search=autumn&domain_id=" + LinkFixtures.DomainId + "&include_quarantined=true&limit=200",
             LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
     }
 
@@ -150,7 +150,7 @@ public sealed class LinkResolverTests
         await ResolveAsync(resolver, "autumn", LinkFixtures.DomainId);
 
         Assert.Empty(cli.RequestsTo(HttpMethod.Get, "/api/v1/domains"));
-        Assert.Contains("domainId=" + LinkFixtures.DomainId, LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))), StringComparison.Ordinal);
+        Assert.Contains("domain_id=" + LinkFixtures.DomainId, LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public sealed class LinkResolverTests
         Assert.Equal(LinkFixtures.LinkId, resolved.Link.Id);
         Assert.Equal(LinkReferenceKind.ShortUrl, resolved.Kind);
         Assert.Equal(
-            "search=autumn&domainId=" + LinkFixtures.DomainId + "&includeArchived=true&limit=200",
+            "search=autumn&domain_id=" + LinkFixtures.DomainId + "&include_quarantined=true&limit=200",
             LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
     }
 
@@ -323,7 +323,7 @@ public sealed class LinkResolverTests
         Assert.Equal(matchPage, cli.RequestsTo(HttpMethod.Get, LinksPath).Count);
         Assert.All(
             cli.RequestsTo(HttpMethod.Get, LinksPath),
-            request => Assert.Contains("domainId=" + LinkFixtures.DomainId, LinkTestSupport.Query(request), StringComparison.Ordinal));
+            request => Assert.Contains("domain_id=" + LinkFixtures.DomainId, LinkTestSupport.Query(request), StringComparison.Ordinal));
     }
 
     private static void AnswerDomains(CliHarness cli) =>

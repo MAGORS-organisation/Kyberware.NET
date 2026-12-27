@@ -21,7 +21,7 @@ namespace Kyberware.Persistence.Migrations;
 /// <see cref="Roles.ServiceRoles"/> sets them after each run of the migration bundle.
 /// </para>
 /// </remarks>
-public partial class _20261226120000_AddServiceRoleObjects : Migration
+public partial class _20261227070000_AddServiceRoleObjects : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

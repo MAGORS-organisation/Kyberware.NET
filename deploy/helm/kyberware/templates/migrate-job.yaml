@@ -12,6 +12,9 @@ migration. /readyz checks only the connection, not the schema: until the Job end
 plane is ready, but it answers 500 on the routes that need the new schema. A database role that a
 service uses for the first time also has no rights until then.
 
+On a new installation, the control plane creates the first tenant within about 30 seconds after the
+Job has ended, without a restart.
+
 The Job reads kyberware.migrate.secretName: secrets.existingSecret when set, otherwise the hook-scoped
 copy that secret.yaml renders, and runs under kyberware.migrate.serviceAccountName, which is the same
 kind of copy — regular resources do not exist yet when a pre-install hook runs, and a pod whose

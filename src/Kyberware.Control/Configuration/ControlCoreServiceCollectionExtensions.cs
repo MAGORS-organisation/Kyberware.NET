@@ -60,9 +60,6 @@ public static class ControlCoreServiceCollectionExtensions
         services.AddOptions<KyberwareControlOptions>()
             .Bind(configuration.GetSection(KyberwareControlOptions.SectionName))
             .ValidateDataAnnotations()
-            .Validate(
-                static options => options.MaxPageSize >= options.DefaultPageSize,
-                "Kyberware:Control:MaxPageSize must be at least Kyberware:Control:DefaultPageSize.")
             .ValidateOnStart();
 
         // Refused at start-up: with forwarded headers on and no proxy that parses, the framework
@@ -147,11 +144,11 @@ public static class ControlCoreServiceCollectionExtensions
     /// and renaming their keys would corrupt them.
     /// </para>
     /// <para>
-    /// Reading is strict about the syntax. Property matching is case sensitive, trailing commas and
-    /// comments are refused and the depth is capped, so a hostile payload cannot exhaust the stack.
-    /// A member that the contract does not have is ignored, so a typo in a client integration drops a
-    /// field without an error. <c>docs/api-stability.md</c> plans the refusal for <c>1.0.0-b1</c>
-    /// (change 2).
+    /// Reading is strict. Property matching is case sensitive, trailing commas and comments are refused
+    /// and the depth is capped, so a hostile payload cannot exhaust the stack.
+    /// <see cref="KyberwareJson.AddRequestRules"/> refuses, for example, an unknown member and a time
+    /// without an offset. The SDK routes have a reader of their own: it ignores an unknown member, because
+    /// an app can be newer than the server.
     /// </para>
     /// </remarks>
     private static void AddWireFormat(IServiceCollection services)
@@ -169,23 +166,20 @@ public static class ControlCoreServiceCollectionExtensions
             json.NumberHandling = JsonNumberHandling.Strict;
             json.WriteIndented = false;
             json.MaxDepth = 32;
-            json.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+            KyberwareJson.AddRequestRules(json);
         });
+
+        // A body that cannot be read is an answer and not an exception, in Development too.
+        services.Configure<RouteHandlerOptions>(static options => options.ThrowOnBadRequest = false);
 
         // A lost PostgreSQL is a 503 with Retry-After, never a 500. Registered ahead of the
         // problem-details fallback, which handles everything this one declines.
         services.AddExceptionHandler<DependencyUnavailableExceptionHandler>();
+        services.AddExceptionHandler<UnstorableTextExceptionHandler>();
 
-        services.AddProblemDetails(options => options.CustomizeProblemDetails = static context =>
-        {
-            // The trace identifier is what turns "it returned 500" into a log query. Nothing else is
-            // added: a problem document is returned to a caller who may hold no credential at all,
-            // so it carries no request detail, no header value and no address.
-            context.ProblemDetails.Extensions["trace_id"] = context.HttpContext.TraceIdentifier;
-
-            context.ProblemDetails.Type ??= ProblemCodes.Base
-                + context.HttpContext.Response.StatusCode.ToString(CultureInfo.InvariantCulture);
-        });
+        // The first writer that accepts a request writes its document, so this one comes before the one of the framework.
+        services.AddSingleton<IProblemDetailsWriter, KyberwareProblemWriter>();
+        services.AddProblemDetails();
     }
 
     /// <summary>Registers the services the feature slices share.</summary>
@@ -295,9 +289,8 @@ public static class ControlCoreServiceCollectionExtensions
                     Description =
                         "Link, domain, application, tenant and credential management, plus "
                         + "attribution and analytics reporting. Errors are RFC 9457 problem "
-                        + "documents. The type member of most errors is one of the stable identifiers "
-                        + "documented at " + ProblemCodes.Base + ". Some errors, for example 401 and "
-                        + "403, have a type of RFC 9110. Most writes accept an Idempotency-Key "
+                        + "documents. The type member is a stable identifier, and the end of this text "
+                        + "has the list of them. Most writes accept an Idempotency-Key "
                         + "header: the same key with the same body replays the stored response, and "
                         + "the same key with a different body is a conflict. Requests that issue an "
                         + "API key or an SDK key are never replayed, because the secret is shown "
@@ -310,6 +303,8 @@ public static class ControlCoreServiceCollectionExtensions
 
             options.AddDocumentTransformer<KyberwareSecuritySchemeTransformer>();
             options.AddDocumentTransformer<KyberwareProblemCodeTransformer>();
+            options.AddDocumentTransformer<OpenApiRequestRules>();
+            options.AddSchemaTransformer<OpenApiRequestRules>();
         });
 }
 

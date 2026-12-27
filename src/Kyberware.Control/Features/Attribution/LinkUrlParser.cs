@@ -81,6 +81,23 @@ public static class LinkUrlParser
         return true;
     }
 
+    /// <summary>Reads the host of a reported URL, also when its path cannot be a short link.</summary>
+    /// <param name="url">The URL as reported. Untrusted.</param>
+    /// <param name="host">The normalized host.</param>
+    /// <returns><see langword="true"/> for an absolute <c>http</c> or <c>https</c> URL with a usable host.</returns>
+    /// <remarks>
+    /// There is no limit of the length here. A URL that is too long for <see cref="TryParse"/> still says whose visitor
+    /// the event is about, and the consent mode of that domain counts. The size of the request limits the URL.
+    /// </remarks>
+    public static bool TryReadHost(string? url, out string host)
+    {
+        host = string.Empty;
+
+        return Uri.TryCreate(url?.Trim(), UriKind.Absolute, out Uri? parsed)
+            && IsHttp(parsed.Scheme)
+            && HostNormalizer.TryNormalize(parsed.Host, out host);
+    }
+
     /// <summary>Whether a scheme is one a short link can be served over.</summary>
     private static bool IsHttp(string scheme) =>
         string.Equals(scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)

@@ -9,7 +9,7 @@ namespace Kyberware.Cli.Commands.Webhooks.Deliveries;
 
 /// <summary>
 /// <c>kyberware webhooks deliveries replay-dead</c>: sends the given-up deliveries of the active webhooks again, in
-/// batches of 100 (<see cref="DeadDeliveryReplayer"/>), at most <c>--limit</c> per run, newest first. A failure or
+/// batches (<see cref="DeadDeliveryReplayer"/>), at most <c>--limit</c> per run, newest first. A failure or
 /// Ctrl+C after some batches says how many deliveries were sent again before.
 /// </summary>
 internal static class DeliveryReplayDeadCommand

@@ -202,6 +202,23 @@ public sealed class CryptoConfigurationTests
         Assert.True(Validator.Validate(null, options).Failed);
     }
 
+    [Theory]
+    [InlineData(SigningKeyPurposes.Token)]
+    [InlineData(SigningKeyPurposes.Webhook)]
+    public void Validate_PublicKeyThatDoesNotBelongToThePrivateKey_IsRefusedAndNamesTheKey(string purpose)
+    {
+        CryptoOptions options = Valid();
+        SigningKeyOptions key = KeyOptions("own-1", SignatureAlgorithms.Ed25519);
+        key.Purpose = purpose;
+        key.PublicKey = Convert.ToBase64String([1, 2, 3]);
+        options.Keys.Add(key);
+
+        string failure = Assert.Single(Validator.Validate(null, options).Failures ?? []);
+
+        Assert.Contains("'own-1'", failure, StringComparison.Ordinal);
+        Assert.Contains("PublicKey", failure, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Validate_ValidConfiguredKey_IsAccepted()
     {
@@ -217,73 +234,7 @@ public sealed class CryptoConfigurationTests
         Assert.Throws<ArgumentNullException>(() => Validator.Validate(null, null!));
     }
 
-    // ------------------------------------------------------------------ configuration key store
-
-    [Fact]
-    public async Task ConfigurationStore_LoadsOnlyTheRequestedPurpose()
-    {
-        CryptoOptions options = Valid();
-        options.Keys.Add(KeyOptions("token-key"));
-
-        SigningKeyOptions webhook = KeyOptions("webhook-key", privateKey: CryptoTestKeys.Secondary);
-        webhook.Purpose = SigningKeyPurposes.Webhook;
-        options.Keys.Add(webhook);
-
-        ConfigurationSigningKeyStore store = new(
-            Options.Create(options),
-            NullLogger<ConfigurationSigningKeyStore>.Instance);
-
-        IReadOnlyList<SigningKeyMaterial> tokens = await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None);
-
-        Assert.Equal("token-key", Assert.Single(tokens).Kid);
-    }
-
-    [Fact]
-    public async Task ConfigurationStore_SaveThenLoad_ReturnsTheSavedKey()
-    {
-        ConfigurationSigningKeyStore store = new(
-            Options.Create(Valid()),
-            NullLogger<ConfigurationSigningKeyStore>.Instance);
-
-        SigningKeyMaterial minted = SigningKeyFactory.Generate(
-            SignatureAlgorithms.Hs256,
-            SigningKeyPurposes.Token,
-            notBefore: Now,
-            notAfter: Now.AddDays(30));
-
-        await store.SaveAsync(minted, Now.AddDays(7), CancellationToken.None);
-
-        IReadOnlyList<SigningKeyMaterial> loaded = await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None);
-
-        Assert.Equal(minted.Kid, Assert.Single(loaded).Kid);
-    }
-
-    [Fact]
-    public async Task ConfigurationStore_SaveASecondKey_EndsTheFirst()
-    {
-        ConfigurationSigningKeyStore store = new(
-            Options.Create(Valid()),
-            NullLogger<ConfigurationSigningKeyStore>.Instance);
-
-        SigningKeyMaterial first = SigningKeyFactory.Generate(SignatureAlgorithms.Hs256, SigningKeyPurposes.Token, Now, null);
-        SigningKeyMaterial second = SigningKeyFactory.Generate(SignatureAlgorithms.Hs256, SigningKeyPurposes.Token, Now, null);
-
-        await store.SaveAsync(first, Now.AddDays(7), CancellationToken.None);
-        await store.SaveAsync(second, Now.AddDays(7), CancellationToken.None);
-
-        IReadOnlyList<SigningKeyMaterial> loaded = await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None);
-
-        Assert.Equal(second.Kid, Assert.Single(loaded, key => key.IsCurrent).Kid);
-        Assert.Equal(Now.AddDays(7), Assert.Single(loaded, key => !key.IsCurrent).NotAfter);
-
-        // The first key signs again: one entry, without an end.
-        await store.SaveAsync(first, Now.AddDays(8), CancellationToken.None);
-        loaded = await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None);
-
-        Assert.Null(Assert.Single(loaded, key => key.IsCurrent && key.Kid == first.Kid).NotAfter);
-        Assert.Equal(Now.AddDays(8), Assert.Single(loaded, key => key.Kid == second.Kid).NotAfter);
-        Assert.Equal(2, loaded.Count);
-    }
+    // ------------------------------------------------------------------ keys of the operator
 
     [Fact]
     public async Task AWebhookKeyOfTheOperator_IsReadFromTheVariablesThatTheReadmeNames()
@@ -401,52 +352,6 @@ public sealed class CryptoConfigurationTests
         string failure = Assert.Single(result.Failures ?? []);
         Assert.Contains("'own-1'", failure, StringComparison.Ordinal);
         Assert.Contains("'" + purpose + "'", failure, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task ConfigurationStore_Retire_ClosesTheWindowWithoutRemovingTheKey()
-    {
-        // Retiring is not deleting: the key has to keep verifying until its window closes.
-        CryptoOptions options = Valid();
-        options.Keys.Add(KeyOptions("k1"));
-
-        ConfigurationSigningKeyStore store = new(
-            Options.Create(options),
-            NullLogger<ConfigurationSigningKeyStore>.Instance);
-
-        await store.RetireAsync("k1", Now.AddDays(7), CancellationToken.None);
-
-        SigningKeyMaterial retired = Assert.Single(
-            await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None));
-
-        Assert.Equal(Now.AddDays(7), retired.NotAfter);
-        Assert.False(retired.IsCurrent);
-    }
-
-    [Fact]
-    public async Task ConfigurationStore_RetireAnUnknownKid_IsANoOp()
-    {
-        ConfigurationSigningKeyStore store = new(
-            Options.Create(Valid()),
-            NullLogger<ConfigurationSigningKeyStore>.Instance);
-
-        await store.RetireAsync("never-seen", Now.AddDays(7), CancellationToken.None);
-
-        Assert.Empty(await store.LoadAsync(SigningKeyPurposes.Token, CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task ConfigurationStore_CancelledToken_Throws()
-    {
-        ConfigurationSigningKeyStore store = new(
-            Options.Create(Valid()),
-            NullLogger<ConfigurationSigningKeyStore>.Instance);
-
-        using CancellationTokenSource cts = new();
-        await cts.CancelAsync();
-
-        await Assert.ThrowsAsync<OperationCanceledException>(
-            async () => await store.LoadAsync(SigningKeyPurposes.Token, cts.Token));
     }
 
     // ------------------------------------------------------------------ replay guard

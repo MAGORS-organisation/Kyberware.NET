@@ -92,6 +92,26 @@ public sealed class KyberwareApiClientTokenTests
     }
 
     [Fact]
+    public async Task An_expired_token_at_an_older_server_is_renewed_before_the_server_is_named()
+    {
+        // Without the renewal first, an expired token would look like a server that is too old.
+        using FakeHttpMessageHandler handler = Script(UnauthorizedByOlderServer, Created);
+        handler.NamesItsApi = false;
+        using HttpClient http = new(handler);
+        KyberwareApiClient client = CreateClient(http);
+
+        TenantResponse tenant = await PostAsync(client);
+
+        Assert.Equal("acme", tenant.Slug);
+        Assert.Equal(1, _tokens.RenewCalls);
+
+        CliException tooOld = await Assert.ThrowsAsync<CliException>(
+            () => client.GetAsync<TenantResponse>("/api/v1/tenants/me", null, TestContext.Current.CancellationToken));
+
+        Assert.True(tooOld.IsServerTooOld);
+    }
+
+    [Fact]
     public async Task Without_a_renewed_token_the_401_stands()
     {
         _tokens.RenewTo = null;
@@ -413,6 +433,12 @@ public sealed class KyberwareApiClientTokenTests
         Text(
             HttpStatusCode.Unauthorized,
             """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Unauthorized","status":401}""",
+            "application/problem+json");
+
+    private static HttpResponseMessage UnauthorizedByOlderServer() =>
+        Text(
+            HttpStatusCode.Unauthorized,
+            """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Unauthorized","status":401,"trace_id":"0HN8:1"}""",
             "application/problem+json");
 
     private static HttpResponseMessage Status(HttpStatusCode status) =>

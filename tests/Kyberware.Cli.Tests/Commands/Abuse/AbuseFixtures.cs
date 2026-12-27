@@ -150,13 +150,13 @@ internal static class AbuseFixtures
         JsonSerializer.Deserialize<AbuseReportDetailResponse>(report.ToJsonString(), KyberwareJson.Default)!;
 
     /// <summary>
-    /// A full page of <paramref name="count"/> reports of one status, none of whose ids ends with a fixture's short
-    /// id; <paramref name="seed"/> keeps the ids of two pages apart.
+    /// <paramref name="count"/> reports of one status, none of whose ids ends with a fixture's short id;
+    /// <paramref name="seed"/> keeps the ids of two statuses apart.
     /// </summary>
-    public static JsonObject[] FullPage(string status, int seed, int count = 200, string linkId = OtherLinkId) =>
+    public static JsonObject[] Many(string status, int seed, int count, string linkId = OtherLinkId) =>
         Enumerable.Range(1, count)
             .Select(index => Report(
-                string.Create(CultureInfo.InvariantCulture, $"01a22be6-{seed:x4}-7{index:x3}-8{index:x3}-{seed:x4}{index:x8}"),
+                string.Create(CultureInfo.InvariantCulture, $"01a22be6-{seed:x4}-7000-8000-{seed:x4}{index:x8}"),
                 status,
                 reason: "spam",
                 createdAt: "2026-11-01T00:00:00+00:00",
@@ -168,20 +168,19 @@ internal static class AbuseFixtures
         new JsonObject
         {
             ["items"] = new JsonArray(reports.Select(report => (JsonNode?)report.DeepClone()).ToArray()),
-            ["total"] = reports.Length,
         }.ToJsonString();
 
     /// <summary>
-    /// Answers a report list by its <c>status</c> query: the reports of that status from <paramref name="byStatus"/>,
-    /// or an empty page. The harness matches the path only, so the responder branches on the query.
+    /// Answers a report list by its <c>status</c> query: the reports of that status from <paramref name="byStatus"/>, page
+    /// by page, or an empty page. The harness matches the path only, so the responder branches on the query.
     /// </summary>
     public static void AnswerReports(CliHarness cli, string path, Dictionary<string, JsonObject[]> byStatus) =>
         cli.AnswerWith(
             HttpMethod.Get,
             path,
-            request => CliHarness.JsonResponse(
-                HttpStatusCode.OK,
-                Page(byStatus.TryGetValue(QueryValue(request.RequestUri!, "status") ?? string.Empty, out JsonObject[]? reports) ? reports : [])));
+            request => CliHarness.PageResponse(
+                request,
+                byStatus.TryGetValue(QueryValue(request.RequestUri!, "status") ?? string.Empty, out JsonObject[]? reports) ? reports : []));
 
     /// <summary>Answers a report list with the reports given, each under its own status.</summary>
     public static void AnswerReports(CliHarness cli, string path, params JsonObject[] reports) =>
@@ -211,7 +210,6 @@ internal static class AbuseFixtures
             new JsonObject
             {
                 ["items"] = new JsonArray(Workspace(DefaultWorkspaceId, "default", "Default"), Workspace(AcmeId, "acme", "Acme Corp")),
-                ["total"] = 2,
             }.ToJsonString());
 
     /// <summary>Answers the lookup of a link with the fixture link, quarantined or not.</summary>

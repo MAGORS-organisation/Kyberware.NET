@@ -5,7 +5,7 @@ namespace Kyberware.Cli.Commands.Privacy;
 /// <c>{"install_id", "erased_installs", "erased_attributions", "erased_sdk_events", "erased"}</c>, also when the
 /// user did not confirm.
 /// </summary>
-/// <param name="InstallId">The install id, as given (trimmed).</param>
+/// <param name="InstallId">The install id, as given.</param>
 /// <param name="ErasedInstalls">The install rows the server erased.</param>
 /// <param name="ErasedAttributions">The attributions the server erased.</param>
 /// <param name="ErasedSdkEvents">The SDK events the server erased.</param>

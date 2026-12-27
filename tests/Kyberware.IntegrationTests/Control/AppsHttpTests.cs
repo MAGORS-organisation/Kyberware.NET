@@ -140,6 +140,25 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
     }
 
     [RequiresDockerFact]
+    public async Task Create_WithNullForTheLists_IsTheSameAsWithoutThem()
+    {
+        // Some typed clients send null for an empty list.
+        Fixture fixture = await SeedAsync("apps-null-lists");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/apps",
+            """{"platform": "android", "bundle_id": "sk.example.null", "cert_fingerprints": null, "domain_ids": null}""",
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(0, document.RootElement.GetProperty("cert_fingerprints").GetArrayLength());
+        Assert.Equal(0, document.RootElement.GetProperty("domain_ids").GetArrayLength());
+    }
+
+    [RequiresDockerFact]
     public async Task Create_TheSamePlatformAndBundleTwice_Is409AppTaken()
     {
         Fixture fixture = await SeedAsync("apps-duplicate");

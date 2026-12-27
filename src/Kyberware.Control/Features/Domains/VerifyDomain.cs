@@ -12,9 +12,6 @@ namespace Kyberware.Control.Features.Domains;
 /// </summary>
 public static class VerifyDomain
 {
-    /// <summary>How many historical runs one request may read.</summary>
-    private const int HistoryLimit = 50;
-
     /// <summary>Verifies DNS TXT ownership (<c>_kyberware-verify.&lt;host&gt;</c>) and activates the domain.</summary>
     /// <param name="id">The domain identifier.</param>
     /// <param name="http">The request, for the authenticated caller.</param>
@@ -256,6 +253,7 @@ public static class VerifyDomain
 
     /// <summary>Reads the recent verification runs of a domain.</summary>
     /// <param name="id">The domain identifier.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="domains">Domain storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The runs, newest first, or 404.</returns>
@@ -265,6 +263,7 @@ public static class VerifyDomain
     /// </remarks>
     public static async Task<IResult> HistoryAsync(
         Guid id,
+        [AsParameters] PageQuery page,
         DomainRepository domains,
         CancellationToken cancellationToken)
     {
@@ -277,27 +276,16 @@ public static class VerifyDomain
             return KyberwareProblem.NotFound("There is no domain with that identifier.");
         }
 
-        IReadOnlyList<DomainVerification> runs =
-            await domains.GetVerificationHistoryAsync(id, HistoryLimit, cancellationToken);
+        PagedResponse<DomainVerification> runs =
+            await domains.GetVerificationHistoryAsync(id, page.Request, cancellationToken);
 
-        List<DomainVerificationRecord> items = new(runs.Count);
-
-        foreach (DomainVerification run in runs)
+        return TypedResults.Ok(runs.Map(static run => new DomainVerificationRecord
         {
-            items.Add(new DomainVerificationRecord
-            {
-                Kind = run.Kind,
-                Status = run.Status,
-                HttpStatus = run.HttpStatus,
-                RedirectCount = run.RedirectCount,
-                CheckedAt = run.CheckedAt,
-            });
-        }
-
-        return TypedResults.Ok(new PagedResponse<DomainVerificationRecord>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+            Kind = run.Kind,
+            Status = run.Status,
+            HttpStatus = run.HttpStatus,
+            RedirectCount = run.RedirectCount,
+            CheckedAt = run.CheckedAt,
+        }));
     }
 }

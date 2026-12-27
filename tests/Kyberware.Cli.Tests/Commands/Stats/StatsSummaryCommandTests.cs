@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 
 using Kyberware.Cli.Output;
 using Kyberware.Cli.Tests.Commands.Keys;
+using Kyberware.Cli.Tests.Http;
 using Kyberware.Cli.Tests.Stats;
 
 namespace Kyberware.Cli.Tests.Commands.Stats;
@@ -333,7 +334,11 @@ public sealed class StatsSummaryCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal("2026-11-05 18:42 to 2026-12-05 18:42 · country SK (clicks only) · bots excluded", cli.StdoutLines[2]);
         Assert.Equal([CountryWarning], cli.StderrLines);
-        Assert.All(cli.Requests.Skip(1), request => Assert.Contains("&country=SK", request.Uri.Query, StringComparison.Ordinal));
+        CapturedRequest quality = Assert.Single(cli.RequestsTo(HttpMethod.Get, StatsFixtures.QualityPath));
+        Assert.DoesNotContain("country", quality.Uri.Query, StringComparison.Ordinal);
+        Assert.All(
+            cli.Requests.Skip(1).Where(request => request != quality),
+            request => Assert.Contains("&country=SK", request.Uri.Query, StringComparison.Ordinal));
         Assert.Contains(QualityLine + ".", cli.StdoutLines);
         Assert.Contains(ChannelsLine + " with the same options.", cli.StdoutLines);
     }

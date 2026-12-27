@@ -8,12 +8,15 @@ using Kyberware.Domain.Contracts;
 namespace Kyberware.Cli.Commands.Webhooks.Deliveries;
 
 /// <summary>
-/// Finds the delivery a <see cref="DeliveryReference"/> names among the newest 100 deliveries
-/// (<c>GET /api/v1/webhooks/deliveries?limit=100</c>, read once). The server has no route for one delivery and
-/// no cursor, so a whole id that is not among them is used as it is, and a short form matches only among them.
+/// Finds the delivery a <see cref="DeliveryReference"/> names among the newest deliveries
+/// (<c>GET /api/v1/webhooks/deliveries</c>, at most <see cref="Newest"/>, read once). The server has no route for one
+/// delivery, so a whole id that is not among them is used as it is, and a short form matches only among them.
 /// </summary>
 internal sealed class DeliveryLookup
 {
+    /// <summary>How many of the newest deliveries are read.</summary>
+    public const int Newest = 1_000;
+
     /// <summary>The API client.</summary>
     private readonly KyberwareApiClient _api;
 
@@ -21,7 +24,7 @@ internal sealed class DeliveryLookup
     private readonly Func<Exception?, CliException> _forbidden;
 
     /// <summary>The deliveries once they were read; <see langword="null"/> before.</summary>
-    private IReadOnlyList<WebhookDeliveryResponse>? _deliveries;
+    private ApiList<WebhookDeliveryResponse>? _deliveries;
 
     /// <summary>Creates a lookup.</summary>
     /// <param name="api">The API client.</param>
@@ -36,40 +39,28 @@ internal sealed class DeliveryLookup
     }
 
     /// <summary>
-    /// The newest deliveries of every webhook, at most <see cref="WebhookApi.MaxDeliveries"/>, newest first. The
-    /// first call reads them (a 429 is waited out); later calls return the same list.
+    /// The newest deliveries of every webhook, at most <see cref="Newest"/>, newest first. The first call reads them (a
+    /// 429 is waited out); later calls return the same list.
     /// </summary>
-    /// <param name="cancellationToken">Cancels the request.</param>
-    /// <returns>The deliveries.</returns>
+    /// <param name="cancellationToken">Cancels the requests.</param>
+    /// <returns>The deliveries, and whether there are older ones.</returns>
     /// <exception cref="CliException">The key may not read them (the forbidden factory), or the server could not be reached.</exception>
     /// <exception cref="KyberwareApiException">The server refused the request otherwise.</exception>
-    public async Task<IReadOnlyList<WebhookDeliveryResponse>> ListAsync(CancellationToken cancellationToken)
+    public async Task<ApiList<WebhookDeliveryResponse>> ListAsync(CancellationToken cancellationToken)
     {
-        if (_deliveries is not null)
-        {
-            return _deliveries;
-        }
-
-        Dictionary<string, string?> query = new(StringComparer.Ordinal)
-        {
-            [WebhookApi.Limit] = WebhookApi.MaxDeliveries.ToString(CultureInfo.InvariantCulture),
-        };
-        IReadOnlyList<WebhookDeliveryResponse> listed;
         try
         {
-            listed = await _api.GetAsync<IReadOnlyList<WebhookDeliveryResponse>>(
+            return _deliveries ??= await _api.GetListAsync<WebhookDeliveryResponse>(
                 WebhookApi.Deliveries,
-                query,
+                null,
                 cancellationToken,
+                most: Newest,
                 retryOnRateLimit: true);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {
             throw _forbidden(ex);
         }
-
-        _deliveries = listed;
-        return listed;
     }
 
     /// <summary>Finds the delivery a reference names.</summary>
@@ -90,7 +81,7 @@ internal sealed class DeliveryLookup
     {
         ArgumentNullException.ThrowIfNull(reference);
 
-        IReadOnlyList<WebhookDeliveryResponse> deliveries = await ListAsync(cancellationToken);
+        (IReadOnlyList<WebhookDeliveryResponse> deliveries, bool hasMore) = await ListAsync(cancellationToken);
         if (reference.Id is Guid id)
         {
             return (id, deliveries.FirstOrDefault(delivery => delivery.Id == id));
@@ -123,6 +114,8 @@ internal sealed class DeliveryLookup
         throw new CliException(
             "None of the newest " + DisplayFormat.Count(deliveries.Count) + " deliveries has an id that ends with " + shown + ".",
             ExitCodes.NotFound,
-            "Name it by its whole id: the CLI reads only the newest 100 deliveries.");
+            hasMore
+                ? "Name it by its whole id: the CLI reads only the newest " + DisplayFormat.Count(Newest) + " deliveries."
+                : "`kyberware webhooks deliveries list --all --json` shows the whole ids.");
     }
 }

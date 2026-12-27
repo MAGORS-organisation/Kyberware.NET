@@ -148,21 +148,11 @@ public static class EdgeRateLimitPartitions
     /// <remarks>
     /// Classification is by shape rather than by endpoint metadata so that it holds for the QR
     /// endpoint too, which is mapped by the rendering module. A limit that only applies when another
-    /// module remembers to opt in is a limit that is one merge away from not existing.
+    /// module remembers to opt in is a limit that is one merge away from not existing. Routing ignores a slash at the end
+    /// of the path, so the slash changes nothing here either.
     /// </remarks>
     public static EdgeRateLimitKind Classify(string method, PathString path)
     {
-        if (HttpMethods.IsPost(method)
-            && path.Equals(ResolveEndpointExtensions.ConsentRoutePattern, StringComparison.OrdinalIgnoreCase))
-        {
-            return EdgeRateLimitKind.Resolve;
-        }
-
-        if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method))
-        {
-            return EdgeRateLimitKind.Unlimited;
-        }
-
         string? value = path.Value;
 
         if (string.IsNullOrEmpty(value) || value.Length < 2 || value[0] != '/')
@@ -171,6 +161,18 @@ public static class EdgeRateLimitPartitions
         }
 
         ReadOnlySpan<char> trimmed = value.AsSpan(1).TrimEnd('/');
+
+        if (HttpMethods.IsPost(method))
+        {
+            return trimmed.Equals(ResolveEndpointExtensions.ConsentRoutePattern.AsSpan(1), StringComparison.OrdinalIgnoreCase)
+                ? EdgeRateLimitKind.Resolve
+                : EdgeRateLimitKind.Unlimited;
+        }
+
+        if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method))
+        {
+            return EdgeRateLimitKind.Unlimited;
+        }
 
         if (trimmed.IsEmpty)
         {

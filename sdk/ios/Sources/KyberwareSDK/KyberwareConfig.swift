@@ -70,7 +70,7 @@ public struct KyberwareConfig: Sendable {
     public var linkHosts: [String]
 
     /// Consent to start with. Defaults to ``KyberwareConsent/denied(at:)``; a later
-    /// ``Kyberware/updateConsent(_:)`` replaces it.
+    /// ``Kyberware/setConsent(_:)`` replaces it.
     public var consent: KyberwareConsent
 
     /// Which deferred strategies the SDK takes part in. Defaults to
@@ -109,6 +109,8 @@ public struct KyberwareConfig: Sendable {
 
     /// Namespace of the on-device state (Keychain account and storage directory), so two
     /// engines in one app do not share an installation identifier. Default `default`.
+    /// If an app extension uses the SDK too, and shares a Keychain group with the app, give the extension a namespace of
+    /// its own. With the same one, each of them replaces the installation identifier of the other.
     public var storageNamespace: String
 
     /// Verbosity of ``KyberwareLog``. Default ``KyberwareLogLevel/warning``.
@@ -167,6 +169,13 @@ public struct KyberwareConfig: Sendable {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String
     }
 
+    /// Whether a name can be a ``storageNamespace``: the name of a folder below the one of the SDK. `.` and `..` name
+    /// other folders.
+    static func isStorageNamespace(_ name: String) -> Bool {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        return !name.isEmpty && name != "." && name != ".." && name.unicodeScalars.allSatisfy { allowed.contains($0) }
+    }
+
     /// Returns a copy with hosts normalised and every field checked.
     /// - Throws: ``KyberwareError/invalidConfiguration(_:)`` describing the first problem found.
     func validated() throws -> KyberwareConfig {
@@ -200,11 +209,9 @@ public struct KyberwareConfig: Sendable {
         guard flushDelay >= 0 else { throw KyberwareError.invalidConfiguration("flushDelay must not be negative") }
         guard maxEventAge > 0 else { throw KyberwareError.invalidConfiguration("maxEventAge must be positive") }
 
-        let namespaceAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
-        guard !storageNamespace.isEmpty,
-              storageNamespace.unicodeScalars.allSatisfy({ namespaceAllowed.contains($0) })
-        else {
-            throw KyberwareError.invalidConfiguration("storageNamespace may contain letters, digits, '.', '_' and '-' only")
+        guard Self.isStorageNamespace(storageNamespace) else {
+            throw KyberwareError.invalidConfiguration(
+                "storageNamespace may contain letters, digits, '.', '_' and '-' only, and must not be '.' or '..'")
         }
 
         var hosts: [String] = []

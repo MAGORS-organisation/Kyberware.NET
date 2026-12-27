@@ -101,7 +101,9 @@ public class ScheduledWorkerOptions
     [Range(0, 43200)]
     public int IntervalMinutes { get; set; } = 60;
 
-    /// <summary>Whether a pass runs immediately at startup rather than after the first interval.</summary>
+    /// <summary>
+    /// Whether the first pass runs at startup, as soon as the database is ready, rather than after the first interval.
+    /// </summary>
     public bool RunAtStartup { get; set; } = true;
 }
 

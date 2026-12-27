@@ -169,10 +169,11 @@ public static class EdgeCoreServiceCollectionExtensions
     /// Limits the time that a visitor waits for a Valkey that is down or does not answer.
     /// </summary>
     /// <remarks>
-    /// The client waits 5 s for each command. A redirect sends three, one after the other: the shadow ban on the shared
-    /// connection, then a read and a write of the second cache level. A page sends two more. With these limits, that is
-    /// about one second, and only until the client gives up the connection. The control plane keeps the values of the
-    /// client, because its commands tell the edge nodes about a change and must arrive.
+    /// The client waits 5 s for each command. A redirect waits three times, one after the other: for the request limit and
+    /// the shadow ban on the shared connection, which are asked together, then for a read and a write of the second cache
+    /// level. A page waits two more times. With these limits, that is about one second, and only until the client gives up
+    /// the connection. The control plane keeps the values of the client, because its commands tell the edge nodes about a
+    /// change and must arrive.
     /// </remarks>
     private static void LimitValkeyWaits(IServiceCollection services)
     {
