@@ -61,6 +61,14 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
 
+  <!--
+    No HTTP/3. When a server offers it, as Caddy does, .NET listens for changes of the network, and the end of the
+    program can hang when a network interface comes or goes at this moment, for example because of Docker (#69).
+  -->
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.Net.SocketsHttpHandler.Http3Support" Value="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\Kyberware.Domain\Kyberware.Domain.csproj" />
   </ItemGroup>
