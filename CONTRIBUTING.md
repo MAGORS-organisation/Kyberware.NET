@@ -157,7 +157,8 @@ An operator upgrades a running installation, and can go back. Thus each migratio
 
 - **The release before works with the new database.** In Kubernetes, its pods still serve while the migration
   runs, and `helm rollback` runs no migration. Do not remove, rename or narrow a table or a column that the
-  release before reads or writes. Remove it one release later.
+  release before reads or writes. Remove it one release later. A new column permits `NULL` or has a default in
+  the database, because the release before does not write it.
 - **A migration changes the schema, not the rows.** Do not write a table again, and do not fill a new column
   of `links`, `link_versions`, `click_events` or `sdk_events`: with 1 million short links this takes 20 to 90
   seconds. Let a worker fill it in small steps, or give an old row its value when it is read.
@@ -180,10 +181,9 @@ and the restore, and takes the commands from that file. If you change one of the
 [tests/upgrade/README.md](tests/upgrade/README.md) says what the tests need when you change a procedure, a
 setting, a route, the CLI client, or the database, and what to do when a run fails.
 
-The workflow `Upgrade` runs on pull requests that change the database, the keys, a route of the control plane or
-the deployment, every night on `develop`, and before a release is published. To run the tests on your computer,
-you need Linux (WSL 2 is enough) with Docker Engine, Python 3.12, bash, git with the tags of the releases, and
-openssl:
+The workflow `Upgrade` runs on pull requests that change `src/`, `deploy/` or `README.md`, every night on
+`develop`, and before a release is published. To run the tests on your computer, you need Linux (WSL 2 is
+enough) with Docker Engine, Python 3.12, bash, git with the tags of the releases, and openssl:
 
 | Command | What it tests |
 | :--- | :--- |

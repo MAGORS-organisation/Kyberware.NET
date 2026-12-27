@@ -22,8 +22,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- Each part of 1.0.0-b1 replaces its own comment, so that parallel pull requests do not conflict. -->
 
+Do these steps when you upgrade from `1.0.0-a3`. If you upgrade from `1.0.0-a2`, also do the steps of `1.0.0-a3`.
+If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a step names its own version, use
+`1.0.0-b1`.
+
 **Before the upgrade:**
 
+- **Backup:** with Docker Compose, first move your own changes of `deploy/docker-compose.yml` to
+  `deploy/docker-compose.override.yml`. Then back up the database, `deploy/.env`, and this file. A backup
+  without this file does not have your changes. With Helm, back up your external PostgreSQL server. If you
+  also read the steps of `1.0.0-a3`, use the order of this step.
 - **Your own clients of the management API (`/api/v1/*`):** prepare these changes now, and use the changed clients
   only with the new control plane. `1.0.0-a3` ignores the new names without an error, and this release refuses
   the old names. These steps are not about the SDK routes (`/v1/*`).
@@ -89,11 +97,6 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- sdk-packages -->
 
 <!-- load-gate -->
-
-- **Backup:** with Docker Compose, first move your own changes of `deploy/docker-compose.yml` to
-  `deploy/docker-compose.override.yml`. Then back up the database, `deploy/.env`, and this file. A backup
-  without this file does not have your changes. With Helm, back up your external PostgreSQL server. If you
-  also read the steps of `1.0.0-a3`, use the order of this step.
 
 <!-- manuals -->
 

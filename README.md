@@ -465,7 +465,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Upgrade
 
-> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release.
+> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
 
 1. If you changed `deploy/docker-compose.yml`, move your changes to `deploy/docker-compose.override.yml`. A change that you do not move is lost.
    - Put each change below the name of its service. A shared part of the file, for example `x-postgres-connection`, has no effect in `docker-compose.override.yml`.
@@ -481,7 +481,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Upgrade a Helm Installation
 
-> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release.
+> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
 
 1. Back up your external PostgreSQL server with your own tools.
 
@@ -507,7 +507,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 **Docker Compose:**
 
-1. Wait until no backup (`pg_dump`) runs. The `migrate` service of `1.0.0-a2` waits only 30 seconds for a backup. Then it ends with an error, and the short links do not answer until you run `docker compose up -d` again after the backup.
+1. Wait until no backup (`pg_dump`) runs. The `migrate` service of `1.0.0-a1` and `1.0.0-a2` waits only 30 seconds for a backup. Then it ends with an error, and the short links do not answer until you run `docker compose up -d` again after the backup.
 2. Replace `deploy/docker-compose.yml` with the file from the Git tag of the previous release (`v<release>`). Keep your `docker-compose.override.yml`. If this file gives the services [database roles](#database-roles) of their own and the previous release is `1.0.0-a3` or older, set the role that owns the tables for all three services first.
 3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release.
 4. Run `docker compose pull`, and then `docker compose up -d`.
