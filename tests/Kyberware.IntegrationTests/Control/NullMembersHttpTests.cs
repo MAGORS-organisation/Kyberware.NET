@@ -8,6 +8,9 @@ using System.Text.Json.Nodes;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Attribution;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Crypto;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -41,6 +44,7 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
         });
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
         using HttpClient client = host.CreateDirectClient();
+        string clickId = host.Services.GetRequiredService<IClickIdCodec>().New(DateTimeOffset.UtcNow);
         List<string> different = [];
         int request = 0;
 
@@ -60,7 +64,7 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
             ("/api/v1/apps", typeof(CreateAppRequest), """{"platform": "android", "bundle_id": "test.null#"}"""),
             ("/api/v1/tenants", typeof(CreateTenantRequest), """{"slug": "null-#", "name": "Null"}"""),
             ("/api/v1/api-keys", typeof(CreateApiKeyRequest), """{"name": "Null", "role": "viewer"}"""),
-            ("/api/v1/claim-codes", typeof(IssueClaimCodeRequest), """{"click_id": "null-#"}"""),
+            ("/api/v1/claim-codes", typeof(IssueClaimCodeRequest), $$"""{"click_id": "{{clickId}}"}"""),
             ("/api/v1/webhooks", typeof(CreateWebhookRequest), """{"url": "https://127.0.0.1/#", "event_types": ["link.created"]}"""),
         ])
         {

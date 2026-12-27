@@ -11,11 +11,11 @@ namespace Kyberware.Control.Features.Attribution;
 /// </remarks>
 public sealed record IssueClaimCodeRequest
 {
-    /// <summary>Identifier of the click the code will stand for.</summary>
+    /// <summary>Identifier of the click the code will stand for: the value of <c>dl_cid</c>, without a change.</summary>
     public required string ClickId { get; init; }
 
-    /// <summary>Link the click belongs to, as a string because the value is a 64 bit identifier. It
-    /// counts only while the click is not stored: a stored click knows its link.</summary>
+    /// <summary>Link the click belongs to, as a string because the value is a 64 bit identifier. It must be a
+    /// link of the tenant, but it counts only while the click is not stored: a stored click knows its link.</summary>
     public string? LinkId { get; init; }
 }
 

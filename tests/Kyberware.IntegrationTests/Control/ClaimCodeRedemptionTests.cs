@@ -90,6 +90,8 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
     [InlineData("""{"click_id": "click-1", "link_id": "campaign"}""", "link_id")]
     [InlineData("""{"click_id": "click-1", "link_id": " +1 "}""", "link_id")]
     [InlineData("""{"click_id": " "}""", "click_id")]
+    [InlineData("""{"click_id": "click-1"}""", "click_id")]
+    [InlineData("""{"click_id": "click-1", "link_id": "1"}""", "click_id")]
     [InlineData("""{"link_id": "1"}""", "click_id")]
     public async Task Issue_WithAWrongBody_NamesTheMember(string body, string member)
     {

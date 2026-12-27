@@ -189,11 +189,13 @@ public static class AttributionEndpointExtensions
                 + "is stored; the plaintext exists in this response and nowhere else. Thus the route has no "
                 + "Idempotency-Key: a repeated request gives a new code. The code belongs to "
                 + "the link of the stored click; link_id counts only while the click is not stored. "
+                + "A text that is no click identifier of this installation is refused with 400. A click of another "
+                + "tenant gives 404, and so does a link_id that your tenant does not have, also when the click is stored. "
                 + "Without the consent mode full, of the tenant and of the domain of the link, the answer "
                 + "is a 400 with the reason consent_mode. When no link is found, the strictest consent mode "
                 + "among the domains of the tenant decides. The edge stores a click shortly after the redirect, "
-                + "normally in less than a second. If your domains have different consent modes, send link_id, or "
-                + "call the route again after a second.")
+                + "normally in less than a second, and a click that is not stored yet gets a code. If your domains have "
+                + "different consent modes, send link_id, or call the route again after a second.")
             .Produces<ClaimCodeResponse>(StatusCodes.Status201Created, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -528,6 +530,9 @@ public static class AttributionEndpointExtensions
 
             ClaimCodeIssueStatus.ClickNotFound =>
                 KyberwareProblem.NotFound("Click not found."),
+
+            ClaimCodeIssueStatus.ClickIdInvalid =>
+                KyberwareProblem.Validation("click_id", "This is no click identifier. Send the value of dl_cid without a change."),
 
             _ => AttributionProblem.ClaimCodeInvalid(
                 "consent_mode",
