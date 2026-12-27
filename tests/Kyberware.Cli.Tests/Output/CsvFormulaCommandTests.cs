@@ -31,16 +31,16 @@ public sealed class CsvFormulaCommandTests
         StatsFixtures.AnswerJson(
             cli,
             StatsFixtures.BreakdownPath,
-            AnalyticsFixtures.Breakdown("referrer_host", AnalyticsFixtures.RowObject("=HYPERLINK(\"http://x\",\"y\")", 5, 1, -5m)));
+            AnalyticsFixtures.Breakdown("referrer_host", AnalyticsFixtures.RowObject("=HYPERLINK(\"http://x\",\"y\")", 5, 1, ("EUR", -5m), (null, -1m))));
 
         int exit = await cli.RunAsync("stats", "breakdown", "referrer-host", "--output", "csv");
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(
             [
-                "from,to,dimension,key,clicks,installs,value,share",
+                "from,to,dimension,key,clicks,installs,values,share",
                 "2026-11-05T17:42:13.0000000+00:00,2026-12-05T17:42:13.0000000+00:00,referrer_host,"
-                    + "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\",5,1,-5,1.0000",
+                    + "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\",5,1,EUR=-5;unknown=-1,1.0000",
             ],
             cli.StdoutLines);
     }

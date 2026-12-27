@@ -39,8 +39,8 @@ internal sealed record StatsDimension(string Name, string ApiName, string Singul
     /// <summary>The template (the API's campaign), by its id.</summary>
     public static StatsDimension Template { get; } = new("template", "campaign", "template", "templates", "Template", HasDailyTotals: true);
 
-    /// <summary>The A/B variant of a link's test.</summary>
-    public static StatsDimension AbVariant { get; } = new("ab-variant", "ab_variant", "A/B variant", "A/B variants", "A/B variant", HasDailyTotals: false);
+    /// <summary>The A/B bucket of a click, a number from 0 to 99. The shares of a link's test divide these numbers among its variants.</summary>
+    public static StatsDimension AbBucket { get; } = new("ab-bucket", "ab_bucket", "A/B bucket", "A/B buckets", "A/B bucket", HasDailyTotals: false);
 
     /// <summary>Every dimension, in the order the help names them.</summary>
     public static IReadOnlyList<StatsDimension> All { get; } =
@@ -56,7 +56,7 @@ internal sealed record StatsDimension(string Name, string ApiName, string Singul
         new("decision", "decision", "decision", "decisions", "Decision", HasDailyTotals: false),
         Link,
         Template,
-        AbVariant,
+        AbBucket,
     ];
 
     /// <summary>The command line names of every dimension, for completion and the texts.</summary>
@@ -126,7 +126,7 @@ internal sealed record StatsDimension(string Name, string ApiName, string Singul
             return ClientVocabulary.PlatformDisplay(key) ?? key;
         }
 
-        if (Equals(AbVariant) && string.Equals(key, UnknownKey, StringComparison.Ordinal))
+        if (Equals(AbBucket) && string.Equals(key, UnknownKey, StringComparison.Ordinal))
         {
             return "no A/B test";
         }

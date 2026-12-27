@@ -63,7 +63,7 @@ internal sealed class StatsReader
     }
 
     /// <summary>
-    /// Reads the time series of a plan: <c>GET /api/v1/analytics/clicks</c> per part, with the grain; the
+    /// Reads the time series of a plan: <c>GET /api/v1/analytics/timeseries</c> per part, with the grain; the
     /// buckets and totals merged.
     /// </summary>
     /// <param name="plan">The counting plan.</param>
@@ -88,7 +88,7 @@ internal sealed class StatsReader
         {
             Dictionary<string, string?> query = filter.ToQuery(part);
             query["grain"] = grain;
-            TimeSeriesResponse series = await ReadAsync<TimeSeriesResponse>(AnalyticsApi.Clicks, query, informative: false, cancellationToken);
+            TimeSeriesResponse series = await ReadAsync<TimeSeriesResponse>(AnalyticsApi.TimeSeries, query, informative: false, cancellationToken);
             if (series.Totals is not { } partTotals)
             {
                 throw new CliException(SeriesWithoutTotals, ExitCodes.ServerError, KyberwareApiClient.VersionHint);

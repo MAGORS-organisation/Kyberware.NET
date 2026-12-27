@@ -182,7 +182,7 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
             async () => await SignInAsync(client) == HttpStatusCode.OK, "the first key signs in", Ct, NextTry);
         Assert.Equal(
             (HttpStatusCode.OK, HttpStatusCode.OK),
-            (await StatusAsync(client, "/api/v1/analytics/clicks?from=2026-12-01T00:00:00Z&to=2026-12-20T00:00:00Z"),
+            (await StatusAsync(client, "/api/v1/analytics/timeseries?from=2026-12-01T00:00:00Z&to=2026-12-20T00:00:00Z"),
                 await StatusAsync(client, "/api/v1/analytics/breakdown?dimension=platform")));
 
         Task<bool> EachWorker(string text) => Task.FromResult(

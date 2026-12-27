@@ -51,8 +51,8 @@ public static class AnalyticsEndpointExtensions
             .WithTags("Analytics")
             .RequireAuthorization(KyberwarePolicies.AnalyticsRead);
 
-        analytics.MapGet("/clicks", GetAnalytics.TimeSeriesAsync)
-            .WithName("GetClickAnalytics")
+        analytics.MapGet("/timeseries", GetAnalytics.TimeSeriesAsync)
+            .WithName("GetAnalyticsTimeSeries")
             .WithSummary("Clicks, installs and conversions over time.")
             .WithDescription(
                 "Bucketed by hour, day, week or month, filtered by link, campaign, country or "
@@ -61,23 +61,13 @@ public static class AnalyticsEndpointExtensions
             .Produces<TimeSeriesResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
-        analytics.MapGet("/installs", GetAnalytics.TimeSeriesAsync)
-            .WithName("GetInstallAnalytics")
-            .WithSummary("The same series, from the install side.")
-            .WithDescription(
-                "Named separately so the install side has its own route, and answered by the same query: clicks, "
-                + "installs and conversions come out of one pass over one window, and serving them "
-                + "from three requests would triple the work to produce numbers that have to agree "
-                + "anyway.")
-            .Produces<TimeSeriesResponse>(StatusCodes.Status200OK, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest);
-
         analytics.MapGet("/breakdown", GetAnalytics.BreakdownAsync)
             .WithName("GetAnalyticsBreakdown")
             .WithSummary("One dimension of the window, grouped and ranked.")
             .WithDescription(
                 "The dimension is resolved against a fixed allowlist before any query is built, so "
-                + "an unknown name is a validation error rather than a failed query.")
+                + "an unknown name is a validation error rather than a failed query. The installs and the "
+                + "conversion values belong to the clicks of the window, also when they came after it.")
             .Produces<BreakdownResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
@@ -107,7 +97,8 @@ public static class AnalyticsEndpointExtensions
                 "Streams the report rather than buffering it, so a two year breakdown is a download "
                 + "and not an outage. The report is timeseries, breakdown or attribution_quality, and the "
                 + "format is csv or parquet. The default is timeseries as csv; an unknown name is a "
-                + "validation error.")
+                + "validation error. CSV has no lists, so the conversion values of a breakdown are one "
+                + "text there, for example EUR=120.5000;unknown=3.0000.")
             .Produces(StatusCodes.Status200OK, contentType: "text/csv")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 

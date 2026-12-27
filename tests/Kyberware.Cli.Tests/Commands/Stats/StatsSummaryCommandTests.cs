@@ -110,7 +110,7 @@ public sealed class StatsSummaryCommandTests
         Assert.Equal(
             [
                 "GET /api/v1/tenants/me",
-                "GET /api/v1/analytics/clicks?" + StatsFixtures.DefaultWindow + "&grain=day",
+                "GET /api/v1/analytics/timeseries?" + StatsFixtures.DefaultWindow + "&grain=day",
                 "GET /api/v1/analytics/funnels?" + StatsFixtures.DefaultPreviousWindow,
                 "GET /api/v1/analytics/attribution-quality?" + StatsFixtures.DefaultWindow,
                 "GET /api/v1/analytics/breakdown?" + StatsFixtures.DefaultWindow + "&dimension=channel&limit=5000",
@@ -187,10 +187,10 @@ public sealed class StatsSummaryCommandTests
         JsonArray channels = document["channels"]!.AsArray();
         Assert.Equal(7, channels.Count);
         Assert.Equal("in_app_ig", (string?)channels[0]!["key"]);
-        Assert.Null(channels[1]!["value"]);
+        Assert.Empty(channels[1]!["values"]!.AsArray());
         Assert.Equal("\"share\": 0.3400", StatsTestSupport.Member(cli.Stdout, "share"));
         Assert.Equal("\"conversion_rate\": 0.0155", StatsTestSupport.Member(cli.Stdout, "conversion_rate"));
-        Assert.Equal("\"value\": 1204.5000", StatsTestSupport.Member(cli.Stdout, "value"));
+        Assert.Equal("""[{"currency":"EUR","value":1204.5000},{"value":3.0000}]""", channels[0]!["values"]!.ToJsonString());
         Assert.Equal(string.Empty, cli.Stderr);
         Assert.DoesNotContain(cli.Requests, request => request.Uri.AbsolutePath == StatsFixtures.TenantPath);
         Assert.Equal(4, cli.Requests.Count);
@@ -251,7 +251,7 @@ public sealed class StatsSummaryCommandTests
 
         Assert.Equal(ExitCodes.Success, exit);
         string[] requests = StatsFixtures.RequestLines(cli);
-        Assert.Equal("GET /api/v1/analytics/clicks?from=2026-11-28T17:42:13Z&to=2026-12-05T17:42:13Z&grain=day", requests[1]);
+        Assert.Equal("GET /api/v1/analytics/timeseries?from=2026-11-28T17:42:13Z&to=2026-12-05T17:42:13Z&grain=day", requests[1]);
         Assert.Equal("GET /api/v1/analytics/funnels?from=2026-11-21T17:42:13Z&to=2026-11-28T17:42:13Z", requests[2]);
         Assert.Equal(StatsTestSupport.LastWeek + " · bots excluded", cli.StdoutLines[2]);
         Assert.Contains("· Change compares with 2026-11-21 18:42 to 2026-11-28 18:42.", cli.StdoutLines);
@@ -269,7 +269,7 @@ public sealed class StatsSummaryCommandTests
         cli.AnswerTenant();
         StatsFixtures.AnswerByFrom(
             cli,
-            StatsFixtures.ClicksPath,
+            StatsFixtures.TimeSeriesPath,
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["2026-09-07T00:00:00Z"] = StatsTestSupport.OneBucket(AnalyticsFixtures.FunnelObject(40000, 4000, 3000, 400, 0.0100m)),
@@ -285,8 +285,8 @@ public sealed class StatsSummaryCommandTests
         Assert.Equal(
             [
                 "GET /api/v1/tenants/me",
-                "GET /api/v1/analytics/clicks?from=2026-09-07T00:00:00Z&to=2026-12-05T00:00:00Z&grain=week",
-                "GET /api/v1/analytics/clicks?from=2026-12-05T00:00:00Z&to=2026-12-05T17:42:13Z&grain=week",
+                "GET /api/v1/analytics/timeseries?from=2026-09-07T00:00:00Z&to=2026-12-05T00:00:00Z&grain=week",
+                "GET /api/v1/analytics/timeseries?from=2026-12-05T00:00:00Z&to=2026-12-05T17:42:13Z&grain=week",
                 "GET /api/v1/analytics/funnels?from=2026-06-09T00:00:00Z&to=2026-09-07T00:00:00Z",
                 "GET /api/v1/analytics/attribution-quality?from=2026-09-07T00:00:00Z&to=2026-12-05T17:42:13Z",
                 "GET /api/v1/analytics/breakdown?from=2026-09-07T00:00:00Z&to=2026-12-05T00:00:00Z&dimension=channel&limit=5000",
@@ -315,7 +315,7 @@ public sealed class StatsSummaryCommandTests
 
         Assert.Equal(ExitCodes.Success, exit);
         string[] requests = StatsFixtures.RequestLines(cli);
-        Assert.Equal("GET /api/v1/analytics/clicks?from=2026-09-01T00:00:00Z&to=2026-10-01T00:00:00Z&grain=day", requests[1]);
+        Assert.Equal("GET /api/v1/analytics/timeseries?from=2026-09-01T00:00:00Z&to=2026-10-01T00:00:00Z&grain=day", requests[1]);
         Assert.Equal("GET /api/v1/analytics/funnels?from=2026-08-02T00:00:00Z&to=2026-09-01T00:00:00Z", requests[2]);
         Assert.Equal("2026-09-01 to 2026-09-30 UTC · bots excluded", cli.StdoutLines[2]);
         Assert.Contains(UtcDaysInfo, cli.StdoutLines);
@@ -398,7 +398,7 @@ public sealed class StatsSummaryCommandTests
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
         StatsFixtures.AnswerExampleSummary(cli);
-        StatsFixtures.AnswerJson(cli, StatsFixtures.ClicksPath, StatsTestSupport.EmptySeries());
+        StatsFixtures.AnswerJson(cli, StatsFixtures.TimeSeriesPath, StatsTestSupport.EmptySeries());
         StatsFixtures.AnswerJson(cli, StatsFixtures.FunnelsPath, AnalyticsFixtures.Funnel(0, 0, 0, 0, 0.0000m));
 
         int exit = await cli.RunAsync("stats", "summary");
@@ -428,7 +428,7 @@ public sealed class StatsSummaryCommandTests
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
         StatsFixtures.AnswerExampleSummary(cli);
-        StatsFixtures.AnswerJson(cli, StatsFixtures.ClicksPath, StatsTestSupport.EmptySeries());
+        StatsFixtures.AnswerJson(cli, StatsFixtures.TimeSeriesPath, StatsTestSupport.EmptySeries());
 
         int exit = await cli.RunAsync("stats", "summary", "--country", "SK");
 
@@ -462,7 +462,7 @@ public sealed class StatsSummaryCommandTests
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
         cli.AnswerTenant();
-        StatsFixtures.AnswerJson(cli, StatsFixtures.ClicksPath, StatsTestSupport.EmptySeries());
+        StatsFixtures.AnswerJson(cli, StatsFixtures.TimeSeriesPath, StatsTestSupport.EmptySeries());
         StatsFixtures.AnswerJson(cli, StatsFixtures.FunnelsPath, StatsFixtures.ExamplePrevious());
         StatsFixtures.AnswerJson(cli, StatsFixtures.QualityPath, StatsFixtures.EmptyQuality());
         StatsFixtures.AnswerJson(cli, StatsFixtures.BreakdownPath, AnalyticsFixtures.Breakdown("channel"));
@@ -638,13 +638,13 @@ public sealed class StatsSummaryCommandTests
         StatsFixtures.AnswerExampleSummary(cli);
         StatsFixtures.AnswerJson(
             cli,
-            StatsFixtures.ClicksPath,
+            StatsFixtures.TimeSeriesPath,
             StatsFixtures.FlatSeries("hour", new DateTimeOffset(2026, 11, 5, 17, 0, 0, TimeSpan.Zero), TimeSpan.FromHours(1), 721, StatsFixtures.ExampleTotals()));
 
         int exit = await cli.RunAsync("stats", "summary", "--grain", "HOUR");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("GET /api/v1/analytics/clicks?" + StatsFixtures.DefaultWindow + "&grain=hour", StatsFixtures.RequestLines(cli)[1]);
+        Assert.Equal("GET /api/v1/analytics/timeseries?" + StatsFixtures.DefaultWindow + "&grain=hour", StatsFixtures.RequestLines(cli)[1]);
         Assert.Equal(["Total", "Last 36 hours", "Change"], StatsTestSupport.Cells(cli.StdoutLines[3]));
         string[] clicks = StatsTestSupport.Cells(cli.StdoutLines[4]);
         Assert.Equal(new string('▄', 36), clicks[2]);
@@ -691,7 +691,7 @@ public sealed class StatsSummaryCommandTests
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
         StatsFixtures.AnswerExampleSummary(cli);
-        StatsTestSupport.Refuse(cli, StatsFixtures.ClicksPath, HttpStatusCode.Forbidden);
+        StatsTestSupport.Refuse(cli, StatsFixtures.TimeSeriesPath, HttpStatusCode.Forbidden);
 
         int exit = await cli.RunAsync("stats", "summary");
 
@@ -707,14 +707,14 @@ public sealed class StatsSummaryCommandTests
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
         StatsFixtures.AnswerExampleSummary(cli);
-        StatsTestSupport.Refuse(cli, StatsFixtures.ClicksPath, HttpStatusCode.Forbidden);
+        StatsTestSupport.Refuse(cli, StatsFixtures.TimeSeriesPath, HttpStatusCode.Forbidden);
 
         int exit = await cli.RunAsync("stats", "summary", "--verbose");
 
         Assert.Equal(ExitCodes.Unauthorized, exit);
         Assert.Contains(
             cli.StderrLines,
-            line => line.StartsWith("  The server answered GET " + StatsFixtures.ClicksPath + " with HTTP 403", StringComparison.Ordinal));
+            line => line.StartsWith("  The server answered GET " + StatsFixtures.TimeSeriesPath + " with HTTP 403", StringComparison.Ordinal));
     }
 
     [Theory]
@@ -740,7 +740,7 @@ public sealed class StatsSummaryCommandTests
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
         StatsFixtures.AnswerExampleSummary(cli);
-        cli.AnswerWith(HttpMethod.Get, StatsFixtures.ClicksPath, _ => throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection."));
+        cli.AnswerWith(HttpMethod.Get, StatsFixtures.TimeSeriesPath, _ => throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection."));
 
         int exit = await cli.RunAsync("stats", "summary");
 

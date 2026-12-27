@@ -305,11 +305,11 @@ internal static class StatsSummaryCommand
     {
         long total = rows.Sum(row => row.Clicks);
         int named = rows.Count > ChannelRows ? ChannelRows - 1 : rows.Count;
-        List<(string Label, long Clicks, long Installs, decimal? Value)> shown = [];
+        List<(string Label, long Clicks, long Installs, IReadOnlyList<CurrencyAmount> Values)> shown = [];
         for (int i = 0; i < named; i++)
         {
             BreakdownRow row = rows[i];
-            shown.Add((TerminalText.Reveal(StatsDimension.Channel.StaticLabel(row.Key)), row.Clicks, row.Installs, row.Value));
+            shown.Add((TerminalText.Reveal(StatsDimension.Channel.StaticLabel(row.Key)), row.Clicks, row.Installs, row.Values));
         }
 
         if (rows.Count > named)
@@ -322,7 +322,7 @@ internal static class StatsSummaryCommand
                 installs += rows[i].Installs;
             }
 
-            shown.Add((StatsNotices.OtherChannels(rows.Count - named), clicks, installs, null));
+            shown.Add((StatsNotices.OtherChannels(rows.Count - named), clicks, installs, []));
         }
 
         long largest = shown.Max(row => row.Clicks);
@@ -333,7 +333,7 @@ internal static class StatsSummaryCommand
                 row.Clicks,
                 StatsFormat.ShareCell(StatsFormat.Relative(row.Clicks, largest), StatsFormat.Share(row.Clicks, total), glyphs),
                 row.Installs,
-                row.Value)),
+                row.Values)),
         ];
     }
 }

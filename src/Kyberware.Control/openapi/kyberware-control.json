@@ -2862,115 +2862,14 @@
         }
       }
     },
-    "/api/v1/analytics/clicks": {
+    "/api/v1/analytics/timeseries": {
       "get": {
         "tags": [
           "Analytics"
         ],
-        "summary": "Handles the time series report.",
-        "description": "The points carry clicks, installs and conversions together because that is what the port\r\nreturns: the three come out of one pass over the same window, and splitting them into three\r\nrequests would triple the work to produce numbers that have to line up anyway.",
-        "operationId": "GetClickAnalytics",
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "description": "End of the period. The period does not include this instant. Default: now.",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "link_id",
-            "in": "query",
-            "description": "Only this short link.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "campaign_id",
-            "in": "query",
-            "description": "Only the short links of this campaign.",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "country",
-            "in": "query",
-            "description": "Only the clicks from this country, a code of two letters, for example SK.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "platform",
-            "in": "query",
-            "description": "Only this platform: ios, android, desktop, other, bot or unknown.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "include_bots",
-            "in": "query",
-            "description": "Whether the clicks of crawlers count too. Default: false.",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "grain",
-            "in": "query",
-            "description": "The bucket size: `hour`, `day`, `week` or `month`. Default: `day`.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TimeSeriesResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/analytics/installs": {
-      "get": {
-        "tags": [
-          "Analytics"
-        ],
-        "summary": "Handles the time series report.",
-        "description": "The points carry clicks, installs and conversions together because that is what the port\r\nreturns: the three come out of one pass over the same window, and splitting them into three\r\nrequests would triple the work to produce numbers that have to line up anyway.",
-        "operationId": "GetInstallAnalytics",
+        "summary": "Clicks, installs and conversions over time.",
+        "description": "Bucketed by hour, day, week or month, filtered by link, campaign, country or platform. Bot traffic is excluded unless include_bots=true is passed explicitly, because a crawler's click is a real event that must not inflate a campaign.",
+        "operationId": "GetAnalyticsTimeSeries",
         "parameters": [
           {
             "name": "from",
@@ -3070,7 +2969,7 @@
           "Analytics"
         ],
         "summary": "One dimension of the window, grouped and ranked.",
-        "description": "The dimension is resolved against a fixed allowlist before any query is built, so an unknown name is a validation error rather than a failed query.",
+        "description": "The dimension is resolved against a fixed allowlist before any query is built, so an unknown name is a validation error rather than a failed query. The installs and the conversion values belong to the clicks of the window, also when they came after it.",
         "operationId": "GetAnalyticsBreakdown",
         "parameters": [
           {
@@ -3353,7 +3252,7 @@
           "Analytics"
         ],
         "summary": "A report as a CSV or Parquet download.",
-        "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage. The report is timeseries, breakdown or attribution_quality, and the format is csv or parquet. The default is timeseries as csv; an unknown name is a validation error.",
+        "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage. The report is timeseries, breakdown or attribution_quality, and the format is csv or parquet. The default is timeseries as csv; an unknown name is a validation error. CSV has no lists, so the conversion values of a breakdown are one text there, for example EUR=120.5000;unknown=3.0000.",
         "operationId": "ExportAnalytics",
         "parameters": [
           {
@@ -5461,7 +5360,7 @@
           "key",
           "clicks",
           "installs",
-          "value"
+          "values"
         ],
         "type": "object",
         "properties": {
@@ -5479,13 +5378,12 @@
             "description": "Number of installs attributed to the group.",
             "format": "int64"
           },
-          "value": {
-            "type": [
-              "null",
-              "number"
-            ],
-            "description": "Summed monetary value of conversions in the group, or\r\n            `null` when the group produced no conversion carrying a value.",
-            "format": "double"
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyAmount"
+            },
+            "description": "The conversion values of the group, one amount for each currency. A conversion counts when its installation is\r\nattributed to a click of the group, and when it is not older than this click. Empty without such a conversion."
           }
         },
         "description": "One row of a dimensional breakdown report, for example clicks per country or per\r\ncampaign. Rows are ordered by `clicks` descending and truncated to the `limit`\r\nquery parameter."
@@ -6111,6 +6009,27 @@
         },
         "additionalProperties": false,
         "description": "Body of `POST /api/v1/webhooks`."
+      },
+      "CurrencyAmount": {
+        "required": [
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "ISO 4217 code of the currency, for example `EUR`. Absent for the values that an app sent without a\r\n            code of three letters."
+          },
+          "value": {
+            "type": "number",
+            "description": "The sum. It can be negative, because an app can report a refund as a negative value.",
+            "format": "double"
+          }
+        },
+        "description": "The sum of the conversion values in one currency."
       },
       "DeviceSignalsDto": {
         "type": "object",

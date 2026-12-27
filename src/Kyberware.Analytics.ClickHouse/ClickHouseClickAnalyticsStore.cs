@@ -95,7 +95,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                        toInt64(0) AS clicks,
                        toInt64(count()) AS installs,
                        toInt64(0) AS conversions
-                FROM installs FINAL AS i
+                FROM installs AS i FINAL
                 WHERE {{installWhere}}
                 GROUP BY bucket
                 UNION ALL
@@ -155,74 +155,88 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         string attributedJoin = needsLinkJoin ? LinkJoin("ce") : string.Empty;
 
         // Installs and conversions are counted through the click that produced them, so that every
-        // dimension groups by exactly the same expression and the three fact sources line up. An
+        // dimension groups by exactly the same expression and the fact sources line up. An
         // install whose click falls outside the reported range is therefore not counted here; the
         // funnel, which counts installs by their own timestamp, is the report that answers that.
+        //
+        // The amounts go the same way as in the PostgreSQL provider: an SDK event names no click, so it
+        // belongs to the click of the attribution of its installation. No alias has the name of a
+        // column in these tables, because ClickHouse can read the alias in place of the column. A LEFT
+        // JOIN fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
         string sql = $$"""
-            SELECT key,
-                   sum(clicks) AS clicks,
-                   sum(installs) AS installs,
-                   sum(conversions) AS conversions,
-                   sum(conversion_value) AS conversion_value
-            FROM
+            WITH
+            attributed AS
             (
-                SELECT {{Keyed(keyExpression, "e")}} AS key,
-                       toInt64(count()) AS clicks,
-                       toInt64(0) AS installs,
-                       toInt64(0) AS conversions,
-                       toDecimal128(0, 4) AS conversion_value
-                FROM click_events AS e
-                {{clickJoin}}
-                WHERE {{clickWhere}}
-                GROUP BY key
-                UNION ALL
                 SELECT {{Keyed(keyExpression, "ce")}} AS key,
-                       toInt64(0) AS clicks,
-                       toInt64(count()) AS installs,
-                       toInt64(0) AS conversions,
-                       toDecimal128(0, 4) AS conversion_value
-                FROM attributions FINAL AS a
+                       a.install_id AS attributed_install,
+                       ce.occurred_at AS clicked_at
+                FROM attributions AS a FINAL
                 INNER JOIN click_events AS ce ON ce.click_id = a.click_id
                 {{attributedJoin}}
                 WHERE {{attributedWhere}}
                   AND a.tenant_id = toUUID({tenantId:String})
                   AND a.match_type != 'none'
                   AND a.click_id != ''
+            ),
+            ranked AS
+            (
+                SELECT key,
+                       sum(clicks) AS clicks,
+                       sum(installs) AS installs
+                FROM
+                (
+                    SELECT {{Keyed(keyExpression, "e")}} AS key,
+                           toInt64(count()) AS clicks,
+                           toInt64(0) AS installs
+                    FROM click_events AS e
+                    {{clickJoin}}
+                    WHERE {{clickWhere}}
+                    GROUP BY key
+                    UNION ALL
+                    SELECT key,
+                           toInt64(0) AS clicks,
+                           toInt64(count()) AS installs
+                    FROM attributed
+                    GROUP BY key
+                )
                 GROUP BY key
-                UNION ALL
-                SELECT {{Keyed(keyExpression, "ce")}} AS key,
-                       toInt64(0) AS clicks,
-                       toInt64(0) AS installs,
-                       toInt64(count()) AS conversions,
-                       toDecimal128(sum(ifNull(s.value, toDecimal64(0, 4))), 4) AS conversion_value
-                FROM sdk_events AS s
-                INNER JOIN click_events AS ce ON ce.click_id = s.click_id
-                {{attributedJoin}}
-                WHERE {{attributedWhere}}
+                ORDER BY clicks DESC, key ASC
+                LIMIT {rowLimit:UInt32}
+            ),
+            amounts AS
+            (
+                SELECT t.key AS amount_key,
+                       s.currency AS amount_currency,
+                       toNullable(sum(s.value)) AS amount
+                FROM attributed AS t
+                INNER JOIN installs AS ins FINAL ON ins.id = t.attributed_install
+                INNER JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id
+                WHERE ins.tenant_id = toUUID({tenantId:String})
                   AND s.tenant_id = toUUID({tenantId:String})
                   AND s.type = 'conversion'
-                  AND s.click_id != ''
-                GROUP BY key
+                  AND isNotNull(s.value)
+                  AND s.occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64}, 'UTC')
+                  AND s.occurred_at >= t.clicked_at
+                GROUP BY amount_key, amount_currency
             )
-            GROUP BY key
-            ORDER BY clicks DESC, key ASC
-            LIMIT {rowLimit:UInt32}
+            SELECT r.key, r.clicks, r.installs, v.amount_currency, v.amount
+            FROM ranked AS r
+            LEFT JOIN amounts AS v ON v.amount_key = r.key
+            ORDER BY r.clicks DESC, r.key ASC
             """;
 
-        return await QueryAsync(
+        IReadOnlyList<(string Key, long Clicks, long Installs, string? Currency, decimal? Value)> rows = await QueryAsync(
             sql,
             parameters,
-            static reader =>
-            {
-                long conversions = reader.GetInt64(3);
-
-                return new BreakdownRow(
-                    reader.GetString(0),
-                    reader.GetInt64(1),
-                    reader.GetInt64(2),
-                    conversions > 0 ? reader.GetDecimal(4) : null);
-            },
+            static reader => (
+                reader.GetString(0),
+                reader.GetInt64(1),
+                reader.GetInt64(2),
+                reader.GetValue(3) is string { Length: > 0 } currency ? currency : null,
+                reader.IsDBNull(4) ? (decimal?)null : reader.GetDecimal(4)),
             ct);
+
+        return BreakdownRow.Group(rows);
     }
 
     /// <inheritdoc />
@@ -241,10 +255,10 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                 (SELECT toInt64(count()) FROM installs AS i WHERE {{installWhere}}) AS installs,
                 (
                     SELECT toInt64(count())
-                    FROM attributions FINAL AS a
+                    FROM attributions AS a FINAL
                     WHERE a.tenant_id = toUUID({tenantId:String})
                       AND a.match_type != 'none'
-                      AND a.install_id IN (SELECT i.id FROM installs FINAL AS i WHERE {{installWhere}})
+                      AND a.install_id IN (SELECT i.id FROM installs AS i FINAL WHERE {{installWhere}})
                 ) AS attributed,
                 (SELECT toInt64(count()) FROM sdk_events AS s WHERE {{conversionWhere}}) AS conversions
             """;
@@ -290,17 +304,17 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
             FROM
             (
                 SELECT a.match_type AS match_type, toFloat64(a.confidence) AS confidence
-                FROM attributions FINAL AS a
+                FROM attributions AS a FINAL
                 WHERE a.tenant_id = toUUID({tenantId:String})
                   AND a.install_id IN (SELECT i.id FROM installs AS i WHERE {{installWhere}})
                 UNION ALL
                 SELECT 'none' AS match_type, toFloat64(0) AS confidence
-                FROM installs FINAL AS i
+                FROM installs AS i FINAL
                 WHERE {{installWhere}}
                   AND i.id NOT IN
                   (
                       SELECT a.install_id
-                      FROM attributions FINAL AS a
+                      FROM attributions AS a FINAL
                       WHERE a.tenant_id = toUUID({tenantId:String})
                   )
             )
@@ -321,7 +335,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
     }
 
     private static string LinkJoin(string alias) =>
-        $"LEFT JOIN links FINAL AS l ON l.id = {alias}.link_id AND l.tenant_id = {alias}.tenant_id";
+        $"LEFT JOIN links AS l FINAL ON l.id = {alias}.link_id AND l.tenant_id = {alias}.tenant_id";
 
     private static decimal ConversionRate(long clicks, long conversions) => clicks <= 0
         ? 0m
@@ -408,7 +422,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
             case "link":
                 keyExpression = "toString({0}.link_id)";
                 return true;
-            case "ab_variant":
+            case "ab_bucket":
                 keyExpression = "if({0}.ab_bucket < 0, 'unknown', toString({0}.ab_bucket))";
                 return true;
             case "campaign":
