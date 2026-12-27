@@ -96,8 +96,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
   describes. A person who takes control of an edge node can then not read keys, installations or clicks, and
   cannot change a short link. If the edge nodes read from a replica, this is only true when they use their own
-  role for the replica too. With the bundled PostgreSQL of the Helm chart, the API and the short links that are
-  not in a cache do not answer for some minutes during this change.
+  role for the replica too. With the bundled PostgreSQL of the Helm chart, the API does not answer for some
+  minutes during this change. Without Valkey, no short link answers either. With Valkey, only the short links
+  that are not in its cache do not answer.
 
 <!-- limits -->
 
@@ -154,12 +155,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   roles that have only the necessary rights. The edge node reads short links, domains, apps and tenants, and
   writes clicks and claim codes. The control plane cannot change the schema, and cannot change or delete an
   entry of the audit log. The database migration gives both roles exactly these rights at each run, and takes
-  each other right on the tables away from them. With Docker Compose, it also creates the roles.
+  each other right on the tables away from them. When a role has a right through `PUBLIC` or through another
+  role, the migration writes a warning. With Docker Compose, it also creates the roles.
   - Docker Compose: `KYBERWARE_CONTROL_DB_USER`, `KYBERWARE_CONTROL_DB_PASSWORD`, `KYBERWARE_EDGE_DB_USER` and
     `KYBERWARE_EDGE_DB_PASSWORD`. They need the `deploy/docker-compose.yml` of this release.
   - Helm: `externalPostgres.controlConnectionString` and `externalPostgres.edgeConnectionString`, or
     `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString` with an
-    existing Secret. For the bundled PostgreSQL: `postgresql.auth.controlPassword` and
+    existing Secret. The chart stops with an error when you set the first two values and an existing Secret, but
+    no names of keys. For the bundled PostgreSQL: `postgresql.auth.controlPassword` and
     `postgresql.auth.edgePassword`.
   - `README.md` has the procedures for Docker Compose, for an external PostgreSQL server, and for the bundled
     PostgreSQL of the Helm chart. It also says how to use a read replica and PgBouncer.
@@ -192,6 +195,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Analytics tables:** the database migration creates these tables. Before, the control plane created them at
   each start, and its PostgreSQL role had to own them. The log events 6302, 6500 and 6501 of the control plane do
   not exist anymore.
+- **Readiness of the edge node:** `GET /readyz` shows `database: Degraded` when the edge node can sign in to
+  PostgreSQL but cannot read the short links, for example because its role has no rights yet. Before, it showed
+  `Healthy`. The status of the answer stays `200`.
 - **Restore of a backup:** `pg_restore` needs the option `--no-privileges`, because the roles of the services do
   not exist on a new server yet. `README.md` has the new command. The option also omits the rights of the roles
   that you made yourself, for example for ClickHouse. After the restore, give them their rights again.
@@ -268,8 +274,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 - **Daily partitions:** one event with an impossible time in the database, for example `infinity`, stopped the
   creation of new partitions, and the control plane then did not remove old network prefixes and old statistics.
-  Such an event now stays in the default partition and has no other effect. When the events of many days are in the
-  default partition, one run now moves at most 100 days, so that it ends in time. The next runs move the others.
+  Such an event now stays in the default partition and has no other effect.
+- **Daily partitions after a gap:** when the workers of the control plane did not run for more than a week, the
+  events went to the default partition. If there were some million events, their move did not end within the time
+  limit of 60 seconds. Each later run started again from the beginning, no new partition came, and the edge nodes
+  lost clicks during each run. Now a run first creates the partitions of the next days, and then moves the events
+  of one day after another. An error or a restart stops only the day that moves. When another transaction uses the
+  event tables, for example a backup, the next run does this work, and the log has the new event 6307.
 
 <!-- limits -->
 
