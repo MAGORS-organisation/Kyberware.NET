@@ -146,8 +146,8 @@ internal static class KyberwarePostgresScripts
     /// </summary>
     /// <remarks>
     /// <para>
-    /// This table is the other half of the funnel the analytics queries join <c>click_events</c>
-    /// to, and its column list is the contract the batch writer in
+    /// This table is the other half of the funnel. The analytics queries find the click of an event through
+    /// <c>installs</c> and <c>attributions</c>. The column list is the contract the batch writer in
     /// <c>Kyberware.Persistence.Fast</c> copies into: <c>event_type</c>, <c>event_name</c> and
     /// <c>event_value</c> rather than <c>type</c>, <c>name</c> and <c>value</c>, which read
     /// ambiguously in an aggregate query.
@@ -177,8 +177,8 @@ internal static class KyberwarePostgresScripts
 
         COMMENT ON TABLE sdk_events IS
             'Append only stream of SDK reported events (link_open, first_open, session, conversion,
-             custom), partitioned daily by occurred_at and written in batches with COPY. Joined to
-             click_events through click_id for the conversion and funnel reports.';
+             custom), partitioned daily by occurred_at and written in batches with COPY. The reports
+             find the click of a conversion through installs and attributions.';
 
         CREATE INDEX IF NOT EXISTS ix_sdk_events_brin
             ON sdk_events USING brin (occurred_at);

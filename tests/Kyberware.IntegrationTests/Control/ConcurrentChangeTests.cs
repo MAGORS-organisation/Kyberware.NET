@@ -386,6 +386,31 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task TwoListsOfDomainsForAnApplication_AreStoredOneAfterTheOther()
+    {
+        Fixture fixture = await SeedAsync("race-app-domains");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid first = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("race-app-first"), cancellationToken: Ct);
+        Guid second = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("race-app-second"), cancellationToken: Ct);
+        Guid app = await TestSeed.AppAsync(Database, fixture.TenantId, first, "android", "com.example.raced", cancellationToken: Ct);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => ChangeAsync($$"""{"domain_ids": ["{{second}}"]}"""),
+            () => ChangeAsync("""{"domain_ids": []}"""));
+
+        // The later request compares its list with the one that the first request stored. Otherwise the second domain stays, and
+        // its association file names an application that should not have a domain anymore.
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], answers);
+        Assert.Equal(
+            0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM app_domains", cancellationToken: Ct));
+
+        Task<HttpResponseMessage> ChangeAsync(string body) =>
+            fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + app.ToString(), body, Ct);
+    }
+
+    [RequiresDockerFact]
     public async Task TwoWebhooksRegisteredAtTheSameMoment_KeepTheLimit()
     {
         Fixture fixture = await SeedAsync(

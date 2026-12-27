@@ -641,7 +641,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - a new short link with a campaign that has such a rule. Before, the short link got no rule of this campaign, and nothing
     said so.
 - **Management API, applications:** when two requests changed different members of one application at the same time,
-  the later one could undo the earlier one. Now both changes are stored.
+  the later one could undo the earlier one. Now both changes are stored. Two lists of `domain_ids` are stored one after
+  the other.
 - **Management API, stored campaigns:** `1.0.0-a3` accepted `null` for `utm`, and for the `id` or for `then` of a
   routing rule. Then the campaign showed none of its values. With `null` for `utm`, `routing_rules`, and `tags` in one
   request, it showed its target URL as a UTM parameter, and each new short link got this parameter. Now a campaign shows

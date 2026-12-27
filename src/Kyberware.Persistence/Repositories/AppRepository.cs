@@ -62,9 +62,10 @@ public sealed class AppRepository
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The changed application, or <see langword="null"/> when it does not exist.</returns>
     /// <remarks>
-    /// The row stays locked until the end of the transaction, so two changes of different members are both stored. New
-    /// installations and keys of the application refer to this row and do not wait: a <c>FOR NO KEY UPDATE</c> lock lets
-    /// them pass.
+    /// The row stays locked until the end of the transaction, so two requests that replace the domains of the application run
+    /// one after the other. Two changes of different members do not need the lock, because only the changed columns are
+    /// written. New installations and keys of the application refer to this row and do not wait: a <c>FOR NO KEY UPDATE</c>
+    /// lock lets them pass.
     /// </remarks>
     public Task<App?> ChangeAsync(Guid id, Action<App> change, CancellationToken cancellationToken)
     {
