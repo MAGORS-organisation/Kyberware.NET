@@ -175,6 +175,7 @@ public static class ControlCoreServiceCollectionExtensions
         // A lost PostgreSQL is a 503 with Retry-After, never a 500. Registered ahead of the
         // problem-details fallback, which handles everything this one declines.
         services.AddExceptionHandler<DependencyUnavailableExceptionHandler>();
+        services.AddExceptionHandler<UnstorableTextExceptionHandler>();
 
         // The first writer that accepts a request writes its document, so this one comes before the one of the framework.
         services.AddSingleton<IProblemDetailsWriter, KyberwareProblemWriter>();

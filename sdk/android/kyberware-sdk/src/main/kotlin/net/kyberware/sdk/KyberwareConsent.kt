@@ -6,11 +6,10 @@ package net.kyberware.sdk
  * The engine is consent first: consent is an **input to the decision**, not a filter applied
  * afterwards. For this SDK concretely:
  *
- * - `attribution == false` means the `signals` object is **omitted** from `POST /v1/resolve`
- *   entirely (not sent empty), the Install Referrer is neither read nor transmitted, and the
- *   engine links nothing to this installation: it answers `none` with a non-final `expires_in`,
- *   and a claim code or login key is not redeemed. Note that the engine only
- *   sees a recorded decision, one with [timestampMillis].
+ * - `attribution == false` means that [KyberwareClient.resolve] gives no match. The Install Referrer is not read, and
+ *   the device signals, a claim code and a login key are **omitted** from `POST /v1/resolve` entirely (not sent
+ *   empty). The SDK keeps no match and no referrer on the device. Note that the engine only sees a recorded decision,
+ *   one with [timestampMillis].
  * - `analytics == false` means behavioural events (`first_open`, `session`, `conversion`,
  *   `custom`) are dropped at [KyberwareClient.track] time, never buffered. `link_open` is exempt: the
  *   engine treats a direct open as first party measurement of the link itself, and the report must

@@ -10,7 +10,8 @@ import {
   isDeterministic,
   parseResolveResponse,
 } from '../src/api';
-import { VERSION, referrerFromSearch } from '../src/index';
+import { VERSION } from '../src/index';
+import { referrerFromSearch } from '../src/url';
 import type { KyberwareEvent, MatchType } from '../src/types';
 import { WIRE } from './helpers';
 

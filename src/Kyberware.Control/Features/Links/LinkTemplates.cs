@@ -221,9 +221,6 @@ public sealed class LinkTemplateStore
 /// </remarks>
 public static class LinkTemplates
 {
-    /// <summary>Longest template name accepted.</summary>
-    private const int MaxNameLength = 200;
-
     /// <summary>Lists the tenant's templates.</summary>
     /// <param name="page">Which page.</param>
     /// <param name="templates">Template storage.</param>
@@ -451,20 +448,8 @@ public static class LinkTemplates
     /// <returns><see langword="true"/> when the name may be stored.</returns>
     private static bool TryReadName(string? value, out string name, out IResult? failure)
     {
-        name = value?.Trim() ?? string.Empty;
+        failure = DisplayName.TryRead(value, out name) ? null : KyberwareProblem.Validation("name", DisplayName.Rule);
 
-        if (name.Length == 0 || name.Length > MaxNameLength)
-        {
-            failure = KyberwareProblem.Validation(
-                "name",
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"A template name is required and may be at most {MaxNameLength} characters."));
-
-            return false;
-        }
-
-        failure = null;
-        return true;
+        return failure is null;
     }
 }

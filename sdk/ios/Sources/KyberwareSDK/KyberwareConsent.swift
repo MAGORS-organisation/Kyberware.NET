@@ -5,14 +5,13 @@ import Foundation
 /// The engine is consent-first: the consent signal is an **input to the decision pipeline**,
 /// not a post-hoc filter. Concretely, for this SDK:
 ///
-/// * `attribution == false` ⇒ the SDK omits the `signals` object from `POST /v1/resolve`
-///   entirely, so there is nothing for the server to discard, and the engine
-///   links nothing to this installation: it answers `none` with a non-final `expires_in`, and a
-///   claim code or login key is not redeemed (the code stays unspent).
+/// * `attribution == false` ⇒ `resolve` gives no match. The SDK omits the device signals, a claim code and a login
+///   key from `POST /v1/resolve` entirely, so there is nothing for the server to discard (the code stays unspent),
+///   and it keeps no match on the device.
 /// * `analytics == false` ⇒ behavioural events (`session`, `conversion`, `custom`) are not
 ///   queued at all, unless the integrator opts out of that gate in ``KyberwareConfig``.
 ///
-/// The SDK never infers consent. If you do not call ``Kyberware/updateConsent(_:)``, the value from
+/// The SDK never infers consent. If you do not call ``Kyberware/setConsent(_:)``, the value from
 /// ``KyberwareConfig/consent`` is used, and its default is *denied*.
 public struct KyberwareConsent: Sendable, Hashable, Codable {
     /// The user agreed to measurement of in-app behaviour.

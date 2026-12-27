@@ -1,8 +1,9 @@
 namespace Kyberware.Crypto;
 
 /// <summary>
-/// Values of <c>signing_keys.purpose</c>. A key is bound to one purpose so that compromising the
-/// webhook key cannot be turned into the ability to mint click tokens.
+/// What a key is for. A key is bound to one purpose so that compromising the
+/// webhook key cannot be turned into the ability to mint click tokens. The table <c>signing_keys</c> has only
+/// <see cref="Webhook"/> keys.
 /// </summary>
 public static class SigningKeyPurposes
 {

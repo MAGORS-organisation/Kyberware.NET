@@ -106,15 +106,11 @@ describe('consent gates', () => {
     expect(calls).toHaveLength(0);
   });
 
-  it('deletes an id at the start that a second tab stored again after the withdrawal', async () => {
-    const first = client();
-    first.kyberware.setConsent({ attribution: true });
-    const second = client();
-    await second.kyberware.resolve();
-    first.kyberware.setConsent({ attribution: false });
-    // The second tab still has the old decision in memory.
-    await second.kyberware.resolve();
-    expect(localStorage.getItem('kyberware.install_id')).not.toBeNull();
+  it('deletes an id at the start that a second tab stored again after the withdrawal', () => {
+    client().kyberware.setConsent({ attribution: false });
+    // The SDKs of 1.0.0-a1 to 1.0.0-a3 continue with the old decision in an open tab.
+    localStorage.setItem('kyberware.install_id', WIRE.INSTALL_ID);
+    sessionStorage.setItem('kyberware.resolve', '{}');
 
     client();
 

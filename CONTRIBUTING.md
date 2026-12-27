@@ -68,6 +68,8 @@ The build treats warnings as errors, and the integration tests need Docker.
   `npm run size`.
 - **Android and iOS SDKs:** see their READMEs. Their workflows build and test them on GitHub's
   runners.
+- **Consent rules of the SDKs:** `docs/sdk-consent.md` numbers them. Each SDK tests each number in
+  `consent-rules.test.ts`, `ConsentRulesTest.kt` or `ConsentRulesTests.swift`. Change a rule in all three.
 
 Two thresholds apply to coverage:
 - `Kyberware.Domain` and `Kyberware.Crypto` keep at least 90 % line coverage.

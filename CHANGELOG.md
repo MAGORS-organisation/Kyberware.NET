@@ -53,11 +53,23 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Limits of the edge nodes and of the management API:** compare them with your traffic, also if you have only
+  one replica. With Valkey, one network and one API key now get the configured limit. Before, one replica
+  permitted it two times, and each further replica permitted it one time more. See "exact rate limits" in the
+  section Changed.
+- **Your own server that relays calls of the SDKs:** `/v1/resolve-link` now has a limit for each network, as
+  `/v1/resolve` and `/v1/events` have. Raise the three limits together. See "limits for each caller network"
+  in the section Added.
+- **Helm:** if an `extra` map of your values sets `Kyberware__RateLimits__ResolvePerNetworkPerMinute` or
+  `Kyberware__RateLimits__EventsPerNetworkPerMinute`, move the value to `control.config.rateLimits`.
+- **Your own client of the SDK routes:** send an `install_id` without white space, control characters and slashes.
+  The values `.` and `..` are not permitted either. The SDKs of Kyberware send a UUID, so they need no change.
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Your own client of `POST /v1/resolve`:** if a server or an app of yours calls this route without an SDK of
+  Kyberware, let it send the consent of the user in each request (`consent.attribution`). Without this consent, the
+  answer has no match anymore, also when one is stored. The SDKs already do this.
 
 <!-- sdk-packages -->
 
@@ -80,7 +92,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Valkey with Docker Compose:** if your `deploy/.env` has `KYBERWARE_VALKEY_CPUS=0.25`, which was the default,
+  set it to `0.5`. The edge nodes now count each visit in Valkey.
 
 <!-- bootstrap -->
 
@@ -116,11 +129,31 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Alerts:** check the ones that use the metrics `kyberware_resolve_duration` or `aspnetcore.rate_limiting`. Their
+  values change (see "exact rate limits" in the section Changed). For revoked keys, the control plane has the
+  new log events 5904 and 5905 (see the section Fixed).
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **SDKs:** update the SDKs in your apps and on your website. The ones of `1.0.0-a1` to `1.0.0-a3` continue to work with
+  this version, but only the new ones apply all [consent rules](docs/sdk-consent.md) on the device. The sections Changed
+  and Fixed have the details.
+- **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
+  consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
+  control plane already ignored them in this case.
+- **Apps that act on a match:** when the user withdraws the attribution consent and agrees again, `resolve()` gives the
+  same match one more time, now also in the Android SDK. If your app must not act two times on one match, keep a note of
+  your own. Also keep the check of `cachedLink` (Android) or `deferredLink` (iOS) before `resolve()`. A match from an
+  older SDK is stored already and has no note, and without this check the app would act on it again after the update. The
+  guides of the [Android SDK](sdk/android/README.md#use) and of the [iOS SDK](sdk/ios/README.md#use) name this case, and
+  their sample apps show it.
+- **Android apps with more than one process:** start the SDK only in the main process. Each process has its own copy of
+  the consent decision. See [Use](sdk/android/README.md#use).
+- **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
+  call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
+  `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
+- **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
+  section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
 <!-- sdk-packages -->
 
@@ -143,7 +176,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Rate limits:** `1.0.0-a3` permits a multiple of each limit again (see "exact rate limits" in the section Changed).
+  Its Compose file does not read the three new variables. If you changed these limits, set
+  `Kyberware__RateLimits__ResolvePerNetworkPerMinute` and `Kyberware__RateLimits__EventsPerNetworkPerMinute` for
+  `kyberware-control` in `docker-compose.override.yml`. With Helm, `helm rollback` needs no step. If you install the
+  old chart with your own values file, first remove `control.config.rateLimits`, because the old chart does not
+  accept it.
+- **Consent mode `off` of a domain:** `1.0.0-a3` again stores a `link_open` with a URL on this domain, without link and
+  URL, when no short link has the slug, when the domain is switched off, or when the URL has no slug.
 
 <!-- bootstrap -->
 
@@ -172,11 +212,22 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Control plane (`kyberware-control`), limits for each caller network:** the limits of the SDK routes for one
+  network (`/24` or `/48`) are in the deployment files. With Docker Compose, set
+  `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE` (600), `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE` (600), and
+  `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` (6,000). With Helm, set `control.config.rateLimits`. The value 0
+  switches a limit off. For a server that relays calls, raise the values and do not use 0: without the limit of
+  `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Consent rules of the SDKs:** [docs/sdk-consent.md](docs/sdk-consent.md) says what the SDKs store, send, and delete
+  when the user gives or withdraws a consent. The rules are the same for the three SDKs.
+  ([#61](https://github.com/MAGORS-organisation/Kyberware.NET/issues/61))
+- **Android SDK and iOS SDK:** `Kyberware.deleteLocalData()` stops the SDK and deletes everything that it keeps on the
+  device, also the installation ID. Call it when the user withdraws a consent that your app needs for this ID. In the
+  Android SDK, it has the parameter `context`.
+- **Android SDK:** `Kyberware.track()`, the name that the other SDKs have.
 
 <!-- sdk-packages -->
 
@@ -267,11 +318,80 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Edge node and control plane, exact rate limits:** with Valkey, all replicas together now permit the configured
+  number of requests. Before, each replica permitted this number, and Valkey permitted it one time more. Thus the
+  two edge nodes of the Compose file answered 1,800 requests per minute from one network, and not 600. Its one
+  control plane answered 1,200 read requests per minute for one API key, and not 600. This change applies to
+  short links, QR codes, and the management API. It also applies to abuse reports, which each replica counted for
+  itself.
+  - If many of your visitors share one address, for example behind the proxy of a company, raise
+    `Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow` (600).
+  - If a script of yours gets HTTP `429` from the management API, raise the limit of its requests:
+    `Kyberware:RateLimits:ReadPerMinute` (600) or `Kyberware:RateLimits:WritePerMinute` (120).
+  - `POST /api/v1/links` has a lower limit of its own: `Kyberware:RateLimits:LinkCreatePerMinute` (60), and in the
+    first 7 days of a tenant `Kyberware:RateLimits:NewTenantLinkCreatePerMinute` (10). If a script of yours creates
+    many short links, raise these values, or use `POST /api/v1/links/bulk` or `kyberware links import`. The bulk
+    route does not have this limit.
+  - The edge node counts each visit in Valkey. It asks for the limit and for the ban of a network at the same
+    time, so a visit does not wait for one more answer. In our measurement, a visit takes 0.04 ms more, and
+    Valkey needs about 30 % more processor time. Thus `KYBERWARE_VALKEY_CPUS` is now `0.5` by default. If your
+    `deploy/.env` has the old value `0.25`, change it.
+  - Without Valkey, each replica counts for itself, as before. When Valkey hangs, a request waits 0.5 s at most
+    for its counter. Before, a request of an SDK waited up to 5 s.
+  - The metric `kyberware_resolve_duration` does not contain the wait for the ban of a network anymore, so its
+    values can be a little smaller. The metrics `aspnetcore.rate_limiting` of ASP.NET Core show each limited
+    request as queued for a short time.
+- **Control plane (`kyberware-control`), `POST /v1/resolve-link`:** one caller network can call this route 600
+  times per minute for each tenant. Before, a client that sent a new `install_id` with each call had no limit.
+  In one minute, a network can ask for 20 different slugs that do not exist. After that, each further call of this
+  route gets HTTP `429` until the minute is over. The limits do not apply to private addresses.
+  - The `link_open` events of `POST /v1/events` count for the same 20 slugs, because an app can read the match of an
+    open with `/v1/resolve`. A slug counts once in a minute, also when many people of the network tap the same deleted
+    short link.
+  - After 20 slugs, the control plane makes no `direct_open` attribution from a `link_open` of this network until the
+    minute is over. It stores the event with its short link as usual, and the answer to the app does not change. The
+    statistics count a direct open only by its attribution, so these opens are missing there. The metric
+    `kyberware.attribution.rejected` counts each such batch with the outcome `network_rate_limited`.
+- **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
+  `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
+  exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The
+  counters `accepted` and `rejected` do not tell anymore whether a slug exists on such a domain.
+- **Control plane (`kyberware-control`), display names:** the names of API keys and link templates have the rule of
+  the names of tenants: 1 to 200 characters, without control characters. Other names get HTTP `400` with the name
+  of the field. A stored name does not change.
+- **Control plane (`kyberware-control`), `install_id`:** the SDK routes refuse an `install_id` with white space,
+  control characters or a slash, and the values `.` and `..` (HTTP `400`). An installation with such an identifier
+  could not be erased, because `DELETE /api/v1/privacy/installs/{install_id}` reads the identifier from the URL. If
+  your own client sent such identifiers, see "Erase an Old Installation ID" in `README.md`.
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Control plane (`kyberware-control`), `POST /v1/resolve`:** the answer has a stored match only when a new match is
+  permitted too. Thus a request without the attribution consent gets no match. The same is true when the tenant, or the
+  domain of the link, is in the consent mode `aggregate_only` or `off`. Before, an app got the match back after the user
+  withdrew the consent.
+  - The match stays stored until you erase the installation, and the answer is not final (`expires_in` is not zero).
+    When the user gives the consent again, the answer has the match again.
+  - The `direct_open` of a short link that opened the app is a stored match too. Thus `/v1/resolve` does not give it
+    anymore in `aggregate_only`, the default consent mode. For the screen of this link, use `resolveLink()` of the
+    Android SDK or the iOS SDK, or `POST /v1/resolve-link`. They work in each consent mode.
+  - The SDKs of `1.0.0-a1` to `1.0.0-a3` continue to work, because they know this answer. After a withdrawal, they get
+    no match from the control plane anymore. But the Android SDKs of these versions keep the match on the device. The
+    iOS SDKs keep it too when the app gives the decision only in the configuration. So update the SDK in your apps.
+- **Android SDK and iOS SDK:** without the attribution consent, `resolve()` gives no match and stores none. It also
+  sends no claim code and no login key. The log has a warning when your app gives one of them without the consent.
+- **All SDKs:** when the user withdraws the attribution consent while `resolve()` runs, it answers without a match, and
+  the SDK does not store the answer. This is also true when the user agrees again in the meantime. Before, the app or
+  the page still got the match. In the Android SDK and the iOS SDK, the same is true when the user gives the consent
+  while `resolve()` runs. Call `resolve()` again after the user agrees.
+- **Android SDK:** before `Kyberware.initialize()` and after `Kyberware.deleteLocalData()`, the SDK does not run.
+  `Kyberware.track()` and `Kyberware.flush()` then do nothing, and a callback of `resolve()` or `resolveLink()` gets the
+  exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first
+  `initialize()` of a process. After `deleteLocalData()`, it returns a link of your `linkHosts` but does not report it.
+  Before, these calls threw this exception, and could end the app. The other calls still throw it.
+- **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The SDK does not
+  write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
+  entries, correct it.
 
 <!-- sdk-packages -->
 
@@ -295,7 +415,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Android SDK and iOS SDK:** use `track()` instead of `trackEvent()` (Android), and `setConsent(_:)` instead of
+  `updateConsent(_:)` (iOS). The old names still work, but the compiler gives a warning. If your build treats warnings
+  as errors, change the name when you update the SDK.
 
 <!-- sdk-packages -->
 
@@ -324,7 +446,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **SDKs:** these names were public, but only the SDKs use them. A page or an app does not need them.
+  - **Web SDK:** `buildEventBatch`, `buildResolveRequest`, `collectSignals`, `createTraceparent`,
+    `detectChannel`, `detectOsVersion`, `detectPlatform`, `generateInstallId`, `isInAppChannel`, `MAX_EVENTS_PER_BATCH`,
+    `parseResolveResponse`, `parseRetryAfter`, `problemCodeOf`, `referrerFromSearch`, `toEventWire`, and the types whose
+    names end with `Wire`. Use `detect()` instead of `detectChannel`, `detectOsVersion`, `detectPlatform` and
+    `isInAppChannel`, and `KyberwareError.problemCode` instead of `problemCodeOf`. In the build for the script tag,
+    `Kyberware.boot` is removed.
+  - **iOS SDK:** `KyberwareClock`, `KyberwareSystemClock`, `KyberwareRandomSource`, `KyberwareSystemRandomSource`,
+    `UniversalLinkHandler`, `KyberwareUniversalLink`, `KyberwareMatchType.reachableOnIOS`, and each function of
+    `KyberwareLog` except `setSink(_:)`. `KyberwareLog.level` stays too.
 
 <!-- sdk-packages -->
 
@@ -367,11 +498,82 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- db-roles -->
 
-<!-- limits -->
+- **Control plane (`kyberware-control`), revoked keys:** after an interruption of Valkey, a replica of the control
+  plane could accept a revoked key, or a key of a suspended tenant, for up to 60 seconds
+  (`Kyberware:Identity:CredentialCacheSeconds`), and no log line said so. Now a replica drops all its cached keys
+  when it is connected to Valkey again (log event 5905). When a replica cannot tell the others about a revoked
+  key, it writes a warning (log event 5904). For this, some requests wait up to 5 seconds longer while Valkey is
+  stopped: the revocation of a key, the deletion of an app, and a change of the status of a tenant or its deletion.
+- **Control plane (`kyberware-control`), character U+0000:** a text with this character gets HTTP `400`. Before, most
+  routes answered HTTP `500`. An SDK repeats a request after `500`, so one such event could hold back all later
+  events of the installation. Now `POST /v1/events` rejects only this event and stores the others.
+  - It does the same with an event that has half of an emoji in a text. An app can make such a text when it cuts a
+    title itself. Before, the whole batch got HTTP `400`, and the SDK dropped it.
+  - It also rejects only the event that is `null`. Before, the whole batch got HTTP `500`. A batch with `null` in place
+    of its events gets HTTP `400`.
+  - In a bulk import, only the row with this character fails. Before, the import ended there.
+  - The public form for abuse reports gives the same answer for each URL. Before, it answered HTTP `500` only
+    when the reported link existed.
+- **Control plane (`kyberware-control`), long texts with an emoji:** the SDK routes cut the name of an event after 128
+  characters and the version of an app after 64. When the cut divided an emoji, the request got HTTP `500`, and no
+  event of the batch was stored. Now the cut comes before the emoji.
+- **Control plane (`kyberware-control`) and CLI client (`kyberware`), erasure of an installation:** for an identifier
+  with a slash, `DELETE /api/v1/privacy/installs/{install_id}` answered HTTP `200` with zeros, as if nothing was
+  stored. It did the same for an identifier with white space at its start or end. Now it answers HTTP `400`, and
+  `kyberware privacy erase` does not remove the white space anymore. The route and the command accept up to 512
+  characters, because a deployment can permit an `install_id` with this length. Before, they accepted 256.
+- **Edge node (`kyberware-edge`), consent form and QR code:** `POST /_dl/consent/`, with a slash at the end, had no
+  request limit. Now it has the limit of `POST /_dl/consent`. A QR code had no request limit when the path had many
+  spaces around the slug (more than 64 characters together). Now such a path gets HTTP `404`.
+- **Edge node (`kyberware-edge`), memory and latency:** an edge node kept a counter with a timer for each
+  network of the last minute. In our measurement with 2,000 visits per second from different networks, an
+  edge node needed about 600 MB of memory, and now it needs about 180 MB. The slowest 5 % of the visits took
+  more than 4 ms, and now they take about 1 ms.
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Android SDK:** when the user withdraws the attribution consent, the SDK now deletes the stored match and the install
+  referrer. Before, it kept both, and `resolve()` continued to give the match.
+- **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on
+  the device again.
+- **Android SDK and iOS SDK:**
+  - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
+    stayed for 30 days, and the install was not matched.
+  - An app that gives the consent only in the configuration kept the match and the events of an earlier start after a
+    withdrawal, and sent these events. After the user agreed, `resolve()` continued to answer without a match: for 30
+    days, or forever when the answer was final.
+  - When the storage of the device was full, the SDK could forget a withdrawal at the next start.
+- **iOS SDK:** when an app called `configure(_:)` again, a request of the first instance could store the old consent
+  decision and a match after a withdrawal. The second instance now goes on with the state of the first one, and a
+  decision that your app gives to the first one is in force in both.
+- **iOS SDK:** when iOS started an app before the first unlock after a restart of the device, the SDK could later write
+  over the stored consent decision, the match, and the waiting events. It now reads them after the unlock. Until then,
+  it permits nothing that needs a consent. The events wait until the next `configure(_:)` or the next start of the app.
+  Before, the SDK sent them with a temporary installation ID.
+- **iOS SDK:** when an app used two storage namespaces, a withdrawal of the analytics consent in the first one left its
+  waiting events on the device.
+- **iOS SDK:** `storageNamespace` cannot be `.` or `..` anymore, because these names put the files outside of the folder
+  of the SDK.
+- **iOS SDK:** an app could hang when the storage of the device was full, and the log sink of the app
+  (`KyberwareLog.setSink(_:)`) read the state of the SDK.
+- **Android SDK:** an app could hang when its logger waited for a different thread, and this thread called the SDK. An
+  app could end when its logger threw an exception that is not a `RuntimeException`, for example an `IOException`.
+- **Android SDK:** `resolve()` wrote its files on the thread of the caller, in most apps the main thread. It now writes
+  them on a background thread.
+- **Web SDK:**
+  - Some events could stay in the browser after the visitor withdrew the analytics consent, and the SDK sent them when
+    the visitor agreed again. These were the events of an earlier page, and the events of a request that failed while
+    the page was hidden. The SDK now deletes them.
+  - When the storage of the browser was full, the SDK could forget a withdrawal at the next page load.
+  - An open tab, and a page that the browser showed again from its back/forward cache, continued with the old decision.
+    They now use the decision that a different page stored.
+  - When the visitor changed only one of the two consents, the SDK could write an old decision about the other one over
+    a newer one from a different tab.
+  - A refusal now also deletes the data that a different tab stored. A withdrawal now also deletes the data when your
+    page called `destroy()` before.
+  - The SDK could send an event two times when the visitor went back to a page, and the next page had sent this event
+    already.
+- **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 <!-- sdk-packages -->
 

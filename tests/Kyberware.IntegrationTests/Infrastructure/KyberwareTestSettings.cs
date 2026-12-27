@@ -133,6 +133,9 @@ public static class KyberwareTestSettings
 
         settings["Kyberware:Abuse:UrlHausEnabled"] = "false";
 
+        // The replicas count the reports together in Valkey, and all tests use one Valkey and send no address.
+        settings["Kyberware:Abuse:ReportsPerHourPerIp"] = "1000";
+
         settings["Kyberware:RateLimits:ReadPerMinute"] = "1000000";
         settings["Kyberware:RateLimits:WritePerMinute"] = "1000000";
         settings["Kyberware:RateLimits:LinkCreatePerMinute"] = "100000";
@@ -144,6 +147,7 @@ public static class KyberwareTestSettings
         // share one network partition. A test that is about the network limit sets its own value.
         settings["Kyberware:RateLimits:ResolvePerNetworkPerMinute"] = "1000000";
         settings["Kyberware:RateLimits:EventsPerNetworkPerMinute"] = "10000000";
+        settings["Kyberware:RateLimits:LinkResolvePerNetworkPerMinute"] = "1000000";
 
         settings["Kyberware:Persistence:Fast:ApplicationName"] = "kyberware-control-tests";
         settings["Kyberware:Persistence:Fast:MinPoolSize"] = "0";

@@ -101,7 +101,7 @@ public sealed class WebhookSignatureGrammarTests
     public async Task AlgorithmHeader_NamesBothSlots()
     {
         using WebhookSigningKeys keys = new(
-            new ConfigurationSigningKeyStore(Options.Create(new CryptoOptions()), NullLogger<ConfigurationSigningKeyStore>.Instance),
+            new InMemorySigningKeyStore(),
             Options.Create(new CryptoOptions { MasterSecret = "kyberware-contract-tests-master-secret-0000000000000000" }),
             TimeProvider.System,
             NullLogger<WebhookSigningKeys>.Instance);

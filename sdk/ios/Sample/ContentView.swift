@@ -3,12 +3,20 @@ import KyberwareSDK
 
 /// A demo screen: shows where a link took the app, lets the user grant or withdraw consent,
 /// and lets them type a claim code. Nothing here is required by the SDK — it is a visible
-/// surface for the three calls that matter: `handle`, `resolve` and `updateConsent`.
+/// surface for the three calls that matter: `handle`, `resolve` and `setConsent`.
 struct ContentView: View {
     @EnvironmentObject private var router: DeepLinkRouter
-    @State private var analyticsConsent = false
-    @State private var attributionConsent = false
+    @State private var analyticsConsent: Bool
+    @State private var attributionConsent: Bool
     @State private var claimCode = ""
+
+    /// The switches start with the decision in force. `setConsent` takes both values, so a switch that shows the wrong one
+    /// would withdraw a consent that the user did not touch.
+    init() {
+        let consent = (try? Kyberware.shared)?.consent
+        _analyticsConsent = State(initialValue: consent?.analytics ?? false)
+        _attributionConsent = State(initialValue: consent?.attribution ?? false)
+    }
 
     var body: some View {
         // NavigationView rather than NavigationStack so the sample runs on the package's
@@ -72,6 +80,6 @@ struct ContentView: View {
     }
 
     private func applyConsent() {
-        (try? Kyberware.shared)?.updateConsent(KyberwareConsent(analytics: analyticsConsent, attribution: attributionConsent))
+        (try? Kyberware.shared)?.setConsent(KyberwareConsent(analytics: analyticsConsent, attribution: attributionConsent))
     }
 }
