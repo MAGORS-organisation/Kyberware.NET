@@ -35,6 +35,8 @@ compose() {
     side=$1; shift
     export POSTGRES_PASSWORD=$secret VALKEY_PASSWORD=$secret KYBERWARE_DOMAIN=localhost KYBERWARE_TLS=internal
     export KYBERWARE_MASTER_SECRET=master-$secret KYBERWARE_EDGE_SECRET=edge-$secret KYBERWARE_BOOTSTRAP_INITIAL_API_KEY=$key
+    export KYBERWARE_CONTROL_DB_USER=kyberware_control KYBERWARE_CONTROL_DB_PASSWORD=$secret
+    export KYBERWARE_EDGE_DB_USER=kyberware_edge KYBERWARE_EDGE_DB_PASSWORD=$secret
     if [ "$side" = base ]; then
       unset KYBERWARE_EDGE_IMAGE KYBERWARE_CONTROL_IMAGE # the images of the release, from its own Compose file
       export KYBERWARE_VERSION=$base KYBERWARE_NETWORK_SUBNET=172.28.16.0/24
