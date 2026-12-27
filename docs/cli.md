@@ -106,6 +106,7 @@ arch=x64
    echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc
    ```
 3. Open a new terminal.
+4. Do step 7 of the procedure above.
 
 ### Install on Windows
 
@@ -179,6 +180,8 @@ If the releases are different, a command can stop with one of these messages:
 |---|---|---|
 | `This CLI client is too old for this server.` | 5 | Install the CLI client that the message names. |
 | `This server is too old for this CLI client.` | 1 | Upgrade the server first, or install the CLI client of its release. |
+
+Some commands do not notice the difference, for example `keys create`. Thus always compare the releases.
 
 ### Uninstall
 
@@ -322,7 +325,7 @@ client does not follow a redirect.
 > **WARNING — Readable Credential:** With an `http://` address, other persons in the network can read your API key. Use
 > `https://` for each server that is not on your own computer.
 
-1. Start the command:
+1. Start the command. Without `--server`, it asks you for the address:
 
    ```sh
    kyberware login --server https://kyberware.example.com
@@ -419,10 +422,10 @@ A sign-in makes these connections. Your computer must reach the identity provide
 - **Claims:** the access token has `kyberware_tenant`, the slug or the ID of the workspace. It also has
   `kyberware_role`: `owner`, `admin`, `editor`, or `viewer`. If `sub` or `oid` is a GUID, the audit log shows it as the
   actor.
-- **Discovery:** the computers of your users must reach `<authority>/.well-known/openid-configuration`. The document
-  needs an `issuer` that is equal to the authority, an `authorization_endpoint`, and a `token_endpoint`. If it has
-  `code_challenge_methods_supported`, this list must have `S256`. A `device_authorization_endpoint` and a
-  `revocation_endpoint` (RFC 7009) are optional.
+- **Discovery:** the computers of your users must reach `<authority>/.well-known/openid-configuration`. Thus the host
+  name of a container is not sufficient. The document needs an `issuer` that is equal to the authority, an
+  `authorization_endpoint`, and a `token_endpoint`. If it has `code_challenge_methods_supported`, this list must have
+  `S256`. A `device_authorization_endpoint` and a `revocation_endpoint` (RFC 7009) are optional.
 - **Lifetime:** the lifetime of the refresh token decides how long a user stays signed in. A short lifetime of the
   access token is not a problem.
 
@@ -574,7 +577,8 @@ A session of single sign-on has the entries `<profile>.oidc` and `<profile>.oidc
 **Target audience:** Persons who manage the links, and the developers of the apps that open them
 
 Google ends Firebase Dynamic Links on January 11, 2027. After this date, each Dynamic Link answers HTTP `404`, also on a
-custom domain. `kyberware links import <file> --from firebase` makes your links again from the export of Google Takeout.
+custom domain. `kyberware links import <file> --from firebase` creates your links again from the export of Google
+Takeout.
 
 - **Custom domain:** its links keep their addresses. You point its DNS record to Kyberware after the import.
 - **`page.link` domain:** it belongs to Google, and you cannot keep it. Its links get new addresses on a domain of your
@@ -770,13 +774,14 @@ Each command accepts these options:
 |---|---|
 | `--profile <name>` | The profile for this command. |
 | `--server <url>` | The address of the server. If the profile has a credential, it must be the address of this profile. |
-| `--output table\|json\|yaml\|csv` | The [output format](#output-formats-and-scripting). The default is `table`. |
+| `--output <format>` | The [output format](#output-formats-and-scripting): `table` (the default), `json`, `yaml`, or `csv`. |
 | `--json` | The same as `--output json`. It has priority over `--output`. |
 | `--no-color` | No colors. |
 | `--verbose` | Writes each request and its status to standard error. It never shows a credential. |
 | `--yes` | Answers each question of a command with yes. |
-**WARNING — Irreversible Data Loss:** You cannot undo a command that deletes, removes, revokes, or erases an object.
-With `--yes`, such a command does not ask you first. Use `--yes` only in a script that you tested.
+
+> **WARNING — Irreversible Data Loss:** You cannot undo a command that deletes, removes, revokes, or erases an object.
+> With `--yes`, such a command does not ask you first. Use `--yes` only in a script that you tested.
 
 ### Names of Objects
 
@@ -884,7 +889,7 @@ kyberware links versions autumn
 |---|---|
 | `kyberware links rules show <link>` | Shows the routing rules of a short link. |
 | `kyberware links rules edit <link>` | Opens the rules as YAML in your [editor](#environment-variables). With `--file <path>`, it applies a YAML or JSON file without an editor. |
-| `kyberware links rules add <link> --then <web\|app-or-store\|store-only\|app-only\|block>` | Adds a rule before the default rule. `--position`, `--before`, and `--after` select a different place. |
+| `kyberware links rules add <link> --then <action>` | Adds a rule before the default rule. The action is `web`, `app-or-store`, `store-only`, `app-only`, or `block`. `--position`, `--before`, and `--after` select a different place. |
 | `kyberware links rules move <link> <rule-id> --position <n>` | Moves a rule. You can also use `--before` or `--after`. |
 | `kyberware links rules remove <link> <rule-id>` | Removes a rule. It asks first. |
 
@@ -1081,9 +1086,9 @@ A webhook sends the events of your workspace to your own HTTPS endpoint.
 | `kyberware webhooks add <url> --event <event>` | Adds a webhook for one or more events. It shows the signing secret only one time. |
 | `kyberware webhooks test <webhook>` | Sends a signed test event now, and shows the answer of the endpoint. If the endpoint does not accept it, the exit code is 5. |
 | `kyberware webhooks remove <webhook>` | Switches a webhook off. You cannot switch it on again. It asks you to type the host. |
-| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000, and `--payload` shows the body of each one. |
+| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000, `--status` selects a status, and `--payload` shows the body of each one. |
 | `kyberware webhooks deliveries replay <delivery>` | Sends a failed delivery again. A short ID finds only the newest 1,000 deliveries. |
-| `kyberware webhooks deliveries replay-dead` | Sends the deliveries again that the server gave up, at most 10,000. `--limit <n>` sets a smaller number. |
+| `kyberware webhooks deliveries replay-dead` | Sends the deliveries with the status `given-up` again, at most 10,000. `--limit <n>` sets a smaller number. |
 
 ```sh
 kyberware webhooks add https://hooks.example.com/kyberware --event attribution.created
@@ -1185,7 +1190,7 @@ The same is true for `abuse release`: without Valkey, the short link can stay in
 | Command | What it does |
 |---|---|
 | `kyberware keys list` | Shows the API keys. `--all` also shows the revoked ones. |
-| `kyberware keys create --name <name> --role <owner\|admin\|editor\|viewer>` | Creates an API key. It shows the secret only one time. |
+| `kyberware keys create --name <name> --role <role>` | Creates an API key with the role `owner`, `admin`, `editor`, or `viewer`. It shows the secret only one time. |
 | `kyberware keys revoke <key>` | Revokes an API key. It asks you to type the name. |
 
 ```sh
@@ -1212,7 +1217,7 @@ kyberware keys create --name laptop --role admin --expires-in 90d
 | `kyberware workspaces list` | Shows the workspaces of the server. `--all` also shows the deleted ones. |
 | `kyberware workspaces create <slug>` | Creates a workspace. Nobody can change the slug later, or use it again. |
 | `kyberware workspaces edit <workspace>` | Changes the name or the consent mode. `--suspend` stops the keys, the sign-ins, and the short links of a workspace, and asks first. `--activate` starts them again. |
-| `kyberware workspaces delete <workspace>` | Deletes a workspace for good. Its short links stop, and its data stays for the audit log. It asks you to type the slug. |
+| `kyberware workspaces delete <workspace>` | Deletes a workspace permanently. Its short links stop, and its data stays for the audit log. It asks you to type the slug. |
 
 Only the [instance operator](#instance-operator) can use the commands of `workspaces`.
 
@@ -1302,8 +1307,9 @@ kyberware export -o kyberware-export.zip
 - **Streams:** the data goes to standard output, and warnings and errors go to standard error. With `json`, `yaml`, and
   `csv`, all other messages also go to standard error. Thus standard output has only the data.
 - **Colors:** they are off with `--no-color`, `NO_COLOR`, or `TERM=dumb`, and when the output does not go to a terminal.
+  A long line then also stays in one piece.
 - **Times:** a table uses your time zone. CSV uses UTC, and JSON and YAML use the times of the API.
-- **Numbers:** a table shows them in a short form, for example `1,204`, `12.4%`, or `12.4 MB`.
+- **Numbers:** a table shows them for persons and not for programs, for example `1,204`, `12.4%`, or `12.4 MB`.
 - **Questions:** if you cannot undo an action, the command asks you to type the slug, the host, or a different name of
   the object. For other changes, it asks for yes or no. If you decline, nothing changes, and the exit code is 0.
 - **Questions in a script:** `--yes` answers both kinds of questions. Without a terminal and without `--yes`, a question
@@ -1363,14 +1369,29 @@ addresses. It does not complete slugs, hosts, or IDs, because it never asks the 
 **Prerequisites:** `kyberware` is in your `PATH`. Your shell is PowerShell 7, Windows PowerShell 5.1, bash 3.2, zsh 5.0,
 or fish 3.0, or a later version. `cmd.exe` has no completion.
 
-1. Load the script in this terminal:
+1. Load the script in this terminal. In PowerShell:
 
-   | Shell | Command |
-   |---|---|
-   | PowerShell | `kyberware completion powershell \| Out-String \| Invoke-Expression` |
-   | bash | `eval "$(kyberware completion bash)"` |
-   | zsh | `source <(kyberware completion zsh)` |
-   | fish | `kyberware completion fish \| source` |
+   ```powershell
+   kyberware completion powershell | Out-String | Invoke-Expression
+   ```
+
+   In bash:
+
+   ```sh
+   eval "$(kyberware completion bash)"
+   ```
+
+   In zsh:
+
+   ```sh
+   source <(kyberware completion zsh)
+   ```
+
+   In fish:
+
+   ```sh
+   kyberware completion fish | source
+   ```
 2. Type `kyberware`, a space, and `li`, and press Tab. The shell must complete the word `links`.
 3. Load the script in each new terminal. The steps for your shell are below.
 4. **Verification:** Open a new terminal, and do step 2 again.
@@ -1422,8 +1443,7 @@ it. WSL is Linux, so install the program for Linux there.
 | `Cannot reach the Kyberware server at …` | The address, the network, or the proxy is not correct. | Check `--server`, `HTTPS_PROXY`, and `NO_PROXY`. Run the command again with `--verbose`. |
 | `Cannot reach the Kyberware server at …`, with a problem of the certificate | An internal authority issued the certificate, for example Caddy with `KYBERWARE_TLS=internal`. | Add this authority to the trust store of your operating system. On Linux, you can also set `SSL_CERT_FILE`. |
 | The message says that the server redirected the request. | The CLI client does not follow a redirect. | Use the address in the message, usually with `https://`. |
-| `This CLI client is too old for this server.`, `This server is too old for this CLI client.`, or `The server does not have this operation.` | The server and the CLI client have different releases. | [Install the CLI client of the same release](#upgrade). |
-| A message says that this version of the CLI cannot read an answer, or does not know it. | The same. | The same. |
+| `This CLI client is too old for this server.`, `This server is too old for this CLI client.`, or `The server does not have this operation.` A message can also say that this version of the CLI cannot read an answer, or does not know it. | The server and the CLI client have different releases. | [Install the CLI client of the same release](#upgrade). |
 | `This server is too old for this CLI client.`, but the releases are the same. | A proxy removes the header `Kyberware-Api-Version` from the answers of the control plane. | Configure the proxy to keep this header. With `--verbose`, the CLI client shows if the header is missing. |
 | A command ends with exit code 4, although you signed in. | This session does not reach the keyring, or your role is not sufficient. | Read the message. See [Credential Stores](#credential-stores) and [Roles and Scopes](#roles-and-scopes). |
 | Single sign-on fails. | The redirect address, its port, the audience, or a claim is not correct. | Compare the settings with [What the Identity Provider Needs](#what-the-identity-provider-needs). In an SSH session, use `--no-browser` or `--device`. |
