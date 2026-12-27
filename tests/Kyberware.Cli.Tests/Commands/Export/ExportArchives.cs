@@ -23,7 +23,7 @@ internal static class ExportArchives
 
     public const string TenantId = "0193b114-8e2f-7a10-b3c4-4e7f0a31c9d2";
 
-    /// <summary>The six omission sentences of export layout 1.0, as the server writes them.</summary>
+    /// <summary>The six omission sentences of export layout 2.0, as the server writes them.</summary>
     public static readonly string[] ServerOmissions =
     [
         "api_keys.hash: the Argon2id hash of every control plane key is omitted. A key is replaced, never recovered.",
@@ -53,7 +53,7 @@ internal static class ExportArchives
     ];
 
     /// <summary>The server's layout: every entry with its rows, then the manifest that counts them.</summary>
-    public static byte[] Server(string schemaVersion = "1.0", IEnumerable<string>? omissions = null)
+    public static byte[] Server(string schemaVersion = "2.0", IEnumerable<string>? omissions = null)
     {
         List<(string Name, byte[] Data)> entries = [.. ServerRows.Select(entry => (entry.Name, Rows(entry.Rows)))];
         Dictionary<string, long> counts = ServerRows.ToDictionary(entry => entry.Name, entry => (long)entry.Rows, StringComparer.Ordinal);
@@ -70,7 +70,7 @@ internal static class ExportArchives
         Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(1, count).Select(row => string.Create(CultureInfo.InvariantCulture, $"{{\"id\":{row}}}\n"))));
 
     /// <summary>The manifest as the server writes it (snake_case, the entry names as the keys of <c>counts</c>).</summary>
-    public static JsonObject Manifest(IReadOnlyDictionary<string, long> counts, string schemaVersion = "1.0", IEnumerable<string>? omissions = null)
+    public static JsonObject Manifest(IReadOnlyDictionary<string, long> counts, string schemaVersion = "2.0", IEnumerable<string>? omissions = null)
     {
         JsonObject countObject = new();
         foreach (KeyValuePair<string, long> count in counts)
@@ -91,7 +91,7 @@ internal static class ExportArchives
     }
 
     /// <summary>The bytes of <see cref="Manifest"/>.</summary>
-    public static byte[] ManifestBytes(IReadOnlyDictionary<string, long> counts, string schemaVersion = "1.0", IEnumerable<string>? omissions = null) =>
+    public static byte[] ManifestBytes(IReadOnlyDictionary<string, long> counts, string schemaVersion = "2.0", IEnumerable<string>? omissions = null) =>
         Encoding.UTF8.GetBytes(Manifest(counts, schemaVersion, omissions).ToJsonString());
 
     /// <summary>A ZIP archive of the entries, in order, compressed as the server compresses them.</summary>

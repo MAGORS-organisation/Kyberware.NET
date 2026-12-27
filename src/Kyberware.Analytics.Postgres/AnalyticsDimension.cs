@@ -13,8 +13,8 @@ namespace Kyberware.Analytics.Postgres;
 /// <param name="RollupExpression">Grouping expression over the click rollup tables, or
 /// <see langword="null"/> when the rollups do not carry this dimension and the report must be
 /// computed from raw events.</param>
-/// <param name="NeedsLinkJoin">Whether the raw expression requires the <c>links</c> table to be
-/// joined as <c>l</c>.</param>
+/// <param name="NeedsLinkJoin">Whether both expressions require the <c>links</c> table to be joined
+/// as <c>l</c>.</param>
 public sealed record AnalyticsDimension(
     string Name,
     string RawExpression,

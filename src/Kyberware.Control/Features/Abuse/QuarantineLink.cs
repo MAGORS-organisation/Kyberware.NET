@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Security.Claims;
 
 using Kyberware.Control.Features.Shared;
@@ -39,7 +38,7 @@ public static class QuarantineLink
         ArgumentNullException.ThrowIfNull(locator);
         ArgumentNullException.ThrowIfNull(quarantine);
 
-        if (!TryParseLinkId(linkId, out long id))
+        if (!LinkId.TryParse(linkId, out long id))
         {
             return KyberwareProblemResults.NotFound("There is no link with that identifier.");
         }
@@ -91,7 +90,7 @@ public static class QuarantineLink
         ArgumentNullException.ThrowIfNull(locator);
         ArgumentNullException.ThrowIfNull(quarantine);
 
-        if (!TryParseLinkId(linkId, out long id))
+        if (!LinkId.TryParse(linkId, out long id))
         {
             return KyberwareProblemResults.NotFound("There is no link with that identifier.");
         }
@@ -152,11 +151,4 @@ public static class QuarantineLink
         failure = null;
         return true;
     }
-
-    /// <summary>Parses the route value.</summary>
-    /// <param name="linkId">The route value.</param>
-    /// <param name="id">The parsed identifier.</param>
-    /// <returns><see langword="true"/> when the value is a link identifier.</returns>
-    private static bool TryParseLinkId(string? linkId, out long id) =>
-        long.TryParse(linkId, NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0;
 }

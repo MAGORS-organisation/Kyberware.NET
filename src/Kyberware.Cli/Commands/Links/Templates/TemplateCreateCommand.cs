@@ -81,9 +81,9 @@ internal static class TemplateCreateCommand
         };
 
         KyberwareApiClient api = await TemplateCommands.ConnectAsync(context, cancellationToken);
-        LinkTemplateResponse created = await api.SendAsync<LinkTemplateRequest, LinkTemplateResponse>(
+        CampaignResponse created = await api.SendAsync<CreateCampaignRequest, CampaignResponse>(
             HttpMethod.Post,
-            LinkApi.Templates,
+            LinkApi.Campaigns,
             builder.BuildNew(),
             IdempotencyKeys.New(),
             cancellationToken);

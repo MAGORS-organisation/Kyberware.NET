@@ -48,11 +48,11 @@ internal static class TemplateGetCommand
 
     /// <summary>
     /// Writes a template: a label/value block and the <c>Routing</c> section in a table, the
-    /// <see cref="LinkTemplateResponse"/> in JSON and YAML, one row with the list columns in CSV.
+    /// <see cref="CampaignResponse"/> in JSON and YAML, one row with the list columns in CSV.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="template">The template.</param>
-    public static void Write(CliContext context, LinkTemplateResponse template)
+    public static void Write(CliContext context, CampaignResponse template)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(template);
@@ -83,7 +83,7 @@ internal static class TemplateGetCommand
     /// <param name="template">The template.</param>
     /// <param name="zone">The time zone the creation time is shown in.</param>
     /// <returns>The rows; an absent value is <see langword="null"/>.</returns>
-    public static IReadOnlyList<(string Label, string? Value)> DetailRows(LinkTemplateResponse template, TimeZoneInfo zone)
+    public static IReadOnlyList<(string Label, string? Value)> DetailRows(CampaignResponse template, TimeZoneInfo zone)
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(zone);
@@ -109,7 +109,7 @@ internal static class TemplateGetCommand
     private static async Task<int> RunAsync(CliContext context, string? reference, CancellationToken cancellationToken)
     {
         KyberwareApiClient api = await TemplateCommands.ConnectAsync(context, cancellationToken);
-        LinkTemplateResponse template = await new TemplateResolver(api).ResolveAsync(reference ?? string.Empty, cancellationToken);
+        CampaignResponse template = await new TemplateResolver(api).ResolveAsync(reference ?? string.Empty, cancellationToken);
         Write(context, template);
         return ExitCodes.Success;
     }

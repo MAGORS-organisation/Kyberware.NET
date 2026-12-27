@@ -235,6 +235,6 @@ public sealed record LoginHintResponseDto
     /// <summary>Whether consent permitted storing the hint for S2 attribution.</summary>
     public required bool Accepted { get; init; }
 
-    /// <summary>Expiry instant in UTC (or current timestamp when declined by consent).</summary>
-    public required DateTimeOffset ExpiresAt { get; init; }
+    /// <summary>When the hint stops to count, in UTC. Absent when <c>accepted</c> is <c>false</c>.</summary>
+    public DateTimeOffset? ExpiresAt { get; init; }
 }

@@ -325,7 +325,8 @@ public static class RoutingRuleValidator
         && when.Language is not { Length: > 0 }
         && when.Channel is not { Length: > 0 }
         && when.TimeWindow is not { HasConstraint: true }
-        && when.Ab is not { Length: > 0 };
+        && when.Ab is not { Length: > 0 }
+        && when.Unknown is not { Count: > 0 };
 
     /// <summary>
     /// Checks each entry of a list-valued condition. The engine trims an entry and ignores its case, so
@@ -567,7 +568,7 @@ public static class RoutingRuleValidator
             {
                 errors.Add(new RoutingValidationError(
                     RulePath(index, FormattableString.Invariant($".when.ab[{v}].variant")),
-                    "The variant name is required; it is reported in analytics."));
+                    "The variant name is required; a simulation names the variant that was selected."));
             }
             else if (!seenVariants.Add(variant.Variant.Trim()))
             {

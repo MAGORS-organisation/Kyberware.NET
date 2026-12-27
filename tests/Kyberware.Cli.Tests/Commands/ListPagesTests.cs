@@ -55,7 +55,7 @@ public sealed class ListPagesTests
             "The oldest note",
             cli => cli.Answer(WorkspaceFixtures.LinksPath, HttpStatusCode.OK, LinkFixtures.Page(LinkFixtures.LinkObject()))),
         ["links templates list"] = new(
-            "/api/v1/links/templates",
+            "/api/v1/campaigns",
             [LinkFixtures.TemplateObject(), LinkFixtures.TemplateObject("Second", SecondTemplateId)],
             "Second"),
         ["webhooks list"] = new(
@@ -282,7 +282,7 @@ public sealed class ListPagesTests
             ["version"] = number,
             ["changed_at"] = "2026-11-2" + (char)('0' + number) + "T09:30:00+00:00",
             ["change_note"] = note,
-            ["snapshot"] = new JsonObject(),
+            ["snapshot"] = LinkFixtures.LinkObject(version: number),
         };
 
     /// <summary>A command that shows a list.</summary>

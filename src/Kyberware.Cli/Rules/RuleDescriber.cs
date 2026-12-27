@@ -132,6 +132,9 @@ internal static class RuleDescriber
                 variants.Select(variant => string.Create(CultureInfo.InvariantCulture, $"{variant.Variant} {variant.Percent}%"))));
         }
 
+        // Only a later release knows such a condition. Without it here, the rule would look as if it matched more clients.
+        AddList(parts, "unknown condition", when.Unknown?.Keys.ToArray());
+
         return parts.Count == 0 ? "every client" : string.Join(Separator, parts);
     }
 

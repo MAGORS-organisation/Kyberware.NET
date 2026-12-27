@@ -32,14 +32,14 @@ public static class AuditActions
     /// </summary>
     public const string LinkBulkImported = "link.bulk_imported";
 
-    /// <summary>A link template was created.</summary>
-    public const string TemplateCreated = "template.created";
+    /// <summary>A campaign was created. Until <c>1.0.0-a3</c>, the name was <c>template.created</c>.</summary>
+    public const string CampaignCreated = "campaign.created";
 
-    /// <summary>A link template was edited.</summary>
-    public const string TemplateUpdated = "template.updated";
+    /// <summary>A campaign was edited. Until <c>1.0.0-a3</c>, the name was <c>template.updated</c>.</summary>
+    public const string CampaignUpdated = "campaign.updated";
 
-    /// <summary>A link template was deleted.</summary>
-    public const string TemplateDeleted = "template.deleted";
+    /// <summary>A campaign was deleted. Until <c>1.0.0-a3</c>, the name was <c>template.deleted</c>.</summary>
+    public const string CampaignDeleted = "campaign.deleted";
 
     /// <summary>A domain was registered.</summary>
     public const string DomainCreated = "domain.created";
@@ -95,8 +95,8 @@ public static class AuditActions
     /// <summary>Subject kind of a link.</summary>
     public const string LinkSubject = "link";
 
-    /// <summary>Subject kind of a link template, which is stored as a campaign.</summary>
-    public const string TemplateSubject = "template";
+    /// <summary>Subject kind of a campaign. Until <c>1.0.0-a3</c>, it was <c>template</c>.</summary>
+    public const string CampaignSubject = "campaign";
 
     /// <summary>Subject kind of a domain.</summary>
     public const string DomainSubject = "domain";
@@ -189,6 +189,19 @@ internal static class AdministrativeAudit
             SubjectId = subjectId,
             Metadata = Render(metadata),
         };
+
+    /// <summary>Lists the members that a <c>PATCH</c> names, for the member <c>fields</c> of its entry.</summary>
+    /// <typeparam name="T">The type of the body.</typeparam>
+    /// <param name="request">The body. A member that it clears is one of them.</param>
+    /// <returns>The names with a comma between them, and never a value.</returns>
+    /// <remarks>
+    /// Names only. The audit trail records that the target URL changed, not what it changed to: keeping the
+    /// trail free of payload keeps it small enough to retain for years. The old target URL is in the link
+    /// revision, which is where a forensic question belongs. A consent mode has no revision, so the entry of a
+    /// domain or of a tenant has its old and its new value too.
+    /// </remarks>
+    internal static string Fields<T>(T request)
+        where T : class => string.Join(',', Change.GivenMembers(request));
 
     /// <summary>Renders the metadata document.</summary>
     /// <param name="metadata">The entries, or <see langword="null"/>.</param>

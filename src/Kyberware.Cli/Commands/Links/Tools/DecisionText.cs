@@ -9,8 +9,8 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 /// shows it, and whether the client ends up at the web URL.
 /// </summary>
 /// <remarks>
-/// The response fills <see cref="SimulateResponse.Url"/> for every decision except a block and no
-/// match, so the URL alone does not prove the client goes there. A store decision on a platform
+/// The response has <see cref="SimulateResponse.Url"/> for every decision whose rule or link has a web
+/// URL, so the URL alone does not prove the client goes there. A store decision on a platform
 /// without a store is reported as <c>web</c> with a store URL: the edge redirects to the store page.
 /// </remarks>
 internal static class DecisionText
@@ -35,7 +35,9 @@ internal static class DecisionText
                 ? "interstitial page (200): open the app, otherwise the web URL"
                 : "interstitial page (200): open the app, otherwise the store",
             DecisionNames.Blocked => "blocked: the edge answers 410 Gone",
-            DecisionNames.NotFound => "not found (404)",
+            DecisionNames.NotFound => string.IsNullOrWhiteSpace(result.MatchedRuleId)
+                ? "not found (404)"
+                : "not found (404): the rule that matched has no URL to send the client to",
             _ => result.Decision,
         };
     }

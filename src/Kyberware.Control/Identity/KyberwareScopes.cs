@@ -18,10 +18,10 @@ namespace Kyberware.Control.Identity;
 /// </remarks>
 public static class KyberwareScopes
 {
-    /// <summary>Read links, their revisions and their templates.</summary>
+    /// <summary>Read links, their revisions and the campaigns.</summary>
     public const string LinksRead = "links:read";
 
-    /// <summary>Create, edit, archive and delete links.</summary>
+    /// <summary>Create, edit, archive and delete links, and issue claim codes.</summary>
     public const string LinksWrite = "links:write";
 
     /// <summary>Read domains and their verification history.</summary>

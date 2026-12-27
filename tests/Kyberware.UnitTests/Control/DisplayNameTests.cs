@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Kyberware.UnitTests.Control;
 
-/// <summary>One rule for the names of tenants, API keys and link templates.</summary>
+/// <summary>One rule for the names of tenants, API keys and campaigns.</summary>
 public sealed class DisplayNameTests
 {
     [Theory]

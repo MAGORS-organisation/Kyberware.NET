@@ -115,8 +115,9 @@ internal static class StatsExportCommand
         WriteNotices(notices, request, plan, filter, zone);
 
         bool csv = request.Format == StatsExportNames.Csv;
-        await using ApiDownload download = await OpenAsync(api, Query(request, plan, filter), csv ? CsvMediaType : ParquetMediaType, cancellationToken);
-        if (!string.Equals(download.MediaType, csv ? CsvMediaType : ParquetMediaType, StringComparison.OrdinalIgnoreCase))
+        string mediaType = csv ? CsvMediaType : ParquetMediaType;
+        await using ApiDownload download = await OpenAsync(api, Query(request, plan, filter), mediaType, cancellationToken);
+        if (!string.Equals(download.MediaType, mediaType, StringComparison.OrdinalIgnoreCase))
         {
             throw new CliException(
                 csv ? "The server did not answer with a CSV file." : "The server did not answer with a Parquet file.",
@@ -250,7 +251,7 @@ internal static class StatsExportCommand
 
     /// <summary>
     /// The notes before the request: counted in whole UTC days, an old period too short for days, an export that
-    /// ends at the start of today, and for the time series the reach of <c>--country</c> and <c>--platform</c>, for
+    /// ends at the start of today, and for the time series what <c>--country</c>, <c>--link</c> and <c>--template</c> can miss, for
     /// the breakdown what the raw retention leaves out. The CLI does not read the file, so nothing is said about
     /// its rows.
     /// </summary>
@@ -288,9 +289,9 @@ internal static class StatsExportCommand
                 notices.Warning(StatsNotices.CountryOldClicks);
             }
 
-            if (filter.Platform is not null && filter.Country is null)
+            if (filter.LinkId is not null || filter.CampaignId is not null)
             {
-                notices.Warning(StatsNotices.PlatformConversions);
+                notices.Warning(StatsNotices.LinkOldConversions);
             }
         }
         else if (request.Dimension is { } dimension)
@@ -335,18 +336,19 @@ internal static class StatsExportCommand
     /// <summary>Sends the export request and maps its refusals.</summary>
     /// <param name="api">The API client.</param>
     /// <param name="query">The query parameters.</param>
-    /// <param name="accept">The media type asked for.</param>
+    /// <param name="mediaType">The media type of the file.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The download, which the caller disposes.</returns>
     private static async Task<ApiDownload> OpenAsync(
         KyberwareApiClient api,
         Dictionary<string, string?> query,
-        string accept,
+        string mediaType,
         CancellationToken cancellationToken)
     {
         try
         {
-            return await ApiDownload.GetAsync(api, AnalyticsApi.Export, query, accept, cancellationToken);
+            // The type of an error too: without it, 1.0.0-a3 leaves the trace_id out, and nothing says that the server is too old.
+            return await ApiDownload.GetAsync(api, AnalyticsApi.Export, query, mediaType + ", application/problem+json", cancellationToken);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {

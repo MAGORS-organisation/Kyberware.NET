@@ -666,7 +666,7 @@ internal sealed class LinkImportCommand
     /// <returns>A task that completes when every row is valid or invalid.</returns>
     private static async Task CheckAsync(List<ImportRow> rows, TemplateResolver templates, CancellationToken cancellationToken)
     {
-        Dictionary<Guid, (LinkTemplateResponse? Template, string? Problem)> templateCache = new();
+        Dictionary<Guid, (CampaignResponse? Template, string? Problem)> templateCache = new();
         foreach (ImportRow row in rows)
         {
             if (!row.IsPending || row.Link is not { } link)
@@ -680,10 +680,10 @@ internal sealed class LinkImportCommand
                 continue;
             }
 
-            LinkTemplateResponse? template = null;
+            CampaignResponse? template = null;
             if (request.CampaignId is Guid campaignId)
             {
-                if (!templateCache.TryGetValue(campaignId, out (LinkTemplateResponse? Template, string? Problem) found))
+                if (!templateCache.TryGetValue(campaignId, out (CampaignResponse? Template, string? Problem) found))
                 {
                     found = await ReadTemplateAsync(templates, campaignId, cancellationToken);
                     templateCache[campaignId] = found;
@@ -718,7 +718,7 @@ internal sealed class LinkImportCommand
     /// <param name="id">The template id.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The template, or the problem when there is no such template.</returns>
-    private static async Task<(LinkTemplateResponse? Template, string? Problem)> ReadTemplateAsync(
+    private static async Task<(CampaignResponse? Template, string? Problem)> ReadTemplateAsync(
         TemplateResolver templates,
         Guid id,
         CancellationToken cancellationToken)
@@ -743,7 +743,7 @@ internal sealed class LinkImportCommand
     /// <param name="request">The link.</param>
     /// <param name="template">Its template, or <see langword="null"/>.</param>
     /// <returns>The first problem, or <see langword="null"/> when the row is valid.</returns>
-    private static string? CheckRequest(CreateLinkRequest request, LinkTemplateResponse? template)
+    private static string? CheckRequest(CreateLinkRequest request, CampaignResponse? template)
     {
         if (!string.IsNullOrWhiteSpace(request.Slug))
         {

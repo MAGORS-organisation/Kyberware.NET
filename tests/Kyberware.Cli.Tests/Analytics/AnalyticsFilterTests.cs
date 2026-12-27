@@ -67,19 +67,11 @@ public sealed class AnalyticsFilterTests
     }
 
     [Fact]
-    public void The_totals_say_how_far_country_and_platform_reach()
+    public void The_totals_say_how_far_the_country_reaches()
     {
         Assert.Equal(
-            "link go.example.com/autumn · template Autumn sale · country SK (clicks only) · platform ios (not conversions) · bots included",
+            "link go.example.com/autumn · template Autumn sale · country SK (clicks only) · platform ios · bots included",
             Everything.Describe(FilterReach.Totals));
-    }
-
-    [Fact]
-    public void The_totals_take_the_platform_note_of_the_caller()
-    {
-        Assert.Equal(
-            "platform ios (conversions: by install) · bots excluded",
-            new AnalyticsFilter(null, null, null, "ios", IncludeBots: false).Describe(FilterReach.Totals, "(conversions: by install)"));
     }
 
     [Fact]
@@ -88,9 +80,6 @@ public sealed class AnalyticsFilterTests
         Assert.Equal(
             "link go.example.com/autumn · template Autumn sale · country SK · platform ios · bots included",
             Everything.Describe(FilterReach.Clicks));
-        Assert.Equal(
-            "platform ios · bots excluded",
-            new AnalyticsFilter(null, null, null, "ios", IncludeBots: false).Describe(FilterReach.Clicks, "(conversions: by install)"));
     }
 
     [Fact]

@@ -41,7 +41,7 @@ public static class UpdateLink
         ArgumentNullException.ThrowIfNull(presenter);
         ArgumentNullException.ThrowIfNull(cache);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -61,7 +61,7 @@ public static class UpdateLink
                 {
                     ["slug"] = stored.Slug,
                     ["version"] = stored.Version.ToString(CultureInfo.InvariantCulture),
-                    ["fields"] = ChangedFields(request),
+                    ["fields"] = AdministrativeAudit.Fields(request),
                 }),
             cancellationToken);
 
@@ -99,7 +99,7 @@ public static class UpdateLink
         ArgumentNullException.ThrowIfNull(presenter);
         ArgumentNullException.ThrowIfNull(cache);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -108,7 +108,7 @@ public static class UpdateLink
 
         UpdateLinkRequest request = new()
         {
-            IsActive = false,
+            IsActive = Change.To(false),
             ChangeNote = "Archived through the control plane.",
         };
 
@@ -158,7 +158,7 @@ public static class UpdateLink
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -221,104 +221,4 @@ public static class UpdateLink
             AuditActions.LinkSubject,
             link.Id.ToString(CultureInfo.InvariantCulture),
             new Dictionary<string, string>(StringComparer.Ordinal) { ["slug"] = link.Slug });
-
-    /// <summary>
-    /// Lists which fields the change touched, for the audit entry.
-    /// </summary>
-    /// <param name="request">The change.</param>
-    /// <returns>A comma separated list of field names, never a value.</returns>
-    /// <remarks>
-    /// Names only. The audit trail records that the target URL changed, not what it changed to: the
-    /// old value is in the link revision, which is where a forensic question belongs, and keeping the
-    /// trail free of payload keeps it small enough to retain for years.
-    /// </remarks>
-    private static string ChangedFields(UpdateLinkRequest request)
-    {
-        List<string> fields = [];
-
-        if (request.Title is not null)
-        {
-            fields.Add("title");
-        }
-
-        if (request.Description is not null)
-        {
-            fields.Add("description");
-        }
-
-        if (request.TargetUrl is not null)
-        {
-            fields.Add("target_url");
-        }
-
-        if (request.DeeplinkPath is not null)
-        {
-            fields.Add("deeplink_path");
-        }
-
-        if (request.RoutingRules is not null)
-        {
-            fields.Add("routing_rules");
-        }
-
-        if (request.Og is not null)
-        {
-            fields.Add("og");
-        }
-
-        if (request.Utm is not null)
-        {
-            fields.Add("utm");
-        }
-
-        if (request.CampaignId is not null)
-        {
-            fields.Add("campaign_id");
-        }
-
-        if (request.Tags is not null)
-        {
-            fields.Add("tags");
-        }
-
-        if (request.StartsAt is not null)
-        {
-            fields.Add("starts_at");
-        }
-
-        if (request.ExpiresAt is not null)
-        {
-            fields.Add("expires_at");
-        }
-
-        if (request.ExpiredUrl is not null)
-        {
-            fields.Add("expired_url");
-        }
-
-        if (request.IsActive is not null)
-        {
-            fields.Add("is_active");
-        }
-
-        return string.Join(',', fields);
-    }
-}
-
-/// <summary>
-/// Parses the identifier segment of a link route.
-/// </summary>
-/// <remarks>
-/// A link identifier is a 64 bit Snowflake and travels as text, because JSON numbers above 2^53 are
-/// not safe in every client. A value that is not a number is not an error: it is an identifier that
-/// does not exist, and it gets the same 404 as one that does not exist.
-/// </remarks>
-internal static class LinkRoute
-{
-    /// <summary>Reads a link identifier from a route segment.</summary>
-    /// <param name="value">The segment.</param>
-    /// <param name="id">The identifier.</param>
-    /// <returns><see langword="true"/> when the segment is a link identifier.</returns>
-    internal static bool TryParseId(string? value, out long id) =>
-        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out id);
 }

@@ -13,7 +13,7 @@ namespace Kyberware.Cli.Tests.Analytics;
 
 public sealed class AnalyticsOptionsTests
 {
-    private const string TemplatesPath = "/api/v1/links/templates";
+    private const string TemplatesPath = "/api/v1/campaigns";
 
     [Fact]
     public void The_filters_are_read_and_checked_without_a_server_or_a_profile()

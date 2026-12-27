@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Kyberware.Cli.Rules;
 using Kyberware.Domain.Routing;
+using Kyberware.Domain.Serialization;
 
 namespace Kyberware.Cli.Tests.Rules;
 
@@ -56,6 +57,21 @@ public sealed class RulesYamlWriteTests
 
         Assert.StartsWith("# first\n# second\xFFFD\n# third\n# fourth\nrules:\n", text, StringComparison.Ordinal);
         Assert.Single(RuleSamples.ReadValid(text));
+    }
+
+    [Fact]
+    public void A_condition_that_this_client_does_not_know_is_in_the_text_and_the_user_must_remove_it()
+    {
+        // Without it in the text, the client would remove it from the link, and nobody would notice.
+        RoutingRule[] rules =
+            [RuleSamples.Web("rain", JsonSerializer.Deserialize<RuleCondition>("""{"weather":["rain"]}""", KyberwareJson.Default)!), RuleSamples.Default()];
+
+        string text = RulesYaml.Write(rules, []);
+        RuleProblem problem = Assert.Single(RulesYaml.Read(text).Problems);
+
+        Assert.Contains("    when:\n      weather:\n        - rain\n", text, StringComparison.Ordinal);
+        Assert.Equal("rules[0].when.weather", problem.Path);
+        Assert.Equal(4, problem.Line);
     }
 
     [Fact]

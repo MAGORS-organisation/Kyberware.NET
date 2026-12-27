@@ -111,7 +111,7 @@ internal static class DomainOperations
                 _ = await api.SendAsync<UpdateDomainRequest, DomainResponse>(
                     HttpMethod.Patch,
                     DomainApi.Domain(domain.Id),
-                    new UpdateDomainRequest { IsDefault = false },
+                    new UpdateDomainRequest { IsDefault = Change.To(false) },
                     IdempotencyKeys.New(),
                     cancellationToken);
                 cleared.Add(domain.Host);

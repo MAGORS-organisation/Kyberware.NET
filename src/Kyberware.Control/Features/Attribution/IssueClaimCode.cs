@@ -20,6 +20,9 @@ public enum ClaimCodeIssueStatus
 
     /// <summary>The consent mode does not allow this click to be linked to an installation.</summary>
     ForbiddenByConsentMode = 3,
+
+    /// <summary>The text is no click identifier of this installation.</summary>
+    ClickIdInvalid = 4,
 }
 
 /// <summary>The outcome of a request for a claim code.</summary>
@@ -29,13 +32,18 @@ public enum ClaimCodeIssueStatus
 public readonly record struct ClaimCodeIssueOutcome(ClaimCodeIssueStatus Status, ClaimCodeResponse? Response);
 
 /// <summary>
-/// <c>POST /v1/claim-codes</c> — exchanges a click identifier for a claim code outside the interstitial.
+/// <c>POST /api/v1/claim-codes</c> — exchanges a click identifier for a claim code outside the interstitial.
 /// </summary>
 /// <remarks>
 /// <para>
 /// A claim code stores the click identifier, so this is linking and needs the consent mode <c>full</c>, exactly as a
 /// login hint and a match do. The rule about the domain is theirs too: the domain of the clicked link decides, and
 /// when that link is not known or not found, the strictest domain of the tenant.
+/// </para>
+/// <para>
+/// An identifier that the codec refuses is not from an edge node of this installation, for example because of a typing error. It
+/// gets no code: the app that redeems the code would get a match with full confidence and without a link. A click that is only
+/// not stored yet gets one, because the edge node stores a click shortly after the redirect.
 /// </para>
 /// <para>
 /// The request has no consent of the visitor, and it needs none. The edge puts the click identifier into a URL only
@@ -94,7 +102,9 @@ public sealed class IssueClaimCode
     /// <summary>Issues a code, unless the consent mode forbids it.</summary>
     /// <param name="tenantId">The tenant of the authenticated caller.</param>
     /// <param name="clickId">The click identifier as received.</param>
-    /// <param name="linkId">The link that the caller names, if any. It counts only while the click is not stored.</param>
+    /// <param name="linkId">
+    /// The link that the caller names, if any. The tenant must have it, but it counts only while the click is not stored.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The code, or why there is none.</returns>
     public async Task<ClaimCodeIssueOutcome> ExecuteAsync(
@@ -105,6 +115,11 @@ public sealed class IssueClaimCode
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(clickId);
 
+        if (!_clickIds.TryDecode(clickId, out DateTimeOffset clickedAt, out _))
+        {
+            return new ClaimCodeIssueOutcome(ClaimCodeIssueStatus.ClickIdInvalid, Response: null);
+        }
+
         AttributedLink? link = linkId is long named ? await _store.FindLinkAsync(named, cancellationToken) : null;
 
         if (linkId is not null && link is null)
@@ -112,23 +127,19 @@ public sealed class IssueClaimCode
             return new ClaimCodeIssueOutcome(ClaimCodeIssueStatus.LinkNotFound, Response: null);
         }
 
-        // An identifier that does not decode has no time to search at, so it counts as a click that is not stored.
-        if (_clickIds.TryDecode(clickId, out DateTimeOffset clickedAt, out _))
+        TimeSpan half = TimeSpan.FromMinutes(_options.ClickWindowMinutes);
+        ClickRecord? click = await _clicks.FindByClickIdAsync(clickId, clickedAt - half, clickedAt + half, cancellationToken);
+
+        if (click is not null && click.TenantId != tenantId)
         {
-            TimeSpan half = TimeSpan.FromMinutes(_options.ClickWindowMinutes);
-            ClickRecord? click = await _clicks.FindByClickIdAsync(clickId, clickedAt - half, clickedAt + half, cancellationToken);
+            return new ClaimCodeIssueOutcome(ClaimCodeIssueStatus.ClickNotFound, Response: null);
+        }
 
-            if (click is not null && click.TenantId != tenantId)
-            {
-                return new ClaimCodeIssueOutcome(ClaimCodeIssueStatus.ClickNotFound, Response: null);
-            }
-
-            // The stored click knows its link. The caller can leave the link out or name a wrong one.
-            if (click is not null && click.LinkId != linkId)
-            {
-                linkId = click.LinkId;
-                link = await _store.FindLinkAsync(click.LinkId, cancellationToken);
-            }
+        // The stored click knows its link. The caller can leave the link out or name a wrong one.
+        if (click is not null && click.LinkId != linkId)
+        {
+            linkId = click.LinkId;
+            link = await _store.FindLinkAsync(click.LinkId, cancellationToken);
         }
 
         ConsentMode tenantMode = await _store.GetTenantConsentModeAsync(tenantId, cancellationToken);

@@ -23,7 +23,7 @@ public sealed class ExportArchiveCheckTests
         Assert.Equal(
             ExportArchives.ServerRows.Select(entry => (entry.Name, (long)entry.Rows)).ToArray(),
             archive.Entries.Select(entry => (entry.Name, entry.Rows)).ToArray());
-        Assert.Equal("1.0", archive.Manifest.SchemaVersion);
+        Assert.Equal("2.0", archive.Manifest.SchemaVersion);
         Assert.Equal("acme", archive.Manifest.TenantSlug);
         Assert.Equal(Guid.Parse(ExportArchives.TenantId), archive.Manifest.TenantId);
         Assert.Equal(1204L, archive.Manifest.Counts["links.ndjson"]);
@@ -161,11 +161,11 @@ public sealed class ExportArchiveCheckTests
     public async Task Another_layout_is_checked_all_the_same()
     {
         using ScratchDirectory scratch = new();
-        string path = Write(scratch, ExportArchives.Server(schemaVersion: "2.0"));
+        string path = Write(scratch, ExportArchives.Server(schemaVersion: "3.0"));
 
         ExportArchive archive = await ExportArchiveCheck.RunAsync(path, null, TestContext.Current.CancellationToken);
 
-        Assert.Equal("2.0", archive.Manifest.SchemaVersion);
+        Assert.Equal("3.0", archive.Manifest.SchemaVersion);
         Assert.Equal(11, archive.Entries.Count);
     }
 
@@ -174,7 +174,7 @@ public sealed class ExportArchiveCheckTests
     {
         using ScratchDirectory scratch = new();
         byte[] manifest = Encoding.UTF8.GetBytes(
-            "{\"schema_version\":\"1.0\",\"tenant_id\":\"" + ExportArchives.TenantId + "\",\"tenant_slug\":\"acme\","
+            "{\"schema_version\":\"2.0\",\"tenant_id\":\"" + ExportArchives.TenantId + "\",\"tenant_slug\":\"acme\","
                 + "\"generated_at\":\"2026-12-05T17:12:03+00:00\",\"producer\":\"Kyberware\",\"counts\":null,\"omissions\":[]}");
         string path = Write(scratch, ExportArchives.Zip([("links.ndjson", ExportArchives.Rows(1)), ("manifest.json", manifest)]));
 

@@ -47,7 +47,7 @@ public sealed class TemplateGetTests
             cli.DetailValue("Open Graph"));
         Assert.Equal("2026-11-10 10:00", cli.DetailValue("Created"));
 
-        LinkTemplateResponse template = Read(full);
+        CampaignResponse template = Read(full);
         string[] routing = ["", "Routing", .. RuleDescriber.Describe(template.RoutingRules).Select(line => "  " + line)];
         Assert.Equal(routing, cli.StdoutLines[^routing.Length..]);
         Assert.Equal("  1. platform ios → app or store " + TemplateTestData.IosStore, cli.StdoutLines[^2]);
@@ -271,6 +271,6 @@ public sealed class TemplateGetTests
         Assert.Equal(path, request.Uri.AbsolutePath);
     }
 
-    private static LinkTemplateResponse Read(JsonObject template) =>
-        JsonSerializer.Deserialize<LinkTemplateResponse>(template.ToJsonString(), KyberwareJson.Default)!;
+    private static CampaignResponse Read(JsonObject template) =>
+        JsonSerializer.Deserialize<CampaignResponse>(template.ToJsonString(), KyberwareJson.Default)!;
 }

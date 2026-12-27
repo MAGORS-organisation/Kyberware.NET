@@ -156,25 +156,10 @@ internal sealed class DomainEditCommand
         }
 
         bool otherDefaults = all.Any(other => other.Id != domain.Id && other.IsDefault);
-        bool? isDefault = null;
-        if (makeDefault && !domain.IsDefault)
-        {
-            isDefault = true;
-        }
-        else if (noDefault && domain.IsDefault)
-        {
-            isDefault = false;
-        }
-
-        bool? isActive = null;
-        if (activate && !domain.IsActive)
-        {
-            isActive = true;
-        }
-        else if (deactivate && domain.IsActive)
-        {
-            isActive = false;
-        }
+        bool stopsDefault = noDefault && domain.IsDefault;
+        bool switchesOff = deactivate && domain.IsActive;
+        Change<bool> isDefault = makeDefault && !domain.IsDefault ? Change.To(true) : stopsDefault ? Change.To(false) : default;
+        Change<bool> isActive = activate && !domain.IsActive ? Change.To(true) : switchesOff ? Change.To(false) : default;
 
         string currentConsent = (domain.ConsentModeOverride ?? string.Empty).Trim().ToLowerInvariant();
         string? consent = consentMode is not null && !string.Equals(consentMode, currentConsent, StringComparison.Ordinal)
@@ -186,10 +171,10 @@ internal sealed class DomainEditCommand
         {
             IsDefault = isDefault,
             IsActive = isActive,
-            ConsentModeOverride = consent,
-            DefaultOg = defaultOg,
+            ConsentModeOverride = Change.IfNotNull(consent),
+            DefaultOg = Change.IfNotNull(defaultOg),
         };
-        bool send = isDefault is not null || isActive is not null || consent is not null || defaultOg is not null;
+        bool send = isDefault.IsGiven || isActive.IsGiven || consent is not null || defaultOg is not null;
 
         if (!send && !clearOthers)
         {
@@ -198,7 +183,7 @@ internal sealed class DomainEditCommand
             return ExitCodes.Success;
         }
 
-        if (isActive == false && !await ConfirmSwitchOffAsync(context, domain, pending, cancellationToken))
+        if (switchesOff && !await ConfirmSwitchOffAsync(context, domain, pending, cancellationToken))
         {
             context.Output.Info("Domain " + host + " was not changed.");
             DomainColumns.WriteDocument(context.Output, domain);
@@ -232,7 +217,7 @@ internal sealed class DomainEditCommand
             context.Output.Warning("The default Open Graph values were replaced; values you did not name are now empty.");
         }
 
-        if (isActive == false)
+        if (switchesOff)
         {
             context.Output.Warning(pending
                 ? "Links on " + host + " now answer 404 until `kyberware domains verify " + host + "` succeeds."
@@ -240,7 +225,7 @@ internal sealed class DomainEditCommand
                     + " --activate`.");
         }
 
-        if (isDefault == false && all.Count >= 2 && !otherDefaults)
+        if (stopsDefault && all.Count >= 2 && !otherDefaults)
         {
             context.Output.Warning("No domain is the default now, so `kyberware links create` needs --domain.");
         }
@@ -311,22 +296,22 @@ internal sealed class DomainEditCommand
     private static List<string> ChangedNames(UpdateDomainRequest request)
     {
         List<string> names = [];
-        if (request.IsDefault is not null)
+        if (request.IsDefault.IsGiven)
         {
             names.Add(DefaultChange);
         }
 
-        if (request.IsActive is not null)
+        if (request.IsActive.IsGiven)
         {
             names.Add(ActiveChange);
         }
 
-        if (request.ConsentModeOverride is not null)
+        if (request.ConsentModeOverride.IsGiven)
         {
             names.Add(ConsentChange);
         }
 
-        if (request.DefaultOg is not null)
+        if (request.DefaultOg.IsGiven)
         {
             names.Add(OgChange);
         }

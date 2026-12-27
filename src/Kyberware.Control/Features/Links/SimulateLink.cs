@@ -11,7 +11,7 @@ namespace Kyberware.Control.Features.Links;
 /// <para>
 /// The decision itself comes from <see cref="IRoutingEngine"/> — the very engine the edge runs — so
 /// the simulator can never disagree with production about which rule wins. What this class adds is
-/// the part the engine has no reason to produce on the hot path: a sentence per rule saying why it
+/// the part the engine has no reason to produce on the hot path: a step per rule saying why it
 /// matched or why it lost. Each condition is checked for that explanation with the engine's own check,
 /// <see cref="RoutingEngine.FirstFailingField"/>, not with a second matcher: the trace compares values
 /// exactly as the edge does (trimmed, blank values skipped, languages by primary subtag) and names the
@@ -74,7 +74,7 @@ public static class SimulateLink
             return KyberwareProblem.Validation(errors);
         }
 
-        if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -102,7 +102,6 @@ public static class SimulateLink
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
 
-        SimulationVocabulary vocabulary = SimulationVocabulary.English;
         DateTimeOffset at = EvaluationInstant(request.At, timeProvider);
         ClientContext client = BuildClient(request, classifier, at);
         string clickId = string.IsNullOrWhiteSpace(request.ClickId) ? SampleClickId : request.ClickId.Trim();
@@ -118,29 +117,52 @@ public static class SimulateLink
         IReadOnlyList<RoutingRule> rules = snapshot.RoutingRules;
         RoutingDecision decision = engine.Evaluate(rules, client, consent, clickId);
 
-        List<string> trace = BuildTrace(rules, client, at, clickId, decision, vocabulary);
-
         string? webUrl = decision.Kind is DecisionKind.NotFound or DecisionKind.Blocked
             ? null
-            : RoutingUrlBuilder.BuildWebUrl(decision, snapshot, client, clickId, consent);
+            : UsableUrl(RoutingUrlBuilder.BuildWebUrl(decision, snapshot, client, clickId, consent));
 
         string? storeUrl = decision.Kind is DecisionKind.Store or DecisionKind.Interstitial
-            ? RoutingUrlBuilder.BuildStoreUrl(decision, snapshot, client, clickId, consent)
+            ? UsableUrl(RoutingUrlBuilder.BuildStoreUrl(decision, snapshot, client, clickId, consent))
             : null;
+
+        // A link can have its target only in its rules. The edge node answers 404 when the rule that decides has nothing to
+        // send the client to. A deep link is enough only when it is a web URL itself: the page with a button needs a fallback.
+        bool hasDestination = decision.Kind switch
+        {
+            DecisionKind.Web => webUrl is not null,
+            DecisionKind.Store or DecisionKind.Interstitial => storeUrl is not null,
+            DecisionKind.AppDirect => webUrl is not null
+                || RoutingUrlBuilder.BuildDeeplinkUrl(decision, snapshot, customScheme: null, clickId, consent) is not null,
+            _ => true,
+        };
 
         return TypedResults.Ok(new SimulateResponse
         {
-            MatchedRuleId = decision.MatchedRuleId,
-            Decision = DecisionNames.From(decision.Kind, client.Platform),
+            MatchedRuleId = decision.MatchedRuleId.Length == 0 ? null : decision.MatchedRuleId,
+            Decision = DecisionNames.From(hasDestination ? decision.Kind : DecisionKind.NotFound, client.Platform),
             Url = webUrl,
             DeeplinkPath = decision.DeeplinkPath ?? snapshot.DeeplinkPath,
             StoreUrl = storeUrl,
             AbBucket = decision.AbBucket ?? ConsistentBucket.Of(clickId),
             AbVariant = decision.AbVariant,
             ConsentMode = ConsentModeName(consent.EffectiveMode),
-            Trace = trace,
+            Trace = BuildTrace(rules, client, at, clickId, SimulationVocabulary.English),
         });
     }
+
+    /// <summary>Takes a URL only when the edge node would redirect to it.</summary>
+    /// <param name="url">The URL as built. Without a stored target, it is only a query string.</param>
+    /// <returns>The URL, or <see langword="null"/> when it is no absolute web URL, or when it is too long.</returns>
+    /// <remarks>
+    /// The check of the edge node also refuses a user name and a control character. No stored URL has them, because
+    /// <see cref="TargetUrlPolicy"/> refuses them on each write.
+    /// </remarks>
+    private static string? UsableUrl(string url) =>
+        url.Length <= TargetUrlPolicy.MaxUrlLength
+        && Uri.TryCreate(url, UriKind.Absolute, out Uri? parsed)
+        && (parsed.Scheme == Uri.UriSchemeHttps || parsed.Scheme == Uri.UriSchemeHttp)
+            ? url
+            : null;
 
     /// <summary>Picks the instant the rules are evaluated at.</summary>
     /// <param name="requested">The instant the caller asked for, if any.</param>
@@ -274,121 +296,106 @@ public static class SimulateLink
     /// <param name="client">The simulated client.</param>
     /// <param name="at">The instant time windows are evaluated against.</param>
     /// <param name="clickId">The click identifier the A/B bucket is derived from.</param>
-    /// <param name="decision">The engine's decision, which settles which rule actually won.</param>
     /// <param name="words">The vocabulary the explanation is written with.</param>
-    /// <returns>One line per rule.</returns>
+    /// <returns>One step per rule.</returns>
     /// <remarks>
     /// The walk is the engine's: a rule without an action is skipped, a rule without a condition is the
     /// default rule and matches, and every other rule is checked with
     /// <see cref="RoutingEngine.FirstFailingField"/>. The first rule that matches is therefore the rule the
-    /// engine returned, with the same A/B variant.
+    /// engine returned.
     /// </remarks>
-    internal static List<string> BuildTrace(
+    internal static List<SimulationStep> BuildTrace(
         IReadOnlyList<RoutingRule> rules,
         ClientContext client,
         DateTimeOffset at,
         string clickId,
-        RoutingDecision decision,
         SimulationVocabulary words)
     {
-        if (rules.Count == 0)
-        {
-            return [words.NoRules];
-        }
-
         short bucket = ConsistentBucket.Of(clickId);
-        List<string> trace = new(rules.Count + 1);
-        int winner = -1;
+        List<SimulationStep> trace = new(rules.Count);
+        bool decided = false;
 
-        for (int i = 0; i < rules.Count; i++)
+        foreach (RoutingRule? rule in rules)
         {
-            RoutingRule rule = rules[i];
-            string number = (i + 1).ToString(CultureInfo.InvariantCulture);
-            string ruleId = rule?.Id ?? string.Empty;
+            (string result, string reason, string? detail) = decided
+                ? (SimulationResults.NotEvaluated, SimulationReasons.EarlierRuleMatched, null)
+                : Check(rule, client, at, bucket, words);
 
-            if (rule is null || rule.Then is null)
+            trace.Add(new SimulationStep
             {
-                trace.Add(SimulationVocabulary.Format(
-                    words.NotMatched, number, ruleId, "the rule has no action"));
-
-                continue;
-            }
-
-            if (winner >= 0)
-            {
-                trace.Add(SimulationVocabulary.Format(
-                    words.NotEvaluated,
-                    number,
-                    ruleId,
-                    (winner + 1).ToString(CultureInfo.InvariantCulture)));
-
-                continue;
-            }
-
-            if (rule.When is null)
-            {
-                winner = i;
-                trace.Add(SimulationVocabulary.Format(words.DefaultMatched, number, ruleId));
-                continue;
-            }
-
-            string? reason = Explain(rule.When, client, at, bucket, words, out string? variant);
-
-            if (reason is null)
-            {
-                winner = i;
-                trace.Add(SimulationVocabulary.Format(words.Matched, number, ruleId));
-
-                if (variant is not null)
-                {
-                    trace.Add(SimulationVocabulary.Format(
-                        words.AbSelected, variant, bucket.ToString(CultureInfo.InvariantCulture)));
-                }
-            }
-            else
-            {
-                trace.Add(SimulationVocabulary.Format(words.NotMatched, number, ruleId, reason));
-            }
-        }
-
-        if (winner < 0 && decision.Kind == DecisionKind.NotFound)
-        {
-            trace.Add(words.NoMatch);
+                RuleNumber = trace.Count + 1,
+                RuleId = rule?.Id ?? string.Empty,
+                Result = result,
+                Reason = reason,
+                Detail = detail,
+            });
+            decided |= result == SimulationResults.Matched;
         }
 
         return trace;
     }
 
-    /// <summary>
-    /// Says why a condition did not hold, or <see langword="null"/> when it did.
-    /// </summary>
+    /// <summary>Checks one rule as the engine does.</summary>
+    /// <param name="rule">The rule. Only a rule set that was written into the database can have an empty place.</param>
+    /// <param name="client">The simulated client.</param>
+    /// <param name="at">The instant time windows are evaluated against.</param>
+    /// <param name="bucket">The A/B bucket derived from the click identifier.</param>
+    /// <param name="words">The vocabulary the explanation is written with.</param>
+    /// <returns>The result, the reason and the sentence of the step.</returns>
+    private static (string Result, string Reason, string? Detail) Check(
+        RoutingRule? rule,
+        ClientContext client,
+        DateTimeOffset at,
+        short bucket,
+        SimulationVocabulary words)
+    {
+        if (rule?.Then is null)
+        {
+            return (SimulationResults.NotMatched, SimulationReasons.NoAction, null);
+        }
+
+        if (rule.When is null)
+        {
+            return (SimulationResults.Matched, SimulationReasons.DefaultRule, null);
+        }
+
+        RuleConditionField failed = RoutingEngine.FirstFailingField(rule, client, at, bucket, out _);
+        string[] unknown = rule.When.Unknown?.Keys.ToArray() ?? [];
+
+        return failed switch
+        {
+            RuleConditionField.None => (
+                SimulationResults.Matched,
+                SimulationReasons.ConditionsMet,
+                unknown.Length == 0 ? null : SimulationVocabulary.Format(words.BlocksWithoutUnknown, Join(unknown))),
+            RuleConditionField.Unknown => (
+                SimulationResults.NotMatched, unknown[0], SimulationVocabulary.Format(words.ReasonUnknown, Join(unknown))),
+            _ => (SimulationResults.NotMatched, SimulationReasons.From(failed), Explain(failed, rule.When, client, at, bucket, words)),
+        };
+    }
+
+    /// <summary>Says in a sentence why a condition did not hold.</summary>
+    /// <param name="failed">The field on which the engine stopped.</param>
     /// <param name="when">The condition.</param>
     /// <param name="client">The simulated client.</param>
     /// <param name="at">The instant time windows are evaluated against.</param>
     /// <param name="bucket">The A/B bucket derived from the click identifier.</param>
     /// <param name="words">The vocabulary the explanation is written with.</param>
-    /// <param name="variant">The A/B variant selected, when the condition declares a split.</param>
-    /// <returns>The first failing reason, or <see langword="null"/>.</returns>
+    /// <returns>The sentence.</returns>
     /// <remarks>
-    /// Whether the condition holds, and which field failed, is decided by the engine's own check,
-    /// <see cref="RoutingEngine.FirstFailingField"/>; this method only puts the answer into words, so
-    /// the reason reported is the one the engine stopped on. A condition field that is set while the
+    /// Which field failed is decided by the engine's own check, <see cref="RoutingEngine.FirstFailingField"/>;
+    /// this method only puts the answer into words. A condition field that is set while the
     /// client's counterpart is unknown never matches — a rule scoped to Slovakia must not fire for a
     /// client with no geo data — and the explanation says so in as many words.
     /// </remarks>
-    private static string? Explain(
+    private static string Explain(
+        RuleConditionField failed,
         RuleCondition when,
         ClientContext client,
         DateTimeOffset at,
         short bucket,
-        SimulationVocabulary words,
-        out string? variant)
-    {
-        RuleConditionField failed = RoutingEngine.FirstFailingField(when, client, at, bucket, out variant);
-
-        return failed switch
+        SimulationVocabulary words) => failed switch
         {
-            RuleConditionField.None => null,
             RuleConditionField.Platform => SimulationVocabulary.Format(
                 words.ReasonPlatform, PlatformNames.From(client.Platform), Join(when.Platform)),
             RuleConditionField.Country => SimulationVocabulary.Format(
@@ -410,7 +417,6 @@ public static class SimulateLink
             _ => throw new System.Diagnostics.UnreachableException(
                 "The routing engine reported a condition field the simulator cannot explain."),
         };
-    }
 
     /// <summary>
     /// Renders the values a rule accepts as the engine reads them: trimmed, blank values left out.

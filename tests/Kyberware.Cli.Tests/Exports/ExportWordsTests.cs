@@ -15,15 +15,14 @@ public sealed class ExportWordsTests
         "signing keys",
     ];
 
-    /// <summary>What export layout 1.0 leaves out without a word, in the order the line names it.</summary>
-    private static readonly string[] Layout10Phrases =
+    /// <summary>What export layout 2.0 leaves out without a word, in the order the line names it.</summary>
+    private static readonly string[] UnnamedPhrases =
     [
         "quarantined links",
         "revoked API keys",
         "SDK events (conversions and other app events)",
         "webhook delivery history",
         "link version history",
-        "the pairings of apps with domains",
     ];
 
     [Theory]
@@ -67,39 +66,38 @@ public sealed class ExportWordsTests
     }
 
     [Fact]
-    public void Layout_1_0_names_the_server_s_omissions_then_what_it_leaves_out_without_a_word()
+    public void Layout_2_0_names_the_server_s_omissions_then_what_it_leaves_out_without_a_word()
     {
-        IReadOnlyList<string> phrases = ExportWords.Omissions(ExportArchives.ServerOmissions, "1.0");
+        IReadOnlyList<string> phrases = ExportWords.Omissions(ExportArchives.ServerOmissions, "2.0");
 
-        Assert.Equal([.. ServerPhrases, .. Layout10Phrases], phrases);
+        Assert.Equal([.. ServerPhrases, .. UnnamedPhrases], phrases);
     }
 
     [Fact]
     public void Another_layout_names_only_the_manifest_s_omissions()
     {
-        Assert.Equal(ServerPhrases, ExportWords.Omissions(ExportArchives.ServerOmissions, "2.0"));
-        Assert.Empty(ExportWords.Omissions([], "2.0"));
+        Assert.Equal(ServerPhrases, ExportWords.Omissions(ExportArchives.ServerOmissions, "3.0"));
+        Assert.Empty(ExportWords.Omissions([], "3.0"));
         Assert.Empty(ExportWords.Omissions([], null));
     }
 
     [Fact]
-    public void A_manifest_without_omissions_still_gets_the_gaps_of_layout_1_0()
+    public void A_manifest_without_omissions_still_gets_the_gaps_of_layout_2_0()
     {
-        Assert.Equal(Layout10Phrases, ExportWords.Omissions([], "1.0"));
+        Assert.Equal(UnnamedPhrases, ExportWords.Omissions([], "2.0"));
     }
 
     [Theory]
     [InlineData("sdk_events: the app events are not exported.", "SDK events (conversions and other app events)")]
-    [InlineData("app_domains: the pairings are not exported.", "the pairings of apps with domains")]
     [InlineData("webhook_deliveries: the history is not exported.", "webhook delivery history")]
     [InlineData("link_versions: the history is not exported.", "link version history")]
     public void A_gap_the_manifest_names_one_day_is_named_once_in_the_manifest_s_place(string omission, string phrase)
     {
-        IReadOnlyList<string> phrases = ExportWords.Omissions([.. ExportArchives.ServerOmissions, omission], "1.0");
+        IReadOnlyList<string> phrases = ExportWords.Omissions([.. ExportArchives.ServerOmissions, omission], "2.0");
 
         Assert.Single(phrases, candidate => candidate == phrase);
         Assert.Equal(phrase, phrases[ServerPhrases.Length]);
-        Assert.Equal(ServerPhrases.Length + Layout10Phrases.Length, phrases.Count);
+        Assert.Equal(ServerPhrases.Length + UnnamedPhrases.Length, phrases.Count);
     }
 
     [Fact]
@@ -107,7 +105,7 @@ public sealed class ExportWordsTests
     {
         IReadOnlyList<string> phrases = ExportWords.Omissions(
             ["claim_codes: short-lived.", "claim_codes: said twice.", "sdk_keys: omitted.", "A sentence without a colon"],
-            "2.0");
+            "3.0");
 
         Assert.Equal(["claim_codes", "SDK keys", "A sentence without a colon"], phrases);
     }
@@ -115,7 +113,7 @@ public sealed class ExportWordsTests
     [Fact]
     public void The_raw_clicks_have_no_phrase_of_their_own()
     {
-        Assert.Empty(ExportWords.Omissions(["click_events: the raw click stream is not in this archive."], "2.0"));
+        Assert.Empty(ExportWords.Omissions(["click_events: the raw click stream is not in this archive."], "3.0"));
     }
 
     [Fact]

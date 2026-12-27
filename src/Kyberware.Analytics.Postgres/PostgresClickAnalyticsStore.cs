@@ -27,6 +27,11 @@ namespace Kyberware.Analytics.Postgres;
 /// service published; otherwise the same report is computed from raw events. Serving a half-filled
 /// bucket as though it were complete would be worse than being slow.
 /// </para>
+/// <para>
+/// A campaign has the short links that it has now, in each report and from each source. A rollup row
+/// keeps the campaign that its link had when the rollup ran, so no query reads that column: the parts
+/// of a report would then count the same link for two campaigns.
+/// </para>
 /// </remarks>
 public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
 {
@@ -35,6 +40,10 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
     private const string InstallRollupHourly = "install_rollup_hourly";
     private const string InstallRollupDaily = "install_rollup_daily";
     private const string AttributionQualityDaily = "attribution_quality_daily";
+
+    /// <summary>The short links that the campaign of the query has now.</summary>
+    private const string LinksOfTheCampaign =
+        "(SELECT cl.id FROM links AS cl WHERE cl.tenant_id = @tenantId AND cl.campaign_id = @campaignId)";
 
     private readonly IAnalyticsConnectionFactory _connections;
     private readonly IOptionsMonitor<AnalyticsOptions> _options;
@@ -82,6 +91,20 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
             query.Country is null,
             [clickRollup, installRollup],
             ct);
+        bool conversionsFromRollup = useRollup && RollupKnowsTheConversionsOf(query);
+
+        string conversionFacts = conversionsFromRollup
+            ? string.Empty
+            : $"""
+                UNION ALL
+                SELECT date_trunc(@grain, s.occurred_at, 'UTC') AS bucket,
+                       0::bigint        AS clicks,
+                       0::bigint        AS installs,
+                       count(*)::bigint AS conversions
+                FROM sdk_events AS s
+                WHERE {RawConversionFilter(query, "s", parameters)}
+                GROUP BY 1
+                """;
 
         string facts = useRollup
             ? $"""
@@ -96,10 +119,11 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                 SELECT date_trunc(@grain, i.bucket, 'UTC') AS bucket,
                        0::bigint                 AS clicks,
                        sum(i.installs)::bigint   AS installs,
-                       sum(i.conversions)::bigint AS conversions
+                       {(conversionsFromRollup ? "sum(i.conversions)" : "0")}::bigint AS conversions
                 FROM {installRollup} AS i
                 WHERE {RollupInstallFilter(query, "i", parameters)}
                 GROUP BY 1
+                {conversionFacts}
                 """
             : $"""
                 SELECT date_trunc(@grain, e.occurred_at, 'UTC') AS bucket,
@@ -118,14 +142,7 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                 FROM installs AS ins
                 WHERE {RawInstallFilter(query, "ins", parameters)}
                 GROUP BY 1
-                UNION ALL
-                SELECT date_trunc(@grain, s.occurred_at, 'UTC') AS bucket,
-                       0::bigint        AS clicks,
-                       0::bigint        AS installs,
-                       count(*)::bigint AS conversions
-                FROM sdk_events AS s
-                WHERE {RawConversionFilter(query, "s", parameters)}
-                GROUP BY 1
+                {conversionFacts}
                 """;
 
         // Empty buckets are generated rather than omitted: a chart must not have to guess whether
@@ -205,19 +222,16 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
             ? $"""
                 SELECT {Bind(resolved.RollupExpression!, "r")} AS key,
                        sum(r.clicks)::bigint AS clicks,
-                       0::bigint             AS installs,
-                       0::bigint             AS conversions,
-                       0::numeric(18, 4)     AS conversion_value
+                       0::bigint             AS installs
                 FROM {ClickRollupHourly} AS r
+                {RawClickJoin(query, "r", resolved.NeedsLinkJoin)}
                 WHERE {RollupClickFilter(query, "r", parameters)}
                 GROUP BY 1
                 """
             : $"""
                 SELECT {Bind(resolved.RawExpression, "e")} AS key,
-                       count(*)::bigint  AS clicks,
-                       0::bigint         AS installs,
-                       0::bigint         AS conversions,
-                       0::numeric(18, 4) AS conversion_value
+                       count(*)::bigint AS clicks,
+                       0::bigint        AS installs
                 FROM click_events AS e
                 {RawClickJoin(query, "e", resolved.NeedsLinkJoin)}
                 WHERE {RawClickFilter(query, "e", parameters)}
@@ -225,18 +239,21 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                 """;
 
         // Installs and conversions are counted through the click that produced them, so that all
-        // three columns group by the same expression. An install whose click falls outside the
+        // columns group by the same expression. An install whose click falls outside the
         // reported range is therefore not counted here; the funnel, which counts installs by their
         // own timestamp, is the report that answers that question.
+        //
+        // An app does not know the click, so an SDK event names none. The way from a conversion to its
+        // click is the installation and its attribution. An installation can be older than the click,
+        // and what it reported before the click is no result of it. The start of the report is no
+        // further rule for the events, because each click is newer: it limits the partitions.
+        //
+        // Two parts read the attributed clicks. PostgreSQL then finds them only once.
         string sql = $"""
-            WITH facts AS (
-            {clickFacts}
-                UNION ALL
+            WITH attributed AS (
                 SELECT {Bind(resolved.RawExpression, "ce")} AS key,
-                       0::bigint         AS clicks,
-                       count(*)::bigint  AS installs,
-                       0::bigint         AS conversions,
-                       0::numeric(18, 4) AS conversion_value
+                       a.install_id,
+                       ce.occurred_at AS clicked_at
                 FROM attributions AS a
                 JOIN click_events AS ce ON ce.click_id = a.click_id
                 {RawClickJoin(query, "ce", resolved.NeedsLinkJoin)}
@@ -244,48 +261,54 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                   AND a.tenant_id = @tenantId
                   AND a.match_type <> 'none'
                   AND a.click_id IS NOT NULL
-                GROUP BY 1
+            ),
+            facts AS (
+            {clickFacts}
                 UNION ALL
-                SELECT {Bind(resolved.RawExpression, "ce")} AS key,
+                SELECT key,
                        0::bigint        AS clicks,
-                       0::bigint        AS installs,
-                       count(*)::bigint AS conversions,
-                       coalesce(sum(s.event_value), 0)::numeric(18, 4) AS conversion_value
-                FROM sdk_events AS s
-                JOIN click_events AS ce ON ce.click_id = s.click_id
-                {RawClickJoin(query, "ce", resolved.NeedsLinkJoin)}
-                WHERE {RawClickFilter(query, "ce", parameters)}
+                       count(*)::bigint AS installs
+                FROM attributed
+                GROUP BY 1
+            ),
+            ranked AS (
+                SELECT key,
+                       sum(clicks)::bigint   AS clicks,
+                       sum(installs)::bigint AS installs
+                FROM facts
+                GROUP BY key
+                ORDER BY sum(clicks) DESC, key ASC
+                LIMIT @rowLimit
+            ),
+            amounts AS (
+                SELECT t.key,
+                       nullif(btrim(s.currency), '') AS currency,
+                       sum(s.event_value)            AS value
+                FROM attributed AS t
+                JOIN installs AS ins ON ins.id = t.install_id
+                JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id
+                WHERE ins.tenant_id = @tenantId
                   AND s.tenant_id = @tenantId
                   AND s.event_type = 'conversion'
-                  AND s.click_id IS NOT NULL
-                GROUP BY 1
+                  AND s.event_value IS NOT NULL
+                  AND s.occurred_at >= @from
+                  AND s.occurred_at >= t.clicked_at
+                GROUP BY 1, 2
             )
-            SELECT key                                     AS "Key",
-                   sum(clicks)::bigint                     AS "Clicks",
-                   sum(installs)::bigint                   AS "Installs",
-                   sum(conversions)::bigint                AS "Conversions",
-                   sum(conversion_value)::numeric(18, 4)   AS "ConversionValue"
-            FROM facts
-            GROUP BY key
-            ORDER BY sum(clicks) DESC, key ASC
-            LIMIT @rowLimit
+            SELECT r.key      AS "Key",
+                   r.clicks   AS "Clicks",
+                   r.installs AS "Installs",
+                   v.currency AS "Currency",
+                   v.value    AS "Value"
+            FROM ranked AS r
+            LEFT JOIN amounts AS v ON v.key = r.key
+            ORDER BY r.clicks DESC, r.key ASC
             """;
 
         IEnumerable<BreakdownRawRow> rows = await connection.QueryAsync<BreakdownRawRow>(
             Command(sql, parameters, ct));
 
-        List<BreakdownRow> result = [];
-
-        foreach (BreakdownRawRow row in rows)
-        {
-            result.Add(new BreakdownRow(
-                row.Key,
-                row.Clicks,
-                row.Installs,
-                row.Conversions > 0 ? row.ConversionValue : null));
-        }
-
-        return result;
+        return BreakdownRow.Group(rows.Select(row => (row.Key, row.Clicks, row.Installs, row.Currency, row.Value)));
     }
 
     /// <inheritdoc />
@@ -305,6 +328,18 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
             [ClickRollupDaily, InstallRollupDaily],
             ct);
 
+        string conversions = useRollup && RollupKnowsTheConversionsOf(query)
+            ? $"""
+                SELECT coalesce(sum(i.conversions), 0)::bigint
+                     FROM {InstallRollupDaily} AS i
+                     WHERE {RollupInstallFilter(query, "i", parameters)}
+                """
+            : $"""
+                SELECT count(*)::bigint
+                     FROM sdk_events AS s
+                     WHERE {RawConversionFilter(query, "s", parameters)}
+                """;
+
         string sql = useRollup
             ? $"""
                 SELECT
@@ -317,9 +352,7 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                     (SELECT coalesce(sum(i.attributed), 0)::bigint
                      FROM {InstallRollupDaily} AS i
                      WHERE {RollupInstallFilter(query, "i", parameters)})     AS "Attributed",
-                    (SELECT coalesce(sum(i.conversions), 0)::bigint
-                     FROM {InstallRollupDaily} AS i
-                     WHERE {RollupInstallFilter(query, "i", parameters)})     AS "Conversions"
+                    ({conversions})                                           AS "Conversions"
                 """
             : $"""
                 SELECT
@@ -337,9 +370,7 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                        AND a.install_id IN (SELECT ins.id FROM installs AS ins
                                             WHERE {RawInstallFilter(query, "ins", parameters)}))
                                                                               AS "Attributed",
-                    (SELECT count(*)::bigint
-                     FROM sdk_events AS s
-                     WHERE {RawConversionFilter(query, "s", parameters)})     AS "Conversions"
+                    ({conversions})                                           AS "Conversions"
                 """;
 
         FunnelRow? row = await connection.QuerySingleOrDefaultAsync<FunnelRow>(
@@ -606,6 +637,26 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         return clauses.Count == 0 ? string.Empty : string.Join("\n      ", clauses);
     }
 
+    /// <summary>
+    /// Whether the install rollups have the conversions of this query. They keep them by platform, but under no link,
+    /// because the event of a conversion names none. The attribution can also come after the bucket of the event.
+    /// </summary>
+    private static bool RollupKnowsTheConversionsOf(AnalyticsQuery query) => query.LinkId is null && query.CampaignId is null;
+
+    /// <summary>The conversions of a query, as events.</summary>
+    /// <remarks>
+    /// <para>
+    /// An app knows neither the short link nor the click, so an SDK event names none of them. Both come from the
+    /// installation and its attribution, as in a breakdown. An installation can be older than the click, and what it reported
+    /// before the click is no result of it. A direct open has no click, and retention can have dropped the click: the time of
+    /// the attribution then replaces its time. The platform is the one of the installation, as in the rollups.
+    /// </para>
+    /// <para>
+    /// A click is older than its attribution, so a conversion after the attribution counts without a look at the click. Only
+    /// for the few other ones, the statement looks for the click, in the partitions up to the day of the conversion. A join
+    /// with <c>click_events</c> would read the clicks of all days for each report, also for the report of one day.
+    /// </para>
+    /// </remarks>
     private static string RawConversionFilter(
         AnalyticsQuery query,
         string alias,
@@ -618,19 +669,41 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
             $"{alias}.occurred_at < @to",
             $"{alias}.event_type = 'conversion'",
         ];
+        List<string> installation = [];
+        string attribution = string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(query.Platform))
+        {
+            parameters.Add("platform", query.Platform.Trim().ToLowerInvariant());
+            installation.Add("lower(ins.platform) = @platform");
+        }
+
+        if (query.LinkId is not null || query.CampaignId is not null)
+        {
+            attribution = "JOIN attributions AS att ON att.install_id = ins.id AND att.tenant_id = @tenantId ";
+            installation.Add(
+                $"({alias}.occurred_at >= att.matched_at OR EXISTS (SELECT 1 FROM click_events AS ce "
+                + $"WHERE ce.tenant_id = @tenantId AND ce.click_id = att.click_id AND ce.occurred_at <= {alias}.occurred_at))");
+        }
 
         if (query.LinkId is { } linkId)
         {
             parameters.Add("linkId", linkId);
-            clauses.Add($"{alias}.link_id = @linkId");
+            installation.Add("att.link_id = @linkId");
         }
 
         if (query.CampaignId is { } campaignId)
         {
             parameters.Add("campaignId", campaignId);
+            installation.Add($"att.link_id IN {LinksOfTheCampaign}");
+        }
+
+        if (installation.Count > 0)
+        {
             clauses.Add(
-                $"{alias}.link_id IN (SELECT cl.id FROM links AS cl "
-                + "WHERE cl.tenant_id = @tenantId AND cl.campaign_id = @campaignId)");
+                $"EXISTS (SELECT 1 FROM installs AS ins {attribution}"
+                + $"WHERE ins.tenant_id = @tenantId AND ins.app_id = {alias}.app_id AND ins.install_id = {alias}.install_id "
+                + $"AND {string.Join(" AND ", installation)})");
         }
 
         return string.Join("\n  AND ", clauses);
@@ -674,7 +747,7 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         if (query.CampaignId is { } campaignId)
         {
             parameters.Add("campaignId", campaignId);
-            clauses.Add($"{alias}.campaign_id = @campaignId");
+            clauses.Add($"{alias}.link_id IN {LinksOfTheCampaign}");
         }
 
         return string.Join("\n  AND ", clauses);
@@ -707,7 +780,7 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         if (query.CampaignId is { } campaignId)
         {
             parameters.Add("campaignId", campaignId);
-            clauses.Add($"{alias}.campaign_id = @campaignId");
+            clauses.Add($"{alias}.link_id IN {LinksOfTheCampaign}");
         }
 
         return string.Join("\n  AND ", clauses);
@@ -734,9 +807,7 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         if (query.CampaignId is { } campaignId)
         {
             parameters.Add("campaignId", campaignId);
-            clauses.Add(
-                $"{alias}.link_id IN (SELECT cl.id FROM links AS cl "
-                + "WHERE cl.tenant_id = @tenantId AND cl.campaign_id = @campaignId)");
+            clauses.Add($"{alias}.link_id IN {LinksOfTheCampaign}");
         }
 
         return string.Join("\n  AND ", clauses);

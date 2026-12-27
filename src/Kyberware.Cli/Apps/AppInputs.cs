@@ -1,22 +1,22 @@
 using System.Text;
-using System.Text.RegularExpressions;
 
 using Kyberware.Cli.Credentials;
 using Kyberware.Cli.Links;
+using Kyberware.Domain.Primitives;
 
 namespace Kyberware.Cli.Apps;
 
 /// <summary>
 /// Reads what the user types for an app: the platform, the bundle id or package name, the Apple team
-/// id, the App Store id and SHA-256 signing certificate fingerprints. The server checks none of the
-/// first three (any non-blank bundle id is stored), and a typo silently breaks Universal Links and
-/// App Links, so the CLI checks them before any request.
+/// id, the App Store id and SHA-256 signing certificate fingerprints. The server refuses a wrong form
+/// too (<see cref="AppIdentifiers"/>). The CLI checks it before any request, so that a typo stops the
+/// command before it changes something.
 /// </summary>
 /// <remarks>
 /// Every message that repeats the typed value passes it through <see cref="ApiKeyShape.RedactKeys"/>,
 /// so a key pasted by mistake is never printed.
 /// </remarks>
-internal static partial class AppInputs
+internal static class AppInputs
 {
     /// <summary>The platform name of iOS apps, as the API writes it.</summary>
     public const string Ios = "ios";
@@ -24,17 +24,11 @@ internal static partial class AppInputs
     /// <summary>The platform name of Android apps, as the API writes it.</summary>
     public const string Android = "android";
 
-    /// <summary>The longest bundle id or package name accepted.</summary>
-    public const int MaxBundleIdLength = 255;
-
     /// <summary>The number of hexadecimal digits of a SHA-256 fingerprint.</summary>
     private const int FingerprintDigits = 64;
 
     /// <summary>The length of a fingerprint in the stored form <c>AA:BB:…</c>.</summary>
     private const int FingerprintLength = FingerprintDigits + (FingerprintDigits / 2) - 1;
-
-    /// <summary>The number of characters of an Apple team id.</summary>
-    private const int TeamIdLength = 10;
 
     /// <summary>The optional prefix of an App Store id, as in <c>id123456789</c>.</summary>
     private const string AppStoreIdPrefix = "id";
@@ -59,7 +53,7 @@ internal static partial class AppInputs
     /// <summary>
     /// Whether a text is a bundle id of a platform, as it stands (no trimming): for iOS letters, digits
     /// and hyphens in at least two parts joined by dots; for Android at least two parts that start with
-    /// a letter and hold letters, digits and underscores; at most <see cref="MaxBundleIdLength"/>
+    /// a letter and hold letters, digits and underscores; at most <see cref="AppIdentifiers.MaxLength"/>
     /// characters, ASCII only.
     /// </summary>
     /// <param name="text">The bundle id.</param>
@@ -70,15 +64,10 @@ internal static partial class AppInputs
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(platform);
 
-        if (text.Length is 0 or > MaxBundleIdLength)
-        {
-            return false;
-        }
-
         return NormalizePlatform(platform) switch
         {
-            Ios => IosBundleId().IsMatch(text),
-            Android => AndroidPackageName().IsMatch(text),
+            Ios => AppIdentifiers.IsIosBundleId(text),
+            Android => AppIdentifiers.IsAndroidPackageName(text),
             _ => false,
         };
     }
@@ -130,7 +119,7 @@ internal static partial class AppInputs
         ArgumentNullException.ThrowIfNull(text);
 
         string teamId = text.Trim();
-        if (teamId.Length == TeamIdLength && teamId.All(char.IsAsciiLetterOrDigit))
+        if (AppIdentifiers.IsTeamId(teamId))
         {
             return teamId.ToUpperInvariant();
         }
@@ -221,17 +210,4 @@ internal static partial class AppInputs
     /// <param name="value">The value.</param>
     /// <returns>The quoted value.</returns>
     private static string Quote(string value) => "\"" + ApiKeyShape.RedactKeys(value) + "\"";
-
-    /// <summary>The grammar of an iOS bundle id: letters, digits and hyphens in at least two parts joined by dots.</summary>
-    /// <returns>The pattern.</returns>
-    [GeneratedRegex(@"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z", RegexOptions.CultureInvariant)]
-    private static partial Regex IosBundleId();
-
-    /// <summary>
-    /// The grammar of an Android package name: at least two parts joined by dots, each starting with a
-    /// letter and holding letters, digits and underscores.
-    /// </summary>
-    /// <returns>The pattern.</returns>
-    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+\z", RegexOptions.CultureInvariant)]
-    private static partial Regex AndroidPackageName();
 }

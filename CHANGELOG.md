@@ -41,7 +41,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
      `include_payload`, and `intervalSeconds` to `interval_seconds`. Do not send `onlyActive=true` anymore. In
      place of `onlyActive=false`, send `include_deleted=true`. If you generate a client from the OpenAPI document,
      four path parameters have new names too: `link_id`, `report_id`, `key_id`, and `install_id`. Before, they
-     were `linkId`, `reportId`, `keyId`, and `installId`. The paths do not change.
+     were `linkId`, `reportId`, `keyId`, and `installId`. The paths of these four parameters do not change. Other
+     paths change: see "Routes and members of the management API" below.
   2. Read each list to its end. A page has 50 items if you do not send `limit` (at most 200). If the answer has
      `next_cursor`, send this value as `cursor` with the same filters. Do not use `total`: it does not exist
      anymore.
@@ -55,7 +56,31 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Proxy in front of the control plane:** if your proxy removes answer headers that it does not know, let
   `Kyberware-Api-Version` pass. The CLI client needs this header.
 
-<!-- api-resources -->
+- **`null` in a `PATCH` of the management API:** `null` clears a member now. Before, it changed nothing. If a client of
+  yours sends `null` for a member that must not change, leave the member out. Look at `consent_mode_override` of a
+  domain first: `null` removes the stricter consent mode of the domain, and then the consent mode of the tenant
+  applies.
+- **Routes and members of the management API:** change each client of yours that uses one of these. The section Changed
+  has the details.
+  - `/api/v1/links/templates` is now `/api/v1/campaigns`. A `PATCH` does not clear the members that it leaves out
+    anymore. To clear a member, send `null`.
+  - `GET /api/v1/analytics/clicks` and `GET /api/v1/analytics/installs` are now `GET /api/v1/analytics/timeseries`. The
+    parameters and the answer are the same.
+  - In the answer of `GET /api/v1/analytics/breakdown`, read `values` in place of `value`. Send the dimension
+    `ab_bucket` in place of `ab_variant`, also to `GET /api/v1/analytics/export`.
+  - `GET /api/v1/links/{id}/simulate` is removed. Send `POST`, and send the browser in `user_agent`, not in `ua`. In
+    the answer, `trace` has a new form, and `matched_rule_id` is absent when no rule matched.
+  - `snapshot` in the answer of `GET /api/v1/links/{id}/versions` has a new form.
+  - `target_url` of a short link can be absent in an answer: when only its routing rules have a target. Before, it was an
+    empty text.
+  - `min_app_version` of an application is removed. A request with this member gets HTTP `400`.
+- **Claim codes on your own server:** the route is now `POST /api/v1/claim-codes`. The API key needs the role `editor`,
+  `admin`, or `owner`. If the key has scopes, give it `links:write` and `links:read`: `1.0.0-a3` needs the second one,
+  so this key works with both releases. Make the key before the upgrade, and change the path during the upgrade. If
+  your proxy does not send `/api` to the control plane on the host that your server calls, use the host of the control
+  plane.
+- **Login hints without our SDKs (`POST /v1/login-hints`):** if a client of yours calls this route itself, read `accepted`
+  first. `expires_at` is absent when `accepted` is `false`.
 
 <!-- api-contract -->
 
@@ -146,7 +171,14 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Removed configuration keys:** delete the six keys that the section Removed names. They have no effect
   anymore.
 
-<!-- api-resources -->
+- **Scripts with the CLI client:** remove the option `--min-version` of `apps add` and `apps edit`, and write the
+  dimension `ab-bucket` in place of `ab-variant`. Check the scripts that read the output of `links test`,
+  `links versions`, `stats breakdown`, or `stats summary`. The section Changed has the new forms.
+- **Scripts that read an export:** the CSV and Parquet files of a breakdown have the column `values` in place of
+  `value`. The archive of `kyberware export` has the layout `2.0` (see "archive of a tenant" in the section Changed).
+- **Tools that read the audit log:** new entries of campaigns have the actions `campaign.created`, `campaign.updated`,
+  and `campaign.deleted`, and the subject type `campaign`. The stored entries keep the old names, for example
+  `template.created`.
 
 <!-- api-contract -->
 
@@ -199,7 +231,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `GET /api/v1/links?domain_id=…` with the short links of all domains. The CLI client `1.0.0-b1` notices this
   and stops.
 
-<!-- api-resources -->
+- **Campaigns, applications, and versions:** the database needs no step. `1.0.0-a3` can read each campaign and each
+  version of a short link, and the applications still have their old `min_app_version`. For `1.0.0-a3`, `null` in a
+  `PATCH` means "no change" again.
+- **Claim codes on your own server:** also go back to the path `POST /v1/claim-codes`. A key with scopes needs
+  `links:read` there.
 
 <!-- api-contract -->
 
@@ -243,7 +279,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **CLI client (`kyberware`):** `domains history` has the option `--limit`, for up to 5,000 results.
 - **SDKs, problem codes:** the lists of the three SDKs have `payload-too-large` and `internal-error`.
 
-<!-- api-resources -->
+- **CLI client (`kyberware`), `links edit`:** `--starts-at ""`, `--expires-at ""`, and `--template ""` remove the value
+  from a short link.
 
 <!-- api-contract -->
 
@@ -331,16 +368,30 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     empty;
   - a time of a report outside the years 1970 to 9998;
   - an unknown `platform` or `channel` of a simulation. Before, it was the same as `unknown`;
+  - a `link_id` of a claim code that is not only digits, for example with a sign or with white space. A path with such an
+    identifier of a short link gets HTTP `404`;
+  - a `click_id` of a claim code that is not from your installation, for example with a typing error. Before, each text got
+    a code. The app that redeemed it got a match with the confidence `1.00` and without a short link, and the reports
+    counted the installation as attributed;
+  - a `bundle_id`, a `team_id`, or an `app_clip_bundle_id` of an application with a wrong form, for example with a space.
+    The CLI client already refused the first two. The edge node publishes them, and iOS refuses the association file of the
+    whole host because of one malformed entry. A `team_id` is stored in capitals;
+  - a domain that your tenant does not have, in `domain_id` of a new short link or in `domain_ids` of an application (see
+    below);
   - a value in a routing rule that is not exactly one of its names, for example `"action": 0`, `"action": "Web"`,
-    or `"action": "AppOrStore"`. Send `web` or `app_or_store`. The rules of the short links in the archive of a
-    tenant, and in a `snapshot` from `1.0.0-a3`, have the old spelling. Correct it before you send such a rule;
+    or `"action": "AppOrStore"`. Send `web` or `app_or_store`. The archive of a tenant and a `snapshot` have these names
+    now, also for older data. If you saved one of them from `1.0.0-a3` or an earlier release, correct the spelling
+    before you send such a rule;
   - an empty `Idempotency-Key`. Before, the control plane ignored it, so a repetition was not safe. A bulk import
     also refuses a key with more than 255 characters now, as each other route does. Send a shorter key;
   - `null` for `scopes` of a new API key, because a key without scopes can do all that its role permits;
-  - `null` for `target_url` of a new short link that has routing rules or a template. Send an empty text;
-  - `null` for a UTM parameter, and `null` in a list of a template, for example in `tags`. Before, the control
-    plane stored it, and each answer had it too. An answer omits a UTM parameter, a tag, or a rule that is stored
-    so, also an answer to an SDK. The target URL had an empty parameter before, and now it has none.
+  - `null` for `target_url` of a new short link that has routing rules or a campaign. Send an empty text;
+  - `null` for a UTM parameter, and `null` in a list of a campaign, for example in `tags`. Before, the control plane
+    stored it, and each answer had it too. An answer omits a UTM parameter, a tag, a rule, or a value in the condition of
+    a rule that is stored so, also an answer to an SDK. The target URL had an empty parameter before, and now it has none;
+  - an empty text and `null` in `cert_fingerprints` or `play_signing_fingerprints` of an application. Before, the
+    control plane left it out. So a `PATCH` with only such an item removed all fingerprints, and the App Links of the
+    application did not verify anymore. The error for a wrong fingerprint now has the name of its list.
 - **Control plane (`kyberware-control`), errors:** each cause has one problem type
   (`https://kyberware.net/problems/…`):
   - HTTP `401` is `unauthorized`, and `403` is `forbidden`. A body or a parameter that the control plane cannot
@@ -355,7 +406,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - A failure of the control plane is `internal-error` (`500`). An error has only `trace_id`, and not `traceId`.
   - A client that does not accept JSON, for example a browser, gets the same document.
 - **Management API, short links:** a new short link without a target and without rules gets the type
-  `validation-failed` for `target_url`. Before, the error was about a rule that the client did not send.
+  `validation-failed` for `target_url`. Before, the error was about a rule that the client did not send. The same is true
+  for a `PATCH` that removes the rules of a short link without `target_url`.
 - **Management API, analytics:** a breakdown has at most 5,000 rows, and an export at most 100,000. No setting
   changes these numbers. Without `limit`, an export of a breakdown had 500 rows before. It now has up to 100,000. If
   you want fewer rows, send `limit`.
@@ -375,9 +427,104 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     ends with exit code `5`. `--dry-run` finds these rows before the import. A CSV file needs no change.
   - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
     client, or that does not have the operation, gives exit code `1`.
-  - The form of the output with `--json` does not change.
+  - The form of the output with `--json` changes only for `links test`, `links versions`, `stats breakdown`, and
+    `stats summary` (see below). Two values change: `og` of a template is `{}` when it has no Open Graph values, and
+    `target_url` is absent for a short link that has its target only in its rules.
 
-<!-- api-resources -->
+- **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
+  member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.
+  - You can now clear `starts_at`, `expires_at`, and `campaign_id` of a short link.
+  - A member that must have a value refuses `null` with HTTP `400`: `target_url` and `is_active` of a short link,
+    `is_default` and `is_active` of a domain, `name`, `consent_mode`, and `status` of a tenant, `name` of a campaign,
+    and `team_id` of an iOS application.
+  - `null` for `routing_rules` of a short link leaves only the default rule to `target_url`.
+  - An empty text still clears a text.
+  - The audit entries `link.updated`, `campaign.updated`, `app.updated`, and `domain.updated` name the members of the
+    request in `fields`, also the ones that it cleared. Before, only `link.updated` had this list. If the consent mode
+    of a domain changes, `domain.updated` also has `consent_mode_override_from` and `consent_mode_override_to`. The
+    value is `none` when the domain has no consent mode of its own.
+- **Management API, new short link with an unknown `domain_id`:** the answer is HTTP `400` with the type
+  `validation-failed` and the name of the member, as for an unknown `campaign_id`. Before, it was `404`. A row of a bulk
+  import has this type too.
+- **Management API, unknown domain in `domain_ids` of an application:** the answer is HTTP `400` with the type
+  `validation-failed` and the place of the domain, for example `domain_ids[1]`. Nothing changes then. The answer is the
+  same for a domain of a different tenant. Before, the control plane ignored such an identifier. So a `PATCH` with only
+  one wrong identifier removed all domains of the application, and its short links did not open the app anymore.
+- **Management API, short links without `target_url`:** a short link can have its target only in its routing rules. Then
+  its answers have no `target_url`. Before, the member was an empty text, and a `PATCH` refused this text. A `PATCH` now
+  accepts an empty `target_url` together with routing rules that have a target, as a `POST` does.
+- **Management API, campaigns:** the routes are `/api/v1/campaigns`, because a short link has a `campaign_id`. Before,
+  they were `/api/v1/links/templates`. `PATCH` changes only the members in the body. Before, it replaced the full
+  campaign. In a `POST`, an empty `target_url` or `deeplink_path` is the same as an absent one. In a `PATCH`, an empty
+  text clears the member. If a `PATCH` has a new `target_url` and no `routing_rules`, a default rule that goes to the old
+  target goes to the new one, as for a short link. Each answer has `og`, which is `{}` for a campaign without Open Graph
+  values. Before, it was absent.
+- **Management API, claim codes:** `POST /api/v1/claim-codes` replaces `POST /v1/claim-codes`. It needs the role
+  `editor` or higher, and `links:write` if the key has scopes. Before, the role `viewer` and `links:read` were enough,
+  although the route stores a code. An unknown member in the body gets HTTP `400`. Now all routes below `/v1` are for
+  an SDK key.
+- **Management API, simulation of a short link:** `trace` has one object for each routing rule, with `rule_number`,
+  `rule_id`, `result` (`matched`, `not_matched`, or `not_evaluated`), and `reason`. For a rule that did not match,
+  `reason` is the name of the member in `when`, for example `platform`. `detail` is an English sentence for a person.
+  It can change in each release, so use `reason` in a program. Before, `trace` was a list of sentences.
+  `matched_rule_id` is absent when no rule matched. Before, it was an empty text. `url` is absent when neither the rule nor
+  the short link has a web URL. Before, it was only a query string. When the rule that matches has no URL to send the client
+  to, `decision` is `not_found`, because the edge node answers `404`.
+- **Management API, versions of a short link:** `snapshot` has the members of `GET /api/v1/links/{id}`, also for a
+  version that an earlier release stored. Thus a client can send the values of a version back, for example its routing
+  rules. Before, `id` was a number, `routing_rules`, `utm`, and `og_meta` were texts that held JSON, and some values
+  had a spelling that the API refuses, for example `AppOrStore`. `snapshot` is absent when the control plane cannot
+  read one of the stored values.
+- **Management API, time series:** `GET /api/v1/analytics/timeseries` replaces `GET /api/v1/analytics/clicks` and
+  `GET /api/v1/analytics/installs`, which gave the same answer. The answer does not change.
+- **Management API, A/B buckets:** the dimension `ab_bucket` replaces `ab_variant`, because its keys are the numbers of
+  the buckets and not the names of the variants. The keys do not change.
+- **Management API, amounts in a breakdown:** `values` replaces `value`. It has one amount for each currency, for
+  example `[{"currency":"EUR","value":120.5000},{"value":3.0000}]`. Before, `value` added the amounts of different
+  currencies. The values that an app sent without a currency code of three letters are in an amount without `currency`.
+  The CSV export has the column `values` with one text, for example `EUR=120.5000;unknown=3.0000`. The Parquet export
+  has a list of amounts.
+- **Management API, archive of a tenant (`GET /api/v1/exports/tenant`, `kyberware export`):** the layout is `2.0`, and
+  `schema_version` in `manifest.json` has this number. A member that the API has too now has the same name and the same
+  value in the archive.
+  - New names: `og` in `links.ndjson` (before: `og_meta`), `app_clip_bundle_id` in `apps.ndjson` (before:
+    `appclip_bundle_id`), and `referrer` in `installs.ndjson` (before: `raw_referrer`).
+  - New members: `domain_ids` in `apps.ndjson`, `ownership_verified_at` in `domains.ndjson`, and `has_reporter_contact` in
+    `abuse_reports.ndjson`.
+  - `routing_rules`, `og`, `utm`, `default_og`, `branding`, `settings`, `verification_log`, `evidence`, and `metadata` are
+    JSON objects or lists, for example `"utm":{"utm_source":"mail"}`. Before, each of them was a text that held JSON.
+  - `campaigns.ndjson` has a member for each value of a campaign: `target_url`, `deeplink_path`, `routing_rules`, `og`,
+    `utm`, and `tags`. Before, `utm` had all of them.
+  - The routing rules have the names of the API, for example `app_or_store`. You can send them back to the API without
+    a change.
+  - If the control plane cannot read all of `routing_rules`, `og`, `utm`, or `tags` of a short link or of a campaign, this
+    member is there as it is stored.
+  - The identifier of a short link is a text, as in the API: `id` in `links.ndjson`, and `link_id` in
+    `attributions.ndjson` and `abuse_reports.ndjson`. Before, it was a number, and not each JSON reader can hold it.
+  - `target_url` in `links.ndjson` is `null` when only the routing rules have a target. Before, it was an empty text.
+    `link_id` and `window_seconds` in `attributions.ndjson` are `null` without a value. Before, they were absent.
+  - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
+- **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
+  Before, it had the current time. The SDKs need no change.
+- **CLI client (`kyberware`), `apps add` and `apps edit`:** with a domain ID that the workspace does not have, the
+  command ends with exit code `3` and changes nothing. Before, it showed only a warning.
+- **CLI client (`kyberware`), `links templates edit`:** the command sends only the values that you name. Before, it
+  sent the full template and could undo a change that somebody else made at the same time. The names of the commands do
+  not change.
+- **CLI client (`kyberware`), `links test` and `links versions`:** with `--json` and `--output yaml`, `trace` and
+  `snapshot` have the new forms of the API, and `matched_rule_id` is absent when no rule matched. Before, it was an empty
+  text. `links test --output csv` has the new column `detail`. `result` is `matched`, `not_matched`, or `not_evaluated`
+  (before: `no_match` and `skipped`), and `reason` has the value of the API. The A/B variant is only in the table and in
+  the output with `--json` and `--output yaml`.
+- **CLI client (`kyberware`), conversions in `stats` and `watch`:** with `--link`, `--template`, and `--platform`, the
+  conversions are the ones of this selection (see "conversions in the reports" in the section Fixed). Thus the note "not
+  conversions" and the warning for `--platform` are gone. If a period with `--link` or `--template` starts more than 30
+  days ago, a warning says that old conversions can be missing.
+- **CLI client (`kyberware`), `stats`:** `stats breakdown` shows the conversion values for each currency. With `--json`
+  and `--output yaml`, each row of `stats breakdown` and each channel of `stats summary` has the list `values` in place
+  of `value`. The number of all rows of `stats breakdown` is `row_count`. Before, it was `values`. The CSV output of
+  `stats breakdown` has the column `values`, as the export of the control plane. The dimension `ab-bucket` replaces
+  `ab-variant`.
 
 <!-- api-contract -->
 
@@ -432,9 +579,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
   exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The
   counters `accepted` and `rejected` do not tell anymore whether a slug exists on such a domain.
-- **Control plane (`kyberware-control`), display names:** the names of API keys and link templates have the rule of
-  the names of tenants: 1 to 200 characters, without control characters. Other names get HTTP `400` with the name
-  of the field. A stored name does not change.
+- **Control plane (`kyberware-control`), display names:** the names of API keys and campaigns have the rule of the
+  names of tenants: 1 to 200 characters, without control characters. Other names get HTTP `400` with the name of the
+  field. A stored name does not change.
 - **Control plane (`kyberware-control`), `install_id`:** the SDK routes refuse an `install_id` with white space,
   control characters or a slash, and the values `.` and `..` (HTTP `400`). An installation with such an identifier
   could not be erased, because `DELETE /api/v1/privacy/installs/{install_id}` reads the identifier from the URL. If
@@ -512,7 +659,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Management API:** `total` in the answers of the lists. It was the number of the items in the answer, and not
   of all items.
 
-<!-- api-resources -->
+- **Management API and CLI client (`kyberware`):** `min_app_version` of an application, and the option `--min-version`
+  of `apps add` and `apps edit`. No routing rule and no SDK used the value. To route by the version of an app, use
+  `app_version` in a routing rule. The database keeps the column until a later release.
+- **Management API:** `GET /api/v1/links/{id}/simulate`. Use `POST`.
 
 <!-- api-contract -->
 
@@ -547,8 +697,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   It is now as fast as the first page, and the last page is not empty anymore.
 - **Management API, `null` in a new object:** `null` for `tags` of a short link, and for `cert_fingerprints` or
   `domain_ids` of an application, gave HTTP `500`. It is now the same as an absent member.
-- **Management API, templates:** a template with `null` for the `id` or for `then` of a routing rule lost all its
-  other values without an error. It now gets HTTP `400`.
+- **Management API, campaigns:** a campaign with `null` for the `id` or for `then` of a routing rule lost all its other
+  values without an error. It now gets HTTP `400`.
 - **Management API, bulk import:** the result of a row that the control plane cannot read had no `ref`, and its text
   had the name of a .NET type. It now has the `ref` of the row, and the text names the member.
 - **Management API, abuse reports:** a `status` in capital letters gave an empty list.
@@ -572,7 +722,69 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 
-<!-- api-resources -->
+- **Control plane (`kyberware-control`), conversions in the reports:** a breakdown had no conversion values for the
+  events of the SDKs, and the time series and the funnel had `0` conversions with `link_id` or `campaign_id`. The control
+  plane looked for a click identifier or a short link in these events, but an app does not know them. Now it finds both
+  through the installation and its attribution. A conversion before the click does not count.
+  ([#68](https://github.com/MAGORS-organisation/Kyberware.NET/issues/68))
+  - An installation without an attributed click has no values in a breakdown, for example in the consent mode
+    `aggregate_only` or after a direct open. The time series and the funnel count its conversions for the short link of
+    the direct open.
+  - The attribution of a direct open now has the time at which the device opened the link: `matched_at` in the archive of a
+    tenant, and `occurred_at` in the webhook `attribution.created`. Before, it had the time at which the control plane got
+    the event. An SDK sends an open together with the next events, so these conversions looked older than the open. After an
+    offline period of the device, this time can be up to 30 days old. If your receiver refuses old deliveries, let it use the
+    time in `Kyberware-Signature` and not `occurred_at`.
+  - With `link_id` or `campaign_id`, the time series and the funnel do not have the conversions that are older than
+    `Kyberware:Privacy:Retention:RawDays` (30 days by default).
+- **Management API, filter `platform` of the time series and the funnel:** it now also applies to the conversions, with
+  the platform of the installation. Before, the control plane applied it only when the numbers came from its daily or
+  hourly totals. Thus the same report could have two different numbers.
+- **Management API, campaign of a report:** each report counts with the campaign that a short link has now. Before, a
+  report from the hourly or daily totals had the campaign from the time of the click. After a change of `campaign_id`, a
+  breakdown could then have the clicks and the installs of one short link in two different rows.
+- **Management API, versions of a short link:** `created_at` and `updated_at` in `snapshot` were wrong. Version 1 had
+  the year 1, and each later version had the time of the change before it.
+- **Routing rules with a condition of a later release:** you can have such a rule after you go back from a later release,
+  and while the pods of two releases run during an upgrade. The edge nodes and the control plane ignored a condition that
+  they do not know, so a visitor could get a target that is meant for others. Now such a rule does not match. Only a rule
+  with the action `block` applies without the condition, as soon as its other conditions match. If such a rule has no other
+  condition, it blocks each visitor of the short link until all edge nodes know the condition.
+  - Each answer of the management API has the condition in `when`, and so have a `snapshot` and the archive of a tenant.
+    The simulation of a short link names it. The CLI client shows it as `unknown condition`.
+  - A request with the condition gets HTTP `400`. Before, a client that sent the rules back removed it, and nothing said so.
+- **Routing rules with an action of a later release:** this release cannot read the rules of such a short link, so its edge
+  nodes answer `404`. These three cases were different:
+  - With Valkey, the edge node answered `503` when a node of the later release had put the short link into the shared cache.
+  - An edge node of this release put the short link without its rules into the shared cache. Then the nodes that know the
+    action answered `404` too, for up to 10 minutes.
+  - `POST /v1/resolve-link` gave the app the deep link, also when one of the rules blocks the device. Now the answer is
+    `matched: false`.
+- **Management API, routing rules that the control plane cannot read:** a `PATCH` of a different member removed all rules
+  of such a short link. Now it leaves the rules as they are stored. A later release can store such rules, for example with a
+  new action. A `PATCH` with a new `target_url` needs `routing_rules` in this case, because the default rule cannot follow the
+  new target. Without them, the answer is HTTP `400`.
+- **Management API, new short link with a campaign:** if the control plane does not know all values in the rules of the
+  campaign, for example a condition or an action of a later release, the request needs `routing_rules`. Without them, the
+  answer is HTTP `400`. Before, the short link got the rules without this condition, or no rule of the campaign, and nothing
+  said so.
+- **Management API, target of a new short link with a campaign:** if the short link had a `target_url` of its own, the default
+  rule from the campaign still sent each visitor to the target of the campaign. Now a default rule that goes to the target of
+  the campaign goes to the target of the short link.
+- **Management API, applications:** when two requests changed different members of one application at the same time,
+  the later one could undo the earlier one. Now both changes are stored. Two lists of `domain_ids` are stored one after
+  the other.
+- **Management API, two deletions at the same time:** the second one of a campaign, an application, or a domain got HTTP
+  `500`. It gets `404` now. The same error was possible for an application or a new short link when somebody deleted its
+  domain at this moment.
+- **Management API, stored campaigns:** `1.0.0-a3` accepted `null` for `utm`, and for the `id` or for `then` of a
+  routing rule. Then the campaign showed none of its values. With `null` for `utm`, `routing_rules`, and `tags` in one
+  request, it showed its target URL as a UTM parameter, and each new short link got this parameter. Now a campaign shows
+  its values again. An answer does not have a rule that cannot be read. This rule stays stored until a request replaces
+  `routing_rules`, and the archive of the tenant has it.
+- **ClickHouse provider (experimental):** no report gave an answer, because the statements had a syntax error. If you stream
+  the changes of PostgreSQL to ClickHouse, use the new `row_version` of the attributions in
+  [docs/clickhouse-sync.md](docs/clickhouse-sync.md).
 
 <!-- api-contract -->
 

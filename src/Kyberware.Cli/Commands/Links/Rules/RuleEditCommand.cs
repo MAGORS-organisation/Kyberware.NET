@@ -175,7 +175,7 @@ internal static class RuleEditCommand
                 context,
                 api,
                 link,
-                _ => new UpdateLinkRequest { RoutingRules = rules, ChangeNote = note },
+                _ => new UpdateLinkRequest { RoutingRules = Change.IfNotNull(rules), ChangeNote = note },
                 readModifyWrite: false,
                 retryOnConflict: false,
                 reference,

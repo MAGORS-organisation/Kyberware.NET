@@ -12,7 +12,9 @@ namespace Kyberware.Domain.Analytics;
 /// <param name="Installs">First application opens in the reported interval.</param>
 /// <param name="Attributed">Installs that were matched to a click by any strategy. Always less
 /// than or equal to <paramref name="Installs"/>.</param>
-/// <param name="Conversions">Conversion events reported by the SDK in the interval.</param>
+/// <param name="Conversions">Conversion events reported by the SDK in the interval. With <c>link_id</c> or
+/// <c>campaign_id</c>, only the ones of the installations that are attributed to these short links, and only from the click
+/// on.</param>
 /// <param name="ConversionRate">Conversions divided by clicks, rounded to four decimal places.
 /// Zero when there were no clicks; the value is never extrapolated.</param>
 public sealed record FunnelSummary(

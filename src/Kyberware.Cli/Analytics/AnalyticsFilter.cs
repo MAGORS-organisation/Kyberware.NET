@@ -11,8 +11,7 @@ namespace Kyberware.Cli.Analytics;
 /// </summary>
 /// <remarks>
 /// The API has no domain filter and no channel filter (channel is a breakdown dimension). <c>country</c>
-/// and <c>platform</c> always narrow clicks; how far they reach beyond clicks depends on the report
-/// (<see cref="FilterReach"/>).
+/// always narrows clicks; how far it reaches beyond clicks depends on the report (<see cref="FilterReach"/>).
 /// </remarks>
 /// <param name="LinkId">The link of <c>--link</c>, a decimal id, or <see langword="null"/>.</param>
 /// <param name="CampaignId">The template of <c>--template</c>, or <see langword="null"/>.</param>
@@ -32,9 +31,6 @@ internal sealed record AnalyticsFilter(
 {
     /// <summary>What separates the parts of <see cref="Describe"/>.</summary>
     private const string Separator = " · ";
-
-    /// <summary>The note of a platform filter on the four totals when the caller names none.</summary>
-    private const string NotConversions = "(not conversions)";
 
     /// <summary>No filter: every link, every country and platform, bots left out.</summary>
     public static AnalyticsFilter None { get; } = new(null, null, null, null, IncludeBots: false);
@@ -102,17 +98,13 @@ internal sealed record AnalyticsFilter(
     /// <list type="table">
     /// <listheader><term>Part</term><description><see cref="FilterReach.Totals"/>, <see cref="FilterReach.Clicks"/>, <see cref="FilterReach.Installs"/></description></listheader>
     /// <item><term>country</term><description><c>country SK (clicks only)</c>, <c>country SK</c>, left out</description></item>
-    /// <item><term>platform</term><description><c>platform ios </c> and the note, <c>platform ios</c>, <c>platform ios</c></description></item>
+    /// <item><term>platform</term><description><c>platform ios</c> for all three</description></item>
     /// <item><term>bots</term><description><c>bots excluded</c> or <c>bots included</c> for the first two, left out for installs</description></item>
     /// </list>
     /// </remarks>
     /// <param name="reach">How far the filters reach for the numbers shown.</param>
-    /// <param name="platformNote">
-    /// The note after a platform filter on the four totals, which depends on how the caller counted;
-    /// <see langword="null"/> for <c>(not conversions)</c>.
-    /// </param>
     /// <returns>The text; empty when nothing is to be said.</returns>
-    public string Describe(FilterReach reach, string? platformNote = null)
+    public string Describe(FilterReach reach)
     {
         List<string> parts = [];
         if (LinkId is not null)
@@ -133,8 +125,7 @@ internal sealed record AnalyticsFilter(
 
         if (Platform is not null)
         {
-            string platform = "platform " + TerminalText.Reveal(Platform);
-            parts.Add(reach == FilterReach.Totals ? platform + " " + (platformNote ?? NotConversions) : platform);
+            parts.Add("platform " + TerminalText.Reveal(Platform));
         }
 
         if (reach != FilterReach.Installs)

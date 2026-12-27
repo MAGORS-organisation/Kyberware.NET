@@ -5,6 +5,7 @@ using Kyberware.Cli.Apps;
 using Kyberware.Cli.Http;
 using Kyberware.Cli.Output;
 using Kyberware.Cli.Tests.Commands;
+using Kyberware.Cli.Tests.Commands.Apps;
 using Kyberware.Cli.Tests.Http;
 using Kyberware.Cli.Tests.Links;
 using Kyberware.Cli.Tests.Output;
@@ -25,7 +26,7 @@ public sealed class AppOperationsTests
         cli.Answer(HttpMethod.Post, WorkspaceFixtures.AppsPath, HttpStatusCode.Created, Json(WorkspaceFixtures.IosAppObject(domainIds: [])));
         (_, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
 
-        AppRegistration registration = await AppOperations.RegisterAsync(
+        AppResponse app = await AppOperations.RegisterAsync(
             api,
             new CreateAppRequest { Platform = "ios", BundleId = "com.example.shop", TeamId = "ABCDE12345", StoreId = "123456789" },
             TestContext.Current.CancellationToken);
@@ -35,37 +36,35 @@ public sealed class AppOperationsTests
             """{"platform":"ios","bundle_id":"com.example.shop","team_id":"ABCDE12345","cert_fingerprints":[],"store_id":"123456789","domain_ids":[]}""")!;
         Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(post.Body!)), post.Body);
         Assert.True(Guid.TryParseExact(post.Headers["Idempotency-Key"], "D", out _));
-        Assert.Equal(Guid.Parse(WorkspaceFixtures.IosAppId), registration.App.Id);
-        Assert.Empty(registration.DroppedDomainIds);
+        Assert.Equal(Guid.Parse(WorkspaceFixtures.IosAppId), app.Id);
         cli.AssertBearerOnEveryRequest();
     }
 
     [Fact]
-    public async Task Register_reports_the_domain_ids_the_server_did_not_pair()
+    public async Task Register_names_the_domain_that_the_server_does_not_know()
     {
         using CliHarness cli = new();
-        cli.Answer(
-            HttpMethod.Post,
-            WorkspaceFixtures.AppsPath,
-            HttpStatusCode.Created,
-            Json(WorkspaceFixtures.AndroidAppObject(domainIds: [WorkspaceFixtures.DomainId])));
+        cli.AnswerWith(HttpMethod.Post, WorkspaceFixtures.AppsPath, _ => AppTestData.UnknownDomain(1));
         (_, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
 
-        AppRegistration registration = await AppOperations.RegisterAsync(
-            api,
-            new CreateAppRequest
-            {
-                Platform = "android",
-                BundleId = "com.example.shop",
-                CertFingerprints = [WorkspaceFixtures.Fingerprint],
-                DomainIds = [DomainId, OtherDomainId],
-            },
-            TestContext.Current.CancellationToken);
+        CliException error = await Assert.ThrowsAsync<CliException>(
+            () => AppOperations.RegisterAsync(
+                api,
+                new CreateAppRequest
+                {
+                    Platform = "android",
+                    BundleId = "com.example.shop",
+                    CertFingerprints = [WorkspaceFixtures.Fingerprint],
+                    DomainIds = [DomainId, OtherDomainId],
+                },
+                TestContext.Current.CancellationToken));
 
         JsonNode body = JsonNode.Parse(Assert.Single(cli.RequestsTo(HttpMethod.Post, WorkspaceFixtures.AppsPath)).Body!)!;
         Assert.Equal(WorkspaceFixtures.Fingerprint, body["cert_fingerprints"]![0]!.GetValue<string>());
         Assert.Equal(2, body["domain_ids"]!.AsArray().Count);
-        Assert.Equal([OtherDomainId], registration.DroppedDomainIds);
+        Assert.Equal(ExitCodes.NotFound, error.ExitCode);
+        Assert.Equal("There is no domain with the id " + WorkspaceFixtures.OtherDomainId + ".", error.Message);
+        Assert.Equal(400, Assert.IsType<KyberwareApiException>(error.InnerException).StatusCode);
     }
 
     [Fact]
@@ -104,45 +103,30 @@ public sealed class AppOperationsTests
     }
 
     [Fact]
-    public void Dropped_domain_ids_are_those_the_app_does_not_hold_each_once_in_the_order_sent()
-    {
-        AppResponse app = App(WorkspaceFixtures.IosAppObject(domainIds: [WorkspaceFixtures.DomainId]));
-        Guid third = Guid.Parse("0193a7c2-0000-7000-8000-00000000d003");
-
-        IReadOnlyList<Guid> dropped = AppOperations.DroppedDomainIds([third, DomainId, OtherDomainId, third], app);
-
-        Assert.Equal([third, OtherDomainId], dropped);
-        Assert.Empty(AppOperations.DroppedDomainIds([], app));
-        Assert.Empty(AppOperations.DroppedDomainIds([DomainId], app));
-    }
-
-    [Fact]
     public void A_clean_app_has_no_problems()
     {
         using OutputCapture capture = new(OutputFormat.Table);
         AppResponse app = App(WorkspaceFixtures.IosAppObject());
 
-        AppOperations.WriteProblems(capture.Writer, app, [], [app]);
+        AppOperations.WriteProblems(capture.Writer, app, [app]);
 
         Assert.Empty(capture.Stdout);
         Assert.Empty(capture.Stderr);
     }
 
     [Fact]
-    public void Problems_are_the_dropped_ids_the_server_warnings_and_a_missing_store_page()
+    public void Problems_are_the_server_warnings_and_a_missing_store_page()
     {
         using OutputCapture capture = new(OutputFormat.Table);
         JsonObject withWarnings = WorkspaceFixtures.IosAppObject(storeId: null);
         withWarnings["warnings"] = WorkspaceFixtures.JsonStrings("First warning.", " ", " Second warning. ");
         AppResponse app = App(withWarnings);
 
-        AppOperations.WriteProblems(capture.Writer, app, [OtherDomainId, Guid.Parse("0193a7c2-0000-7000-8000-00000000d003")], [app]);
+        AppOperations.WriteProblems(capture.Writer, app, [app]);
 
         Assert.Empty(capture.Stdout);
         Assert.Equal(
             [
-                "! The server did not pair the app with 0193a7c2-0000-7000-8000-00000000d002, 0193a7c2-0000-7000-8000-00000000d003: they are"
-                    + " not domains of this workspace.",
                 "! First warning.",
                 "! Second warning.",
                 "! Links cannot send iPhone users to the App Store yet: the app has neither a store URL nor a numeric App Store id. Set one"
@@ -159,7 +143,7 @@ public sealed class AppOperationsTests
         json.Remove("store_id");
         AppResponse app = App(json);
 
-        AppOperations.WriteProblems(capture.Writer, app, [], null);
+        AppOperations.WriteProblems(capture.Writer, app, null);
 
         string line = Assert.Single(capture.StderrLines);
         Assert.EndsWith(
@@ -174,7 +158,7 @@ public sealed class AppOperationsTests
         using OutputCapture capture = new(OutputFormat.Table);
         AppResponse app = App(WorkspaceFixtures.AndroidAppObject(fingerprints: [], warnings: [WorkspaceFixtures.NoFingerprintWarning]));
 
-        AppOperations.WriteProblems(capture.Writer, app, [], [app]);
+        AppOperations.WriteProblems(capture.Writer, app, [app]);
 
         Assert.Equal(["! " + WorkspaceFixtures.NoFingerprintWarning], capture.StderrLines);
     }
@@ -185,10 +169,10 @@ public sealed class AppOperationsTests
         using OutputCapture capture = new(OutputFormat.Json);
         AppResponse app = App(WorkspaceFixtures.IosAppObject(storeId: null));
 
-        AppOperations.WriteProblems(capture.Writer, app, [OtherDomainId], [app]);
+        AppOperations.WriteProblems(capture.Writer, app, [app]);
 
         Assert.Empty(capture.Stdout);
-        Assert.Equal(2, capture.StderrLines.Length);
+        Assert.Single(capture.StderrLines);
     }
 
     [Fact]

@@ -7,8 +7,7 @@ namespace Kyberware.Cli.Commands.Apps;
 
 /// <summary>The label/value rows <c>kyberware apps get</c> shows for an app.</summary>
 /// <remarks>
-/// The minimum app version and the Play signing fingerprints are not shown: the API accepts them but
-/// never returns them.
+/// The Play signing fingerprints are not shown: the API accepts them but never returns them.
 /// </remarks>
 internal static class AppDetailRows
 {

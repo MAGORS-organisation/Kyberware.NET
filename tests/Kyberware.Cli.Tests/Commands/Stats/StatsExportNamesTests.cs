@@ -91,8 +91,8 @@ public sealed class StatsExportNamesTests
             "kyberware-breakdown-country-20260901-20260930.csv",
             StatsExportNames.Default(StatsExportNames.Breakdown, null, StatsDimension.Parse("country"), plan, StatsFixtures.Auckland, StatsExportNames.Csv));
         Assert.Equal(
-            "kyberware-breakdown-ab-variant-20260901-20260930.parquet",
-            StatsExportNames.Default(StatsExportNames.Breakdown, null, StatsDimension.AbVariant, plan, StatsFixtures.Auckland, StatsExportNames.Parquet));
+            "kyberware-breakdown-ab-bucket-20260901-20260930.parquet",
+            StatsExportNames.Default(StatsExportNames.Breakdown, null, StatsDimension.AbBucket, plan, StatsFixtures.Auckland, StatsExportNames.Parquet));
     }
 
     [Fact]

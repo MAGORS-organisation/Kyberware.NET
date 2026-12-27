@@ -12,5 +12,7 @@ namespace Kyberware.Domain.Analytics;
 /// <param name="Clicks">Number of human clicks in the bucket. Crawler traffic is excluded unless
 /// the <c>include_bots=true</c> query parameter is passed.</param>
 /// <param name="Installs">Number of first application opens attributed to the bucket.</param>
-/// <param name="Conversions">Number of conversion events reported by the SDK in the bucket.</param>
+/// <param name="Conversions">Number of conversion events reported by the SDK in the bucket. With <c>link_id</c> or
+/// <c>campaign_id</c>, only the ones of the installations that are attributed to these short links, and only from the click
+/// on.</param>
 public sealed record TimeSeriesPoint(DateTimeOffset Bucket, long Clicks, long Installs, long Conversions);

@@ -24,7 +24,7 @@ public interface IClickAnalyticsStore
     /// <param name="query">The report parameters.</param>
     /// <param name="dimension">Dimension to group by: <c>country</c>, <c>region</c>,
     /// <c>platform</c>, <c>os_family</c>, <c>device_class</c>, <c>channel</c>, <c>language</c>,
-    /// <c>referrer_host</c>, <c>link</c>, <c>campaign</c> or <c>ab_variant</c>. Implementations
+    /// <c>referrer_host</c>, <c>decision</c>, <c>link</c>, <c>campaign</c> or <c>ab_bucket</c>. Implementations
     /// must map the name to a column through a fixed allowlist and must never interpolate it into
     /// SQL.</param>
     /// <param name="ct">Cancellation token.</param>

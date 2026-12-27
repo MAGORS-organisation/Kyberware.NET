@@ -6,301 +6,6 @@
     "version": "v1"
   },
   "paths": {
-    "/api/v1/links/templates": {
-      "get": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Lists the tenant's templates.",
-        "operationId": "ListLinkTemplates",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "The most items on the page.",
-            "schema": {
-              "maximum": 200,
-              "minimum": 1,
-              "type": "integer",
-              "format": "int32",
-              "default": 50
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "description": "The next_cursor of the previous page. Leave it out for the first page, and send the same filters with each page.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PagedResponseOfLinkTemplateResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Creates a template.",
-        "description": "A template is a campaign: creating one gives you a campaign identifier that a link can name, and naming it prefills the UTM parameters, the rules and the target defaults the link does not state for itself.",
-        "operationId": "CreateLinkTemplate",
-        "requestBody": {
-          "description": "The template.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LinkTemplateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LinkTemplateResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/links/templates/{id}": {
-      "get": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Reads one template.",
-        "operationId": "GetLinkTemplate",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The template identifier.",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LinkTemplateResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Replaces a template.",
-        "description": "Links already created from the template keep the values they were given. A template is a starting point, not a live inheritance.",
-        "operationId": "UpdateLinkTemplate",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The template identifier.",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "description": "The new content.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LinkTemplateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LinkTemplateResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Removes a template.",
-        "description": "Links already created from the template keep the values they were given. A template is a\r\nstarting point, not a live inheritance: an edit to a campaign that silently rewrote every link\r\ncreated from it would make a link's stored definition untrustworthy.",
-        "operationId": "DeleteLinkTemplate",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The template identifier.",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/links": {
       "get": {
         "tags": [
@@ -483,16 +188,6 @@
               }
             }
           },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
           "409": {
             "description": "Conflict",
             "content": {
@@ -655,7 +350,7 @@
           "Links"
         ],
         "summary": "Applies a partial change.",
-        "description": "Only the supplied fields change. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision. A quarantined link cannot be changed: the answer is 409 with the type link-quarantined.",
+        "description": "An absent member does not change, null clears the member, and another value replaces it. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision. A quarantined link cannot be changed: the answer is 409 with the type link-quarantined.",
         "operationId": "UpdateLink",
         "parameters": [
           {
@@ -866,7 +561,7 @@
           "Links"
         ],
         "summary": "Reads the revisions of a link, newest first.",
-        "description": "The stored snapshot is returned as it was written rather than re-projected into the current\r\nresponse shape. A history that silently changes shape when the API does is not a history, and\r\nthe question after an incident is what this link was serving at that moment — including the\r\nfields the current version no longer has.",
+        "description": "Each version has the whole link as it was, so nobody has to replay a chain of changes after an incident. The\r\nsnapshot has the members of `GET /api/v1/links/{id}`, also for a version that an earlier release stored.\r\nThus a client can send a value of it back, for example the routing rules from before a mistake. The host and the\r\ntwo URLs with it are the ones of today. A version has no snapshot when one of its stored values cannot be read, for\r\nexample a routing rule with an action that only a later release knows.",
         "operationId": "ListLinkVersions",
         "parameters": [
           {
@@ -905,7 +600,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PagedResponseOfLinkVersionSummary"
+                  "$ref": "#/components/schemas/PagedResponseOfLinkVersionResponse"
                 }
               }
             }
@@ -944,133 +639,13 @@
       }
     },
     "/api/v1/links/{id}/simulate": {
-      "get": {
-        "tags": [
-          "Links"
-        ],
-        "summary": "Answers what a given client would get, without generating a click.",
-        "description": "Runs the same routing engine the edge runs and returns the decision together with a line per rule saying why it matched or why it lost. Nothing is written: no click event, no attribution.",
-        "operationId": "SimulateLink",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ua",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "platform",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "country",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "region",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "language",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "os_version",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "app_version",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "channel",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "at",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "click_id",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SimulateResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
       "post": {
         "tags": [
           "Links"
         ],
-        "summary": "The rule simulator, with the client described in the request body.",
-        "operationId": "SimulateLinkFromBody",
+        "summary": "Answers what a given client would get, without generating a click.",
+        "description": "Runs the same routing engine the edge runs and returns the decision together with a step per rule that says why it matched or why it lost. Nothing is written: no click event, no attribution.",
+        "operationId": "SimulateLink",
         "parameters": [
           {
             "name": "id",
@@ -1101,6 +676,311 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/campaigns": {
+      "get": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Lists the campaigns, newest first.",
+        "operationId": "ListCampaigns",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most items on the page.",
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The next_cursor of the previous page. Leave it out for the first page, and send the same filters with each page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagedResponseOfCampaignResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Creates a campaign.",
+        "description": "A campaign is a named set of values. When a new link names the campaign in campaign_id, it gets the UTM parameters, the routing rules, the tags and the defaults that it does not state for itself. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, a wrong deep link path and too many tags are thus stored here, and each new link that gets them is refused. The error then names the member of the link.",
+        "operationId": "CreateCampaign",
+        "requestBody": {
+          "description": "The campaign.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCampaignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/campaigns/{id}": {
+      "get": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Reads one campaign.",
+        "operationId": "GetCampaign",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The campaign identifier.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Changes a campaign.",
+        "description": "An absent member does not change, null clears the member, and another value replaces it. Links already created from the campaign keep the values they were given. A campaign is a starting point, not a live inheritance. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, a wrong deep link path and too many tags are thus stored here, and each new link that gets them is refused. The error then names the member of the link.",
+        "operationId": "UpdateCampaign",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The campaign identifier.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The members to change.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCampaignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Removes a campaign.",
+        "description": "Links already created from the campaign keep the values they were given, and its identifier in\r\n`campaign_id`. A campaign is a starting point, not a live inheritance: a change of a campaign\r\nthat silently rewrote every link created from it would make a link's stored definition untrustworthy.",
+        "operationId": "DeleteCampaign",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The campaign identifier.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
           },
           "401": {
             "description": "Unauthorized",
@@ -2862,14 +2742,14 @@
         }
       }
     },
-    "/api/v1/analytics/clicks": {
+    "/api/v1/analytics/timeseries": {
       "get": {
         "tags": [
           "Analytics"
         ],
-        "summary": "Handles the time series report.",
-        "description": "The points carry clicks, installs and conversions together because that is what the port\r\nreturns: the three come out of one pass over the same window, and splitting them into three\r\nrequests would triple the work to produce numbers that have to line up anyway.",
-        "operationId": "GetClickAnalytics",
+        "summary": "Clicks, installs and conversions over time.",
+        "description": "Bucketed by hour, day, week or month, filtered by link, campaign, country or platform. Bot traffic is excluded unless include_bots=true is passed explicitly, because a crawler's click is a real event that must not inflate a campaign. A click has the platform of the browser, and an installation and its conversions have the platform of the app. With link_id or campaign_id, a conversion counts when its installation is attributed to one of these short links, and when it is not older than the click. Only the single events can tell this, and the control plane keeps them for 30 days by default (Kyberware:Privacy:Retention:RawDays), so older conversions are missing then.",
+        "operationId": "GetAnalyticsTimeSeries",
         "parameters": [
           {
             "name": "from",
@@ -2900,108 +2780,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "country",
-            "in": "query",
-            "description": "Only the clicks from this country, a code of two letters, for example SK.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "platform",
-            "in": "query",
-            "description": "Only this platform: ios, android, desktop, other, bot or unknown.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "include_bots",
-            "in": "query",
-            "description": "Whether the clicks of crawlers count too. Default: false.",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "grain",
-            "in": "query",
-            "description": "The bucket size: `hour`, `day`, `week` or `month`. Default: `day`.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TimeSeriesResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/analytics/installs": {
-      "get": {
-        "tags": [
-          "Analytics"
-        ],
-        "summary": "Handles the time series report.",
-        "description": "The points carry clicks, installs and conversions together because that is what the port\r\nreturns: the three come out of one pass over the same window, and splitting them into three\r\nrequests would triple the work to produce numbers that have to line up anyway.",
-        "operationId": "GetInstallAnalytics",
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "description": "End of the period. The period does not include this instant. Default: now.",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "link_id",
-            "in": "query",
-            "description": "Only this short link.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "campaign_id",
-            "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3070,7 +2849,7 @@
           "Analytics"
         ],
         "summary": "One dimension of the window, grouped and ranked.",
-        "description": "The dimension is resolved against a fixed allowlist before any query is built, so an unknown name is a validation error rather than a failed query.",
+        "description": "The dimension is resolved against a fixed allowlist before any query is built, so an unknown name is a validation error rather than a failed query. The installs and the conversion values belong to the clicks of the window, also when they came after it.",
         "operationId": "GetAnalyticsBreakdown",
         "parameters": [
           {
@@ -3102,7 +2881,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3136,6 +2915,7 @@
             "name": "dimension",
             "in": "query",
             "description": "The dimension to group by, for example `country`. The error for a wrong name lists all names.",
+            "required": true,
             "schema": {
               "type": "string"
             }
@@ -3183,7 +2963,7 @@
           "Analytics"
         ],
         "summary": "Handles the funnel report: clicks to installs to attributed installs to conversions.",
-        "description": "The totals for the window, and the conversion rate they imply.",
+        "description": "The totals for the window, and the conversion rate they imply. A click has the platform of the browser, and an installation and its conversions have the platform of the app. With link_id or campaign_id, a conversion counts when its installation is attributed to one of these short links, and when it is not older than the click. Only the single events can tell this, and the control plane keeps them for 30 days by default (Kyberware:Privacy:Retention:RawDays), so older conversions are missing then.",
         "operationId": "GetAnalyticsFunnel",
         "parameters": [
           {
@@ -3215,7 +2995,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3308,7 +3088,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3353,7 +3133,7 @@
           "Analytics"
         ],
         "summary": "A report as a CSV or Parquet download.",
-        "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage. The report is timeseries, breakdown or attribution_quality, and the format is csv or parquet. The default is timeseries as csv; an unknown name is a validation error.",
+        "description": "Streams the report rather than buffering it, so a two year breakdown is a download and not an outage. The report is timeseries, breakdown or attribution_quality, and the format is csv or parquet. The default is timeseries as csv; an unknown name is a validation error. CSV has no lists, so the conversion values of a breakdown are one text there, for example EUR=120.5000;unknown=3.0000.",
         "operationId": "ExportAnalytics",
         "parameters": [
           {
@@ -3401,7 +3181,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3442,7 +3222,7 @@
           {
             "name": "dimension",
             "in": "query",
-            "description": "The dimension of a breakdown, for example `country`. The error for a wrong name lists all names.",
+            "description": "The dimension of a breakdown, for example `country`. A breakdown needs it. The error for a wrong name lists all names.",
             "schema": {
               "type": "string"
             }
@@ -3515,7 +3295,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3879,98 +3659,6 @@
         }
       }
     },
-    "/v1/claim-codes": {
-      "post": {
-        "tags": [
-          "SDK"
-        ],
-        "summary": "Exchanges a click identifier for a claim code, for a page of your own server.",
-        "description": "For a server that shows the code on a page of its own; the edge issues the codes of its interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave the attribution consent. It is exchanged for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else. The code belongs to the link of the stored click; link_id counts only while the click is not stored. Without the consent mode full, of the tenant and of the domain of the link, the answer is a 400 with the reason consent_mode. When no link is found, the strictest consent mode among the domains of the tenant decides. The edge stores a click shortly after the redirect, normally in less than a second. If your domains have different consent modes, send link_id, or call the route again after a second.",
-        "operationId": "IssueClaimCode",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IssueClaimCodeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClaimCodeResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Payload Too Large",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too Many Requests",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service Unavailable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/login-hints": {
       "post": {
         "tags": [
@@ -4042,6 +3730,108 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/claim-codes": {
+      "post": {
+        "tags": [
+          "Claim codes"
+        ],
+        "summary": "Exchanges a click identifier for a claim code, for a page of your own server.",
+        "description": "For a server that shows the code on a page of its own; the edge issues the codes of its interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave the attribution consent. It is exchanged for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else. Thus the route has no Idempotency-Key: a repeated request gives a new code. The code belongs to the link of the stored click; link_id counts only while the click is not stored. A text that is no click identifier of this installation is refused with 400. A click of another tenant gives 404, and so does a link_id that your tenant does not have, also when the click is stored. Without the consent mode full, of the tenant and of the domain of the link, the answer is a 400 with the reason consent_mode. When no link is found, the strictest consent mode among the domains of the tenant decides. The edge stores a click shortly after the redirect, normally in less than a second, and a click that is not stored yet gets a code. If your domains have different consent modes, send link_id, or call the route again after a second.",
+        "operationId": "IssueClaimCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueClaimCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimCodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5055,7 +4845,7 @@
         "properties": {
           "variant": {
             "type": "string",
-            "description": "Variant name reported in analytics, for example `\"a\"` or `\"control\"`. Unique within a rule."
+            "description": "Name of the variant, for example `\"a\"` or `\"control\"`. Unique within a rule. A simulation names the variant that\r\nwas selected. The reports have the number of the bucket (`ab_bucket`), not this name."
           },
           "percent": {
             "type": "integer",
@@ -5461,7 +5251,7 @@
           "key",
           "clicks",
           "installs",
-          "value"
+          "values"
         ],
         "type": "object",
         "properties": {
@@ -5479,13 +5269,12 @@
             "description": "Number of installs attributed to the group.",
             "format": "int64"
           },
-          "value": {
-            "type": [
-              "null",
-              "number"
-            ],
-            "description": "Summed monetary value of conversions in the group, or\r\n            `null` when the group produced no conversion carrying a value.",
-            "format": "double"
+          "values": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyAmount"
+            },
+            "description": "The conversion values of the group, one amount for each currency. A conversion counts when its installation is\r\nattributed to a click of the group, and when it is not older than this click. Empty without such a conversion."
           }
         },
         "description": "One row of a dimensional breakdown report, for example clicks per country or per\r\ncampaign. Rows are ordered by `clicks` descending and truncated to the `limit`\r\nquery parameter."
@@ -5558,6 +5347,74 @@
           }
         },
         "description": "Result of one line of a bulk create request."
+      },
+      "CampaignResponse": {
+        "required": [
+          "id",
+          "name",
+          "utm",
+          "routing_rules",
+          "og",
+          "tags",
+          "created_at"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Campaign identifier. A short link has it in `campaign_id`.",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name."
+          },
+          "utm": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "UTM parameters."
+          },
+          "routing_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingRule"
+            },
+            "description": "Routing rules. A stored rule that the control plane cannot read is not in the list."
+          },
+          "target_url": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Default web fallback target."
+          },
+          "deeplink_path": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Default deep link path."
+          },
+          "og": {
+            "description": "Default Open Graph metadata.",
+            "$ref": "#/components/schemas/OgMeta"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Creation instant.",
+            "format": "date-time"
+          }
+        },
+        "description": "Representation of a campaign."
       },
       "ClaimCodeResponse": {
         "required": [
@@ -5685,14 +5542,14 @@
           },
           "bundle_id": {
             "type": "string",
-            "description": "Bundle identifier or package name, for example `sk.customer.app`."
+            "description": "Bundle identifier or package name, for example `sk.customer.app`, in the form that Apple or Google permits."
           },
           "team_id": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Apple team identifier, for example `ABCDE12345`. Required on iOS."
+            "description": "Apple team identifier: 10 letters and digits, for example `ABCDE12345`. Required on iOS. It is stored in capitals."
           },
           "cert_fingerprints": {
             "type": [
@@ -5735,19 +5592,12 @@
             ],
             "description": "Custom URI scheme, used only as a last resort fallback. Never carry secrets over\r\n            it: any application can claim the same scheme (CVE-2026-26123)."
           },
-          "min_app_version": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Minimum application version that understands the deep link format. It is stored and exported\r\nfor reference only: no routing decision and no SDK answer reads it. To route by application\r\nversion, use an `app_version` condition in the link's routing rules."
-          },
           "app_clip_bundle_id": {
             "type": [
               "null",
               "string"
             ],
-            "description": "App Clip bundle identifier, published in the association file."
+            "description": "App Clip bundle identifier, published in the association file. It has the form of a bundle identifier."
           },
           "domain_ids": {
             "type": [
@@ -5758,11 +5608,80 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Domains this application is associated with."
+            "description": "Domains this application is associated with. Each identifier must be a domain of the tenant. Otherwise the error has\r\nthe place of the identifier, for example `domain_ids[1]`."
           }
         },
         "additionalProperties": false,
         "description": "Body of `POST /api/v1/apps`."
+      },
+      "CreateCampaignRequest": {
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name: 1 to 200 characters, without control characters. Two campaigns can have the same name."
+          },
+          "utm": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "UTM parameters copied into links created from this campaign."
+          },
+          "routing_rules": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RoutingRule"
+            },
+            "description": "Routing rules copied into a link that supplies none of its own. If the default rule goes to the target of the campaign, it\r\ngoes to the target of the link when the link has one of its own."
+          },
+          "target_url": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Default web fallback target for links created from this campaign."
+          },
+          "deeplink_path": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Default deep link path."
+          },
+          "og": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Default Open Graph metadata.",
+                "$ref": "#/components/schemas/OgMeta"
+              }
+            ]
+          },
+          "tags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags added to every link created from this campaign."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Body of `POST /api/v1/campaigns`."
       },
       "CreateDomainRequest": {
         "required": [
@@ -5978,6 +5897,27 @@
         },
         "additionalProperties": false,
         "description": "Body of `POST /api/v1/webhooks`."
+      },
+      "CurrencyAmount": {
+        "required": [
+          "value"
+        ],
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "ISO 4217 code of the currency, for example `EUR`. Absent for the values that an app sent without a\r\n            code of three letters."
+          },
+          "value": {
+            "type": "number",
+            "description": "The sum. It can be negative, because an app can report a refund as a negative value.",
+            "format": "double"
+          }
+        },
+        "description": "The sum of the conversion values in one currency."
       },
       "DeviceSignalsDto": {
         "type": "object",
@@ -6330,7 +6270,7 @@
           },
           "conversions": {
             "type": "integer",
-            "description": "Conversion events reported by the SDK in the interval.",
+            "description": "Conversion events reported by the SDK in the interval. With `link_id` or\r\n            `campaign_id`, only the ones of the installations that are attributed to these short links, and only from the click\r\n            on.",
             "format": "int64"
           },
           "conversion_rate": {
@@ -6383,19 +6323,19 @@
         "properties": {
           "click_id": {
             "type": "string",
-            "description": "Identifier of the click the code will stand for."
+            "description": "Identifier of the click the code will stand for: the value of `dl_cid`, without a change."
           },
           "link_id": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Link the click belongs to, as a string because the value is a 64 bit identifier. It\r\n    counts only while the click is not stored: a stored click knows its link."
+            "description": "Link the click belongs to, as a string because the value is a 64 bit identifier. It must be a\r\n    link of the tenant, but it counts only while the click is not stored: a stored click knows its link."
           }
         },
-        "description": "Body of `POST /v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
+        "additionalProperties": false,
+        "description": "Body of `POST /api/v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
       },
-      "JsonElement": { },
       "JsonWebKey": {
         "required": [
           "kid",
@@ -6486,7 +6426,10 @@
           "slug",
           "short_url",
           "qr_url",
-          "target_url",
+          "routing_rules",
+          "og",
+          "utm",
+          "tags",
           "is_active",
           "version",
           "created_at",
@@ -6539,8 +6482,11 @@
             "description": "Internal description."
           },
           "target_url": {
-            "type": "string",
-            "description": "Web fallback target."
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Web fallback target. Absent when only the routing rules have a target."
           },
           "deeplink_path": {
             "type": [
@@ -6554,18 +6500,11 @@
             "items": {
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Routing rules in evaluation order."
+            "description": "Routing rules in evaluation order. Empty when the control plane cannot read the stored rules. Such a link answers 404."
           },
           "og": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "description": "Open Graph metadata.",
-                "$ref": "#/components/schemas/OgMeta"
-              }
-            ]
+            "description": "Open Graph metadata.",
+            "$ref": "#/components/schemas/OgMeta"
           },
           "utm": {
             "type": "object",
@@ -6579,7 +6518,7 @@
               "null",
               "string"
             ],
-            "description": "Campaign assignment.",
+            "description": "The campaign of the link. The link keeps this identifier when somebody deletes the campaign. The campaign then\r\nanswers 404.",
             "format": "uuid"
           },
           "tags": {
@@ -6642,157 +6581,16 @@
         },
         "description": "Representation of a link returned by the control plane."
       },
-      "LinkTemplateRequest": {
-        "required": [
-          "name"
-        ],
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Display name: 1 to 200 characters, without control characters. Two templates can have the same name."
-          },
-          "utm": {
-            "type": [
-              "null",
-              "object"
-            ],
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "UTM parameters copied into links created from this template."
-          },
-          "routing_rules": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/RoutingRule"
-            },
-            "description": "Routing rules copied into a link that supplies none of its own."
-          },
-          "target_url": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Default web fallback target for links created from this template."
-          },
-          "deeplink_path": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Default deep link path."
-          },
-          "og": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "description": "Default Open Graph metadata.",
-                "$ref": "#/components/schemas/OgMeta"
-              }
-            ]
-          },
-          "tags": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "description": "Tags added to every link created from this template."
-          }
-        },
-        "additionalProperties": false,
-        "description": "Body of `POST` and `PATCH /api/v1/links/templates/{id}`."
-      },
-      "LinkTemplateResponse": {
-        "required": [
-          "id",
-          "name",
-          "created_at"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Template identifier. It is also the campaign identifier a link refers to.",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string",
-            "description": "Template name."
-          },
-          "utm": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "UTM parameters."
-          },
-          "routing_rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RoutingRule"
-            },
-            "description": "Routing rules."
-          },
-          "target_url": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Default web fallback target."
-          },
-          "deeplink_path": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Default deep link path."
-          },
-          "og": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "description": "Default Open Graph metadata.",
-                "$ref": "#/components/schemas/OgMeta"
-              }
-            ]
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Tags."
-          },
-          "created_at": {
-            "type": "string",
-            "description": "Creation instant.",
-            "format": "date-time"
-          }
-        },
-        "description": "Representation of a link template."
-      },
-      "LinkVersionSummary": {
+      "LinkVersionResponse": {
         "required": [
           "version",
-          "changed_at",
-          "snapshot"
+          "changed_at"
         ],
         "type": "object",
         "properties": {
           "version": {
             "type": "integer",
-            "description": "Revision number.",
+            "description": "Version number.",
             "format": "int32"
           },
           "changed_by": {
@@ -6800,7 +6598,7 @@
               "null",
               "string"
             ],
-            "description": "Operator who made the change.",
+            "description": "Who made the change.",
             "format": "uuid"
           },
           "changed_at": {
@@ -6816,11 +6614,18 @@
             "description": "Note supplied with the change."
           },
           "snapshot": {
-            "description": "The stored link document, exactly as it was written.",
-            "$ref": "#/components/schemas/JsonElement"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The link as it was at this version, with the members of `GET /api/v1/links/{id}`. Absent when the control\r\nplane cannot read one of the stored values, for example a routing rule with an action that only a later release knows.",
+                "$ref": "#/components/schemas/LinkResponse"
+              }
+            ]
           }
         },
-        "description": "One historical revision of a link, as stored."
+        "description": "One historical version of a link."
       },
       "LoginHintRequestDto": {
         "required": [
@@ -6869,8 +6674,7 @@
       },
       "LoginHintResponseDto": {
         "required": [
-          "accepted",
-          "expires_at"
+          "accepted"
         ],
         "type": "object",
         "properties": {
@@ -6879,8 +6683,11 @@
             "description": "Whether consent permitted storing the hint for S2 attribution."
           },
           "expires_at": {
-            "type": "string",
-            "description": "Expiry instant in UTC (or current timestamp when declined by consent).",
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the hint stops to count, in UTC. Absent when `accepted` is `false`.",
             "format": "date-time"
           }
         },
@@ -7028,6 +6835,29 @@
         },
         "description": "A page of results plus the cursor needed to fetch the next one."
       },
+      "PagedResponseOfCampaignResponse": {
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignResponse"
+            },
+            "description": "The items on this page."
+          },
+          "next_cursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The value to send as `cursor` for the next page. Absent on the last page."
+          }
+        },
+        "description": "A page of results plus the cursor needed to fetch the next one."
+      },
       "PagedResponseOfDomainResponse": {
         "required": [
           "items"
@@ -7097,7 +6927,7 @@
         },
         "description": "A page of results plus the cursor needed to fetch the next one."
       },
-      "PagedResponseOfLinkTemplateResponse": {
+      "PagedResponseOfLinkVersionResponse": {
         "required": [
           "items"
         ],
@@ -7106,30 +6936,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LinkTemplateResponse"
-            },
-            "description": "The items on this page."
-          },
-          "next_cursor": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "The value to send as `cursor` for the next page. Absent on the last page."
-          }
-        },
-        "description": "A page of results plus the cursor needed to fetch the next one."
-      },
-      "PagedResponseOfLinkVersionSummary": {
-        "required": [
-          "items"
-        ],
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LinkVersionSummary"
+              "$ref": "#/components/schemas/LinkVersionResponse"
             },
             "description": "The items on this page."
           },
@@ -7697,7 +7504,7 @@
             "description": "Deterministic A/B split. The variants are laid out as consecutive percentage ranges over the\r\nbucket space produced by short ConsistentBucket.Of(string clickId); if the bucket falls beyond the\r\naccumulated total, the rule does not match and evaluation continues with the next rule."
           }
         },
-        "description": "The `when` half of a routing rule."
+        "description": "The `when` half of a routing rule. An answer can have a member that is not in this list: a condition that only a\r\nlater release knows. A request with such a member is refused."
       },
       "SdkKeyCreatedResponse": {
         "required": [
@@ -7847,30 +7654,34 @@
           }
         },
         "additionalProperties": false,
-        "description": "Query for `GET /api/v1/links/{id}/simulate`. Answers \"what happens for an iPhone 15 on\r\niOS 18 in Slovakia, opened from Instagram\" without generating a click event."
+        "description": "Body of `POST /api/v1/links/{id}/simulate`. Answers \"what happens for an iPhone 15 on\r\niOS 18 in Slovakia, opened from Instagram\" without generating a click event."
       },
       "SimulateResponse": {
         "required": [
-          "matched_rule_id",
           "decision",
-          "consent_mode"
+          "ab_bucket",
+          "consent_mode",
+          "trace"
         ],
         "type": "object",
         "properties": {
           "matched_rule_id": {
-            "type": "string",
-            "description": "Identifier of the rule that won."
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The identifier of the rule that decides. Absent when no rule matched."
           },
           "decision": {
             "type": "string",
-            "description": "Resulting decision kind, for example `interstitial` or `store`."
+            "description": "What the client gets: `web`, `store_ios`, `store_android`, `app_open`, `interstitial`,\r\n`blocked` or `not_found`. It is `not_found` when no rule matched, and when the rule that matched has no URL to\r\nsend the client to. A later release can have more values."
           },
           "url": {
             "type": [
               "null",
               "string"
             ],
-            "description": "Web URL that would be produced, when the decision leads to one."
+            "description": "Web URL that would be produced. Absent when the decision is `blocked` or `not_found`, and when neither the rule\r\nnor the short link has a web URL."
           },
           "deeplink_path": {
             "type": [
@@ -7887,11 +7698,8 @@
             "description": "Store URL that would be produced, including the referrer parameter on Android."
           },
           "ab_bucket": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "description": "A/B bucket derived from the click identifier.",
+            "type": "integer",
+            "description": "A/B bucket derived from the click identifier, 0 to 99. The reports have this number.",
             "format": "int16"
           },
           "ab_variant": {
@@ -7899,7 +7707,7 @@
               "null",
               "string"
             ],
-            "description": "A/B variant that was selected."
+            "description": "Name of the A/B variant that was selected. Absent when the rule that decides has no A/B test."
           },
           "consent_mode": {
             "type": "string",
@@ -7908,12 +7716,48 @@
           "trace": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/SimulationStep"
             },
-            "description": "Per rule explanation in evaluation order, so a marketer can see why rule 2 lost."
+            "description": "One item for each routing rule, in their order, so a marketer can see why rule 2 lost. Empty for a link without rules."
           }
         },
         "description": "Outcome of a rule simulation, including why each rule did or did not match."
+      },
+      "SimulationStep": {
+        "required": [
+          "rule_number",
+          "rule_id",
+          "result",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "rule_number": {
+            "type": "integer",
+            "description": "The place of the rule in `routing_rules`. The first rule has the number 1.",
+            "format": "int32"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "The `id` of the rule."
+          },
+          "result": {
+            "type": "string",
+            "description": "`matched`, `not_matched` or `not_evaluated`. Only one rule can match."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the rule has this result. `matched`: `conditions_met` or `default_rule`. `not_matched`: the\r\nfirst member of `when` that does not agree with the client, for example `platform` or `os_version`. It\r\ncan also be a condition that only a later release knows. Or `no_action`, for a rule without an action.\r\n`not_evaluated`: `earlier_rule_matched`. A later release can have more values."
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The reason as an English sentence for a person. The text can change in each release. Absent when it would say\r\nnothing more than `reason`."
+          }
+        },
+        "description": "What a simulation did with one routing rule: an item of `trace`."
       },
       "TenantResponse": {
         "required": [
@@ -8032,7 +7876,7 @@
           },
           "conversions": {
             "type": "integer",
-            "description": "Number of conversion events reported by the SDK in the bucket.",
+            "description": "Number of conversion events reported by the SDK in the bucket. With `link_id` or\r\n            `campaign_id`, only the ones of the installations that are attributed to these short links, and only from the click\r\n            on.",
             "format": "int64"
           }
         },
@@ -8142,7 +7986,7 @@
               "null",
               "string"
             ],
-            "description": "Apple team identifier, for example `ABCDE12345`."
+            "description": "Apple team identifier: 10 letters and digits, for example `ABCDE12345`. An iOS application cannot be without it. It is\r\nstored in capitals."
           },
           "cert_fingerprints": {
             "type": [
@@ -8185,19 +8029,12 @@
             ],
             "description": "Custom URI scheme, used only as a last-resort fallback."
           },
-          "min_app_version": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Minimum application version that understands the deep link format. It is stored and exported\r\nfor reference only: no routing decision and no SDK answer reads it. To route by application\r\nversion, use an `app_version` condition in the link's routing rules."
-          },
           "app_clip_bundle_id": {
             "type": [
               "null",
               "string"
             ],
-            "description": "App Clip bundle identifier published in the association file."
+            "description": "App Clip bundle identifier published in the association file. It has the form of a bundle identifier."
           },
           "domain_ids": {
             "type": [
@@ -8208,27 +8045,87 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Replacement set of domains this application is associated with."
+            "description": "Replacement set of domains this application is associated with. Each identifier must be a domain of the tenant.\r\nOtherwise nothing changes, and the error has the place of the identifier, for example `domain_ids[1]`."
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/apps/{id}`. Every member is optional; only the supplied ones change."
+        "description": "Body of `PATCH /api/v1/apps/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. A list is replaced as a whole."
+      },
+      "UpdateCampaignRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "New display name: 1 to 200 characters, without control characters. It cannot be cleared."
+          },
+          "utm": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Replacement UTM parameters."
+          },
+          "routing_rules": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RoutingRule"
+            },
+            "description": "Replacement routing rule set."
+          },
+          "target_url": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "New default web fallback target. Without new routing rules, a default rule that goes to the old target goes to the new one."
+          },
+          "deeplink_path": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "New default deep link path."
+          },
+          "og": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Replacement default Open Graph metadata.",
+                "$ref": "#/components/schemas/OgMeta"
+              }
+            ]
+          },
+          "tags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replacement tag list."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Body of `PATCH /api/v1/campaigns/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. A list or an object is replaced as a whole."
       },
       "UpdateDomainRequest": {
         "type": "object",
         "properties": {
           "is_default": {
-            "type": [
-              "null",
-              "boolean"
-            ],
+            "type": "boolean",
             "description": "Make this the default domain for new links in the tenant."
           },
           "is_active": {
-            "type": [
-              "null",
-              "boolean"
-            ],
+            "type": "boolean",
             "description": "Switch serving on or off for this domain."
           },
           "consent_mode_override": {
@@ -8236,7 +8133,7 @@
               "null",
               "string"
             ],
-            "description": "Consent mode override: `off`, `aggregate_only` or `full`. It may only tighten\r\nthe tenant setting; an empty string clears the override."
+            "description": "Consent mode override: `off`, `aggregate_only` or `full`. It may only tighten\r\nthe tenant setting. Without an override, the consent mode of the tenant applies."
           },
           "default_og": {
             "oneOf": [
@@ -8251,7 +8148,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/domains/{id}`. Every member is optional; only the supplied ones\r\nchange."
+        "description": "Body of `PATCH /api/v1/domains/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. An object is replaced as a whole."
       },
       "UpdateLinkRequest": {
         "type": "object",
@@ -8271,11 +8168,8 @@
             "description": "New description."
           },
           "target_url": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "New web fallback target. Re-validated against the safety policy."
+            "type": "string",
+            "description": "New web fallback target. Re-validated against the safety policy. It cannot be null. It can be empty only together with\r\nrouting rules that have a target, as for a new link. Without new routing rules, a default rule that goes to the old target\r\ngoes to the new one."
           },
           "deeplink_path": {
             "type": [
@@ -8292,7 +8186,7 @@
             "items": {
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Replacement routing rule set. Validated as a whole, not merged."
+            "description": "Replacement routing rule set. Validated as a whole, not merged. Without rules, each client gets\r\nthe web fallback target."
           },
           "og": {
             "oneOf": [
@@ -8320,7 +8214,7 @@
               "null",
               "string"
             ],
-            "description": "New campaign assignment.",
+            "description": "New campaign assignment. The values of the campaign are not copied into the link.",
             "format": "uuid"
           },
           "tags": {
@@ -8357,10 +8251,7 @@
             "description": "New expiry redirect target."
           },
           "is_active": {
-            "type": [
-              "null",
-              "boolean"
-            ],
+            "type": "boolean",
             "description": "Activate or deactivate the link."
           },
           "change_note": {
@@ -8368,60 +8259,45 @@
               "null",
               "string"
             ],
-            "description": "Note recorded in the link version history."
+            "description": "Note recorded in the link version history. It is about this change and not a member of the link."
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/links/{id}`. Every member is optional; only the supplied ones change."
+        "description": "Body of `PATCH /api/v1/links/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. A list or an object is replaced as a whole."
       },
       "UpdateOwnTenantRequest": {
         "type": "object",
         "properties": {
           "name": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New display name: 1 to 200 characters, without control characters."
           },
           "consent_mode": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New consent mode: `off`, `aggregate_only` or `full`."
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/tenants/me`. Every member is optional; only the supplied ones change.\r\nA member that is not here, such as `status`, is refused with 400."
+        "description": "Body of `PATCH /api/v1/tenants/me`. An absent member does not change. A tenant always has a value for both members,\r\nso `null` is refused. A member that is not here, such as `status`, is refused with 400."
       },
       "UpdateTenantRequest": {
         "type": "object",
         "properties": {
           "name": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New display name: 1 to 200 characters, without control characters."
           },
           "consent_mode": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New consent mode: `off`, `aggregate_only` or `full`."
           },
           "status": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New lifecycle status: `active` or `suspended`."
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/tenants/{id}`. Every member is optional; only the supplied ones\r\nchange."
+        "description": "Body of `PATCH /api/v1/tenants/{id}`. An absent member does not change. A tenant always has a value for each of\r\nthese members, so `null` is refused."
       },
       "VerificationCheckResult": {
         "required": [
@@ -8720,13 +8596,16 @@
       "name": "Auth"
     },
     {
+      "name": "Campaigns"
+    },
+    {
+      "name": "Claim codes"
+    },
+    {
       "name": "Domains"
     },
     {
       "name": "Keys"
-    },
-    {
-      "name": "Link templates"
     },
     {
       "name": "Links"

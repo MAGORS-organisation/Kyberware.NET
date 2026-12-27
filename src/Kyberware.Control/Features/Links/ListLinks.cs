@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Infrastructure;
 
@@ -90,7 +88,7 @@ public static class ListLinks
         ArgumentNullException.ThrowIfNull(domains);
         ArgumentNullException.ThrowIfNull(presenter);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -111,23 +109,30 @@ public static class ListLinks
     /// <param name="id">The link identifier.</param>
     /// <param name="page">Which page.</param>
     /// <param name="links">Link storage.</param>
+    /// <param name="domains">Domain storage.</param>
+    /// <param name="presenter">Builds the short URL and the QR URL.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The revisions, or 404 when there is no such link.</returns>
     /// <remarks>
-    /// The stored snapshot is returned as it was written rather than re-projected into the current
-    /// response shape. A history that silently changes shape when the API does is not a history, and
-    /// the question after an incident is what this link was serving at that moment — including the
-    /// fields the current version no longer has.
+    /// Each version has the whole link as it was, so nobody has to replay a chain of changes after an incident. The
+    /// snapshot has the members of <c>GET /api/v1/links/{id}</c>, also for a version that an earlier release stored.
+    /// Thus a client can send a value of it back, for example the routing rules from before a mistake. The host and the
+    /// two URLs with it are the ones of today. A version has no snapshot when one of its stored values cannot be read, for
+    /// example a routing rule with an action that only a later release knows.
     /// </remarks>
     public static async Task<IResult> GetVersionsAsync(
         string id,
         [AsParameters] PageQuery page,
         LinkRepository links,
+        DomainRepository domains,
+        LinkPresentation presenter,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(links);
+        ArgumentNullException.ThrowIfNull(domains);
+        ArgumentNullException.ThrowIfNull(presenter);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -139,40 +144,21 @@ public static class ListLinks
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
 
+        LinkDomain? domain = await domains.GetAsync(link.DomainId, cancellationToken);
+        string host = domain?.Host ?? string.Empty;
         PagedResponse<LinkVersion> revisions =
             await links.GetRevisionsAsync(linkId, page.Request, cancellationToken);
 
-        return TypedResults.Ok(revisions.Map(static revision => new LinkVersionSummary
+        return TypedResults.Ok(revisions.Map(revision => new LinkVersionResponse
         {
             Version = revision.Version,
             ChangedBy = revision.ChangedBy,
             ChangedAt = revision.ChangedAt,
             ChangeNote = revision.ChangeNote,
-            Snapshot = ParseSnapshot(revision.Snapshot),
+            Snapshot = LinkRepository.StateAt(revision, link) is { } state && ControlJson.CanRead(state)
+                ? presenter.Project(state, host)
+                : null,
         }));
-    }
-
-    /// <summary>
-    /// Reads a stored revision document so that it can be embedded rather than escaped.
-    /// </summary>
-    /// <param name="snapshot">The stored document.</param>
-    /// <returns>The document as a JSON value, or an empty object when it will not parse.</returns>
-    /// <remarks>
-    /// The element is cloned because the parsed document is disposed on the way out of this method,
-    /// and an element that outlives its document reads freed memory.
-    /// </remarks>
-    private static JsonElement ParseSnapshot(string snapshot)
-    {
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(snapshot);
-            return document.RootElement.Clone();
-        }
-        catch (JsonException)
-        {
-            using JsonDocument empty = JsonDocument.Parse("{}");
-            return empty.RootElement.Clone();
-        }
     }
 
     /// <summary>Splits the comma separated tag filter.</summary>

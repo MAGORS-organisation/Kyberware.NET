@@ -1,7 +1,7 @@
 namespace Kyberware.Domain.Entities;
 
 /// <summary>
-/// A campaign that groups links and supplies default UTM parameters. Maps to
+/// A campaign that groups links and supplies the default values of a new link. Maps to
 /// <c>campaigns</c>.
 /// </summary>
 public class Campaign
@@ -15,7 +15,10 @@ public class Campaign
     /// <summary>Campaign name as shown in reports.</summary>
     public string Name { get; set; } = string.Empty;
 
-    /// <summary>Default UTM parameters for links of the campaign, stored as a JSON document.</summary>
+    /// <summary>
+    /// The default values for links of the campaign, stored as one JSON document. The name is from the UTM parameters, which
+    /// were its first content.
+    /// </summary>
     public string Utm { get; set; } = "{}";
 
     /// <summary>Creation instant, in UTC.</summary>

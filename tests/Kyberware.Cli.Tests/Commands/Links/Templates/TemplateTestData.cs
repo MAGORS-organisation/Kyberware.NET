@@ -7,7 +7,7 @@ namespace Kyberware.Cli.Tests.Commands.Links.Templates;
 /// <summary>Templates, paths and assertions the template command tests share.</summary>
 internal static class TemplateTestData
 {
-    public const string TemplatesPath = "/api/v1/links/templates";
+    public const string TemplatesPath = "/api/v1/campaigns";
 
     public const string TemplatePath = TemplatesPath + "/" + LinkFixtures.TemplateId;
 
@@ -47,15 +47,6 @@ internal static class TemplateTestData
             ["id"] = "default",
             ["then"] = new JsonObject { ["action"] = "web", ["url"] = LinkFixtures.TargetUrl, ["interstitial"] = "auto" },
         };
-
-    /// <summary>The request body that recreates a template: the template without its id and creation time.</summary>
-    public static JsonObject RequestOf(JsonObject template)
-    {
-        JsonObject request = template.DeepClone().AsObject();
-        _ = request.Remove("id");
-        _ = request.Remove("created_at");
-        return request;
-    }
 
     /// <summary>Fails unless the body is the expected JSON, ignoring the order of object members.</summary>
     public static void AssertJson(JsonNode expected, string? body)

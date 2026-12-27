@@ -9,7 +9,7 @@
       AddKyberwareControlCore, AddKyberwareTelemetry, AddKyberwarePersistence, AddKyberwareCrypto,
       AddKyberwareAnalytics, AddKyberwareAttribution, AddKyberwareAbuse, AddKyberwareWebhooks,
       AddKyberwareIdentity, AddKyberwareWorkers, AddKyberwareControlRateLimiting
-      -> MapLinks, MapDomains, MapApps, MapTenants, MapApiKeys, MapAnalytics,
+      -> MapLinks, MapCampaigns, MapDomains, MapApps, MapTenants, MapApiKeys, MapAnalytics,
          MapAttribution, MapAbuse, MapWebhooks, MapJwks, MapHealth
   -->
 

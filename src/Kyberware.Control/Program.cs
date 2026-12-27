@@ -104,6 +104,7 @@ app.UseRateLimiter();
 app.UseMiddleware<QueryCheckMiddleware>();
 
 app.MapLinks();
+app.MapCampaigns();
 app.MapDomains();
 app.MapApps();
 app.MapTenants();

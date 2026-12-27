@@ -579,7 +579,9 @@ kyberware links delete autumn
   that reads a long list comes to the rate limit of the server, it waits for up to one minute and then continues. If it
   must wait for more than 30 seconds before the first page, it ends with exit code 1.
 - `links versions` shows the newest 50 versions of a link. `--limit` shows up to 500, and `--version <n>` shows one
-  version in full, however old it is.
+  version in full, however old it is. When the server cannot read one of the values of a stored version, the command warns
+  you and shows only who changed it and when.
+- `links edit` with an empty value removes it, for example `--expires-at ""`, `--starts-at ""`, or `--template ""`.
 - Times without an offset, such as `2026-12-31T23:59`, are local time.
 - `links archive <link>` switches a link off; its slug stays reserved and its history readable.
   `links delete <link>` deletes the link with its history and asks you to type its slug.
@@ -603,10 +605,12 @@ kyberware links rules move autumn android-sk-cz --position 1
 - `--file` applies a YAML or JSON file without an editor, for example one that
   `kyberware links rules show <link> --output yaml` wrote; `-` reads standard input.
 - `links rules remove <link> <rule-id>` asks first.
+- `unknown condition` in the table names a condition that this CLI client does not know. The rule does not match on a
+  server that does not know it either, except when it blocks. `links test` shows this.
 
 ### `links templates`
 
-Manage the templates that prefill new links (campaigns).
+Manage the templates that prefill new links. The API calls them campaigns.
 
 ```sh
 kyberware links templates create --name "Winter sale" --target-url https://shop.example.com/winter --tag winter
@@ -614,7 +618,10 @@ kyberware links templates list
 kyberware links create --template "Winter sale" --slug winter
 ```
 
-- A link created with `--template` takes the template's values for everything it does not set itself.
+- A link created with `--template` takes the template's values for everything it does not set itself. If the default rule
+  of the template goes to the target URL of the template, it goes to the target URL of the link.
+- `links templates edit` changes only the values that you name. A new target URL also changes a default rule that goes to
+  the old one.
 - `links templates delete <template>` asks you to type the template's name; links created from it keep their values.
 
 ### `links test`, `qr`, `import`
@@ -630,6 +637,8 @@ kyberware links qr autumn -o autumn.png --size 512
 kyberware links import links.csv --dry-run --report import.ndjson
 ```
 
+- `links test --output csv` writes one row for each rule, with the values of the API: `rule_number`, `rule_id`,
+  `result`, `reason` and `detail`. In a script, use `reason`: the text in `detail` can change.
 - `links import`: `--dry-run` checks every row and creates nothing; `--report <path>` writes the result of every row;
   `--resume <report>` skips the rows an earlier run created, for example
   `kyberware links import links.csv --resume import.ndjson --report import2.ndjson`.
@@ -881,10 +890,16 @@ kyberware stats quality --last 90d
 
 - The period: `--from` and `--to` (a date includes the whole day) or `--last`; the default is the last 30 days, the
   longest 731 days.
-- `--country` and `--platform` narrow the clicks; what else they narrow depends on the report.
+- `--country` narrows the clicks; what else it narrows depends on the report. `--platform` narrows all numbers. In a
+  breakdown (`stats breakdown`, its export, and the channels of `stats summary`), the browser of the click decides for
+  all of them. In the other numbers, the browser decides for the clicks, and the app for the installs and conversions.
+- `--link` and `--template` narrow all numbers too. Only the installs that are attributed to these links count, and only
+  the conversions that these installs sent after the click.
 - `stats breakdown <dimension>` ranks by `country`, `region`, `platform`, `os-family`, `device-class`, `channel`,
-  `language`, `referrer-host`, `decision`, `link`, `template` or `ab-variant`, for example
+  `language`, `referrer-host`, `decision`, `link`, `template` or `ab-bucket`, for example
   `kyberware stats breakdown link --template "Winter sale"`.
+- `stats breakdown` also shows the conversion values, with one amount for each currency. They belong to the click of an
+  attributed installation, so they need the consent mode `full`.
 - `stats export` saves a report as CSV or Parquet:
   `kyberware stats export --report breakdown --dimension channel -o channels.csv`,
   `kyberware stats export --format parquet -o clicks.parquet`.

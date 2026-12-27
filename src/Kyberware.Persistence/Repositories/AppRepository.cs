@@ -56,34 +56,47 @@ public sealed class AppRepository
         return app;
     }
 
-    /// <summary>Saves changes made to a tracked application.</summary>
-    /// <param name="app">The application to update.</param>
+    /// <summary>Changes an application of the tenant in scope, as it is stored at this moment.</summary>
+    /// <param name="id">The application identifier.</param>
+    /// <param name="change">Changes the application. It runs again when the transaction is repeated.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The number of rows written.</returns>
-    public async Task<int> UpdateAsync(App app, CancellationToken cancellationToken)
+    /// <returns>The changed application, or <see langword="null"/> when it does not exist.</returns>
+    /// <remarks>
+    /// The row stays locked until the end of the transaction, so two requests that replace the domains of the application run
+    /// one after the other. Two changes of different members do not need the lock, because only the changed columns are
+    /// written. New installations and keys of the application refer to this row and do not wait: a <c>FOR NO KEY UPDATE</c>
+    /// lock lets them pass.
+    /// </remarks>
+    public Task<App?> ChangeAsync(Guid id, Action<App> change, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(change);
 
-        _db.Apps.Update(app);
-        return await _db.SaveChangesAsync(cancellationToken);
+        return _db.InTransactionAsync(
+            async token =>
+            {
+                App? app = await _db.Apps
+                    .FromSql($"SELECT * FROM apps WHERE tenant_id = {_db.TenantFilterValue} AND id = {id} FOR NO KEY UPDATE")
+                    .FirstOrDefaultAsync(token);
+
+                if (app is null)
+                {
+                    return null;
+                }
+
+                change(app);
+                await _db.SaveChangesAsync(token);
+
+                return app;
+            },
+            cancellationToken);
     }
 
     /// <summary>Removes an application of the tenant in scope.</summary>
     /// <param name="id">The application identifier.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when a row was removed.</returns>
-    public async Task<bool> RemoveAsync(Guid id, CancellationToken cancellationToken)
-    {
-        App? app = await _db.Apps.FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
-        if (app is null)
-        {
-            return false;
-        }
-
-        _db.Apps.Remove(app);
-        await _db.SaveChangesAsync(cancellationToken);
-        return true;
-    }
+    public async Task<bool> RemoveAsync(Guid id, CancellationToken cancellationToken) =>
+        await _db.Apps.Where(a => a.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
 
     /// <summary>Pairs an application with a domain, so the host advertises it.</summary>
     /// <param name="appId">The application.</param>
@@ -104,9 +117,15 @@ public sealed class AppRepository
         CancellationToken cancellationToken)
     {
         bool appIsOurs = await _db.Apps.AnyAsync(a => a.Id == appId, cancellationToken);
-        bool domainIsOurs = await _db.Domains.AnyAsync(d => d.Id == domainId, cancellationToken);
 
-        if (!appIsOurs || !domainIsOurs)
+        // The lock waits for a request that is deleting the domain. Without it, the domain would still be there, and the
+        // foreign key would then refuse the pair.
+        LinkDomain? domain = await _db.Domains
+            .FromSql($"SELECT * FROM domains WHERE tenant_id = {_db.TenantFilterValue} AND id = {domainId} FOR KEY SHARE")
+            .AsNoTracking()
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (!appIsOurs || domain is null)
         {
             throw new InvalidOperationException(
                 "The application and the domain must both belong to the tenant in scope.");
@@ -141,17 +160,10 @@ public sealed class AppRepository
             return false;
         }
 
-        AppDomainEntity? pairing = await _db.AppDomains
-            .FirstOrDefaultAsync(ad => ad.AppId == appId && ad.DomainId == domainId, cancellationToken);
-
-        if (pairing is null)
-        {
-            return false;
-        }
-
-        _db.AppDomains.Remove(pairing);
-        await _db.SaveChangesAsync(cancellationToken);
-        return true;
+        // Somebody can delete the domain at the same moment, and the pair with it. Then there is nothing to remove.
+        return await _db.AppDomains
+            .Where(ad => ad.AppId == appId && ad.DomainId == domainId)
+            .ExecuteDeleteAsync(cancellationToken) > 0;
     }
 
     /// <summary>Lists the applications a host advertises, for one platform.</summary>

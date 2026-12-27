@@ -91,18 +91,50 @@ public sealed class AppDomainPairings
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>Names each domain of a request that the tenant does not have.</summary>
+    /// <param name="desired">The domains that an application should be paired with.</param>
+    /// <param name="errors">The errors of the request. Each such domain adds one, with its place in the list.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A task that completes when the domains are checked.</returns>
+    /// <remarks>
+    /// The error is the same for a domain of another tenant. "That domain is not yours" would confirm that it exists.
+    /// </remarks>
+    public async Task ValidateAsync(
+        IReadOnlyList<Guid> desired,
+        Dictionary<string, string[]> errors,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(desired);
+        ArgumentNullException.ThrowIfNull(errors);
+
+        if (desired.Count == 0)
+        {
+            return;
+        }
+
+        List<Guid> ids = [.. desired];
+        HashSet<Guid> known = await _db.Domains
+            .AsNoTracking()
+            .Where(d => ids.Contains(d.Id))
+            .Select(d => d.Id)
+            .ToHashSetAsync(cancellationToken);
+
+        for (int i = 0; i < ids.Count; i++)
+        {
+            if (!known.Contains(ids[i]))
+            {
+                errors[string.Create(CultureInfo.InvariantCulture, $"domain_ids[{i}]")] = ["The domain does not exist."];
+            }
+        }
+    }
+
     /// <summary>
     /// Makes the pairings of an application exactly the requested set.
     /// </summary>
     /// <param name="appId">The application.</param>
-    /// <param name="desired">The domains it should be paired with.</param>
+    /// <param name="desired">The domains it should be paired with, checked by <see cref="ValidateAsync"/>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The pairings that now exist.</returns>
-    /// <remarks>
-    /// A foreign domain identifier is not an error the caller is told about: the pair operation
-    /// refuses it, and the identifier simply does not appear in the returned set. Reporting "that
-    /// domain is not yours" would confirm it exists, which is exactly the disclosure to avoid.
-    /// </remarks>
     public async Task<IReadOnlyList<Guid>> ReplaceAsync(
         Guid appId,
         IReadOnlyList<Guid> desired,
@@ -127,8 +159,8 @@ public sealed class AppDomainPairings
             }
             catch (InvalidOperationException)
             {
-                // Either end belongs to another tenant. The pairing is not created and the
-                // identifier is left out of the result; nothing is disclosed about why.
+                // Somebody removed the domain after the check. Its pairings would be gone with it, so
+                // the result is the same as for a removal after this change.
                 continue;
             }
         }

@@ -20,7 +20,7 @@ namespace Kyberware.Cli.Commands.Links;
 /// until it comes to the version, so it finds each version of the link.
 /// </para>
 /// <para>
-/// A version's values come from its stored snapshot (<see cref="VersionSnapshot"/>). JSON and YAML
+/// The values of a version are in its snapshot, which has the members of a link. JSON and YAML
 /// print the versions as the server returned them, snapshot included.
 /// </para>
 /// </remarks>
@@ -41,13 +41,44 @@ internal sealed class LinkVersionsCommand
     /// <summary>The information line after a list that the largest limit cut.</summary>
     public const string OlderVersionsAtMax = "There are older versions. Show one of them with --version <n>.";
 
+    /// <summary>The warning for a version that the server sends without its values.</summary>
+    public const string NoSnapshot = "The stored values of this version cannot be read.";
+
     /// <summary>The CSV columns.</summary>
-    private static readonly Column<LinkVersionSummary>[] CsvColumns =
+    private static readonly Column<LinkVersionResponse>[] CsvColumns =
     [
         new("version", version => version.Version.ToString(CultureInfo.InvariantCulture)),
         new("changed_at", version => DisplayFormat.Iso(version.ChangedAt)),
         new("changed_by", version => version.ChangedBy?.ToString("D", CultureInfo.InvariantCulture)),
         new("change_note", version => version.ChangeNote),
+    ];
+
+    /// <summary>
+    /// The CSV columns of one version: the list columns, then the values of its snapshot
+    /// (<c>title,target_url,deeplink_path,tags,utm,is_active,starts_at,expires_at,expired_url,routing</c>),
+    /// with the tags and the UTM parameters (<c>key=value</c>, sorted by key) joined with <c>;</c> and the
+    /// times in ISO 8601. A value the snapshot does not hold is empty.
+    /// </summary>
+    private static readonly Column<LinkVersionResponse>[] VersionCsvColumns =
+    [
+        .. CsvColumns,
+        new("title", version => version.Snapshot?.Title),
+        new("target_url", version => version.Snapshot?.TargetUrl),
+        new("deeplink_path", version => version.Snapshot?.DeeplinkPath),
+        new("tags", version => version.Snapshot is { } link ? string.Join(';', link.Tags) : null),
+        new("utm", version => version.Snapshot?.Utm is { Count: > 0 } utm
+            ? string.Join(';', utm.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value))
+            : null),
+        new("is_active", version => version.Snapshot?.IsActive switch
+        {
+            true => "true",
+            false => "false",
+            null => null,
+        }),
+        new("starts_at", version => version.Snapshot?.StartsAt is DateTimeOffset startsAt ? DisplayFormat.Iso(startsAt) : null),
+        new("expires_at", version => version.Snapshot?.ExpiresAt is DateTimeOffset expiresAt ? DisplayFormat.Iso(expiresAt) : null),
+        new("expired_url", version => version.Snapshot?.ExpiredUrl),
+        new("routing", version => version.Snapshot is { } link ? RuleDescriber.Summary(link.RoutingRules) : null),
     ];
 
     /// <summary>The <c>&lt;link&gt;</c> argument.</summary>
@@ -128,9 +159,9 @@ internal sealed class LinkVersionsCommand
         }
 
         int most = limit ?? DefaultLimit;
-        ApiList<LinkVersionSummary> versions =
-            await api.GetListAsync<LinkVersionSummary>(LinkApi.Versions(link.Id), null, cancellationToken, most);
-        Column<LinkVersionSummary>[] columns = context.Output.Format == OutputFormat.Csv
+        ApiList<LinkVersionResponse> versions =
+            await api.GetListAsync<LinkVersionResponse>(LinkApi.Versions(link.Id), null, cancellationToken, most);
+        Column<LinkVersionResponse>[] columns = context.Output.Format == OutputFormat.Csv
             ? CsvColumns
             : TableColumns(context.LocalTimeZone);
         context.Output.WriteList(versions.Items, columns, "Link " + LinkDisplay.ShortLink(link) + " has no versions.");
@@ -150,16 +181,16 @@ internal sealed class LinkVersionsCommand
     /// <param name="cancellationToken">Cancels the requests.</param>
     /// <returns>The newest version, and the versions of the last page that was read.</returns>
     /// <remarks>Each version has the full link in it, so only the newest one and the last page stay in memory.</remarks>
-    private static async Task<IReadOnlyList<LinkVersionSummary>> ReadUntilAsync(
+    private static async Task<IReadOnlyList<LinkVersionResponse>> ReadUntilAsync(
         KyberwareApiClient api,
         string linkId,
         int number,
         CancellationToken cancellationToken)
     {
-        LinkVersionSummary? newest = null;
-        IReadOnlyList<LinkVersionSummary> items = [];
-        await foreach (PagedResponse<LinkVersionSummary> page in
-            api.GetPagesAsync<LinkVersionSummary>(LinkApi.Versions(linkId), null, () => PageLimits.Max, cancellationToken))
+        LinkVersionResponse? newest = null;
+        IReadOnlyList<LinkVersionResponse> items = [];
+        await foreach (PagedResponse<LinkVersionResponse> page in
+            api.GetPagesAsync<LinkVersionResponse>(LinkApi.Versions(linkId), null, () => PageLimits.Max, cancellationToken))
         {
             items = page.Items;
             if (items.Count == 0)
@@ -184,7 +215,7 @@ internal sealed class LinkVersionsCommand
     /// <param name="number">The version asked for.</param>
     /// <returns>The exit code.</returns>
     /// <exception cref="CliException">The link has no such version (exit code <see cref="ExitCodes.NotFound"/>).</exception>
-    private static int ShowVersion(CliContext context, ResolvedLink resolved, IReadOnlyList<LinkVersionSummary> items, int number)
+    private static int ShowVersion(CliContext context, ResolvedLink resolved, IReadOnlyList<LinkVersionResponse> items, int number)
     {
         string hint = "`kyberware links versions " + LinkDisplay.HintReference(resolved) + "` lists them.";
         int newest = items.Count == 0 ? 0 : items.Max(candidate => candidate.Version);
@@ -197,56 +228,32 @@ internal sealed class LinkVersionsCommand
                 hint);
         }
 
-        LinkVersionSummary selected = items.FirstOrDefault(candidate => candidate.Version == number)
+        LinkVersionResponse selected = items.FirstOrDefault(candidate => candidate.Version == number)
             ?? throw new CliException(
                 "Link " + LinkDisplay.ShortLink(resolved.Link) + " has no version " + number.ToString(CultureInfo.InvariantCulture) + ".",
                 ExitCodes.NotFound,
                 hint);
-        VersionSnapshot snapshot = VersionSnapshot.Read(selected.Snapshot);
         if (context.Output.Format == OutputFormat.Csv)
         {
             // One row with snake_case columns and the server's times in ISO 8601, as every other CSV.
-            context.Output.WriteList<LinkVersionSummary>([selected], VersionCsvColumns(snapshot));
-            return ExitCodes.Success;
+            context.Output.WriteList<LinkVersionResponse>([selected], VersionCsvColumns);
+        }
+        else
+        {
+            context.Output.WriteDetails(selected, LinkDetailRows.ForVersion(selected, context.LocalTimeZone));
+            if (selected.Snapshot is { } link)
+            {
+                context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, LinkDetailRows.Routing(link.RoutingRules));
+            }
         }
 
-        context.Output.WriteDetails(selected, LinkDetailRows.ForVersion(selected, snapshot, context.LocalTimeZone));
-        IReadOnlyList<string> routing = snapshot.Rules is { } rules
-            ? RuleDescriber.Describe(rules)
-            : ["The stored rules could not be read."];
-        context.Output.WriteSectionLines(LinkDetailRows.RoutingHeading, routing);
+        if (selected.Snapshot is null)
+        {
+            context.Output.Warning(NoSnapshot);
+        }
+
         return ExitCodes.Success;
     }
-
-    /// <summary>
-    /// The CSV columns of one version: the list columns, then the values of its snapshot
-    /// (<c>title,target_url,deeplink_path,tags,utm,is_active,starts_at,expires_at,expired_url,routing</c>),
-    /// with the tags and the UTM parameters (<c>key=value</c>, sorted by key) joined with <c>;</c> and the
-    /// times in ISO 8601. A value the snapshot does not hold is empty.
-    /// </summary>
-    /// <param name="snapshot">The values of the version.</param>
-    /// <returns>The columns.</returns>
-    private static Column<LinkVersionSummary>[] VersionCsvColumns(VersionSnapshot snapshot) =>
-    [
-        .. CsvColumns,
-        new("title", _ => snapshot.Title),
-        new("target_url", _ => snapshot.TargetUrl),
-        new("deeplink_path", _ => snapshot.DeeplinkPath),
-        new("tags", _ => string.Join(';', snapshot.Tags)),
-        new("utm", _ => snapshot.Utm is { Count: > 0 } utm
-            ? string.Join(';', utm.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Key + "=" + pair.Value))
-            : null),
-        new("is_active", _ => snapshot.IsActive switch
-        {
-            true => "true",
-            false => "false",
-            null => null,
-        }),
-        new("starts_at", _ => snapshot.StartsAt is DateTimeOffset startsAt ? DisplayFormat.Iso(startsAt) : null),
-        new("expires_at", _ => snapshot.ExpiresAt is DateTimeOffset expiresAt ? DisplayFormat.Iso(expiresAt) : null),
-        new("expired_url", _ => snapshot.ExpiredUrl),
-        new("routing", _ => snapshot.Rules is { } rules ? RuleDescriber.Summary(rules) : null),
-    ];
 
     /// <summary>
     /// The table columns: <c>Version</c> (right-aligned), <c>Changed</c> (local time), <c>By</c> (the last 8
@@ -255,7 +262,7 @@ internal sealed class LinkVersionsCommand
     /// </summary>
     /// <param name="zone">The zone times are shown in.</param>
     /// <returns>The columns.</returns>
-    private static Column<LinkVersionSummary>[] TableColumns(TimeZoneInfo zone) =>
+    private static Column<LinkVersionResponse>[] TableColumns(TimeZoneInfo zone) =>
     [
         new("Version", version => version.Version.ToString(CultureInfo.InvariantCulture), AlignRight: true),
         new("Changed", version => DisplayFormat.Timestamp(version.ChangedAt, zone)),

@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 using Kyberware.Cli.Links;
 using Kyberware.Cli.Rules;
 using Kyberware.Domain.Contracts;
@@ -67,19 +69,19 @@ internal static class LinkChangeComparer
         ArgumentNullException.ThrowIfNull(link);
 
         List<string> changes = [];
-        Add(changes, Title, request.Title is not null && !SameText(request.Title, link.Title));
-        Add(changes, Description, request.Description is not null && !SameText(request.Description, link.Description));
-        Add(changes, TargetUrl, request.TargetUrl is not null && !SameText(request.TargetUrl, link.TargetUrl));
-        Add(changes, DeeplinkPath, request.DeeplinkPath is not null && !SameText(request.DeeplinkPath, link.DeeplinkPath));
-        Add(changes, RoutingRules, request.RoutingRules is not null && !RuleEquality.Same(request.RoutingRules, link.RoutingRules));
-        Add(changes, OpenGraph, request.Og is not null && !SameOg(request.Og, link.Og));
-        Add(changes, Utm, request.Utm is not null && !SameUtm(request.Utm, link.Utm));
-        Add(changes, Template, request.CampaignId is Guid campaignId && campaignId != link.CampaignId);
-        Add(changes, Tags, request.Tags is not null && !SameTags(request.Tags, link.Tags));
-        Add(changes, Start, request.StartsAt is DateTimeOffset startsAt && startsAt != link.StartsAt);
-        Add(changes, Expiry, request.ExpiresAt is DateTimeOffset expiresAt && expiresAt != link.ExpiresAt);
-        Add(changes, ExpiredUrl, request.ExpiredUrl is not null && !SameText(request.ExpiredUrl, link.ExpiredUrl));
-        Add(changes, Active, request.IsActive is bool isActive && isActive != link.IsActive);
+        Add(changes, Title, request.Title.IsGiven && !SameText(request.Title.Value, link.Title));
+        Add(changes, Description, request.Description.IsGiven && !SameText(request.Description.Value, link.Description));
+        Add(changes, TargetUrl, request.TargetUrl.IsGiven && !SameText(request.TargetUrl.Value, link.TargetUrl));
+        Add(changes, DeeplinkPath, request.DeeplinkPath.IsGiven && !SameText(request.DeeplinkPath.Value, link.DeeplinkPath));
+        Add(changes, RoutingRules, request.RoutingRules.IsGiven && !RuleEquality.Same(request.RoutingRules.Value ?? [], link.RoutingRules));
+        Add(changes, OpenGraph, request.Og.IsGiven && !SameOg(request.Og.Value, link.Og));
+        Add(changes, Utm, request.Utm.IsGiven && !SameUtm(request.Utm.Value ?? ReadOnlyDictionary<string, string>.Empty, link.Utm));
+        Add(changes, Template, request.CampaignId.Or(link.CampaignId) != link.CampaignId);
+        Add(changes, Tags, request.Tags.IsGiven && !SameTags(request.Tags.Value ?? [], link.Tags));
+        Add(changes, Start, request.StartsAt.Or(link.StartsAt) != link.StartsAt);
+        Add(changes, Expiry, request.ExpiresAt.Or(link.ExpiresAt) != link.ExpiresAt);
+        Add(changes, ExpiredUrl, request.ExpiredUrl.IsGiven && !SameText(request.ExpiredUrl.Value, link.ExpiredUrl));
+        Add(changes, Active, request.IsActive.Or(link.IsActive) != link.IsActive);
         return changes;
     }
 

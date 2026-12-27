@@ -425,7 +425,7 @@ public sealed class CliHarnessLiveAndTokenTests
         string seriesWithoutTotals = AnalyticsFixtures.TimeSeries("hour", []);
         string breakdown = AnalyticsFixtures.Breakdown(
             "country",
-            AnalyticsFixtures.RowObject("SK", 40, 4, 12.50m),
+            AnalyticsFixtures.RowObject("SK", 40, 4, ("EUR", 12.50m), (null, 3.0000m)),
             AnalyticsFixtures.RowObject("unknown", 2, 0));
         string quality = AnalyticsFixtures.Quality(
             5,
@@ -440,7 +440,7 @@ public sealed class CliHarnessLiveAndTokenTests
             series);
         Assert.Equal("""{"grain":"hour","points":[]}""", seriesWithoutTotals);
         Assert.Equal(
-            """{"dimension":"country","rows":[{"key":"SK","clicks":40,"installs":4,"value":12.50},{"key":"unknown","clicks":2,"installs":0}]}""",
+            """{"dimension":"country","rows":[{"key":"SK","clicks":40,"installs":4,"values":[{"currency":"EUR","value":12.50},{"value":3.0000}]},{"key":"unknown","clicks":2,"installs":0,"values":[]}]}""",
             breakdown);
         Assert.Equal(
             """{"deterministic":5,"probabilistic":2,"unmatched":1,"average_probabilistic_confidence":0.7350,"by_match_type":[{"match_type":"deterministic_token","count":5,"average_confidence":1.00}]}""",

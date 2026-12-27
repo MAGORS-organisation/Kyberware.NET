@@ -17,7 +17,7 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227070000_AddServiceRoleObjects";
+    public override string LastMigrationId => "20261227081302_ForgetAppMinAppVersion";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -197,10 +197,6 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                 b.Property<string>("CustomScheme")
                     .HasColumnType("text")
                     .HasColumnName("custom_scheme");
-
-                b.Property<string>("MinAppVersion")
-                    .HasColumnType("text")
-                    .HasColumnName("min_app_version");
 
                 b.Property<string>("Platform")
                     .IsRequired()

@@ -1,6 +1,7 @@
 using System.Text.Json;
 
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Links;
 using Kyberware.Domain.Serialization;
 
 namespace Kyberware.Cli.Tests.Http;
@@ -110,18 +111,47 @@ public sealed class ContractWireTests
     }
 
     [Fact]
+    public void A_change_has_only_the_members_given_and_null_for_a_cleared_one()
+    {
+        // The server clears a member for null, so a member that the user did not name must not be in the body.
+        Assert.Equal("{}", Write(new UpdateLinkRequest()));
+        Assert.Equal(
+            """{"title":"Autumn","og":{"title":"Sale"},"utm":{},"campaign_id":null,"tags":["q4"],"expires_at":null,"is_active":false}""",
+            Write(new UpdateLinkRequest
+            {
+                Title = Change.To<string?>("Autumn"),
+                Og = Change.To<OgMeta?>(new OgMeta { Title = "Sale" }),
+                Utm = Change.To<IReadOnlyDictionary<string, string>?>(new Dictionary<string, string>()),
+                CampaignId = Change.To<Guid?>(null),
+                Tags = Change.To<IReadOnlyList<string>?>(["q4"]),
+                ExpiresAt = Change.To<DateTimeOffset?>(null),
+                IsActive = Change.To(false),
+            }));
+        Assert.Equal(
+            """{"cert_fingerprints":[],"store_id":""}""",
+            Write(new UpdateAppRequest
+            {
+                CertFingerprints = Change.To<IReadOnlyList<string>?>([]),
+                StoreId = Change.To<string?>(string.Empty),
+            }));
+        Assert.Equal(
+            """{"is_default":true,"consent_mode_override":""}""",
+            Write(new UpdateDomainRequest { IsDefault = Change.To(true), ConsentModeOverride = Change.To<string?>(string.Empty) }));
+    }
+
+    [Fact]
     public void A_workspace_change_sends_only_the_members_given()
     {
-        Assert.Equal("""{"name":"Acme"}""", Write(new UpdateTenantRequest { Name = "Acme" }));
-        Assert.Equal("""{"consent_mode":"aggregate_only"}""", Write(new UpdateTenantRequest { ConsentMode = "aggregate_only" }));
-        Assert.Equal("""{"status":"suspended"}""", Write(new UpdateTenantRequest { Status = "suspended" }));
+        Assert.Equal("""{"name":"Acme"}""", Write(new UpdateTenantRequest { Name = Change.To("Acme") }));
+        Assert.Equal("""{"consent_mode":"aggregate_only"}""", Write(new UpdateTenantRequest { ConsentMode = Change.To("aggregate_only") }));
+        Assert.Equal("""{"status":"suspended"}""", Write(new UpdateTenantRequest { Status = Change.To("suspended") }));
     }
 
     [Fact]
     public void A_change_of_the_own_workspace_has_a_name_and_a_consent_mode_and_takes_nothing_else()
     {
-        Assert.Equal("""{"name":"Acme"}""", Write(new UpdateOwnTenantRequest { Name = "Acme" }));
-        Assert.Equal("""{"consent_mode":"off"}""", Write(new UpdateOwnTenantRequest { ConsentMode = "off" }));
+        Assert.Equal("""{"name":"Acme"}""", Write(new UpdateOwnTenantRequest { Name = Change.To("Acme") }));
+        Assert.Equal("""{"consent_mode":"off"}""", Write(new UpdateOwnTenantRequest { ConsentMode = Change.To("off") }));
         Assert.Throws<JsonException>(() => Read<UpdateOwnTenantRequest>("""{"name":"Acme","status":"suspended"}"""));
         Assert.Throws<JsonException>(() => Read<UpdateOwnTenantRequest>("""{"consentMode":"off"}"""));
     }

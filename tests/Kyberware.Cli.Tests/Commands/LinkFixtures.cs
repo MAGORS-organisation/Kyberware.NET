@@ -62,6 +62,7 @@ internal static class LinkFixtures
             ["title"] = "Autumn sale",
             ["target_url"] = TargetUrl,
             ["routing_rules"] = new JsonArray(DefaultRule()),
+            ["og"] = new JsonObject(),
             ["utm"] = new JsonObject(),
             ["tags"] = new JsonArray(),
             ["is_active"] = true,
@@ -178,33 +179,56 @@ internal static class LinkFixtures
             ["name"] = name,
             ["utm"] = new JsonObject { ["utm_campaign"] = "autumn" },
             ["routing_rules"] = new JsonArray(),
+            ["og"] = new JsonObject(),
             ["tags"] = new JsonArray((JsonNode?)"q4"),
             ["created_at"] = "2026-11-10T10:00:00+00:00",
         };
 
-    /// <summary>The answer of <c>GET /api/v1/links/templates</c>.</summary>
+    /// <summary>The answer of <c>GET /api/v1/campaigns</c>.</summary>
     public static string Templates(params JsonObject[] templates) =>
         new JsonObject
         {
             ["items"] = new JsonArray(templates.Select(template => (JsonNode?)template).ToArray()),
         }.ToJsonString();
 
+    /// <summary>One item of <c>trace</c> in the answer of a simulation.</summary>
+    public static JsonObject Step(int number, string id, string result, string reason, string? detail = null)
+    {
+        JsonObject step = new()
+        {
+            ["rule_number"] = number,
+            ["rule_id"] = id,
+            ["result"] = result,
+            ["reason"] = reason,
+        };
+        if (detail is not null)
+        {
+            step["detail"] = detail;
+        }
+
+        return step;
+    }
+
     /// <summary>The answer of <c>POST /api/v1/links/{id}/simulate</c>.</summary>
     public static string Simulate(
-        string matchedRuleId = "default",
+        string? matchedRuleId = "default",
         string decision = "web",
         string? url = TargetUrl,
         string? storeUrl = null,
-        params string[] trace)
+        params JsonObject[] trace)
     {
         JsonObject result = new()
         {
-            ["matched_rule_id"] = matchedRuleId,
             ["decision"] = decision,
             ["ab_bucket"] = 82,
             ["consent_mode"] = "aggregate_only",
-            ["trace"] = new JsonArray(trace.Select(line => (JsonNode?)line).ToArray()),
+            ["trace"] = new JsonArray(trace.Select(step => (JsonNode?)step).ToArray()),
         };
+        if (matchedRuleId is not null)
+        {
+            result["matched_rule_id"] = matchedRuleId;
+        }
+
         if (url is not null)
         {
             result["url"] = url;

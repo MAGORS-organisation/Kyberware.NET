@@ -25,6 +25,9 @@ public static class ManageDomains
     /// <summary>PostgreSQL SQLSTATE for a unique violation.</summary>
     private const string UniqueViolation = "23505";
 
+    /// <summary>What the audit trail says in place of a consent mode when a domain has none of its own.</summary>
+    private const string NoOverride = "none";
+
     /// <summary>Lists the tenant's domains.</summary>
     /// <param name="page">Which page.</param>
     /// <param name="domains">Domain storage.</param>
@@ -288,7 +291,7 @@ public static class ManageDomains
 
         string? storedOverride = null;
 
-        if (request.ConsentModeOverride is not null)
+        if (request.ConsentModeOverride.IsGiven)
         {
             Tenant? tenant = await tenants.GetAsync(caller.TenantId, cancellationToken);
 
@@ -298,7 +301,7 @@ public static class ManageDomains
             }
 
             if (!TryReadConsentOverride(
-                    request.ConsentModeOverride,
+                    request.ConsentModeOverride.Value,
                     tenant.ConsentMode,
                     out string? consentOverride,
                     out IResult? consentFailure))
@@ -309,7 +312,7 @@ public static class ManageDomains
             storedOverride = consentOverride;
         }
 
-        if (request.IsActive == true && requireOwnership && domain.OwnershipVerifiedAt is null)
+        if (request.IsActive.Value && requireOwnership && domain.OwnershipVerifiedAt is null)
         {
             return KyberwareProblem.Conflict(
                 ProblemCodes.DomainNotVerified,
@@ -319,14 +322,19 @@ public static class ManageDomains
                 + $"and call POST /api/v1/domains/{domain.Id}/verify-ownership before activating.");
         }
 
-        if (request.DefaultOg is not null && !ControlJson.TryValidateOgMeta(request.DefaultOg, out string? ogError))
+        if (!ControlJson.TryValidateOgMeta(request.DefaultOg.Value, out string? ogError))
         {
             return KyberwareProblem.Validation("default_og.image_url", ogError);
         }
 
+        // Assigned again when the transaction is repeated, because another change can be stored in between.
+        Dictionary<string, string> details = [];
+
         domain = await audit.RecordAsync(
             token => domains.ChangeAsync(id, Apply, token),
-            changed => changed is null ? null : Describe(caller, AuditActions.DomainUpdated, changed),
+            changed => changed is null
+                ? null
+                : Describe(caller, AuditActions.DomainUpdated, changed, details),
             cancellationToken);
 
         if (domain is null)
@@ -343,10 +351,21 @@ public static class ManageDomains
 
         bool Apply(LinkDomain stored)
         {
-            stored.ConsentModeOverride = request.ConsentModeOverride is null ? stored.ConsentModeOverride : storedOverride;
-            stored.IsDefault = request.IsDefault ?? stored.IsDefault;
-            stored.IsActive = request.IsActive ?? stored.IsActive;
-            stored.DefaultOg = request.DefaultOg is null ? stored.DefaultOg : ControlJson.WriteOgMeta(request.DefaultOg);
+            string? before = stored.ConsentModeOverride;
+            stored.ConsentModeOverride = request.ConsentModeOverride.IsGiven ? storedOverride : before;
+
+            details = new Dictionary<string, string>(StringComparer.Ordinal) { ["fields"] = AdministrativeAudit.Fields(request) };
+
+            if (stored.ConsentModeOverride != before)
+            {
+                // Without an override, the consent mode of the tenant applies, and it can be a wider one.
+                details["consent_mode_override_from"] = before ?? NoOverride;
+                details["consent_mode_override_to"] = stored.ConsentModeOverride ?? NoOverride;
+            }
+
+            stored.IsDefault = request.IsDefault.Or(stored.IsDefault);
+            stored.IsActive = request.IsActive.Or(stored.IsActive);
+            stored.DefaultOg = request.DefaultOg.IsGiven ? ControlJson.WriteOgMeta(request.DefaultOg.Value) : stored.DefaultOg;
 
             return true;
         }
@@ -415,14 +434,19 @@ public static class ManageDomains
     /// <param name="caller">The authenticated caller.</param>
     /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
     /// <param name="domain">The stored row.</param>
+    /// <param name="details">What else the entry has.</param>
     /// <returns>The entry.</returns>
-    internal static AuditLogEntry Describe(KyberwareCaller caller, string action, LinkDomain domain) =>
+    internal static AuditLogEntry Describe(
+        KyberwareCaller caller,
+        string action,
+        LinkDomain domain,
+        Dictionary<string, string>? details = null) =>
         AdministrativeAudit.Entry(
             caller,
             action,
             AuditActions.DomainSubject,
             domain.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["host"] = domain.Host });
+            new Dictionary<string, string>(details ?? [], StringComparer.Ordinal) { ["host"] = domain.Host });
 
     /// <summary>
     /// Tells the other tenant, in its own trail, why its domain has another host now. The entry does not say who has
@@ -480,7 +504,7 @@ public static class ManageDomains
     /// <summary>
     /// Reads the consent mode override, refusing one that would widen the tenant's setting.
     /// </summary>
-    /// <param name="requested">The value supplied; an empty string clears the override.</param>
+    /// <param name="requested">The value supplied; <see langword="null"/> and an empty string clear the override.</param>
     /// <param name="tenantMode">The tenant's stored consent mode.</param>
     /// <param name="stored">The value to store, or <see langword="null"/> for no override.</param>
     /// <param name="failure">The problem document when the value is unusable.</param>

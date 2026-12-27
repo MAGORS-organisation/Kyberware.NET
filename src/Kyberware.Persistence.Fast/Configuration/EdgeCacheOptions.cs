@@ -33,10 +33,12 @@ public sealed class EdgeCacheOptions
     /// <summary>Lifetime of a cached miss, in seconds.</summary>
     public int NegativeSeconds { get; init; } = 15;
 
-    // Both option objects are built once and reused. The edge passes them to GetOrCreateAsync on every
+    // The option objects are built once and reused. The edge passes them to GetOrCreateAsync on every
     // request, so returning a fresh instance from the getter would allocate on the hot path for a value
     // that never changes after start-up.
     private HybridCacheEntryOptions? _defaultEntryOptions;
+    private HybridCacheEntryOptions? _localEntryOptions;
+    private HybridCacheEntryOptions? _reloadEntryOptions;
     private HybridCacheEntryOptions? _negativeEntryOptions;
 
     /// <summary>Entry options for a link that exists.</summary>
@@ -44,6 +46,22 @@ public sealed class EdgeCacheOptions
     {
         LocalCacheExpiration = TimeSpan.FromSeconds(L1Seconds),
         Expiration = TimeSpan.FromMinutes(L2Minutes),
+    };
+
+    /// <summary>Entry options that read both levels, and write only the one of this process.</summary>
+    public HybridCacheEntryOptions LocalEntryOptions => _localEntryOptions ??= new HybridCacheEntryOptions
+    {
+        LocalCacheExpiration = TimeSpan.FromSeconds(L1Seconds),
+        Expiration = TimeSpan.FromMinutes(L2Minutes),
+        Flags = HybridCacheEntryFlags.DisableDistributedCacheWrite,
+    };
+
+    /// <summary>Entry options that read the database, whatever the two levels have, and write only the level of this process.</summary>
+    public HybridCacheEntryOptions ReloadEntryOptions => _reloadEntryOptions ??= new HybridCacheEntryOptions
+    {
+        LocalCacheExpiration = TimeSpan.FromSeconds(L1Seconds),
+        Expiration = TimeSpan.FromMinutes(L2Minutes),
+        Flags = HybridCacheEntryFlags.DisableLocalCacheRead | HybridCacheEntryFlags.DisableDistributedCache,
     };
 
     /// <summary>

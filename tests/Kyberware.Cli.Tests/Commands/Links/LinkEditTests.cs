@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 
+using Kyberware.Cli.Http;
 using Kyberware.Cli.Tests.Http;
 
 namespace Kyberware.Cli.Tests.Commands.Links;
@@ -52,20 +53,55 @@ public sealed class LinkEditTests
         Assert.Equal("· Changed: description, deep link path, expired URL.", cli.StdoutLines[1]);
     }
 
+    [Fact]
+    public async Task An_empty_time_and_an_empty_template_are_sent_as_null()
+    {
+        // The API has no empty time and no empty id, so only null removes them.
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli, ScheduledLink());
+        AnswerPatch(cli, _ => { });
+
+        int exit = await cli.RunAsync("links", "edit", "autumn", "--starts-at", "", "--expires-at", " ", "--template", "");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(
+            """{"campaign_id":null,"starts_at":null,"expires_at":null}""",
+            Assert.Single(cli.RequestsTo(HttpMethod.Patch, LinkFixtures.LinkPath)).Body);
+        Assert.Equal(["✓ Link go.example.com/autumn updated, now version 4.", "· Changed: template, start, expiry."], cli.StdoutLines);
+        Assert.Empty(cli.StderrLines);
+    }
+
     [Theory]
-    [InlineData("--target-url", "", "✗ The target URL cannot be cleared.")]
-    [InlineData("--starts-at", "", "✗ The server cannot remove the start time once it is set. Set another time instead.")]
-    [InlineData("--expires-at", " ", "✗ The server cannot remove the expiry once it is set. Set another time instead.")]
-    [InlineData("--template", "", "✗ The server cannot remove the template from a link.")]
-    public async Task A_member_the_server_cannot_clear_is_refused(string option, string value, string message)
+    [InlineData("--starts-at", "starts_at", "start time")]
+    [InlineData("--expires-at", "expires_at", "expiry")]
+    [InlineData("--template", "campaign_id", "template")]
+    public async Task A_server_that_keeps_a_removed_value_is_an_error(string option, string member, string name)
+    {
+        // A server from before 1.0.0-b1 reads null as "no change" and answers 200.
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli, ScheduledLink());
+        AnswerPatch(cli, link => link[member] = ScheduledLink()[member]!.DeepClone());
+
+        int exit = await cli.RunAsync("links", "edit", "autumn", option, "");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal("✗ The server did not remove the " + name + " of this link.", cli.StderrLines[0]);
+        Assert.Equal("  " + KyberwareApiClient.OldServerHint, cli.StderrLines[1]);
+        Assert.Empty(cli.StdoutLines);
+    }
+
+    [Fact]
+    public async Task The_target_url_cannot_be_cleared()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
 
-        int exit = await cli.RunAsync("links", "edit", "autumn", option, value);
+        int exit = await cli.RunAsync("links", "edit", "autumn", "--target-url", "");
 
         Assert.Equal(ExitCodes.Usage, exit);
-        Assert.Equal(message, cli.StderrLines[0]);
+        Assert.Equal("✗ The target URL cannot be cleared.", cli.StderrLines[0]);
         Assert.Empty(cli.Requests);
     }
 
@@ -267,6 +303,8 @@ public sealed class LinkEditTests
     [InlineData("--tags", "SALE,q4")]
     [InlineData("--activate", null)]
     [InlineData("--starts-at", "2026-11-25T09:00+01:00")]
+    [InlineData("--expires-at", "")]
+    [InlineData("--template", "")]
     [InlineData("--og-title", "Autumn")]
     [InlineData("--utm-source", "newsletter")]
     public async Task Values_the_link_already_has_are_not_sent(string option, string? value)
@@ -389,7 +427,7 @@ public sealed class LinkEditTests
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerLink(cli, LinkFixtures.LinkObject());
-        cli.Answer(HttpMethod.Get, "/api/v1/links/templates", HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
+        cli.Answer(HttpMethod.Get, "/api/v1/campaigns", HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
         AnswerPatch(cli, link => link["campaign_id"] = LinkFixtures.TemplateId);
 
         int exit = await cli.RunAsync("links", "edit", "autumn", "--template", "Autumn");
@@ -464,6 +502,16 @@ public sealed class LinkEditTests
             ["when"] = new JsonObject { ["platform"] = new JsonArray((JsonNode?)"ios") },
             ["then"] = new JsonObject { ["action"] = "app_or_store", ["store_url"] = IosStoreUrl },
         };
+
+    /// <summary>The fixture link with a start time, an expiry and a template.</summary>
+    private static JsonObject ScheduledLink()
+    {
+        JsonObject link = LinkFixtures.LinkObject();
+        link["starts_at"] = "2026-11-25T08:00:00+00:00";
+        link["expires_at"] = "2026-12-31T23:00:00+00:00";
+        link["campaign_id"] = LinkFixtures.TemplateId;
+        return link;
+    }
 
     /// <summary>The fixture link with UTM parameters.</summary>
     private static JsonObject LinkWithUtm()

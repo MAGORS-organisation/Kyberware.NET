@@ -58,10 +58,7 @@ public sealed class RoutingEngine : IRoutingEngine
                 continue;
             }
 
-            string? variant = null;
-
-            // A rule without a condition is the default rule: it matches everything.
-            if (rule.When is not null && FailingField(rule.When, client, now, bucket, out variant) != RuleConditionField.None)
+            if (FailingField(rule, client, now, bucket, out string? variant) != RuleConditionField.None)
             {
                 continue;
             }
@@ -154,10 +151,10 @@ public sealed class RoutingEngine : IRoutingEngine
     }
 
     /// <summary>
-    /// Checks one rule condition exactly as <see cref="Evaluate"/> does and names the first field that
+    /// Checks the condition of one rule exactly as <see cref="Evaluate"/> does and names the first field that
     /// does not hold.
     /// </summary>
-    /// <param name="when">The condition of one rule.</param>
+    /// <param name="rule">The rule. Its action counts too: a rule that blocks applies without an unknown condition.</param>
     /// <param name="client">The classified client.</param>
     /// <param name="now">
     /// The instant time windows are evaluated against. <see cref="Evaluate"/> uses
@@ -170,7 +167,7 @@ public sealed class RoutingEngine : IRoutingEngine
     /// </param>
     /// <returns>
     /// The first field, in evaluation order, whose check failed, or <see cref="RuleConditionField.None"/>
-    /// when the condition holds.
+    /// when the condition holds or the rule has none.
     /// </returns>
     /// <remarks>
     /// This is the engine's own check, not a copy of it: the rule simulator explains a decision with it,
@@ -179,19 +176,19 @@ public sealed class RoutingEngine : IRoutingEngine
     /// on the same field.
     /// </remarks>
     /// <exception cref="ArgumentNullException">
-    /// <paramref name="when"/> or <paramref name="client"/> is <see langword="null"/>.
+    /// <paramref name="rule"/> or <paramref name="client"/> is <see langword="null"/>.
     /// </exception>
     public static RuleConditionField FirstFailingField(
-        RuleCondition when,
+        RoutingRule rule,
         ClientContext client,
         DateTimeOffset now,
         short bucket,
         out string? variant)
     {
-        ArgumentNullException.ThrowIfNull(when);
+        ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(client);
 
-        return FailingField(when, client, now, bucket, out variant);
+        return FailingField(rule, client, now, bucket, out variant);
     }
 
     /// <summary>
@@ -199,13 +196,19 @@ public sealed class RoutingEngine : IRoutingEngine
     /// argument checks the hot path does not need.
     /// </summary>
     private static RuleConditionField FailingField(
-        RuleCondition when,
+        RoutingRule rule,
         ClientContext client,
         DateTimeOffset now,
         short bucket,
         out string? variant)
     {
         variant = null;
+
+        // A rule without a condition is the default rule: it matches everything.
+        if (rule.When is not { } when)
+        {
+            return RuleConditionField.None;
+        }
 
         if (when.Platform is { Length: > 0 } platforms && !ContainsValue(platforms, PlatformNames.From(client.Platform)))
         {
@@ -250,6 +253,14 @@ public sealed class RoutingEngine : IRoutingEngine
         if (when.Ab is { Length: > 0 } ab && !TryPickVariant(ab, bucket, out variant))
         {
             return RuleConditionField.Ab;
+        }
+
+        // A later release stored this rule. Without its condition, the rule would send clients to a target that is meant for
+        // others. A rule that blocks applies without it, because nobody may get through who must be blocked.
+        if (when.Unknown is { Count: > 0 } && rule.Then is not { Action: RoutingActionKind.Block })
+        {
+            variant = null;
+            return RuleConditionField.Unknown;
         }
 
         return RuleConditionField.None;

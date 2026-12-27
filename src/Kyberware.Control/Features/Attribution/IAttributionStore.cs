@@ -16,7 +16,7 @@ namespace Kyberware.Control.Features.Attribution;
 /// read it.</param>
 /// <param name="Title">Human readable link title.</param>
 /// <param name="Parameters">Parameters handed to the application, typically the UTM set.</param>
-/// <param name="RoutingRules">The link's rule set, evaluated for device targeting.</param>
+/// <param name="RoutingRules">The link's rule set, evaluated for device targeting. Empty when nobody can read it.</param>
 /// <param name="IsServable">Whether the edge would serve the link right now: active, not
 /// quarantined, inside its start and expiry window. A link that answers 404 or 410 on the edge must
 /// not hand an installed application a destination either.</param>
