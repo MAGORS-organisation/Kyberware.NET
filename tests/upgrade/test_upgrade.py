@@ -301,7 +301,11 @@ class DataTests(unittest.TestCase):
         """A move does not empty Valkey, so a new edge node first answers with the entries of the release before."""
         done: list[str] = []
         note = lambda text, answer=None: lambda *source: done.append(text + "".join(map(str, source))) or answer
-        on = mock.Mock(restarts=note("look for restarts", []), empty_the_caches=note("empty the caches"))
+        on = mock.Mock(
+            restarts=note("look for restarts", []),
+            empty_the_caches=note("empty the caches"),
+            start_of_valkey=note("look at Valkey", ""),
+        )
         found = Data(on, mock.Mock(), Checks())
         for name in """stored_values same_answers settings_of_the_operator _tokens_in_flight _login_hint _consent_form_in_flight
                 _request_in_flight _deliveries_in_flight _new_data _consent_modes""".split():
@@ -319,7 +323,21 @@ class DataTests(unittest.TestCase):
                 "_consent_modes, from the database",
             ],
         )
-        self.assertEqual(done[:2], ["stored_values", "same_answers"])
+        self.assertEqual(done[:3], ["look at Valkey", "stored_values", "same_answers"])
+
+    def test_the_log_says_when_the_entries_of_valkey_are_gone(self) -> None:
+        """A changed service `valkey` in the Compose file gets a new container, and then nobody reads the old entries."""
+        answers = {"INFO server": "# Server\r\nvalkey_version:8.1.4\r\nrun_id:a1\r\n"}
+        on = installation.Compose(Path(), project="t", http_port=1, https_port=2, subnet="10.0.0.0/24")
+        on._valkey = lambda command: answers[command]  # type: ignore[method-assign]
+        found = Data(on, mock.Mock(), Checks())
+        found.valkey = on.start_of_valkey()
+        for run, count in (("a1", 0), ("b2", 1)):
+            answers["INFO server"] = answers["INFO server"].replace("a1", run)
+            with self.subTest(run=run), mock.patch("data.print", create=True) as said:
+                found._entries_of_valkey()
+                self.assertEqual(said.call_count, count)
+        self.assertIn("this move started Valkey again", said.call_args.args[0])
 
     def test_a_lost_short_link_is_a_failure_when_a_new_one_takes_its_place(self) -> None:
         checks = Checks()

@@ -8,8 +8,9 @@ installation to this version, goes back, and upgrades it again. Each of these th
 of a move come from the procedures in the main [README.md](../../README.md#upgrade).
 
 After each move, the test compares each stored value and each answer with the ones from before. It asks for the answers two
-times. The first time, Valkey still has the entries of the other release: a move does not empty it. The second time, the
-caches are empty, and the edge nodes read the old rows from PostgreSQL. The names of these checks end with `from the database`.
+times. The first time, Valkey still has the entries of the other release, because a move does not start it again. Only when
+the new Compose file changes the service `valkey`, these entries are gone, and the log says so. The second time, the caches
+are empty, and the edge nodes read the old rows from PostgreSQL. The names of these checks end with `from the database`.
 
 These commands do the same as the workflow. The header of `upgrade.py` says what you need for them. The first command also
 needs the .NET SDK:

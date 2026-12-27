@@ -242,6 +242,10 @@ class Installation:
             raise CommandFailed(f"Valkey does not delete its entries: {answer}")
         self._wait_until_ready()
 
+    def start_of_valkey(self) -> str:
+        """The name of the current run of Valkey. When it changes, Valkey started again and has no entries from before."""
+        return next(line.strip() for line in self._valkey("INFO server").splitlines() if line.startswith("run_id:"))
+
     def follow(self, name: str, command: list[str], env: dict[str, str] | None = None) -> None:
         """Writes the output of a program that does not end into a file of the work folder, until stop_following()."""
         with (self.work / name).open("w", encoding="utf-8") as file:

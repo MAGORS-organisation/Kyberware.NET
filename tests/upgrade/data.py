@@ -127,6 +127,7 @@ class Data:
         self.links: dict[str, dict] = {}
         self.before: dict[str, object] = {}
         self.flying: dict[str, object] = {}
+        self.valkey = ""
         self.run = 0
 
     # ---- calls ---------------------------------------------------------------------------------
@@ -648,6 +649,7 @@ class Data:
             "body": body,
             "link": self.api("POST", "/api/v1/links", body, headers={"Idempotency-Key": key}).json["id"],
         }
+        self.valkey = self.on.start_of_valkey()
         self.tables = rows.take(self.on.sql)
 
     # ---- after a move --------------------------------------------------------------------------
@@ -655,6 +657,7 @@ class Data:
     def after_move(self, started: float) -> None:
         self.started = started
         self.check.group(
+            self._entries_of_valkey,
             self.stored_values,
             self.same_answers,
             self.settings_of_the_operator,
@@ -668,10 +671,15 @@ class Data:
             self._from_the_database,
         )
 
+    def _entries_of_valkey(self) -> None:
+        """A move does not empty Valkey, so the first answers come from entries of the release before, and they show that this
+        release can read them. Only when a new Compose file changes the service `valkey`, its container is new."""
+        if self.on.start_of_valkey() != self.valkey:
+            print("   --    the old entries of Valkey: not checked, because this move started Valkey again", flush=True)
+
     def _from_the_database(self) -> None:
-        """The same questions without a cache. A move does not empty Valkey, so the checks before this one can get entries of the
-        release before, and they show that this release reads them correctly. Some minutes later, these entries are gone. A
-        release that reads the old rows of PostgreSQL in a wrong way does its harm only then."""
+        """The same questions without a cache. Some minutes after a move, the entries of the release before are gone. A release
+        that reads the old rows of PostgreSQL in a wrong way does its harm only then."""
         self.on.empty_the_caches()
         source = ", from the database"
         self.check.group(
