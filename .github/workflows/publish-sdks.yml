@@ -16,8 +16,9 @@
 #   - A version that a registry has already is only checked again. So a run without an error means that each registry in
 #     the variable has the complete version.
 #   - Publish older releases in their order. A dist-tag of npm names the newest version of its stage, so the check job
-#     refuses 1.0.0-b1 when npm already has 1.0.0-b2. Only one npm job runs at a time. When the jobs of two releases wait,
-#     first approve or reject the one of the older release.
+#     refuses 1.0.0-b1 when npm already has 1.0.0-b2.
+#   - A release has only one run at a time, and all releases together have only one npm job at a time. So before a new
+#     start, approve or reject the jobs that still wait, the ones of the older release first.
 #   - An error in the check job stops the run for both registries. To go on with one of them, name only this one in the
 #     variable.
 #   - Without the variable, only the check job runs. It is a test of the release that publishes nothing.
