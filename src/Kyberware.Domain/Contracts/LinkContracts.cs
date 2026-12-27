@@ -69,7 +69,10 @@ public sealed record UpdateLinkRequest
     /// <summary>New description.</summary>
     public Change<string?> Description { get; init; }
 
-    /// <summary>New web fallback target. Re-validated against the safety policy. It cannot be cleared.</summary>
+    /// <summary>
+    /// New web fallback target. Re-validated against the safety policy. It cannot be null. It can be empty only together with
+    /// routing rules that have a target, as for a new link.
+    /// </summary>
     public Change<string> TargetUrl { get; init; }
 
     /// <summary>New deep link path.</summary>
@@ -139,8 +142,8 @@ public sealed record LinkResponse
     /// <summary>Internal description.</summary>
     public string? Description { get; init; }
 
-    /// <summary>Web fallback target.</summary>
-    public required string TargetUrl { get; init; }
+    /// <summary>Web fallback target. Absent when only the routing rules have a target.</summary>
+    public string? TargetUrl { get; init; }
 
     /// <summary>Deep link path handed to the application.</summary>
     public string? DeeplinkPath { get; init; }

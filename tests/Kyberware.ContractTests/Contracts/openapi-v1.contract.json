@@ -5304,7 +5304,6 @@
         "qr_url",
         "short_url",
         "slug",
-        "target_url",
         "tenant_id",
         "updated_at",
         "version"
@@ -5430,6 +5429,7 @@
         },
         "target_url": {
           "type": [
+            "null",
             "string"
           ]
         },

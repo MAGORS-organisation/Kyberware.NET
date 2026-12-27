@@ -571,7 +571,7 @@
           "Links"
         ],
         "summary": "Reads the revisions of a link, newest first.",
-        "description": "Each version has the whole link as it was, so nobody has to replay a chain of changes after an incident. The\r\nsnapshot has the members of `GET /api/v1/links/{id}`, also for a version that an earlier release stored.\r\nThus a client can send a value of it back, for example the routing rules from before a mistake. The host and the\r\ntwo URLs with it are the ones of today. A version whose stored values cannot be read has no snapshot.",
+        "description": "Each version has the whole link as it was, so nobody has to replay a chain of changes after an incident. The\r\nsnapshot has the members of `GET /api/v1/links/{id}`, also for a version that an earlier release stored.\r\nThus a client can send a value of it back, for example the routing rules from before a mistake. The host and the\r\ntwo URLs with it are the ones of today. A version has no snapshot when one of its stored values cannot be read, for\r\nexample a routing rule with an action that only a later release knows.",
         "operationId": "ListLinkVersions",
         "parameters": [
           {
@@ -6438,7 +6438,6 @@
           "slug",
           "short_url",
           "qr_url",
-          "target_url",
           "is_active",
           "version",
           "created_at",
@@ -6491,8 +6490,11 @@
             "description": "Internal description."
           },
           "target_url": {
-            "type": "string",
-            "description": "Web fallback target."
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Web fallback target. Absent when only the routing rules have a target."
           },
           "deeplink_path": {
             "type": [
@@ -6506,7 +6508,7 @@
             "items": {
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Routing rules in evaluation order."
+            "description": "Routing rules in evaluation order. Empty when the control plane cannot read the stored rules. Such a link answers 404."
           },
           "og": {
             "oneOf": [
@@ -6632,7 +6634,7 @@
                 "type": "null"
               },
               {
-                "description": "The link as it was at this version, with the members of `GET /api/v1/links/{id}`. Absent when the control\r\nplane cannot read what is stored.",
+                "description": "The link as it was at this version, with the members of `GET /api/v1/links/{id}`. Absent when the control\r\nplane cannot read one of the stored values, for example a routing rule that a later release stored.",
                 "$ref": "#/components/schemas/LinkResponse"
               }
             ]
@@ -8183,7 +8185,7 @@
           },
           "target_url": {
             "type": "string",
-            "description": "New web fallback target. Re-validated against the safety policy. It cannot be cleared."
+            "description": "New web fallback target. Re-validated against the safety policy. It cannot be null. It can be empty only together with\r\nrouting rules that have a target, as for a new link."
           },
           "deeplink_path": {
             "type": [

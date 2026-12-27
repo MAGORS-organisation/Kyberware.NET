@@ -62,6 +62,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - `GET /api/v1/links/{id}/simulate` is removed. Send `POST`, and send the browser in `user_agent`, not in `ua`. In
     the answer, `trace` has a new form, and `matched_rule_id` is absent when no rule matched.
   - `snapshot` in the answer of `GET /api/v1/links/{id}/versions` has a new form.
+  - `target_url` of a short link can be absent in an answer: when only its routing rules have a target. Before, it was an
+    empty text.
   - `min_app_version` of an application is removed. A request with this member gets HTTP `400`.
 - **Claim codes on your own server:** the route is now `POST /api/v1/claim-codes`. The API key needs the role `editor`,
   `admin`, or `owner`. If the key has scopes, give it `links:write` and `links:read`: `1.0.0-a3` needs the second one,
@@ -326,7 +328,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - A failure of the control plane is `internal-error` (`500`). An error has only `trace_id`, and not `traceId`.
   - A client that does not accept JSON, for example a browser, gets the same document.
 - **Management API, short links:** a new short link without a target and without rules gets the type
-  `validation-failed` for `target_url`. Before, the error was about a rule that the client did not send.
+  `validation-failed` for `target_url`. Before, the error was about a rule that the client did not send. The same is true
+  for a `PATCH` that removes the rules of a short link without `target_url`.
 - **Management API, analytics:** a breakdown has at most 5,000 rows, and an export at most 100,000. No setting
   changes these numbers. Without `limit`, an export of a breakdown had 500 rows before. It now has up to 100,000. If
   you want fewer rows, send `limit`.
@@ -361,6 +364,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     request in `fields`, also the ones that it cleared. Before, only `link.updated` had this list. If the consent mode
     of a domain changes, `domain.updated` also has `consent_mode_override_from` and `consent_mode_override_to`. The
     value is `none` when the domain has no consent mode of its own.
+- **Management API, short links without `target_url`:** a short link can have its target only in its routing rules. Then
+  its answers have no `target_url`. Before, the member was an empty text, and a `PATCH` refused this text. A `PATCH` now
+  accepts an empty `target_url` together with routing rules that have a target, as a `POST` does.
 - **Management API, campaigns:** the routes are `/api/v1/campaigns`, because a short link has a `campaign_id`. Before,
   they were `/api/v1/links/templates`. `PATCH` changes only the members in the body. Before, it replaced the full
   campaign. An empty `target_url` or `deeplink_path` is the same as an absent one.
@@ -377,7 +383,7 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   version that an earlier release stored. Thus a client can send the values of a version back, for example its routing
   rules. Before, `id` was a number, `routing_rules`, `utm`, and `og_meta` were texts that held JSON, and some values
   had a spelling that the API refuses, for example `AppOrStore`. `snapshot` is absent when the control plane cannot
-  read what is stored. Before, it was an empty object.
+  read one of the stored values.
 - **Management API, time series:** `GET /api/v1/analytics/timeseries` replaces `GET /api/v1/analytics/clicks` and
   `GET /api/v1/analytics/installs`, which gave the same answer. The answer does not change.
 - **Management API, A/B buckets:** the dimension `ab_bucket` replaces `ab_variant`, because its keys are the numbers of
@@ -612,6 +618,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   breakdown could then have the clicks and the installs of one short link in two different rows.
 - **Management API, versions of a short link:** `created_at` and `updated_at` in `snapshot` were wrong. Version 1 had
   the year 1, and each later version had the time of the change before it.
+- **Management API, routing rules that the control plane cannot read:** a `PATCH` of a different member removed all rules
+  of such a short link. Now it leaves them as they are stored. A later release can store such rules, for example with a
+  new action.
 - **Management API, applications:** when two requests changed different members of one application at the same time,
   the later one could undo the earlier one. Now both changes are stored.
 - **Management API, stored campaigns:** `1.0.0-a3` accepted `null` for `utm`, and for the `id` or for `then` of a

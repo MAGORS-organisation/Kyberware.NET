@@ -282,9 +282,9 @@ internal sealed class LinkEditCommand
             if (appRules is not null)
             {
                 rules = AppRules.Merge(link.RoutingRules, appRules);
-                if (targetUrl is not null)
+                if (targetUrl is not null && link.TargetUrl is { } previousTarget)
                 {
-                    rules = AppRules.Retarget(rules, link.TargetUrl, targetUrl.Trim());
+                    rules = AppRules.Retarget(rules, previousTarget, targetUrl.Trim());
                 }
             }
 

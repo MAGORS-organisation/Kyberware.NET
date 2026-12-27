@@ -127,6 +127,22 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
     }
 
     [RequiresDockerFact]
+    public async Task AValueThatALinkDoesNotHave_IsNull()
+    {
+        Fixture fixture = await SeedAsync("archive-absent");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET target_url = ''", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        JsonObject link = Assert.Single((await ReadAsync(fixture, client))["links.ndjson"]);
+
+        foreach (string member in new[] { "title", "target_url", "deeplink_path", "campaign_id", "starts_at" })
+        {
+            Assert.True(link.TryGetPropertyValue(member, out JsonNode? value), member);
+            Assert.Null(value);
+        }
+    }
+
+    [RequiresDockerFact]
     public async Task RulesThatNobodyCanRead_AreInTheArchiveAsTheyAreStored()
     {
         // Without them, the owner would not know that the short link had rules, and a copy of it would send everybody to the target.

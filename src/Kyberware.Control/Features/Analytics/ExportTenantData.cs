@@ -385,7 +385,7 @@ public static class ExportTenantData
         writer.WriteString("slug", link.Slug);
         WriteNullableString(writer, "title", link.Title);
         WriteNullableString(writer, "description", link.Description);
-        writer.WriteString("target_url", link.TargetUrl);
+        WriteNullableString(writer, "target_url", string.IsNullOrWhiteSpace(link.TargetUrl) ? null : link.TargetUrl);
         WriteNullableString(writer, "deeplink_path", link.DeeplinkPath);
         writer.WriteString("routing_rules", RulesOf(link));
         writer.WriteString("og_meta", link.OgMeta);

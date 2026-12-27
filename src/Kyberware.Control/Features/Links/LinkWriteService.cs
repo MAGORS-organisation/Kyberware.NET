@@ -445,11 +445,15 @@ public sealed class LinkWriteService
             fieldErrors["og.image_url"] = [ogError];
         }
 
-        if (request.TargetUrl.IsGiven && string.IsNullOrWhiteSpace(request.TargetUrl.Value))
+        if (request.TargetUrl.IsGiven
+            && string.IsNullOrWhiteSpace(request.TargetUrl.Value)
+            && link.TargetUrl.Length > 0
+            && request.RoutingRules.Value is not { Count: > 0 })
         {
-            // An empty target is not "no change" and cannot be stored either: the rules would keep
-            // serving the old URL while the link itself showed none.
-            fieldErrors["target_url"] = ["A link needs a target URL; it cannot be cleared."];
+            // Without new rules, the stored ones would keep serving the old URL while the link itself
+            // showed none. New rules must have a target of their own, as for a new link.
+            fieldErrors["target_url"] =
+                ["A link needs a target URL. It can be empty only together with routing rules that have a target."];
         }
 
         if (fieldErrors.Count > 0)
@@ -470,6 +474,11 @@ public sealed class LinkWriteService
             {
                 return syntaxFailure;
             }
+        }
+
+        if (request.RoutingRules is { IsGiven: true, Value: not { Count: > 0 } } && targetUrl.Length == 0)
+        {
+            return MissingTarget();
         }
 
         IReadOnlyList<RoutingRule> rules = request.RoutingRules.IsGiven

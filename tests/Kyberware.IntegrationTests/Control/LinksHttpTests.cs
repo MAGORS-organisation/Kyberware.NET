@@ -680,6 +680,74 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
             member => Assert.Equal(snapshot.GetProperty(member).GetRawText(), link.RootElement.GetProperty(member).GetRawText()));
     }
 
+    /// <summary>
+    /// A short link can have its target only in its rules. Then no answer has <c>target_url</c>, and a client can send the values
+    /// of a version back.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ALinkWithATargetOnlyInItsRules_HasNoTargetUrl_AndItsValuesCanBeSentBack()
+    {
+        Fixture fixture = await SeedAsync("links-rules-only");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        const string rules =
+            """[{"id":"ios","when":{"platform":["ios"]},"then":{"action":"block","interstitial":"auto"}},{"id":"default","then":{"action":"web","url":"https://example.com/one","interstitial":"auto"}}]""";
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "", "routing_rules": {{rules}}, "tags": ["one"]}""", Ct);
+        JsonNode link = await ReadAsync(created);
+        Assert.True(created.StatusCode == HttpStatusCode.Created, link.ToJsonString());
+        string path = "/api/v1/links/" + (string?)link["id"];
+
+        // An empty text says the same as before, so it changes nothing.
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync("""{"target_url": "", "tags": ["two"]}""")).Status);
+        Assert.Equal(HttpStatusCode.OK, (await PatchAsync("""{"target_url": "https://example.com/two", "routing_rules": null}""")).Status);
+
+        using HttpResponseMessage found = await fixture.Key.GetAsync(client, path, Ct);
+        using HttpResponseMessage history = await fixture.Key.GetAsync(client, path + "/versions", Ct);
+        JsonArray versions = (await ReadAsync(history))["items"]!.AsArray();
+        JsonObject snapshot = versions[1]!["snapshot"]!.AsObject();
+        Assert.Equal("https://example.com/two", (string?)(await ReadAsync(found))["target_url"]);
+        Assert.Equal(["two"], snapshot["tags"]!.AsArray().Select(tag => (string?)tag));
+        Assert.All(new[] { link.AsObject(), snapshot }, answer => Assert.False(answer.ContainsKey("target_url")));
+
+        // Without rules of its own, a short link needs its target.
+        foreach (string body in new[]
+        {
+            """{"target_url": ""}""",
+            """{"target_url": "", "routing_rules": []}""",
+            """{"target_url": "", "routing_rules": [{"id": "default", "then": {"action": "block"}}]}""",
+        })
+        {
+            (HttpStatusCode status, JsonNode problem) = await PatchAsync(body);
+            Assert.Equal(HttpStatusCode.BadRequest, status);
+            Assert.Equal(["target_url"], problem["errors"]!.AsObject().Select(error => error.Key));
+        }
+
+        // The rule of a new short link: the rules of the request have a target. This is version 2 again.
+        JsonObject back = new() { ["target_url"] = string.Empty };
+
+        foreach (string member in new[] { "routing_rules", "og", "utm", "tags", "is_active" })
+        {
+            back[member] = snapshot[member]?.DeepClone();
+        }
+
+        (HttpStatusCode restored, JsonNode answer) = await PatchAsync(back.ToJsonString());
+        Assert.True(restored == HttpStatusCode.OK, answer.ToJsonString());
+        Assert.False(answer.AsObject().ContainsKey("target_url"));
+        Assert.Equal(rules, answer["routing_rules"]?.ToJsonString());
+
+        // Now there is no target for a default rule.
+        (HttpStatusCode refused, JsonNode missing) = await PatchAsync("""{"routing_rules": null}""");
+        Assert.Equal(HttpStatusCode.BadRequest, refused);
+        Assert.Equal(["target_url"], missing["errors"]!.AsObject().Select(error => error.Key));
+
+        async Task<(HttpStatusCode Status, JsonNode Body)> PatchAsync(string body)
+        {
+            using HttpResponseMessage response = await fixture.Key.PatchRawAsync(client, path, body, Ct);
+
+            return (response.StatusCode, JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!);
+        }
+    }
+
     [RequiresDockerFact]
     public async Task Versions_ThatNobodyCanRead_StayInTheList_WithoutASnapshot()
     {
