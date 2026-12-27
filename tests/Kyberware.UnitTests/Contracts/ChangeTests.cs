@@ -127,6 +127,18 @@ public sealed partial class ChangeTests
         Assert.Equal(Change.To<string?>("new"), Change.IfNotNull("new"));
     }
 
+    [Fact]
+    public void TheGivenMembers_HaveTheNamesOfTheBody_AlsoWhenTheyAreCleared()
+    {
+        Body body = JsonSerializer.Deserialize<Body>("""{"tags":null,"is_active":false,"expires_at":null,"title":""}""", ControlCore.Json)!;
+
+        Assert.Equal(["title", "is_active", "expires_at", "tags"], Change.GivenMembers(body));
+        Assert.Empty(Change.GivenMembers(new Body()));
+
+        // A note about the change is no member of the resource.
+        Assert.Equal(["title"], Change.GivenMembers(new UpdateLinkRequest { Title = Change.To<string?>("New"), ChangeNote = "Why" }));
+    }
+
     private static string? PathOf(string json, JsonSerializerOptions options) =>
         Assert.ThrowsAny<JsonException>(() => JsonSerializer.Deserialize<Body>(json, options)).Path;
 

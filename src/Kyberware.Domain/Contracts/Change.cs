@@ -63,6 +63,23 @@ public static class Change
     /// <returns>The change.</returns>
     public static Change<T?> IfNotNull<T>(T? value) => value is null ? default : new Change<T?>(value);
 
+    /// <summary>The names of the members that a <c>PATCH</c> body has, as they are in JSON. A member that it clears is one of them.</summary>
+    /// <typeparam name="T">The type of the body.</typeparam>
+    /// <param name="body">The body.</param>
+    /// <returns>The names, in the order of the type.</returns>
+    public static IReadOnlyList<string> GivenMembers<T>(T body)
+        where T : class
+    {
+        ArgumentNullException.ThrowIfNull(body);
+
+        return
+        [
+            .. from member in typeof(T).GetProperties()
+               where member.GetValue(body) is IChange { IsGiven: true }
+               select KyberwareJson.Default.PropertyNamingPolicy!.ConvertName(member.Name),
+        ];
+    }
+
     /// <summary>
     /// Lets the serializer read and write each member of the type <see cref="Change{T}"/> as its value.
     /// </summary>

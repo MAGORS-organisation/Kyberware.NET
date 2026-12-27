@@ -369,7 +369,7 @@ public static class ExportTenantData
         writer.WriteString("name", campaign.Name);
         WriteNullableString(writer, "target_url", values.TargetUrl);
         WriteNullableString(writer, "deeplink_path", values.DeeplinkPath);
-        writer.WriteString("routing_rules", RulesOf(values.RoutingRules));
+        writer.WriteString("routing_rules", CampaignStore.RulesForExport(campaign.Utm));
         writer.WriteString("og_meta", ControlJson.WriteOgMeta(values.Og));
         writer.WriteString("utm", ControlJson.WriteStringMap(values.Utm));
         WriteStringArray(writer, "tags", values.Tags);

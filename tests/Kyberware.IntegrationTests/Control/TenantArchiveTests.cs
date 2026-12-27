@@ -133,11 +133,24 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         Fixture fixture = await SeedAsync("archive-broken");
         _ = await Sql.ExecuteAsync(
             Database.DataSource, """UPDATE links SET routing_rules = '[{"id": "a", "then": {"action": "Teleport"}}]'""", cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            UPDATE campaigns SET utm = '{"routing_rules": [{"when": {"platform": ["ios"]}, "then": {"action": "block"}}, {"id": "b", "then": {"action": "block"}}]}'
+            WHERE name = 'Winter sale'
+            """,
+            cancellationToken: Ct);
         using HttpClient client = fixture.Host.CreateDirectClient();
 
         Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
 
         Assert.Contains("Teleport", (string?)Assert.Single(archive["links.ndjson"])["routing_rules"], StringComparison.Ordinal);
+
+        // The first rule of the campaign has no identifier. The API does not show it, so the archive must.
+        JsonObject campaign = archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Winter sale");
+        Assert.True(JsonNode.DeepEquals(
+            JsonNode.Parse("""[{"when": {"platform": ["ios"]}, "then": {"action": "block"}}, {"id": "b", "then": {"action": "block"}}]"""),
+            JsonNode.Parse((string)campaign["routing_rules"]!)));
     }
 
     /// <summary>The rows of each file.</summary>
@@ -206,7 +219,10 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
                   "utm": {{{utm}}}, "target_url": "https://example.com/winter", "deeplink_path": "/winter",
                   "og": {"title": "Winter"}, "tags": ["winter", null],
                   "routing_rules": [
-                    {"id": "app", "when": {"platform": ["ios"]}, "then": {"action": "app_or_store", "store_url": "https://example.com/store", "interstitial": "always"}},
+                    {
+                      "id": "app", "when": {"platform": ["ios", null], "ab": [{"variant": "a", "percent": 50}, null]},
+                      "then": {"action": "app_or_store", "store_url": "https://example.com/store", "interstitial": "always"}
+                    },
                     {"id": "default", "then": {"action": "web", "url": "https://example.com/", "interstitial": "auto"}}
                   ]
                 }

@@ -183,6 +183,67 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
     }
 
     [RequiresDockerFact]
+    public async Task ACampaignThatWasStoredWithOnlyTexts_KeepsItsTarget_InAnAnswer_AfterAChange_AndInANewLink()
+    {
+        // 1.0.0-a3 stored this for a request with null for utm, routing_rules and tags.
+        Fixture fixture = await SeedAsync("campaigns-texts");
+        Guid id = await InsertAsync(fixture.TenantId, "Texts", """{"target_url": "https://example.com/winter", "deeplink_path": "/winter"}""");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage found = await fixture.Key.GetAsync(client, Campaigns + "/" + id, Ct);
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(client, Campaigns + "/" + id, """{"tags": ["new"]}""", Ct);
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "", "campaign_id": "{{id}}"}""", Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[found, changed, created])
+        {
+            JsonObject answer = await ReadAsync(response);
+            Assert.True(response.IsSuccessStatusCode, answer.ToJsonString());
+            Assert.Equal("https://example.com/winter", (string?)answer["target_url"]);
+            Assert.Equal("/winter", (string?)answer["deeplink_path"]);
+            Assert.Equal("{}", answer["utm"]?.ToJsonString());
+        }
+
+        AssertSame(
+            JsonNode.Parse("""{"target_url": "https://example.com/winter", "deeplink_path": "/winter", "tags": ["new"], "utm": {}}""")!,
+            JsonNode.Parse(await DocumentAsync(id)));
+    }
+
+    [RequiresDockerFact]
+    public async Task APatch_LeavesEachOtherMemberAsItIsStored_AlsoWhenNobodyCanReadIt()
+    {
+        // A later release, or a change in the database, can store what this release cannot read.
+        const string stored =
+            """
+            {
+              "utm": {"utm_source": "kept"}, "target_url": "https://example.com/kept", "tags": "a",
+              "routing_rules": [{"id": "ios", "then": {"action": "teleport"}}, {"id": "default", "then": {"action": "web", "url": "https://example.com/"}}]
+            }
+            """;
+        Fixture fixture = await SeedAsync("campaigns-unreadable");
+        Guid id = await InsertAsync(fixture.TenantId, "Old", stored);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage renamed = await fixture.Key.PatchRawAsync(client, Campaigns + "/" + id, """{"name": "New"}""", Ct);
+        JsonNode? afterTheName = JsonNode.Parse(await DocumentAsync(id));
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(client, Campaigns + "/" + id, """{"deeplink_path": "/new"}""", Ct);
+
+        JsonObject expected = JsonNode.Parse(stored)!.AsObject();
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        AssertSame(expected, afterTheName);
+        expected["deeplink_path"] = "/new";
+        AssertSame(expected, JsonNode.Parse(await DocumentAsync(id)));
+
+        // The answer has what can be read.
+        JsonObject campaign = await ReadAsync(changed);
+        Assert.Equal("New", (string?)campaign["name"]);
+        Assert.Equal("https://example.com/kept", (string?)campaign["target_url"]);
+        Assert.Equal("/new", (string?)campaign["deeplink_path"]);
+        Assert.Equal(["default"], campaign["routing_rules"]!.AsArray().Select(rule => (string?)rule?["id"]));
+        Assert.Equal("[]", campaign["tags"]?.ToJsonString());
+    }
+
+    [RequiresDockerFact]
     public async Task ACampaignWithANumberThatHasNoName_DoesNotHideTheOthers()
     {
         // The control plane accepted such a number until 1.0.0-a3. It refuses it now, but it can still give it back.
@@ -203,18 +264,19 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
     }
 
     [RequiresDockerFact]
-    public async Task ALinkCreatedFromACampaign_GetsItsRules_DeeplinkPath_Tags_AndUtm()
+    public async Task ALinkCreatedFromACampaign_GetsItsTarget_Og_Rules_DeeplinkPath_Tags_AndUtm()
     {
         Fixture fixture = await SeedAsync("campaigns-apply");
         using HttpClient client = fixture.Host.CreateDirectClient();
 
-        // The target stays the one of the request: each link still says where it goes.
         using HttpResponseMessage campaign = await fixture.Key.PostRawAsync(
             client,
             Campaigns,
             """
             {
               "name": "Autumn",
+              "target_url": "https://example.com/campaign",
+              "og": {"title": "Our autumn"},
               "deeplink_path": "/autumn",
               "tags": ["autumn"],
               "utm": {"utm_source": "newsletter"},
@@ -228,20 +290,42 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(HttpStatusCode.Created, campaign.StatusCode);
         string? campaignId = (string?)(await ReadAsync(campaign))["id"];
 
+        // The target is a required member of the request. An empty text says that the campaign has it.
         using HttpResponseMessage created = await fixture.Key.PostRawAsync(
             client,
             "/api/v1/links",
-            $$$"""{"domain_id": "{{{fixture.DomainId}}}", "target_url": "https://example.com/autumn-landing", "campaign_id": "{{{campaignId}}}", "tags": ["october"], "utm": {"utm_medium": "email"}}""",
+            $$$"""{"domain_id": "{{{fixture.DomainId}}}", "target_url": "", "campaign_id": "{{{campaignId}}}", "tags": ["october"], "utm": {"utm_medium": "email"}}""",
             Ct);
         JsonObject link = await ReadAsync(created);
 
         Assert.True(created.StatusCode == HttpStatusCode.Created, link.ToJsonString());
-        Assert.Equal("https://example.com/autumn-landing", (string?)link["target_url"]);
+        Assert.Equal("https://example.com/campaign", (string?)link["target_url"]);
+        AssertSame(new JsonObject { ["title"] = "Our autumn" }, link["og"]);
         Assert.Equal("/autumn", (string?)link["deeplink_path"]);
         Assert.Equal(["ios-store", "default"], link["routing_rules"]!.AsArray().Select(rule => (string?)rule?["id"]));
         Assert.Equal(campaignId, (string?)link["campaign_id"]);
         AssertSame(new JsonObject { ["utm_source"] = "newsletter", ["utm_medium"] = "email" }, link["utm"]);
         AssertSame(new JsonArray("october", "autumn"), link["tags"]);
+
+        // What the request says wins.
+        using HttpResponseMessage own = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            $$$"""
+               {
+                 "domain_id": "{{{fixture.DomainId}}}", "target_url": "https://example.com/own", "campaign_id": "{{{campaignId}}}",
+                 "og": {"title": "Our own"}, "deeplink_path": "/own", "utm": {"utm_source": "own"},
+                 "routing_rules": [{"id": "own", "then": {"action": "web", "url": "https://example.com/own"}}]
+               }
+               """,
+            Ct);
+        link = await ReadAsync(own);
+        Assert.True(own.StatusCode == HttpStatusCode.Created, link.ToJsonString());
+        Assert.Equal("https://example.com/own", (string?)link["target_url"]);
+        AssertSame(new JsonObject { ["title"] = "Our own" }, link["og"]);
+        Assert.Equal("/own", (string?)link["deeplink_path"]);
+        Assert.Equal(["own"], link["routing_rules"]!.AsArray().Select(rule => (string?)rule?["id"]));
+        AssertSame(new JsonObject { ["utm_source"] = "own" }, link["utm"]);
 
         using HttpResponseMessage unknown = await fixture.Key.PostRawAsync(
             client,
@@ -264,6 +348,9 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
             "INSERT INTO campaigns (tenant_id, name, utm) VALUES ($1, $2, $3::jsonb) RETURNING id",
             [tenantId, name, document],
             Ct);
+
+    private async Task<string> DocumentAsync(Guid id) =>
+        (await Sql.ScalarAsync<string>(Database.DataSource, "SELECT utm::text FROM campaigns WHERE id = $1", [id], Ct))!;
 
     private async Task<Fixture> SeedAsync(string name)
     {

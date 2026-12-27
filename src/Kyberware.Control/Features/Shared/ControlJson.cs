@@ -140,7 +140,7 @@ internal static class ControlJson
     /// <remarks>
     /// The JSON reader accepts such a value, because only the compiler knows better. The wire format then omits a member
     /// without a value. Thus a <c>null</c> that is still there is in a list or in a map, and each answer would have it. And
-    /// without a required member, nobody could read the stored document again, so all its other values would be lost.
+    /// nobody could read an object again that is stored without a required member, for example a routing rule.
     /// </remarks>
     internal static void ValidateNulls<T>(T document, Dictionary<string, string[]> errors)
     {

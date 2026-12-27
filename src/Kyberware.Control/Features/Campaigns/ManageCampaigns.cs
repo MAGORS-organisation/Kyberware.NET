@@ -71,8 +71,8 @@ public static class ManageCampaigns
         {
             Utm = request.Utm,
             RoutingRules = request.RoutingRules,
-            TargetUrl = Text(request.TargetUrl),
-            DeeplinkPath = Text(request.DeeplinkPath),
+            TargetUrl = CampaignStore.Text(request.TargetUrl),
+            DeeplinkPath = CampaignStore.Text(request.DeeplinkPath),
             Og = request.Og,
             Tags = request.Tags,
         };
@@ -122,7 +122,9 @@ public static class ManageCampaigns
         ArgumentNullException.ThrowIfNull(audit);
 
         // Only the values of the request are checked. A stored value that is refused today does not stop a different change.
-        Dictionary<string, string[]> errors = Check(ValuesAfter(new CampaignDocument(), request));
+        CampaignDocument values = ValuesOf(request);
+        IReadOnlyList<string> members = Change.GivenMembers(request);
+        Dictionary<string, string[]> errors = Check(values);
         string name = string.Empty;
 
         if (request.Name.IsGiven && !DisplayName.TryRead(request.Name.Value, out name))
@@ -147,11 +149,9 @@ public static class ManageCampaigns
         {
             stored.Name = request.Name.IsGiven ? name : stored.Name;
 
-            // A new name leaves the document as it is, also a document that this version cannot read.
-            if (request with { Name = default } != new UpdateCampaignRequest())
-            {
-                stored.Utm = CampaignStore.Render(ValuesAfter(CampaignStore.Parse(stored.Utm), request));
-            }
+            // The name has a column of its own. A request with only a name leaves the document as it is.
+            string[] inTheDocument = [.. members.Where(static member => member != "name")];
+            stored.Utm = inTheDocument.Length == 0 ? stored.Utm : CampaignStore.Replace(stored.Utm, values, inTheDocument);
         }
     }
 
@@ -226,18 +226,17 @@ public static class ManageCampaigns
         };
     }
 
-    /// <summary>The values after a change.</summary>
-    /// <param name="stored">The values before it.</param>
+    /// <summary>The values that a change gives. A member that it clears or does not name has no value.</summary>
     /// <param name="request">The members to change.</param>
     /// <returns>The values.</returns>
-    private static CampaignDocument ValuesAfter(CampaignDocument stored, UpdateCampaignRequest request) => new()
+    private static CampaignDocument ValuesOf(UpdateCampaignRequest request) => new()
     {
-        Utm = request.Utm.Or(stored.Utm) ?? ReadOnlyDictionary<string, string>.Empty,
-        RoutingRules = request.RoutingRules.Or(stored.RoutingRules) ?? [],
-        TargetUrl = Text(request.TargetUrl.Or(stored.TargetUrl)),
-        DeeplinkPath = Text(request.DeeplinkPath.Or(stored.DeeplinkPath)),
-        Og = request.Og.Or(stored.Og),
-        Tags = request.Tags.Or(stored.Tags) ?? [],
+        Utm = request.Utm.Value ?? ReadOnlyDictionary<string, string>.Empty,
+        RoutingRules = request.RoutingRules.Value ?? [],
+        TargetUrl = CampaignStore.Text(request.TargetUrl.Value),
+        DeeplinkPath = CampaignStore.Text(request.DeeplinkPath.Value),
+        Og = request.Og.Value,
+        Tags = request.Tags.Value ?? [],
     };
 
     /// <summary>Checks the values that are refused in a campaign already, and not only in a link that is created from it.</summary>
@@ -256,9 +255,4 @@ public static class ManageCampaigns
 
         return errors;
     }
-
-    /// <summary>A text as it is stored: without white space at its ends, and absent when nothing is left.</summary>
-    /// <param name="value">The text, or <see langword="null"/>.</param>
-    /// <returns>The text, or <see langword="null"/>.</returns>
-    private static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

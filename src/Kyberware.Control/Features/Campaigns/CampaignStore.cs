@@ -51,9 +51,6 @@ public sealed class CampaignStore
     public static readonly PageOrder<Campaign> Order =
         PageOrder.Descending("campaigns", (Campaign c) => c.CreatedAt, c => c.Id);
 
-    /// <summary>The member with the routing rules.</summary>
-    private const string RulesMember = "routing_rules";
-
     private readonly KyberwareDbContext _db;
 
     /// <summary>Creates the store.</summary>
@@ -171,87 +168,141 @@ public sealed class CampaignStore
     /// Reads a stored campaign column.
     /// </summary>
     /// <param name="json">The stored document.</param>
-    /// <returns>The values, never <see langword="null"/>.</returns>
+    /// <returns>The values, never <see langword="null"/>. The API accepts each of them in a request.</returns>
     /// <remarks>
-    /// A row written by an older version holds a flat string map of UTM parameters and nothing else.
-    /// It is read as a campaign with those UTM parameters and no rules, rather than as a parse failure:
-    /// the column changed shape, the data did not become wrong. A document has at least one member that
-    /// is not a text. It can be without <c>utm</c>, because <c>1.0.0-a3</c> accepted <c>null</c> for it.
+    /// Each value is read on its own, so one that cannot be read does not hide the others. <c>1.0.0-a3</c> stored such
+    /// values, for example a routing rule without its identifier. It also stored <c>null</c> in the lists, which the API
+    /// refuses now.
     /// </remarks>
     public static CampaignDocument Parse(string? json)
     {
-        if (string.IsNullOrWhiteSpace(json))
+        JsonObject document = Document(json);
+
+        return new CampaignDocument
         {
-            return new CampaignDocument();
-        }
-
-        try
-        {
-            using JsonDocument document = JsonDocument.Parse(json);
-
-            if (document.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return new CampaignDocument();
-            }
-
-            if (document.RootElement.EnumerateObject().All(
-                static member => member.Value.ValueKind is JsonValueKind.String or JsonValueKind.Null))
-            {
-                return new CampaignDocument
-                {
-                    Utm = ControlJson.ReadStringMap(json),
-                };
-            }
-
-            CampaignDocument stored = Read(document.RootElement);
-
-            return stored with
-            {
-                Utm = ControlJson.WithoutNulls(stored.Utm),
-                RoutingRules = ControlJson.WithoutNulls(stored.RoutingRules),
-                Tags = ControlJson.WithoutNulls(stored.Tags),
-            };
-        }
-        catch (JsonException)
-        {
-            return new CampaignDocument();
-        }
+            Utm = ControlJson.WithoutNulls(Read<Dictionary<string, string>>(document["utm"])),
+            RoutingRules = [.. RulesOf(document).Select(Rule).OfType<RoutingRule>()],
+            TargetUrl = Text(Read<string>(document["target_url"])),
+            DeeplinkPath = Text(Read<string>(document["deeplink_path"])),
+            Og = Read<OgMeta>(document["og"]),
+            Tags = ControlJson.WithoutNulls(Read<string[]>(document["tags"])),
+        };
     }
 
-    /// <summary>Reads a document, and leaves out each routing rule that cannot be read.</summary>
-    /// <param name="document">The stored document.</param>
-    /// <returns>The values.</returns>
-    /// <exception cref="JsonException">A different value cannot be read.</exception>
+    /// <summary>Replaces members of a stored campaign column.</summary>
+    /// <param name="json">The stored document.</param>
+    /// <param name="values">Has the new values.</param>
+    /// <param name="members">The names of the members to replace.</param>
+    /// <returns>The JSON to store.</returns>
     /// <remarks>
-    /// <c>1.0.0-a3</c> stored a rule also without its identifier or its action. One such rule must not hide the other values
-    /// of the campaign: a <c>PATCH</c> would then write the document without them.
+    /// Each other member stays as it is stored, also when this release cannot read it. So a change of the tags does not
+    /// remove a routing rule that nobody sees, and not a member that a later release added.
     /// </remarks>
-    private static CampaignDocument Read(JsonElement document)
+    public static string Replace(string? json, CampaignDocument values, IEnumerable<string> members)
     {
-        try
-        {
-            return document.Deserialize<CampaignDocument>(KyberwareJson.Default) ?? new CampaignDocument();
-        }
-        catch (JsonException) when (document.TryGetProperty(RulesMember, out JsonElement rules)
-            && rules.ValueKind == JsonValueKind.Array)
-        {
-            JsonObject readable = JsonObject.Create(document)!;
-            readable[RulesMember] = new JsonArray(
-                [.. rules.EnumerateArray().Where(IsRule).Select(static rule => (JsonNode?)JsonObject.Create(rule))]);
+        ArgumentNullException.ThrowIfNull(members);
 
-            return readable.Deserialize<CampaignDocument>(KyberwareJson.Default) ?? new CampaignDocument();
+        JsonObject document = Document(json);
+        JsonObject given = JsonSerializer.SerializeToNode(values, KyberwareJson.Default)!.AsObject();
+
+        foreach (string member in members)
+        {
+            _ = document.Remove(member);
+
+            if (given.TryGetPropertyValue(member, out JsonNode? value))
+            {
+                document.Add(member, value?.DeepClone());
+            }
         }
+
+        // Up to 1.0.0-a3, a document without this member was read as a flat map.
+        _ = document.TryAdd("utm", new JsonObject());
+
+        return document.ToJsonString();
     }
 
-    private static bool IsRule(JsonElement value)
+    /// <summary>The routing rules of a stored campaign column, for a copy of the data of the tenant.</summary>
+    /// <param name="json">The stored document.</param>
+    /// <returns>
+    /// The rules in the form of the API. When one of them cannot be read, all of them are as they are stored: without it, the
+    /// owner would not know that there was a rule.
+    /// </returns>
+    public static string RulesForExport(string? json)
     {
+        JsonNode[] stored = [.. RulesOf(Document(json))];
+        JsonArray asStored = [.. stored.Select(static rule => rule.DeepClone())];
+        RoutingRule[] rules = [.. stored.Select(Rule).OfType<RoutingRule>()];
+
+        return rules.Length == stored.Length
+            ? JsonSerializer.Serialize(rules, KyberwareJson.Default)
+            : asStored.ToJsonString();
+    }
+
+    /// <summary>A text of a campaign: without white space at its ends, and absent when nothing is left.</summary>
+    /// <param name="value">The text, or <see langword="null"/>.</param>
+    /// <returns>The text, or <see langword="null"/>.</returns>
+    internal static string? Text(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>The stored document. It is empty when the column has something else.</summary>
+    /// <remarks>
+    /// A row written by an older version holds a flat string map of UTM parameters and nothing else. It is read as a campaign
+    /// with those UTM parameters and no rules, rather than as a parse failure: the column changed shape, the data did not
+    /// become wrong. A document can have only texts too, because <c>1.0.0-a3</c> stored nothing for <c>null</c> in place of a
+    /// list. It then has a target or a deep link path, and no map of UTM parameters has these names.
+    /// </remarks>
+    private static JsonObject Document(string? json)
+    {
+        JsonObject? stored;
+
         try
         {
-            return value.Deserialize<RoutingRule>(KyberwareJson.Default) is not null;
+            stored = string.IsNullOrWhiteSpace(json) ? null : JsonNode.Parse(json) as JsonObject;
         }
         catch (JsonException)
         {
-            return false;
+            stored = null;
+        }
+
+        bool isFlatMap = stored is { Count: > 0 }
+            && !stored.ContainsKey("target_url")
+            && !stored.ContainsKey("deeplink_path")
+            && stored.All(static member => member.Value is null || member.Value.GetValueKind() == JsonValueKind.String);
+
+        return isFlatMap ? new JsonObject { ["utm"] = stored } : stored ?? [];
+    }
+
+    /// <summary>The items of the stored rule set that are not <c>null</c>.</summary>
+    private static IEnumerable<JsonNode> RulesOf(JsonObject document) => (document["routing_rules"] as JsonArray ?? []).OfType<JsonNode>();
+
+    /// <summary>Reads one routing rule, and leaves out each <c>null</c> in the lists of its condition.</summary>
+    /// <param name="stored">The rule. It is changed.</param>
+    /// <returns>
+    /// The rule, or <see langword="null"/> when it cannot be read. This is also the case when a list has nothing but
+    /// <c>null</c>: an empty list is no condition, so the rule would match clients that it never matched.
+    /// </returns>
+    private static RoutingRule? Rule(JsonNode stored)
+    {
+        foreach (JsonArray list in ((stored as JsonObject)?["when"] as JsonObject ?? []).Select(static member => member.Value).OfType<JsonArray>())
+        {
+            if (list.RemoveAll(static item => item is null) > 0 && list.Count == 0)
+            {
+                return null;
+            }
+        }
+
+        return Read<RoutingRule>(stored);
+    }
+
+    private static T? Read<T>(JsonNode? value)
+        where T : class
+    {
+        try
+        {
+            return value.Deserialize<T>(KyberwareJson.Default);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 }
