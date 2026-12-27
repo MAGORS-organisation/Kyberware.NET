@@ -116,21 +116,34 @@ class Clients:
         if own.returncode != 0:
             checks(False, f"kyberware {server}: {name}", own.stderr)
             return
+        # First the answer of the server's own client: when the server refuses the other one, nothing else looks at it.
+        right = answer(own.stdout, members)
+        problem = "" if right else f"the answer has none of the members {', '.join(members)}: {own.stdout[:200]!r}"
+        if right and name == "all short links":  # README.md verifies an upgrade with this command
+            known = {f"slug={entry.split()[-1]}" for entry in self._data.before["short links in the list"]}
+            if known - set(right):
+                problem = f"the answer does not have {sorted(known - set(right))}"
+        if not checks(not problem, f"kyberware {server}: {name}: {len(right)} values", problem):
+            return
         text = f"kyberware {other} with the server {server}: {name}"
         if foreign.returncode != 0:
             said = foreign.stderr.strip()
             checks(said != "", f"{text}: an error, exit {foreign.returncode}: {said[:160]}")
             return
-        right = sorted(values(json.loads(own.stdout), members))
-        if not right:
-            checks(False, f"kyberware {server}: {name}", f"the answer has none of the members {', '.join(members)}")
-            return
-        checks.same(sorted(values(json.loads(foreign.stdout), members)), right, f"{text}: the same {len(right)} values")
+        checks.same(answer(foreign.stdout, members), right, f"{text}: the same {len(right)} values")
 
 
 def _download(address: str) -> bytes:
     with urllib.request.urlopen(address, timeout=60) as answer:
         return answer.read()
+
+
+def answer(text: str, members: tuple[str, ...]) -> list[str]:
+    """The values of these members in the output of a client. An output that is no JSON document has none."""
+    try:
+        return sorted(values(json.loads(text), members))
+    except ValueError:
+        return []
 
 
 def values(document: object, members: tuple[str, ...]) -> list[str]:

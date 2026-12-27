@@ -255,12 +255,13 @@ class ClientTests(unittest.TestCase):
         program.chmod(0o755)
         return Clients(Path(folder.name), mock.Mock(on=mock.Mock(port=1, work=program.parent), keys={"owner": "k"}))
 
-    def compare(self, script: str, seconds: float = 60) -> Checks:
-        checks = Checks()
-        reads = {"it": (["links", "list"], ("slug",))}
+    def compare(self, script: str, seconds: float = 60, name: str = "it", before: tuple[str, ...] = ()) -> Checks:
+        checks, clients = Checks(), self.client(script)
+        clients._data.before = {"short links in the list": [f"{number} {slug}" for number, slug in enumerate(before)]}
+        reads = {name: (["links", "list"], ("slug",))}
         with mock.patch("clients.SECONDS", seconds), mock.patch("clients.READS", reads):
             with mock.patch("data.print", create=True):
-                self.client(script).compare(checks, "1.0.0", "1.0.0")
+                clients.compare(checks, "1.0.0", "1.0.0")
         return checks
 
     def test_a_new_archive_replaces_the_program_of_an_earlier_run(self) -> None:
@@ -296,14 +297,29 @@ class ClientTests(unittest.TestCase):
 
     def test_the_same_values_are_good(self) -> None:
         checks = self.compare("""echo '{"items": [{"slug": "a", "new": 1}, {"slug": "b"}]}'""")
-        self.assertEqual((len(checks.results), checks.failed), (1, []))
+        self.assertEqual((len(checks.results), checks.failed), (2, []))
 
     def test_two_answers_without_a_value_are_a_failure(self) -> None:
         checks = self.compare("""echo '{"items": [{"name": "a"}]}'""")
-        self.assertEqual(checks.failed, [("", "kyberware 1.0.0: it: the answer has none of the members slug")])
+        self.assertEqual(len(checks.failed), 1)
+        self.assertIn("kyberware 1.0.0: it: 0 values: the answer has none of the members slug", checks.failed[0][1])
 
     # The second call is the one of the other client.
     SECOND = 'test -e "$KYBERWARE_CONFIG_DIR" && second=1; mkdir -p "$KYBERWARE_CONFIG_DIR"\n'
+    REFUSED = SECOND + "if test $second; then echo 'too old' >&2; exit 5; fi; "
+
+    def test_a_refused_client_does_not_hide_a_wrong_answer_of_the_own_one(self) -> None:
+        """Since 1.0.0-b1, the server refuses each client of 1.0.0-a1 to 1.0.0-a3, so only this answer shows that a client works."""
+        for answer in ("""echo '{"items": []}'""", "true", "echo '<html>502</html>'"):
+            with self.subTest(answer=answer):
+                self.assertEqual(len(self.compare(self.REFUSED + answer).failed), 1)
+
+    def test_the_list_of_the_own_client_has_each_known_short_link(self) -> None:
+        """README.md verifies an upgrade with `kyberware links list`. A client that reads one page only prints a good answer too."""
+        script = self.REFUSED + """echo '{"items": [{"slug": "a"}, {"slug": "new"}]}'"""
+        self.assertEqual(self.compare(script, name="all short links", before=("a",)).failed, [])
+        failed = self.compare(script, name="all short links", before=("a", "b")).failed
+        self.assertEqual(failed, [("", "kyberware 1.0.0: all short links: 2 values: the answer does not have ['slug=b']")])
 
     def test_different_values_are_a_failure(self) -> None:
         checks = self.compare(
@@ -313,9 +329,12 @@ class ClientTests(unittest.TestCase):
 
     def test_a_client_that_ends_with_a_reason_is_good_and_one_without_a_reason_is_not(self) -> None:
         answer = """echo '{"items": [{"slug": "a"}]}'"""
-        refused = self.compare(self.SECOND + "if test $second; then echo 'too old' >&2; exit 1; fi; " + answer)
         self.assertEqual(
-            refused.results, [("", True, "kyberware 1.0.0 with the server 1.0.0: it: an error, exit 1: too old")]
+            self.compare(self.REFUSED + answer).results,
+            [
+                ("", True, "kyberware 1.0.0: it: 1 values"),
+                ("", True, "kyberware 1.0.0 with the server 1.0.0: it: an error, exit 5: too old"),
+            ],
         )
         self.assertEqual(len(self.compare(self.SECOND + "if test $second; then exit 1; fi; " + answer).failed), 1)
 
