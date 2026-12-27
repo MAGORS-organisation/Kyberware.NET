@@ -70,9 +70,13 @@ The build treats warnings as errors, and the integration tests need Docker.
   - Two builds give byte-identical archives with the same .NET SDK, the same runtime pack and the same
     `SOURCE_DATE_EPOCH` (by default the time of the last commit).
 - **Web SDK** (`sdk/web`): `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`,
-  `npm run size`.
+  `npm run size`, and `npm pack` with `npm run consumer -- <package.tgz>`.
 - **Android and iOS SDKs:** see their READMEs. Their workflows build and test them on GitHub's
   runners.
+- **Public API of the SDKs:** `sdk/web/consumer`, `sdk/android/consumer` and `sdk/ios/Consumer` use each
+  public name, and also the shortest form of each call. The workflows compile them against the finished
+  package. If you add a public name, add it there too. If a public name must change, keep the old one as
+  deprecated, and name the change in `CHANGELOG.md`.
 - **Consent rules of the SDKs:** `docs/sdk-consent.md` numbers them. Each SDK tests each number in
   `consent-rules.test.ts`, `ConsentRulesTest.kt` or `ConsentRulesTests.swift`. Change a rule in all three.
 
@@ -139,9 +143,27 @@ release workflow runs it again on the tag:
 
 After a release, `develop` moves to the next pre-release plus `-dev`, for example `1.0.0-a2-dev`. Change
 only the files that say what the source tree builds: `Directory.Build.props`, `ARG VERSION` in the two
-Dockerfiles, the web SDK, the Android SDK and `Kyberware.swift`. The other files keep the last release,
-because a user can download only a release. The check compares both groups. It refuses a `-dev` tag, and
-a version that does not follow the scheme below.
+Dockerfiles, and the sources of the three SDKs, but not their READMEs. The other files keep the last
+release, because a user can download only a release. The check compares both groups. It refuses a `-dev`
+tag, and a version that does not follow the scheme below. It also compares the stage that the READMEs of
+the SDKs and the notice of the README write next to the version, for example `an alpha`.
+
+The check does not read other sentences. When an alpha becomes a beta, also correct these texts:
+
+- the section Known Limitations of the README, which begins with the stage;
+- for `1.0.0-b1`, each sentence that says what can change before `1.0.0-b1`: in the notice and in the
+  sections Management API Reference and Known Limitations of the README, in `docs/api-stability.md`, and in
+  the section Contracts of this file.
+
+A release has the packages of the SDKs:
+
+- The release workflow attaches the Web SDK and the Android SDK to the GitHub release. For the iOS SDK,
+  the tag is the release.
+- `.github/workflows/publish-sdks.yml` gives the same files to npm and Maven Central, after a maintainer
+  approves it. Its header has the set-up of the registries. Until then, it publishes nothing.
+- npm gets the dist-tag of the stage: `alpha`, `beta`, `next` for an RC, and `latest` for a stable version.
+- `.github/scripts/sdk-package.py` has the list of the files in each package. If a package gets a new file
+  on purpose, add it there.
 
 When the release workflow stops a version because of an error in the code, this version is not a release.
 Nobody can delete or move its tag, so correct the error and release the next version, for example
@@ -151,7 +173,7 @@ version gets the number and the date of the next one.
 Versions follow the phpBB-style scheme defined in [CHANGELOG.md](CHANGELOG.md#versioning):
 `X.Y.Z-aN` → `X.Y.Z-bN` → `X.Y.Z-RCN` → `X.Y.Z`, with `N` from `1` to `9` per stage (`a` and `b`
 lowercase, `RC` in capitals without a dot; in-progress builds use `-dev` and are never released).
-In `sdk/web`, always pin pre-release versions by exact version or dist-tag because npm sorts
+For an SDK, always name the exact version and never a range, because npm and Swift Package Manager sort
 `1.0.0-RC1` before `1.0.0-a1` in ASCII order.
 
 ## Database migrations and upgrades

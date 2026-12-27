@@ -230,7 +230,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
-<!-- sdk-packages -->
+- **Install commands of the SDKs:** you do not have to build a package of an SDK from the source anymore. The guides have
+  the new commands: [Web](sdk/web/README.md#install), [Android](sdk/android/README.md#install), and
+  [iOS](sdk/ios/README.md#install). In your Android project, replace `mavenLocal()` with the folder that the guide names.
 
 <!-- load-gate -->
 
@@ -348,7 +350,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   Android SDK, it has the parameter `context`.
 - **Android SDK:** `Kyberware.track()`, the name that the other SDKs have.
 
-<!-- sdk-packages -->
+- **Packages of the SDKs:** each release has the Web SDK (`kyberware-web-<version>.tgz`) and the Android SDK
+  (`kyberware-sdk-android-<version>-maven.zip`) as signed files. npm installs the Web SDK from this file.
+  The Android SDK is a Maven repository in an archive, with the sources and the documentation. The SDKs are not on npm
+  or Maven Central yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
 
 - **Comparison with the previous release:** before a release is published, the release workflow compares a
   visit of a short link with the previous release, on one computer and at the same time. The workflow stops
@@ -965,7 +970,12 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     already.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
-<!-- sdk-packages -->
+- **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own
+  dependency on OkHttp.
+- **Android SDK:** an app that calls `kyberwareConfig` could not be compiled with Java 11, the default of the Android
+  Gradle plugin, or with an older version ("Cannot inline bytecode built with JVM target 17"). The function is not
+  `inline` anymore. Thus a `return` in its block cannot leave the surrounding function, and the block cannot call a
+  `suspend` function.
 
 <!-- load-gate -->
 

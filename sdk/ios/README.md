@@ -14,14 +14,22 @@ so use Xcode 26 or later for your releases.
 ## Install
 
 Add the package with Swift Package Manager. In Xcode use **File › Add Package Dependencies…** with
-the repository URL, or in `Package.swift`:
+the repository URL and the rule **Exact Version**, or in `Package.swift`:
 
 ```swift
 .package(url: "https://github.com/MAGORS-organisation/Kyberware.NET", exact: "1.0.0-a3"),
 ```
 
-Then depend on the product `KyberwareSDK`. The manifest at the repository root builds only the SDK
-from `sdk/ios`.
+Then add the product to your target:
+
+```swift
+.product(name: "KyberwareSDK", package: "Kyberware.NET"),
+```
+
+The manifest at the repository root builds only the SDK from `sdk/ios`.
+
+Until `1.0.0`, always use `exact:`. Swift Package Manager sorts `1.0.0-RC1` before `1.0.0-b1`, so a
+range never gives you the release candidate, and `from: "1.0.0-RC1"` gives you a beta.
 
 ## Use
 
@@ -150,4 +158,5 @@ xcodebuild build -scheme KyberwareSDK -destination 'generic/platform=iOS Simulat
 ```
 
 The workflow builds the package with Xcode 16.4 and with Xcode 26.3, and runs the tests with Xcode 26.3 on a simulator;
-see it for the exact destination.
+see it for the exact destination. It also builds [Consumer](Consumer), a package that gets the SDK by a version tag and
+uses each public name.

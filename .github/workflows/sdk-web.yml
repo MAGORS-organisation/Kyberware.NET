@@ -1,9 +1,13 @@
 # =============================================================================
-# Web SDK (sdk/web, @kyberware/web) — lint, typecheck, build, test, bundle-size budget.
+# Web SDK (sdk/web, @kyberware/web) — lint, typecheck, build, test, bundle-size budget, package.
 #
-# Path-filtered. The step list is exactly package.json's prepublishOnly, so what passes here is
-# what `npm publish` would run. `npm run size` (scripts/size-check.mjs) is the bundle-size budget:
-# an SDK's bytes are every customer's bytes.
+# Path-filtered. release.yml calls this file too, so a release has what is checked here: the artifact sdk-package-web
+# becomes a file of the GitHub release, and publish-sdks.yml gives the same file to npm. The output sha256 belongs to the
+# package that passed the check, and the release accepts no other one.
+#
+# `npm run size` (scripts/size-check.mjs) is the bundle-size budget: an SDK's bytes are every customer's bytes.
+# .github/scripts/sdk-package.py checks the content of the package, and `npm run consumer` (scripts/consumer-check.mjs)
+# installs it in an empty project, as a site does.
 # =============================================================================
 name: Web SDK
 
@@ -12,11 +16,26 @@ on:
     paths:
       - "sdk/web/**"
       - ".github/workflows/sdk-web.yml"
+      - ".github/scripts/sdk-package.py"
+      - ".github/scripts/test_sdk_package.py"
   push:
     branches: [develop, master]
     paths:
       - "sdk/web/**"
       - ".github/workflows/sdk-web.yml"
+      - ".github/scripts/sdk-package.py"
+      - ".github/scripts/test_sdk_package.py"
+  workflow_call:
+    inputs:
+      release:
+        description: Build the package of a release, without a cache.
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      sha256:
+        description: SHA-256 of the package that passed the check.
+        value: ${{ jobs.verify.outputs.sha256 }}
 
 permissions:
   contents: read
@@ -27,9 +46,11 @@ concurrency:
 
 jobs:
   verify:
-    name: Lint, typecheck, build, test, size
+    name: Lint, typecheck, build, test, size, package
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
     defaults:
       run:
         working-directory: sdk/web
@@ -43,7 +64,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-          cache: npm
+          cache: ${{ !inputs.release && 'npm' || '' }}
           cache-dependency-path: sdk/web/package-lock.json
 
       - name: Install (clean, from the lock file)
@@ -64,9 +85,29 @@ jobs:
       - name: Bundle size budget
         run: npm run size
 
-      - name: Upload dist
+      - name: Test the package check itself
+        run: python3 ../../.github/scripts/test_sdk_package.py
+
+      - name: Pack and check the package
+        id: package
+        run: |
+          mkdir package
+          npm pack --ignore-scripts --pack-destination package
+          version="$(node -p "require('./package.json').version")"
+          archive="package/kyberware-web-$version.tgz"
+          python3 ../../.github/scripts/sdk-package.py web "$archive" --version "$version"
+          sha256="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          { echo "archive=$archive"; echo "sha256=$sha256"; } >> "$GITHUB_OUTPUT"
+
+      - name: Upload the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sdk-web-dist-${{ github.sha }}
-          path: sdk/web/dist/
-          retention-days: 7
+          name: sdk-package-web
+          path: sdk/web/${{ steps.package.outputs.archive }}
+          if-no-files-found: error
+          retention-days: ${{ inputs.release && 90 || 7 }}
+
+      - name: Install the package in an empty project
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: npm run consumer -- "$ARCHIVE"
