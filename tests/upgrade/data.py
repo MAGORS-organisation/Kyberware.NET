@@ -148,6 +148,7 @@ class Data:
         self.before: dict[str, object] = {}
         self.flying: dict[str, object] = {}
         self.made: list[str | None] = []
+        self.unused: set[str] = set()
         self.tables_of: dict[str, set[str]] = {}
         self.began = time.time()
         self.valkey = ""
@@ -398,7 +399,9 @@ class Data:
         hide(*self.keys.values(), *(hook["secret"] for hook in self.hooks.values()))
         self._seed_installs()
         self._seed_old_clicks(localhost)
-        if release not in ("1.0.0-a1", "1.0.0-a2"):
+        if release in ("1.0.0-a1", "1.0.0-a2"):
+            self.unused = {"signing_keys"}  # they have no key rotation, and sign with a key that they do not store
+        else:
             self._rotate_the_signing_key()
 
         # The start of the control plane runs each worker once: the rollups count the clicks of all months.
@@ -718,7 +721,7 @@ class Data:
         self.before = {**self.before, **lists}
         self.tables = rows.take(self.on.sql)
         self.tables_of.setdefault(self.on.release, set(self.tables))
-        empty = rows.empty(self.on.sql)
+        empty = sorted(set(rows.empty(self.on.sql)) - self.unused)
         self.check(not empty, "each table has a row before the move", ", ".join(empty))
 
     # ---- after a move --------------------------------------------------------------------------
@@ -740,7 +743,7 @@ class Data:
             self._consent_modes,
             self._no_service_ended,  # before the next check starts the edge nodes again
             self._from_the_database,
-            self._other_entries,  # after the comparisons, because it ends entries
+            self._write_each_table,  # after the comparisons, because it ends entries
             self._each_event_once,
         )
 
@@ -756,7 +759,7 @@ class Data:
             self.same_answers,
             self._new_data,
             self._consent_modes,
-            self._other_entries,
+            self._write_each_table,
             self.logs,
         )
 
@@ -956,7 +959,7 @@ class Data:
         again = sorted(event for event, count in got.items() if count > 1)
         self.check(not again, f"the receiver gets each of {len(got)} events one time", f"again: {again}")
 
-    def _other_entries(self) -> None:
+    def _write_each_table(self) -> None:
         """The release writes into each of its tables. It first changes and ends the entries of the release before, and then it makes
         its own ones. A migration must permit this to the old release too: after the way back, and in Kubernetes while its pods still
         serve."""

@@ -353,7 +353,7 @@ class DataTests(unittest.TestCase):
         )
         found = Data(on, mock.Mock(), Checks())
         for name in """stored_values same_answers settings_of_the_operator database_roles _tokens_in_flight _login_hint
-                _consent_form_in_flight _request_in_flight _deliveries_in_flight _new_data _consent_modes _other_entries
+                _consent_form_in_flight _request_in_flight _deliveries_in_flight _new_data _consent_modes _write_each_table
                 _each_event_once""".split():
             setattr(found, name, note(name))
         with mock.patch("data.print", create=True):
@@ -367,7 +367,7 @@ class DataTests(unittest.TestCase):
                 "same_answers, from the database",
                 "_login_hint2, from the database",
                 "_consent_modes, from the database",
-                "_other_entries",  # it ends entries that the comparisons need
+                "_write_each_table",  # it ends entries that the comparisons need
                 "_each_event_once",
             ],
         )
@@ -516,7 +516,7 @@ class DataTests(unittest.TestCase):
         ):
             for found.run in (1, 2):
                 calls.append([])
-                found._other_entries()
+                found._write_each_table()
                 tables["new"] = {}  # a table of a later version, which this release does not know
         self.assertEqual(asked[0], asked[1])
         return calls, [text for _, text in checks.failed], asked[0]
