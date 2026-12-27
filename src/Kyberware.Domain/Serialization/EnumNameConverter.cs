@@ -6,8 +6,8 @@ namespace Kyberware.Domain.Serialization;
 /// </summary>
 /// <remarks>
 /// <see cref="JsonStringEnumConverter"/> can refuse a number too, but then it also refuses to write one. The control plane
-/// accepted a number until <c>1.0.0-a3</c> and stored it in a template. One such template would then make the answer with
-/// the list of all templates impossible. The converter of .NET also reads two names with a comma between them as one value,
+/// accepted a number until <c>1.0.0-a3</c> and stored it in a campaign. One such campaign would then make the answer with
+/// the list of all campaigns impossible. The converter of .NET also reads two names with a comma between them as one value,
 /// and spellings that the contract does not have, for example <c>WEB</c> and <c>AppOrStore</c>.
 /// </remarks>
 public sealed class EnumNameConverter : JsonConverterFactory

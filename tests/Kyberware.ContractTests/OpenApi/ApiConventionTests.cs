@@ -69,6 +69,18 @@ public sealed partial class ApiConventionTests(OpenApiDocumentFixture api)
             "Take [AsParameters] PageQuery in the handler, read the rows with ToPageAsync, and add WithPaging to the route, as the list of the domains does.");
 
     [Fact]
+    public void ACampaign_HasOneName()
+    {
+        // A short link names it in campaign_id. Until 1.0.0-a3, its routes had a different name, so a client had to know
+        // that both are the same resource.
+        string[] operations = [.. api.Contract["operations"]!.AsObject().Select(operation => operation.Key)];
+
+        Assert.NotNull(api.Contract["schemas"]?["LinkResponse"]?["properties"]?["campaign_id"]);
+        Assert.Contains("GET /api/v1/campaigns/{id}", operations);
+        Assert.DoesNotContain(operations, operation => operation.Contains("template", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
     public void ProblemTypes_AreInTheCatalogue_ExceptThePlannedOnes()
     {
         string source = Path.Combine(RepositoryLayout.Root, "src", "Kyberware.Control");
