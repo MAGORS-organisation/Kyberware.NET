@@ -144,8 +144,15 @@ line deploy/helm/kyberware/Chart.yaml "appVersion: \"$release\""
 pins deploy/helm/kyberware/values-production.yaml 'tag: "…"' 'tag:[[:space:]]*"' '[^"]*' '"'
 
 # ---- the SDKs: files of the GitHub release, and the tag that Swift Package Manager fetches -------------------------
+# The stage in words, for the guides and for the notice of README.md. A stable release has none.
+stage='' notice=''
+case $release in
+  *-a*) stage=', an alpha' notice=Alpha ;;
+  *-b*) stage=', a beta' notice=Beta ;;
+  *-RC*) stage=', an RC' notice=RC ;;
+esac
 for file in sdk/web/README.md sdk/android/README.md sdk/ios/README.md; do
-  pins "$file" 'Version `…`' 'Version[[:space:]]+`' '[^`]*' '`'
+  pins "$file" "Version \`…\`$stage." 'Version[[:space:]]+`' '[^`]*' "\`$stage[.]"
 done
 for file in sdk/web/README.md sdk/android/README.md; do
   pins "$file" '/releases/download/v<version>/' '/releases/download/v' '[0-9A-Za-z.+-]*' '/'
@@ -159,7 +166,7 @@ pins sdk/ios/README.md 'exact: "…"' 'exact:[[:space:]]*"' '[^"]*' '"'
 # ---- documentation -------------------------------------------------------------------------------------------------
 if [[ $release == *-* ]]; then
   # A stable release has neither text. The notice is at the top: "> **NOTICE — Alpha Release (`1.0.0-a1`):**".
-  pins README.md 'NOTICE — … Release (`…`)' '^> [*][*]NOTICE [^:`]*Release[^:`]*[(]`' '[^`]*' '`[)]'
+  pins README.md "NOTICE — $notice Release (\`…\`)" "^> [*][*]NOTICE [^:\`]*$notice Release[^:\`]*[(]\`" '[^`]*' '`[)]'
   pins SECURITY.md 'pre-release phase (`…`)' 'pre-release phase [(]`' '[^`]*' '`[)]'
 fi
 pins README.md 'charts/kyberware --version …' 'charts/kyberware[[:space:]]+--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''

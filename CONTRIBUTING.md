@@ -142,9 +142,15 @@ After a release, `develop` moves to the next pre-release plus `-dev`, for exampl
 only the files that say what the source tree builds: `Directory.Build.props`, `ARG VERSION` in the two
 Dockerfiles, and the sources of the three SDKs, but not their READMEs. The other files keep the last
 release, because a user can download only a release. The check compares both groups. It refuses a `-dev`
-tag, and a version that does not follow the scheme below. It does not know the stage: when an alpha
-becomes a beta, also correct this word in the READMEs of the SDKs, and in the notice and the section
-Known Limitations of the README.
+tag, and a version that does not follow the scheme below. It also compares the stage that the READMEs of
+the SDKs and the notice of the README write next to the version, for example `an alpha`.
+
+The check does not read other sentences. When an alpha becomes a beta, also correct these texts:
+
+- the section Known Limitations of the README, which begins with the stage;
+- for `1.0.0-b1`, each sentence that says what can change before `1.0.0-b1`: in the notice and in the
+  sections Management API Reference and Known Limitations of the README, in `docs/api-stability.md`, and in
+  the section Contracts of this file.
 
 A release has the packages of the SDKs:
 
