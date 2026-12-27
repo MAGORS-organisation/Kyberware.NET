@@ -13,7 +13,7 @@ public sealed class LinkCreateTests
 
     private const string AppsPath = "/api/v1/apps";
 
-    private const string TemplatesPath = "/api/v1/links/templates";
+    private const string TemplatesPath = "/api/v1/campaigns";
 
     private const string IosStoreUrl = "https://apps.apple.com/app/id123456789";
 
@@ -97,6 +97,30 @@ public sealed class LinkCreateTests
         Assert.Equal(
             "· Next: kyberware links test go.example.com/autumn · kyberware links qr go.example.com/autumn -o autumn.png",
             cli.StdoutLines[^1]);
+    }
+
+    [Fact]
+    public async Task A_domain_id_that_the_server_does_not_know_is_not_found_as_an_unknown_host_is()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        cli.Answer(
+            HttpMethod.Post,
+            LinksPath,
+            HttpStatusCode.BadRequest,
+            """
+            {"type":"https://kyberware.net/problems/validation-failed","title":"The request failed validation.","status":400,
+             "errors":{"domain_id":["The domain does not exist."]},"trace_id":"0HNR43J3PJ8PK"}
+            """,
+            "application/problem+json");
+
+        int exit = await cli.RunAsync("links", "create", LinkFixtures.TargetUrl, "--domain", LinkFixtures.OtherDomainId);
+
+        Assert.Equal(ExitCodes.NotFound, exit);
+        Assert.Equal(
+            ["✗ There is no domain with the id " + LinkFixtures.OtherDomainId + ".", "  `kyberware domains list` shows the domains."],
+            cli.StderrLines);
+        Assert.Empty(cli.Stdout);
     }
 
     [Fact]

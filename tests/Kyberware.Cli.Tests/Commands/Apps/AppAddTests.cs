@@ -106,13 +106,12 @@ public sealed class AppAddTests
             "apps", "add", "android", "com.example.shop",
             "--fingerprint", WorkspaceFixtures.FingerprintHex + "," + WorkspaceFixtures.Fingerprint.ToLowerInvariant(),
             "--custom-scheme", "Shop",
-            "--min-version", "2.1",
             "--no-domain");
 
         Assert.Equal(ExitCodes.Success, exit);
         AppTestData.AssertBody(
             """
-            {"platform":"android","bundle_id":"com.example.shop","custom_scheme":"Shop","min_app_version":"2.1","domain_ids":[],
+            {"platform":"android","bundle_id":"com.example.shop","custom_scheme":"Shop","domain_ids":[],
              "cert_fingerprints":["14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5"]}
             """,
             Assert.Single(cli.RequestsTo(HttpMethod.Post, WorkspaceFixtures.AppsPath)));
@@ -288,25 +287,22 @@ public sealed class AppAddTests
     }
 
     [Fact]
-    public async Task A_domain_the_server_did_not_pair_is_reported()
+    public async Task A_domain_id_that_the_server_does_not_know_is_not_found_as_an_unknown_host_is()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         const string Unknown = "0193a7c2-0000-7000-8000-00000000d0ff";
         WorkspaceFixtures.AnswerDomains(cli, WorkspaceFixtures.DomainObject());
-        cli.Answer(
-            HttpMethod.Post,
-            WorkspaceFixtures.AppsPath,
-            HttpStatusCode.Created,
-            WorkspaceFixtures.IosAppObject(domainIds: []).ToJsonString());
+        cli.AnswerWith(HttpMethod.Post, WorkspaceFixtures.AppsPath, _ => AppTestData.UnknownDomain(1));
 
-        int exit = await cli.RunAsync("apps", "add", "ios", "com.example.shop", "--team-id", "ABCDE12345", "--domain", Unknown);
+        int exit = await cli.RunAsync(
+            "apps", "add", "ios", "com.example.shop", "--team-id", "ABCDE12345", "--domain", WorkspaceFixtures.DomainId + "," + Unknown);
 
-        Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(["✓ App registered: iOS · com.example.shop."], cli.StdoutLines);
+        Assert.Equal(ExitCodes.NotFound, exit);
         Assert.Equal(
-            ["! The server did not pair the app with " + Unknown + ": they are not domains of this workspace."],
+            ["✗ There is no domain with the id " + Unknown + ".", "  `kyberware domains list` shows the domains."],
             cli.StderrLines);
+        Assert.Empty(cli.Stdout);
     }
 
     [Fact]

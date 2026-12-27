@@ -41,22 +41,23 @@ internal sealed class LinkTestCommand
         new("OS version", preset => preset.OsVersion),
     ];
 
-    /// <summary>The columns of the <c>Trace</c> section of a table; a note leaves the number and the rule empty.</summary>
-    private static readonly Column<TraceRow>[] TraceColumns =
+    /// <summary>The columns of the <c>Trace</c> section of a table.</summary>
+    private static readonly Column<SimulationStep>[] TraceColumns =
     [
-        new("#", row => row.RuleNumber?.ToString(CultureInfo.InvariantCulture) ?? string.Empty, AlignRight: true),
-        new("Rule", row => row.RuleId ?? string.Empty),
-        new("Result", row => row.DescribeResult()),
-        new("Reason", row => row.Reason),
+        new("#", step => step.RuleNumber.ToString(CultureInfo.InvariantCulture), AlignRight: true),
+        new("Rule", step => step.RuleId),
+        new("Result", TraceText.Result),
+        new("Reason", TraceText.Reason),
     ];
 
-    /// <summary>The columns of the CSV format: one record per trace row.</summary>
-    private static readonly Column<TraceRow>[] CsvColumns =
+    /// <summary>The columns of the CSV format: one record per rule, with the values of the API.</summary>
+    private static readonly Column<SimulationStep>[] CsvColumns =
     [
-        new("rule_number", row => row.RuleNumber?.ToString(CultureInfo.InvariantCulture)),
-        new("rule_id", row => row.RuleId),
-        new("result", row => row.Result),
-        new("reason", row => row.Reason),
+        new("rule_number", step => step.RuleNumber.ToString(CultureInfo.InvariantCulture)),
+        new("rule_id", step => step.RuleId),
+        new("result", step => step.Result),
+        new("reason", step => step.Reason),
+        new("detail", step => step.Detail),
     ];
 
     /// <summary>The <c>&lt;link&gt;</c> argument, optional because of <c>--list-presets</c>.</summary>
@@ -221,8 +222,7 @@ internal sealed class LinkTestCommand
         // Read before anything is written, so a failing domain list leaves no half output behind.
         DomainResponse? domain = await domains.TryGetAsync(link.DomainId, cancellationToken);
 
-        IReadOnlyList<string> sentences = result.Trace ?? [];
-        IReadOnlyList<TraceRow> trace = TraceParser.Parse(sentences);
+        IReadOnlyList<SimulationStep> trace = result.Trace ?? [];
         int? matchedPosition = PositionOf(link.RoutingRules, result.MatchedRuleId);
         RuleAction? action = matchedPosition is int position ? link.RoutingRules[position - 1]?.Then : null;
 
@@ -272,14 +272,14 @@ internal sealed class LinkTestCommand
     /// <param name="context">The context of the invocation.</param>
     /// <param name="document">The result document.</param>
     /// <param name="link">The link.</param>
-    /// <param name="trace">The parsed trace.</param>
+    /// <param name="trace">The trace.</param>
     /// <param name="matchedPosition">The 1-based position of the matched rule in the link's rules, or <see langword="null"/>.</param>
     /// <param name="action">The action of the matched rule, or <see langword="null"/>.</param>
     private static void WriteTable(
         CliContext context,
         LinkTestResult document,
         LinkResponse link,
-        IReadOnlyList<TraceRow> trace,
+        IReadOnlyList<SimulationStep> trace,
         int? matchedPosition,
         RuleAction? action)
     {
@@ -293,7 +293,14 @@ internal sealed class LinkTestCommand
                 ("Rule", DescribeMatchedRule(result.MatchedRuleId, matchedPosition)),
             ]);
 
-        context.Output.WriteSectionList("Trace", trace, TraceColumns);
+        if (trace.Count == 0)
+        {
+            context.Output.WriteSectionLines("Trace", [TraceText.NoRules]);
+        }
+        else
+        {
+            context.Output.WriteSectionList("Trace", trace, TraceColumns);
+        }
 
         List<(string Label, string? Value)> details = [];
         if (DecisionText.ShowsWebUrl(result, action))
@@ -307,7 +314,7 @@ internal sealed class LinkTestCommand
         }
 
         details.Add(("Deep link path", string.IsNullOrWhiteSpace(result.DeeplinkPath) ? null : result.DeeplinkPath));
-        details.Add(("A/B bucket", result.AbBucket?.ToString(CultureInfo.InvariantCulture)));
+        details.Add(("A/B bucket", result.AbBucket.ToString(CultureInfo.InvariantCulture)));
         details.Add(("A/B variant", string.IsNullOrWhiteSpace(result.AbVariant) ? null : result.AbVariant));
         details.Add(("Consent mode", DescribeConsentMode(result.ConsentMode)));
         context.Output.WriteSection(null, details);
@@ -318,14 +325,14 @@ internal sealed class LinkTestCommand
     /// <param name="domain">The link's domain, or <see langword="null"/> when it is unknown or the key may not list domains.</param>
     /// <param name="link">The link.</param>
     /// <param name="request">The simulated client.</param>
-    /// <param name="trace">The parsed trace.</param>
+    /// <param name="trace">The trace.</param>
     /// <param name="matchedPosition">The 1-based position of the matched rule, or <see langword="null"/>.</param>
     private static void Warn(
         CliContext context,
         DomainResponse? domain,
         LinkResponse link,
         SimulateRequest request,
-        IReadOnlyList<TraceRow> trace,
+        IReadOnlyList<SimulationStep> trace,
         int? matchedPosition)
     {
         if (LinkStatus.ServeWarning(link, context.Now, context.LocalTimeZone) is { } serve)
@@ -343,7 +350,8 @@ internal sealed class LinkTestCommand
             context.Output.Warning(CrawlerWarning);
         }
 
-        TraceRow? firstMatch = trace.FirstOrDefault(row => string.Equals(row.Result, TraceRow.Matched, StringComparison.Ordinal));
+        SimulationStep? firstMatch =
+            trace.FirstOrDefault(step => string.Equals(step.Result, SimulationResults.Matched, StringComparison.Ordinal));
         if (firstMatch?.RuleNumber is int traced && matchedPosition is int decided && traced != decided)
         {
             context.Output.Warning(string.Create(
@@ -359,19 +367,19 @@ internal sealed class LinkTestCommand
     /// <param name="context">The context of the invocation.</param>
     /// <param name="link">The link.</param>
     /// <param name="request">The simulated client.</param>
-    /// <param name="trace">The parsed trace.</param>
+    /// <param name="trace">The trace.</param>
     /// <param name="matchedPosition">The 1-based position of the matched rule, or <see langword="null"/> when none matched.</param>
     private static void InformAboutMissingFacts(
         CliContext context,
         LinkResponse link,
         SimulateRequest request,
-        IReadOnlyList<TraceRow> trace,
+        IReadOnlyList<SimulationStep> trace,
         int? matchedPosition)
     {
-        foreach (TraceRow row in trace)
+        foreach (SimulationStep step in trace)
         {
-            if (!string.Equals(row.Result, TraceRow.NoMatch, StringComparison.Ordinal)
-                || row.RuleNumber is not int number
+            int number = step.RuleNumber;
+            if (!string.Equals(step.Result, SimulationResults.NotMatched, StringComparison.Ordinal)
                 || number < 1
                 || number > link.RoutingRules.Count
                 || (matchedPosition is int matched && number >= matched))
@@ -558,9 +566,9 @@ internal sealed class LinkTestCommand
 
     /// <summary>The 1-based position of a rule id in the link's rules.</summary>
     /// <param name="rules">The rules.</param>
-    /// <param name="ruleId">The id, or <c>""</c> for none.</param>
-    /// <returns>The position, or <see langword="null"/> when the id is empty or not among the rules.</returns>
-    private static int? PositionOf(IReadOnlyList<RoutingRule> rules, string ruleId)
+    /// <param name="ruleId">The id, or <see langword="null"/> for none.</param>
+    /// <returns>The position, or <see langword="null"/> when there is no id or it is not among the rules.</returns>
+    private static int? PositionOf(IReadOnlyList<RoutingRule> rules, string? ruleId)
     {
         if (string.IsNullOrEmpty(ruleId))
         {
@@ -579,10 +587,10 @@ internal sealed class LinkTestCommand
     }
 
     /// <summary>The <c>Rule</c> row: <c>&lt;n&gt; "&lt;id&gt;"</c>, or <c>none</c>.</summary>
-    /// <param name="ruleId">The matched rule id, or <c>""</c>.</param>
+    /// <param name="ruleId">The matched rule id, or <see langword="null"/>.</param>
     /// <param name="position">Its position in the link's rules, or <see langword="null"/>.</param>
     /// <returns>The value of the row.</returns>
-    private static string DescribeMatchedRule(string ruleId, int? position)
+    private static string DescribeMatchedRule(string? ruleId, int? position)
     {
         if (string.IsNullOrEmpty(ruleId))
         {

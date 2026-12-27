@@ -11,8 +11,8 @@ namespace Kyberware.Cli.Commands.Apps;
 /// <para>
 /// Text members are compared the way the server stores them: trimmed, with a blank value meaning none;
 /// the custom scheme also ignoring case, because the server stores it in lower case. Fingerprints and
-/// domains are compared as sets. The minimum app version and the Play signing fingerprints always count
-/// as a change: the API does not return them, so they cannot be compared.
+/// domains are compared as sets. The Play signing fingerprints always count as a change: the API does not
+/// return them, so they cannot be compared.
 /// </para>
 /// <para>
 /// A text member is sent as given, trimmed; <c>""</c> clears it. Lists replace the server's list.
@@ -37,9 +37,6 @@ internal sealed class AppChanges
 
     /// <summary>The name of the custom scheme in <c>Changed:</c>.</summary>
     public const string CustomSchemeName = "custom scheme";
-
-    /// <summary>The name of the minimum app version in <c>Changed:</c>.</summary>
-    public const string MinVersionName = "minimum version";
 
     /// <summary>The name of the App Clip in <c>Changed:</c>.</summary>
     public const string AppClipName = "App Clip";
@@ -68,9 +65,6 @@ internal sealed class AppChanges
     /// <summary>The custom scheme to send, or <see langword="null"/>.</summary>
     private string? _customScheme;
 
-    /// <summary>The minimum app version to send, or <see langword="null"/>.</summary>
-    private string? _minVersion;
-
     /// <summary>The App Clip bundle id to send, or <see langword="null"/>.</summary>
     private string? _appClip;
 
@@ -87,7 +81,7 @@ internal sealed class AppChanges
 
     /// <summary>
     /// The names of the members that change, in the order team id, fingerprints, Play signing
-    /// fingerprints, store id, store URL, custom scheme, minimum version, App Clip, domains.
+    /// fingerprints, store id, store URL, custom scheme, App Clip, domains.
     /// </summary>
     public IReadOnlyList<string> Names
     {
@@ -100,7 +94,6 @@ internal sealed class AppChanges
             AddName(names, _storeId is not null, StoreIdName);
             AddName(names, _storeUrl is not null, StoreUrlName);
             AddName(names, _customScheme is not null, CustomSchemeName);
-            AddName(names, _minVersion is not null, MinVersionName);
             AddName(names, _appClip is not null, AppClipName);
             AddName(names, _domainIds is not null, DomainsName);
             return names;
@@ -158,14 +151,6 @@ internal sealed class AppChanges
     /// <param name="customScheme">The custom scheme; <c>""</c> clears it.</param>
     public void SetCustomScheme(string customScheme) => _customScheme = Changed(customScheme, _current.CustomScheme, ignoreCase: true);
 
-    /// <summary>Sets the minimum app version; always a change, because the server does not return it.</summary>
-    /// <param name="minVersion">The version; <c>""</c> clears it.</param>
-    public void SetMinVersion(string minVersion)
-    {
-        ArgumentNullException.ThrowIfNull(minVersion);
-        _minVersion = minVersion.Trim();
-    }
-
     /// <summary>Sets the App Clip bundle id, when it differs from the current one.</summary>
     /// <param name="appClip">The App Clip bundle id; <c>""</c> clears it.</param>
     public void SetAppClip(string appClip) => _appClip = Changed(appClip, _current.AppClipBundleId, ignoreCase: false);
@@ -188,15 +173,14 @@ internal sealed class AppChanges
     public UpdateAppRequest ToRequest() =>
         new()
         {
-            TeamId = _teamId,
-            CertFingerprints = _fingerprints,
-            PlaySigningFingerprints = _playSigningFingerprints,
-            StoreId = _storeId,
-            StoreUrl = _storeUrl,
-            CustomScheme = _customScheme,
-            MinAppVersion = _minVersion,
-            AppClipBundleId = _appClip,
-            DomainIds = _domainIds,
+            TeamId = Change.IfNotNull(_teamId),
+            CertFingerprints = Change.IfNotNull(_fingerprints),
+            PlaySigningFingerprints = Change.IfNotNull(_playSigningFingerprints),
+            StoreId = Change.IfNotNull(_storeId),
+            StoreUrl = Change.IfNotNull(_storeUrl),
+            CustomScheme = Change.IfNotNull(_customScheme),
+            AppClipBundleId = Change.IfNotNull(_appClip),
+            DomainIds = Change.IfNotNull(_domainIds),
         };
 
     /// <summary>

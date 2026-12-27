@@ -62,10 +62,6 @@ internal sealed class AppEditCommand
     private readonly Option<string?> _customScheme = AppOptions.CustomScheme(
         "A custom URL scheme of the app, for example shop; used only as a last resort. \"\" removes it.");
 
-    /// <summary><c>--min-version &lt;version&gt;</c>.</summary>
-    private readonly Option<string?> _minVersion = AppOptions.MinVersion(
-        "The oldest app version that understands the links (stored for reference only). \"\" removes it.");
-
     /// <summary><c>--app-clip &lt;bundle-id&gt;</c>.</summary>
     private readonly Option<string?> _appClip = AppOptions.AppClip(
         "The bundle id of the App Clip, published in the Apple file. iOS only; \"\" removes it.");
@@ -97,7 +93,6 @@ internal sealed class AppEditCommand
         command.Options.Add(edit._storeId);
         command.Options.Add(edit._storeUrl);
         command.Options.Add(edit._customScheme);
-        command.Options.Add(edit._minVersion);
         command.Options.Add(edit._appClip);
         command.Options.Add(edit._domains);
         command.Options.Add(edit._addDomain);
@@ -126,7 +121,6 @@ internal sealed class AppEditCommand
         string? storeId = parse.GetValue(_storeId);
         string? storeUrl = parse.GetValue(_storeUrl);
         string? customScheme = parse.GetValue(_customScheme);
-        string? minVersion = parse.GetValue(_minVersion);
         string? appClip = parse.GetValue(_appClip);
         string? domainsText = parse.GetValue(_domains);
         string[]? addDomainValues = parse.GetValue(_addDomain);
@@ -138,7 +132,7 @@ internal sealed class AppEditCommand
         bool removesDomains = AppOptions.Given(removeDomainValues);
         bool anything = teamIdText is not null || fingerprintsText is not null || addsFingerprints || removesFingerprints
             || playSigningText is not null || storeId is not null || storeUrl is not null || customScheme is not null
-            || minVersion is not null || appClip is not null || domainsText is not null || addsDomains || removesDomains;
+            || appClip is not null || domainsText is not null || addsDomains || removesDomains;
         if (!anything)
         {
             throw new CliException("Nothing to change. Name at least one option, for example --store-url.", ExitCodes.Usage);
@@ -198,7 +192,6 @@ internal sealed class AppEditCommand
         SetText(storeId, changes.SetStoreId);
         SetText(storeUrl, changes.SetStoreUrl);
         SetText(customScheme, changes.SetCustomScheme);
-        SetText(minVersion, changes.SetMinVersion);
         SetText(appClip, changes.SetAppClip);
 
         if (domainsText is not null)
@@ -247,12 +240,15 @@ internal sealed class AppEditCommand
         {
             throw AccessDenied.ChangeApps(ex);
         }
+        catch (KyberwareApiException ex) when (AppOperations.NoDomain(ex, changes.DomainIds ?? []) is { } unknown)
+        {
+            throw unknown;
+        }
 
         WriteDocument(context, updated, hosts);
         context.Output.Success("App " + AppDisplay.Reference(updated, all) + " updated.");
         context.Output.Info("Changed: " + string.Join(", ", changes.Names) + ".");
-        IReadOnlyList<Guid> dropped = changes.DomainIds is { } sent ? AppOperations.DroppedDomainIds(sent, updated) : [];
-        AppOperations.WriteProblems(context.Output, updated, dropped, all);
+        AppOperations.WriteProblems(context.Output, updated, all);
         if (changes.ChangesFingerprints)
         {
             AppOperations.WriteFingerprintNote(context.Output, updated);

@@ -1,5 +1,7 @@
+using System.Text.Json;
 using Kyberware.Cli.Rules;
 using Kyberware.Domain.Routing;
+using Kyberware.Domain.Serialization;
 
 namespace Kyberware.Cli.Tests.Rules;
 
@@ -45,6 +47,17 @@ public sealed class RuleDescriberTests
             + " · OS version >= 17, < 18 · app version = 2.1 · from 2026-12-24T18:00:00Z · until 2027-01-06T00:00:00Z"
             + " · hours 9-17 UTC · days Mon-Fri UTC · A/B B 30%, C 20%",
             RuleDescriber.DescribeCondition(when));
+    }
+
+    [Fact]
+    public void A_condition_that_this_client_does_not_know_is_named()
+    {
+        // Without it, the rule would look as if it matched each client.
+        RuleCondition? when = JsonSerializer.Deserialize<RuleCondition>("""{"weather":["rain"],"country":["US"],"tide":2}""", KyberwareJson.Default);
+        RuleCondition? alone = JsonSerializer.Deserialize<RuleCondition>("""{"weather":["rain"]}""", KyberwareJson.Default);
+
+        Assert.Equal("country US · unknown condition weather, tide", RuleDescriber.DescribeCondition(when));
+        Assert.Equal("unknown condition weather", RuleDescriber.DescribeCondition(alone));
     }
 
     [Theory]

@@ -10,11 +10,10 @@ using Kyberware.Domain.Contracts;
 namespace Kyberware.IntegrationTests.Control;
 
 /// <summary>
-/// The bulk import, the simulator and the templates of the link API through HTTP against a real
+/// The bulk import and the simulator of the link API through HTTP against a real
 /// PostgreSQL: a batch streamed in as NDJSON is answered row by
-/// row and can be replayed by its idempotency key, a link's routing can be asked what it would do
-/// for a given client without a click being recorded, and a template gives new links their target,
-/// tags and UTM parameters.
+/// row and can be replayed by its idempotency key, and a link's routing can be asked what it would do
+/// for a given client without a click being recorded.
 /// </summary>
 [SuppressMessage(
     "Reliability",
@@ -244,36 +243,109 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         using HttpClient client = fixture.Host.CreateDirectClient();
         long id = await CreateRoutedLinkAsync(fixture, client, "routed");
 
-        using HttpResponseMessage ios = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=ios&country=sk", Ct);
-        Assert.Equal(HttpStatusCode.OK, ios.StatusCode);
-        using JsonDocument iosAnswer = JsonDocument.Parse(await ios.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("ios-store", iosAnswer.RootElement.GetProperty("matched_rule_id").GetString());
-        Assert.Equal("store_ios", iosAnswer.RootElement.GetProperty("decision").GetString());
-        Assert.StartsWith("https://example.com/store", iosAnswer.RootElement.GetProperty("store_url").GetString(), StringComparison.Ordinal);
-        Assert.Equal("aggregate_only", iosAnswer.RootElement.GetProperty("consent_mode").GetString());
-        Assert.True(iosAnswer.RootElement.GetProperty("trace").GetArrayLength() > 0, "the simulator explains its decision");
+        JsonElement ios = await SimulateAsync(fixture, client, id, """{"platform": "ios", "country": "sk"}""");
+        Assert.Equal("ios-store", ios.GetProperty("matched_rule_id").GetString());
+        Assert.Equal("store_ios", ios.GetProperty("decision").GetString());
+        Assert.StartsWith("https://example.com/store", ios.GetProperty("store_url").GetString(), StringComparison.Ordinal);
+        Assert.Equal("aggregate_only", ios.GetProperty("consent_mode").GetString());
+        Assert.Equal(
+            """
+            [{"rule_number":1,"rule_id":"ios-store","result":"matched","reason":"conditions_met"},{"rule_number":2,"rule_id":"default","result":"not_evaluated","reason":"earlier_rule_matched"}]
+            """,
+            ios.GetProperty("trace").GetRawText());
 
-        using HttpResponseMessage android = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=android", Ct);
-        Assert.Equal(HttpStatusCode.OK, android.StatusCode);
-        using JsonDocument androidAnswer = JsonDocument.Parse(await android.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("default", androidAnswer.RootElement.GetProperty("matched_rule_id").GetString());
-        Assert.Equal("web", androidAnswer.RootElement.GetProperty("decision").GetString());
-        Assert.StartsWith(SafeTarget, androidAnswer.RootElement.GetProperty("url").GetString(), StringComparison.Ordinal);
-
-        // The same question asked with a body instead of a query string gets the same answer.
-        using HttpResponseMessage posted = await fixture.Key.PostRawAsync(
-            client,
-            LinkPath(id) + "/simulate",
-            """{"platform": "ios", "language": "SK"}""",
-            Ct);
-        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
-        using JsonDocument postedAnswer = JsonDocument.Parse(await posted.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("ios-store", postedAnswer.RootElement.GetProperty("matched_rule_id").GetString());
+        JsonElement android = await SimulateAsync(fixture, client, id, """{"platform": "android"}""");
+        Assert.Equal("default", android.GetProperty("matched_rule_id").GetString());
+        Assert.Equal("web", android.GetProperty("decision").GetString());
+        Assert.StartsWith(SafeTarget, android.GetProperty("url").GetString(), StringComparison.Ordinal);
+        Assert.Equal(
+            """
+            [{"rule_number":1,"rule_id":"ios-store","result":"not_matched","reason":"platform","detail":"The client is android and the rule requires ios."},{"rule_number":2,"rule_id":"default","result":"matched","reason":"default_rule"}]
+            """,
+            android.GetProperty("trace").GetRawText());
 
         // A simulation is a question, not a visit.
         Assert.Equal(
             0L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events WHERE link_id = $1", [id], Ct));
+    }
+
+    /// <summary>The API cannot store such rules, but a script that writes into the database can.</summary>
+    [RequiresDockerTheory]
+    [InlineData("[]", "[]")]
+    [InlineData(
+        """[{"id": "german", "when": {"language": ["de"]}, "then": {"action": "Web", "url": "https://example.com/de"}}]""",
+        """[{"rule_number":1,"rule_id":"german","result":"not_matched","reason":"language","detail":"The language of the client is unknown and the rule requires de."}]""")]
+    public async Task Simulate_WhenNoRuleMatches_NamesNoRule(string rules, string trace)
+    {
+        Fixture fixture = await SeedAsync("simulate-no-match");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        long id = await TestSeed.LinkAsync(
+            Database, fixture.TenantId, fixture.DomainId, "no-match", SafeTarget, rules, cancellationToken: Ct);
+
+        JsonElement answer = await SimulateAsync(fixture, client, id, "{}");
+
+        Assert.Equal("not_found", answer.GetProperty("decision").GetString());
+        Assert.False(answer.TryGetProperty("matched_rule_id", out _));
+        Assert.Equal(trace, answer.GetProperty("trace").GetRawText());
+    }
+
+    /// <summary>
+    /// A short link can have its target only in its rules. A rule without a web URL then has nothing to fall back to, and the answer must
+    /// not have a query string in place of a URL. The visit shows what the edge node does with the same rule.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(
+        """{"action": "app_or_store", "store_url": "https://example.com/store"}""",
+        "interstitial - https://example.com/store",
+        HttpStatusCode.OK)]
+    [InlineData(
+        """{"action": "store_only", "store_url": "https://example.com/store"}""",
+        "store_ios - https://example.com/store",
+        HttpStatusCode.Found)]
+    [InlineData(
+        """{"action": "app_only", "deeplink_path": "/sale", "url": "https://example.com/web"}""",
+        "app_open https://example.com/web?dl_cid=simulation -",
+        HttpStatusCode.OK)]
+    [InlineData("""{"action": "app_only", "deeplink_path": "/sale"}""", "not_found - -", HttpStatusCode.NotFound)]
+    public async Task Simulate_ALinkWithATargetOnlyInItsRules_HasOnlyTheUrlsThatTheEdgeNodeUses(string then, string expected, HttpStatusCode visit)
+    {
+        Fixture fixture = await SeedAsync("simulate-rules-only");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE tenants SET consent_mode = 'full'", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        using HttpClient visitor = StartEdge().CreateDirectClient();
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            $$$"""
+               {
+                 "domain_id": "{{{fixture.DomainId}}}", "slug": "rules-only", "target_url": "",
+                 "routing_rules": [
+                   {"id": "ios", "when": {"platform": ["ios"]}, "then": {{{then}}}},
+                   {"id": "default", "then": {"action": "web", "url": "{{{SafeTarget}}}"}}
+                 ]
+               }
+               """,
+            Ct);
+        using JsonDocument link = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        JsonElement answer = await SimulateAsync(
+            fixture, client, long.Parse(link.RootElement.GetProperty("id").GetString()!, CultureInfo.InvariantCulture), """{"platform": "ios"}""");
+
+        Assert.Equal(expected, string.Join(' ', Text("decision"), Text("url"), Text("store_url")));
+
+        // The rule decides in each case, also when it has nothing to send the client to.
+        Assert.Equal("ios", Text("matched_rule_id"));
+        Assert.Equal(then.Contains("/sale", StringComparison.Ordinal) ? "/sale" : "-", Text("deeplink_path"));
+
+        using HttpRequestMessage request = new(
+            HttpMethod.Get, new Uri($"http://{link.RootElement.GetProperty("host").GetString()}/rules-only"));
+        request.Headers.UserAgent.ParseAdd(UserAgents.IosSafari);
+        using HttpResponseMessage visited = await visitor.SendAsync(request, Ct);
+        Assert.Equal(visit, visited.StatusCode);
+
+        string Text(string member) => answer.TryGetProperty(member, out JsonElement value) ? value.GetString()! : "-";
     }
 
     [RequiresDockerFact]
@@ -284,23 +356,18 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         using HttpClient client = fixture.Host.CreateDirectClient();
         long id = await CreateRoutedLinkAsync(fixture, client, "named");
 
-        using HttpResponseMessage asked = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=iphone&channel=tiktok", Ct);
-        using HttpResponseMessage posted = await fixture.Key.PostRawAsync(
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
             client, LinkPath(id) + "/simulate", """{"platform": "iphone", "channel": "tiktok"}""", Ct);
 
-        foreach (HttpResponseMessage response in (HttpResponseMessage[])[asked, posted])
-        {
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
-            Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
-            JsonElement errors = problem.RootElement.GetProperty("errors");
-            Assert.Contains("ios", errors.GetProperty("platform")[0].GetString(), StringComparison.Ordinal);
-            Assert.Contains("in_app_tiktok", errors.GetProperty("channel")[0].GetString(), StringComparison.Ordinal);
-        }
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+        JsonElement errors = problem.RootElement.GetProperty("errors");
+        Assert.Contains("ios", errors.GetProperty("platform")[0].GetString(), StringComparison.Ordinal);
+        Assert.Contains("in_app_tiktok", errors.GetProperty("channel")[0].GetString(), StringComparison.Ordinal);
 
         // "unknown" is a name too: a rule can ask for a client that nobody could recognise.
-        using HttpResponseMessage unknown = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=unknown&channel=IN_APP_FB", Ct);
-        Assert.Equal(HttpStatusCode.OK, unknown.StatusCode);
+        _ = await SimulateAsync(fixture, client, id, """{"platform": "unknown", "channel": "IN_APP_FB"}""");
     }
 
     [RequiresDockerFact]
@@ -314,198 +381,30 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         ControlCredentials viewer = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, fixture.TenantId, "viewer", Ct);
         using HttpClient client = fixture.Host.CreateDirectClient();
 
-        using HttpResponseMessage foreign = await fixture.Key.GetAsync(client, LinkPath(theirs) + "/simulate?platform=ios", Ct);
-        using HttpResponseMessage unknown = await fixture.Key.GetAsync(client, LinkPath(mine + 1_000_000) + "/simulate", Ct);
-        using HttpResponseMessage nonsense = await fixture.Key.GetAsync(client, "/api/v1/links/not-a-number/simulate", Ct);
-        using HttpResponseMessage asViewer = await viewer.GetAsync(client, LinkPath(mine) + "/simulate?platform=desktop", Ct);
-
-        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, nonsense.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, asViewer.StatusCode);
-        using JsonDocument answer = JsonDocument.Parse(await asViewer.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("web", answer.RootElement.GetProperty("decision").GetString());
-    }
-
-    [RequiresDockerFact]
-    public async Task Templates_AreCreated_Read_Listed_Updated_AndDeleted()
-    {
-        Fixture fixture = await SeedAsync("templates-crud");
-        using HttpClient client = fixture.Host.CreateDirectClient();
-
-        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
-            client,
-            "/api/v1/links/templates",
-            """
-            {
-              "name": "  Spring campaign  ",
-              "target_url": "https://example.com/spring",
-              "tags": ["spring"],
-              "utm": {"utm_source": "newsletter", "utm_campaign": "spring"}
-            }
-            """,
-            Ct);
-
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        using JsonDocument document = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
-        Guid id = document.RootElement.GetProperty("id").GetGuid();
-        Assert.Equal("/api/v1/links/templates/" + id.ToString(), created.Headers.Location?.ToString());
-        Assert.Equal("Spring campaign", document.RootElement.GetProperty("name").GetString());
-        Assert.Equal("https://example.com/spring", document.RootElement.GetProperty("target_url").GetString());
-        Assert.Equal("newsletter", document.RootElement.GetProperty("utm").GetProperty("utm_source").GetString());
-
-        using HttpResponseMessage found = await fixture.Key.GetAsync(client, "/api/v1/links/templates/" + id.ToString(), Ct);
-        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
-
-        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/links/templates", Ct);
-        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
-        using JsonDocument list = JsonDocument.Parse(await listed.Content.ReadAsStringAsync(Ct));
-        JsonElement item = Assert.Single(list.RootElement.GetProperty("items").EnumerateArray());
-        Assert.Equal(id, item.GetProperty("id").GetGuid());
-
-        using HttpResponseMessage updated = await fixture.Key.PatchRawAsync(
-            client,
-            "/api/v1/links/templates/" + id.ToString(),
-            """{"name": "Spring campaign (2026)", "target_url": "https://example.com/spring-2026", "tags": ["spring", "2026"]}""",
-            Ct);
-        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
-        using JsonDocument edited = JsonDocument.Parse(await updated.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("Spring campaign (2026)", edited.RootElement.GetProperty("name").GetString());
-        Assert.Equal(2, edited.RootElement.GetProperty("tags").GetArrayLength());
-
-        using HttpResponseMessage deleted = await fixture.Key.DeleteAsync(client, "/api/v1/links/templates/" + id.ToString(), Ct);
-        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
-
-        using HttpResponseMessage gone = await fixture.Key.GetAsync(client, "/api/v1/links/templates/" + id.ToString(), Ct);
-        using HttpResponseMessage deletedAgain = await fixture.Key.DeleteAsync(client, "/api/v1/links/templates/" + id.ToString(), Ct);
-        Assert.Equal(HttpStatusCode.NotFound, gone.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, deletedAgain.StatusCode);
-    }
-
-    [RequiresDockerFact]
-    public async Task Templates_WithoutAName_AreValidationFailedOnTheName_AndAViewerMayOnlyRead()
-    {
-        Fixture fixture = await SeedAsync("templates-validation");
-        ControlCredentials viewer = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, fixture.TenantId, "viewer", Ct);
-        using HttpClient client = fixture.Host.CreateDirectClient();
-
-        using HttpResponseMessage unnamed = await fixture.Key.PostRawAsync(client, "/api/v1/links/templates", """{"name": "   "}""", Ct);
-        Assert.Equal(HttpStatusCode.BadRequest, unnamed.StatusCode);
-        using JsonDocument problem = JsonDocument.Parse(await unnamed.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
-        Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty("name", out _));
-
-        using HttpResponseMessage tooLong = await fixture.Key.PostRawAsync(
-            client,
-            "/api/v1/links/templates",
-            string.Create(CultureInfo.InvariantCulture, $$"""{"name": "{{new string('x', 201)}}"}"""),
-            Ct);
-        Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
-
-        using HttpResponseMessage viewerCreate = await viewer.PostRawAsync(client, "/api/v1/links/templates", """{"name": "Nope"}""", Ct);
-        using HttpResponseMessage viewerList = await viewer.GetAsync(client, "/api/v1/links/templates", Ct);
-        Assert.Equal(HttpStatusCode.Forbidden, viewerCreate.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, viewerList.StatusCode);
-
-        using HttpResponseMessage unknown = await fixture.Key.GetAsync(client, "/api/v1/links/templates/" + Guid.NewGuid().ToString(), Ct);
-        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-    }
-
-    [RequiresDockerFact]
-    public async Task ATemplateWithANumberThatHasNoName_DoesNotHideTheOthers()
-    {
-        // The control plane accepted such a number until 1.0.0-a3. It refuses it now, but it can still give it back.
-        Fixture fixture = await SeedAsync("templates-number");
-        using HttpClient client = fixture.Host.CreateDirectClient();
-        const string rules = """[{"id": "default", "then": {"action": "web", "url": "https://example.com/", "interstitial": 9}}]""";
-        using HttpResponseMessage refused = await fixture.Key.PostRawAsync(
-            client, "/api/v1/links/templates", $$"""{"name": "New", "routing_rules": {{rules}}}""", Ct);
-        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
-
-        Guid id = await Sql.ScalarAsync<Guid>(
-            Database.DataSource,
-            "INSERT INTO campaigns (tenant_id, name, utm) VALUES ($1, 'Old', $2::jsonb) RETURNING id",
-            [fixture.TenantId, $$"""{"utm": {}, "routing_rules": {{rules}}, "tags": []}"""],
-            Ct);
-        using HttpResponseMessage found = await fixture.Key.GetAsync(client, "/api/v1/links/templates/" + id.ToString(), Ct);
-        using HttpResponseMessage listed = await fixture.Key.GetAsync(client, "/api/v1/links/templates", Ct);
-
-        Assert.Equal(HttpStatusCode.OK, found.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
-        using JsonDocument template = JsonDocument.Parse(await found.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(9, template.RootElement.GetProperty("routing_rules")[0].GetProperty("then").GetProperty("interstitial").GetInt32());
-    }
-
-    [RequiresDockerFact]
-    public async Task ALinkCreatedFromATemplate_InheritsItsRules_DeeplinkPath_Tags_AndUtm()
-    {
-        Fixture fixture = await SeedAsync("templates-apply");
-        using HttpClient client = fixture.Host.CreateDirectClient();
-
-        // A template is a campaign's prefilled UTM parameters and routing rules. The
-        // target stays the caller's: every link still names where it goes.
-        using HttpResponseMessage template = await fixture.Key.PostRawAsync(
-            client,
-            "/api/v1/links/templates",
-            """
-            {
-              "name": "Autumn",
-              "deeplink_path": "/autumn",
-              "tags": ["autumn"],
-              "utm": {"utm_source": "newsletter"},
-              "routing_rules": [
-                {"id": "ios-store", "when": {"platform": ["ios"]}, "then": {"action": "store_only", "store_url": "https://example.com/store"}},
-                {"id": "default", "then": {"action": "web", "url": "https://example.com/autumn"}}
-              ]
-            }
-            """,
-            Ct);
-        Assert.Equal(HttpStatusCode.Created, template.StatusCode);
-        Guid templateId;
-        using (JsonDocument document = JsonDocument.Parse(await template.Content.ReadAsStringAsync(Ct)))
+        foreach (string path in (string[])[LinkPath(theirs), LinkPath(mine + 1_000_000), "/api/v1/links/not-a-number"])
         {
-            templateId = document.RootElement.GetProperty("id").GetGuid();
+            using HttpResponseMessage response = await fixture.Key.PostRawAsync(client, path + "/simulate", """{"platform": "ios"}""", Ct);
+
+            Assert.Equal((path, HttpStatusCode.NotFound), (path, response.StatusCode));
         }
 
-        // The domain, the target and the template: the rules, the deep link path, the tags and
-        // the UTM parameters come from the template, and what the request does say is merged in.
-        using HttpResponseMessage link = await fixture.Key.PostRawAsync(
-            client,
-            "/api/v1/links",
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $$$"""{"domain_id": "{{{fixture.DomainId}}}", "target_url": "https://example.com/autumn-landing", "campaign_id": "{{{templateId}}}", "tags": ["october"], "utm": {"utm_medium": "email"}}"""),
-            Ct);
-
-        string body = await link.Content.ReadAsStringAsync(Ct);
-        Assert.True(link.StatusCode == HttpStatusCode.Created, "expected 201, got " + ((int)link.StatusCode).ToString(CultureInfo.InvariantCulture) + ": " + body);
-        using JsonDocument created = JsonDocument.Parse(body);
-        JsonElement root = created.RootElement;
-        Assert.Equal("https://example.com/autumn-landing", root.GetProperty("target_url").GetString());
-        Assert.Equal("/autumn", root.GetProperty("deeplink_path").GetString());
-        List<string> ruleIds = [.. root.GetProperty("routing_rules").EnumerateArray().Select(static rule => rule.GetProperty("id").GetString()!)];
-        Assert.Equal(["ios-store", "default"], ruleIds);
-        Assert.Equal(templateId, root.GetProperty("campaign_id").GetGuid());
-        Assert.Equal("newsletter", root.GetProperty("utm").GetProperty("utm_source").GetString());
-        Assert.Equal("email", root.GetProperty("utm").GetProperty("utm_medium").GetString());
-        List<string> tags = [.. root.GetProperty("tags").EnumerateArray().Select(static tag => tag.GetString()!)];
-        Assert.Contains("autumn", tags);
-        Assert.Contains("october", tags);
-
-        using HttpResponseMessage unknown = await fixture.Key.PostRawAsync(
-            client,
-            "/api/v1/links",
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "{{SafeTarget}}", "campaign_id": "{{Guid.NewGuid()}}"}"""),
-            Ct);
-        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
-        using JsonDocument problem = JsonDocument.Parse(await unknown.Content.ReadAsStringAsync(Ct));
-        Assert.True(problem.RootElement.GetProperty("errors").TryGetProperty("campaign_id", out _));
+        JsonElement answer = await SimulateAsync(fixture with { Key = viewer }, client, mine, """{"platform": "desktop"}""");
+        Assert.Equal("web", answer.GetProperty("decision").GetString());
     }
 
     private static string LinkPath(long id) =>
         string.Create(CultureInfo.InvariantCulture, $"/api/v1/links/{id}");
+
+    /// <summary>Asks where a short link sends a client.</summary>
+    private static async Task<JsonElement> SimulateAsync(Fixture fixture, HttpClient client, long id, string body)
+    {
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(client, LinkPath(id) + "/simulate", body, Ct);
+        string text = await response.Content.ReadAsStringAsync(Ct);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+        using JsonDocument document = JsonDocument.Parse(text);
+
+        return document.RootElement.Clone();
+    }
 
     private static string Row(string reference, Guid domainId, string? extraMembers)
     {

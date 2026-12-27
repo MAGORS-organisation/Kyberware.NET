@@ -2,6 +2,7 @@ using Kyberware.Cli.Analytics;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Output;
 using Kyberware.Cli.Stats;
+using Kyberware.Domain.Analytics;
 
 namespace Kyberware.Cli.Commands.Stats;
 
@@ -10,12 +11,12 @@ internal static class BreakdownColumns
 {
     /// <summary>
     /// The table columns: the label under the dimension's header, <c>Clicks</c> (right), <c>Share</c>,
-    /// <c>Installs</c> (right) and, when a shown row has one, <c>Value</c> (right, <c>-</c> where absent).
+    /// <c>Installs</c> (right) and, when a shown row has some, <c>Values</c> (right, <c>-</c> where absent).
     /// </summary>
     /// <param name="dimension">The dimension.</param>
-    /// <param name="withValue">Whether a shown row has a conversion value.</param>
+    /// <param name="withValues">Whether a shown row has conversion values.</param>
     /// <returns>The columns.</returns>
-    public static IReadOnlyList<Column<ShareRow>> Table(StatsDimension dimension, bool withValue)
+    public static IReadOnlyList<Column<ShareRow>> Table(StatsDimension dimension, bool withValues)
     {
         ArgumentNullException.ThrowIfNull(dimension);
 
@@ -23,20 +24,20 @@ internal static class BreakdownColumns
         Column<ShareRow> clicks = new("Clicks", row => DisplayFormat.Count(row.Clicks), AlignRight: true);
         Column<ShareRow> share = new("Share", row => row.Share);
         Column<ShareRow> installs = new("Installs", row => DisplayFormat.Count(row.Installs), AlignRight: true);
-        if (!withValue)
+        if (!withValues)
         {
             return [label, clicks, share, installs];
         }
 
-        Column<ShareRow> value = new("Value", row => row.Value is decimal amount ? StatsFormat.Value(amount) : null, AlignRight: true);
-        return [label, clicks, share, installs, value];
+        Column<ShareRow> values = new("Values", row => StatsFormat.Values(row.Values), AlignRight: true);
+        return [label, clicks, share, installs, values];
     }
 
     /// <summary>
-    /// The CSV columns: <c>from,to,dimension,key,clicks,installs,value,share</c>, the counted period in UTC on every
+    /// The CSV columns: <c>from,to,dimension,key,clicks,installs,values,share</c>, the counted period in UTC on every
     /// row, the API name of the dimension, the key as the server sent it (neutralized against spreadsheet formulas,
-    /// like every text cell: visitors choose their language and referrer) and an empty value where there is none.
-    /// The value is literal: a sum of conversion values may be negative.
+    /// like every text cell: visitors choose their language and referrer) and the conversion values as one text
+    /// (<see cref="CurrencyAmount.ToText"/>), as in the CSV export of the server; empty where there is none.
     /// </summary>
     /// <param name="apiDimension">The API name of the dimension.</param>
     /// <param name="counted">The counted period.</param>
@@ -56,7 +57,7 @@ internal static class BreakdownColumns
             new("key", row => row.Key),
             new("clicks", row => StatsFormat.Raw(row.Clicks)),
             new("installs", row => StatsFormat.Raw(row.Installs)),
-            new("value", row => row.Value is decimal amount ? StatsFormat.Raw(amount) : null, Literal: true),
+            new("values", row => CurrencyAmount.ToText(row.Values)),
             new("share", row => StatsFormat.Raw(row.Share)),
         ];
     }

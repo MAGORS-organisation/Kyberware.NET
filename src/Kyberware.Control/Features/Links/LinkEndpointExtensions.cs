@@ -18,11 +18,6 @@ namespace Microsoft.AspNetCore.Builder;
 /// limiter treats an unclassified API route as suspect, so forgetting either is a failure that shows
 /// up immediately rather than a hole that shows up later.
 /// </para>
-/// <para>
-/// The literal <c>templates</c> segment is registered alongside <c>{id}</c>. ASP.NET Core's route
-/// table prefers a literal segment over a parameter, so <c>/links/templates</c> can never be read as
-/// a link whose identifier is the word "templates".
-/// </para>
 /// </remarks>
 public static class LinkEndpointExtensions
 {
@@ -36,7 +31,6 @@ public static class LinkEndpointExtensions
 
         RouteGroupBuilder links = app.MapGroup("/api/v1/links").WithTags("Links");
 
-        MapTemplateRoutes(links);
         MapCollectionRoutes(links);
         MapItemRoutes(links);
 
@@ -76,7 +70,6 @@ public static class LinkEndpointExtensions
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
@@ -122,8 +115,9 @@ public static class LinkEndpointExtensions
             .WithName("UpdateLink")
             .WithSummary("Changes a link and records the revision.")
             .WithDescription(
-                "Only the supplied fields change. A replacement rule set is validated as a whole, "
-                + "never merged, and a changed target is re-checked against the safety policy. Every "
+                "An absent member does not change, null clears the member, and another value replaces "
+                + "it. A replacement rule set is validated as a whole, never merged, and a changed "
+                + "target is re-checked against the safety policy. Every "
                 + "change appends a revision. A quarantined link cannot be changed: the answer is 409 "
                 + "with the type link-quarantined.")
             .Produces<LinkResponse>()
@@ -172,59 +166,7 @@ public static class LinkEndpointExtensions
                 + "an incident — what was this link serving at that moment — is answered without "
                 + "replaying a chain of diffs.")
             .WithPaging(LinkRepository.RevisionOrder)
-            .Produces<PagedResponse<LinkVersionSummary>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        links.MapGet(
-                "/{id}/simulate",
-                static (
-                    string id,
-                    [FromQuery(Name = "ua")] string? userAgent,
-                    [FromQuery(Name = "platform")] string? platform,
-                    [FromQuery(Name = "country")] string? country,
-                    [FromQuery(Name = "region")] string? region,
-                    [FromQuery(Name = "language")] string? language,
-                    [FromQuery(Name = "os_version")] string? osVersion,
-                    [FromQuery(Name = "app_version")] string? appVersion,
-                    [FromQuery(Name = "channel")] string? channel,
-                    [FromQuery(Name = "at")] DateTimeOffset? at,
-                    [FromQuery(Name = "click_id")] string? clickId,
-                    LinkRepository linkStore,
-                    DomainRepository domainStore,
-                    IRoutingEngine engine,
-                    [FromServices] IClientClassifier? classifier,
-                    TimeProvider timeProvider,
-                    CancellationToken cancellationToken) => SimulateLink.HandleAsync(
-                        id,
-                        new SimulateRequest
-                        {
-                            UserAgent = userAgent,
-                            Platform = platform,
-                            Country = country,
-                            Region = region,
-                            Language = language,
-                            OsVersion = osVersion,
-                            AppVersion = appVersion,
-                            Channel = channel,
-                            At = at,
-                            ClickId = clickId,
-                        },
-                        linkStore,
-                        domainStore,
-                        engine,
-                        classifier,
-                        timeProvider,
-                        cancellationToken))
-            .RequireAuthorization(KyberwarePolicies.LinksRead)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
-            .WithName("SimulateLink")
-            .WithSummary("Answers what a given client would get, without generating a click.")
-            .WithDescription(
-                "Runs the same routing engine the edge runs and returns the decision together with a "
-                + "line per rule saying why it matched or why it lost. Nothing is written: no click "
-                + "event, no attribution.")
-            .Produces<SimulateResponse>()
+            .Produces<PagedResponse<LinkVersionResponse>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
@@ -249,73 +191,14 @@ public static class LinkEndpointExtensions
                         cancellationToken))
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
-            .WithName("SimulateLinkFromBody")
-            .WithSummary("The rule simulator, with the client described in the request body.")
+            .WithName("SimulateLink")
+            .WithSummary("Answers what a given client would get, without generating a click.")
+            .WithDescription(
+                "Runs the same routing engine the edge runs and returns the decision together with a "
+                + "step per rule that says why it matched or why it lost. Nothing is written: no click "
+                + "event, no attribution.")
             .Produces<SimulateResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-    }
-
-    /// <summary>Maps the link template routes.</summary>
-    /// <param name="links">The link route group.</param>
-    private static void MapTemplateRoutes(RouteGroupBuilder links)
-    {
-        RouteGroupBuilder templates = links.MapGroup("/templates").WithTags("Link templates");
-
-        templates.MapGet("/", LinkTemplates.ListAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksRead)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
-            .WithName("ListLinkTemplates")
-            .WithSummary("Lists the campaign templates that prefill new links.")
-            .WithPaging(LinkTemplateStore.Order)
-            .Produces<PagedResponse<LinkTemplateResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized);
-
-        templates.MapGet("/{id:guid}", LinkTemplates.GetAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksRead)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
-            .WithName("GetLinkTemplate")
-            .WithSummary("Reads one template.")
-            .Produces<LinkTemplateResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        templates.MapPost("/", LinkTemplates.CreateAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksWrite)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
-            .WithIdempotency()
-            .WithName("CreateLinkTemplate")
-            .WithSummary("Creates a template.")
-            .WithDescription(
-                "A template is a campaign: creating one gives you a campaign identifier that a link "
-                + "can name, and naming it prefills the UTM parameters, the rules and the target "
-                + "defaults the link does not state for itself.")
-            .Produces<LinkTemplateResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status409Conflict);
-
-        templates.MapPatch("/{id:guid}", LinkTemplates.UpdateAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksWrite)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
-            .WithIdempotency()
-            .WithName("UpdateLinkTemplate")
-            .WithSummary("Replaces a template.")
-            .WithDescription(
-                "Links already created from the template keep the values they were given. A template "
-                + "is a starting point, not a live inheritance.")
-            .Produces<LinkTemplateResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        templates.MapDelete("/{id:guid}", LinkTemplates.DeleteAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksWrite)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
-            .WithIdempotency()
-            .WithName("DeleteLinkTemplate")
-            .WithSummary("Removes a template.")
-            .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }

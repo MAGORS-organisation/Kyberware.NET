@@ -12,7 +12,7 @@ public sealed class StatsModuleTests
 
     private static readonly string[] Dimensions =
     [
-        "country", "region", "platform", "os-family", "device-class", "channel", "language", "referrer-host", "decision", "link", "template", "ab-variant",
+        "country", "region", "platform", "os-family", "device-class", "channel", "language", "referrer-host", "decision", "link", "template", "ab-bucket",
     ];
 
     [Fact]
@@ -59,7 +59,7 @@ public sealed class StatsModuleTests
         Argument dimension = Assert.Single(breakdown.Arguments);
         Assert.Equal("dimension", dimension.Name);
         Assert.Equal(
-            "What to rank by: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template or ab-variant.",
+            "What to rank by: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template or ab-bucket.",
             dimension.Description);
         Assert.Equal(
             "Bucket size of the curve: hour, day, week or month, in UTC (weeks start on Monday). Default: hour up to 36 hours, day up to 36 days, week up to 36 weeks, else month.",
@@ -69,7 +69,7 @@ public sealed class StatsModuleTests
             "Which report: timeseries (clicks, installs and conversions per bucket), breakdown (one row per value of --dimension) or quality (installs per match type). Default: timeseries, or breakdown with --dimension.",
             OptionOf(export, "--report").Description);
         Assert.Equal(
-            "The dimension of the breakdown report: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template or ab-variant.",
+            "The dimension of the breakdown report: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template or ab-bucket.",
             OptionOf(export, "--dimension").Description);
         Assert.Equal(
             "Bucket size of the timeseries report: hour, day, week or month, in UTC (weeks start on Monday). Default: day.",

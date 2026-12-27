@@ -55,7 +55,7 @@ public sealed class ProblemDocumentTests
     [Fact]
     public async Task ADocumentOfAnSdkRoute_IsWrittenAlsoForAClientThatAcceptsOnlyHtml()
     {
-        DefaultHttpContext http = ControlCore.Request(HttpMethods.Post, "/v1/claim-codes");
+        DefaultHttpContext http = ControlCore.Request(HttpMethods.Post, "/v1/resolve");
         http.Request.Headers.Accept = "text/html";
 
         await AttributionProblem.ClaimCodeInvalid("expired", "The code is too old.", canReissue: true).ExecuteAsync(http);

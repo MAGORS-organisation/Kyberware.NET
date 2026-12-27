@@ -335,6 +335,187 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task TwoChangesOfACampaign_AreBothStored()
+    {
+        // All values of a campaign are in one column, so the later change writes the members of the earlier one again.
+        Fixture fixture = await SeedAsync("race-campaign");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid campaign = await Sql.ScalarAsync<Guid>(
+            Database.DataSource,
+            """INSERT INTO campaigns (tenant_id, name, utm) VALUES ($1, 'Raced', '{"utm": {}, "tags": ["old"]}') RETURNING id""",
+            [fixture.TenantId],
+            Ct);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => ChangeAsync("""{"target_url": "https://example.com/first"}"""),
+            () => ChangeAsync("""{"tags": ["second"]}"""));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], answers);
+        Assert.Equal(
+            """https://example.com/first ["second"]""",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT concat_ws(' ', utm->>'target_url', utm->'tags') FROM campaigns", cancellationToken: Ct));
+
+        Task<HttpResponseMessage> ChangeAsync(string body) =>
+            fixture.Key.PatchRawAsync(client, "/api/v1/campaigns/" + campaign.ToString(), body, Ct);
+    }
+
+    [RequiresDockerFact]
+    public async Task TwoChangesOfAnApplication_AreBothStored()
+    {
+        Fixture fixture = await SeedAsync("race-app");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid app = await TestSeed.AppAsync(Database, fixture.TenantId, domainId: null, "android", "com.example.raced", cancellationToken: Ct);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => ChangeAsync("""{"store_id": "first"}"""),
+            () => ChangeAsync("""{"custom_scheme": "second"}"""));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], answers);
+        Assert.Equal(
+            "first second",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT concat_ws(' ', store_id, custom_scheme) FROM apps", cancellationToken: Ct));
+
+        Task<HttpResponseMessage> ChangeAsync(string body) =>
+            fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + app.ToString(), body, Ct);
+    }
+
+    [RequiresDockerFact]
+    public async Task TwoListsOfDomainsForAnApplication_AreStoredOneAfterTheOther()
+    {
+        Fixture fixture = await SeedAsync("race-app-domains");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid first = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("race-app-first"), cancellationToken: Ct);
+        Guid second = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("race-app-second"), cancellationToken: Ct);
+        Guid app = await TestSeed.AppAsync(Database, fixture.TenantId, first, "android", "com.example.raced", cancellationToken: Ct);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => ChangeAsync($$"""{"domain_ids": ["{{second}}"]}"""),
+            () => ChangeAsync("""{"domain_ids": []}"""));
+
+        // The later request compares its list with the one that the first request stored. Otherwise the second domain stays, and
+        // its association file names an application that should not have a domain anymore.
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], answers);
+        Assert.Equal(
+            0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM app_domains", cancellationToken: Ct));
+
+        Task<HttpResponseMessage> ChangeAsync(string body) =>
+            fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + app.ToString(), body, Ct);
+    }
+
+    /// <summary>
+    /// The pairs of a domain go with it. An application that gets or loses this domain at the same moment is stored as if the domain
+    /// went a moment later.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("a new application gets it", HttpStatusCode.Created)]
+    [InlineData("an application gets it", HttpStatusCode.OK)]
+    [InlineData("an application gives it up", HttpStatusCode.OK)]
+    public async Task ADomainThatIsDeletedWhileAnApplicationChanges_IsNoError(string change, HttpStatusCode answer)
+    {
+        Fixture fixture = await SeedAsync("race-paired");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid domain = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("race-paired-gone"), cancellationToken: Ct);
+        Guid app = await TestSeed.AppAsync(
+            Database,
+            fixture.TenantId,
+            change == "an application gives it up" ? domain : null,
+            "android",
+            "com.example.raced",
+            cancellationToken: Ct);
+        string body = string.Empty;
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => fixture.Key.DeleteAsync(client, "/api/v1/domains/" + domain.ToString(), Ct),
+            async () =>
+            {
+                HttpResponseMessage response = change switch
+                {
+                    "a new application gets it" => await fixture.Key.PostRawAsync(
+                        client,
+                        "/api/v1/apps",
+                        $$"""{"platform": "android", "bundle_id": "com.example.late", "domain_ids": ["{{domain}}"]}""",
+                        Ct),
+                    "an application gets it" => await ChangeAsync($$"""{"domain_ids": ["{{domain}}"]}"""),
+                    _ => await ChangeAsync("""{"domain_ids": []}"""),
+                };
+                body = await response.Content.ReadAsStringAsync(Ct);
+
+                return response;
+            });
+
+        Assert.Equal([HttpStatusCode.NoContent, answer], answers);
+        Assert.Contains("\"domain_ids\":[]", body, StringComparison.Ordinal);
+        Assert.Equal(
+            0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM app_domains", cancellationToken: Ct));
+
+        Task<HttpResponseMessage> ChangeAsync(string members) =>
+            fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + app.ToString(), members, Ct);
+    }
+
+    [RequiresDockerFact]
+    public async Task ALinkForADomainThatIsBeingDeleted_IsRefusedAsForAnUnknownDomain()
+    {
+        Fixture fixture = await SeedAsync("race-link-domain");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid domain = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("race-link-domain-gone"), cancellationToken: Ct);
+        string refusal = string.Empty;
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => fixture.Key.DeleteAsync(client, "/api/v1/domains/" + domain.ToString(), Ct),
+            async () =>
+            {
+                HttpResponseMessage response = await fixture.Key.PostRawAsync(
+                    client, "/api/v1/links", $$"""{"domain_id": "{{domain}}", "target_url": "https://example.com/"}""", Ct);
+                refusal = await response.Content.ReadAsStringAsync(Ct);
+
+                return response;
+            });
+
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.BadRequest], answers);
+        Assert.Contains("\"errors\":{\"domain_id\":", refusal, StringComparison.Ordinal);
+    }
+
+    [RequiresDockerTheory]
+    [InlineData("campaigns", "campaign.deleted")]
+    [InlineData("apps", "app.deleted")]
+    [InlineData("domains", "domain.deleted")]
+    public async Task WhatIsDeletedTwice_IsDeletedAndRecordedOnce(string resource, string action)
+    {
+        Fixture fixture = await SeedAsync("race-twice");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid id = resource switch
+        {
+            "campaigns" => await Sql.ScalarAsync<Guid>(
+                Database.DataSource,
+                "INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Raced') RETURNING id",
+                [fixture.TenantId],
+                Ct),
+            "apps" => await TestSeed.AppAsync(
+                Database, fixture.TenantId, domainId: null, "android", "com.example.raced", cancellationToken: Ct),
+            _ => await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("race-twice-gone"), cancellationToken: Ct),
+        };
+
+        HttpStatusCode[] answers = await BehindAsync(HoldBackAuditEntries, [], DeleteAsync, DeleteAsync);
+
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.NotFound], answers);
+        Assert.Equal(1L, await EntriesAsync(action));
+
+        Task<HttpResponseMessage> DeleteAsync() => fixture.Key.DeleteAsync(client, $"/api/v1/{resource}/{id}", Ct);
+    }
+
+    [RequiresDockerFact]
     public async Task TwoWebhooksRegisteredAtTheSameMoment_KeepTheLimit()
     {
         Fixture fixture = await SeedAsync(

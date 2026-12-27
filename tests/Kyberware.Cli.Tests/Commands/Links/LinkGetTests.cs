@@ -9,7 +9,25 @@ public sealed class LinkGetTests
 
     private const string DomainsPath = "/api/v1/domains";
 
-    private const string TemplatePath = "/api/v1/links/templates/" + LinkFixtures.TemplateId;
+    private const string TemplatePath = "/api/v1/campaigns/" + LinkFixtures.TemplateId;
+
+    [Fact]
+    public async Task A_link_without_rules_says_what_it_answers()
+    {
+        // The API stores no such link, but it also answers so when it cannot read the stored rules.
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        JsonObject link = FullLink();
+        link["routing_rules"] = new JsonArray();
+        cli.Answer(HttpMethod.Get, LinksPath, HttpStatusCode.OK, LinkFixtures.Page(link));
+        cli.Answer(HttpMethod.Get, DomainsPath, HttpStatusCode.OK, LinkFixtures.Domains(LinkFixtures.DomainObject()));
+        cli.Answer(HttpMethod.Get, TemplatePath, HttpStatusCode.OK, LinkFixtures.TemplateObject().ToJsonString());
+
+        int exit = await cli.RunAsync("links", "get", "autumn");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(["", "Routing", "  No rules: the link answers 404."], cli.StdoutLines[^3..]);
+    }
 
     [Fact]
     public async Task A_slug_shows_every_row_in_order_and_the_routing_rules()

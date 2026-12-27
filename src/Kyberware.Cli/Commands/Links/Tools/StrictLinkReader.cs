@@ -82,7 +82,6 @@ internal static class StrictLinkReader
     private static JsonSerializerOptions CreateOptions(bool strictNames)
     {
         JsonSerializerOptions options = new(KyberwareJson.Default);
-        options.Converters.Clear();
         KyberwareJson.AddRequestRules(options);
         if (!strictNames)
         {

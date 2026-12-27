@@ -118,6 +118,18 @@ public sealed class SdkWireContractTests
     }
 
     [Fact]
+    public void LoginHintResponseDto_HasAnExpiryOnlyWhenTheHintCounts()
+    {
+        LoginHintResponseDto refused = new() { Accepted = false };
+        LoginHintResponseDto accepted = new() { Accepted = true, ExpiresAt = Moment };
+
+        Assert.Equal("""{"accepted":false}""", JsonSerializer.Serialize(refused, KyberwareJson.Default));
+        Assert.Equal(
+            """{"accepted":true,"expires_at":"2026-09-03T10:00:00+00:00"}""",
+            JsonSerializer.Serialize(accepted, KyberwareJson.Default));
+    }
+
+    [Fact]
     public void ResolveRequestDto_DeserializesThePublishedExampleBody()
     {
         const string body =

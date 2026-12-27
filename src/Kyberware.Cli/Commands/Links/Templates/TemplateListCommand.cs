@@ -40,9 +40,9 @@ internal static class TemplateListCommand
     private static async Task<int> RunAsync(CliContext context, CancellationToken cancellationToken)
     {
         KyberwareApiClient api = await TemplateCommands.ConnectAsync(context, cancellationToken);
-        IReadOnlyList<LinkTemplateResponse> templates = await new TemplateResolver(api).ListAsync(cancellationToken);
+        IReadOnlyList<CampaignResponse> templates = await new TemplateResolver(api).ListAsync(cancellationToken);
 
-        IReadOnlyList<Column<LinkTemplateResponse>> columns = context.Output.Format == OutputFormat.Csv
+        IReadOnlyList<Column<CampaignResponse>> columns = context.Output.Format == OutputFormat.Csv
             ? TemplateColumns.Csv
             : TemplateColumns.Table(context.LocalTimeZone);
         context.Output.WriteList(templates, columns, EmptyMessage);

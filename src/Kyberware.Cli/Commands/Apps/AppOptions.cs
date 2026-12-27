@@ -48,11 +48,6 @@ internal static class AppOptions
     /// <returns>The option.</returns>
     public static Option<string?> CustomScheme(string description) => Text("--custom-scheme", "scheme", description);
 
-    /// <summary><c>--min-version &lt;version&gt;</c>.</summary>
-    /// <param name="description">The help text of the command.</param>
-    /// <returns>The option.</returns>
-    public static Option<string?> MinVersion(string description) => Text("--min-version", "version", description);
-
     /// <summary><c>--app-clip &lt;bundle-id&gt;</c>.</summary>
     /// <param name="description">The help text of the command.</param>
     /// <returns>The option.</returns>

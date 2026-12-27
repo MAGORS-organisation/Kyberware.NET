@@ -21,8 +21,8 @@ public sealed class StatsDimensionTests
     [InlineData("link", "link")]
     [InlineData("template", "campaign")]
     [InlineData("campaign", "campaign")]
-    [InlineData("ab-variant", "ab_variant")]
-    [InlineData("ab_variant", "ab_variant")]
+    [InlineData("ab-bucket", "ab_bucket")]
+    [InlineData("ab_bucket", "ab_bucket")]
     [InlineData(" Channel ", "channel")]
     [InlineData("OS-FAMILY", "os_family")]
     public void Every_name_and_alias_reaches_the_api_name(string typed, string apiName) =>
@@ -32,7 +32,7 @@ public sealed class StatsDimensionTests
     public void The_dimensions_are_listed_in_the_order_of_the_help()
     {
         Assert.Equal(
-            ["country", "region", "platform", "os-family", "device-class", "channel", "language", "referrer-host", "decision", "link", "template", "ab-variant"],
+            ["country", "region", "platform", "os-family", "device-class", "channel", "language", "referrer-host", "decision", "link", "template", "ab-bucket"],
             StatsDimension.Names);
         Assert.Equal(
             ["country", "platform", "channel", "link", "template"],
@@ -51,14 +51,17 @@ public sealed class StatsDimensionTests
         Assert.Equal("Name the dimension, for example channel.", error.Message);
     }
 
-    [Fact]
-    public void An_unknown_dimension_names_every_dimension()
+    /// <summary>The keys were never the names of variants, so the old name of <c>ab-bucket</c> is an unknown one.</summary>
+    [Theory]
+    [InlineData("city")]
+    [InlineData("ab-variant")]
+    public void An_unknown_dimension_names_every_dimension(string typed)
     {
-        CliException error = Assert.Throws<CliException>(() => StatsDimension.Parse("city"));
+        CliException error = Assert.Throws<CliException>(() => StatsDimension.Parse(typed));
 
         Assert.Equal(ExitCodes.Usage, error.ExitCode);
         Assert.Equal(
-            "\"city\" is not a dimension. Use one of: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template, ab-variant.",
+            "\"" + typed + "\" is not a dimension. Use one of: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template, ab-bucket.",
             error.Message);
     }
 
@@ -78,8 +81,8 @@ public sealed class StatsDimensionTests
         Assert.Equal("in_app_new", StatsDimension.Channel.StaticLabel("in_app_new"));
         Assert.Equal("iPhone/iOS", StatsDimension.Platform.StaticLabel("ios"));
         Assert.Equal("bot", StatsDimension.Platform.StaticLabel("bot"));
-        Assert.Equal("no A/B test", StatsDimension.AbVariant.StaticLabel("unknown"));
-        Assert.Equal("b", StatsDimension.AbVariant.StaticLabel("b"));
+        Assert.Equal("no A/B test", StatsDimension.AbBucket.StaticLabel("unknown"));
+        Assert.Equal("82", StatsDimension.AbBucket.StaticLabel("82"));
         Assert.Equal("no template", StatsDimension.Template.StaticLabel("unknown"));
         Assert.Equal("SK", StatsDimension.Parse("country").StaticLabel("SK"));
         Assert.Equal("unknown", StatsDimension.Parse("country").StaticLabel("unknown"));
@@ -89,10 +92,10 @@ public sealed class StatsDimensionTests
     public void The_words_of_each_dimension_are_those_of_the_spec()
     {
         StatsDimension os = StatsDimension.Parse("os-family");
-        StatsDimension variant = StatsDimension.AbVariant;
+        StatsDimension bucket = StatsDimension.AbBucket;
 
         Assert.Equal(("OS family", "OS families", "OS family"), (os.Singular, os.Plural, os.Header));
-        Assert.Equal(("A/B variant", "A/B variants", "A/B variant"), (variant.Singular, variant.Plural, variant.Header));
+        Assert.Equal(("A/B bucket", "A/B buckets", "A/B bucket"), (bucket.Singular, bucket.Plural, bucket.Header));
         Assert.Equal(("country", "countries", "Country"), (StatsDimension.Parse("country").Singular, StatsDimension.Parse("country").Plural, StatsDimension.Parse("country").Header));
         Assert.Equal(("template", "templates", "Template"), (StatsDimension.Template.Singular, StatsDimension.Template.Plural, StatsDimension.Template.Header));
     }

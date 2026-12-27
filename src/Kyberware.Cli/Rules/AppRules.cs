@@ -207,10 +207,7 @@ internal static class AppRules
         List<RoutingRule> result = [];
         foreach (RoutingRule rule in rules)
         {
-            bool follows = rule.When is null
-                && rule.Then is { Action: RoutingActionKind.Web, Url: { } url }
-                && string.Equals(url.Trim(), previous, StringComparison.Ordinal);
-            result.Add(follows ? rule with { Then = rule.Then with { Url = target } } : rule);
+            result.Add(rule.FollowsTarget(previous) ? rule with { Then = rule.Then with { Url = target } } : rule);
         }
 
         return result;

@@ -424,6 +424,9 @@ public sealed class LinkImportDryRunTests
         "\"routing_rules\":[{\"id\":\"default\",\"then\":{\"action\":\"web\",\"url\":\"https://a.example/\",\"link\":\"x\"}}]",
         "the field \"routing_rules[0].then.link\" is unknown or appears twice.")]
     [InlineData(
+        "\"routing_rules\":[{\"id\":\"rain\",\"when\":{\"weather\":[\"rain\"]},\"then\":{\"action\":\"block\"}}]",
+        "the field \"routing_rules[0].when.weather\" is unknown or appears twice.")]
+    [InlineData(
         "\"routing_rules\":[{\"id\":\"default\",\"then\":{\"action\":0,\"url\":\"https://a.example/\"}}]",
         "the value of \"routing_rules[0].then.action\" must be one of: web, app_or_store, store_only, app_only, block.")]
     [InlineData(

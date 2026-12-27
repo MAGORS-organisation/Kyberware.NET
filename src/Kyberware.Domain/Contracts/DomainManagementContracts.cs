@@ -1,8 +1,8 @@
 namespace Kyberware.Domain.Contracts;
 
 /// <summary>
-/// Body of <c>PATCH /api/v1/domains/{id}</c>. Every member is optional; only the supplied ones
-/// change.
+/// Body of <c>PATCH /api/v1/domains/{id}</c>. An absent member does not change, <c>null</c> clears the member, and another
+/// value replaces it. An object is replaced as a whole.
 /// </summary>
 /// <remarks>
 /// The host is deliberately absent. Renaming a domain would silently break every short URL already
@@ -12,19 +12,19 @@ namespace Kyberware.Domain.Contracts;
 public sealed record UpdateDomainRequest
 {
     /// <summary>Make this the default domain for new links in the tenant.</summary>
-    public bool? IsDefault { get; init; }
+    public Change<bool> IsDefault { get; init; }
 
     /// <summary>Switch serving on or off for this domain.</summary>
-    public bool? IsActive { get; init; }
+    public Change<bool> IsActive { get; init; }
 
     /// <summary>
     /// Consent mode override: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. It may only tighten
-    /// the tenant setting; an empty string clears the override.
+    /// the tenant setting. Without an override, the consent mode of the tenant applies.
     /// </summary>
-    public string? ConsentModeOverride { get; init; }
+    public Change<string?> ConsentModeOverride { get; init; }
 
     /// <summary>Replacement default Open Graph metadata for links on this domain.</summary>
-    public OgMeta? DefaultOg { get; init; }
+    public Change<OgMeta?> DefaultOg { get; init; }
 }
 
 /// <summary>One recorded verification run.</summary>

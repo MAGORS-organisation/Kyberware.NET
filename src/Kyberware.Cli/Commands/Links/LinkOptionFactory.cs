@@ -166,12 +166,12 @@ internal static class LinkOptionFactory
     /// <summary><c>--starts-at &lt;time&gt;</c>, read by <see cref="TimeArgument"/>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> StartsAt() =>
-        Text("--starts-at", "time", "When the link starts to answer, in ISO 8601, for example 2026-12-24T18:00 (local time) or 2026-12-24T17:00:00Z.");
+        Text("--starts-at", "time", "When the link starts to answer, in ISO 8601, for example 2026-12-24T18:00 (local time) or 2026-12-24T17:00:00Z. With edit, \"\" removes it.");
 
     /// <summary><c>--expires-at &lt;time&gt;</c>, read by <see cref="TimeArgument"/>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> ExpiresAt() =>
-        Text("--expires-at", "time", "When the link stops answering, in ISO 8601, for example 2026-12-31T23:59 (local time) or 2026-12-31T22:59:00Z.");
+        Text("--expires-at", "time", "When the link stops answering, in ISO 8601, for example 2026-12-31T23:59 (local time) or 2026-12-31T22:59:00Z. With edit, \"\" removes it.");
 
     /// <summary><c>--expired-url &lt;url&gt;</c>.</summary>
     /// <returns>The option.</returns>

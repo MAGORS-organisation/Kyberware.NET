@@ -1,4 +1,6 @@
+using System.Reflection;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 
 using Kyberware.Control.Infrastructure;
 
@@ -8,7 +10,7 @@ using Microsoft.OpenApi;
 namespace Kyberware.Control.Configuration;
 
 /// <summary>
-/// Corrects two things that the strict JSON options do to the OpenAPI document.
+/// Corrects three things that the JSON options do to the OpenAPI document.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -19,6 +21,10 @@ namespace Kyberware.Control.Configuration;
 /// <para>
 /// The generator does not know what a converter of our own reads, so a time would have no type, and an enumeration would
 /// not have its names.
+/// </para>
+/// <para>
+/// For a member that is an object, the generator reads from its declared type whether it can be <c>null</c>. In the body of
+/// a <c>PATCH</c>, this type is <see cref="Change{T}"/>, so the document would not say that <c>null</c> clears the member.
 /// </para>
 /// </remarks>
 internal sealed class OpenApiRequestRules : IOpenApiDocumentTransformer, IOpenApiSchemaTransformer
@@ -41,7 +47,27 @@ internal sealed class OpenApiRequestRules : IOpenApiDocumentTransformer, IOpenAp
             schema.Enum = [.. Enum.GetValues(type).Cast<object>().Select(value => JsonSerializer.SerializeToNode(value, context.JsonTypeInfo)!)];
         }
 
+        // Only the schema of the body itself, and not each place that uses it.
+        if (context.JsonPropertyInfo is null && schema.Properties is { } members)
+        {
+            PermitNullForObjects(members, context.JsonTypeInfo);
+        }
+
         return Task.CompletedTask;
+    }
+
+    private static void PermitNullForObjects(IDictionary<string, IOpenApiSchema> members, JsonTypeInfo body)
+    {
+        foreach (JsonPropertyInfo member in body.Properties)
+        {
+            if (member is { IsSetNullable: true, AttributeProvider: PropertyInfo { PropertyType: { IsGenericType: true } declared } }
+                && declared.GetGenericTypeDefinition() == typeof(Change<>)
+                && members[member.Name] is { Type: { } types } value
+                && !types.HasFlag(JsonSchemaType.Null))
+            {
+                members[member.Name] = new OpenApiSchema { OneOf = [new OpenApiSchema { Type = JsonSchemaType.Null }, value] };
+            }
+        }
     }
 
     /// <inheritdoc />

@@ -124,17 +124,23 @@ internal sealed class DomainResolver
         }
         catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
-            throw new CliException(
-                "There is no domain with the id " + id.ToString("D", CultureInfo.InvariantCulture) + ".",
-                ExitCodes.NotFound,
-                ListHint,
-                ex);
+            throw NoDomainWithId(id, ex);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {
             throw _forbidden(ex);
         }
     }
+
+    /// <summary>The failure for an id that no domain of the workspace has.</summary>
+    /// <param name="id">The domain id.</param>
+    /// <param name="cause">The refusal of the server.</param>
+    /// <returns>The failure, with exit code <see cref="ExitCodes.NotFound"/>.</returns>
+    public static CliException NoDomainWithId(Guid id, KyberwareApiException cause) => new(
+        "There is no domain with the id " + id.ToString("D", CultureInfo.InvariantCulture) + ".",
+        ExitCodes.NotFound,
+        ListHint,
+        cause);
 
     /// <summary>Finds a domain by its id or host.</summary>
     /// <param name="hostOrId">A domain id, or a host such as <c>go.example.com</c> in any spelling.</param>

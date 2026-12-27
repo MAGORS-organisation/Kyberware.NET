@@ -17,7 +17,7 @@ internal static class ToolTestSupport
 
     public const string DomainsPath = "/api/v1/domains";
 
-    public const string TemplatesPath = "/api/v1/links/templates";
+    public const string TemplatesPath = "/api/v1/campaigns";
 
     public const string SimulatePath = LinkFixtures.LinkPath + "/simulate";
 

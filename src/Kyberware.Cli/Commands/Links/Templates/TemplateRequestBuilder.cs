@@ -6,14 +6,14 @@ using Kyberware.Domain.Routing;
 namespace Kyberware.Cli.Commands.Links.Templates;
 
 /// <summary>
-/// The template options of one command line, and the <see cref="LinkTemplateRequest"/> they make:
-/// a new template for <c>links templates create</c>, or the complete replacement of an existing one
-/// for <c>links templates edit</c> (the server's <c>PATCH</c> replaces the whole template).
+/// The template options of one command line, and the request they make: a new template for
+/// <c>links templates create</c> (<see cref="CreateCampaignRequest"/>), or the changed members of an existing one
+/// for <c>links templates edit</c> (<see cref="UpdateCampaignRequest"/>).
 /// </summary>
 /// <remarks>
 /// Combined options apply in the order clear, remove, set (§1.1), through the merge helpers of
 /// <see cref="LinkOptionParsers"/> that <c>links edit</c> uses too. A member whose options were not
-/// given keeps the current value exactly as the server returned it.
+/// given is not in the request, so the server keeps it, also when somebody else changed it in the meantime.
 /// </remarks>
 internal sealed class TemplateRequestBuilder
 {
@@ -103,17 +103,17 @@ internal sealed class TemplateRequestBuilder
         return name;
     }
 
-    /// <summary>The body of <c>POST /api/v1/links/templates</c>.</summary>
+    /// <summary>The body of <c>POST /api/v1/campaigns</c>.</summary>
     /// <returns>The request; every member is sent, the empty ones as <c>{}</c> or <c>[]</c>.</returns>
     /// <exception cref="InvalidOperationException"><see cref="Name"/> is not set.</exception>
-    public LinkTemplateRequest BuildNew()
+    public CreateCampaignRequest BuildNew()
     {
         if (Name is null)
         {
             throw new InvalidOperationException("A new template needs a name.");
         }
 
-        return new LinkTemplateRequest
+        return new CreateCampaignRequest
         {
             Name = Name,
             Utm = LinkOptionParsers.ApplyUtm(new Dictionary<string, string>(StringComparer.Ordinal), SetUtm, RemoveUtm, ClearUtm),
@@ -126,25 +126,24 @@ internal sealed class TemplateRequestBuilder
     }
 
     /// <summary>
-    /// The body of <c>PATCH /api/v1/links/templates/{id}</c>: the current template with the options
-    /// applied. Members whose options were not given are copied unchanged, because the server
-    /// replaces the whole template.
+    /// The body of <c>PATCH /api/v1/campaigns/{id}</c>: the members whose options were given. An empty text and an empty
+    /// list or map clear their member. Open Graph metadata without a field is cleared with <c>null</c>.
     /// </summary>
-    /// <param name="current">The template as the server returned it.</param>
-    /// <returns>The complete request.</returns>
-    public LinkTemplateRequest Apply(LinkTemplateResponse current)
+    /// <param name="current">The template as the server returned it, for the values that the options change in part.</param>
+    /// <returns>The request.</returns>
+    public UpdateCampaignRequest Apply(CampaignResponse current)
     {
         ArgumentNullException.ThrowIfNull(current);
 
-        return new LinkTemplateRequest
+        return new UpdateCampaignRequest
         {
-            Name = Name ?? current.Name,
-            Utm = ChangesUtm ? LinkOptionParsers.ApplyUtm(current.Utm, SetUtm, RemoveUtm, ClearUtm) : current.Utm,
-            RoutingRules = ClearRules ? [] : Rules ?? current.RoutingRules,
-            TargetUrl = TargetUrl is null ? current.TargetUrl : Text(TargetUrl),
-            DeeplinkPath = DeeplinkPath is null ? current.DeeplinkPath : Text(DeeplinkPath),
-            Og = ChangesOg ? SetFields(LinkOptionParsers.ApplyOg(current.Og, Og, ClearOg)) : current.Og,
-            Tags = ChangesTags ? LinkOptionParsers.ApplyTags(StoredTags(current), ReplaceTags, AddTags, RemoveTags) : current.Tags,
+            Name = Name is null ? default : Change.To(Name),
+            Utm = Change.IfNotNull(ChangesUtm ? LinkOptionParsers.ApplyUtm(current.Utm, SetUtm, RemoveUtm, ClearUtm) : null),
+            RoutingRules = Change.IfNotNull(ClearRules ? [] : Rules),
+            TargetUrl = Change.IfNotNull(TargetUrl?.Trim()),
+            DeeplinkPath = Change.IfNotNull(DeeplinkPath?.Trim()),
+            Og = ChangesOg ? Change.To(SetFields(LinkOptionParsers.ApplyOg(current.Og, Og, ClearOg))) : default,
+            Tags = Change.IfNotNull(ChangesTags ? LinkOptionParsers.ApplyTags(StoredTags(current), ReplaceTags, AddTags, RemoveTags) : null),
         };
     }
 
@@ -154,7 +153,7 @@ internal sealed class TemplateRequestBuilder
     /// </summary>
     /// <param name="current">The template as the server returned it.</param>
     /// <returns>The tags to merge the options into.</returns>
-    private static string[] StoredTags(LinkTemplateResponse current) =>
+    private static string[] StoredTags(CampaignResponse current) =>
         current.Tags.Where(tag => !string.IsNullOrWhiteSpace(tag)).ToArray();
 
     /// <summary>A text option as the template stores it: trimmed, <see langword="null"/> when blank.</summary>

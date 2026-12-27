@@ -29,7 +29,7 @@ namespace Kyberware.Control.Features.Analytics;
 public static class GetAnalytics
 {
     /// <summary>
-    /// Handles the time series report.
+    /// Clicks, installs and conversions over time.
     /// </summary>
     /// <param name="report">The period and the filters.</param>
     /// <param name="grain">The bucket size: <c>hour</c>, <c>day</c>, <c>week</c> or <c>month</c>. Default: <c>day</c>.</param>
@@ -39,11 +39,6 @@ public static class GetAnalytics
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the buckets and the totals, or a problem document.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <remarks>
-    /// The points carry clicks, installs and conversions together because that is what the port
-    /// returns: the three come out of one pass over the same window, and splitting them into three
-    /// requests would triple the work to produce numbers that have to line up anyway.
-    /// </remarks>
     public static async Task<IResult> TimeSeriesAsync(
         [AsParameters] ReportQuery report,
         [FromQuery(Name = "grain")] string? grain,
@@ -88,7 +83,9 @@ public static class GetAnalytics
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> BreakdownAsync(
         [AsParameters] ReportQuery report,
-        [FromQuery(Name = "dimension")] string? dimension,
+
+        // Its type permits null: otherwise the framework refuses a request without it, and nothing lists the names.
+        [FromQuery(Name = "dimension"), Required] string? dimension,
         [FromQuery(Name = "limit"), Range(1, AnalyticsLimits.MaxBreakdownRows), DefaultValue(AnalyticsLimits.DefaultBreakdownRows)] int? limit,
         HttpContext context,
         IClickAnalyticsStore store,
@@ -162,7 +159,7 @@ public static class GetAnalytics
     /// <param name="from">Start of the period. Default: 30 days before the end.</param>
     /// <param name="to">End of the period. The period does not include this instant. Default: now.</param>
     /// <param name="linkId">Only this short link.</param>
-    /// <param name="campaignId">Only the short links of this campaign.</param>
+    /// <param name="campaignId">Only the short links that this campaign has now.</param>
     /// <param name="platform">Only this platform: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c>, <c>bot</c> or <c>unknown</c>.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>

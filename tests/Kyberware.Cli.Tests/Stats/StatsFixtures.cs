@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 
 using Kyberware.Cli.Tests.Commands;
 using Kyberware.Cli.Tests.Http;
+using Kyberware.Domain.Analytics;
 
 namespace Kyberware.Cli.Tests.Stats;
 
@@ -15,7 +16,7 @@ namespace Kyberware.Cli.Tests.Stats;
 internal static class StatsFixtures
 {
     /// <summary>The time series path.</summary>
-    public const string ClicksPath = "/api/v1/analytics/clicks";
+    public const string TimeSeriesPath = "/api/v1/analytics/timeseries";
 
     /// <summary>The funnel path.</summary>
     public const string FunnelsPath = "/api/v1/analytics/funnels";
@@ -33,7 +34,7 @@ internal static class StatsFixtures
     public const string TenantPath = "/api/v1/tenants/me";
 
     /// <summary>The template list path.</summary>
-    public const string TemplatesPath = "/api/v1/links/templates";
+    public const string TemplatesPath = "/api/v1/campaigns";
 
     /// <summary>The start of the default period at <see cref="Now"/>, on the wire.</summary>
     public const string DefaultFrom = "2026-11-05T17:42:13Z";
@@ -211,7 +212,7 @@ internal static class StatsFixtures
     /// <returns>The rows.</returns>
     public static JsonObject[] ExampleChannels() =>
     [
-        AnalyticsFixtures.RowObject("in_app_ig", 17826, 2198, 1204.5000m),
+        AnalyticsFixtures.RowObject("in_app_ig", 17826, 2198, ("EUR", 1204.5000m), (null, 3.0000m)),
         AnalyticsFixtures.RowObject("browser", 14681, 1900),
         AnalyticsFixtures.RowObject("in_app_fb", 7340, 900),
         AnalyticsFixtures.RowObject("in_app_whatsapp", 4719, 600),
@@ -228,11 +229,30 @@ internal static class StatsFixtures
     public static void AnswerExampleSummary(CliHarness cli)
     {
         cli.AnswerTenant();
-        AnswerJson(cli, ClicksPath, DaySeries(ExampleTotals()));
+        AnswerJson(cli, TimeSeriesPath, DaySeries(ExampleTotals()));
         AnswerJson(cli, FunnelsPath, ExamplePrevious());
         AnswerJson(cli, QualityPath, ExampleQuality());
         AnswerJson(cli, BreakdownPath, AnalyticsFixtures.Breakdown("channel", ExampleChannels()));
     }
+
+    /// <summary>The conversion values of a row, one amount for each currency.</summary>
+    /// <param name="amounts">The currency, or <see langword="null"/>, and the sum of each amount.</param>
+    /// <returns>The amounts.</returns>
+    public static IReadOnlyList<CurrencyAmount> Amounts(params (string? Currency, decimal Value)[] amounts) =>
+        [.. amounts.Select(amount => new CurrencyAmount { Currency = amount.Currency, Value = amount.Value })];
+
+    /// <summary>
+    /// Rows of a breakdown as texts, for example <c>SK 15 3 [EUR=2.2500]</c>: two rows with equal lists of amounts are not
+    /// equal themselves.
+    /// </summary>
+    /// <param name="rows">The rows.</param>
+    /// <returns>The key, the clicks, the installs and the amounts of each row.</returns>
+    public static string[] Texts(IEnumerable<BreakdownRow> rows) =>
+    [
+        .. rows.Select(row => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{row.Key} {row.Clicks} {row.Installs} [{CurrencyAmount.ToText(row.Values)}]")),
+    ];
 
     /// <summary>Rows of a breakdown by country: <paramref name="count"/> countries, AA first, with falling clicks.</summary>
     /// <param name="count">The number of rows.</param>

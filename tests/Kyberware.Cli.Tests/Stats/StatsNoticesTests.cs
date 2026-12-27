@@ -40,8 +40,8 @@ public sealed class StatsNoticesTests
             "Clicks older than 30 days may be missing: the server ranks by region only from single clicks, which Kyberware keeps for 30 days by default.",
             StatsNotices.RawDimension(StatsDimension.Parse("region")));
         Assert.Equal(
-            "Clicks older than 30 days may be missing: the server ranks by A/B variant only from single clicks, which Kyberware keeps for 30 days by default.",
-            StatsNotices.RawDimension(StatsDimension.AbVariant));
+            "Clicks older than 30 days may be missing: the server ranks by A/B bucket only from single clicks, which Kyberware keeps for 30 days by default.",
+            StatsNotices.RawDimension(StatsDimension.AbBucket));
     }
 
     [Theory]

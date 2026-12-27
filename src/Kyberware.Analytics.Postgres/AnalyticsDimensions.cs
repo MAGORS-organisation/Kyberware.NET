@@ -20,7 +20,7 @@ public static class AnalyticsDimensions
     public static IReadOnlyList<string> Names { get; } =
     [
         "country", "region", "platform", "os_family", "device_class", "channel", "language",
-        "referrer_host", "decision", "link", "campaign", "ab_variant",
+        "referrer_host", "decision", "link", "campaign", "ab_bucket",
     ];
 
     /// <summary>Resolves a dimension name.</summary>
@@ -60,8 +60,8 @@ public static class AnalyticsDimensions
             new("decision", "coalesce(nullif({0}.decision, ''), 'unknown')", null, false),
             new("link", "{0}.link_id::text", "{0}.link_id::text", false),
             new("campaign", "coalesce(l.campaign_id::text, 'unknown')",
-                "coalesce({0}.campaign_id::text, 'unknown')", true),
-            new("ab_variant", "coalesce({0}.ab_bucket::text, 'unknown')", null, false),
+                "coalesce(l.campaign_id::text, 'unknown')", true),
+            new("ab_bucket", "coalesce({0}.ab_bucket::text, 'unknown')", null, false),
         ];
 
         Dictionary<string, AnalyticsDimension> map = new(dimensions.Length, StringComparer.Ordinal);

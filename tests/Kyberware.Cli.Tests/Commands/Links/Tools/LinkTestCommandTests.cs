@@ -160,9 +160,10 @@ public sealed class LinkTestCommandTests
                 "web",
                 LinkFixtures.TargetUrl,
                 null,
-                "Rule 1 \"ios\" did not match: the client is android and the rule requires ios.",
-                "Rule 2 \"android-sk\" did not match: the client is in unknown and the rule requires SK, CZ.",
-                "Rule 3 \"default\" is the default rule, so it matches every client."));
+                LinkFixtures.Step(1, "ios", "not_matched", "platform", "The client is android and the rule requires ios."),
+                LinkFixtures.Step(
+                    2, "android-sk", "not_matched", "country", "The country of the client is unknown and the rule requires SK, CZ."),
+                LinkFixtures.Step(3, "default", "matched", "default_rule")));
 
         int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--preset", "android-chrome");
 
@@ -172,8 +173,8 @@ public sealed class LinkTestCommandTests
         Assert.Equal("redirect (302) to the web URL", cli.DetailValue("Result"));
         Assert.Equal("3 \"default\"", cli.DetailValue("Rule"));
         Assert.Contains("Trace", cli.StdoutLines);
-        Assert.Contains(cli.StdoutLines, line => line.StartsWith("1  ios", StringComparison.Ordinal) && line.Contains("✗ no match", StringComparison.Ordinal));
-        Assert.Contains(cli.StdoutLines, line => line.StartsWith("3  default", StringComparison.Ordinal) && line.Contains("✓ matched", StringComparison.Ordinal) && line.EndsWith("the default rule", StringComparison.Ordinal));
+        Assert.Contains(cli.StdoutLines, line => line.StartsWith("1  ios", StringComparison.Ordinal) && line.Contains("✗ not matched", StringComparison.Ordinal) && line.EndsWith("The client is android and the rule requires ios.", StringComparison.Ordinal));
+        Assert.Contains(cli.StdoutLines, line => line.StartsWith("3  default", StringComparison.Ordinal) && line.Contains("✓ matched", StringComparison.Ordinal) && line.EndsWith("The default rule matches each client.", StringComparison.Ordinal));
         Assert.Equal(LinkFixtures.TargetUrl, cli.DetailValue("Web URL"));
         Assert.Null(cli.DetailValue("Store URL"));
         Assert.Equal("82", cli.DetailValue("A/B bucket"));
@@ -205,7 +206,7 @@ public sealed class LinkTestCommandTests
     {
         using CliHarness cli = new();
         await ToolTestSupport.SignInWithLinkAsync(cli, RoutedLink);
-        AnswerSimulation(cli, LinkFixtures.Simulate("ios", "web", LinkFixtures.TargetUrl, IosStoreUrl, "Rule 1 \"ios\" matched: every condition held."));
+        AnswerSimulation(cli, LinkFixtures.Simulate("ios", "web", LinkFixtures.TargetUrl, IosStoreUrl, LinkFixtures.Step(1, "ios", "matched", "conditions_met")));
 
         int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--platform", "desktop");
 
@@ -228,7 +229,7 @@ public sealed class LinkTestCommandTests
                 ["then"] = new JsonObject { ["action"] = "app_only", ["deeplink_path"] = "/autumn" },
             },
             LinkFixtures.DefaultRule()));
-        AnswerSimulation(cli, LinkFixtures.Simulate("app", "interstitial", LinkFixtures.TargetUrl, null, "Rule 1 \"app\" matched: every condition held."));
+        AnswerSimulation(cli, LinkFixtures.Simulate("app", "interstitial", LinkFixtures.TargetUrl, null, LinkFixtures.Step(1, "app", "matched", "conditions_met")));
 
         int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--preset", "iphone-safari");
 
@@ -242,7 +243,7 @@ public sealed class LinkTestCommandTests
     {
         using CliHarness cli = new();
         await ToolTestSupport.SignInWithLinkAsync(cli);
-        AnswerSimulation(cli, LinkFixtures.Simulate("default", "blocked", null, null, "Rule 1 \"default\" is the default rule, so it matches every client."));
+        AnswerSimulation(cli, LinkFixtures.Simulate("default", "blocked", null, null, LinkFixtures.Step(1, "default", "matched", "default_rule")));
 
         int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--preset", "desktop");
 
@@ -263,9 +264,9 @@ public sealed class LinkTestCommandTests
                 "web",
                 LinkFixtures.TargetUrl,
                 null,
-                "Rule 1 \"ios\" did not match: the client is android and the rule requires ios.",
-                "Rule 2 \"android-sk\" did not match: the client is in sk and the rule requires SK, CZ.",
-                "Rule 3 \"default\" is the default rule, so it matches every client."));
+                LinkFixtures.Step(1, "ios", "not_matched", "platform", "The client is android and the rule requires ios."),
+                LinkFixtures.Step(2, "android-sk", "not_matched", "country", "The country of the client is SK and the rule requires SK, CZ."),
+                LinkFixtures.Step(3, "default", "matched", "default_rule")));
 
         int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--platform", "android", "--country", "SK", "--channel", "crawler");
 
@@ -274,6 +275,65 @@ public sealed class LinkTestCommandTests
         Assert.Contains("! The server's trace disagrees with its decision; the decision (rule 2) is what the edge does.", cli.StderrLines);
         Assert.Equal("2 \"android-sk\"", cli.DetailValue("Rule"));
         Assert.DoesNotContain(cli.StdoutLines, line => line.Contains("needs a country", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_link_without_rules_says_so_in_place_of_the_trace()
+    {
+        using CliHarness cli = new();
+        await ToolTestSupport.SignInWithLinkAsync(cli, link => link["routing_rules"] = new JsonArray());
+        AnswerSimulation(cli, LinkFixtures.Simulate(matchedRuleId: null, "not_found", url: null));
+
+        int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--preset", "desktop");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal("not found (404)", cli.DetailValue("Result"));
+        Assert.Equal("none", cli.DetailValue("Rule"));
+        int heading = Array.IndexOf(cli.StdoutLines, "Trace");
+        Assert.Equal("  This link has no routing rules, so it answers 404.", cli.StdoutLines[heading + 1]);
+        Assert.Empty(cli.StderrLines);
+    }
+
+    [Fact]
+    public async Task When_no_rule_matches_no_rule_is_named()
+    {
+        using CliHarness cli = new();
+        await ToolTestSupport.SignInWithLinkAsync(cli, link => (link["routing_rules"] as JsonArray)?[0]?["when"] = new JsonObject());
+        AnswerSimulation(
+            cli,
+            LinkFixtures.Simulate(
+                matchedRuleId: null,
+                "not_found",
+                url: null,
+                storeUrl: null,
+                LinkFixtures.Step(1, "default", "not_matched", "language", "The language of the client is unknown and the rule requires de.")));
+
+        int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--preset", "desktop", "--json");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        JsonNode? result = JsonNode.Parse(cli.Stdout)?["result"];
+        Assert.Equal("not_found", (string?)result?["decision"]);
+        Assert.Null(result?["matched_rule_id"]);
+        Assert.Equal("language", (string?)result?["trace"]?[0]?["reason"]);
+        Assert.Empty(cli.StderrLines);
+    }
+
+    [Fact]
+    public async Task The_sentences_of_an_older_server_are_not_shown_as_an_empty_trace()
+    {
+        // Until 1.0.0-a3, the trace was a list of sentences.
+        using CliHarness cli = new();
+        await ToolTestSupport.SignInWithLinkAsync(cli);
+        AnswerSimulation(
+            cli,
+            """{"matched_rule_id":"default","decision":"web","consent_mode":"full","trace":["Rule 1 \"default\" is the default rule, so it matches every client."]}""");
+
+        int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--preset", "desktop");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Empty(cli.Stdout);
+        Assert.EndsWith("with a response this version of the CLI cannot read.", cli.StderrLines[0], StringComparison.Ordinal);
+        Assert.EndsWith("that the CLI matches the server version.", cli.StderrLines[1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -310,11 +370,14 @@ public sealed class LinkTestCommandTests
         Assert.Equal("android", (string?)document["request"]?["platform"]);
         Assert.Equal("default", (string?)document["result"]?["matched_rule_id"]);
         Assert.Equal(82, (int?)document["result"]?["ab_bucket"]);
+        Assert.Equal(
+            """[{"rule_number":1,"rule_id":"default","result":"matched","reason":"default_rule"}]""",
+            document["result"]?["trace"]?.ToJsonString());
         Assert.Contains(cli.StderrLines, line => line.StartsWith("! The link is archived", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task Csv_holds_one_record_per_trace_row()
+    public async Task Csv_holds_one_record_per_rule_with_the_values_of_the_api()
     {
         using CliHarness cli = new();
         await ToolTestSupport.SignInWithLinkAsync(cli, RoutedLink);
@@ -325,11 +388,9 @@ public sealed class LinkTestCommandTests
                 "store_android",
                 LinkFixtures.TargetUrl,
                 PlayStoreUrl,
-                "Rule 1 \"ios\" did not match: the client is android and the rule requires ios.",
-                "Rule 2 \"android-sk\" matched: every condition held.",
-                "A/B variant \"B\" was selected for bucket 82.",
-                "Rule 3 \"default\" was not evaluated because rule 2 had already matched.",
-                "A note."));
+                LinkFixtures.Step(1, "ios", "not_matched", "platform", "The client is android and the rule requires ios."),
+                LinkFixtures.Step(2, "android-sk", "matched", "conditions_met"),
+                LinkFixtures.Step(3, "default", "not_evaluated", "earlier_rule_matched")));
 
         int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--preset", "android-chrome", "--country", "SK", "--output", "csv");
 
@@ -337,11 +398,10 @@ public sealed class LinkTestCommandTests
         Assert.Equal(
             new[]
             {
-                "rule_number,rule_id,result,reason",
-                "1,ios,no_match,the client is android and the rule requires ios",
-                "2,android-sk,matched,every condition held; A/B variant B (bucket 82)",
-                "3,default,skipped,rule 2 had already matched",
-                ",,note,A note.",
+                "rule_number,rule_id,result,reason,detail",
+                "1,ios,not_matched,platform,The client is android and the rule requires ios.",
+                "2,android-sk,matched,conditions_met,",
+                "3,default,not_evaluated,earlier_rule_matched,",
             },
             cli.StdoutLines);
     }
@@ -391,7 +451,7 @@ public sealed class LinkTestCommandTests
                 "web",
                 LinkFixtures.TargetUrl,
                 null,
-                "Rule 1 \"default\" is the default rule, so it matches every client."));
+                LinkFixtures.Step(1, "default", "matched", "default_rule")));
 
     private static JsonObject SimulationBody(CliHarness cli)
     {

@@ -68,7 +68,7 @@ public sealed class LinkPresentation
             QrUrl = QrUrl(host, link.Slug),
             Title = link.Title,
             Description = link.Description,
-            TargetUrl = link.TargetUrl,
+            TargetUrl = string.IsNullOrWhiteSpace(link.TargetUrl) ? null : link.TargetUrl,
             DeeplinkPath = link.DeeplinkPath,
             RoutingRules = ControlJson.ReadRoutingRules(link.RoutingRules),
             Og = ControlJson.ReadOgMeta(link.OgMeta),

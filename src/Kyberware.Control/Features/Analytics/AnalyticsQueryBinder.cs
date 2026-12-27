@@ -193,7 +193,7 @@ public static class AnalyticsQueryBinder
             return null;
         }
 
-        if (!long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long parsed))
+        if (!LinkId.TryParse(text, out long parsed))
         {
             errors["link_id"] = ["The link identifier must be a 64 bit integer in decimal."];
             return null;

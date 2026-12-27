@@ -21,7 +21,7 @@ internal static class TemplateColumns
     /// <c>rules</c> is the number of routing rules, <c>tags</c> are joined with <c>;</c> and
     /// <c>created_at</c> is the server's instant in ISO 8601.
     /// </summary>
-    public static IReadOnlyList<Column<LinkTemplateResponse>> Csv { get; } =
+    public static IReadOnlyList<Column<CampaignResponse>> Csv { get; } =
     [
         new("id", template => Id(template)),
         new("name", template => template.Name),
@@ -37,7 +37,7 @@ internal static class TemplateColumns
     /// </summary>
     /// <param name="zone">The time zone the creation time is shown in.</param>
     /// <returns>The columns.</returns>
-    public static IReadOnlyList<Column<LinkTemplateResponse>> Table(TimeZoneInfo zone)
+    public static IReadOnlyList<Column<CampaignResponse>> Table(TimeZoneInfo zone)
     {
         ArgumentNullException.ThrowIfNull(zone);
 
@@ -55,7 +55,7 @@ internal static class TemplateColumns
     /// <summary>The id of a template as the commands show it.</summary>
     /// <param name="template">The template.</param>
     /// <returns>The id in the <c>D</c> format, for example <c>0193a7c2-0000-7000-8000-00000000c001</c>.</returns>
-    public static string Id(LinkTemplateResponse template)
+    public static string Id(CampaignResponse template)
     {
         ArgumentNullException.ThrowIfNull(template);
         return template.Id.ToString("D", CultureInfo.InvariantCulture);
@@ -64,7 +64,7 @@ internal static class TemplateColumns
     /// <summary>The number of routing rules for a table.</summary>
     /// <param name="template">The template.</param>
     /// <returns>The count, or <see langword="null"/> (shown as <c>-</c>) when there are none.</returns>
-    public static string? RuleCount(LinkTemplateResponse template)
+    public static string? RuleCount(CampaignResponse template)
     {
         ArgumentNullException.ThrowIfNull(template);
 

@@ -228,7 +228,7 @@ internal static class RuleAddCommand
 
                 return new UpdateLinkRequest
                 {
-                    RoutingRules = applied.Rules,
+                    RoutingRules = Change.To<IReadOnlyList<RoutingRule>?>(applied.Rules),
                     ChangeNote = note ?? "Rule \"" + applied.Id + "\" added through the CLI.",
                 };
             },

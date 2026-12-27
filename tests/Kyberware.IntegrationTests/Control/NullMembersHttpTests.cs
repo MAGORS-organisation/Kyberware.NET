@@ -6,7 +6,11 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Attribution;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Crypto;
+
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -29,7 +33,7 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
     [RequiresDockerFact]
     public async Task NullForAMember_IsTheSameAsAnAbsentMember_OrIsRefusedWithItsName()
     {
-        Guid tenantId = await TestSeed.TenantAsync(Database, "null-members", cancellationToken: Ct);
+        Guid tenantId = await TestSeed.TenantAsync(Database, "null-members", "full", Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("null-members"), cancellationToken: Ct);
         _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "simulated", "https://example.com/", linkId: 6000, cancellationToken: Ct);
         KyberwareTestHost<KyberwareControlOptions> host = StartControl(settings =>
@@ -40,6 +44,7 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
         });
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
         using HttpClient client = host.CreateDirectClient();
+        string clickId = host.Services.GetRequiredService<IClickIdCodec>().New(DateTimeOffset.UtcNow);
         List<string> different = [];
         int request = 0;
 
@@ -54,11 +59,12 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
                 typeof(CreateLinkRequest),
                 $$"""{"domain_id": "{{domainId}}", "target_url": "https://example.com/", "routing_rules": {{WebRule}}}"""),
             ("/api/v1/links/6000/simulate", typeof(SimulateRequest), "{}"),
-            ("/api/v1/links/templates", typeof(LinkTemplateRequest), """{"name": "null #"}"""),
+            ("/api/v1/campaigns", typeof(CreateCampaignRequest), """{"name": "null #"}"""),
             ("/api/v1/domains", typeof(CreateDomainRequest), """{"host": "null-#.kyberware.test"}"""),
             ("/api/v1/apps", typeof(CreateAppRequest), """{"platform": "android", "bundle_id": "test.null#"}"""),
             ("/api/v1/tenants", typeof(CreateTenantRequest), """{"slug": "null-#", "name": "Null"}"""),
             ("/api/v1/api-keys", typeof(CreateApiKeyRequest), """{"name": "Null", "role": "viewer"}"""),
+            ("/api/v1/claim-codes", typeof(IssueClaimCodeRequest), $$"""{"click_id": "{{clickId}}"}"""),
             ("/api/v1/webhooks", typeof(CreateWebhookRequest), """{"url": "https://127.0.0.1/#", "event_types": ["link.created"]}"""),
         ])
         {
@@ -109,20 +115,20 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
         Guid tenantId = await TestSeed.TenantAsync(Database, "null-utm", cancellationToken: Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("null-utm"), cancellationToken: Ct);
         _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "changed", "https://example.com/", linkId: 6000, cancellationToken: Ct);
-        Guid templateId = await Sql.ScalarAsync<Guid>(
+        Guid campaignId = await Sql.ScalarAsync<Guid>(
             Database.DataSource, "INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Changed') RETURNING id", [tenantId], Ct);
         KyberwareTestHost<KyberwareControlOptions> host = StartControl();
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
         using HttpClient client = host.CreateDirectClient();
         string link = $$"""{"domain_id": "{{domainId}}", "target_url": "https://example.com/", {{utm}}}""";
-        string template = $$"""{"name": "Null", {{utm}}}""";
+        string campaign = $$"""{"name": "Null", {{utm}}}""";
 
         using HttpResponseMessage newLink = await key.PostRawAsync(client, "/api/v1/links", link, Ct);
         using HttpResponseMessage changedLink = await key.PatchRawAsync(client, "/api/v1/links/6000", $$"""{{{utm}}}""", Ct);
-        using HttpResponseMessage newTemplate = await key.PostRawAsync(client, "/api/v1/links/templates", template, Ct);
-        using HttpResponseMessage changedTemplate = await key.PatchRawAsync(client, "/api/v1/links/templates/" + templateId.ToString(), template, Ct);
+        using HttpResponseMessage newCampaign = await key.PostRawAsync(client, "/api/v1/campaigns", campaign, Ct);
+        using HttpResponseMessage changedCampaign = await key.PatchRawAsync(client, "/api/v1/campaigns/" + campaignId.ToString(), campaign, Ct);
 
-        foreach (HttpResponseMessage response in (HttpResponseMessage[])[newLink, changedLink, newTemplate, changedTemplate])
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[newLink, changedLink, newCampaign, changedCampaign])
         {
             string answer = await response.Content.ReadAsStringAsync(Ct);
 
@@ -144,20 +150,20 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
     [InlineData(
         """ "routing_rules": [{"id": "a", "when": {"ab": [{"variant": null, "percent": 50}]}, "then": {"action": "block"}}] """,
         "routing_rules[0].when.ab[0].variant")]
-    public async Task NullInsideATemplate_IsRefusedWithItsName(string members, params string[] names)
+    public async Task NullInsideACampaign_IsRefusedWithItsName(string members, params string[] names)
     {
-        // A short link refuses these values too. A template is not checked so strictly, but each answer has what it stores.
-        // Without a member that a rule needs, nobody could read the template again.
-        Guid tenantId = await TestSeed.TenantAsync(Database, "null-template", cancellationToken: Ct);
-        Guid templateId = await Sql.ScalarAsync<Guid>(
+        // A short link refuses these values too. A campaign is not checked so strictly, but each answer has what it stores.
+        // Without a member that a rule needs, nobody could read the campaign again.
+        Guid tenantId = await TestSeed.TenantAsync(Database, "null-campaign", cancellationToken: Ct);
+        Guid campaignId = await Sql.ScalarAsync<Guid>(
             Database.DataSource, "INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Changed') RETURNING id", [tenantId], Ct);
         KyberwareTestHost<KyberwareControlOptions> host = StartControl();
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
         using HttpClient client = host.CreateDirectClient();
-        string template = $$"""{"name": "Null", "target_url": "https://example.com/", {{members}}}""";
+        string campaign = $$"""{"name": "Null", "target_url": "https://example.com/", {{members}}}""";
 
-        using HttpResponseMessage created = await key.PostRawAsync(client, "/api/v1/links/templates", template, Ct);
-        using HttpResponseMessage changed = await key.PatchRawAsync(client, "/api/v1/links/templates/" + templateId.ToString(), template, Ct);
+        using HttpResponseMessage created = await key.PostRawAsync(client, "/api/v1/campaigns", campaign, Ct);
+        using HttpResponseMessage changed = await key.PatchRawAsync(client, "/api/v1/campaigns/" + campaignId.ToString(), campaign, Ct);
 
         foreach (HttpResponseMessage response in (HttpResponseMessage[])[created, changed])
         {
@@ -183,7 +189,7 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
             TestRules.IosAppOrStore("https://apps.apple.com/app/id1", "/promo"), utmJson: utm, linkId: 6000, cancellationToken: Ct);
         Guid installId = await TestSeed.InstallAsync(Database, tenantId, appId, "stored", "ios", Ct);
         _ = await TestSeed.AttributionAsync(Database, tenantId, installId, clickId: null, linkId: 6000, cancellationToken: Ct);
-        Guid templateId = await Sql.ScalarAsync<Guid>(
+        Guid campaignId = await Sql.ScalarAsync<Guid>(
             Database.DataSource,
             "INSERT INTO campaigns (tenant_id, name, utm) VALUES ($1, 'Stored', $2::jsonb) RETURNING id",
             [tenantId, $$"""{"utm": {{utm}}, "routing_rules": [null], "tags": ["a", null]}"""],
@@ -194,11 +200,11 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
         using HttpClient client = host.CreateDirectClient();
 
         using HttpResponseMessage link = await key.GetAsync(client, "/api/v1/links/6000", Ct);
-        using HttpResponseMessage template = await key.GetAsync(client, "/api/v1/links/templates/" + templateId.ToString(), Ct);
-        using HttpResponseMessage fromTemplate = await key.PostRawAsync(
+        using HttpResponseMessage campaign = await key.GetAsync(client, "/api/v1/campaigns/" + campaignId.ToString(), Ct);
+        using HttpResponseMessage fromCampaign = await key.PostRawAsync(
             client,
             "/api/v1/links",
-            $$"""{"domain_id": "{{domainId}}", "target_url": "https://example.com/", "campaign_id": "{{templateId}}"}""",
+            $$"""{"domain_id": "{{domainId}}", "target_url": "https://example.com/", "campaign_id": "{{campaignId}}"}""",
             Ct);
         using HttpResponseMessage simulated = await key.PostRawAsync(
             client, "/api/v1/links/6000/simulate", """{"platform": "desktop"}""", Ct);
@@ -214,12 +220,12 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
             Ct);
 
         foreach ((HttpResponseMessage response, string member) in ((HttpResponseMessage, string)[])
-            [(link, "utm"), (template, "utm"), (fromTemplate, "utm"), (resolved, "params"), (opened, "params")])
+            [(link, "utm"), (campaign, "utm"), (fromCampaign, "utm"), (resolved, "params"), (opened, "params")])
         {
             Assert.Equal("""{"utm_medium":"email"}""", (await ReadAsync(response))[member]?.ToJsonString());
         }
 
-        JsonNode stored = await ReadAsync(template);
+        JsonNode stored = await ReadAsync(campaign);
         Assert.Equal("[]", stored["routing_rules"]?.ToJsonString());
         Assert.Equal("""["a"]""", stored["tags"]?.ToJsonString());
 

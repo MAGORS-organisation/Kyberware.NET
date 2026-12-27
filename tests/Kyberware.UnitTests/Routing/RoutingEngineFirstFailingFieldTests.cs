@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Routing;
 using Xunit;
@@ -31,7 +32,7 @@ public sealed class RoutingEngineFirstFailingFieldTests
     public void FirstFailingField_EveryFieldHolds_ReturnsNoneAndTheVariant()
     {
         RuleConditionField failed = RoutingEngine.FirstFailingField(
-            BrokenFrom(null), Client, TestClients.Now, Bucket, out string? variant);
+            Scoped(BrokenFrom(null)), Client, TestClients.Now, Bucket, out string? variant);
 
         Assert.Equal(RuleConditionField.None, failed);
         Assert.Equal("a", variant);
@@ -47,19 +48,20 @@ public sealed class RoutingEngineFirstFailingFieldTests
     [InlineData(RuleConditionField.AppVersion)]
     [InlineData(RuleConditionField.TimeWindow)]
     [InlineData(RuleConditionField.Ab)]
+    [InlineData(RuleConditionField.Unknown)]
     public void FirstFailingField_ThisFieldAndEveryLaterOneFail_NamesThisField(RuleConditionField first)
     {
-        RuleCondition when = BrokenFrom(first);
+        RoutingRule rule = Scoped(BrokenFrom(first));
 
         RuleConditionField failed = RoutingEngine.FirstFailingField(
-            when, Client, TestClients.Now, Bucket, out string? variant);
+            rule, Client, TestClients.Now, Bucket, out string? variant);
 
         Assert.Equal(first, failed);
         Assert.Null(variant);
 
         // The engine agrees: the rule loses and the default rule wins.
         RoutingDecision decision = Engine.Evaluate(
-            [TestClients.Rule("scoped", when, TestClients.Web("https://scoped.example.com/")), TestClients.DefaultRule()],
+            [rule, TestClients.DefaultRule()],
             Client,
             TestClients.FullConsent,
             ClickId);
@@ -82,7 +84,7 @@ public sealed class RoutingEngineFirstFailingFieldTests
         RuleConditionField expected)
     {
         RuleConditionField failed = RoutingEngine.FirstFailingField(
-            new RuleCondition { Language = ruleValues },
+            Scoped(new RuleCondition { Language = ruleValues }),
             TestClients.Client(language: clientLanguage),
             TestClients.Now,
             Bucket,
@@ -97,8 +99,17 @@ public sealed class RoutingEngineFirstFailingFieldTests
         Assert.Throws<ArgumentNullException>(
             () => RoutingEngine.FirstFailingField(null!, Client, TestClients.Now, Bucket, out _));
         Assert.Throws<ArgumentNullException>(
-            () => RoutingEngine.FirstFailingField(new RuleCondition(), null!, TestClients.Now, Bucket, out _));
+            () => RoutingEngine.FirstFailingField(TestClients.DefaultRule(), null!, TestClients.Now, Bucket, out _));
     }
+
+    [Fact]
+    public void FirstFailingField_TheDefaultRule_HasNone() =>
+        Assert.Equal(
+            RuleConditionField.None,
+            RoutingEngine.FirstFailingField(TestClients.DefaultRule(), Client, TestClients.Now, Bucket, out _));
+
+    private static RoutingRule Scoped(RuleCondition when) =>
+        TestClients.Rule("scoped", when, TestClients.Web("https://scoped.example.com/"));
 
     /// <summary>
     /// A condition on every field that <see cref="Client"/> satisfies, except that <paramref name="first"/>
@@ -127,6 +138,9 @@ public sealed class RoutingEngineFirstFailingFieldTests
             Ab = Broken(RuleConditionField.Ab)
                 ? [new AbVariant { Variant = "a", Percent = 50 }]
                 : [new AbVariant { Variant = "a", Percent = 100 }],
+            Unknown = Broken(RuleConditionField.Unknown)
+                ? new(StringComparer.Ordinal) { ["weather"] = JsonElement.Parse("[\"rain\"]") }
+                : null,
         };
     }
 }

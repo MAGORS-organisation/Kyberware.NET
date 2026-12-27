@@ -77,7 +77,7 @@ public static class ManageApps
     /// <param name="request">The application to register.</param>
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="apps">Application storage.</param>
-    /// <param name="pairings">Writes the domain pairings.</param>
+    /// <param name="pairings">Checks and writes the domain pairings.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached association files of the paired hosts.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -119,6 +119,14 @@ public static class ManageApps
         {
             errors["bundle_id"] = ["A bundle identifier or package name is required."];
         }
+        else if (platform == IosPlatform && !AppIdentifiers.IsIosBundleId(request.BundleId.Trim()))
+        {
+            errors["bundle_id"] = [AppIdentifiers.IosBundleIdRule];
+        }
+        else if (platform == AndroidPlatform && !AppIdentifiers.IsAndroidPackageName(request.BundleId.Trim()))
+        {
+            errors["bundle_id"] = [AppIdentifiers.AndroidPackageNameRule];
+        }
 
         if (platform == IosPlatform && string.IsNullOrWhiteSpace(request.TeamId))
         {
@@ -130,12 +138,14 @@ public static class ManageApps
             ];
         }
 
-        List<string> fingerprints = NormalizeFingerprints(request.CertFingerprints, errors);
-        List<string> playSigningFingerprints = request.PlaySigningFingerprints is null
-            ? []
-            : NormalizeFingerprints(request.PlaySigningFingerprints, errors);
+        ValidateAppleIdentifiers(platform, request.TeamId, request.AppClipBundleId, errors);
+
+        List<string> fingerprints = NormalizeFingerprints("cert_fingerprints", request.CertFingerprints, errors);
+        List<string> playSigningFingerprints =
+            NormalizeFingerprints("play_signing_fingerprints", request.PlaySigningFingerprints ?? [], errors);
 
         ValidateStoreUrl(request.StoreUrl, errors);
+        await pairings.ValidateAsync(request.DomainIds, errors, cancellationToken);
 
         if (errors.Count > 0)
         {
@@ -147,13 +157,12 @@ public static class ManageApps
             TenantId = caller.TenantId,
             Platform = platform,
             BundleId = request.BundleId.Trim(),
-            TeamId = Trim(request.TeamId),
+            TeamId = Trim(request.TeamId)?.ToUpperInvariant(),
             CertFingerprints = fingerprints,
             PlaySigningFingerprints = playSigningFingerprints,
             StoreId = Trim(request.StoreId),
             StoreUrl = Trim(request.StoreUrl),
             CustomScheme = Trim(request.CustomScheme)?.ToLowerInvariant(),
-            MinAppVersion = Trim(request.MinAppVersion),
             AppClipBundleId = Trim(request.AppClipBundleId),
         };
 
@@ -194,7 +203,7 @@ public static class ManageApps
     /// <param name="request">The fields to change.</param>
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="apps">Application storage.</param>
-    /// <param name="pairings">Writes the domain pairings.</param>
+    /// <param name="pairings">Checks and writes the domain pairings.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached association files of the paired hosts.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -226,20 +235,12 @@ public static class ManageApps
         }
 
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+        List<string> fingerprints = NormalizeFingerprints("cert_fingerprints", request.CertFingerprints.Value ?? [], errors);
+        List<string> playSigningFingerprints =
+            NormalizeFingerprints("play_signing_fingerprints", request.PlaySigningFingerprints.Value ?? [], errors);
 
-        if (request.CertFingerprints is not null)
-        {
-            app.CertFingerprints = NormalizeFingerprints(request.CertFingerprints, errors);
-        }
-
-        if (request.PlaySigningFingerprints is not null)
-        {
-            app.PlaySigningFingerprints =
-                NormalizeFingerprints(request.PlaySigningFingerprints, errors);
-        }
-
-        if (request.TeamId is not null
-            && string.IsNullOrWhiteSpace(request.TeamId)
+        if (request.TeamId.IsGiven
+            && string.IsNullOrWhiteSpace(request.TeamId.Value)
             && string.Equals(app.Platform, IosPlatform, StringComparison.OrdinalIgnoreCase))
         {
             // The same rule as on creation. An iOS app without a team identifier is left out of the
@@ -250,44 +251,59 @@ public static class ManageApps
             ];
         }
 
-        ValidateStoreUrl(request.StoreUrl, errors);
+        ValidateAppleIdentifiers(app.Platform, request.TeamId.Value, request.AppClipBundleId.Value, errors);
+
+        ValidateStoreUrl(request.StoreUrl.Value, errors);
+        await pairings.ValidateAsync(request.DomainIds.Value ?? [], errors, cancellationToken);
 
         if (errors.Count > 0)
         {
             return KyberwareProblem.Validation(errors, "The application cannot be changed as described.");
         }
 
-        app.TeamId = request.TeamId is null ? app.TeamId : Trim(request.TeamId);
-        app.StoreId = request.StoreId is null ? app.StoreId : Trim(request.StoreId);
-        app.StoreUrl = request.StoreUrl is null ? app.StoreUrl : Trim(request.StoreUrl);
-        app.CustomScheme = request.CustomScheme is null
-            ? app.CustomScheme
-            : Trim(request.CustomScheme)?.ToLowerInvariant();
-        app.MinAppVersion = request.MinAppVersion is null ? app.MinAppVersion : Trim(request.MinAppVersion);
-        app.AppClipBundleId = request.AppClipBundleId is null
-            ? app.AppClipBundleId
-            : Trim(request.AppClipBundleId);
+        IReadOnlyList<Guid> previouslyAttached = [];
+        IReadOnlyList<Guid> attached = [];
 
-        (IReadOnlyList<Guid> previouslyAttached, IReadOnlyList<Guid> attached) = await audit.RecordAsync(
+        app = await audit.RecordAsync(
             async token =>
             {
-                await apps.UpdateAsync(app, token);
+                AppEntity? changed = await apps.ChangeAsync(id, Apply, token);
 
                 // Read before the replacement: a host the application is being detached from has to
                 // drop its cached association file too, or it keeps advertising the app until the
                 // entry expires.
-                IReadOnlyList<Guid> before = await pairings.ForAppAsync(app.Id, token);
+                previouslyAttached = await pairings.ForAppAsync(id, token);
+                attached = changed is not null && request.DomainIds.IsGiven
+                    ? await pairings.ReplaceAsync(id, request.DomainIds.Value ?? [], token)
+                    : previouslyAttached;
 
-                return (before, request.DomainIds is null
-                    ? before
-                    : await pairings.ReplaceAsync(app.Id, request.DomainIds, token));
+                return changed;
             },
-            _ => Describe(caller, AuditActions.AppUpdated, app),
+            changed => changed is null
+                ? null
+                : Describe(caller, AuditActions.AppUpdated, changed, new() { ["fields"] = AdministrativeAudit.Fields(request) }),
             cancellationToken);
+
+        if (app is null)
+        {
+            return KyberwareProblem.NotFound("There is no application with that identifier.");
+        }
 
         await InvalidatePairedHostsAsync(pairings, cache, [.. attached.Union(previouslyAttached)]);
 
         return TypedResults.Ok(Project(app, attached, PlaySigningWarnings(app)));
+
+        void Apply(AppEntity stored)
+        {
+            stored.TeamId = request.TeamId.IsGiven ? Trim(request.TeamId.Value)?.ToUpperInvariant() : stored.TeamId;
+            stored.CertFingerprints = request.CertFingerprints.IsGiven ? fingerprints : stored.CertFingerprints;
+            stored.PlaySigningFingerprints =
+                request.PlaySigningFingerprints.IsGiven ? playSigningFingerprints : stored.PlaySigningFingerprints;
+            stored.StoreId = Trim(request.StoreId.Or(stored.StoreId));
+            stored.StoreUrl = Trim(request.StoreUrl.Or(stored.StoreUrl));
+            stored.CustomScheme = Trim(request.CustomScheme.Or(stored.CustomScheme))?.ToLowerInvariant();
+            stored.AppClipBundleId = Trim(request.AppClipBundleId.Or(stored.AppClipBundleId));
+        }
     }
 
     /// <summary>Removes an application.</summary>
@@ -344,14 +360,19 @@ public static class ManageApps
     /// <param name="caller">The authenticated caller.</param>
     /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
     /// <param name="app">The stored row.</param>
+    /// <param name="details">What else the entry has.</param>
     /// <returns>The entry.</returns>
-    private static AuditLogEntry Describe(KyberwareCaller caller, string action, AppEntity app) =>
+    private static AuditLogEntry Describe(
+        KyberwareCaller caller,
+        string action,
+        AppEntity app,
+        Dictionary<string, string>? details = null) =>
         AdministrativeAudit.Entry(
             caller,
             action,
             AuditActions.AppSubject,
             app.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
+            new Dictionary<string, string>(details ?? [], StringComparer.Ordinal)
             {
                 ["platform"] = app.Platform,
                 ["bundle_id"] = app.BundleId,
@@ -464,35 +485,38 @@ public static class ManageApps
     /// <summary>
     /// Normalizes SHA-256 certificate fingerprints to the colon separated uppercase hex form.
     /// </summary>
+    /// <param name="member">The name of the list, for an error.</param>
     /// <param name="fingerprints">The values supplied.</param>
     /// <param name="errors">Field errors collected so far.</param>
     /// <returns>The normalized fingerprints.</returns>
     /// <remarks>
+    /// <para>
     /// Google prints the fingerprint with colons and Java prints it without, and an operator will
     /// paste whichever they have in front of them. Both forms are accepted and stored in one shape,
     /// so a comparison against the published association file never fails on punctuation.
+    /// </para>
+    /// <para>
+    /// An empty place is an error too. If it were left out, a change with only an empty place would
+    /// remove each fingerprint, and the association file of the application with them.
+    /// </para>
     /// </remarks>
     private static List<string> NormalizeFingerprints(
+        string member,
         IReadOnlyList<string> fingerprints,
         Dictionary<string, string[]> errors)
     {
         List<string> normalized = new(fingerprints.Count);
 
-        foreach (string raw in fingerprints)
+        foreach (string? raw in fingerprints)
         {
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                continue;
-            }
-
-            string hex = raw.Replace(":", string.Empty, StringComparison.Ordinal)
+            string hex = (raw ?? string.Empty).Replace(":", string.Empty, StringComparison.Ordinal)
                 .Replace(" ", string.Empty, StringComparison.Ordinal)
                 .Trim()
                 .ToUpperInvariant();
 
             if (hex.Length != 64 || !IsHex(hex))
             {
-                errors["cert_fingerprints"] =
+                errors[member] =
                 [
                     "A signing certificate fingerprint is the SHA-256 digest: 64 hexadecimal "
                     + "characters, with or without colons.",
@@ -542,6 +566,33 @@ public static class ManageApps
     /// <returns>The trimmed value, or <see langword="null"/>.</returns>
     private static string? Trim(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>Checks the identifiers that the association file of an iOS application has, apart from its bundle identifier.</summary>
+    /// <param name="platform">The platform. Nobody reads these identifiers for an Android application.</param>
+    /// <param name="teamId">The team identifier of the request, if any.</param>
+    /// <param name="appClipBundleId">The App Clip bundle identifier of the request, if any.</param>
+    /// <param name="errors">Field errors collected so far.</param>
+    private static void ValidateAppleIdentifiers(
+        string platform,
+        string? teamId,
+        string? appClipBundleId,
+        Dictionary<string, string[]> errors)
+    {
+        if (!string.Equals(platform, IosPlatform, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (Trim(teamId) is { } team && !AppIdentifiers.IsTeamId(team))
+        {
+            errors["team_id"] = [AppIdentifiers.TeamIdRule];
+        }
+
+        if (Trim(appClipBundleId) is { } clip && !AppIdentifiers.IsIosBundleId(clip))
+        {
+            errors["app_clip_bundle_id"] = [AppIdentifiers.IosBundleIdRule];
+        }
+    }
 
     /// <summary>
     /// Holds an application's store URL to the syntax rules of a link target.

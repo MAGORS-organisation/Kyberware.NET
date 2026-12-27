@@ -180,8 +180,8 @@ internal static class StatsSummaryCommand
 
     /// <summary>
     /// The notes on how the numbers were counted, in every format: counted in whole UTC days, an old period too short
-    /// for days, an empty comparison period, the reach of <c>--country</c> and <c>--platform</c>, and a filter that
-    /// matched no click.
+    /// for days, an empty comparison period, what <c>--country</c>, <c>--link</c> and <c>--template</c> can miss in an
+    /// old period, and a filter that matched no click.
     /// </summary>
     /// <param name="output">The output writer.</param>
     /// <param name="plan">The plan of the period.</param>
@@ -223,9 +223,9 @@ internal static class StatsSummaryCommand
             output.Warning(StatsNotices.CountryOldClicks);
         }
 
-        if (filter.Platform is not null && filter.Country is null && inDays)
+        if ((filter.LinkId is not null || filter.CampaignId is not null) && inDays)
         {
-            output.Warning(StatsNotices.PlatformConversions);
+            output.Warning(StatsNotices.LinkOldConversions);
         }
 
         if (StatsNotices.ConsentFilter(filter, totals.Clicks) is { } consent)
@@ -237,7 +237,7 @@ internal static class StatsSummaryCommand
     /// <summary>
     /// The lines of the table that explain the numbers: what the changes compare with, an unfinished period, an
     /// empty period, the attribution quality in one sentence, and what <c>--link</c> and <c>--template</c> do to
-    /// installs.
+    /// installs and conversions.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="parse">The parsed command line.</param>
@@ -284,12 +284,12 @@ internal static class StatsSummaryCommand
 
         if (filter.LinkId is not null)
         {
-            output.Info(StatsNotices.LinkInstalls);
+            output.Info(StatsNotices.LinkAttribution);
         }
 
         if (filter.CampaignId is not null)
         {
-            output.Info(StatsNotices.TemplateInstalls);
+            output.Info(StatsNotices.TemplateAttribution);
         }
     }
 
@@ -305,11 +305,11 @@ internal static class StatsSummaryCommand
     {
         long total = rows.Sum(row => row.Clicks);
         int named = rows.Count > ChannelRows ? ChannelRows - 1 : rows.Count;
-        List<(string Label, long Clicks, long Installs, decimal? Value)> shown = [];
+        List<(string Label, long Clicks, long Installs, IReadOnlyList<CurrencyAmount> Values)> shown = [];
         for (int i = 0; i < named; i++)
         {
             BreakdownRow row = rows[i];
-            shown.Add((TerminalText.Reveal(StatsDimension.Channel.StaticLabel(row.Key)), row.Clicks, row.Installs, row.Value));
+            shown.Add((TerminalText.Reveal(StatsDimension.Channel.StaticLabel(row.Key)), row.Clicks, row.Installs, row.Values));
         }
 
         if (rows.Count > named)
@@ -322,7 +322,7 @@ internal static class StatsSummaryCommand
                 installs += rows[i].Installs;
             }
 
-            shown.Add((StatsNotices.OtherChannels(rows.Count - named), clicks, installs, null));
+            shown.Add((StatsNotices.OtherChannels(rows.Count - named), clicks, installs, []));
         }
 
         long largest = shown.Max(row => row.Clicks);
@@ -333,7 +333,7 @@ internal static class StatsSummaryCommand
                 row.Clicks,
                 StatsFormat.ShareCell(StatsFormat.Relative(row.Clicks, largest), StatsFormat.Share(row.Clicks, total), glyphs),
                 row.Installs,
-                row.Value)),
+                row.Values)),
         ];
     }
 }

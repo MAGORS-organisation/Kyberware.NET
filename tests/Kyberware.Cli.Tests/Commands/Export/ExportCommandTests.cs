@@ -20,8 +20,8 @@ public sealed class ExportCommandTests
 
     private const string NotInTheArchive =
         "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users, signing keys,"
-        + " quarantined links, revoked API keys, SDK events (conversions and other app events), webhook delivery history, link"
-        + " version history and the pairings of apps with domains.";
+        + " quarantined links, revoked API keys, SDK events (conversions and other app events), webhook delivery history and"
+        + " link version history.";
 
     private const string RawClicks =
         "· The raw clicks are not in it either; `kyberware stats export` saves reports of them as CSV.";
@@ -95,7 +95,7 @@ public sealed class ExportCommandTests
         Assert.Equal(target, (string?)result["file"]);
         Assert.Equal((long)body.Length, (long)result["bytes"]!);
         JsonNode manifest = result["manifest"]!;
-        Assert.Equal("1.0", (string?)manifest["schema_version"]);
+        Assert.Equal("2.0", (string?)manifest["schema_version"]);
         Assert.Equal(ExportArchives.TenantId, (string?)manifest["tenant_id"]);
         Assert.Equal("acme", (string?)manifest["tenant_slug"]);
         Assert.Equal("Kyberware", (string?)manifest["producer"]);
@@ -346,11 +346,11 @@ public sealed class ExportCommandTests
     }
 
     [Fact]
-    public async Task Another_export_layout_is_saved_with_a_warning_and_without_the_gaps_of_layout_1_0()
+    public async Task Another_export_layout_is_saved_with_a_warning_and_without_the_gaps_of_layout_2_0()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        byte[] body = ExportArchives.Server(schemaVersion: "2.0");
+        byte[] body = ExportArchives.Server(schemaVersion: "3.0");
         cli.AnswerDownload(ExportArchives.ExportPath, body, ZipMediaType, ExportArchives.SuggestedName);
         string folder = Folder(cli);
 
@@ -358,7 +358,7 @@ public sealed class ExportCommandTests
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(
-            ["! The archive uses export layout 2.0; this CLI knows layout 1.0. Its row counts were checked all the same."],
+            ["! The archive uses export layout 3.0; this CLI knows layout 2.0. Its row counts were checked all the same."],
             cli.StderrLines);
         Assert.Equal(
             [
@@ -385,8 +385,8 @@ public sealed class ExportCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Contains(
             "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users, signing keys,"
-                + " SDK events (conversions and other app events), quarantined links, revoked API keys, webhook delivery history, link"
-                + " version history and the pairings of apps with domains.",
+                + " SDK events (conversions and other app events), quarantined links, revoked API keys, webhook delivery history and"
+                + " link version history.",
             cli.StdoutLines);
     }
 

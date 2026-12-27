@@ -46,8 +46,8 @@ public sealed class WatchViewBuilderTests
     [InlineData("link-id", "Last minute · link 7319422148110589953 · bots excluded")]
     [InlineData("template", "Last minute · template Autumn sale · bots excluded")]
     [InlineData("country", "Last minute · country SK (clicks only) · bots excluded")]
-    [InlineData("platform", "Last minute · platform ios (not conversions) · bots excluded")]
-    [InlineData("all", "Last minute · link go.example.com/autumn · template Autumn sale · country SK (clicks only) · platform ios (not conversions) · bots excluded")]
+    [InlineData("platform", "Last minute · platform ios · bots excluded")]
+    [InlineData("all", "Last minute · link go.example.com/autumn · template Autumn sale · country SK (clicks only) · platform ios · bots excluded")]
     public void The_subtitle_words_each_filter_as_stats_does(string filter, string expected)
     {
         Guid campaign = Guid.Parse("0193a7c2-0000-7000-8000-00000000c001");

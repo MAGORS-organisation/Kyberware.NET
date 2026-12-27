@@ -161,7 +161,7 @@ public sealed class CrossTenantAccessTests
         // To run it, point the three variables at a deployment seeded with two tenants:
         //   KYBERWARE_TEST_CONTROL_URL=https://localhost:8081
         //   KYBERWARE_TEST_TENANT_A_KEY=kyberware_<prefix>_<secret>
-        //   KYBERWARE_TEST_TENANT_B_RESOURCES=links:728…,domains:5d7…,apps:3b8…,webhooks:8a3…
+        //   KYBERWARE_TEST_TENANT_B_RESOURCES=links:728…,campaigns:019…,domains:5d7…,apps:3b8…,webhooks:8a3…
         string? baseUrl = Environment.GetEnvironmentVariable(BaseUrlVariable);
         string? key = Environment.GetEnvironmentVariable(TenantAKeyVariable);
         string? resources = Environment.GetEnvironmentVariable(TenantBResourcesVariable);

@@ -21,7 +21,7 @@ internal sealed class TemplateResolver
     private readonly bool _retryOnRateLimit;
 
     /// <summary>The template list once read.</summary>
-    private IReadOnlyList<LinkTemplateResponse>? _templates;
+    private IReadOnlyList<CampaignResponse>? _templates;
 
     /// <summary>Creates the resolver.</summary>
     /// <param name="api">The API client.</param>
@@ -39,12 +39,12 @@ internal sealed class TemplateResolver
     /// <summary>The templates, newest first; read once.</summary>
     /// <param name="cancellationToken">Cancels the requests.</param>
     /// <returns>The templates.</returns>
-    public async Task<IReadOnlyList<LinkTemplateResponse>> ListAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<CampaignResponse>> ListAsync(CancellationToken cancellationToken)
     {
         if (_templates is null)
         {
-            _templates = (await _api.GetListAsync<LinkTemplateResponse>(
-                LinkApi.Templates,
+            _templates = (await _api.GetListAsync<CampaignResponse>(
+                LinkApi.Campaigns,
                 null,
                 cancellationToken,
                 retryOnRateLimit: _retryOnRateLimit)).Items;
@@ -61,7 +61,7 @@ internal sealed class TemplateResolver
     /// No template has the id or name (exit code <see cref="ExitCodes.NotFound"/>), several have the
     /// name, or the reference is empty (exit code <see cref="ExitCodes.Usage"/>).
     /// </exception>
-    public async Task<LinkTemplateResponse> ResolveAsync(string reference, CancellationToken cancellationToken)
+    public async Task<CampaignResponse> ResolveAsync(string reference, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reference);
 
@@ -75,7 +75,7 @@ internal sealed class TemplateResolver
         {
             try
             {
-                return await _api.GetAsync<LinkTemplateResponse>(LinkApi.Template(id), null, cancellationToken, _retryOnRateLimit);
+                return await _api.GetAsync<CampaignResponse>(LinkApi.Campaign(id), null, cancellationToken, _retryOnRateLimit);
             }
             catch (KyberwareApiException ex) when (ex.IsNotFound)
             {
@@ -83,8 +83,8 @@ internal sealed class TemplateResolver
             }
         }
 
-        IReadOnlyList<LinkTemplateResponse> templates = await ListAsync(cancellationToken);
-        LinkTemplateResponse[] matches = templates
+        IReadOnlyList<CampaignResponse> templates = await ListAsync(cancellationToken);
+        CampaignResponse[] matches = templates
             .Where(template => string.Equals(template.Name.Trim(), text, StringComparison.OrdinalIgnoreCase))
             .ToArray();
 

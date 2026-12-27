@@ -65,12 +65,18 @@ internal sealed record WorkspaceChanges(string? Name, string? ConsentMode, strin
 
     /// <summary>The body of <c>PATCH /api/v1/tenants/{id}</c>; members that stay are left out of the JSON.</summary>
     /// <returns>The request.</returns>
-    public UpdateTenantRequest ToRequest() => new() { Name = Name, ConsentMode = ConsentMode, Status = Status };
+    public UpdateTenantRequest ToRequest() =>
+        new() { Name = Given(Name), ConsentMode = Given(ConsentMode), Status = Given(Status) };
 
     /// <summary>
     /// The body of <c>PATCH /api/v1/tenants/me</c>; members that stay are left out of the JSON. It has no status, which
     /// only the instance operator can change.
     /// </summary>
     /// <returns>The request.</returns>
-    public UpdateOwnTenantRequest ToOwnRequest() => new() { Name = Name, ConsentMode = ConsentMode };
+    public UpdateOwnTenantRequest ToOwnRequest() => new() { Name = Given(Name), ConsentMode = Given(ConsentMode) };
+
+    /// <summary>A member of the request: the new value, or absent when the member stays.</summary>
+    /// <param name="value">The new value, or <see langword="null"/>.</param>
+    /// <returns>The member.</returns>
+    private static Change<string> Given(string? value) => value is null ? default : Change.To(value);
 }

@@ -65,10 +65,6 @@ internal sealed class AppAddCommand
     private readonly Option<string?> _customScheme = AppOptions.CustomScheme(
         "A custom URL scheme of the app, for example shop; used only as a last resort.");
 
-    /// <summary><c>--min-version &lt;version&gt;</c>.</summary>
-    private readonly Option<string?> _minVersion = AppOptions.MinVersion(
-        "The oldest app version that understands the links (stored for reference only).");
-
     /// <summary><c>--app-clip &lt;bundle-id&gt;</c>.</summary>
     private readonly Option<string?> _appClip = AppOptions.AppClip(
         "The bundle id of the App Clip, published in the Apple file. iOS only.");
@@ -95,7 +91,6 @@ internal sealed class AppAddCommand
         command.Options.Add(add._storeId);
         command.Options.Add(add._storeUrl);
         command.Options.Add(add._customScheme);
-        command.Options.Add(add._minVersion);
         command.Options.Add(add._appClip);
         command.Options.Add(add._domain);
         command.Options.Add(add._noDomain);
@@ -225,15 +220,14 @@ internal sealed class AppAddCommand
             StoreId = Optional(parse.GetValue(_storeId)),
             StoreUrl = Optional(parse.GetValue(_storeUrl)),
             CustomScheme = Optional(parse.GetValue(_customScheme)),
-            MinAppVersion = Optional(parse.GetValue(_minVersion)),
             AppClipBundleId = Optional(appClip),
             DomainIds = domainIds,
         };
 
-        AppRegistration registration;
+        AppResponse app;
         try
         {
-            registration = await AppOperations.RegisterAsync(api, request, cancellationToken);
+            app = await AppOperations.RegisterAsync(api, request, cancellationToken);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 409
             && string.Equals(ex.Problem?.Type, ProblemCodes.AppTaken, StringComparison.Ordinal))
@@ -241,7 +235,6 @@ internal sealed class AppAddCommand
             throw ProblemTranslator.WithHint(ex, TakenHint(platform, bundleId));
         }
 
-        AppResponse app = registration.App;
         switch (context.Output.Format)
         {
             case OutputFormat.Csv:
@@ -255,7 +248,7 @@ internal sealed class AppAddCommand
         context.Output.Success("App registered: " + AppDisplay.Title(app) + ".");
         pairingNote?.Invoke(context.Output, AppDisplay.Reference(app, null));
         AppOperations.WritePairing(context.Output, app, hosts);
-        AppOperations.WriteProblems(context.Output, app, registration.DroppedDomainIds, null);
+        AppOperations.WriteProblems(context.Output, app, null);
         AppOperations.WriteFingerprintNote(context.Output, app);
         AppOperations.WriteNext(context.Output, app, hosts);
         return ExitCodes.Success;

@@ -107,7 +107,7 @@ internal static class StatsBreakdownCommand
                     UtcDays = plan.UtcDays ? true : null,
                     Filters = StatsFilters.From(filter),
                     Dimension = dimension.ApiName,
-                    Values = rows.Count,
+                    RowCount = rows.Count,
                     Complete = breakdown.Complete,
                     Clicks = clicks,
                     Installs = installs,
@@ -148,8 +148,8 @@ internal static class StatsBreakdownCommand
             : BreakdownLabels.Static(dimension);
         if (table)
         {
-            bool withValue = shown.Any(row => row.Value is not null);
-            output.WriteSectionList(heading, TableRows(shown, labels, clicks, context.Charts), BreakdownColumns.Table(dimension, withValue));
+            bool withValues = shown.Any(row => row.Values.Count > 0);
+            output.WriteSectionList(heading, TableRows(shown, labels, clicks, context.Charts), BreakdownColumns.Table(dimension, withValues));
         }
 
         WriteNotices(output, dimension, plan, filter, breakdown, shown.Count, clicks);
@@ -161,7 +161,7 @@ internal static class StatsBreakdownCommand
             }
 
             output.Info(shown.Count == rows.Count ? StatsNotices.Footer(dimension, rows.Count) : StatsNotices.ScriptsFooter);
-            if (shown.Any(row => row.Installs > 0 || row.Value is not null))
+            if (shown.Any(row => row.Installs > 0 || row.Values.Count > 0))
             {
                 output.Info(StatsNotices.BelongToClicks);
             }
@@ -255,7 +255,7 @@ internal static class StatsBreakdownCommand
                 row.Clicks,
                 StatsFormat.ShareCell(StatsFormat.Relative(row.Clicks, largest), StatsFormat.Share(row.Clicks, clicks), glyphs),
                 row.Installs,
-                row.Value)),
+                row.Values)),
         ];
     }
 }

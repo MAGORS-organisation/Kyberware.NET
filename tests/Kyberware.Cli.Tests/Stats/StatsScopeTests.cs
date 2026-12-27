@@ -10,8 +10,6 @@ public sealed class StatsScopeTests
 {
     private static readonly DateTimeOffset Now = StatsFixtures.Now;
 
-    private static readonly Guid TemplateId = Guid.Parse("0193a7c2-0000-7000-8000-00000000c001");
-
     [Fact]
     public void Whole_utc_days_name_the_first_and_the_last_day()
     {
@@ -49,66 +47,6 @@ public sealed class StatsScopeTests
     }
 
     [Fact]
-    public void The_filter_text_says_how_far_each_filter_reaches()
-    {
-        AnalyticsFilter filter = new("7319422148110589953", TemplateId, "SK", "ios", true, "go.example.com/autumn", "Autumn");
-        StatsPlan exact = StatsPlan.Exact(new TimeWindow(Now - TimeSpan.FromDays(7), Now));
-
-        Assert.Equal(
-            "link go.example.com/autumn · template Autumn · country SK (clicks only) · platform ios (not conversions) · bots included",
-            StatsScope.FilterText(filter, FilterReach.Totals, exact));
-        Assert.Equal(
-            "link go.example.com/autumn · template Autumn · country SK · platform ios · bots included",
-            StatsScope.FilterText(filter, FilterReach.Clicks, exact));
-        Assert.Equal(
-            "link go.example.com/autumn · template Autumn · platform ios",
-            StatsScope.FilterText(filter, FilterReach.Installs, exact));
-    }
-
-    [Fact]
-    public void Without_labels_the_filter_text_names_the_ids()
-    {
-        AnalyticsFilter filter = new("7319422148110589953", TemplateId, null, null, false);
-        StatsPlan exact = StatsPlan.Exact(new TimeWindow(Now - TimeSpan.FromDays(7), Now));
-
-        Assert.Equal(
-            "link 7319422148110589953 · template 0193a7c2-0000-7000-8000-00000000c001 · bots excluded",
-            StatsScope.FilterText(filter, FilterReach.Clicks, exact));
-        Assert.Equal("bots excluded", StatsScope.FilterText(AnalyticsFilter.None, FilterReach.Totals, exact));
-        Assert.Equal(string.Empty, StatsScope.FilterText(AnalyticsFilter.None, FilterReach.Installs, exact));
-    }
-
-    [Fact]
-    public void The_platform_note_of_the_totals_follows_the_plan()
-    {
-        AnalyticsFilter ios = new(null, null, null, "ios", false);
-        StatsPlan exact = StatsPlan.For(new TimeWindow(Now - TimeSpan.FromDays(7), Now), Now, StatsFixtures.Bratislava);
-        StatsPlan twoParts = StatsPlan.For(new TimeWindow(Now - TimeSpan.FromDays(90), Now), Now, StatsFixtures.Bratislava);
-        StatsPlan onePart = StatsPlan.For(new TimeWindow(Utc(2026, 9, 1), Utc(2026, 10, 1)), Now, TimeZoneInfo.Utc);
-
-        Assert.Equal("platform ios (not conversions) · bots excluded", StatsScope.FilterText(ios, FilterReach.Totals, exact));
-        Assert.Equal(
-            "platform ios (conversions: only before 2026-12-05 UTC) · bots excluded",
-            StatsScope.FilterText(ios, FilterReach.Totals, twoParts));
-        Assert.Equal("platform ios (conversions: by install) · bots excluded", StatsScope.FilterText(ios, FilterReach.Totals, onePart));
-        Assert.Null(StatsScope.PlatformNote(exact, ios));
-        Assert.Equal("(conversions: by install)", StatsScope.PlatformNote(onePart, ios));
-    }
-
-    [Fact]
-    public void With_a_country_the_totals_are_never_counted_from_daily_totals_so_conversions_are_not_filtered()
-    {
-        AnalyticsFilter filter = new(null, null, "SK", "ios", false);
-        StatsPlan twoParts = StatsPlan.For(new TimeWindow(Now - TimeSpan.FromDays(90), Now), Now, StatsFixtures.Bratislava);
-
-        Assert.Null(StatsScope.PlatformNote(twoParts, filter));
-        Assert.Equal(
-            "country SK (clicks only) · platform ios (not conversions) · bots excluded",
-            StatsScope.FilterText(filter, FilterReach.Totals, twoParts));
-        Assert.Equal("country SK · platform ios · bots excluded", StatsScope.FilterText(filter, FilterReach.Clicks, twoParts));
-    }
-
-    [Fact]
     public void The_section_heading_joins_the_prefix_the_period_and_the_filters()
     {
         StatsPlan plan = StatsPlan.For(new TimeWindow(Now - TimeSpan.FromDays(30), Now), Now, StatsFixtures.Bratislava);
@@ -121,15 +59,6 @@ public sealed class StatsScopeTests
         Assert.Equal(
             "Attribution quality · 2026-11-05 18:42 to 2026-12-05 18:42",
             StatsScope.Heading("Attribution quality", plan, AnalyticsFilter.None, FilterReach.Installs, StatsFixtures.Bratislava));
-    }
-
-    [Fact]
-    public void A_label_with_a_hidden_character_shows_it_as_a_replacement()
-    {
-        AnalyticsFilter filter = new("1", null, null, null, false, "go.example.com/\u202Eevil");
-        StatsPlan exact = StatsPlan.Exact(new TimeWindow(Now - TimeSpan.FromDays(7), Now));
-
-        Assert.Equal("link go.example.com/\uFFFDevil · bots excluded", StatsScope.FilterText(filter, FilterReach.Clicks, exact));
     }
 
     [Fact]

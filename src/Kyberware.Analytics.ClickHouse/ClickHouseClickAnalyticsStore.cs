@@ -73,7 +73,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         string step = FillStep(query.Grain);
         string clickWhere = BuildClickFilter(query, "e", parameters);
         string installWhere = BuildInstallFilter(query, "i", parameters);
-        string conversionWhere = BuildConversionFilter(query, "s", parameters);
+        string conversions = BuildConversions(query, parameters);
         string fillFrom = Bucketed(bucket, "fromUnixTimestamp64Milli({fromMs:Int64}, 'UTC')");
 
         string sql = $$"""
@@ -95,7 +95,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                        toInt64(0) AS clicks,
                        toInt64(count()) AS installs,
                        toInt64(0) AS conversions
-                FROM installs FINAL AS i
+                FROM installs AS i FINAL
                 WHERE {{installWhere}}
                 GROUP BY bucket
                 UNION ALL
@@ -103,8 +103,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                        toInt64(0) AS clicks,
                        toInt64(0) AS installs,
                        toInt64(count()) AS conversions
-                FROM sdk_events AS s
-                WHERE {{conversionWhere}}
+                FROM {{conversions}}
                 GROUP BY bucket
             )
             GROUP BY bucket
@@ -155,74 +154,88 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         string attributedJoin = needsLinkJoin ? LinkJoin("ce") : string.Empty;
 
         // Installs and conversions are counted through the click that produced them, so that every
-        // dimension groups by exactly the same expression and the three fact sources line up. An
+        // dimension groups by exactly the same expression and the fact sources line up. An
         // install whose click falls outside the reported range is therefore not counted here; the
         // funnel, which counts installs by their own timestamp, is the report that answers that.
+        //
+        // The amounts go the same way as in the PostgreSQL provider: an SDK event names no click, so it
+        // belongs to the click of the attribution of its installation. No alias has the name of a
+        // column in these tables, because ClickHouse can read the alias in place of the column. A LEFT
+        // JOIN fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
         string sql = $$"""
-            SELECT key,
-                   sum(clicks) AS clicks,
-                   sum(installs) AS installs,
-                   sum(conversions) AS conversions,
-                   sum(conversion_value) AS conversion_value
-            FROM
+            WITH
+            attributed AS
             (
-                SELECT {{Keyed(keyExpression, "e")}} AS key,
-                       toInt64(count()) AS clicks,
-                       toInt64(0) AS installs,
-                       toInt64(0) AS conversions,
-                       toDecimal128(0, 4) AS conversion_value
-                FROM click_events AS e
-                {{clickJoin}}
-                WHERE {{clickWhere}}
-                GROUP BY key
-                UNION ALL
                 SELECT {{Keyed(keyExpression, "ce")}} AS key,
-                       toInt64(0) AS clicks,
-                       toInt64(count()) AS installs,
-                       toInt64(0) AS conversions,
-                       toDecimal128(0, 4) AS conversion_value
-                FROM attributions FINAL AS a
+                       a.install_id AS attributed_install,
+                       ce.occurred_at AS clicked_at
+                FROM attributions AS a FINAL
                 INNER JOIN click_events AS ce ON ce.click_id = a.click_id
                 {{attributedJoin}}
                 WHERE {{attributedWhere}}
                   AND a.tenant_id = toUUID({tenantId:String})
                   AND a.match_type != 'none'
                   AND a.click_id != ''
+            ),
+            ranked AS
+            (
+                SELECT key,
+                       sum(clicks) AS clicks,
+                       sum(installs) AS installs
+                FROM
+                (
+                    SELECT {{Keyed(keyExpression, "e")}} AS key,
+                           toInt64(count()) AS clicks,
+                           toInt64(0) AS installs
+                    FROM click_events AS e
+                    {{clickJoin}}
+                    WHERE {{clickWhere}}
+                    GROUP BY key
+                    UNION ALL
+                    SELECT key,
+                           toInt64(0) AS clicks,
+                           toInt64(count()) AS installs
+                    FROM attributed
+                    GROUP BY key
+                )
                 GROUP BY key
-                UNION ALL
-                SELECT {{Keyed(keyExpression, "ce")}} AS key,
-                       toInt64(0) AS clicks,
-                       toInt64(0) AS installs,
-                       toInt64(count()) AS conversions,
-                       toDecimal128(sum(ifNull(s.value, toDecimal64(0, 4))), 4) AS conversion_value
-                FROM sdk_events AS s
-                INNER JOIN click_events AS ce ON ce.click_id = s.click_id
-                {{attributedJoin}}
-                WHERE {{attributedWhere}}
+                ORDER BY clicks DESC, key ASC
+                LIMIT {rowLimit:UInt32}
+            ),
+            amounts AS
+            (
+                SELECT t.key AS amount_key,
+                       s.currency AS amount_currency,
+                       toNullable(sum(s.value)) AS amount
+                FROM attributed AS t
+                INNER JOIN installs AS ins FINAL ON ins.id = t.attributed_install
+                INNER JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id
+                WHERE ins.tenant_id = toUUID({tenantId:String})
                   AND s.tenant_id = toUUID({tenantId:String})
                   AND s.type = 'conversion'
-                  AND s.click_id != ''
-                GROUP BY key
+                  AND isNotNull(s.value)
+                  AND s.occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64}, 'UTC')
+                  AND s.occurred_at >= t.clicked_at
+                GROUP BY amount_key, amount_currency
             )
-            GROUP BY key
-            ORDER BY clicks DESC, key ASC
-            LIMIT {rowLimit:UInt32}
+            SELECT r.key, r.clicks, r.installs, v.amount_currency, v.amount
+            FROM ranked AS r
+            LEFT JOIN amounts AS v ON v.amount_key = r.key
+            ORDER BY r.clicks DESC, r.key ASC
             """;
 
-        return await QueryAsync(
+        IReadOnlyList<(string Key, long Clicks, long Installs, string? Currency, decimal? Value)> rows = await QueryAsync(
             sql,
             parameters,
-            static reader =>
-            {
-                long conversions = reader.GetInt64(3);
-
-                return new BreakdownRow(
-                    reader.GetString(0),
-                    reader.GetInt64(1),
-                    reader.GetInt64(2),
-                    conversions > 0 ? reader.GetDecimal(4) : null);
-            },
+            static reader => (
+                reader.GetString(0),
+                reader.GetInt64(1),
+                reader.GetInt64(2),
+                reader.GetValue(3) is string { Length: > 0 } currency ? currency : null,
+                reader.IsDBNull(4) ? (decimal?)null : reader.GetDecimal(4)),
             ct);
+
+        return BreakdownRow.Group(rows);
     }
 
     /// <inheritdoc />
@@ -233,7 +246,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         ClickHouseParameterSet parameters = new();
         string clickWhere = BuildClickFilter(query, "e", parameters);
         string installWhere = BuildInstallFilter(query, "i", parameters);
-        string conversionWhere = BuildConversionFilter(query, "s", parameters);
+        string conversions = BuildConversions(query, parameters);
 
         string sql = $$"""
             SELECT
@@ -241,12 +254,12 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                 (SELECT toInt64(count()) FROM installs AS i WHERE {{installWhere}}) AS installs,
                 (
                     SELECT toInt64(count())
-                    FROM attributions FINAL AS a
+                    FROM attributions AS a FINAL
                     WHERE a.tenant_id = toUUID({tenantId:String})
                       AND a.match_type != 'none'
-                      AND a.install_id IN (SELECT i.id FROM installs FINAL AS i WHERE {{installWhere}})
+                      AND a.install_id IN (SELECT i.id FROM installs AS i FINAL WHERE {{installWhere}})
                 ) AS attributed,
-                (SELECT toInt64(count()) FROM sdk_events AS s WHERE {{conversionWhere}}) AS conversions
+                (SELECT toInt64(count()) FROM {{conversions}}) AS conversions
             """;
 
         IReadOnlyList<FunnelSummary> rows = await QueryAsync(
@@ -290,17 +303,17 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
             FROM
             (
                 SELECT a.match_type AS match_type, toFloat64(a.confidence) AS confidence
-                FROM attributions FINAL AS a
+                FROM attributions AS a FINAL
                 WHERE a.tenant_id = toUUID({tenantId:String})
                   AND a.install_id IN (SELECT i.id FROM installs AS i WHERE {{installWhere}})
                 UNION ALL
                 SELECT 'none' AS match_type, toFloat64(0) AS confidence
-                FROM installs FINAL AS i
+                FROM installs AS i FINAL
                 WHERE {{installWhere}}
                   AND i.id NOT IN
                   (
                       SELECT a.install_id
-                      FROM attributions FINAL AS a
+                      FROM attributions AS a FINAL
                       WHERE a.tenant_id = toUUID({tenantId:String})
                   )
             )
@@ -321,7 +334,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
     }
 
     private static string LinkJoin(string alias) =>
-        $"LEFT JOIN links FINAL AS l ON l.id = {alias}.link_id AND l.tenant_id = {alias}.tenant_id";
+        $"LEFT JOIN links AS l FINAL ON l.id = {alias}.link_id AND l.tenant_id = {alias}.tenant_id";
 
     private static decimal ConversionRate(long clicks, long conversions) => clicks <= 0
         ? 0m
@@ -408,7 +421,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
             case "link":
                 keyExpression = "toString({0}.link_id)";
                 return true;
-            case "ab_variant":
+            case "ab_bucket":
                 keyExpression = "if({0}.ab_bucket < 0, 'unknown', toString({0}.ab_bucket))";
                 return true;
             case "campaign":
@@ -513,37 +526,78 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         return string.Join("\n  AND ", clauses);
     }
 
-    private static string BuildConversionFilter(
-        AnalyticsQuery query,
-        string alias,
-        ClickHouseParameterSet parameters)
+    /// <summary>The conversions of a query as events: what stands after <c>FROM</c>, with the filters.</summary>
+    /// <remarks>
+    /// The rules are the ones of the PostgreSQL provider. An SDK event names no link, no click and no platform, so all of
+    /// them come from the installation and its attribution. A conversion before the click does not count. Without a stored
+    /// click, for example after a direct open, the time of the attribution replaces its time. ClickHouse has no subquery that
+    /// reads a column of the outer query, so the installations are a joined table. It has one row for each installation, also
+    /// when a click is stored two times. A direct open has an empty click identifier here, and so has each click in the
+    /// consent mode <c>off</c>, so the join must leave out these clicks: it would have a row for each pair of them.
+    /// </remarks>
+    private static string BuildConversions(AnalyticsQuery query, ClickHouseParameterSet parameters)
     {
         AddCommonParameters(query, parameters);
 
         List<string> clauses =
         [
-            $"{alias}.tenant_id = toUUID({{tenantId:String}})",
-            $"{alias}.occurred_at >= fromUnixTimestamp64Milli({{fromMs:Int64}}, 'UTC')",
-            $"{alias}.occurred_at < fromUnixTimestamp64Milli({{toMs:Int64}}, 'UTC')",
-            $"{alias}.type = 'conversion'",
+            "s.tenant_id = toUUID({tenantId:String})",
+            "s.occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64}, 'UTC')",
+            "s.occurred_at < fromUnixTimestamp64Milli({toMs:Int64}, 'UTC')",
+            "s.type = 'conversion'",
         ];
+        List<string> installation = ["ins.tenant_id = toUUID({tenantId:String})"];
+
+        if (!string.IsNullOrWhiteSpace(query.Platform))
+        {
+            parameters.Add("platform", "String", query.Platform.Trim().ToLowerInvariant());
+            installation.Add("lower(ins.platform) = {platform:String}");
+        }
+
+        if (query.LinkId is null && query.CampaignId is null)
+        {
+            if (installation.Count > 1)
+            {
+                clauses.Add(
+                    "(s.app_id, s.install_id) IN (SELECT ins.app_id, ins.install_id FROM installs AS ins FINAL " +
+                    $"WHERE {string.Join(" AND ", installation)})");
+            }
+
+            return "sdk_events AS s\nWHERE " + string.Join("\n  AND ", clauses);
+        }
+
+        installation.Add("a.tenant_id = toUUID({tenantId:String})");
+        clauses.Add("s.occurred_at >= t.attributed_at");
 
         if (query.LinkId is { } linkId)
         {
             parameters.Add("linkId", "Int64", linkId);
-            clauses.Add($"{alias}.link_id = {{linkId:Int64}}");
+            installation.Add("a.link_id = {linkId:Int64}");
         }
 
         if (query.CampaignId is { } campaignId)
         {
             parameters.Add("campaignId", "String", campaignId.ToString());
-            clauses.Add(
-                $"{alias}.link_id IN (SELECT id FROM links FINAL " +
-                "WHERE tenant_id = toUUID({tenantId:String}) " +
+            installation.Add(
+                "a.link_id IN (SELECT id FROM links FINAL WHERE tenant_id = toUUID({tenantId:String}) " +
                 "AND campaign_id = toUUID({campaignId:String}))");
         }
 
-        return string.Join("\n  AND ", clauses);
+        return $"""
+            sdk_events AS s
+            INNER JOIN
+            (
+                SELECT ins.app_id AS attributed_app,
+                       ins.install_id AS attributed_install,
+                       min(if(ce.click_id = '', a.matched_at, ce.occurred_at)) AS attributed_at
+                FROM attributions AS a FINAL
+                INNER JOIN installs AS ins FINAL ON ins.id = a.install_id
+                LEFT JOIN click_events AS ce ON ce.click_id = a.click_id AND ce.tenant_id = a.tenant_id AND ce.click_id != ''
+                WHERE {string.Join("\n  AND ", installation)}
+                GROUP BY attributed_app, attributed_install
+            ) AS t ON t.attributed_app = s.app_id AND t.attributed_install = s.install_id
+            WHERE {string.Join("\n  AND ", clauses)}
+            """;
     }
 
     private static void AddCommonParameters(AnalyticsQuery query, ClickHouseParameterSet parameters)

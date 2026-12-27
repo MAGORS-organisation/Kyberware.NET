@@ -36,23 +36,21 @@ public sealed class AppChangesTests
 
         changes.SetDomainIds([OtherDomainId]);
         changes.SetAppClip("x");
-        changes.SetMinVersion(" 2.0 ");
         changes.SetStoreId("");
         changes.SetPlaySigningFingerprints([]);
         changes.SetFingerprints([WorkspaceFixtures.OtherFingerprint]);
         changes.SetTeamId("FGHIJ67890");
 
         Assert.Equal(
-            ["team id", "fingerprints", "Play signing fingerprints", "minimum version", "App Clip", "domains"],
+            ["team id", "fingerprints", "Play signing fingerprints", "App Clip", "domains"],
             changes.Names.ToArray());
         Assert.True(changes.ChangesFingerprints);
         Assert.Equal([OtherDomainId], changes.DomainIds!.ToArray());
         UpdateAppRequest request = changes.ToRequest();
-        Assert.Equal("FGHIJ67890", request.TeamId);
-        Assert.Equal("2.0", request.MinAppVersion);
-        Assert.Null(request.StoreId);
-        Assert.Equal([WorkspaceFixtures.OtherFingerprint], request.CertFingerprints!.ToArray());
-        Assert.Empty(request.PlaySigningFingerprints!);
+        Assert.Equal("FGHIJ67890", request.TeamId.Value);
+        Assert.False(request.StoreId.IsGiven);
+        Assert.Equal([WorkspaceFixtures.OtherFingerprint], request.CertFingerprints.Value!.ToArray());
+        Assert.Empty(request.PlaySigningFingerprints.Value!);
     }
 
     [Fact]
@@ -63,7 +61,7 @@ public sealed class AppChangesTests
         changes.SetStoreId("");
 
         Assert.Equal(["store id"], changes.Names.ToArray());
-        Assert.Equal(string.Empty, changes.ToRequest().StoreId);
+        Assert.Equal(Change.To<string?>(string.Empty), changes.ToRequest().StoreId);
     }
 
     [Fact]

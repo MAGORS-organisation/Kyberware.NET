@@ -24,7 +24,7 @@ public readonly record struct ReportQuery(
     [Description("Only this short link.")]
     string? LinkId,
     [FromQuery(Name = "campaign_id")]
-    [Description("Only the short links of this campaign.")]
+    [Description("Only the short links that this campaign has now.")]
     Guid? CampaignId,
     [FromQuery(Name = "country")]
     [Description("Only the clicks from this country, a code of two letters, for example SK.")]

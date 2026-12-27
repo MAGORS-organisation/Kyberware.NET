@@ -14,7 +14,7 @@ internal static class StatsOptions
 {
     /// <summary>The help text of <c>&lt;dimension&gt;</c> of <c>stats breakdown</c>.</summary>
     public const string DimensionDescription =
-        "What to rank by: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template or ab-variant.";
+        "What to rank by: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template or ab-bucket.";
 
     /// <summary>The help text of <c>--grain</c> of <c>stats summary</c>.</summary>
     public const string SummaryGrainDescription =
@@ -29,7 +29,7 @@ internal static class StatsOptions
 
     /// <summary>The help text of <c>--dimension</c> of <c>stats export</c>.</summary>
     public const string ExportDimensionDescription =
-        "The dimension of the breakdown report: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template or ab-variant.";
+        "The dimension of the breakdown report: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template or ab-bucket.";
 
     /// <summary>The help text of <c>--grain</c> of <c>stats export</c>.</summary>
     public const string ExportGrainDescription =

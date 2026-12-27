@@ -69,7 +69,7 @@ public sealed class CsvAnalyticsExporter : IAnalyticsExporter
 
         await using StreamWriter writer = CreateWriter(destination);
 
-        await WriteLineAsync(writer, ["dimension", "key", "clicks", "installs", "value"], ct);
+        await WriteLineAsync(writer, ["dimension", "key", "clicks", "installs", "values"], ct);
 
         foreach (BreakdownRow row in rows)
         {
@@ -80,7 +80,7 @@ public sealed class CsvAnalyticsExporter : IAnalyticsExporter
                     NeutralizeFormula(row.Key),
                     Number(row.Clicks),
                     Number(row.Installs),
-                    row.Value is { } value ? Number(value) : string.Empty,
+                    NeutralizeFormula(CurrencyAmount.ToText(row.Values)),
                 ],
                 ct);
         }

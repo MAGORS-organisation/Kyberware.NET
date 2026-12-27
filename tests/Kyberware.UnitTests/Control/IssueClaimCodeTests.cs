@@ -13,7 +13,7 @@ using Xunit;
 namespace Kyberware.UnitTests.Control;
 
 /// <summary>
-/// <c>POST /v1/claim-codes</c> stores a click identifier, so it follows the consent mode of the tenant and of the domain
+/// <c>POST /api/v1/claim-codes</c> stores a click identifier, so it follows the consent mode of the tenant and of the domain
 /// of the click. A code that this mode does not allow could never be redeemed.
 /// </summary>
 public sealed class IssueClaimCodeTests : IDisposable
@@ -73,8 +73,6 @@ public sealed class IssueClaimCodeTests : IDisposable
     [Theory]
     [InlineData("not stored", null, true)]
     [InlineData("not stored", ConsentMode.AggregateOnly, false)]
-    [InlineData("not an identifier", null, true)]
-    [InlineData("not an identifier", ConsentMode.AggregateOnly, false)]
     [InlineData("link is gone", ConsentMode.AggregateOnly, false)]
     public async Task Issue_WhenTheLinkIsNotFound_TheStrictestDomainDecides(string click, ConsentMode? strictest, bool issued)
     {
@@ -83,14 +81,31 @@ public sealed class IssueClaimCodeTests : IDisposable
             _store.AddDomainConsentOverride(Tenant, mode);
         }
 
-        string clickId = click switch
-        {
-            "not stored" => _clickIds.New(Now),
-            "link is gone" => StoredClick(),
-            _ => "test-1",
-        };
+        string clickId = click == "not stored" ? _clickIds.New(Now) : StoredClick();
 
         await AssertAsync(clickId, linkId: null, issued, storedLink: null);
+    }
+
+    /// <summary>
+    /// The edge node did not make such an identifier. An app that redeems a code for it would get a match with full confidence and
+    /// without a link, and the reports would count the installation as attributed.
+    /// </summary>
+    [Fact]
+    public async Task Issue_ForATextThatIsNoClickIdentifier_IsRefused()
+    {
+        AddLink(Named, domain: null);
+        string changed = _clickIds.New(Now);
+        changed = (changed[0] == '1' ? '2' : '1') + changed[1..];
+
+        foreach (string text in new[] { "test-1", changed, new string('a', 128) })
+        {
+            ClaimCodeIssueOutcome outcome = await IssueAsync(text, Named);
+
+            Assert.Equal(new ClaimCodeIssueOutcome(ClaimCodeIssueStatus.ClickIdInvalid, Response: null), outcome);
+        }
+
+        Assert.Empty(_store.ClaimCodes);
+        Assert.Empty(_metrics.Outcomes);
     }
 
     [Fact]

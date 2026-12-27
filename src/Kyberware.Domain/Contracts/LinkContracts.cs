@@ -58,50 +58,58 @@ public sealed record CreateLinkRequest
 }
 
 /// <summary>
-/// Body of <c>PATCH /api/v1/links/{id}</c>. Every member is optional; only the supplied ones change.
+/// Body of <c>PATCH /api/v1/links/{id}</c>. An absent member does not change, <c>null</c> clears the member, and another
+/// value replaces it. A list or an object is replaced as a whole.
 /// </summary>
 public sealed record UpdateLinkRequest
 {
     /// <summary>New title.</summary>
-    public string? Title { get; init; }
+    public Change<string?> Title { get; init; }
 
     /// <summary>New description.</summary>
-    public string? Description { get; init; }
+    public Change<string?> Description { get; init; }
 
-    /// <summary>New web fallback target. Re-validated against the safety policy.</summary>
-    public string? TargetUrl { get; init; }
+    /// <summary>
+    /// New web fallback target. Re-validated against the safety policy. It cannot be null. It can be empty only together with
+    /// routing rules that have a target, as for a new link. Without new routing rules, a default rule that goes to the old target
+    /// goes to the new one.
+    /// </summary>
+    public Change<string> TargetUrl { get; init; }
 
     /// <summary>New deep link path.</summary>
-    public string? DeeplinkPath { get; init; }
+    public Change<string?> DeeplinkPath { get; init; }
 
-    /// <summary>Replacement routing rule set. Validated as a whole, not merged.</summary>
-    public IReadOnlyList<RoutingRule>? RoutingRules { get; init; }
+    /// <summary>
+    /// Replacement routing rule set. Validated as a whole, not merged. Without rules, each client gets
+    /// the web fallback target.
+    /// </summary>
+    public Change<IReadOnlyList<RoutingRule>?> RoutingRules { get; init; }
 
     /// <summary>Replacement Open Graph metadata.</summary>
-    public OgMeta? Og { get; init; }
+    public Change<OgMeta?> Og { get; init; }
 
     /// <summary>Replacement UTM parameters.</summary>
-    public IReadOnlyDictionary<string, string>? Utm { get; init; }
+    public Change<IReadOnlyDictionary<string, string>?> Utm { get; init; }
 
-    /// <summary>New campaign assignment.</summary>
-    public Guid? CampaignId { get; init; }
+    /// <summary>New campaign assignment. The values of the campaign are not copied into the link.</summary>
+    public Change<Guid?> CampaignId { get; init; }
 
     /// <summary>Replacement tag list.</summary>
-    public IReadOnlyList<string>? Tags { get; init; }
+    public Change<IReadOnlyList<string>?> Tags { get; init; }
 
     /// <summary>New activation instant.</summary>
-    public DateTimeOffset? StartsAt { get; init; }
+    public Change<DateTimeOffset?> StartsAt { get; init; }
 
     /// <summary>New expiry instant.</summary>
-    public DateTimeOffset? ExpiresAt { get; init; }
+    public Change<DateTimeOffset?> ExpiresAt { get; init; }
 
     /// <summary>New expiry redirect target.</summary>
-    public string? ExpiredUrl { get; init; }
+    public Change<string?> ExpiredUrl { get; init; }
 
     /// <summary>Activate or deactivate the link.</summary>
-    public bool? IsActive { get; init; }
+    public Change<bool> IsActive { get; init; }
 
-    /// <summary>Note recorded in the link version history.</summary>
+    /// <summary>Note recorded in the link version history. It is about this change and not a member of the link.</summary>
     public string? ChangeNote { get; init; }
 }
 
@@ -135,26 +143,31 @@ public sealed record LinkResponse
     /// <summary>Internal description.</summary>
     public string? Description { get; init; }
 
-    /// <summary>Web fallback target.</summary>
-    public required string TargetUrl { get; init; }
+    /// <summary>Web fallback target. Absent when only the routing rules have a target.</summary>
+    public string? TargetUrl { get; init; }
 
     /// <summary>Deep link path handed to the application.</summary>
     public string? DeeplinkPath { get; init; }
 
-    /// <summary>Routing rules in evaluation order.</summary>
-    public IReadOnlyList<RoutingRule> RoutingRules { get; init; } = [];
+    /// <summary>
+    /// Routing rules in evaluation order. Empty when the control plane cannot read the stored rules. Such a link answers 404.
+    /// </summary>
+    public required IReadOnlyList<RoutingRule> RoutingRules { get; init; }
 
     /// <summary>Open Graph metadata.</summary>
-    public OgMeta? Og { get; init; }
+    public required OgMeta Og { get; init; }
 
     /// <summary>UTM parameters.</summary>
-    public IReadOnlyDictionary<string, string> Utm { get; init; } = ReadOnlyDictionary<string, string>.Empty;
+    public required IReadOnlyDictionary<string, string> Utm { get; init; }
 
-    /// <summary>Campaign assignment.</summary>
+    /// <summary>
+    /// The campaign of the link. The link keeps this identifier when somebody deletes the campaign. The campaign then
+    /// answers 404.
+    /// </summary>
     public Guid? CampaignId { get; init; }
 
     /// <summary>Tags.</summary>
-    public IReadOnlyList<string> Tags { get; init; } = [];
+    public required IReadOnlyList<string> Tags { get; init; }
 
     /// <summary>Whether the link is active.</summary>
     public required bool IsActive { get; init; }
@@ -231,7 +244,7 @@ public sealed record BulkLinkResult
 }
 
 /// <summary>
-/// Query for <c>GET /api/v1/links/{id}/simulate</c>. Answers "what happens for an iPhone 15 on
+/// Body of <c>POST /api/v1/links/{id}/simulate</c>. Answers "what happens for an iPhone 15 on
 /// iOS 18 in Slovakia, opened from Instagram" without generating a click event.
 /// </summary>
 public sealed record SimulateRequest
@@ -271,13 +284,20 @@ public sealed record SimulateRequest
 /// <summary>Outcome of a rule simulation, including why each rule did or did not match.</summary>
 public sealed record SimulateResponse
 {
-    /// <summary>Identifier of the rule that won.</summary>
-    public required string MatchedRuleId { get; init; }
+    /// <summary>The identifier of the rule that decides. Absent when no rule matched.</summary>
+    public string? MatchedRuleId { get; init; }
 
-    /// <summary>Resulting decision kind, for example <c>interstitial</c> or <c>store</c>.</summary>
+    /// <summary>
+    /// What the client gets: <c>web</c>, <c>store_ios</c>, <c>store_android</c>, <c>app_open</c>, <c>interstitial</c>,
+    /// <c>blocked</c> or <c>not_found</c>. It is <c>not_found</c> when no rule matched, and when the rule that matched has no URL to
+    /// send the client to. A later release can have more values.
+    /// </summary>
     public required string Decision { get; init; }
 
-    /// <summary>Web URL that would be produced, when the decision leads to one.</summary>
+    /// <summary>
+    /// Web URL that would be produced. Absent when the decision is <c>blocked</c> or <c>not_found</c>, and when neither the rule
+    /// nor the short link has a web URL.
+    /// </summary>
     public string? Url { get; init; }
 
     /// <summary>Deep link path that would be handed to the application.</summary>
@@ -286,17 +306,17 @@ public sealed record SimulateResponse
     /// <summary>Store URL that would be produced, including the referrer parameter on Android.</summary>
     public string? StoreUrl { get; init; }
 
-    /// <summary>A/B bucket derived from the click identifier.</summary>
-    public short? AbBucket { get; init; }
+    /// <summary>A/B bucket derived from the click identifier, 0 to 99. The reports have this number.</summary>
+    public required short AbBucket { get; init; }
 
-    /// <summary>A/B variant that was selected.</summary>
+    /// <summary>Name of the A/B variant that was selected. Absent when the rule that decides has no A/B test.</summary>
     public string? AbVariant { get; init; }
 
     /// <summary>Effective consent mode applied during evaluation.</summary>
     public required string ConsentMode { get; init; }
 
-    /// <summary>Per rule explanation in evaluation order, so a marketer can see why rule 2 lost.</summary>
-    public IReadOnlyList<string> Trace { get; init; } = [];
+    /// <summary>One item for each routing rule, in their order, so a marketer can see why rule 2 lost. Empty for a link without rules.</summary>
+    public required IReadOnlyList<SimulationStep> Trace { get; init; }
 }
 
 /// <summary>One historical version of a link.</summary>
@@ -314,6 +334,9 @@ public sealed record LinkVersionResponse
     /// <summary>Note supplied with the change.</summary>
     public string? ChangeNote { get; init; }
 
-    /// <summary>The link as it looked at this version.</summary>
+    /// <summary>
+    /// The link as it was at this version, with the members of <c>GET /api/v1/links/{id}</c>. Absent when the control
+    /// plane cannot read one of the stored values, for example a routing rule with an action that only a later release knows.
+    /// </summary>
     public LinkResponse? Snapshot { get; init; }
 }

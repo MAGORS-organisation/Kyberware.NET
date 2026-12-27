@@ -8,12 +8,12 @@ namespace Kyberware.Cli.Tests.Commands.Links.Templates;
 public sealed class TemplateEditTests
 {
     [Fact]
-    public async Task Sends_the_complete_template_with_only_the_given_member_changed()
+    public async Task Only_the_given_member_is_sent()
     {
+        // The server keeps each other member, also one that somebody else changed after the command read the template.
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        JsonObject current = TemplateTestData.Full();
-        AnswerCurrent(cli, current);
+        AnswerCurrent(cli, TemplateTestData.Full());
         JsonObject updated = TemplateTestData.Full();
         updated["name"] = "Autumn 2026";
         AnswerPatched(cli, updated);
@@ -26,9 +26,7 @@ public sealed class TemplateEditTests
             request => Assert.Equal((HttpMethod.Get, TemplateTestData.TemplatePath), (request.Method, request.Uri.AbsolutePath)),
             request => Assert.Equal((HttpMethod.Patch, TemplateTestData.TemplatePath), (request.Method, request.Uri.AbsolutePath)));
         CapturedRequest patch = SinglePatch(cli);
-        JsonObject expected = TemplateTestData.RequestOf(current);
-        expected["name"] = "Autumn 2026";
-        TemplateTestData.AssertJson(expected, patch.Body);
+        Assert.Equal("""{"name":"Autumn 2026"}""", patch.Body);
         TemplateTestData.AssertIdempotencyKey(patch);
         Assert.Equal(["✓ Template \"Autumn 2026\" updated.", "· Links created from it earlier keep their values."], cli.StdoutLines);
         Assert.Equal(string.Empty, cli.Stderr);
@@ -51,105 +49,51 @@ public sealed class TemplateEditTests
         int exit = await cli.RunAsync("links", "templates", "edit", "autumn", "--target-url", "https://shop.example.com/fall");
 
         Assert.Equal(ExitCodes.Success, exit);
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["target_url"] = "https://shop.example.com/fall";
-        TemplateTestData.AssertJson(expected, SinglePatch(cli).Body);
+        Assert.Equal("""{"target_url":"https://shop.example.com/fall"}""", SinglePatch(cli).Body);
         Assert.Empty(cli.RequestsTo(HttpMethod.Get, TemplateTestData.TemplatePath));
     }
 
     [Fact]
-    public async Task Empty_values_remove_the_target_url_and_the_deep_link_path()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        _ = expected.Remove("target_url");
-        _ = expected.Remove("deeplink_path");
-
-        await AssertPatchAsync(expected, "--target-url", "", "--deeplink-path", "");
-    }
+    public async Task Empty_values_remove_the_target_url_and_the_deep_link_path() =>
+        await AssertPatchAsync("""{"target_url":"","deeplink_path":""}""", "--target-url", "", "--deeplink-path", "");
 
     [Fact]
-    public async Task Clear_options_remove_the_utm_parameters_the_open_graph_metadata_the_rules_and_the_tags()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["utm"] = new JsonObject();
-        expected["routing_rules"] = new JsonArray();
-        expected["tags"] = new JsonArray();
-        _ = expected.Remove("og");
-
-        await AssertPatchAsync(expected, "--clear-utm", "--clear-og", "--clear-rules", "--tags", "");
-    }
+    public async Task Clear_options_remove_the_utm_parameters_the_open_graph_metadata_the_rules_and_the_tags() =>
+        await AssertPatchAsync(
+            """{"utm":{},"routing_rules":[],"og":null,"tags":[]}""", "--clear-utm", "--clear-og", "--clear-rules", "--tags", "");
 
     [Fact]
-    public async Task Clear_utm_then_utm_keeps_only_the_new_parameter()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["utm"] = new JsonObject { ["utm_source"] = "x" };
-
-        await AssertPatchAsync(expected, "--utm", "utm_source=x", "--clear-utm");
-    }
+    public async Task Clear_utm_then_utm_keeps_only_the_new_parameter() =>
+        await AssertPatchAsync("""{"utm":{"utm_source":"x"}}""", "--utm", "utm_source=x", "--clear-utm");
 
     [Fact]
-    public async Task Remove_utm_then_utm_keeps_the_new_value_of_the_key()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["utm"] = new JsonObject { ["utm_source"] = "newsletter", ["utm_campaign"] = "winter" };
-
-        await AssertPatchAsync(expected, "--utm-campaign", "winter", "--remove-utm", "utm_campaign");
-    }
+    public async Task Remove_utm_then_utm_keeps_the_new_value_of_the_key() =>
+        await AssertPatchAsync(
+            """{"utm":{"utm_source":"newsletter","utm_campaign":"winter"}}""", "--utm-campaign", "winter", "--remove-utm", "utm_campaign");
 
     [Fact]
-    public async Task Remove_utm_drops_a_key_and_keeps_the_others()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["utm"] = new JsonObject { ["utm_source"] = "newsletter" };
-
-        await AssertPatchAsync(expected, "--remove-utm", "utm_campaign");
-    }
+    public async Task Remove_utm_drops_a_key_and_keeps_the_others() =>
+        await AssertPatchAsync("""{"utm":{"utm_source":"newsletter"}}""", "--remove-utm", "utm_campaign");
 
     [Fact]
-    public async Task Clear_og_then_og_title_keeps_only_the_new_title()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["og"] = new JsonObject { ["title"] = "Fall" };
-
-        await AssertPatchAsync(expected, "--og-title", "Fall", "--clear-og");
-    }
+    public async Task Clear_og_then_og_title_keeps_only_the_new_title() =>
+        await AssertPatchAsync("""{"og":{"title":"Fall"}}""", "--og-title", "Fall", "--clear-og");
 
     [Fact]
-    public async Task An_og_option_sets_its_field_and_keeps_the_others()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["og"] = new JsonObject { ["title"] = "Autumn", ["type"] = "website", ["description"] = "Big sale" };
-
-        await AssertPatchAsync(expected, "--og-description", "Big sale");
-    }
+    public async Task An_og_option_sets_its_field_and_keeps_the_others() =>
+        await AssertPatchAsync("""{"og":{"title":"Autumn","description":"Big sale","type":"website"}}""", "--og-description", "Big sale");
 
     [Fact]
-    public async Task Removing_the_last_og_field_removes_the_metadata()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        _ = expected.Remove("og");
-
-        await AssertPatchAsync(expected, "--og-title", "", "--og-type", "");
-    }
+    public async Task Removing_the_last_og_field_removes_the_metadata() =>
+        await AssertPatchAsync("""{"og":null}""", "--og-title", "", "--og-type", "");
 
     [Fact]
-    public async Task Tag_options_remove_then_add()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["tags"] = new JsonArray("q4", "sale", "black-friday");
-
-        await AssertPatchAsync(expected, "--add-tag", "Black-Friday", "--remove-tag", "sale", "--tag", "sale");
-    }
+    public async Task Tag_options_remove_then_add() =>
+        await AssertPatchAsync("""{"tags":["q4","sale","black-friday"]}""", "--add-tag", "Black-Friday", "--remove-tag", "sale", "--tag", "sale");
 
     [Fact]
-    public async Task Tags_replace_every_tag()
-    {
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["tags"] = new JsonArray("winter", "q1");
-
-        await AssertPatchAsync(expected, "--tags", "Winter, q1");
-    }
+    public async Task Tags_replace_every_tag() =>
+        await AssertPatchAsync("""{"tags":["winter","q1"]}""", "--tags", "Winter, q1");
 
     [Fact]
     public async Task A_rules_file_replaces_the_rules()
@@ -163,11 +107,9 @@ public sealed class TemplateEditTests
         int exit = await cli.RunAsync("links", "templates", "edit", LinkFixtures.TemplateId, "--rules-file", path);
 
         Assert.Equal(ExitCodes.Success, exit);
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
         JsonObject rule = TemplateTestData.DefaultRule();
         rule["then"]!["url"] = "https://shop.example.com/fall";
-        expected["routing_rules"] = new JsonArray(rule);
-        TemplateTestData.AssertJson(expected, SinglePatch(cli).Body);
+        TemplateTestData.AssertJson(new JsonObject { ["routing_rules"] = new JsonArray(rule) }, SinglePatch(cli).Body);
     }
 
     [Fact]
@@ -182,9 +124,7 @@ public sealed class TemplateEditTests
         int exit = await cli.RunAsync("links", "templates", "edit", LinkFixtures.TemplateId, "--rules-file", path);
 
         Assert.Equal(ExitCodes.Success, exit);
-        JsonObject expected = TemplateTestData.RequestOf(TemplateTestData.Full());
-        expected["routing_rules"] = new JsonArray();
-        TemplateTestData.AssertJson(expected, SinglePatch(cli).Body);
+        Assert.Equal("""{"routing_rules":[]}""", SinglePatch(cli).Body);
     }
 
     [Fact]
@@ -320,7 +260,7 @@ public sealed class TemplateEditTests
         Assert.Equal(expected, cli.StdoutLines);
     }
 
-    private static async Task AssertPatchAsync(JsonObject expected, params string[] options)
+    private static async Task AssertPatchAsync(string expected, params string[] options)
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -330,7 +270,7 @@ public sealed class TemplateEditTests
         int exit = await cli.RunAsync(["links", "templates", "edit", LinkFixtures.TemplateId, .. options]);
 
         Assert.Equal(ExitCodes.Success, exit);
-        TemplateTestData.AssertJson(expected, SinglePatch(cli).Body);
+        Assert.Equal(expected, SinglePatch(cli).Body);
     }
 
     private static void AnswerCurrent(CliHarness cli, JsonObject template) =>

@@ -101,7 +101,12 @@ public static class ManageTenants
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
-        if (!TryReadChange(request.Name, request.ConsentMode, status: null, out TenantChange change, out IResult? failure))
+        if (!TryReadChange(
+                request.Name.Value,
+                request.ConsentMode.Value,
+                status: null,
+                out TenantChange change,
+                out IResult? failure))
         {
             return failure!;
         }
@@ -326,7 +331,12 @@ public static class ManageTenants
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
-        if (!TryReadChange(request.Name, request.ConsentMode, request.Status, out TenantChange change, out IResult? failure))
+        if (!TryReadChange(
+                request.Name.Value,
+                request.ConsentMode.Value,
+                request.Status.Value,
+                out TenantChange change,
+                out IResult? failure))
         {
             return failure!;
         }
@@ -417,7 +427,7 @@ public static class ManageTenants
         return TypedResults.NoContent();
     }
 
-    /// <summary>Reads the values that a caller wants to change.</summary>
+    /// <summary>Reads the values that a caller wants to change. The body cannot have <c>null</c> for any of them.</summary>
     /// <param name="name">The display name, or <see langword="null"/> to keep it.</param>
     /// <param name="consentMode">The consent mode, or <see langword="null"/> to keep it.</param>
     /// <param name="status">The status, or <see langword="null"/> to keep it.</param>

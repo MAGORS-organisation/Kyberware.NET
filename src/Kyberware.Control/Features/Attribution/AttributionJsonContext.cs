@@ -29,7 +29,6 @@ namespace Kyberware.Control.Features.Attribution;
 [JsonSerializable(typeof(ResolveResponseDto))]
 [JsonSerializable(typeof(EventBatchDto))]
 [JsonSerializable(typeof(EventBatchAcceptedDto))]
-[JsonSerializable(typeof(IssueClaimCodeRequest))]
 [JsonSerializable(typeof(ClaimCodeResponse))]
 [JsonSerializable(typeof(LoginHintRequestDto))]
 [JsonSerializable(typeof(LoginHintResponseDto))]

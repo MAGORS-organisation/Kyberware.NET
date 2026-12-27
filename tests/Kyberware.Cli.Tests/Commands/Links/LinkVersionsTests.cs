@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Net;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Kyberware.Cli.Tests.Links;
@@ -15,13 +14,8 @@ public sealed class LinkVersionsTests
 
     private const string ActorId = "0193a7c2-5b1e-7c3d-9f00-1234567890ab";
 
-    /// <summary>Stored rules with the enum values spelled the .NET way.</summary>
-    private const string PascalCaseRules =
-        """[{"id":"ios","when":{"platform":["ios"]},"then":{"action":"AppOrStore","store_url":"https://apps.apple.com/app/id123456789","interstitial":"Auto"}},{"id":"default","then":{"action":"Web","url":"https://shop.example.com/autumn","interstitial":"Auto"}}]""";
-
-    /// <summary>The same rules with the enum values spelled the API's way.</summary>
-    private const string SnakeCaseRules =
-        """[{"id":"ios","when":{"platform":["ios"]},"then":{"action":"app_or_store","store_url":"https://apps.apple.com/app/id123456789"}},{"id":"default","then":{"action":"web","url":"https://shop.example.com/autumn"}}]""";
+    private const string Rules =
+        """[{"id":"ios","when":{"platform":["ios"]},"then":{"action":"app_or_store","store_url":"https://apps.apple.com/app/id123456789","interstitial":"auto"}},{"id":"default","then":{"action":"web","url":"https://shop.example.com/autumn","interstitial":"auto"}}]""";
 
     [Fact]
     public async Task The_versions_are_listed_newest_first()
@@ -172,10 +166,8 @@ public sealed class LinkVersionsTests
         Assert.Empty(cli.Requests);
     }
 
-    [Theory]
-    [InlineData(PascalCaseRules)]
-    [InlineData(SnakeCaseRules)]
-    public async Task A_version_shows_the_values_and_rules_of_its_snapshot(string rules)
+    [Fact]
+    public async Task A_version_shows_the_values_and_rules_of_its_snapshot()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -184,7 +176,7 @@ public sealed class LinkVersionsTests
             HttpMethod.Get,
             VersionsPath,
             HttpStatusCode.OK,
-            Versions(Version(5), Version(4, Snapshot(rules)), Version(3)));
+            Versions(Version(5), Version(4), Version(3)));
 
         int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4");
 
@@ -214,19 +206,69 @@ public sealed class LinkVersionsTests
         Assert.Empty(cli.StderrLines);
     }
 
+    [Theory]
+    [InlineData("table", "Version  4", "Changed  2026-11-27 09:30", "By       " + ActorId, "Note     Note 4")]
+    [InlineData(
+        "csv",
+        "version,changed_at,changed_by,change_note,title,target_url,deeplink_path,tags,utm,is_active,starts_at,expires_at,expired_url,routing",
+        "4,2026-11-27T09:30:00.0000000+00:00," + ActorId + ",Note 4,,,,,,,,,,")]
+    public async Task A_version_without_its_values_says_so(string format, params string[] lines)
+    {
+        // The server leaves the snapshot out when it cannot read what is stored.
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        JsonObject version = Version(4);
+        _ = version.Remove("snapshot");
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5), version));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4", "--output", format);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(lines, cli.StdoutLines);
+        Assert.Equal(["! The stored values of this version cannot be read."], cli.StderrLines);
+    }
+
     [Fact]
-    public async Task Rules_that_cannot_be_read_are_named_and_the_rest_is_shown()
+    public async Task A_version_without_rules_says_what_the_link_answered()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerLink(cli);
-        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5), Version(4, Snapshot("not json"))));
+        JsonObject version = Version(4);
+        version["snapshot"]!["routing_rules"] = new JsonArray();
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5), version));
 
         int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("Autumn sale", cli.DetailValue("Title"));
-        Assert.Equal(["", "Routing", "  The stored rules could not be read."], cli.StdoutLines[^3..]);
+        Assert.Equal(["", "Routing", "  No rules: the link answers 404."], cli.StdoutLines[^3..]);
+    }
+
+    [Fact]
+    public async Task The_row_of_the_database_that_an_older_server_sends_is_not_shown_as_empty_values()
+    {
+        // Until 1.0.0-a3, the snapshot had a number as its id, and texts that held JSON.
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        AnswerLink(cli);
+        JsonObject version = Version(4);
+        version["snapshot"] = new JsonObject
+        {
+            ["id"] = 7319422148110589953L,
+            ["slug"] = LinkFixtures.Slug,
+            ["target_url"] = LinkFixtures.TargetUrl,
+            ["routing_rules"] = Rules,
+            ["utm"] = "{}",
+            ["version"] = 4,
+        };
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(version));
+
+        int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Empty(cli.Stdout);
+        Assert.EndsWith("with a response this version of the CLI cannot read.", cli.StderrLines[0], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -303,7 +345,7 @@ public sealed class LinkVersionsTests
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerLink(cli);
-        cli.AnswerPages(VersionsPath, [Version(5, Snapshot(SnakeCaseRules)), Version(4), Version(3)]);
+        cli.AnswerPages(VersionsPath, [Version(5), Version(4), Version(3)]);
 
         int exit = await cli.RunAsync("links", "versions", "autumn", "--limit", "2", "--json");
 
@@ -311,9 +353,9 @@ public sealed class LinkVersionsTests
         JsonArray versions = JsonNode.Parse(cli.Stdout)!.AsArray();
         Assert.Equal(2, versions.Count);
         JsonNode snapshot = versions[0]!["snapshot"]!;
-        Assert.Equal(JsonValueKind.String, snapshot["routing_rules"]!.GetValueKind());
-        Assert.Equal(SnakeCaseRules, snapshot["routing_rules"]!.GetValue<string>());
-        Assert.Equal(7319422148110589953L, snapshot["id"]!.GetValue<long>());
+        Assert.Equal(Rules, snapshot["routing_rules"]!.ToJsonString());
+        Assert.Equal(LinkFixtures.LinkId, snapshot["id"]!.GetValue<string>());
+        Assert.Equal(LinkFixtures.ShortUrl, snapshot["short_url"]!.GetValue<string>());
         Assert.Equal(["· There are older versions. Show more with --limit, at most 500."], cli.StderrLines);
     }
 
@@ -344,7 +386,7 @@ public sealed class LinkVersionsTests
         await cli.SeedSignedInAsync();
         cli.LocalTimeZone = TimeZoneInfo.CreateCustomTimeZone("Test+1", TimeSpan.FromHours(1), "Test+1", "Test+1");
         AnswerLink(cli);
-        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5), Version(4, Snapshot(SnakeCaseRules))));
+        cli.Answer(HttpMethod.Get, VersionsPath, HttpStatusCode.OK, Versions(Version(5), Version(4)));
 
         int exit = await cli.RunAsync("links", "versions", "autumn", "--version", "4", "--output", "csv");
 
@@ -385,7 +427,7 @@ public sealed class LinkVersionsTests
     /// One version: changed on 2026-11-23 plus its number in days at 09:30 UTC by <paramref name="actor"/>,
     /// noted <c>Note &lt;n&gt;</c> except versions 1 and 3.
     /// </summary>
-    private static JsonObject Version(int number, JsonObject? snapshot = null, string actor = ActorId)
+    private static JsonObject Version(int number, string actor = ActorId)
     {
         JsonObject version = new()
         {
@@ -394,7 +436,7 @@ public sealed class LinkVersionsTests
             ["changed_at"] = new DateTimeOffset(2026, 11, 23, 9, 30, 0, TimeSpan.Zero)
                 .AddDays(number)
                 .ToString("yyyy-MM-ddTHH:mm:sszzz", CultureInfo.InvariantCulture),
-            ["snapshot"] = snapshot ?? Snapshot(SnakeCaseRules),
+            ["snapshot"] = Snapshot(number),
         };
         if (number is not 1 and not 3)
         {
@@ -404,24 +446,14 @@ public sealed class LinkVersionsTests
         return version;
     }
 
-    /// <summary>A stored link document as the server keeps it: a numeric id and rules and UTM as JSON text.</summary>
-    private static JsonObject Snapshot(string rules) =>
-        new()
-        {
-            ["id"] = 7319422148110589953L,
-            ["tenant_id"] = LinkFixtures.TenantId,
-            ["domain_id"] = LinkFixtures.DomainId,
-            ["slug"] = LinkFixtures.Slug,
-            ["title"] = "Autumn sale",
-            ["target_url"] = LinkFixtures.TargetUrl,
-            ["routing_rules"] = rules,
-            ["og_meta"] = "{}",
-            ["utm"] = """{"utm_source":"newsletter"}""",
-            ["tags"] = new JsonArray((JsonNode?)"q4", (JsonNode?)"sale"),
-            ["is_active"] = true,
-            ["expires_at"] = "2026-12-31T23:00:00+00:00",
-            ["created_at"] = "0001-01-01T00:00:00+00:00",
-            ["updated_at"] = "0001-01-01T00:00:00+00:00",
-            ["version"] = 4,
-        };
+    /// <summary>The link at a version, with the members of the link itself.</summary>
+    private static JsonObject Snapshot(int version)
+    {
+        JsonObject link = LinkFixtures.LinkObject(version: version);
+        link["routing_rules"] = JsonNode.Parse(Rules);
+        link["utm"] = new JsonObject { ["utm_source"] = "newsletter" };
+        link["tags"] = new JsonArray((JsonNode?)"q4", (JsonNode?)"sale");
+        link["expires_at"] = "2026-12-31T23:00:00+00:00";
+        return link;
+    }
 }

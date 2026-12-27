@@ -198,7 +198,7 @@ internal static class RuleMoveCommand
                 moved = end;
                 return new UpdateLinkRequest
                 {
-                    RoutingRules = rules,
+                    RoutingRules = Change.To<IReadOnlyList<RoutingRule>?>(rules),
                     ChangeNote = string.IsNullOrWhiteSpace(note) ? "Rule \"" + id + "\" moved through the CLI." : note.Trim(),
                 };
             },

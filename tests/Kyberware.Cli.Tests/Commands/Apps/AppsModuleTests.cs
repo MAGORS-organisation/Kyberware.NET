@@ -70,6 +70,22 @@ public sealed class AppsModuleTests
         Assert.Equal(positions.Order().ToArray(), positions);
     }
 
+    [Theory]
+    [InlineData("add", "android", "com.example.shop")]
+    [InlineData("edit", "com.example.shop")]
+    public async Task There_is_no_option_for_a_minimum_app_version(params string[] command)
+    {
+        // It was stored for reference only. The command stops, so nobody relies on a value without an effect.
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+
+        int exit = await cli.RunAsync(["apps", .. command, "--min-version", "2.0"]);
+
+        Assert.Equal(ExitCodes.Usage, exit);
+        Assert.Contains("--min-version", cli.Stderr, StringComparison.Ordinal);
+        Assert.Empty(cli.Requests);
+    }
+
     private static Command Find(CliHarness cli, params string[] path)
     {
         Command command = cli.CreateContext().Parse.RootCommandResult.Command;

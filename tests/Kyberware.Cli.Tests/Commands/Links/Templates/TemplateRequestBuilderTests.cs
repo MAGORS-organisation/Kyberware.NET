@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Kyberware.Cli.Commands.Links.Templates;
 using Kyberware.Cli.Links;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Links;
 using Kyberware.Domain.Routing;
 using Kyberware.Domain.Serialization;
 
@@ -69,7 +70,7 @@ public sealed class TemplateRequestBuilderTests
             Og = new OgChanges(string.Empty, null, null, null, " ", null),
         };
 
-        LinkTemplateRequest request = builder.BuildNew();
+        CreateCampaignRequest request = builder.BuildNew();
 
         Assert.Equal("Autumn", request.Name);
         Assert.Null(request.TargetUrl);
@@ -81,35 +82,36 @@ public sealed class TemplateRequestBuilderTests
     }
 
     [Fact]
-    public void Applying_no_option_to_a_template_keeps_every_member_as_it_was()
+    public void A_change_names_only_the_members_whose_options_were_given()
     {
-        LinkTemplateResponse current = Current();
+        CampaignResponse current = Current();
 
-        LinkTemplateRequest request = new TemplateRequestBuilder { Name = "Winter" }.Apply(current);
-
-        Assert.Equal("Winter", request.Name);
-        Assert.Same(current.Utm, request.Utm);
-        Assert.Same(current.RoutingRules, request.RoutingRules);
-        Assert.Same(current.Og, request.Og);
-        Assert.Same(current.Tags, request.Tags);
-        Assert.Equal(current.TargetUrl, request.TargetUrl);
-        Assert.Equal(current.DeeplinkPath, request.DeeplinkPath);
+        Assert.Equal(new UpdateCampaignRequest(), new TemplateRequestBuilder().Apply(current));
+        Assert.Equal(
+            new UpdateCampaignRequest { Name = Change.To("Winter") },
+            new TemplateRequestBuilder { Name = "Winter" }.Apply(current));
+        Assert.Equal(
+            new UpdateCampaignRequest { TargetUrl = Change.To<string?>(string.Empty), DeeplinkPath = Change.To<string?>("/winter") },
+            new TemplateRequestBuilder { TargetUrl = " ", DeeplinkPath = " /winter " }.Apply(current));
+        Assert.Equal(
+            new UpdateCampaignRequest { Og = Change.To<OgMeta?>(null) },
+            new TemplateRequestBuilder { ClearOg = true }.Apply(current));
     }
 
     [Fact]
     public void Clear_rules_wins_over_the_current_rules_and_a_rules_file_replaces_them()
     {
-        LinkTemplateResponse current = Current();
+        CampaignResponse current = Current();
         RoutingRule[] replacement = [new() { Id = "default", Then = new RuleAction { Action = RoutingActionKind.Block } }];
 
-        Assert.Empty(new TemplateRequestBuilder { ClearRules = true }.Apply(current).RoutingRules);
-        Assert.Same(replacement, new TemplateRequestBuilder { Rules = replacement }.Apply(current).RoutingRules);
+        Assert.Empty(new TemplateRequestBuilder { ClearRules = true }.Apply(current).RoutingRules.Value!);
+        Assert.Same(replacement, new TemplateRequestBuilder { Rules = replacement }.Apply(current).RoutingRules.Value);
     }
 
     [Fact]
     public void Utm_options_apply_clear_then_remove_then_set()
     {
-        LinkTemplateResponse current = Current();
+        CampaignResponse current = Current();
         TemplateRequestBuilder builder = new()
         {
             ClearUtm = true,
@@ -117,9 +119,9 @@ public sealed class TemplateRequestBuilderTests
             SetUtm = new Dictionary<string, string>(StringComparer.Ordinal) { [LinkOptionParsers.UtmSource] = "x" },
         };
 
-        LinkTemplateRequest request = builder.Apply(current);
+        UpdateCampaignRequest request = builder.Apply(current);
 
-        KeyValuePair<string, string> utm = Assert.Single(request.Utm);
+        KeyValuePair<string, string> utm = Assert.Single(request.Utm.Value!);
         Assert.Equal("utm_source", utm.Key);
         Assert.Equal("x", utm.Value);
     }
@@ -129,15 +131,15 @@ public sealed class TemplateRequestBuilderTests
     {
         JsonObject stored = TemplateTestData.Full();
         stored["tags"] = new JsonArray("q4", null, " ", "sale");
-        LinkTemplateResponse current = JsonSerializer.Deserialize<LinkTemplateResponse>(stored.ToJsonString(), KyberwareJson.Default)!;
+        CampaignResponse current = JsonSerializer.Deserialize<CampaignResponse>(stored.ToJsonString(), KyberwareJson.Default)!;
 
-        LinkTemplateRequest added = new TemplateRequestBuilder { AddTags = ["promo"] }.Apply(current);
-        LinkTemplateRequest removed = new TemplateRequestBuilder { RemoveTags = ["sale"] }.Apply(current);
+        UpdateCampaignRequest added = new TemplateRequestBuilder { AddTags = ["promo"] }.Apply(current);
+        UpdateCampaignRequest removed = new TemplateRequestBuilder { RemoveTags = ["sale"] }.Apply(current);
 
-        Assert.Equal(["q4", "sale", "promo"], added.Tags);
-        Assert.Equal(["q4"], removed.Tags);
+        Assert.Equal(["q4", "sale", "promo"], added.Tags.Value!);
+        Assert.Equal(["q4"], removed.Tags.Value!);
     }
 
-    private static LinkTemplateResponse Current() =>
-        JsonSerializer.Deserialize<LinkTemplateResponse>(TemplateTestData.Full().ToJsonString(), KyberwareJson.Default)!;
+    private static CampaignResponse Current() =>
+        JsonSerializer.Deserialize<CampaignResponse>(TemplateTestData.Full().ToJsonString(), KyberwareJson.Default)!;
 }

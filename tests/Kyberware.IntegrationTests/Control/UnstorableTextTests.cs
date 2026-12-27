@@ -27,8 +27,8 @@ public sealed class UnstorableTextTests(KyberwareInfrastructureFixture infrastru
         [
             (fixture.Key, "/api/v1/api-keys", """{"name": "a\u0000b", "role": "viewer"}""", "name"),
             (fixture.Key, "/api/v1/api-keys", """{"name": "a\nb", "role": "viewer"}""", "name"),
-            (fixture.Key, "/api/v1/links/templates", """{"name": "a\u0000b"}""", "name"),
-            (fixture.Key, "/api/v1/links/templates", """{"name": "ok", "utm": {"source": "a\u0000b"}}""", null),
+            (fixture.Key, "/api/v1/campaigns", """{"name": "a\u0000b"}""", "name"),
+            (fixture.Key, "/api/v1/campaigns", """{"name": "ok", "utm": {"source": "a\u0000b"}}""", null),
             (fixture.Key, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "https://example.com/", "title": "a\u0000b"}""", null),
             (fixture.Key, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "https://example.com/", "tags": ["a\u0000b"]}""", null),
             (fixture.Key, "/api/v1/links?search=a%00b", null, null),

@@ -46,7 +46,7 @@ internal static class TemplateDeleteCommand
     private static async Task<int> RunAsync(CliContext context, string? reference, CancellationToken cancellationToken)
     {
         KyberwareApiClient api = await TemplateCommands.ConnectAsync(context, cancellationToken);
-        LinkTemplateResponse template = await new TemplateResolver(api).ResolveAsync(reference ?? string.Empty, cancellationToken);
+        CampaignResponse template = await new TemplateResolver(api).ResolveAsync(reference ?? string.Empty, cancellationToken);
         string quotedName = "\"" + template.Name + "\"";
         string id = TemplateColumns.Id(template);
         const string Consequence = " (links created from it keep their values; this cannot be undone)";
@@ -68,7 +68,7 @@ internal static class TemplateDeleteCommand
             return ExitCodes.Success;
         }
 
-        await api.SendAsync(HttpMethod.Delete, LinkApi.Template(template.Id), IdempotencyKeys.New(), cancellationToken);
+        await api.SendAsync(HttpMethod.Delete, LinkApi.Campaign(template.Id), IdempotencyKeys.New(), cancellationToken);
         WriteResult(context, template, deleted: true);
         context.Output.Success("Template " + quotedName + " deleted.");
         return ExitCodes.Success;
@@ -81,7 +81,7 @@ internal static class TemplateDeleteCommand
     /// <param name="context">The context of the invocation.</param>
     /// <param name="template">The template.</param>
     /// <param name="deleted">Whether it was deleted.</param>
-    private static void WriteResult(CliContext context, LinkTemplateResponse template, bool deleted)
+    private static void WriteResult(CliContext context, CampaignResponse template, bool deleted)
     {
         if (context.IsMachineFormat)
         {

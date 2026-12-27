@@ -174,8 +174,7 @@ public sealed partial class RecordEvents
         List<SdkEvent> accepted = new(batch.Events.Count);
         Dictionary<string, OwnDomain?> domains = new(StringComparer.Ordinal);
         Dictionary<ReportedLink, (AttributedLink? Link, bool MayTell)> links = [];
-        ReportedLink? openedLink = null;
-        long? openedLinkId = null;
+        (long LinkId, ReportedLink Url, DateTimeOffset At)? opened = null;
         bool guessingIsBlocked = false;
         int rejected = 0;
 
@@ -240,8 +239,7 @@ public sealed partial class RecordEvents
                     // open is the one that actually brought the user in.
                     if (mayTell)
                     {
-                        openedLink ??= reported;
-                        openedLinkId ??= link.Id;
+                        opened ??= (link.Id, reported, occurredAt);
                     }
                 }
             }
@@ -300,13 +298,14 @@ public sealed partial class RecordEvents
 
         bool attributed = false;
 
-        if (openedLinkId is { } matchedLinkId && openedLink is { } matchedUrl)
+        if (opened is { } open)
         {
             attributed = await AttributeDirectOpenAsync(
                 install,
                 caller,
-                matchedLinkId,
-                matchedUrl,
+                open.LinkId,
+                open.Url,
+                open.At,
                 now,
                 cancellationToken);
         }
@@ -365,6 +364,7 @@ public sealed partial class RecordEvents
     /// <param name="caller">The authenticated tenant and application.</param>
     /// <param name="linkId">The link the reported URL resolved to.</param>
     /// <param name="reported">The reported URL, already reduced to host and slug.</param>
+    /// <param name="openedAt">When the device opened the link.</param>
     /// <param name="now">The current instant.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when this call created the attribution.</returns>
@@ -387,12 +387,19 @@ public sealed partial class RecordEvents
     /// replaced, because a direct open is deterministic evidence the earlier decision did not
     /// have. <c>click_id</c> stays null: there was no click.
     /// </para>
+    /// <para>
+    /// The attribution has the time of the open, because the reports count the conversions that came after it. The SDKs send
+    /// the open some seconds later, together with the next events, and after an offline period much later. With the time of
+    /// the request, no conversion of the same batch would count. The clock of a device can be fast, so the time is never
+    /// later than the request.
+    /// </para>
     /// </remarks>
     private async Task<bool> AttributeDirectOpenAsync(
         Install install,
         SdkCaller caller,
         long linkId,
         ReportedLink reported,
+        DateTimeOffset openedAt,
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
@@ -416,7 +423,7 @@ public sealed partial class RecordEvents
             LinkId = linkId,
             MatchType = MatchTypeNames.DirectOpen,
             Confidence = DirectOpenConfidence,
-            MatchedAt = now,
+            MatchedAt = openedAt < now ? openedAt : now,
             WindowSeconds = null,
             Evidence = AttributionEvidence.ToJson(evidence.ToDictionary()),
         };

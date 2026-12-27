@@ -1,8 +1,10 @@
 using System.Collections.ObjectModel;
+using System.Text.Json;
 
 using Kyberware.Control.Features.Attribution;
 using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Entities;
 using Kyberware.Domain.Ports;
 using Kyberware.Domain.Privacy;
 
@@ -263,6 +265,33 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Null(stored.LinkId);
         Assert.Null(stored.Url);
         Assert.Empty(_store.Attributions);
+    }
+
+    /// <summary>
+    /// An SDK sends an open some seconds later together with the next events, and after an offline period much later. The reports count
+    /// the conversions from the time of the attribution. With the time of the request, each conversion of the batch would be too old.
+    /// </summary>
+    /// <param name="opened">When the device opened the link, in seconds from now, or <see langword="null"/> for an event without a time.</param>
+    /// <param name="matched">The time of the attribution, in seconds from now. The clock of a device can be fast.</param>
+    [Theory]
+    [InlineData(-3, -3)]
+    [InlineData(-86_400, -86_400)]
+    [InlineData(null, 0)]
+    [InlineData(120, 0)]
+    public async Task Record_ADirectOpen_HasTheTimeOfItsEvent(int? opened, int matched)
+    {
+        AddLink(77, "open", domain: null);
+        AddLink(78, "second", domain: null);
+        EventDto first = Open("open") with { Ts = opened is { } seconds ? Now.AddSeconds(seconds) : null };
+
+        Assert.True((await RecordAsync(first, Open("second") with { Ts = Now.AddSeconds(-1) })).DirectOpenAttributed);
+
+        AttributionRecord stored = Assert.Single(_store.Attributions);
+        Assert.Equal((77L, Now.AddSeconds(matched)), (stored.LinkId, stored.MatchedAt));
+
+        // The event of the webhook is this open.
+        using JsonDocument payload = JsonDocument.Parse(Assert.Single(_store.OutboxEvents).PayloadJson);
+        Assert.Equal(Now.AddSeconds(matched), payload.RootElement.GetProperty("occurred_at").GetDateTimeOffset());
     }
 
     [Theory]

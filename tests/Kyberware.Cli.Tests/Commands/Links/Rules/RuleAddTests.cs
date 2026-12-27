@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Kyberware.Cli.Commands.Links.Rules;
 using Kyberware.Cli.Tests.Http;
 using Kyberware.Domain.Routing;
+using Kyberware.Domain.Serialization;
 
 namespace Kyberware.Cli.Tests.Commands.Links.Rules;
 
@@ -44,6 +45,33 @@ public sealed class RuleAddTests
         Assert.Empty(cli.RequestsTo(HttpMethod.Get, RuleCommandSupport.AppsPath));
         cli.AssertBearerOnEveryRequest();
         cli.AssertNoSecretLeaked();
+    }
+
+    [Fact]
+    public async Task A_condition_that_this_client_does_not_know_is_sent_back()
+    {
+        // A server that knows the condition stores it again. A different one refuses it, and the user sees which condition it is.
+        using CliHarness cli = new();
+        await RuleCommandSupport.SeedLinkAsync(
+            cli,
+            RuleCommandSupport.Link(new JsonArray(
+                RuleCommandSupport.Rule("later", new JsonObject { ["weather"] = new JsonArray((JsonNode?)"rain") }, new JsonObject { ["action"] = "block" }),
+                LinkFixtures.DefaultRule())));
+        cli.AnswerWith(
+            HttpMethod.Patch,
+            LinkFixtures.LinkPath,
+            _ => CliHarness.ProblemResponse(
+                HttpStatusCode.BadRequest,
+                "validation-failed",
+                errors: new Dictionary<string, string[]> { ["routing_rules[0].when.weather"] = [KyberwareJson.UnknownMember] }));
+
+        int exit = await cli.RunAsync("links", "rules", "add", "autumn", "--platform", "ios", "--then", "block");
+
+        JsonObject body = RuleCommandSupport.PatchBody(cli);
+        Assert.True(RuleCommandSupport.SameJson(
+            JsonNode.Parse("""{"weather":["rain"]}"""), RuleCommandSupport.SentRule(body, "later")["when"]));
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Contains(cli.StderrLines, line => line.Contains("weather", StringComparison.Ordinal));
     }
 
     [Theory]

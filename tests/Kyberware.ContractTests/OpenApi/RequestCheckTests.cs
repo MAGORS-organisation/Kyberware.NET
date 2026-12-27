@@ -60,11 +60,24 @@ public sealed class RequestCheckTests(OpenApiDocumentFixture api)
     }
 
     [Fact]
-    public void NoQueryParameter_IsNecessary()
+    public void TheFramework_NeedsNoQueryParameter()
     {
         // A handler parameter that cannot be null makes the framework refuse a request without it, with an error about the
         // body. A route that needs a parameter says so itself.
         Assert.Empty(
+            from route in ManagementRoutes()
+            from parameter in route.Endpoint.Metadata.GetOrderedMetadata<IParameterBindingMetadata>()
+            where !parameter.IsOptional && parameter.ParameterInfo.GetCustomAttributes(inherit: true).OfType<IFromQueryMetadata>().Any()
+            select $"{route.Name}: {parameter.Name}");
+    }
+
+    [Fact]
+    public void AParameterThatARouteNeeds_IsRequiredInTheDocument()
+    {
+        // Without it, a generated client offers a call that always gets 400. A new parameter in this list breaks the clients of
+        // its route.
+        Assert.Equal(
+            ["GetAnalyticsBreakdown: dimension"],
             from route in ManagementRoutes()
             from parameter in route.Operation["parameters"] as JsonArray ?? []
             where parameter?["in"]?.GetValue<string>() == "query" && parameter["required"]?.GetValue<bool>() == true

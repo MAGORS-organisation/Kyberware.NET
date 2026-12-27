@@ -77,8 +77,8 @@ internal static class StatsMerge
     }
 
     /// <summary>
-    /// The rows of several parts: rows with the same key (ordinal) summed, a value absent only where every part
-    /// left it out, ranked by clicks descending, then by key ascending (ordinal).
+    /// The rows of several parts: rows with the same key (ordinal) summed, their amounts for each currency on its own
+    /// (<see cref="CurrencyAmount.Sum"/>), ranked by clicks descending, then by key ascending (ordinal).
     /// </summary>
     /// <param name="parts">The rows of the parts.</param>
     /// <returns>The rows.</returns>
@@ -96,7 +96,7 @@ internal static class StatsMerge
                     {
                         Clicks = seen.Clicks + row.Clicks,
                         Installs = seen.Installs + row.Installs,
-                        Value = Sum(seen.Value, row.Value),
+                        Values = CurrencyAmount.Sum([.. seen.Values, .. row.Values]),
                     }
                     : row;
             }
@@ -118,11 +118,4 @@ internal static class StatsMerge
         clicks == 0
             ? 0.0000m
             : decimal.Round((decimal)conversions / clicks, RateDecimals, MidpointRounding.AwayFromZero) + 0.0000m;
-
-    /// <summary>The sum of two values, absent only when both are.</summary>
-    /// <param name="first">The first value, or <see langword="null"/>.</param>
-    /// <param name="second">The second value, or <see langword="null"/>.</param>
-    /// <returns>The sum.</returns>
-    private static decimal? Sum(decimal? first, decimal? second) =>
-        first is decimal a ? (second is decimal b ? a + b : a) : second;
 }

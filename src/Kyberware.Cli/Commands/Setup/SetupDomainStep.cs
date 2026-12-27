@@ -138,7 +138,7 @@ internal static class SetupDomainStep
             DomainResponse updated;
             try
             {
-                updated = await PatchAsync(wizard, chosen.Id, new UpdateDomainRequest { IsDefault = true }, cancellationToken);
+                updated = await PatchAsync(wizard, chosen.Id, new UpdateDomainRequest { IsDefault = Change.To(true) }, cancellationToken);
             }
             catch (KyberwareApiException ex) when (SetupWizard.IsRejection(ex))
             {
@@ -187,7 +187,7 @@ internal static class SetupDomainStep
             DomainResponse updated;
             try
             {
-                updated = await PatchAsync(wizard, domain.Id, new UpdateDomainRequest { IsActive = true }, cancellationToken);
+                updated = await PatchAsync(wizard, domain.Id, new UpdateDomainRequest { IsActive = Change.To(true) }, cancellationToken);
             }
             catch (KyberwareApiException ex) when (SetupWizard.IsRejection(ex))
             {

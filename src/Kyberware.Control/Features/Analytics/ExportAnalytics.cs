@@ -52,7 +52,7 @@ public static class ExportAnalytics
     /// <param name="format">The format of the file: <c>csv</c> or <c>parquet</c>. Default: <c>csv</c>.</param>
     /// <param name="period">The period and the filters.</param>
     /// <param name="grain">The bucket size of a time series: <c>hour</c>, <c>day</c>, <c>week</c> or <c>month</c>. Default: <c>day</c>.</param>
-    /// <param name="dimension">The dimension of a breakdown, for example <c>country</c>. The error for a wrong name lists all names.</param>
+    /// <param name="dimension">The dimension of a breakdown, for example <c>country</c>. A breakdown needs it. The error for a wrong name lists all names.</param>
     /// <param name="limit">The most rows of a breakdown.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>

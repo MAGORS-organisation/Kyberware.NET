@@ -227,7 +227,7 @@ public sealed class LinkListTests
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         cli.Answer(HttpMethod.Get, "/api/v1/domains", HttpStatusCode.OK, LinkFixtures.Domains(LinkFixtures.DomainObject()));
-        cli.Answer(HttpMethod.Get, "/api/v1/links/templates", HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
+        cli.Answer(HttpMethod.Get, "/api/v1/campaigns", HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
         cli.Answer(HttpMethod.Get, LinksPath, HttpStatusCode.OK, LinkFixtures.Page());
 
         int exit = await cli.RunAsync(

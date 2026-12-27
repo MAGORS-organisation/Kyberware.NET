@@ -1,3 +1,4 @@
+using Kyberware.Control.Features.Campaigns;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Features.Webhooks;
 using Kyberware.Control.Identity;
@@ -36,10 +37,7 @@ public enum LinkWriteError
     /// <summary>The supplied rule set is otherwise invalid.</summary>
     InvalidRoutingRules = 6,
 
-    /// <summary>
-    /// The domain does not exist, or belongs to another tenant. The two are deliberately the same
-    /// answer.
-    /// </summary>
+    /// <summary>The domain of a stored link does not exist anymore.</summary>
     DomainNotFound = 7,
 
     /// <summary>The link does not exist, or belongs to another tenant.</summary>
@@ -145,7 +143,7 @@ public sealed class LinkWriteService
     private readonly ISlugGenerator _slugs;
     private readonly IUrlSafetyChecker _safety;
     private readonly SnowflakeIdGenerator _ids;
-    private readonly LinkTemplateStore _templates;
+    private readonly CampaignStore _campaigns;
     private readonly AuditLogWriter _audit;
     private readonly TimeProvider _timeProvider;
 
@@ -156,7 +154,7 @@ public sealed class LinkWriteService
     /// <param name="slugs">The keyed permutation that turns a counter value into a slug.</param>
     /// <param name="safety">The target URL safety pipeline.</param>
     /// <param name="ids">Mints the time-ordered link identifier before the insert.</param>
-    /// <param name="templates">Campaign templates, which prefill a new link.</param>
+    /// <param name="campaigns">The campaigns, whose values prefill a new link.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="timeProvider">Clock, for the instant a webhook event reports.</param>
     public LinkWriteService(
@@ -166,7 +164,7 @@ public sealed class LinkWriteService
         ISlugGenerator slugs,
         IUrlSafetyChecker safety,
         SnowflakeIdGenerator ids,
-        LinkTemplateStore templates,
+        CampaignStore campaigns,
         AuditLogWriter audit,
         TimeProvider timeProvider)
     {
@@ -176,7 +174,7 @@ public sealed class LinkWriteService
         ArgumentNullException.ThrowIfNull(slugs);
         ArgumentNullException.ThrowIfNull(safety);
         ArgumentNullException.ThrowIfNull(ids);
-        ArgumentNullException.ThrowIfNull(templates);
+        ArgumentNullException.ThrowIfNull(campaigns);
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
@@ -186,7 +184,7 @@ public sealed class LinkWriteService
         _slugs = slugs;
         _safety = safety;
         _ids = ids;
-        _templates = templates;
+        _campaigns = campaigns;
         _audit = audit;
         _timeProvider = timeProvider;
     }
@@ -208,40 +206,41 @@ public sealed class LinkWriteService
 
         if (domain is null)
         {
-            return LinkWriteOutcome.Failure(
-                LinkWriteError.DomainNotFound,
-                "There is no such domain. Register the host first, or use one of the tenant's own.");
+            return UnknownDomain();
         }
 
-        // A campaign is a template: it prefills what the request left out, and never overrides what
-        // the request stated. That direction is the whole contract — the template is a
-        // starting point, not a live inheritance that could rewrite a link from a distance.
-        LinkTemplateDocument? template = null;
+        // A campaign prefills what the request left out, and never overrides what the request stated.
+        // That direction is the whole contract — the campaign is a starting point, not a live
+        // inheritance that could rewrite a link from a distance.
+        CampaignDocument? defaults = null;
 
         if (request.CampaignId is Guid campaignId)
         {
-            Campaign? campaign = await _templates.GetAsync(campaignId, cancellationToken);
+            Campaign? campaign = await _campaigns.GetAsync(campaignId, cancellationToken);
 
             if (campaign is null)
             {
-                return LinkWriteOutcome.Failure(
-                    LinkWriteError.Validation,
-                    "There is no such campaign.",
-                    new Dictionary<string, string[]>(StringComparer.Ordinal)
-                    {
-                        ["campaign_id"] = ["The campaign does not exist."],
-                    });
+                return UnknownCampaign();
             }
 
-            template = LinkTemplateStore.Parse(campaign.Utm);
+            // Without this rule, the link would serve clients that the campaign blocks or sends to a different place.
+            if (request.RoutingRules is not { Count: > 0 } && !CampaignStore.CanCheckRules(campaign.Utm))
+            {
+                return Refuse(
+                    "campaign_id",
+                    "The control plane cannot check the routing rules of the campaign. Send routing_rules, or replace the rules of the campaign.",
+                    "The routing rules of the campaign cannot be copied to the link.");
+            }
+
+            defaults = CampaignStore.Parse(campaign.Utm);
         }
 
         string targetUrl = string.IsNullOrWhiteSpace(request.TargetUrl)
-            ? template?.TargetUrl?.Trim() ?? string.Empty
+            ? defaults?.TargetUrl?.Trim() ?? string.Empty
             : request.TargetUrl.Trim();
 
-        string? deeplinkPath = Trim(request.DeeplinkPath) ?? Trim(template?.DeeplinkPath);
-        IReadOnlyList<string> tags = MergeTags(request.Tags, template?.Tags);
+        string? deeplinkPath = Trim(request.DeeplinkPath) ?? Trim(defaults?.DeeplinkPath);
+        IReadOnlyList<string> tags = MergeTags(request.Tags, defaults?.Tags);
 
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
@@ -257,7 +256,7 @@ public sealed class LinkWriteService
         ValidateWindow(request.StartsAt, request.ExpiresAt, fieldErrors);
         ValidateDeeplinkPath(deeplinkPath, "deeplink_path", fieldErrors);
 
-        OgMeta? effectiveOg = request.Og ?? template?.Og;
+        OgMeta? effectiveOg = request.Og ?? defaults?.Og;
         if (!ControlJson.TryValidateOgMeta(effectiveOg, out string? ogError))
         {
             fieldErrors["og.image_url"] = [ogError];
@@ -271,9 +270,10 @@ public sealed class LinkWriteService
                 fieldErrors);
         }
 
+        // The target of the request wins over the one of the campaign, so the default rule of the campaign must go there too.
         IReadOnlyList<RoutingRule>? supplied = request.RoutingRules is { Count: > 0 }
             ? request.RoutingRules
-            : template?.RoutingRules is { Count: > 0 } fromTemplate ? fromTemplate : null;
+            : defaults?.RoutingRules is { Count: > 0 } fromCampaign ? Retarget(fromCampaign, defaults.TargetUrl, targetUrl) : null;
 
         if (supplied is null && targetUrl.Length == 0)
         {
@@ -325,8 +325,8 @@ public sealed class LinkWriteService
             TargetUrl = targetUrl,
             DeeplinkPath = deeplinkPath,
             RoutingRules = ControlJson.WriteRoutingRules(rules),
-            OgMeta = ControlJson.WriteOgMeta(request.Og ?? template?.Og),
-            Utm = ControlJson.WriteStringMap(MergeUtm(request.Utm, template?.Utm)),
+            OgMeta = ControlJson.WriteOgMeta(effectiveOg),
+            Utm = ControlJson.WriteStringMap(MergeUtm(request.Utm, defaults?.Utm)),
             CampaignId = request.CampaignId,
             Tags = NormalizeTags(tags),
             IsActive = request.IsActive,
@@ -366,6 +366,12 @@ public sealed class LinkWriteService
             return LinkWriteOutcome.Failure(
                 LinkWriteError.SlugTaken,
                 "That slug is already in use on this domain.");
+        }
+        catch (DbUpdateException exception)
+            when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        {
+            // Somebody deleted the domain after the look-up.
+            return UnknownDomain();
         }
         catch (DbUpdateException exception) when (IsIndexRowTooLarge(exception))
         {
@@ -431,32 +437,36 @@ public sealed class LinkWriteService
 
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
-        if (request.Tags is not null)
-        {
-            ValidateTags(request.Tags, fieldErrors);
-        }
-
-        ControlJson.ValidateUtm(request.Utm, fieldErrors);
+        ValidateTags(request.Tags.Value ?? [], fieldErrors);
+        ControlJson.ValidateUtm(request.Utm.Value, fieldErrors);
         ValidateWindow(
-            request.StartsAt ?? link.StartsAt,
-            request.ExpiresAt ?? link.ExpiresAt,
+            request.StartsAt.Or(link.StartsAt),
+            request.ExpiresAt.Or(link.ExpiresAt),
             fieldErrors);
+        ValidateDeeplinkPath(request.DeeplinkPath.Value, "deeplink_path", fieldErrors);
 
-        if (request.DeeplinkPath is not null)
-        {
-            ValidateDeeplinkPath(request.DeeplinkPath, "deeplink_path", fieldErrors);
-        }
-
-        if (request.Og is not null && !ControlJson.TryValidateOgMeta(request.Og, out string? ogError))
+        if (!ControlJson.TryValidateOgMeta(request.Og.Value, out string? ogError))
         {
             fieldErrors["og.image_url"] = [ogError];
         }
 
-        if (request.TargetUrl is not null && string.IsNullOrWhiteSpace(request.TargetUrl))
+        string targetUrl = request.TargetUrl.IsGiven ? request.TargetUrl.Value?.Trim() ?? string.Empty : link.TargetUrl;
+        bool isNewTarget = !string.Equals(targetUrl, link.TargetUrl, StringComparison.Ordinal);
+
+        if (isNewTarget && targetUrl.Length == 0 && request.RoutingRules.Value is not { Count: > 0 })
         {
-            // An empty target is not "no change" and cannot be stored either: the rules would keep
-            // serving the old URL while the link itself showed none.
-            fieldErrors["target_url"] = ["A link needs a target URL; it cannot be cleared."];
+            // Without new rules, the stored ones would keep serving the old URL while the link itself
+            // showed none. New rules must have a target of their own, as for a new link.
+            fieldErrors["target_url"] =
+                ["A link needs a target URL. It can be empty only together with routing rules that have a target."];
+        }
+
+        if (isNewTarget && !request.RoutingRules.IsGiven && !ControlJson.CanReadRoutingRules(link))
+        {
+            // The default rule cannot move to the new target. The link would go to the old one as soon as
+            // a release that can read the rules runs again.
+            fieldErrors["routing_rules"] =
+                ["The stored routing rules cannot be read, so they cannot follow the new target URL. Send routing_rules too."];
         }
 
         if (fieldErrors.Count > 0)
@@ -467,9 +477,7 @@ public sealed class LinkWriteService
                 fieldErrors);
         }
 
-        string targetUrl = request.TargetUrl?.Trim() ?? link.TargetUrl;
-
-        if (request.TargetUrl is not null)
+        if (request.TargetUrl.IsGiven)
         {
             LinkWriteOutcome? syntaxFailure = ValidateTargetSyntax(targetUrl);
 
@@ -479,13 +487,19 @@ public sealed class LinkWriteService
             }
         }
 
-        IReadOnlyList<RoutingRule> rules = request.RoutingRules is null
-            ? Retarget(ControlJson.ReadRoutingRules(link.RoutingRules), link.TargetUrl, request.TargetUrl)
-            : ResolveRules(request.RoutingRules, targetUrl);
-
-        if (request.RoutingRules is not null)
+        if (request.RoutingRules is { IsGiven: true, Value: not { Count: > 0 } } && targetUrl.Length == 0)
         {
-            LinkWriteOutcome? ruleFailure = ValidateRules(request.RoutingRules, rules);
+            return MissingTarget();
+        }
+
+        bool rulesChange = request.RoutingRules.IsGiven || isNewTarget;
+        IReadOnlyList<RoutingRule> rules = request.RoutingRules.IsGiven
+            ? ResolveRules(request.RoutingRules.Value, targetUrl)
+            : Retarget(ControlJson.ReadRoutingRules(link.RoutingRules), link.TargetUrl, targetUrl);
+
+        if (request.RoutingRules.IsGiven)
+        {
+            LinkWriteOutcome? ruleFailure = ValidateRules(request.RoutingRules.Value, rules);
 
             if (ruleFailure is not null)
             {
@@ -496,14 +510,11 @@ public sealed class LinkWriteService
         // The target is re-validated on every change, not only on creation. A link whose target was
         // safe in March and is a phishing page in June is the ordinary case, and an edit is the one
         // moment the engine gets to look again.
-        bool targetChanged = request.TargetUrl is not null;
-        bool expiredChanged = request.ExpiredUrl is not null;
-
-        if (targetChanged || expiredChanged || request.RoutingRules is not null)
+        if (request.TargetUrl.IsGiven || request.ExpiredUrl.IsGiven || request.RoutingRules.IsGiven)
         {
             LinkWriteOutcome? targetFailure = await ValidateTargetsAsync(
                 targetUrl,
-                request.ExpiredUrl ?? link.ExpiredUrl,
+                request.ExpiredUrl.Or(link.ExpiredUrl),
                 rules,
                 cancellationToken);
 
@@ -513,35 +524,32 @@ public sealed class LinkWriteService
             }
         }
 
-        if (request.CampaignId is Guid campaignId && campaignId != link.CampaignId)
+        if (request.CampaignId.Value is Guid campaignId && campaignId != link.CampaignId)
         {
-            Campaign? campaign = await _templates.GetAsync(campaignId, cancellationToken);
+            Campaign? campaign = await _campaigns.GetAsync(campaignId, cancellationToken);
 
             if (campaign is null)
             {
-                return LinkWriteOutcome.Failure(
-                    LinkWriteError.Validation,
-                    "There is no such campaign.",
-                    new Dictionary<string, string[]>(StringComparer.Ordinal)
-                    {
-                        ["campaign_id"] = ["The campaign does not exist."],
-                    });
+                return UnknownCampaign();
             }
         }
 
-        link.Title = request.Title is null ? link.Title : Trim(request.Title);
-        link.Description = request.Description is null ? link.Description : Trim(request.Description);
+        link.Title = Trim(request.Title.Or(link.Title));
+        link.Description = Trim(request.Description.Or(link.Description));
         link.TargetUrl = targetUrl;
-        link.DeeplinkPath = request.DeeplinkPath is null ? link.DeeplinkPath : Trim(request.DeeplinkPath);
-        link.RoutingRules = ControlJson.WriteRoutingRules(rules);
-        link.OgMeta = request.Og is null ? link.OgMeta : ControlJson.WriteOgMeta(request.Og);
-        link.Utm = request.Utm is null ? link.Utm : ControlJson.WriteStringMap(request.Utm);
-        link.CampaignId = request.CampaignId ?? link.CampaignId;
-        link.Tags = request.Tags is null ? link.Tags : NormalizeTags(request.Tags);
-        link.IsActive = request.IsActive ?? link.IsActive;
-        link.StartsAt = request.StartsAt?.ToUniversalTime() ?? link.StartsAt;
-        link.ExpiresAt = request.ExpiresAt?.ToUniversalTime() ?? link.ExpiresAt;
-        link.ExpiredUrl = request.ExpiredUrl is null ? link.ExpiredUrl : Trim(request.ExpiredUrl);
+        link.DeeplinkPath = Trim(request.DeeplinkPath.Or(link.DeeplinkPath));
+
+        // Without a change, the rules stay as they are stored. A later release can store a value that
+        // this one cannot read, and nobody asked to remove it.
+        link.RoutingRules = rulesChange ? ControlJson.WriteRoutingRules(rules) : link.RoutingRules;
+        link.OgMeta = request.Og.IsGiven ? ControlJson.WriteOgMeta(request.Og.Value) : link.OgMeta;
+        link.Utm = request.Utm.IsGiven ? ControlJson.WriteStringMap(request.Utm.Value) : link.Utm;
+        link.CampaignId = request.CampaignId.Or(link.CampaignId);
+        link.Tags = request.Tags.IsGiven ? NormalizeTags(request.Tags.Value ?? []) : link.Tags;
+        link.IsActive = request.IsActive.Or(link.IsActive);
+        link.StartsAt = request.StartsAt.Or(link.StartsAt)?.ToUniversalTime();
+        link.ExpiresAt = request.ExpiresAt.Or(link.ExpiresAt)?.ToUniversalTime();
+        link.ExpiredUrl = Trim(request.ExpiredUrl.Or(link.ExpiredUrl));
         int readVersion = link.Version;
 
         try
@@ -653,14 +661,29 @@ public sealed class LinkWriteService
         ];
     }
 
-    /// <summary>The refusal of a link that has no URL at all, neither as its target nor in its rules.</summary>
-    private static LinkWriteOutcome MissingTarget() => LinkWriteOutcome.Failure(
+    /// <summary>The refusal of a request because of one member.</summary>
+    /// <param name="member">The member.</param>
+    /// <param name="message">What is wrong with it.</param>
+    /// <param name="detail">Human readable explanation.</param>
+    /// <returns>The outcome.</returns>
+    private static LinkWriteOutcome Refuse(string member, string message, string detail) => LinkWriteOutcome.Failure(
         LinkWriteError.Validation,
-        "A link needs a target.",
-        new Dictionary<string, string[]>(StringComparer.Ordinal)
-        {
-            ["target_url"] = ["An absolute http or https target URL is required."],
-        });
+        detail,
+        new Dictionary<string, string[]>(StringComparer.Ordinal) { [member] = [message] });
+
+    /// <summary>The refusal of a domain that the tenant does not have. It does not tell that another tenant has it.</summary>
+    private static LinkWriteOutcome UnknownDomain() => Refuse(
+        "domain_id",
+        "The domain does not exist.",
+        "There is no such domain. Register the host first, or use one of the tenant's own.");
+
+    /// <summary>The refusal of a campaign that the tenant does not have. It does not tell that another tenant has it.</summary>
+    private static LinkWriteOutcome UnknownCampaign() =>
+        Refuse("campaign_id", "The campaign does not exist.", "There is no such campaign.");
+
+    /// <summary>The refusal of a link that has no URL at all, neither as its target nor in its rules.</summary>
+    private static LinkWriteOutcome MissingTarget() =>
+        Refuse("target_url", "An absolute http or https target URL is required.", "A link needs a target.");
 
     /// <summary>Validates the rule set that will be stored.</summary>
     /// <param name="supplied">What the caller sent, so an omitted set is not blamed on them.</param>
@@ -718,7 +741,8 @@ public sealed class LinkWriteService
 
     /// <summary>
     /// Moves a catch-all web rule that was pointing at the link's target along with the target, so
-    /// that a <c>PATCH</c> of <c>target_url</c> alone cannot leave the two disagreeing.
+    /// that a <c>PATCH</c> of <c>target_url</c> alone cannot leave the two disagreeing. A new link
+    /// with a target of its own needs the same for the rules of its campaign.
     /// </summary>
     /// <param name="stored">The rule set as it is stored.</param>
     /// <param name="previousTarget">The target the stored rules were written against.</param>
@@ -733,10 +757,10 @@ public sealed class LinkWriteService
     /// the product disagreeing with anything else.
     /// </remarks>
     /// <remarks>
-    /// Only a rule that was in step with the target moves: a catch-all (no <c>when</c>) web rule
-    /// whose URL is the previous target. A rule set the caller authored to send the default case
-    /// somewhere other than <c>target_url</c> is left exactly as written, because there the two
-    /// fields are meant to differ.
+    /// Only a rule that was in step with the target moves (<see cref="RoutingRule.FollowsTarget"/>): a
+    /// catch-all (no <c>when</c>) web rule whose URL is the previous target. A rule set the caller
+    /// authored to send the default case somewhere other than <c>target_url</c> is left exactly as
+    /// written, because there the two fields are meant to differ.
     /// </remarks>
     private static IReadOnlyList<RoutingRule> Retarget(
         IReadOnlyList<RoutingRule> stored,
@@ -757,9 +781,7 @@ public sealed class LinkWriteService
         {
             RoutingRule rule = stored[i];
 
-            if (rule.When is not null
-                || rule.Then.Action != RoutingActionKind.Web
-                || !string.Equals(rule.Then.Url?.Trim(), previous, StringComparison.Ordinal))
+            if (!rule.FollowsTarget(previous))
             {
                 continue;
             }
@@ -1036,20 +1058,20 @@ public sealed class LinkWriteService
         }
     }
 
-    /// <summary>Merges the template's UTM defaults under the link's own.</summary>
+    /// <summary>Merges the campaign's UTM defaults under the link's own.</summary>
     /// <param name="requested">What the request stated.</param>
-    /// <param name="template">What the template supplies.</param>
+    /// <param name="defaults">What the campaign supplies.</param>
     /// <returns>The merged map, with the request winning every collision.</returns>
     private static IReadOnlyDictionary<string, string> MergeUtm(
         IReadOnlyDictionary<string, string> requested,
-        IReadOnlyDictionary<string, string>? template)
+        IReadOnlyDictionary<string, string>? defaults)
     {
-        if (template is null || template.Count == 0)
+        if (defaults is null || defaults.Count == 0)
         {
             return requested;
         }
 
-        Dictionary<string, string> merged = new(template, StringComparer.Ordinal);
+        Dictionary<string, string> merged = new(defaults, StringComparer.Ordinal);
 
         foreach (KeyValuePair<string, string> entry in requested)
         {
@@ -1059,21 +1081,21 @@ public sealed class LinkWriteService
         return merged;
     }
 
-    /// <summary>Combines the template's tags with the link's own.</summary>
+    /// <summary>Combines the campaign's tags with the link's own.</summary>
     /// <param name="requested">What the request stated.</param>
-    /// <param name="template">What the template supplies.</param>
+    /// <param name="defaults">What the campaign supplies.</param>
     /// <returns>The union.</returns>
     private static IReadOnlyList<string> MergeTags(
         IReadOnlyList<string> requested,
-        IReadOnlyList<string>? template)
+        IReadOnlyList<string>? defaults)
     {
-        if (template is null || template.Count == 0)
+        if (defaults is null || defaults.Count == 0)
         {
             return requested;
         }
 
         List<string> merged = [.. requested];
-        merged.AddRange(template);
+        merged.AddRange(defaults);
 
         return merged;
     }

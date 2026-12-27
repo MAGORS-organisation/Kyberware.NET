@@ -35,7 +35,7 @@ internal static class ExportArchiveCheck
     public const string ManifestName = "manifest.json";
 
     /// <summary>The export layout this CLI knows.</summary>
-    public const string KnownSchemaVersion = "1.0";
+    public const string KnownSchemaVersion = "2.0";
 
     /// <summary>The largest manifest the check reads.</summary>
     public const long MaxManifestBytes = 1024 * 1024;
