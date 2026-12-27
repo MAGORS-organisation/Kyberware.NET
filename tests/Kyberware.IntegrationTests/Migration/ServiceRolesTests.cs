@@ -21,6 +21,9 @@ namespace Kyberware.IntegrationTests.Migration;
 /// </remarks>
 public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastructure) : KyberwareIntegrationTest(infrastructure)
 {
+    /// <summary>For <c>has_table_privilege</c>, which answers with true when the role has one of them.</summary>
+    private const string AnyRight = "SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER";
+
     private static int _names;
 
     /// <inheritdoc />
@@ -114,11 +117,8 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
     [RequiresDockerFact]
     public async Task APartitionThatTheControlPlaneCreates_BelongsToTheOwner_AndNobodyCanUseItDirectly()
     {
-        string last = await LastPartitionAsync("click_events");
-        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE " + last, cancellationToken: Ct);
-
-        Assert.Equal(1, await Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct));
-        Assert.Equal(0, await Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct));
+        string last = await NewPartitionAsync();
+        Assert.Equal(0, await CreatePartitionsAsync());
 
         Assert.Equal(
             "postgres, no other right",
@@ -236,7 +236,7 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
             """,
             cancellationToken: Ct);
 
-        Assert.Equal(0, await Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct));
+        Assert.Equal(0, await CreatePartitionsAsync());
 
         // The bundle finds such a function.
         PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(
@@ -328,15 +328,18 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
             REVOKE USAGE ON SCHEMA public FROM PUBLIC;
             CREATE ROLE {role} LOGIN PASSWORD 'theirs';
             ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO {role};
+            ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO {role};
             DROP TABLE {partition};
             SELECT kyberware_event_partitions_create();
             """,
             cancellationToken: Ct);
         Assert.True(await MayAsync(role, partition, "DELETE"));
 
-        _ = await MigrateAsync(edge: Login(role, "theirs"));
+        string log = await MigrateAsync(Login("kyberware_control", "kyberware_control"), Login(role, "theirs"));
 
-        Assert.False(await MayAsync(role, partition, "DELETE"));
+        Assert.DoesNotContain("WARNING", log, StringComparison.Ordinal);
+        Assert.False(await MayAsync(role, partition, AnyRight));
+        Assert.False(await MayAsync(role, await NewPartitionAsync(), AnyRight), "nor does the role get a right on the partition of a later day");
         await using NpgsqlDataSource service = NpgsqlDataSource.Create(As(role, "theirs", Database.Name));
         Assert.Equal(0, await Sql.ScalarAsync<long>(service, "SELECT count(*) FROM links", cancellationToken: Ct));
     }
@@ -438,6 +441,60 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
         Assert.DoesNotContain("WARNING", await MigrateAsync(Login("kyberware_control", "kyberware_control"), Login("kyberware_edge", "kyberware_edge")), StringComparison.Ordinal);
     }
 
+    /// <summary>The bundle does not change what other roles get. Its message has the statement that does.</summary>
+    [RequiresDockerFact]
+    public async Task DefaultPrivilegesOfAnotherRole_GiveAWarning_WithTheStatementThatHelps()
+    {
+        string role = Name(), group = Name();
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            $"""
+            CREATE ROLE {group};
+            CREATE ROLE {role} LOGIN PASSWORD 'p' IN ROLE {group};
+            ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO {group};
+            ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC;
+            """,
+            cancellationToken: Ct);
+
+        string log = await MigrateAsync(edge: Login(role, "p"));
+
+        foreach (string statement in (string[])
+        [
+            $"ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM {group};",
+            "ALTER DEFAULT PRIVILEGES FOR ROLE postgres REVOKE ALL ON TABLES FROM PUBLIC;",
+        ])
+        {
+            Assert.Contains($"WARNING: The role {role} gets rights on each new partition", log, StringComparison.Ordinal);
+            Assert.Contains(statement, log, StringComparison.Ordinal);
+            _ = await Sql.ExecuteAsync(Database.DataSource, statement, cancellationToken: Ct);
+        }
+
+        Assert.DoesNotContain("WARNING", await MigrateAsync(edge: Login(role, "p")), StringComparison.Ordinal);
+        Assert.False(await MayAsync(role, await NewPartitionAsync(), AnyRight));
+    }
+
+    /// <summary>One right on one table is enough for a warning, also when a role that is not the owner gave it.</summary>
+    [RequiresDockerTheory]
+    [InlineData("GRANT SELECT ON click_events TO PUBLIC", "click_events")]
+    [InlineData("GRANT SELECT ON {0} TO PUBLIC", "{0}")] // a partition from the time of a default privilege
+    [InlineData("GRANT SELECT ON installs TO {1} WITH GRANT OPTION; SET ROLE {1}; GRANT SELECT ON installs TO {2}; RESET ROLE", "installs")]
+    public async Task ARightThatTheBundleCannotTakeAway_GivesAWarning(string grant, string table)
+    {
+        string role = Name(), group = Name(), partition = await LastPartitionAsync("click_events");
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            $"CREATE ROLE {group}; CREATE ROLE {role} LOGIN PASSWORD 'p'; " + string.Format(CultureInfo.InvariantCulture, grant, partition, group, role),
+            cancellationToken: Ct);
+
+        string log = await MigrateAsync(edge: Login(role, "p"));
+
+        Assert.Contains(
+            $"WARNING: The role {role} has more rights than its service needs, for example on the table "
+            + string.Format(CultureInfo.InvariantCulture, table, partition),
+            log,
+            StringComparison.Ordinal);
+    }
+
     [RequiresDockerTheory]
     [InlineData("SUPERUSER")]
     [InlineData("CREATEROLE")]
@@ -498,7 +555,10 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
         Assert.Contains($"CREATE ROLE \"{control}\" LOGIN PASSWORD", missing.Message, StringComparison.Ordinal);
 
         _ = await Sql.ExecuteAsync(managed, $"CREATE ROLE {control} LOGIN PASSWORD 'control'; CREATE ROLE {edge} LOGIN PASSWORD 'edge'", cancellationToken: Ct);
-        _ = await MigrateAsync(target, Login(control, "control"), Login(edge, "edge"));
+        await using NpgsqlDataSource tables = NpgsqlDataSource.Create(target);
+        _ = await Sql.ExecuteAsync(tables, $"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO {control}, {edge}", cancellationToken: Ct);
+        Assert.DoesNotContain("WARNING: The role", await MigrateAsync(target, Login(control, "control"), Login(edge, "edge")), StringComparison.Ordinal);
+        Assert.Equal(0, await Sql.ScalarAsync<long>(tables, "SELECT count(*) FROM pg_default_acl", cancellationToken: Ct));
 
         await using NpgsqlDataSource service = NpgsqlDataSource.Create(As(control, "control", database));
         Assert.Equal(0, await Sql.ScalarAsync<int>(service, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct));
@@ -618,6 +678,19 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
             "SELECT max(inhrelid::regclass::text) FROM pg_inherits WHERE inhparent = $1::regclass AND inhrelid::regclass::text ~ '_p[0-9]{8}$'",
             [parent],
             Ct))!;
+
+    /// <summary>Lets the control plane make the partition of the last day again, as it makes the one of a new day after midnight.</summary>
+    private async Task<string> NewPartitionAsync()
+    {
+        string last = await LastPartitionAsync("click_events");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE " + last, cancellationToken: Ct);
+        Assert.Equal(1, await CreatePartitionsAsync());
+
+        return last;
+    }
+
+    private Task<int> CreatePartitionsAsync() =>
+        Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct);
 
     private async Task<string> PartitionOfAsync(int day) =>
         (await Sql.ScalarAsync<string>(

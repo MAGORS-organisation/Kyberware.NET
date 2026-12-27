@@ -31,8 +31,9 @@ internal static class KyberwareRoleScripts
 
     /// <summary>
     /// Gives the roles <c>kyberware.edge_role</c> and <c>kyberware.control_role</c> exactly the rights that the services
-    /// use. It takes each other right on a table of the schema <c>public</c> away, and the right to create an object in
-    /// the database. A service with an empty setting uses the owner of the tables, and the script leaves it out.
+    /// use. It takes each other right on a table of the schema <c>public</c> away, also on the partitions that come later,
+    /// and the right to create an object in the database. A service with an empty setting uses the owner of the tables, and
+    /// the script leaves it out.
     /// </summary>
     /// <remarks>
     /// <para>
@@ -42,9 +43,10 @@ internal static class KyberwareRoleScripts
     /// upgrade, and after a way back, the services of the previous release work with the rights of the new one.
     /// </para>
     /// <para>
-    /// There are no default privileges (<c>ALTER DEFAULT PRIVILEGES</c>). They also apply to each new partition of an
-    /// event table, and the control plane could then change and delete click events. A new table gets its rights from
-    /// this list, because the script runs after each run of the migration bundle.
+    /// There are no default privileges (<c>ALTER DEFAULT PRIVILEGES</c>), and the script takes them away when an operator gave
+    /// them to a role of a service. They also apply to each new partition of an event table, and the edge node could then
+    /// read clicks, and the control plane change and delete them. A new table gets its rights from this list, because the
+    /// script runs after each run of the migration bundle.
     /// </para>
     /// </remarks>
     internal const string SetRights = """
@@ -121,6 +123,32 @@ internal static class KyberwareRoleScripts
                             'The role % can create objects of its own, because % has this right. Ask an administrator of the '
                             'PostgreSQL server to run in the database %: REVOKE CREATE ON % FROM %;',
                             role_name, entry.holder, current_database(), entry.name, entry.holder;
+                    END IF;
+                END LOOP;
+
+                -- The control plane makes the partition of a new day after this script. The new table also gets the default
+                -- privileges of the role that owns the function.
+                FOR entry IN
+                    SELECT DISTINCT
+                           format('FOR ROLE %I', pg_get_userbyid(rule.defaclrole))
+                               || CASE rule.defaclnamespace WHEN 0 THEN '' ELSE ' IN SCHEMA public' END AS place,
+                           CASE held.grantee WHEN 0 THEN 'PUBLIC' ELSE quote_ident(pg_get_userbyid(held.grantee)) END AS holder
+                      FROM pg_proc creator
+                      JOIN pg_default_acl rule ON rule.defaclrole = creator.proowner
+                     CROSS JOIN aclexplode(rule.defaclacl) AS held
+                     WHERE creator.oid = to_regprocedure('public.kyberware_event_partitions_create()')
+                       AND rule.defaclobjtype = 'r'
+                       AND rule.defaclnamespace IN (0, 'public'::regnamespace)
+                       AND (held.grantee = 0 OR pg_has_role(role_name, held.grantee, 'MEMBER'))
+                LOOP
+                    IF entry.holder = quote_ident(role_name) THEN
+                        EXECUTE format('ALTER DEFAULT PRIVILEGES %s REVOKE ALL ON TABLES FROM %s', entry.place, entry.holder);
+                    ELSE
+                        RAISE WARNING
+                            'The role % gets rights on each new partition of the event tables, because % has default privileges. Ask '
+                            'an administrator of the PostgreSQL server to run in the database %: ALTER DEFAULT PRIVILEGES % REVOKE ALL '
+                            'ON TABLES FROM %;',
+                            role_name, entry.holder, current_database(), entry.place, entry.holder;
                     END IF;
                 END LOOP;
 
@@ -206,15 +234,24 @@ internal static class KyberwareRoleScripts
                 EXECUTE format('GRANT %s ON TABLE public.%I TO %I', entry.rights, entry.table_name, role_name);
             END LOOP;
 
-            -- A role can have more rights through PUBLIC, or through a role that it is a member of. One table for each
-            -- service shows it, because the list above gives none of these rights.
-            FOREACH role_name IN ARRAY array_remove(ARRAY[
-                CASE WHEN has_table_privilege(edge_role, to_regclass('public.api_keys'), 'SELECT, INSERT, UPDATE, DELETE') THEN edge_role END,
-                CASE WHEN has_table_privilege(control_role, to_regclass('public.audit_log'), 'UPDATE, DELETE') THEN control_role END], NULL)
+            -- A role can have more rights than the list gives it: through PUBLIC, through a role that it is a member of, or from
+            -- a role that is not the owner of the table. This script cannot take them away.
+            FOR entry IN
+                SELECT DISTINCT ON (r.rolname) r.rolname, c.relname
+                  FROM pg_roles r
+                 CROSS JOIN pg_class c
+                 CROSS JOIN unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) AS verb (name)
+                 WHERE r.rolname IN (edge_role, control_role)
+                   AND c.relnamespace = 'public'::regnamespace
+                   AND c.relkind IN ('r', 'p')
+                   AND has_table_privilege(r.oid, c.oid, verb.name)
+                   AND NOT EXISTS (SELECT FROM aclexplode(c.relacl) held
+                                    WHERE held.grantee = r.oid AND held.grantor = c.relowner AND held.privilege_type = verb.name)
+                 ORDER BY r.rolname, c.relname
             LOOP
                 RAISE WARNING
-                    'The role % has more rights than its service needs, through PUBLIC or through a role that it is a member of',
-                    role_name;
+                    'The role % has more rights than its service needs, for example on the table %, through PUBLIC or through another role',
+                    entry.rolname, entry.relname;
             END LOOP;
 
             IF control_role IS NOT NULL AND has_functions THEN
