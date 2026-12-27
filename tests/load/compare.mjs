@@ -178,7 +178,7 @@ class EdgeNode {
     // Valkey shows the address of the client for each connection.
     const addresses = '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}';
     this.addresses = docker('inspect', '--format', addresses, option('edge')).trim().split(' ');
-    const { host, hot, all } = JSON.parse(readFileSync(option('corpus'), 'utf8'));
+    const { host, hot, all } = JSON.parse(option('corpus')); // from seed.js
     this.host = host;
     this.hot = hot;
     this.cold = all.filter((slug) => !this.hot.includes(slug));

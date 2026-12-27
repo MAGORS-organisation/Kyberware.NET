@@ -270,9 +270,9 @@ const CURL = `case "$*" in
   *) echo '{"id": "1"}' ;;
 esac`;
 const WRITES_A_RESULT = 'echo {} > "$out/compare.json"';
-/** Does nothing in the place of the seeder, and `body` in the place of compare.mjs. */
+/** Writes an empty object in the place of the seeder, and does `body` in the place of compare.mjs. */
 const node = (body) => `echo "node $1" >> "$LOG"; out=$(printf '%s\\n' "$@" | sed -n '/^--out$/{n;p}')
-  case "$1" in *compare.mjs) ${body} ;; esac`;
+  case "$1" in *seed.js) echo {} > "$out" ;; *compare.mjs) ${body} ;; esac`;
 const refuses = (call) => `case "$*" in ${call.replaceAll(' ', '\\ ')}) exit 1 ;; esac; ${DOCKER}`;
 
 for (const [name, status, message, standIns = {}] of [

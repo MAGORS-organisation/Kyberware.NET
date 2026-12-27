@@ -124,7 +124,8 @@ for side in base head; do
   compose "$side" stop kyberware-control
   compose "$side" exec -T postgres sh -c 'psql -q -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "VACUUM (ANALYZE)"'
 
-  arguments+=("--$side-url" "http://$(compose "$side" port kyberware-edge 8080)" "--$side-corpus" "$work/$side.json")
+  arguments+=("--$side-url" "http://$(compose "$side" port kyberware-edge 8080)")
+  arguments+=("--$side-corpus" "$(jq -ce '{host, hot, all}' "$work/$side.json")")
   for service in edge:kyberware-edge valkey:valkey postgres:postgres; do
     arguments+=("--$side-${service%%:*}" "$(compose "$side" ps -q "${service##*:}")")
   done
