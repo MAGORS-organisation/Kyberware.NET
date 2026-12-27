@@ -432,7 +432,7 @@ class SdkPackageTests(unittest.TestCase):
         return f"http://127.0.0.1:{server.server_port}", requests
 
     def publish(
-        self, *states: bytes | tuple, upload: tuple[int, bytes] = (201, b"28570f16-da32-4c14-bd2e-c1acc0782365")
+        self, *states: bytes | tuple, upload: tuple[int, bytes] = (201, b"28570f16-da32-4c14-bd2e-c1acc0782365"), wait: float = 1
     ) -> tuple[str, list[tuple[str, Message, bytes]]]:
         """Uploads a bundle to a server that answers with these states, or with a complete answer in place of one."""
         address, requests = self.serve({
@@ -444,7 +444,7 @@ class SdkPackageTests(unittest.TestCase):
         output = io.StringIO()
         with mock.patch.dict(os.environ, {"MAVEN_CENTRAL_USERNAME": "user", "MAVEN_CENTRAL_PASSWORD": "secret"}), \
                 contextlib.redirect_stdout(output):
-            sdk.central_publish(address, bundle, V, wait=2)
+            sdk.central_publish(address, bundle, V, wait)
         return output.getvalue(), requests
 
     def test_central_publish_waits_until_the_version_is_public(self) -> None:
@@ -453,7 +453,7 @@ class SdkPackageTests(unittest.TestCase):
         # None of these ends the wait: too many requests, an error, an error whose text is not complete, the page of a
         # proxy, an answer without a state, and a server that does not know the deployment yet.
         short = [(429, b""), (500, b""), (503, b"x", 9), b"<html>", b"{}", (404, b"")]
-        output, requests = self.publish(pending, *short, *states)
+        output, requests = self.publish(pending, *short, *states, wait=5)
         path, headers, body = requests[0]
         self.assertEqual(path, f"/api/v1/publisher/upload?name=net.kyberware:kyberware-sdk:{V}&publishingType=AUTOMATIC")
         self.assertEqual({path for path, *_ in requests[1:]}, {"/api/v1/publisher/status?id=28570f16-da32-4c14-bd2e-c1acc0782365"})
@@ -576,9 +576,14 @@ class SdkPackageTests(unittest.TestCase):
             path.write_bytes(data)
             return path
 
-        def archive_with(position: Callable[[bytes], int]) -> Path:
-            archive = self.archive()
-            return changed(archive, position(archive.read_bytes()))
+        def content(archive: Path) -> int:
+            # Behind the first name begins the content of this file.
+            name = f"kyberware-sdk-{V}-javadoc.jar".encode()
+            return archive.read_bytes().index(name) + len(name) + 4
+
+        def directory(archive: Path) -> int:
+            # The end of a zip file has the position of its directory. In an entry, byte 8 says whether the file is encrypted.
+            return int.from_bytes(archive.read_bytes()[-6:-2], "little") + 8
 
         cases: dict[str, tuple[str, Callable[[], Path]]] = {
             "a missing file": ("android", lambda: self.folder / "gone.zip"),
@@ -586,8 +591,8 @@ class SdkPackageTests(unittest.TestCase):
             "package.json is not JSON": ("web", lambda: self.web(files={"package.json": "x"})),
             "package.json is not an object": ("web", lambda: self.web(files={"package.json": "[]"})),
             "a README that is not UTF-8": ("web", lambda: self.web(files={"README.md": b"\xff"})),
-            "the content of the zip file": ("android", lambda: archive_with(lambda data: len(data) // 2)),
-            "the directory of the zip file": ("android", lambda: archive_with(lambda data: data.index(b"PK\x01\x02") + 8)),
+            "the content of the zip file": ("android", lambda: changed(archive := self.archive(), content(archive))),
+            "the directory of the zip file": ("android", lambda: changed(archive := self.archive(), directory(archive))),
             "a POM that is not XML": ("android", lambda: self.android(replace={".pom": b"x"})),
             "a module file that is not JSON": ("android", lambda: self.android(replace={".module": b"x"})),
             "a module file that is not an object": ("android", lambda: self.android(replace={".module": b"[]"})),
