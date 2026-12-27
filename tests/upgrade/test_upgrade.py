@@ -32,7 +32,7 @@ import rows
 import size
 import upgrade
 from clients import Clients
-from data import DESKTOP, Checks, Data, app_or_store, known_part
+from data import NO_LEAK, Checks, Data, app_or_store, known_part
 from hooks import Delivery, signature_problem
 from readme import ProcedureChanged, Readme, play
 
@@ -433,9 +433,9 @@ class DataTests(unittest.TestCase):
         self.assertEqual(checks.failed, [("", said)])
 
     def test_a_list_without_the_filter_of_the_tenant_is_a_failure(self) -> None:
-        self.assertEqual(self.lists()["entries that two tenants see"], [])
+        self.assertEqual(self.lists()[NO_LEAK], [])
         self.assertEqual(
-            self.lists(all_tenants=True)["entries that two tenants see"],
+            self.lists(all_tenants=True)[NO_LEAK],
             ["apps: a1 a1", "domains: d1 d1.example.com", "domains: d2 d2.example.com"],
         )
 
@@ -443,6 +443,19 @@ class DataTests(unittest.TestCase):
         found = self.lists(failing="apps")
         self.assertEqual([name for name, status in found["status of the lists"].items() if status != 200], ["apps"])
         self.assertEqual(found["domains in the list"], ["d1 d1.example.com"])
+
+    def test_a_run_that_passes_midnight_asks_for_the_same_days(self) -> None:
+        asked: list[str] = []
+        with mock.patch("data.time.time", lambda: 1_798_415_990):  # ten seconds before the end of the day
+            found = Data(mock.Mock(), mock.Mock(), Checks())
+        found.api = lambda _, path, **__: (  # type: ignore[method-assign]
+            asked.append(path) or mock.Mock(status=200, json={"points": [{"clicks": 2}, {"clicks": 1}]})
+        )
+        for now in (1_798_415_990, 1_798_416_010):
+            with mock.patch("data.time.time", lambda now=now: now):
+                self.assertEqual(found._old_clicks("hour", 30, 10), 3)
+        self.assertEqual(asked[0], asked[1])
+        self.assertIn("?from=2026-11-27T00:00:00Z&to=2026-12-17T00:00:00Z&grain=hour", asked[0])
 
     def test_the_words_of_the_operator_are_a_part_of_a_preview(self) -> None:
         page = '<meta property="og:title" content="{}"><meta content="Popis"><meta content="https://example.com/a.png">'

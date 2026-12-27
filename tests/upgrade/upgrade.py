@@ -4,7 +4,8 @@ has one database role for all services, it then gives each service its own role,
 
 Each step is a step of README.md, and the commands are the ones that README.md has: when a procedure changes, this test
 plays the new one, or it stops and says which step it does not know. After each move it checks that each stored value is
-still there, that short links, apps, keys and webhooks behave as before, and that what one release started ends in the next.
+still there, that short links, apps, keys and webhooks behave as before, that what one release started ends in the next,
+and that the release can write into each of its tables.
 README.md in this folder says what the tests need when you change a procedure, a setting, a route or the database.
 
     python3 tests/upgrade/upgrade.py compose --from 1.0.0-a3 --build --restore --cli artifacts/cli

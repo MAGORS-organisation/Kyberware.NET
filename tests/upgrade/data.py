@@ -56,6 +56,8 @@ LISTS = {
     "tenants": ("/api/v1/tenants", "slug"),
 }
 
+NO_LEAK = "no list shows an entry of another tenant"
+
 # The words of the operator in the previews. The other words of a page belong to the release, and it can change them.
 WORDS = {"Jar", "Popis", "Shop", "Example"}
 
@@ -147,6 +149,7 @@ class Data:
         self.flying: dict[str, object] = {}
         self.made: list[str | None] = []
         self.tables_of: dict[str, set[str]] = {}
+        self.began = time.time()
         self.valkey = ""
         self.run = 0
 
@@ -608,9 +611,10 @@ class Data:
         ]
 
     def _old_clicks(self, grain: str, first: int, last: int) -> int:
-        """The clicks from `first` to `last` days ago. By the hour and by the day, they come from two tables."""
+        """The clicks from `first` to `last` days before the test began, also when it passes midnight. By the hour and by the day,
+        they come from two tables."""
         start, end = (
-            time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(time.time() - days * 86400)) for days in (first, last)
+            time.strftime("%Y-%m-%dT00:00:00Z", time.gmtime(self.began - days * 86400)) for days in (first, last)
         )
         for path in (
             "/api/v1/analytics/timeseries",
@@ -642,7 +646,7 @@ class Data:
             # A release that reads a column which is gone answers 500 on the routes of this table, and only there.
             "status of the lists": {name: status for name, (status, _) in own.items()},
             **{f"{name} in the list": entries for name, (_, entries) in own.items()},
-            "entries that two tenants see": sorted(both),  # a list without the filter of the tenant shows the ones of all
+            NO_LEAK: sorted(both),  # a list without the filter of the tenant shows the entries of all
         }
 
     def _entries(self, path: str, member: str, key: str = "owner") -> tuple[int, list[str]]:
@@ -667,11 +671,11 @@ class Data:
         rights = {name: list(seen[f"API key {name}"].values()) for name in RIGHTS}
         assert rights == RIGHTS, f"the API keys get {rights}"
         assert set(seen["status of the lists"].values()) == {200}, seen["status of the lists"]
-        assert not seen["entries that two tenants see"], f"two tenants see {seen['entries that two tenants see']}"
+        assert not seen[NO_LEAK], f"two tenants see {seen[NO_LEAK]}"
         assert [seen["SDK key sdk"], seen["SDK key revoked sdk"]] == [200, 401], "an SDK key has other rights"
         clicks = [number for name, number in seen.items() if name.startswith("clicks of")]
         assert clicks == [1200, 203], f"the statistics have {clicks} clicks"
-        empty = [name for name, entries in seen.items() if entries == [] and name != "entries that two tenants see"]
+        empty = [name for name, entries in seen.items() if entries == [] and name != NO_LEAK]
         assert not empty, f"nothing in {empty}"
         words = [seen[f"short link {name}, crawler"][3] for name in ("custom", "counted")]
         assert words == [["Jar", "Popis"], ["Example", "Shop"]], f"the previews have {words}"
