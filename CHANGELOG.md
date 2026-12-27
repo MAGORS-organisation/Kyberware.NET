@@ -178,7 +178,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
-<!-- sdk-packages -->
+- **Install commands of the SDKs:** you do not have to build a package of an SDK from the source anymore. The guides have
+  the new commands: [Web](sdk/web/README.md#install), [Android](sdk/android/README.md#install), and
+  [iOS](sdk/ios/README.md#install). In your Android project, replace `mavenLocal()` with the folder that the guide names.
 
 <!-- load-gate -->
 
@@ -271,7 +273,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   Android SDK, it has the parameter `context`.
 - **Android SDK:** `Kyberware.track()`, the name that the other SDKs have.
 
-<!-- sdk-packages -->
+- **Packages of the SDKs:** each release has the Web SDK (`kyberware-web-<version>.tgz`) and the Android SDK
+  (`kyberware-sdk-android-<version>-maven.zip`) as signed files. npm installs the Web SDK from the address of its file.
+  The Android SDK is a Maven repository in an archive, with the sources and the documentation. The SDKs are not on npm
+  or Maven Central yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
 
 - **Comparison with the previous release:** before a release is published, the release workflow compares a
   visit of a short link with the previous release, on one computer and at the same time. The workflow stops

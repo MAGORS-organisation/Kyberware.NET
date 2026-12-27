@@ -24,13 +24,7 @@ SOURCE_FILES = {
     "sdk/web/package.json": '{{"version": "{version}"}}\n',
     "sdk/web/package-lock.json": '{{"version": "{version}", "packages": {{"": {{"version": "{version}"}}}}}}\n',
     "sdk/web/src/index.ts": "export const VERSION = '{version}';\n",
-    "sdk/web/README.md": "Version `{version}`, an alpha.\nnpm install kyberware-web-{version}.tgz\n",
     "sdk/android/gradle.properties": "kyberware.sdk.version={version}\n",
-    "sdk/android/README.md": (
-        "Version `{version}`, an alpha.\n"
-        "gradle publishToMavenLocal -Pkyberware.sdk.version={version}\n"
-        'implementation("net.kyberware:kyberware-sdk:{version}")\n'
-    ),
     "sdk/ios/Sources/KyberwareSDK/Kyberware.swift": '    public static let version = "{version}"\n',
 }
 
@@ -47,6 +41,17 @@ RELEASE_FILES = {
         "repository: ghcr.io/example-owner/kyberware-edge\nrepository: ghcr.io/example-owner/kyberware-control\n"
     ),
     "deploy/helm/kyberware/values-production.yaml": '    tag: "{version}"\n',
+    "sdk/web/README.md": (
+        "Version `{version}`, an alpha.\n"
+        "npm install https://example.com/releases/download/v{version}/x.tgz\n"
+        "tar -xzf kyberware-web-{version}.tgz\n"
+    ),
+    "sdk/android/README.md": (
+        "Version `{version}`, an alpha.\n"
+        "curl -O https://example.com/releases/download/v{version}/x.zip\n"
+        "unzip kyberware-sdk-android-{version}-maven.zip\n"
+        'implementation("net.kyberware:kyberware-sdk:{version}")\n'
+    ),
     "sdk/ios/README.md": 'Version `{version}`, an alpha.\n.package(url: "https://example.com", exact: "{version}"),\n',
     "README.md": (
         "> **NOTICE \u2014 Alpha Release (`{version}`):** An early preview.\n"
