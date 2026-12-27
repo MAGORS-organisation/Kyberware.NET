@@ -48,7 +48,13 @@ public sealed class NpgsqlAnalyticsConnectionFactory : IAnalyticsConnectionFacto
         string effectiveConnectionString = connectionBuilder.ConnectionString;
         _options = options;
         _dataSource = new Lazy<NpgsqlDataSource>(
-            () => new NpgsqlDataSourceBuilder(effectiveConnectionString).Build(),
+            () => new NpgsqlDataSourceBuilder(effectiveConnectionString)
+
+                // The tables can still be missing: PostgreSQL does not have to answer when the host starts.
+                .UsePhysicalConnectionInitializer(
+                    static _ => throw new NotSupportedException("The analytics module opens its connections asynchronously."),
+                    PostgresAnalyticsSchema.EnsureAsync)
+                .Build(),
             LazyThreadSafetyMode.ExecutionAndPublication);
     }
 

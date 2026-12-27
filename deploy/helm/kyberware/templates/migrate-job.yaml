@@ -10,6 +10,9 @@ after install, so the hook moves to post-install,post-upgrade. The new pods then
 migration. /readyz checks only the connection, not the schema: until the Job ends, the control
 plane is ready, but it answers 500 on the routes that need the new schema.
 
+On a new installation, the control plane creates the first tenant within about 30 seconds after the
+Job has ended, without a restart.
+
 The Job reads kyberware.migrate.secretName: secrets.existingSecret when set, otherwise the hook-scoped
 copy that secret.yaml renders, and runs under kyberware.migrate.serviceAccountName, which is the same
 kind of copy — regular resources do not exist yet when a pre-install hook runs, and a pod whose

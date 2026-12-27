@@ -23,6 +23,11 @@ namespace Kyberware.Analytics.Postgres;
 /// domains without the rollup schema; what it cannot do is aggregate, and the rollup and retention
 /// workers say so on every run until the script is applied by a role that may create tables.
 /// </para>
+/// <para>
+/// PostgreSQL does not have to answer when the host starts: with the Helm chart, the bundled PostgreSQL usually comes
+/// later. Each new connection of the module therefore creates the schema when it is missing, so that no worker and no
+/// report comes before it.
+/// </para>
 /// </remarks>
 internal sealed partial class PostgresAnalyticsSchema : IHostedService
 {
@@ -49,22 +54,54 @@ internal sealed partial class PostgresAnalyticsSchema : IHostedService
         try
         {
             await using NpgsqlConnection connection = await _connections.OpenAsync(cancellationToken);
-
-            await connection.ExecuteAsync(new CommandDefinition(
-                AnalyticsSqlScripts.Read(AnalyticsSqlScripts.Migration),
-                commandTimeout: _connections.CommandTimeoutSeconds,
-                cancellationToken: cancellationToken));
+            _ = await ApplyAsync(connection, _connections.CommandTimeoutSeconds, cancellationToken);
 
             LogSchemaReady();
         }
-        catch (Exception exception) when (exception is NpgsqlException or TimeoutException)
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.InsufficientPrivilege)
         {
             LogSchemaFailed(exception, AnalyticsSqlScripts.Migration);
+        }
+        catch (Exception exception) when (exception is NpgsqlException or TimeoutException)
+        {
+            LogSchemaLater(exception.Message);
         }
     }
 
     /// <inheritdoc />
     public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Creates the schema when it is missing.</summary>
+    /// <param name="connection">A new connection to the analytics database.</param>
+    /// <returns>A task that completes when the schema is there, or when the role may not create it.</returns>
+    internal static async Task EnsureAsync(NpgsqlConnection connection)
+    {
+        // The last table of the script.
+        if (await connection.ExecuteScalarAsync<bool>("SELECT to_regclass('analytics_retention_runs') IS NOT NULL"))
+        {
+            return;
+        }
+
+        try
+        {
+            _ = await ApplyAsync(connection, commandTimeoutSeconds: null, CancellationToken.None);
+        }
+        catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+        {
+            // Most reports do not need the schema. A statement that needs it fails and says so.
+        }
+    }
+
+    /// <summary>Runs the script. Every statement in it is idempotent.</summary>
+    /// <remarks>
+    /// Two sessions can come at the same time, for example of two replicas, and PostgreSQL refuses one of two that create
+    /// the same table. All statements are one transaction, so the lock ends with the script.
+    /// </remarks>
+    private static Task<int> ApplyAsync(NpgsqlConnection connection, int? commandTimeoutSeconds, CancellationToken cancellationToken) =>
+        connection.ExecuteAsync(new CommandDefinition(
+            "SELECT pg_advisory_xact_lock(6500);\n" + AnalyticsSqlScripts.Read(AnalyticsSqlScripts.Migration),
+            commandTimeout: commandTimeoutSeconds,
+            cancellationToken: cancellationToken));
 
     [LoggerMessage(
         EventId = 6500,
@@ -79,4 +116,11 @@ internal sealed partial class PostgresAnalyticsSchema : IHostedService
             + "breakdowns by platform stay unavailable until {Script} is run against the analytics "
             + "database by a role that may create tables.")]
     private partial void LogSchemaFailed(Exception exception, string script);
+
+    [LoggerMessage(
+        EventId = 6502,
+        Level = LogLevel.Warning,
+        Message = "The analytics rollup schema could not be applied at the start: {Reason}. If it is missing, the next "
+            + "connection to the analytics database creates it.")]
+    private partial void LogSchemaLater(string reason);
 }

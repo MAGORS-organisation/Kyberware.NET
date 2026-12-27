@@ -99,11 +99,12 @@ public sealed class BootstrapServiceTests
         TestOptionsMonitor<KyberwareControlOptions> control = new(new KyberwareControlOptions());
         using StringWriter console = new();
 
-        ControlBootstrapService service = new(
+        using ControlBootstrapService service = new(
             provider.GetRequiredService<IServiceScopeFactory>(),
             new TestOptionsMonitor<BootstrapOptions>(options),
             control,
             new KyberwareInstanceOperator(control),
+            TimeProvider.System,
             NullLogger<ControlBootstrapService>.Instance,
             console);
 
