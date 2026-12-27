@@ -281,7 +281,7 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
     [RequiresDockerFact]
     public async Task ACampaignWithANumberThatHasNoName_DoesNotHideTheOthers()
     {
-        // The control plane accepted such a number until 1.0.0-a3. It refuses it now, but it can still give it back.
+        // The control plane accepted such a number until 1.0.0-a3. It refuses it now, but it can still give it back, as a text.
         Fixture fixture = await SeedAsync("campaigns-number");
         using HttpClient client = fixture.Host.CreateDirectClient();
         const string rules = """[{"id": "default", "then": {"action": "web", "url": "https://example.com/", "interstitial": 9}}]""";
@@ -295,7 +295,7 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
 
         Assert.Equal(HttpStatusCode.OK, listed.StatusCode);
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
-        Assert.Equal(9, (int?)(await ReadAsync(changed))["routing_rules"]?[0]?["then"]?["interstitial"]);
+        Assert.Equal("9", (string?)(await ReadAsync(changed))["routing_rules"]?[0]?["then"]?["interstitial"]);
     }
 
     [RequiresDockerFact]

@@ -53,7 +53,8 @@ public sealed class JsonSchemaValidator
 
     /// <summary>Whether a member and a value that the schema does not name are violations, also where the schema is open.</summary>
     /// <remarks>
-    /// A client must accept them, so the schema permits them. But Kyberware itself must name all that it sends.
+    /// A client must accept them, so the schema permits them. But Kyberware itself must name all that it sends. A schema can
+    /// still say <c>"additionalProperties": true</c> itself.
     /// </remarks>
     public bool KnowsEverything { get; init; }
 
@@ -303,7 +304,7 @@ public sealed class JsonSchemaValidator
                 Validate(JsonValue.Create(name), nameSchema, path + "/" + name, violations);
             }
 
-            if (KnowsEverything && !matched && properties is not null)
+            if (KnowsEverything && !matched && properties is not null && rules["additionalProperties"] is not JsonValue)
             {
                 violations.Add(new SchemaViolation(path, "properties", "'" + name + "' is not in the document."));
             }

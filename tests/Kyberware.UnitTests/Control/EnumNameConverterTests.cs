@@ -40,6 +40,18 @@ public sealed class EnumNameConverterTests
         Assert.Throws<JsonException>(() => JsonSerializer.Deserialize<RoutingActionKind>(json, ControlCore.Json));
 
     [Fact]
-    public void ANumberWithoutAName_IsWritten() =>
-        Assert.Equal("9", JsonSerializer.Serialize((InterstitialMode)9, ControlCore.Json));
+    public void ANumberWithoutAName_IsWrittenAsAText() =>
+        Assert.Equal("\"9\"", JsonSerializer.Serialize((InterstitialMode)9, ControlCore.Json));
+
+    [Fact]
+    public void ThePlatformsAndTheChannelsOfARule_AreWrittenAsTheDocumentHasThem()
+    {
+        // A request can have them in capitals too, and the rule is stored as it came.
+        RuleCondition condition = new() { Platform = ["iOS", "android"], Channel = ["In_App_IG"], Country = ["sk"] };
+
+        Assert.Equal(
+            """{"platform":["ios","android"],"country":["sk"],"channel":["in_app_ig"]}""",
+            JsonSerializer.Serialize(condition, ControlCore.Json));
+        Assert.Equal("{}", JsonSerializer.Serialize(new RuleCondition(), ControlCore.Json));
+    }
 }

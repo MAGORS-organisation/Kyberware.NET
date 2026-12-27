@@ -82,7 +82,8 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. Send a value that has a name as the OpenAPI
   document writes it, for example `web`, and not as a number. The spelling must be exact for `action` and `interstitial`
   of a routing rule and for an event type of a webhook: `Web` is refused. For each other value, for example `platform`,
-  `grain`, or `consent_mode`, upper and lower case make no difference. The values in the `snapshot` of a version and in
+  `grain`, or `consent_mode`, upper and lower case make no difference. An answer has the names as the OpenAPI document
+  writes them. The values in the `snapshot` of a version and in
   the archive of a tenant have these names too, also when an older release stored them. Thus you can send their routing
   rules back without a change.
 - **Unknown names:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and one that is in

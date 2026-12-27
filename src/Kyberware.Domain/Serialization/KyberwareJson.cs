@@ -67,7 +67,26 @@ public static class KyberwareJson
         options.MaxDepth = MaxDocumentDepth;
         options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
         options.TypeInfoResolver = (options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver())
-            .WithAddedModifier(Change.UseValues);
+            .WithAddedModifier(Change.UseValues)
+            .WithAddedModifier(WriteKnownNames);
+    }
+
+    /// <summary>
+    /// Writes the platforms and the channels of a routing rule as the OpenAPI document has them. In a request, upper and lower
+    /// case make no difference, and a rule is stored as it came.
+    /// </summary>
+    private static void WriteKnownNames(JsonTypeInfo type)
+    {
+        if (type.Type != typeof(RuleCondition))
+        {
+            return;
+        }
+
+        foreach (JsonPropertyInfo member in type.Properties.Where(member => member.Name is "platform" or "channel"))
+        {
+            Func<object, object?> get = member.Get!;
+            member.Get = condition => get(condition) is string?[] names ? Array.ConvertAll(names, name => name?.ToLowerInvariant()) : null;
+        }
     }
 
     /// <summary>

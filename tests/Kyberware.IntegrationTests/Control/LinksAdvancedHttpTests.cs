@@ -466,6 +466,7 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
 
         foreach (string line in body.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
+            Assert.Empty(DocumentedAnswers.ProblemsOf("BulkLinkResult", line));
             lines.Add(JsonDocument.Parse(line));
         }
 

@@ -291,7 +291,7 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **OpenAPI document:** the document has all that a client needs. For each route, it has the credential, the scope, the role,
   and each answer. It also has the headers `Idempotency-Key`, `Idempotency-Replayed`, `Kyberware-Api-Version`, and
   `Retry-After`, the permitted values and the defaults of the parameters, and the extension members of an error. Kyberware
-  takes these facts from its own code.
+  takes these facts from its own code, and each integration test compares the answers with the document.
 
 - **Management API, answers:** an application has `play_signing_fingerprints`, a domain has `default_og`, and the answer to
   a new API key has `scopes`. Before, you could set these values, but not read them.
@@ -823,6 +823,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   identifies the event, so it is the same for each attempt and for each webhook that gets this event.
 - **Webhooks, schema of `domain.verification_failed`:** it did not have the members `dns_codes`, `tls_codes`, `aasa_codes`,
   and `assetlinks_codes`, although a payload can have them.
+
+- **Management API, routing rules in an answer:** the values of `platform` and `channel` are as the OpenAPI document writes
+  them, for example `ios`. Before, an answer had the spelling of the request, for example `iOS`. A value of `interstitial`
+  that has no name is a text now, for example `"9"`. It was a number, and only `1.0.0-a3` and earlier versions could store it.
 
 <!-- api-contract -->
 
