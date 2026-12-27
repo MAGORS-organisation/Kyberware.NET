@@ -9,7 +9,7 @@ public sealed class LinkGetTests
 
     private const string DomainsPath = "/api/v1/domains";
 
-    private const string TemplatePath = "/api/v1/links/templates/" + LinkFixtures.TemplateId;
+    private const string TemplatePath = "/api/v1/campaigns/" + LinkFixtures.TemplateId;
 
     [Fact]
     public async Task A_slug_shows_every_row_in_order_and_the_routing_rules()

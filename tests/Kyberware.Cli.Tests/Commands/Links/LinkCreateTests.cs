@@ -13,7 +13,7 @@ public sealed class LinkCreateTests
 
     private const string AppsPath = "/api/v1/apps";
 
-    private const string TemplatesPath = "/api/v1/links/templates";
+    private const string TemplatesPath = "/api/v1/campaigns";
 
     private const string IosStoreUrl = "https://apps.apple.com/app/id123456789";
 

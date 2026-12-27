@@ -335,6 +335,34 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task TwoChangesOfACampaign_AreBothStored()
+    {
+        // All values of a campaign are in one column, so the later change writes the members of the earlier one again.
+        Fixture fixture = await SeedAsync("race-campaign");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid campaign = await Sql.ScalarAsync<Guid>(
+            Database.DataSource,
+            """INSERT INTO campaigns (tenant_id, name, utm) VALUES ($1, 'Raced', '{"utm": {}, "tags": ["old"]}') RETURNING id""",
+            [fixture.TenantId],
+            Ct);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => ChangeAsync("""{"target_url": "https://example.com/first"}"""),
+            () => ChangeAsync("""{"tags": ["second"]}"""));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], answers);
+        Assert.Equal(
+            """https://example.com/first ["second"]""",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT concat_ws(' ', utm->>'target_url', utm->'tags') FROM campaigns", cancellationToken: Ct));
+
+        Task<HttpResponseMessage> ChangeAsync(string body) =>
+            fixture.Key.PatchRawAsync(client, "/api/v1/campaigns/" + campaign.ToString(), body, Ct);
+    }
+
+    [RequiresDockerFact]
     public async Task TwoWebhooksRegisteredAtTheSameMoment_KeepTheLimit()
     {
         Fixture fixture = await SeedAsync(

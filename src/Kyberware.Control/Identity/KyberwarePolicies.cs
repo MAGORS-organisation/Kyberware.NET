@@ -26,7 +26,7 @@ namespace Kyberware.Control.Identity;
 /// </remarks>
 public static class KyberwarePolicies
 {
-    /// <summary>Read links, revisions and templates. Viewer, scope <c>links:read</c>.</summary>
+    /// <summary>Read links, revisions and campaigns. Viewer, scope <c>links:read</c>.</summary>
     public const string LinksRead = "kyberware.links.read";
 
     /// <summary>Create, edit, archive and delete links. Editor, scope <c>links:write</c>.</summary>

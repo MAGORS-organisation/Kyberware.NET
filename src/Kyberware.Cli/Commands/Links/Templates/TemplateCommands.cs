@@ -106,12 +106,12 @@ internal static class TemplateCommands
 
     /// <summary>
     /// Writes a template that a command created or changed in the machine formats: the
-    /// <see cref="LinkTemplateResponse"/> in JSON and YAML, one row with the list columns in CSV.
+    /// <see cref="CampaignResponse"/> in JSON and YAML, one row with the list columns in CSV.
     /// Writes nothing in the table format, where the status lines say what happened.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="template">The template.</param>
-    public static void WriteResult(CliContext context, LinkTemplateResponse template)
+    public static void WriteResult(CliContext context, CampaignResponse template)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(template);
@@ -133,12 +133,12 @@ internal static class TemplateCommands
     /// <summary>Writes one template as a CSV row with the list columns.</summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="template">The template.</param>
-    public static void WriteCsvRow(CliContext context, LinkTemplateResponse template)
+    public static void WriteCsvRow(CliContext context, CampaignResponse template)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(template);
 
-        LinkTemplateResponse[] rows = [template];
+        CampaignResponse[] rows = [template];
         context.Output.WriteList(rows, TemplateColumns.Csv);
     }
 

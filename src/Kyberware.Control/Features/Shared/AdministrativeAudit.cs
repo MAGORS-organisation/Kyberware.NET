@@ -32,14 +32,14 @@ public static class AuditActions
     /// </summary>
     public const string LinkBulkImported = "link.bulk_imported";
 
-    /// <summary>A link template was created.</summary>
-    public const string TemplateCreated = "template.created";
+    /// <summary>A campaign was created. Until <c>1.0.0-a3</c>, the name was <c>template.created</c>.</summary>
+    public const string CampaignCreated = "campaign.created";
 
-    /// <summary>A link template was edited.</summary>
-    public const string TemplateUpdated = "template.updated";
+    /// <summary>A campaign was edited. Until <c>1.0.0-a3</c>, the name was <c>template.updated</c>.</summary>
+    public const string CampaignUpdated = "campaign.updated";
 
-    /// <summary>A link template was deleted.</summary>
-    public const string TemplateDeleted = "template.deleted";
+    /// <summary>A campaign was deleted. Until <c>1.0.0-a3</c>, the name was <c>template.deleted</c>.</summary>
+    public const string CampaignDeleted = "campaign.deleted";
 
     /// <summary>A domain was registered.</summary>
     public const string DomainCreated = "domain.created";
@@ -95,8 +95,8 @@ public static class AuditActions
     /// <summary>Subject kind of a link.</summary>
     public const string LinkSubject = "link";
 
-    /// <summary>Subject kind of a link template, which is stored as a campaign.</summary>
-    public const string TemplateSubject = "template";
+    /// <summary>Subject kind of a campaign. Until <c>1.0.0-a3</c>, it was <c>template</c>.</summary>
+    public const string CampaignSubject = "campaign";
 
     /// <summary>Subject kind of a domain.</summary>
     public const string DomainSubject = "domain";

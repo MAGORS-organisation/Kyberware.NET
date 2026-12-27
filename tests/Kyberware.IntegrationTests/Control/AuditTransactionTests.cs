@@ -103,12 +103,12 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
             await Post("/api/v1/links/" + await LinkAsync(c) + "/archive")),
         ["a link is deleted"] = new(AuditActions.LinkDeleted, static async c =>
             await Delete("/api/v1/links/", await LinkAsync(c))),
-        ["a template is created"] = new(AuditActions.TemplateCreated, static c =>
-            Post("/api/v1/links/templates", """{"name": "Spring"}""")),
-        ["a template is changed"] = new(AuditActions.TemplateUpdated, static async c =>
-            await Patch("/api/v1/links/templates/", await TemplateAsync(c), """{"name": "Summer"}""")),
-        ["a template is removed"] = new(AuditActions.TemplateDeleted, static async c =>
-            await Delete("/api/v1/links/templates/", await TemplateAsync(c))),
+        ["a campaign is created"] = new(AuditActions.CampaignCreated, static c =>
+            Post("/api/v1/campaigns", """{"name": "Spring"}""")),
+        ["a campaign is changed"] = new(AuditActions.CampaignUpdated, static async c =>
+            await Patch("/api/v1/campaigns/", await CampaignAsync(c), """{"name": "Summer", "tags": ["summer"]}""")),
+        ["a campaign is removed"] = new(AuditActions.CampaignDeleted, static async c =>
+            await Delete("/api/v1/campaigns/", await CampaignAsync(c))),
 
         ["a tenant is provisioned"] = new(AuditActions.TenantCreated, static c =>
             Post("/api/v1/tenants", $$"""{"slug": "{{c.Unique("customer")}}", "name": "Customer"}""")),
@@ -743,7 +743,7 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         return (customer, await TestSeed.LinkAsync(c.Database, customer, domain, c.Unique("link"), Target, quarantinedAt: since));
     }
 
-    private static Task<Guid> TemplateAsync(AuditedControlPlane c) =>
+    private static Task<Guid> CampaignAsync(AuditedControlPlane c) =>
         c.InsertAsync("INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Winter') RETURNING id", c.TenantId);
 
     private static async Task<(Guid Id, Guid SubscriptionId)> DeadDeliveryAsync(AuditedControlPlane c)

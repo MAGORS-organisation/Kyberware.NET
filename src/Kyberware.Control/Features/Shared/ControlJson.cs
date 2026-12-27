@@ -85,7 +85,7 @@ internal static class ControlJson
             : JsonSerializer.Serialize(og, KyberwareDomainJsonContext.Default.OgMeta);
 
     /// <summary>
-    /// Validates Open Graph metadata before persisting it to a link, domain, or template.
+    /// Validates Open Graph metadata before persisting it to a link, domain, or campaign.
     /// </summary>
     /// <param name="og">Metadata supplied on write, or <see langword="null"/>.</param>
     /// <param name="error">Reason the image URL was refused.</param>

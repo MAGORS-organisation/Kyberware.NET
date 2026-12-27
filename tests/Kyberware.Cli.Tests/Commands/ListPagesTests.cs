@@ -55,7 +55,7 @@ public sealed class ListPagesTests
             "The oldest note",
             cli => cli.Answer(WorkspaceFixtures.LinksPath, HttpStatusCode.OK, LinkFixtures.Page(LinkFixtures.LinkObject()))),
         ["links templates list"] = new(
-            "/api/v1/links/templates",
+            "/api/v1/campaigns",
             [LinkFixtures.TemplateObject(), LinkFixtures.TemplateObject("Second", SecondTemplateId)],
             "Second"),
         ["webhooks list"] = new(

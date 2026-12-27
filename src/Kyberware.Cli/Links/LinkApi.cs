@@ -15,8 +15,10 @@ internal static class LinkApi
     /// <summary><c>POST</c> creates links from NDJSON rows.</summary>
     public const string Bulk = "/api/v1/links/bulk";
 
-    /// <summary><c>GET</c> lists the templates, newest first, <c>POST</c> creates one.</summary>
-    public const string Templates = "/api/v1/links/templates";
+    /// <summary>
+    /// <c>GET</c> lists the campaigns, newest first, <c>POST</c> creates one. The commands call a campaign a template.
+    /// </summary>
+    public const string Campaigns = "/api/v1/campaigns";
 
     /// <summary><c>GET</c> lists the domains of the workspace; the same path as <see cref="DomainApi.Domains"/>.</summary>
     public const string Domains = DomainApi.Domains;
@@ -60,10 +62,10 @@ internal static class LinkApi
     /// <returns>The path.</returns>
     public static string Simulate(string id) => Link(id) + "/simulate";
 
-    /// <summary>The path of one template: <c>GET</c>, <c>PATCH</c>, <c>DELETE</c>.</summary>
+    /// <summary>The path of one campaign, which is a template for the user: <c>GET</c>, <c>PATCH</c>, <c>DELETE</c>.</summary>
     /// <param name="id">The template id.</param>
     /// <returns>The path.</returns>
-    public static string Template(Guid id) => Templates + "/" + id.ToString("D", CultureInfo.InvariantCulture);
+    public static string Campaign(Guid id) => Campaigns + "/" + id.ToString("D", CultureInfo.InvariantCulture);
 
     /// <summary>The path of one app (<c>GET</c>); the same path as <see cref="AppApi.App(Guid)"/>.</summary>
     /// <param name="id">The app id.</param>

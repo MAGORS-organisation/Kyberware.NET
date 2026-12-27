@@ -51,8 +51,8 @@ public sealed class ListPagesHttpTests(KyberwareInfrastructureFixture infrastruc
         ["versions of a short link"] = new(
             "/api/v1/links/6000/versions", "version", "link_versions", "version", "version DESC", Parent.Tenant,
             "INSERT INTO link_versions (link_id, version) SELECT id, $2 FROM links WHERE id = 6000 AND tenant_id = $1"),
-        ["templates"] = new(
-            "/api/v1/links/templates", "id", "campaigns", "id", NewestFirst, Parent.Tenant,
+        ["campaigns"] = new(
+            "/api/v1/campaigns", "id", "campaigns", "id", NewestFirst, Parent.Tenant,
             $"INSERT INTO campaigns (tenant_id, name, created_at) VALUES ($1, 'page-' || $2, {TimeOfTheRow})"),
         ["domains"] = new(
             "/api/v1/domains", "host", "domains", "host", "host", Parent.Tenant,
@@ -191,7 +191,7 @@ public sealed class ListPagesHttpTests(KyberwareInfrastructureFixture infrastruc
     [RequiresDockerFact]
     public async Task WithoutALimit_APageHas50Items()
     {
-        PagedList list = Lists["templates"];
+        PagedList list = Lists["campaigns"];
         Fixture fixture = await SeedAsync();
         await InsertAsync(fixture, list, 1, 51);
 

@@ -253,7 +253,7 @@ internal sealed class AnalyticsOptions
             if (input.Template is not null)
             {
                 TemplateResolver templates = new(api, retryOnRateLimit: true);
-                LinkTemplateResponse template = await templates.ResolveAsync(input.Template, cancellationToken);
+                CampaignResponse template = await templates.ResolveAsync(input.Template, cancellationToken);
                 campaignId = template.Id;
                 templateLabel = template.Name;
             }

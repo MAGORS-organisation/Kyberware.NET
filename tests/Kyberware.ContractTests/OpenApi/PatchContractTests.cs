@@ -63,7 +63,6 @@ public sealed class PatchContractTests(OpenApiDocumentFixture api)
             .. from endpoint in api.Endpoints.OfType<RouteEndpoint>()
                where endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods.Contains("PATCH") == true
                let body = endpoint.Metadata.GetMetadata<IAcceptsMetadata>()?.RequestType
-               where body != typeof(LinkTemplateRequest) // Its PATCH still replaces the full template.
                orderby body?.Name
                select body ?? throw new InvalidOperationException(endpoint + " has no body type."),
         ];

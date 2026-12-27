@@ -1,3 +1,4 @@
+using Kyberware.Control.Features.Campaigns;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Features.Webhooks;
 using Kyberware.Control.Identity;
@@ -145,7 +146,7 @@ public sealed class LinkWriteService
     private readonly ISlugGenerator _slugs;
     private readonly IUrlSafetyChecker _safety;
     private readonly SnowflakeIdGenerator _ids;
-    private readonly LinkTemplateStore _templates;
+    private readonly CampaignStore _campaigns;
     private readonly AuditLogWriter _audit;
     private readonly TimeProvider _timeProvider;
 
@@ -156,7 +157,7 @@ public sealed class LinkWriteService
     /// <param name="slugs">The keyed permutation that turns a counter value into a slug.</param>
     /// <param name="safety">The target URL safety pipeline.</param>
     /// <param name="ids">Mints the time-ordered link identifier before the insert.</param>
-    /// <param name="templates">Campaign templates, which prefill a new link.</param>
+    /// <param name="campaigns">The campaigns, whose values prefill a new link.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="timeProvider">Clock, for the instant a webhook event reports.</param>
     public LinkWriteService(
@@ -166,7 +167,7 @@ public sealed class LinkWriteService
         ISlugGenerator slugs,
         IUrlSafetyChecker safety,
         SnowflakeIdGenerator ids,
-        LinkTemplateStore templates,
+        CampaignStore campaigns,
         AuditLogWriter audit,
         TimeProvider timeProvider)
     {
@@ -176,7 +177,7 @@ public sealed class LinkWriteService
         ArgumentNullException.ThrowIfNull(slugs);
         ArgumentNullException.ThrowIfNull(safety);
         ArgumentNullException.ThrowIfNull(ids);
-        ArgumentNullException.ThrowIfNull(templates);
+        ArgumentNullException.ThrowIfNull(campaigns);
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
@@ -186,7 +187,7 @@ public sealed class LinkWriteService
         _slugs = slugs;
         _safety = safety;
         _ids = ids;
-        _templates = templates;
+        _campaigns = campaigns;
         _audit = audit;
         _timeProvider = timeProvider;
     }
@@ -213,14 +214,14 @@ public sealed class LinkWriteService
                 "There is no such domain. Register the host first, or use one of the tenant's own.");
         }
 
-        // A campaign is a template: it prefills what the request left out, and never overrides what
-        // the request stated. That direction is the whole contract — the template is a
-        // starting point, not a live inheritance that could rewrite a link from a distance.
-        LinkTemplateDocument? template = null;
+        // A campaign prefills what the request left out, and never overrides what the request stated.
+        // That direction is the whole contract — the campaign is a starting point, not a live
+        // inheritance that could rewrite a link from a distance.
+        CampaignDocument? defaults = null;
 
         if (request.CampaignId is Guid campaignId)
         {
-            Campaign? campaign = await _templates.GetAsync(campaignId, cancellationToken);
+            Campaign? campaign = await _campaigns.GetAsync(campaignId, cancellationToken);
 
             if (campaign is null)
             {
@@ -233,15 +234,15 @@ public sealed class LinkWriteService
                     });
             }
 
-            template = LinkTemplateStore.Parse(campaign.Utm);
+            defaults = CampaignStore.Parse(campaign.Utm);
         }
 
         string targetUrl = string.IsNullOrWhiteSpace(request.TargetUrl)
-            ? template?.TargetUrl?.Trim() ?? string.Empty
+            ? defaults?.TargetUrl?.Trim() ?? string.Empty
             : request.TargetUrl.Trim();
 
-        string? deeplinkPath = Trim(request.DeeplinkPath) ?? Trim(template?.DeeplinkPath);
-        IReadOnlyList<string> tags = MergeTags(request.Tags, template?.Tags);
+        string? deeplinkPath = Trim(request.DeeplinkPath) ?? Trim(defaults?.DeeplinkPath);
+        IReadOnlyList<string> tags = MergeTags(request.Tags, defaults?.Tags);
 
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
@@ -257,7 +258,7 @@ public sealed class LinkWriteService
         ValidateWindow(request.StartsAt, request.ExpiresAt, fieldErrors);
         ValidateDeeplinkPath(deeplinkPath, "deeplink_path", fieldErrors);
 
-        OgMeta? effectiveOg = request.Og ?? template?.Og;
+        OgMeta? effectiveOg = request.Og ?? defaults?.Og;
         if (!ControlJson.TryValidateOgMeta(effectiveOg, out string? ogError))
         {
             fieldErrors["og.image_url"] = [ogError];
@@ -273,7 +274,7 @@ public sealed class LinkWriteService
 
         IReadOnlyList<RoutingRule>? supplied = request.RoutingRules is { Count: > 0 }
             ? request.RoutingRules
-            : template?.RoutingRules is { Count: > 0 } fromTemplate ? fromTemplate : null;
+            : defaults?.RoutingRules is { Count: > 0 } fromCampaign ? fromCampaign : null;
 
         if (supplied is null && targetUrl.Length == 0)
         {
@@ -325,8 +326,8 @@ public sealed class LinkWriteService
             TargetUrl = targetUrl,
             DeeplinkPath = deeplinkPath,
             RoutingRules = ControlJson.WriteRoutingRules(rules),
-            OgMeta = ControlJson.WriteOgMeta(request.Og ?? template?.Og),
-            Utm = ControlJson.WriteStringMap(MergeUtm(request.Utm, template?.Utm)),
+            OgMeta = ControlJson.WriteOgMeta(effectiveOg),
+            Utm = ControlJson.WriteStringMap(MergeUtm(request.Utm, defaults?.Utm)),
             CampaignId = request.CampaignId,
             Tags = NormalizeTags(tags),
             IsActive = request.IsActive,
@@ -504,7 +505,7 @@ public sealed class LinkWriteService
 
         if (request.CampaignId.Value is Guid campaignId && campaignId != link.CampaignId)
         {
-            Campaign? campaign = await _templates.GetAsync(campaignId, cancellationToken);
+            Campaign? campaign = await _campaigns.GetAsync(campaignId, cancellationToken);
 
             if (campaign is null)
             {
@@ -1025,20 +1026,20 @@ public sealed class LinkWriteService
         }
     }
 
-    /// <summary>Merges the template's UTM defaults under the link's own.</summary>
+    /// <summary>Merges the campaign's UTM defaults under the link's own.</summary>
     /// <param name="requested">What the request stated.</param>
-    /// <param name="template">What the template supplies.</param>
+    /// <param name="defaults">What the campaign supplies.</param>
     /// <returns>The merged map, with the request winning every collision.</returns>
     private static IReadOnlyDictionary<string, string> MergeUtm(
         IReadOnlyDictionary<string, string> requested,
-        IReadOnlyDictionary<string, string>? template)
+        IReadOnlyDictionary<string, string>? defaults)
     {
-        if (template is null || template.Count == 0)
+        if (defaults is null || defaults.Count == 0)
         {
             return requested;
         }
 
-        Dictionary<string, string> merged = new(template, StringComparer.Ordinal);
+        Dictionary<string, string> merged = new(defaults, StringComparer.Ordinal);
 
         foreach (KeyValuePair<string, string> entry in requested)
         {
@@ -1048,21 +1049,21 @@ public sealed class LinkWriteService
         return merged;
     }
 
-    /// <summary>Combines the template's tags with the link's own.</summary>
+    /// <summary>Combines the campaign's tags with the link's own.</summary>
     /// <param name="requested">What the request stated.</param>
-    /// <param name="template">What the template supplies.</param>
+    /// <param name="defaults">What the campaign supplies.</param>
     /// <returns>The union.</returns>
     private static IReadOnlyList<string> MergeTags(
         IReadOnlyList<string> requested,
-        IReadOnlyList<string>? template)
+        IReadOnlyList<string>? defaults)
     {
-        if (template is null || template.Count == 0)
+        if (defaults is null || defaults.Count == 0)
         {
             return requested;
         }
 
         List<string> merged = [.. requested];
-        merged.AddRange(template);
+        merged.AddRange(defaults);
 
         return merged;
     }

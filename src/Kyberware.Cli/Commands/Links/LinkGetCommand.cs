@@ -103,7 +103,7 @@ internal sealed class LinkGetCommand
         string text = id.ToString("D", CultureInfo.InvariantCulture);
         try
         {
-            LinkTemplateResponse template = await api.GetAsync<LinkTemplateResponse>(LinkApi.Template(id), null, cancellationToken);
+            CampaignResponse template = await api.GetAsync<CampaignResponse>(LinkApi.Campaign(id), null, cancellationToken);
             return template.Name + " (" + text + ")";
         }
         catch (KyberwareApiException ex) when (ex.IsNotFound)

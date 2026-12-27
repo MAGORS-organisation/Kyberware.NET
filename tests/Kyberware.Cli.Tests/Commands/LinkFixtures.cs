@@ -182,7 +182,7 @@ internal static class LinkFixtures
             ["created_at"] = "2026-11-10T10:00:00+00:00",
         };
 
-    /// <summary>The answer of <c>GET /api/v1/links/templates</c>.</summary>
+    /// <summary>The answer of <c>GET /api/v1/campaigns</c>.</summary>
     public static string Templates(params JsonObject[] templates) =>
         new JsonObject
         {

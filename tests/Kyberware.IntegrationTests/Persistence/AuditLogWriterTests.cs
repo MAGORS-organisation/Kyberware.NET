@@ -32,9 +32,9 @@ public sealed class AuditLogWriterTests(KyberwareInfrastructureFixture infrastru
         Assert.Equal("stored", answer);
         Assert.Equal(["spring"], await CampaignsAsync());
 
-        AuditLogEntry entry = Assert.Single(await audit.ReadAsync("template", "42", 10, Ct));
+        AuditLogEntry entry = Assert.Single(await audit.ReadAsync("campaign", "42", 10, Ct));
         Assert.NotEqual(Guid.Empty, entry.Id);
-        Assert.Equal("template.created", entry.Action);
+        Assert.Equal("campaign.created", entry.Action);
         Assert.Equal("api_key", entry.ActorType);
         Assert.Equal("""{"answer": "stored"}""", entry.Metadata);
         Assert.NotEqual(default, entry.OccurredAt);
@@ -142,8 +142,8 @@ public sealed class AuditLogWriterTests(KyberwareInfrastructureFixture infrastru
 
     private static AuditLogEntry Entry(string metadata = "{}") => new()
     {
-        Action = "template.created",
-        SubjectType = "template",
+        Action = "campaign.created",
+        SubjectType = "campaign",
         SubjectId = "42",
         ActorType = "api_key",
         Metadata = metadata,

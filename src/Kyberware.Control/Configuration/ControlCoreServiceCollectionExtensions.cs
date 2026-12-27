@@ -1,5 +1,6 @@
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Apps;
+using Kyberware.Control.Features.Campaigns;
 using Kyberware.Control.Features.Domains;
 using Kyberware.Control.Features.Health;
 using Kyberware.Control.Features.Links;
@@ -189,7 +190,7 @@ public static class ControlCoreServiceCollectionExtensions
         services.TryAddSingleton<IRoutingEngine, RoutingEngine>();
         services.TryAddSingleton<LinkPresentation>();
 
-        services.TryAddScoped<LinkTemplateStore>();
+        services.TryAddScoped<CampaignStore>();
         services.TryAddScoped<LinkWriteService>();
         services.TryAddScoped<AppDomainPairings>();
         services.TryAddScoped<TenantAdministration>();

@@ -427,7 +427,7 @@ public sealed class LinkEditTests
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerLink(cli, LinkFixtures.LinkObject());
-        cli.Answer(HttpMethod.Get, "/api/v1/links/templates", HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
+        cli.Answer(HttpMethod.Get, "/api/v1/campaigns", HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
         AnswerPatch(cli, link => link["campaign_id"] = LinkFixtures.TemplateId);
 
         int exit = await cli.RunAsync("links", "edit", "autumn", "--template", "Autumn");

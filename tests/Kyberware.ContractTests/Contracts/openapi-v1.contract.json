@@ -1525,6 +1525,220 @@
         }
       }
     },
+    "GET /api/v1/campaigns": {
+      "operationId": "ListCampaigns",
+      "parameters": {
+        "cursor@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "limit@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "integer"
+            ],
+            "format": "int32",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
+      "requestBody": null,
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "$ref": "#/components/schemas/PagedResponseOfCampaignResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
+    "POST /api/v1/campaigns": {
+      "operationId": "CreateCampaign",
+      "parameters": {},
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "$ref": "#/components/schemas/CreateCampaignRequest"
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "content": {
+            "application/json": {
+              "$ref": "#/components/schemas/CampaignResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "409": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
+    "GET /api/v1/campaigns/{id}": {
+      "operationId": "GetCampaign",
+      "parameters": {
+        "id@path": {
+          "required": true,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "requestBody": null,
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "$ref": "#/components/schemas/CampaignResponse"
+            }
+          }
+        },
+        "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "404": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
+    "DELETE /api/v1/campaigns/{id}": {
+      "operationId": "DeleteCampaign",
+      "parameters": {
+        "id@path": {
+          "required": true,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "requestBody": null,
+      "responses": {
+        "204": {
+          "content": {}
+        },
+        "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "404": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
+    "PATCH /api/v1/campaigns/{id}": {
+      "operationId": "UpdateCampaign",
+      "parameters": {
+        "id@path": {
+          "required": true,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "$ref": "#/components/schemas/UpdateCampaignRequest"
+          }
+        }
+      },
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "$ref": "#/components/schemas/CampaignResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "404": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
     "GET /api/v1/domains": {
       "operationId": "ListDomains",
       "parameters": {
@@ -2147,220 +2361,6 @@
           }
         },
         "429": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
-    "GET /api/v1/links/templates": {
-      "operationId": "ListLinkTemplates",
-      "parameters": {
-        "cursor@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "limit@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "integer"
-            ],
-            "format": "int32",
-            "minimum": 1,
-            "maximum": 200
-          }
-        }
-      },
-      "requestBody": null,
-      "responses": {
-        "200": {
-          "content": {
-            "application/json": {
-              "$ref": "#/components/schemas/PagedResponseOfLinkTemplateResponse"
-            }
-          }
-        },
-        "400": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "401": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
-    "POST /api/v1/links/templates": {
-      "operationId": "CreateLinkTemplate",
-      "parameters": {},
-      "requestBody": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "$ref": "#/components/schemas/LinkTemplateRequest"
-          }
-        }
-      },
-      "responses": {
-        "201": {
-          "content": {
-            "application/json": {
-              "$ref": "#/components/schemas/LinkTemplateResponse"
-            }
-          }
-        },
-        "400": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "401": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "409": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
-    "GET /api/v1/links/templates/{id}": {
-      "operationId": "GetLinkTemplate",
-      "parameters": {
-        "id@path": {
-          "required": true,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "uuid"
-          }
-        }
-      },
-      "requestBody": null,
-      "responses": {
-        "200": {
-          "content": {
-            "application/json": {
-              "$ref": "#/components/schemas/LinkTemplateResponse"
-            }
-          }
-        },
-        "401": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "404": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
-    "DELETE /api/v1/links/templates/{id}": {
-      "operationId": "DeleteLinkTemplate",
-      "parameters": {
-        "id@path": {
-          "required": true,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "uuid"
-          }
-        }
-      },
-      "requestBody": null,
-      "responses": {
-        "204": {
-          "content": {}
-        },
-        "401": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "404": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
-    "PATCH /api/v1/links/templates/{id}": {
-      "operationId": "UpdateLinkTemplate",
-      "parameters": {
-        "id@path": {
-          "required": true,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "uuid"
-          }
-        }
-      },
-      "requestBody": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "$ref": "#/components/schemas/LinkTemplateRequest"
-          }
-        }
-      },
-      "responses": {
-        "200": {
-          "content": {
-            "application/json": {
-              "$ref": "#/components/schemas/LinkTemplateResponse"
-            }
-          }
-        },
-        "400": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "401": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "404": {
           "content": {
             "application/problem\u002Bjson": {
               "$ref": "#/components/schemas/ProblemDetails"
@@ -4353,6 +4353,87 @@
         }
       }
     },
+    "CampaignResponse": {
+      "type": [
+        "object"
+      ],
+      "required": [
+        "created_at",
+        "id",
+        "name"
+      ],
+      "properties": {
+        "created_at": {
+          "type": [
+            "string"
+          ],
+          "format": "date-time"
+        },
+        "deeplink_path": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "id": {
+          "type": [
+            "string"
+          ],
+          "format": "uuid"
+        },
+        "name": {
+          "type": [
+            "string"
+          ]
+        },
+        "og": {
+          "oneOf": [
+            {
+              "type": [
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/components/schemas/OgMeta"
+            }
+          ]
+        },
+        "routing_rules": {
+          "type": [
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/RoutingRule"
+          }
+        },
+        "tags": {
+          "type": [
+            "array"
+          ],
+          "items": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "target_url": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "utm": {
+          "type": [
+            "object"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string"
+            ]
+          }
+        }
+      }
+    },
     "ClaimCodeResponse": {
       "type": [
         "object"
@@ -4567,6 +4648,77 @@
             "null",
             "string"
           ]
+        }
+      }
+    },
+    "CreateCampaignRequest": {
+      "type": [
+        "object"
+      ],
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "deeplink_path": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "name": {
+          "type": [
+            "string"
+          ]
+        },
+        "og": {
+          "oneOf": [
+            {
+              "type": [
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/components/schemas/OgMeta"
+            }
+          ]
+        },
+        "routing_rules": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/RoutingRule"
+          }
+        },
+        "tags": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "target_url": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "utm": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string"
+            ]
+          }
         }
       }
     },
@@ -5493,158 +5645,6 @@
         }
       }
     },
-    "LinkTemplateRequest": {
-      "type": [
-        "object"
-      ],
-      "additionalProperties": false,
-      "required": [
-        "name"
-      ],
-      "properties": {
-        "deeplink_path": {
-          "type": [
-            "null",
-            "string"
-          ]
-        },
-        "name": {
-          "type": [
-            "string"
-          ]
-        },
-        "og": {
-          "oneOf": [
-            {
-              "type": [
-                "null"
-              ]
-            },
-            {
-              "$ref": "#/components/schemas/OgMeta"
-            }
-          ]
-        },
-        "routing_rules": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "$ref": "#/components/schemas/RoutingRule"
-          }
-        },
-        "tags": {
-          "type": [
-            "array",
-            "null"
-          ],
-          "items": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "target_url": {
-          "type": [
-            "null",
-            "string"
-          ]
-        },
-        "utm": {
-          "type": [
-            "null",
-            "object"
-          ],
-          "additionalProperties": {
-            "type": [
-              "string"
-            ]
-          }
-        }
-      }
-    },
-    "LinkTemplateResponse": {
-      "type": [
-        "object"
-      ],
-      "required": [
-        "created_at",
-        "id",
-        "name"
-      ],
-      "properties": {
-        "created_at": {
-          "type": [
-            "string"
-          ],
-          "format": "date-time"
-        },
-        "deeplink_path": {
-          "type": [
-            "null",
-            "string"
-          ]
-        },
-        "id": {
-          "type": [
-            "string"
-          ],
-          "format": "uuid"
-        },
-        "name": {
-          "type": [
-            "string"
-          ]
-        },
-        "og": {
-          "oneOf": [
-            {
-              "type": [
-                "null"
-              ]
-            },
-            {
-              "$ref": "#/components/schemas/OgMeta"
-            }
-          ]
-        },
-        "routing_rules": {
-          "type": [
-            "array"
-          ],
-          "items": {
-            "$ref": "#/components/schemas/RoutingRule"
-          }
-        },
-        "tags": {
-          "type": [
-            "array"
-          ],
-          "items": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "target_url": {
-          "type": [
-            "null",
-            "string"
-          ]
-        },
-        "utm": {
-          "type": [
-            "object"
-          ],
-          "additionalProperties": {
-            "type": [
-              "string"
-            ]
-          }
-        }
-      }
-    },
     "LinkVersionSummary": {
       "type": [
         "object"
@@ -5896,6 +5896,30 @@
         }
       }
     },
+    "PagedResponseOfCampaignResponse": {
+      "type": [
+        "object"
+      ],
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": [
+            "array"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/CampaignResponse"
+          }
+        },
+        "next_cursor": {
+          "type": [
+            "null",
+            "string"
+          ]
+        }
+      }
+    },
     "PagedResponseOfDomainResponse": {
       "type": [
         "object"
@@ -5958,30 +5982,6 @@
           ],
           "items": {
             "$ref": "#/components/schemas/LinkResponse"
-          }
-        },
-        "next_cursor": {
-          "type": [
-            "null",
-            "string"
-          ]
-        }
-      }
-    },
-    "PagedResponseOfLinkTemplateResponse": {
-      "type": [
-        "object"
-      ],
-      "required": [
-        "items"
-      ],
-      "properties": {
-        "items": {
-          "type": [
-            "array"
-          ],
-          "items": {
-            "$ref": "#/components/schemas/LinkTemplateResponse"
           }
         },
         "next_cursor": {
@@ -7095,6 +7095,74 @@
             "null",
             "string"
           ]
+        }
+      }
+    },
+    "UpdateCampaignRequest": {
+      "type": [
+        "object"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "deeplink_path": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "name": {
+          "type": [
+            "string"
+          ]
+        },
+        "og": {
+          "oneOf": [
+            {
+              "type": [
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/components/schemas/OgMeta"
+            }
+          ]
+        },
+        "routing_rules": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/components/schemas/RoutingRule"
+          }
+        },
+        "tags": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "target_url": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "utm": {
+          "type": [
+            "null",
+            "object"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string"
+            ]
+          }
         }
       }
     },

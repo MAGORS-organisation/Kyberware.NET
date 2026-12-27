@@ -1,7 +1,7 @@
 namespace Kyberware.Control.Features.Shared;
 
 /// <summary>
-/// The one rule for the display names of tenants, API keys and link templates.
+/// The one rule for the display names of tenants, API keys and campaigns.
 /// </summary>
 internal static class DisplayName
 {

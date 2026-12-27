@@ -13,9 +13,9 @@ namespace Kyberware.Cli.Commands.Links.Templates;
 /// and keeps the others.
 /// </summary>
 /// <remarks>
-/// The server's <c>PATCH</c> replaces the whole template, so the command reads the template, applies
-/// the options to it (§1.1 order: clear, remove, set) and sends the complete result. Links created
-/// from the template earlier keep their values.
+/// The request has only the members that the options name. The server replaces a list or an object as a
+/// whole, so the command reads the template and applies the options to these members (§1.1 order: clear,
+/// remove, set). Links created from the template earlier keep their values.
 /// </remarks>
 internal sealed class TemplateEditCommand
 {
@@ -173,12 +173,12 @@ internal sealed class TemplateEditCommand
         }
 
         KyberwareApiClient api = await TemplateCommands.ConnectAsync(context, cancellationToken);
-        LinkTemplateResponse current = await new TemplateResolver(api).ResolveAsync(
+        CampaignResponse current = await new TemplateResolver(api).ResolveAsync(
             parse.GetValue(_template) ?? string.Empty,
             cancellationToken);
-        LinkTemplateResponse updated = await api.SendAsync<LinkTemplateRequest, LinkTemplateResponse>(
+        CampaignResponse updated = await api.SendAsync<UpdateCampaignRequest, CampaignResponse>(
             HttpMethod.Patch,
-            LinkApi.Template(current.Id),
+            LinkApi.Campaign(current.Id),
             builder.Apply(current),
             IdempotencyKeys.New(),
             cancellationToken);

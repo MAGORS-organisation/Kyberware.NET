@@ -27,8 +27,8 @@ public sealed class UnknownOperationTests
     [InlineData("links get " + LinkFixtures.LinkId, "GET", LinkFixtures.LinkPath)]
     [InlineData("links delete autumn --yes", "DELETE", LinkFixtures.LinkPath)]
     [InlineData("links versions autumn", "GET", LinkFixtures.LinkPath + "/versions")]
-    [InlineData("links templates get " + LinkFixtures.TemplateId, "GET", "/api/v1/links/templates/" + LinkFixtures.TemplateId)]
-    [InlineData("links templates delete Autumn --yes", "DELETE", "/api/v1/links/templates/" + LinkFixtures.TemplateId)]
+    [InlineData("links templates get " + LinkFixtures.TemplateId, "GET", "/api/v1/campaigns/" + LinkFixtures.TemplateId)]
+    [InlineData("links templates delete Autumn --yes", "DELETE", "/api/v1/campaigns/" + LinkFixtures.TemplateId)]
     [InlineData("webhooks remove 1c4b7a90 --yes", "DELETE", WebhookFixtures.WebhooksPath + "/" + WebhookFixtures.ActiveId)]
     [InlineData("webhooks test 1c4b7a90", "POST", WebhookFixtures.WebhooksPath + "/" + WebhookFixtures.ActiveId + "/test")]
     [InlineData("webhooks deliveries replay 9f3a4b06", "POST", WebhookFixtures.DeliveriesPath + "/" + WebhookFixtures.GivenUpId + "/replay")]
@@ -90,7 +90,7 @@ public sealed class UnknownOperationTests
         cli.Answer(WorkspaceFixtures.SdkKeysPath(), HttpStatusCode.OK, WorkspaceFixtures.SdkKeys(WorkspaceFixtures.SdkKeyObject()));
         WorkspaceFixtures.AnswerApiKeys(cli, WorkspaceFixtures.InUseKeyObject(), WorkspaceFixtures.EditorKeyObject());
         cli.Answer(WorkspaceFixtures.LinksPath, HttpStatusCode.OK, LinkFixtures.Page(LinkFixtures.LinkObject()));
-        cli.Answer("/api/v1/links/templates", HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
+        cli.Answer("/api/v1/campaigns", HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
         WebhookFixtures.AnswerWebhooks(cli, WebhookFixtures.WebhookObject());
         WebhookFixtures.AnswerDeliveries(cli, WebhookFixtures.GivenUp());
         WorkspaceJson.AnswerList(cli, WorkspaceJson.Default(), WorkspaceJson.Acme());

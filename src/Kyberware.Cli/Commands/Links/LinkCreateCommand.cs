@@ -205,7 +205,7 @@ internal sealed class LinkCreateCommand
         }
 
         // 2. The template.
-        LinkTemplateResponse? template = templateText is null
+        CampaignResponse? template = templateText is null
             ? null
             : await new TemplateResolver(api).ResolveAsync(templateText, cancellationToken);
 

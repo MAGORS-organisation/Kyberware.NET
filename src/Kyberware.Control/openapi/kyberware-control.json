@@ -6,301 +6,6 @@
     "version": "v1"
   },
   "paths": {
-    "/api/v1/links/templates": {
-      "get": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Lists the tenant's templates.",
-        "operationId": "ListLinkTemplates",
-        "parameters": [
-          {
-            "name": "limit",
-            "in": "query",
-            "description": "The most items on the page.",
-            "schema": {
-              "maximum": 200,
-              "minimum": 1,
-              "type": "integer",
-              "format": "int32",
-              "default": 50
-            }
-          },
-          {
-            "name": "cursor",
-            "in": "query",
-            "description": "The next_cursor of the previous page. Leave it out for the first page, and send the same filters with each page.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PagedResponseOfLinkTemplateResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Creates a template.",
-        "description": "A template is a campaign: creating one gives you a campaign identifier that a link can name, and naming it prefills the UTM parameters, the rules and the target defaults the link does not state for itself.",
-        "operationId": "CreateLinkTemplate",
-        "requestBody": {
-          "description": "The template.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LinkTemplateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LinkTemplateResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Conflict",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/links/templates/{id}": {
-      "get": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Reads one template.",
-        "operationId": "GetLinkTemplate",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The template identifier.",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LinkTemplateResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Replaces a template.",
-        "description": "Links already created from the template keep the values they were given. A template is a starting point, not a live inheritance.",
-        "operationId": "UpdateLinkTemplate",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The template identifier.",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "description": "The new content.",
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/LinkTemplateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LinkTemplateResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Link templates"
-        ],
-        "summary": "Removes a template.",
-        "description": "Links already created from the template keep the values they were given. A template is a\r\nstarting point, not a live inheritance: an edit to a campaign that silently rewrote every link\r\ncreated from it would make a link's stored definition untrustworthy.",
-        "operationId": "DeleteLinkTemplate",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "The template identifier.",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/links": {
       "get": {
         "tags": [
@@ -1101,6 +806,301 @@
                 }
               }
             }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/campaigns": {
+      "get": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Lists the tenant's campaigns.",
+        "operationId": "ListCampaigns",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most items on the page.",
+            "schema": {
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer",
+              "format": "int32",
+              "default": 50
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "The next_cursor of the previous page. Leave it out for the first page, and send the same filters with each page.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PagedResponseOfCampaignResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Creates a campaign.",
+        "description": "A campaign is a named set of values. When a new link names the campaign in campaign_id, it gets the UTM parameters, the routing rules, the tags and the defaults that it does not state for itself.",
+        "operationId": "CreateCampaign",
+        "requestBody": {
+          "description": "The campaign.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCampaignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/campaigns/{id}": {
+      "get": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Reads one campaign.",
+        "operationId": "GetCampaign",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The campaign identifier.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Changes a campaign.",
+        "description": "An absent member does not change, null clears the member, and another value replaces it. Links already created from the campaign keep the values they were given. A campaign is a starting point, not a live inheritance.",
+        "operationId": "UpdateCampaign",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The campaign identifier.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The members to change.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCampaignRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CampaignResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Campaigns"
+        ],
+        "summary": "Removes a campaign.",
+        "description": "Links already created from the campaign keep the values they were given. A campaign is a\r\nstarting point, not a live inheritance: an edit to a campaign that silently rewrote every link\r\ncreated from it would make a link's stored definition untrustworthy.",
+        "operationId": "DeleteCampaign",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The campaign identifier.",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
           },
           "401": {
             "description": "Unauthorized",
@@ -5559,6 +5559,77 @@
         },
         "description": "Result of one line of a bulk create request."
       },
+      "CampaignResponse": {
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Campaign identifier. A short link has it in `campaign_id`.",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string",
+            "description": "Campaign name."
+          },
+          "utm": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "UTM parameters."
+          },
+          "routing_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingRule"
+            },
+            "description": "Routing rules."
+          },
+          "target_url": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Default web fallback target."
+          },
+          "deeplink_path": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Default deep link path."
+          },
+          "og": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Default Open Graph metadata.",
+                "$ref": "#/components/schemas/OgMeta"
+              }
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags."
+          },
+          "created_at": {
+            "type": "string",
+            "description": "Creation instant.",
+            "format": "date-time"
+          }
+        },
+        "description": "Representation of a campaign."
+      },
       "ClaimCodeResponse": {
         "required": [
           "code",
@@ -5763,6 +5834,75 @@
         },
         "additionalProperties": false,
         "description": "Body of `POST /api/v1/apps`."
+      },
+      "CreateCampaignRequest": {
+        "required": [
+          "name"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Display name: 1 to 200 characters, without control characters. Two campaigns can have the same name."
+          },
+          "utm": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "UTM parameters copied into links created from this campaign."
+          },
+          "routing_rules": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RoutingRule"
+            },
+            "description": "Routing rules copied into a link that supplies none of its own."
+          },
+          "target_url": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Default web fallback target for links created from this campaign."
+          },
+          "deeplink_path": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "Default deep link path."
+          },
+          "og": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Default Open Graph metadata.",
+                "$ref": "#/components/schemas/OgMeta"
+              }
+            ]
+          },
+          "tags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags added to every link created from this campaign."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Body of `POST /api/v1/campaigns`."
       },
       "CreateDomainRequest": {
         "required": [
@@ -6642,146 +6782,6 @@
         },
         "description": "Representation of a link returned by the control plane."
       },
-      "LinkTemplateRequest": {
-        "required": [
-          "name"
-        ],
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Display name: 1 to 200 characters, without control characters. Two templates can have the same name."
-          },
-          "utm": {
-            "type": [
-              "null",
-              "object"
-            ],
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "UTM parameters copied into links created from this template."
-          },
-          "routing_rules": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "$ref": "#/components/schemas/RoutingRule"
-            },
-            "description": "Routing rules copied into a link that supplies none of its own."
-          },
-          "target_url": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Default web fallback target for links created from this template."
-          },
-          "deeplink_path": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Default deep link path."
-          },
-          "og": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "description": "Default Open Graph metadata.",
-                "$ref": "#/components/schemas/OgMeta"
-              }
-            ]
-          },
-          "tags": {
-            "type": [
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "description": "Tags added to every link created from this template."
-          }
-        },
-        "additionalProperties": false,
-        "description": "Body of `POST` and `PATCH /api/v1/links/templates/{id}`."
-      },
-      "LinkTemplateResponse": {
-        "required": [
-          "id",
-          "name",
-          "created_at"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "Template identifier. It is also the campaign identifier a link refers to.",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string",
-            "description": "Template name."
-          },
-          "utm": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "UTM parameters."
-          },
-          "routing_rules": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RoutingRule"
-            },
-            "description": "Routing rules."
-          },
-          "target_url": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Default web fallback target."
-          },
-          "deeplink_path": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "Default deep link path."
-          },
-          "og": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "description": "Default Open Graph metadata.",
-                "$ref": "#/components/schemas/OgMeta"
-              }
-            ]
-          },
-          "tags": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Tags."
-          },
-          "created_at": {
-            "type": "string",
-            "description": "Creation instant.",
-            "format": "date-time"
-          }
-        },
-        "description": "Representation of a link template."
-      },
       "LinkVersionSummary": {
         "required": [
           "version",
@@ -7028,6 +7028,29 @@
         },
         "description": "A page of results plus the cursor needed to fetch the next one."
       },
+      "PagedResponseOfCampaignResponse": {
+        "required": [
+          "items"
+        ],
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CampaignResponse"
+            },
+            "description": "The items on this page."
+          },
+          "next_cursor": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The value to send as `cursor` for the next page. Absent on the last page."
+          }
+        },
+        "description": "A page of results plus the cursor needed to fetch the next one."
+      },
       "PagedResponseOfDomainResponse": {
         "required": [
           "items"
@@ -7084,29 +7107,6 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/LinkResponse"
-            },
-            "description": "The items on this page."
-          },
-          "next_cursor": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "The value to send as `cursor` for the next page. Absent on the last page."
-          }
-        },
-        "description": "A page of results plus the cursor needed to fetch the next one."
-      },
-      "PagedResponseOfLinkTemplateResponse": {
-        "required": [
-          "items"
-        ],
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LinkTemplateResponse"
             },
             "description": "The items on this page."
           },
@@ -8214,6 +8214,72 @@
         "additionalProperties": false,
         "description": "Body of `PATCH /api/v1/apps/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. A list is replaced as a whole."
       },
+      "UpdateCampaignRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "New display name: 1 to 200 characters, without control characters. It cannot be cleared."
+          },
+          "utm": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Replacement UTM parameters."
+          },
+          "routing_rules": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/RoutingRule"
+            },
+            "description": "Replacement routing rule set."
+          },
+          "target_url": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "New default web fallback target."
+          },
+          "deeplink_path": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "New default deep link path."
+          },
+          "og": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "Replacement default Open Graph metadata.",
+                "$ref": "#/components/schemas/OgMeta"
+              }
+            ]
+          },
+          "tags": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replacement tag list."
+          }
+        },
+        "additionalProperties": false,
+        "description": "Body of `PATCH /api/v1/campaigns/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. A list or an object is replaced as a whole."
+      },
       "UpdateDomainRequest": {
         "type": "object",
         "properties": {
@@ -8693,13 +8759,13 @@
       "name": "Auth"
     },
     {
+      "name": "Campaigns"
+    },
+    {
       "name": "Domains"
     },
     {
       "name": "Keys"
-    },
-    {
-      "name": "Link templates"
     },
     {
       "name": "Links"

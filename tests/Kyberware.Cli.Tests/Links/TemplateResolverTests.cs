@@ -11,7 +11,7 @@ namespace Kyberware.Cli.Tests.Links;
 
 public sealed class TemplateResolverTests
 {
-    private const string TemplatesPath = "/api/v1/links/templates";
+    private const string TemplatesPath = "/api/v1/campaigns";
 
     [Fact]
     public async Task A_name_matches_trimmed_and_ignoring_case()
@@ -26,7 +26,7 @@ public sealed class TemplateResolverTests
                 LinkFixtures.TemplateObject(" Autumn ")));
         TemplateResolver resolver = await CreateAsync(cli);
 
-        LinkTemplateResponse template = await resolver.ResolveAsync("  autumn", TestContext.Current.CancellationToken);
+        CampaignResponse template = await resolver.ResolveAsync("  autumn", TestContext.Current.CancellationToken);
 
         Assert.Equal(Guid.Parse(LinkFixtures.TemplateId), template.Id);
     }
@@ -38,7 +38,7 @@ public sealed class TemplateResolverTests
         cli.Answer(HttpMethod.Get, TemplatesPath + "/" + LinkFixtures.TemplateId, HttpStatusCode.OK, LinkFixtures.TemplateObject().ToJsonString());
         TemplateResolver resolver = await CreateAsync(cli);
 
-        LinkTemplateResponse template = await resolver.ResolveAsync(LinkFixtures.TemplateId, TestContext.Current.CancellationToken);
+        CampaignResponse template = await resolver.ResolveAsync(LinkFixtures.TemplateId, TestContext.Current.CancellationToken);
 
         Assert.Equal("Autumn", template.Name);
         Assert.Empty(cli.RequestsTo(HttpMethod.Get, TemplatesPath));
@@ -83,7 +83,7 @@ public sealed class TemplateResolverTests
         cli.AnswerPages(TemplatesPath, [.. newer, LinkFixtures.TemplateObject()]);
         TemplateResolver resolver = await CreateAsync(cli);
 
-        LinkTemplateResponse template = await resolver.ResolveAsync("Autumn", TestContext.Current.CancellationToken);
+        CampaignResponse template = await resolver.ResolveAsync("Autumn", TestContext.Current.CancellationToken);
 
         Assert.Equal(Guid.Parse(LinkFixtures.TemplateId), template.Id);
         Assert.Equal(2, cli.RequestsTo(HttpMethod.Get, TemplatesPath).Count);
@@ -121,8 +121,8 @@ public sealed class TemplateResolverTests
         (_, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
         TemplateResolver resolver = new(api, retryOnRateLimit: true);
 
-        LinkTemplateResponse byName = await resolver.ResolveAsync("Autumn", TestContext.Current.CancellationToken);
-        LinkTemplateResponse byId = await resolver.ResolveAsync(LinkFixtures.TemplateId, TestContext.Current.CancellationToken);
+        CampaignResponse byName = await resolver.ResolveAsync("Autumn", TestContext.Current.CancellationToken);
+        CampaignResponse byId = await resolver.ResolveAsync(LinkFixtures.TemplateId, TestContext.Current.CancellationToken);
 
         Assert.Equal(Guid.Parse(LinkFixtures.TemplateId), byName.Id);
         Assert.Equal(Guid.Parse(LinkFixtures.TemplateId), byId.Id);

@@ -18,11 +18,6 @@ namespace Microsoft.AspNetCore.Builder;
 /// limiter treats an unclassified API route as suspect, so forgetting either is a failure that shows
 /// up immediately rather than a hole that shows up later.
 /// </para>
-/// <para>
-/// The literal <c>templates</c> segment is registered alongside <c>{id}</c>. ASP.NET Core's route
-/// table prefers a literal segment over a parameter, so <c>/links/templates</c> can never be read as
-/// a link whose identifier is the word "templates".
-/// </para>
 /// </remarks>
 public static class LinkEndpointExtensions
 {
@@ -36,7 +31,6 @@ public static class LinkEndpointExtensions
 
         RouteGroupBuilder links = app.MapGroup("/api/v1/links").WithTags("Links");
 
-        MapTemplateRoutes(links);
         MapCollectionRoutes(links);
         MapItemRoutes(links);
 
@@ -253,70 +247,6 @@ public static class LinkEndpointExtensions
             .WithName("SimulateLinkFromBody")
             .WithSummary("The rule simulator, with the client described in the request body.")
             .Produces<SimulateResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-    }
-
-    /// <summary>Maps the link template routes.</summary>
-    /// <param name="links">The link route group.</param>
-    private static void MapTemplateRoutes(RouteGroupBuilder links)
-    {
-        RouteGroupBuilder templates = links.MapGroup("/templates").WithTags("Link templates");
-
-        templates.MapGet("/", LinkTemplates.ListAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksRead)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
-            .WithName("ListLinkTemplates")
-            .WithSummary("Lists the campaign templates that prefill new links.")
-            .WithPaging(LinkTemplateStore.Order)
-            .Produces<PagedResponse<LinkTemplateResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized);
-
-        templates.MapGet("/{id:guid}", LinkTemplates.GetAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksRead)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
-            .WithName("GetLinkTemplate")
-            .WithSummary("Reads one template.")
-            .Produces<LinkTemplateResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        templates.MapPost("/", LinkTemplates.CreateAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksWrite)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
-            .WithIdempotency()
-            .WithName("CreateLinkTemplate")
-            .WithSummary("Creates a template.")
-            .WithDescription(
-                "A template is a campaign: creating one gives you a campaign identifier that a link "
-                + "can name, and naming it prefills the UTM parameters, the rules and the target "
-                + "defaults the link does not state for itself.")
-            .Produces<LinkTemplateResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status409Conflict);
-
-        templates.MapPatch("/{id:guid}", LinkTemplates.UpdateAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksWrite)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
-            .WithIdempotency()
-            .WithName("UpdateLinkTemplate")
-            .WithSummary("Replaces a template.")
-            .WithDescription(
-                "Links already created from the template keep the values they were given. A template "
-                + "is a starting point, not a live inheritance.")
-            .Produces<LinkTemplateResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
-        templates.MapDelete("/{id:guid}", LinkTemplates.DeleteAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksWrite)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
-            .WithIdempotency()
-            .WithName("DeleteLinkTemplate")
-            .WithSummary("Removes a template.")
-            .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }

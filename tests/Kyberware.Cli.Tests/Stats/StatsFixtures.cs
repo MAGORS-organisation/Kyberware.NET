@@ -33,7 +33,7 @@ internal static class StatsFixtures
     public const string TenantPath = "/api/v1/tenants/me";
 
     /// <summary>The template list path.</summary>
-    public const string TemplatesPath = "/api/v1/links/templates";
+    public const string TemplatesPath = "/api/v1/campaigns";
 
     /// <summary>The start of the default period at <see cref="Now"/>, on the wire.</summary>
     public const string DefaultFrom = "2026-11-05T17:42:13Z";

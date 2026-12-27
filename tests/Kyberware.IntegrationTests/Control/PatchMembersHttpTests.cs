@@ -72,6 +72,15 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
 
     private const string ClearedApp = """{"cert_fingerprints": [], "play_signing_fingerprints": [], "domain_ids": []}""";
 
+    private const string FullCampaign =
+        """
+        {
+          "name": "Full", "target_url": "https://example.com/full", "deeplink_path": "/full", "tags": ["full"],
+          "routing_rules": [{"id": "default", "then": {"action": "web", "url": "https://example.com/rule"}}],
+          "og": {"title": "Preview"}, "utm": {"utm_source": "mail"}
+        }
+        """;
+
     [RequiresDockerFact]
     public async Task NullClearsAMember_AndAnAbsentMemberStays()
     {
@@ -110,6 +119,12 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
                 AppRow,
                 ClearedApp,
                 Refused: "team_id"),
+            new(
+                "campaigns/" + campaignId,
+                typeof(UpdateCampaignRequest),
+                FullCampaign,
+                "SELECT to_jsonb(c) - 'utm' || c.utm FROM campaigns AS c",
+                """{"routing_rules": [], "utm": {}, "tags": []}"""),
             new(
                 "domains/" + domainId,
                 typeof(UpdateDomainRequest),
