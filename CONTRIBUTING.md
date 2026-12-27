@@ -141,8 +141,8 @@ openssl:
 
 | Command | What it tests |
 | :--- | :--- |
-| `python3 tests/upgrade/upgrade.py compose --build --restore` | The last release with Docker Compose, and the restore of its backup. It takes about 6 minutes. |
-| `python3 tests/upgrade/upgrade.py helm --build` | The last release with Helm. It takes about 6 minutes, and you also need kind, kubectl and helm. |
+| `python3 tests/upgrade/upgrade.py compose --build --restore` | The last release with Docker Compose, and the restore of its backup. It takes about 7 minutes. |
+| `python3 tests/upgrade/upgrade.py helm --build` | The last release with Helm. It takes about 8 minutes, and you also need kind, kubectl and helm. |
 | `python3 tests/upgrade/upgrade.py size --build` | Each migration on 1 million short links. It takes about 10 minutes and 12 GB of disk. |
 
 `--build` makes the images of your source. `--from` selects a different release. `--cli <folder>` also compares the
