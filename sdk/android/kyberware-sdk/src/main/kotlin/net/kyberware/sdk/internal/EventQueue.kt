@@ -54,7 +54,7 @@ internal class EventQueue(
 ) {
     private val file = File(directory, FILE_NAME)
     private val tmp = File(directory, "$FILE_NAME.tmp")
-    private val lock = SdkLock(log)
+    private val lock = SdkLock()
     private val events = ArrayList<EventWire>()
     private val drainLock = Mutex()
     private var closed = false

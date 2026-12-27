@@ -1,7 +1,10 @@
 package net.kyberware.sdk
 
 import android.content.Context
+import android.content.Intent
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -27,6 +30,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -218,6 +222,18 @@ class ConsentRulesTest {
     }
 
     @Test
+    fun rule5_aStartWithoutTheConsentDeletesTheReferrer_alsoWhenTheRequestFailed() = runBlocking {
+        answer = ""
+        assertThrows<KyberwareException.Malformed> { runBlocking { client(KyberwareConsent.granted()).resolve() } }
+        assertTrue(stored.isReferrerAttempted)
+        app.endProcess()
+
+        client(KyberwareConsent.denied())
+
+        assertFalse(stored.isReferrerAttempted)
+    }
+
+    @Test
     fun rule6_afterTheConsentIsGivenAgain_resolveAsksTheServerAndStoresTheMatch() = runBlocking {
         val client = client(KyberwareConsent.granted())
         client.resolve()
@@ -367,6 +383,34 @@ class ConsentRulesTest {
     }
 
     @Test
+    fun aStartWithoutTheConsentOnAFullDisk_leavesNoMatchInTheFile() = runBlocking {
+        client(KyberwareConsent.granted()).resolve()
+        app.endProcess()
+        app.isDiskFull = true
+
+        client(KyberwareConsent.denied())
+
+        assertNull(stored.cachedResolve())
+        assertFalse(stored.isReferrerAttempted)
+    }
+
+    @Test
+    fun aStartOnAFullDisk_neverDeletesAStoredDecision() = runBlocking {
+        // 1.0.0-a1 to 1.0.0-a3 kept the match after a withdrawal.
+        client(KyberwareConsent.granted()).resolve()
+        app.getSharedPreferences(StateStore.FILE, Context.MODE_PRIVATE).edit()
+            .putBoolean(StateStore.KEY_CONSENT_ANALYTICS, false).putBoolean(StateStore.KEY_CONSENT_ATTRIBUTION, false)
+            .putLong(StateStore.KEY_CONSENT_TS, 1L).commit()
+        app.endProcess()
+        app.isDiskFull = true
+
+        assertNull(client(KyberwareConsent.granted()).cachedLink)
+        app.endProcess()
+
+        assertFalse(client(KyberwareConsent.granted()).consent.attribution)
+    }
+
+    @Test
     fun aDecisionAndWhatItDeletesAreOneWrite_soAProcessThatEndsInTheMiddleLeavesNoMixture() = runBlocking {
         val client = client(KyberwareConsent.granted())
         client.resolve()
@@ -378,10 +422,11 @@ class ConsentRulesTest {
         assertNull(stored.cachedResolve())
         assertFalse(stored.isReferrerAttempted)
 
-        app.writesLeft = 2
+        app.writesLeft = Int.MAX_VALUE
         client.resolve()
         assertFalse(stored.cachedResolve()!!.link.matched)
 
+        app.writesLeft = 1
         client.setConsent(KyberwareConsent.granted())
 
         assertTrue(stored.consent()!!.attribution)
@@ -399,6 +444,55 @@ class ConsentRulesTest {
         client.setConsent(KyberwareConsent.denied())
 
         assertNull(app.onDisk(StateStore.FILE).getString(StateStore.KEY_RESOLVE_LINK, null))
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // The caller of resolve
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun resolveWritesNoFileOnTheThreadOfTheCaller() {
+        val writers = CopyOnWriteArrayList<Thread>()
+        val client = client(KyberwareConsent.granted())
+        app.beforeWrite = { if (!isMarkingTheAnswer()) writers += Thread.currentThread() }
+
+        runBlocking { client.resolve() }
+
+        assertEquals(3, writers.size, "the referrer, the answer, and the note about first_open")
+        assertFalse(Thread.currentThread() in writers, "an app calls resolve() on its main thread")
+
+        app.beforeWrite = { writers += Thread.currentThread() }
+        runBlocking { client.resolve() }
+        assertEquals(3, writers.size, "a later call writes nothing")
+    }
+
+    /** This one does not wait for the file, see [StateStore.markAnswerDelivered]. */
+    private fun isMarkingTheAnswer() = Throwable().stackTrace.any { it.methodName == "markAnswerDelivered" }
+
+    @Test
+    fun aMatchIsNotLost_whenTheCallerWasCancelledWhileItWasWritten() = runBlocking {
+        for (processEnds in listOf(false, true)) {
+            app = FakeApp(File(dir, "$processEnds").apply { mkdirs() })
+            requests.clear()
+            val client = client(KyberwareConsent.granted())
+            val caller = async(Dispatchers.Default, CoroutineStart.LAZY) { client.resolve() }
+            // The activity goes away, for example at a rotation. The first write is the one of the referrer.
+            var writes = 0
+            app.beforeWrite = { if (++writes == 2) caller.cancel() }
+            assertThrows<CancellationException> { runBlocking { caller.await() } }
+            app.beforeWrite = {}
+            assertTrue(stored.cachedResolve()!!.link.matched)
+            if (processEnds) app.endProcess()
+
+            val next = if (processEnds) client(KyberwareConsent.granted()) else client
+
+            assertNull(next.cachedLink, "an app acts on a match only when it was not here before the call")
+            assertTrue(next.resolve().matched)
+            assertTrue(next.cachedLink!!.matched)
+            assertEquals(1, requests.size)
+            app.endProcess()
+            assertTrue(client(KyberwareConsent.granted()).cachedLink!!.matched, "the note about the new answer is gone")
+        }
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -424,6 +518,39 @@ class ConsentRulesTest {
             assertTrue(logger.lines.any { it.contains(line) }, "$line in ${logger.lines}")
         }
         assertEquals(emptyList<String>(), logger.stuck)
+    }
+
+    @Test
+    fun theLoggerCanStartTheSdkFromEachThread() {
+        var start = {}
+        val logger = CallingLogger { start() }
+        val config = config(KyberwareConsent.denied()) { logLevel(KyberwareLogLevel.INFO).logger(logger) }
+        start = { Kyberware.initialize(app, config) }
+
+        Kyberware.initialize(app, config)
+        app.canDelete = false
+        Kyberware.deleteLocalData(app)
+
+        for (line in listOf("initialised", "could not be deleted")) {
+            assertTrue(logger.lines.any { it.contains(line) }, "$line in ${logger.lines}")
+        }
+        assertEquals(emptyList<String>(), logger.stuck)
+        app.canDelete = true
+        Kyberware.deleteLocalData(app)
+    }
+
+    @Test
+    fun aLoggerThatThrows_doesNotEndTheApp() {
+        // A logger that writes a file. Kotlin does not make it declare the exception.
+        val logger = KyberwareLogger { _, _, _ -> throw IOException("no space") }
+        val client = client(KyberwareConsent.granted()) { logLevel(KyberwareLogLevel.DEBUG).logger(logger) }
+        assertTrue(File(dir, "net.kyberware.sdk/${EventQueue.FILE_NAME}.tmp/folder").mkdirs())
+        app.isDiskFull = true
+
+        client.track(KyberwareEvent.session())
+        client.setConsent(KyberwareConsent.denied())
+
+        assertFalse(client.consent.attribution)
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -463,6 +590,23 @@ class ConsentRulesTest {
         }
 
         assertEquals(NO_MATCH, client.resolve())
+
+        assertEquals(emptyList<String>(), app.leftovers())
+    }
+
+    @Test
+    fun deleteLocalData_beforeTheCallerHasTheStoredAnswer_bringsNothingBack() = runBlocking {
+        var started: KyberwareClient? = null
+        val logger = KyberwareLogger { _, message, _ ->
+            if (message.startsWith("resolved")) {
+                started!!.close()
+                KyberwareClient.deleteLocalData(app)
+            }
+        }
+        val client = client(KyberwareConsent.granted()) { logLevel(KyberwareLogLevel.INFO).logger(logger) }
+        started = client
+
+        client.resolve()
 
         assertEquals(emptyList<String>(), app.leftovers())
     }
@@ -508,11 +652,52 @@ class ConsentRulesTest {
         Kyberware.deleteLocalData(app)
     }
 
-    /** Calls the variant for Java and waits for its answer. */
-    private suspend fun KyberwareClient.answerToCallback(): Result<DeferredLink> {
+    @Test
+    fun deleteLocalData_theAppCanGoOnWithItsCalls() = runBlocking {
+        val logger = RecordingLogger()
+        Kyberware.initialize(app, config(KyberwareConsent.granted()) { logLevel(KyberwareLogLevel.WARN).logger(logger) })
+        Kyberware.deleteLocalData(app)
+
+        // An app has these calls in many places, for example in onCreate after a rotation.
+        repeat(2) {
+            Kyberware.track(KyberwareEvent.session())
+            Kyberware.flush()
+            assertNull(Kyberware.handleIntent(Intent()))
+        }
+
+        assertEquals(emptyList<String>(), app.leftovers())
+        assertEquals(1, logger.lines.size, "${logger.lines}")
+        assertTrue(answerToCallback { Kyberware.resolve(it) }.exceptionOrNull() is KyberwareException.Configuration)
+        assertTrue(answerToCallback { Kyberware.resolveLink(OPEN, it) }.exceptionOrNull() is KyberwareException.Configuration)
+        assertThrows<KyberwareException.Configuration> { runBlocking { Kyberware.resolve() } }
+        assertThrows<KyberwareException.Configuration>("the decision would be lost") { Kyberware.setConsent(KyberwareConsent.granted()) }
+        Unit
+    }
+
+    @Test
+    fun deleteLocalData_aClientThatTheAppStillHolds_saysThatItLosesTheDecision() {
+        val logger = RecordingLogger()
+        val config = config(KyberwareConsent.denied()) { logLevel(KyberwareLogLevel.WARN).logger(logger) }
+        val old = Kyberware.initialize(app, config)
+        Kyberware.deleteLocalData(app)
+        val next = Kyberware.initialize(app, config)
+
+        repeat(2) { old.track(KyberwareEvent.session()) }
+        old.flush()
+        repeat(2) { old.setConsent(KyberwareConsent.granted()) }
+
+        assertFalse(next.consent.attribution)
+        assertEquals(1, logger.lines.count { it.startsWith("WARN") }, "${logger.lines}")
+        assertEquals(2, logger.lines.count { it.startsWith("ERROR setConsent") }, "${logger.lines}")
+        Kyberware.deleteLocalData(app)
+    }
+
+    private suspend fun KyberwareClient.answerToCallback() = answerToCallback { resolve(ResolveOptions.NONE, it) }
+
+    /** Calls a variant for Java and waits for its answer. */
+    private suspend fun answerToCallback(call: (KyberwareCallback<DeferredLink>) -> Unit): Result<DeferredLink> {
         val result = CompletableDeferred<Result<DeferredLink>>()
-        resolve(
-            ResolveOptions.NONE,
+        call(
             object : KyberwareCallback<DeferredLink> {
                 override fun onSuccess(result: DeferredLink) = check(result(Result.success(result)))
 

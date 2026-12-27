@@ -42,6 +42,11 @@ dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-b1-dev") }
 Initialise the SDK in your `Application`. That lets it see the very first activity, so an App Link
 that cold-starts the app is reported as an open.
 
+If your app has more than one process, Android calls `Application.onCreate` in each of them. Start the SDK
+only in the main process, for example with `if (Application.getProcessName() == packageName)` (API 28 or
+later). Each process would have its own copy of the consent decision, and would not see a withdrawal in
+a different one.
+
 ```kotlin
 class App : Application() {
     override fun onCreate() {
@@ -73,8 +78,9 @@ lifecycleScope.launch {
 ```
 
 When the user withdraws the attribution consent and agrees again, the SDK gives the same match one more
-time, and `cachedLink` is `null` before it. If your app must not act two times on one match, keep a note
-of your own, as the [sample app](sample) does.
+time, and `cachedLink` is `null` before it. If your app must not act two times on one match, keep this
+check and add a note of your own, as the [sample app](sample) does. The note alone is not enough: after
+an update from an older SDK, the match is stored, but there is no note.
 
 A match needs two things:
 - the tenant in consent mode `full`, and no stricter consent mode on the domain of the link;
@@ -124,10 +130,16 @@ and deletes when the user gives or withdraws a consent.
   withdraws this consent, the SDK deletes the stored match and the install referrer.
 - **Nothing before consent:** if you need the consent of the user for the installation ID or for
   `link_open`, call `initialize` only after the user agrees, and not at all after a refusal. Until then,
-  the SDK stores nothing and sends nothing, `Kyberware.isInitialized` is `false`, and the other calls
-  throw. An App Link that started the app before is then reported when you pass its intent to
-  `handleIntent`. When the user withdraws this consent, call `Kyberware.deleteLocalData(context)`: it
-  stops the SDK and deletes everything that it keeps on the device, also the installation ID.
+  the SDK stores nothing and sends nothing. An App Link that started the app before is reported when you
+  pass its intent to `handleIntent` after `initialize`. When the user withdraws this consent, call
+  `Kyberware.deleteLocalData(context)`: it stops the SDK and deletes everything that it keeps on the
+  device, also the installation ID.
+- **Calls while the SDK does not run:** before `initialize` and after `deleteLocalData`,
+  `Kyberware.isInitialized` is `false`. `Kyberware.track()` and `Kyberware.flush()` then do nothing, and
+  `Kyberware.handleIntent()` returns the link but does not report it. `resolve()`, `resolveLink()`,
+  `setConsent()`, `installId` and `shared` throw a `KyberwareException.Configuration`. If you pass a
+  callback, it gets this exception. A `KyberwareClient` from before `deleteLocalData` stays closed, so
+  use the one that the next `initialize` returns.
 - **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
   installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
   the app sends, except the installation ID in its rate limits, for one hour at most by default. In the

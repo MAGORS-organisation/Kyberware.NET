@@ -87,8 +87,9 @@ internal data class CachedResolve(
  * said, whether `first_open` went out, and the recorded consent.
  *
  * `SharedPreferences` backed with JSON values, so a field added later is ignored by an older SDK
- * and defaulted by a newer one. Every write is committed synchronously: a resolve that ran but
- * was not remembered would run again on the next launch, and a resolve must run only once.
+ * and defaulted by a newer one. Every write is committed synchronously, except [markAnswerDelivered]:
+ * a resolve that ran but was not remembered would run again on the next launch, and a resolve must
+ * run only once.
  *
  * @param prefs the backing store, a private file of the SDK.
  * @param json the serializer.
@@ -146,7 +147,18 @@ internal class StateStore(
         putString(KEY_RESOLVE_LINK, json.encodeToString(ResolveResponse.serializer(), link.toWire()))
         putLong(KEY_RESOLVE_AT, atMillis)
         putBoolean(KEY_RESOLVE_CONSENT, withConsent)
+        putBoolean(KEY_RESOLVE_NEW, true)
     }
+
+    /**
+     * Whether no caller has the stored answer yet. While the answer is written, the caller can be cancelled, for example
+     * by a rotation, or the process can end. The next caller must then get the answer as a new one.
+     */
+    val isAnswerNew: Boolean
+        get() = prefs.getBoolean(KEY_RESOLVE_NEW, false)
+
+    /** Notes that a caller has the answer. It does not wait for the file, because it runs on the thread of the caller. */
+    fun markAnswerDelivered() = prefs.edit().remove(KEY_RESOLVE_NEW).apply()
 
     /**
      * Removes the answer but not the fact that a resolve happened, so the next resolve asks the engine
@@ -156,6 +168,7 @@ internal class StateStore(
         remove(KEY_RESOLVE_LINK)
         remove(KEY_RESOLVE_AT)
         remove(KEY_RESOLVE_CONSENT)
+        remove(KEY_RESOLVE_NEW)
     }
 
     // -------------------------------------------------------------------------------------------
@@ -266,6 +279,7 @@ internal class StateStore(
         const val KEY_RESOLVE_LINK: String = "resolve_link"
         const val KEY_RESOLVE_AT: String = "resolve_at"
         const val KEY_RESOLVE_CONSENT: String = "resolve_consent"
+        const val KEY_RESOLVE_NEW: String = "resolve_new"
         const val KEY_REFERRER: String = "referrer_outcome"
         const val KEY_FIRST_OPEN: String = "first_open_tracked"
         const val KEY_CONSENT_ANALYTICS: String = "consent_analytics"

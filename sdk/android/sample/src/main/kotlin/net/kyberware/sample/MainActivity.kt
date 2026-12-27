@@ -80,9 +80,11 @@ class MainActivity : ComponentActivity() {
         deferredView.setText(R.string.status_resolving)
         lifecycleScope.launch {
             try {
+                // An earlier start acted on a match that is stored already. With an SDK before 1.0.0-b1, it left no note.
+                val isStored = Kyberware.shared.cachedLink?.matched == true
                 val link = Kyberware.resolve()
                 // Only a deterministic match may drive navigation; a probabilistic one is a hint at most.
-                showDeferred(link, navigate = link.isDeterministic && isFirstMatch())
+                showDeferred(link, navigate = link.isDeterministic && isFirstMatch() && !isStored)
             } catch (e: KyberwareException) {
                 deferredView.text = getString(R.string.status_resolve_failed, "${e.javaClass.simpleName}: ${e.message}")
             }

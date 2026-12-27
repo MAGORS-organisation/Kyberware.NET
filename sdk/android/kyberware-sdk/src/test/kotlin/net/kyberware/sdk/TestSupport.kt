@@ -128,18 +128,19 @@ internal class FakeSharedPreferences(
 
         override fun clear(): SharedPreferences.Editor = apply { clearFirst = true }
 
-        override fun commit(): Boolean {
-            apply()
-            return write(HashMap(values))
+        /** Android writes the file a moment later, and reports no failure. */
+        override fun apply() {
+            commit()
         }
 
-        override fun apply() {
+        override fun commit(): Boolean {
             if (clearFirst) values.clear()
             for ((key, value) in pending) {
                 if (value === REMOVE || value == null) values.remove(key) else values[key] = value
             }
             pending.clear()
             clearFirst = false
+            return write(HashMap(values))
         }
     }
 
@@ -166,6 +167,13 @@ internal class FakeApp(private val files: File) : Application() {
     /** How many writes there are until the process ends. What comes after them never reaches a file. */
     var writesLeft = Int.MAX_VALUE
 
+    /** Runs before each write of preferences, on the thread that writes. */
+    @Volatile
+    var beforeWrite: () -> Unit = {}
+
+    /** `false` when the preferences cannot be deleted. */
+    var canDelete = true
+
     override fun getApplicationContext(): Context = this
 
     override fun registerActivityLifecycleCallbacks(callback: ActivityLifecycleCallbacks) {
@@ -178,12 +186,14 @@ internal class FakeApp(private val files: File) : Application() {
 
     override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = open.getOrPut(name) {
         FakeSharedPreferences(disk[name].orEmpty()) { values ->
+            beforeWrite()
             if (!isDiskFull && writesLeft-- > 0) disk[name] = values
             !isDiskFull
         }
     }
 
     override fun deleteSharedPreferences(name: String): Boolean {
+        if (!canDelete) return false
         open.remove(name)
         disk.remove(name)
         return true

@@ -38,6 +38,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The Kyberware Android SDK.
@@ -66,9 +67,32 @@ public object Kyberware {
     @Volatile
     private var client: KyberwareClient? = null
 
+    /** Held while a client is created or its data is deleted, so the two never work on the same files at once. */
+    private val lock = SdkLock()
+
+    /** The log of the newest client. It stays after [deleteLocalData], because the application can go on with its calls. */
+    @Volatile
+    private var log = SdkLog(KyberwareLogLevel.WARN, AndroidKyberwareLogger)
+
+    private val hasWarned = AtomicBoolean()
+
+    /** The client, or `null` with one warning: for the calls that must not end an application whose user withdrew. */
+    private fun clientOrWarning(): KyberwareClient? {
+        client?.let { return it }
+        if (!hasWarned.getAndSet(true)) {
+            log.warn("the SDK does not run: it reports no event and no App Link open until Kyberware.initialize(context, config)")
+        }
+        return null
+    }
+
+    private fun notRunning() = KyberwareException.Configuration("Kyberware.initialize(context, config) must be called first")
+
     /**
      * Creates the shared client. Call it once, from `Application.onCreate`. Calling it again
      * returns the existing client and ignores the new configuration.
+     *
+     * In an application with more than one process, call it only in the main process. Each process would have its own copy
+     * of the consent decision, and would not see a withdrawal in a different one.
      *
      * @param context any context; the application context is retained.
      * @param config the configuration, built with [KyberwareConfig.Builder] or [kyberwareConfig].
@@ -80,15 +104,17 @@ public object Kyberware {
             existing.log.warn("Kyberware.initialize called twice; the first configuration stays in effect")
             return existing
         }
-        synchronized(this) {
+        lock.withLock {
             client?.let { return it }
             val created = KyberwareClient.create(context.applicationContext, config)
             client = created
+            log = created.log
+            hasWarned.set(false)
             return created
         }
     }
 
-    /** Whether [initialize] has been called. */
+    /** Whether the SDK runs: after [initialize], until [deleteLocalData]. */
     @JvmStatic
     public val isInitialized: Boolean
         get() = client != null
@@ -96,11 +122,11 @@ public object Kyberware {
     /**
      * The shared client.
      *
-     * @throws KyberwareException.Configuration before [initialize] was called.
+     * @throws KyberwareException.Configuration before [initialize], and after [deleteLocalData].
      */
     @JvmStatic
     public val shared: KyberwareClient
-        get() = client ?: throw KyberwareException.Configuration("Kyberware.initialize(context, config) must be called first")
+        get() = client ?: throw notRunning()
 
     /** See [KyberwareClient.installId]. */
     @JvmStatic
@@ -110,54 +136,66 @@ public object Kyberware {
     /** See [KyberwareClient.resolve]. */
     public suspend fun resolve(options: ResolveOptions = ResolveOptions.NONE): DeferredLink = shared.resolve(options)
 
-    /** See [KyberwareClient.resolve]. */
+    /** See [KyberwareClient.resolve]. While the SDK does not run, the callback gets a [KyberwareException.Configuration]. */
     @JvmStatic
     public fun resolve(options: ResolveOptions, callback: KyberwareCallback<DeferredLink>) {
-        shared.resolve(options, callback)
+        val running = client ?: return onMain { callback.onFailure(notRunning()) }
+        running.resolve(options, callback)
     }
 
-    /** See [KyberwareClient.resolve]. */
+    /** See [KyberwareClient.resolve]. While the SDK does not run, the callback gets a [KyberwareException.Configuration]. */
     @JvmStatic
     public fun resolve(callback: KyberwareCallback<DeferredLink>) {
-        shared.resolve(ResolveOptions.NONE, callback)
+        resolve(ResolveOptions.NONE, callback)
     }
 
-    /** See [KyberwareClient.track]. */
+    /** See [KyberwareClient.track]. While the SDK does not run, it drops the event. */
     @JvmStatic
     public fun track(event: KyberwareEvent) {
-        shared.track(event)
+        clientOrWarning()?.track(event)
     }
 
     /** The name of [track] before 1.0.0-b1. */
     @Deprecated("Use track(event), the name in each SDK.", ReplaceWith("track(event)"))
     @JvmStatic
     public fun trackEvent(event: KyberwareEvent) {
-        shared.track(event)
+        track(event)
     }
 
-    /** See [KyberwareClient.handleIntent]. */
+    /**
+     * See [KyberwareClient.handleIntent]. While the SDK does not run, it returns each `http(s)` link without a report, so
+     * that the application can still open the screen.
+     */
     @JvmStatic
-    public fun handleIntent(intent: Intent?): AppLinkOpen? = shared.handleIntent(intent)
+    public fun handleIntent(intent: Intent?): AppLinkOpen? {
+        val running = clientOrWarning() ?: return AppLinkHandler(enqueue = { false }, log = log).handle(intent)
+        return running.handleIntent(intent)
+    }
 
     /** See [KyberwareClient.resolveLink]. */
     public suspend fun resolveLink(open: AppLinkOpen): DeferredLink = shared.resolveLink(open)
 
-    /** See [KyberwareClient.resolveLink]. */
+    /** See [KyberwareClient.resolveLink]. While the SDK does not run, the callback gets a [KyberwareException.Configuration]. */
     @JvmStatic
     public fun resolveLink(open: AppLinkOpen, callback: KyberwareCallback<DeferredLink>) {
-        shared.resolveLink(open, callback)
+        val running = client ?: return onMain { callback.onFailure(notRunning()) }
+        running.resolveLink(open, callback)
     }
 
-    /** See [KyberwareClient.setConsent]. */
+    /**
+     * See [KyberwareClient.setConsent].
+     *
+     * @throws KyberwareException.Configuration while the SDK does not run, because it cannot keep the decision then.
+     */
     @JvmStatic
     public fun setConsent(consent: KyberwareConsent) {
         shared.setConsent(consent)
     }
 
-    /** See [KyberwareClient.flush]. */
+    /** See [KyberwareClient.flush]. While the SDK does not run, it does nothing. */
     @JvmStatic
     public fun flush() {
-        shared.flush()
+        clientOrWarning()?.flush()
     }
 
     /**
@@ -166,16 +204,24 @@ public object Kyberware {
      *
      * Call it when the user withdraws a consent that your app needs for the installation ID. It also works when
      * [initialize] was not called in this process. It deletes nothing on the server: if your backend erases the
-     * data of the installation there, read [installId] first. After it, [isInitialized] is `false`, and
-     * [initialize] starts the SDK again as a new installation. A [resolve] that runs in the meantime answers
+     * data of the installation there, read [installId] first. A [resolve] that runs in the meantime answers
      * without a match.
+     *
+     * After it, the SDK does not run and [isInitialized] is `false`. [initialize] starts it again as a new
+     * installation. Until then:
+     * - [track] and [flush] do nothing, and [handleIntent] returns the link without a report. They never throw, so
+     *   your app can go on with these calls.
+     * - [resolve], [resolveLink], [setConsent], [installId] and [shared] throw a [KyberwareException.Configuration].
+     *   A call with a [KyberwareCallback] gives this exception to the callback.
+     *
+     * A [KyberwareClient] from before this call stays closed, also after the next [initialize]. Use the client that
+     * [initialize] returns then.
      *
      * @param context any context of the application.
      */
     @JvmStatic
     public fun deleteLocalData(context: Context) {
-        synchronized(this) {
-            val log = client?.log ?: SdkLog(KyberwareLogLevel.WARN, AndroidKyberwareLogger)
+        lock.withLock {
             client?.close()
             client = null
             if (!KyberwareClient.deleteLocalData(context.applicationContext)) {
@@ -183,6 +229,16 @@ public object Kyberware {
             }
         }
     }
+}
+
+/** Runs [block] on the main thread, but never before the call that is running there has returned. */
+private fun onMain(block: () -> Unit) {
+    val main = try {
+        Looper.getMainLooper()
+    } catch (_: RuntimeException) {
+        null
+    }
+    if (main == null) block() else Handler(main).post { block() }
 }
 
 /**
@@ -216,19 +272,15 @@ public class KyberwareClient internal constructor(
     private val resolveLock = Mutex()
 
     /** Guards the consent and everything that depends on it: the stored answer, the referrer and the event gate. */
-    private val consentLock = SdkLock(log)
+    private val consentLock = SdkLock()
 
     /** Grows when the attribution consent is given or withdrawn, so a running resolve can see that it is outdated. */
     private var attributionChanges = 0
 
     @Volatile
     private var closed = false
+    private val hasWarned = AtomicBoolean()
     private val openReporter = OpenReporter()
-    private val mainHandler: Handler? = try {
-        Looper.getMainLooper()?.let { Handler(it) }
-    } catch (_: RuntimeException) {
-        null
-    }
 
     /**
      * The identifier of this installation: a random UUID minted once, persisted, never derived
@@ -246,13 +298,13 @@ public class KyberwareClient internal constructor(
         private set
 
     /**
-     * The cached resolve answer, without any request. `null` until the first resolve completes, and again when the user
+     * The cached resolve answer, without any request. `null` until a [resolve] has returned it, and again when the user
      * gave the attribution consent after it, or withdrew this consent and the answer was a match. Also `null` after
      * [Kyberware.deleteLocalData].
      */
     public val cachedLink: DeferredLink?
         // The preferences of a deleted file keep their values in memory.
-        get() = if (closed) null else state.cachedResolve()?.link
+        get() = if (closed || state.isAnswerNew) null else state.cachedResolve()?.link
 
     private val osVersion: String? = Build.VERSION.RELEASE?.takeIf { it.isNotBlank() }
 
@@ -260,6 +312,9 @@ public class KyberwareClient internal constructor(
         // An earlier start can have had a different decision: the app passes it with the configuration and never calls
         // setConsent, or the process ended in the middle of a withdrawal.
         state.applyConsent(consent)
+        // On a full disk, the file still has what this deleted in memory. A stored decision is worth more: with it, no later
+        // start gives a match out, and the next write that works removes the match.
+        if (!consent.attribution && !state.isWritten && state.consent() == null) replaceStateFile()
         clearEventsWithoutConsent()
     }
 
@@ -291,16 +346,21 @@ public class KyberwareClient internal constructor(
     public suspend fun resolve(options: ResolveOptions = ResolveOptions.NONE): DeferredLink {
         val given = normalise(options)
         return resolveLock.withLock {
-            val start = begin(given)
-            val link = if (start.cached != null) {
-                log.debug("resolve answered from cache: ${start.cached.matchType.wireName}")
-                start.cached
-            } else {
-                keep(withContext(Dispatchers.IO) { ask(start) }, start).also {
-                    log.info("resolved: match_type=${it.matchType.wireName} confidence=${it.confidence}")
+            val link = withContext(Dispatchers.IO) {
+                val start = begin(given)
+                val answer = if (start.cached != null) {
+                    log.debug("resolve answered from cache: ${start.cached.matchType.wireName}")
+                    start.cached
+                } else {
+                    keep(ask(start), start).also {
+                        log.info("resolved: match_type=${it.matchType.wireName} confidence=${it.confidence}")
+                    }
                 }
+                emitFirstOpenOnce()
+                answer
             }
-            afterResolve()
+            // A caller that was cancelled in the meantime does not get here.
+            consentLock.withLock { if (!closed && state.isAnswerNew) state.markAnswerDelivered() }
             link
         }
     }
@@ -414,18 +474,19 @@ public class KyberwareClient internal constructor(
      *
      * Behavioural events are dropped here, not buffered, while [KyberwareConsent.analytics] is `false`
      * and [KyberwareConfig.requireAnalyticsConsentForEvents] is on. [KyberwareEventType.LINK_OPEN] is exempt.
-     * Never throws.
+     * After [Kyberware.deleteLocalData], each event is dropped. Never throws.
      *
      * @param event the event, built with the factories on [KyberwareEvent].
      */
     public fun track(event: KyberwareEvent) {
+        if (closed) warnClosed()
         enqueueGated(event)
     }
 
     /** The name of [track] before 1.0.0-b1. */
     @Deprecated("Use track(event), the name in each SDK.", ReplaceWith("track(event)"))
     public fun trackEvent(event: KyberwareEvent) {
-        enqueueGated(event)
+        track(event)
     }
 
     /**
@@ -507,18 +568,26 @@ public class KyberwareClient internal constructor(
      *
      * Nothing is deleted on the server.
      *
+     * After [Kyberware.deleteLocalData], this client is closed. It does not record a decision anymore, and the log has an
+     * error. Give the decision to the client of the next [Kyberware.initialize].
+     *
      * @param consent the decision. A missing [KyberwareConsent.timestampMillis] is stamped with now.
      */
     public fun setConsent(consent: KyberwareConsent) {
         val stamped = if (consent.timestampMillis == null) consent.copy(timestampMillis = clock.nowMillis()) else consent
         consentLock.withLock {
-            if (closed) return
+            if (closed) {
+                log.error("setConsent: the decision is not recorded, because $CLOSED")
+                return
+            }
             val previous = this.consent
             this.consent = stamped
             if (previous.attribution != stamped.attribution) attributionChanges++
             state.saveConsent(stamped)
             val isWithdrawal = previous.attribution && !stamped.attribution || previous.analytics && !stamped.analytics
-            if (isWithdrawal && !state.isWritten) replaceStateFile()
+            if (isWithdrawal && !state.isWritten && !replaceStateFile()) {
+                log.error("the consent decision could not be stored; the next start uses KyberwareConfig.consent")
+            }
             clearEventsWithoutConsent()
         }
         log.info("consent recorded: analytics=${stamped.analytics} attribution=${stamped.attribution}")
@@ -533,16 +602,24 @@ public class KyberwareClient internal constructor(
      * When the file cannot be written, for example on a full disk, it still has the old decision and the data that this
      * decision permitted, and the next start would use both. No decision is better than the old one, so the file goes.
      * That can make room for one more try.
+     *
+     * @return whether the state is in the file.
      */
-    private fun replaceStateFile() {
+    private fun replaceStateFile(): Boolean {
         application.deleteSharedPreferences(StateStore.FILE)
         state.rewrite()
-        if (!state.isWritten) log.error("the consent decision could not be stored; the next start uses KyberwareConfig.consent")
+        return state.isWritten
     }
 
     /** Sends every buffered event now instead of waiting for the flush delay. Never throws. */
     public fun flush() {
+        if (closed) warnClosed()
         queue.flush()
+    }
+
+    /** Once, because an application can track many events. */
+    private fun warnClosed() {
+        if (!hasWarned.getAndSet(true)) log.warn("this client does nothing, because $CLOSED")
     }
 
     // -------------------------------------------------------------------------------------------
@@ -558,10 +635,6 @@ public class KyberwareClient internal constructor(
             )
         }
         return ResolveOptions(claimCode = code, loginKey = options.loginKey)
-    }
-
-    private fun afterResolve() {
-        emitFirstOpenOnce()
     }
 
     /** Queues `first_open` once per installation; a consent drop leaves it for a later chance. */
@@ -596,15 +669,6 @@ public class KyberwareClient internal constructor(
         (application as? Application)?.unregisterActivityLifecycleCallbacks(openReporter)
     }
 
-    private fun onMain(block: () -> Unit) {
-        val handler = mainHandler
-        if (handler == null || Looper.myLooper() == handler.looper) {
-            block()
-        } else {
-            handler.post { block() }
-        }
-    }
-
     /** Observes activities so App Link opens are reported without any call from the host. */
     private inner class OpenReporter : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
@@ -635,6 +699,7 @@ public class KyberwareClient internal constructor(
         private const val QUEUE_DIRECTORY = "net.kyberware.sdk"
         private const val INSTALL_MARKER = "net.kyberware.sdk.installed"
         private const val TRANSIENT_REFERRER_RETRY_SECONDS = 300
+        private const val CLOSED = "Kyberware.deleteLocalData closed it: use the client of the next Kyberware.initialize"
 
         /** 30 days, the default of the engine for an answer without attribution consent. */
         private const val CONSENT_RETRY_SECONDS = 2_592_000
