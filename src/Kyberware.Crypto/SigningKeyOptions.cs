@@ -29,7 +29,8 @@ public sealed class SigningKeyOptions
     [Required]
     public string PrivateKey { get; set; } = string.Empty;
 
-    /// <summary>Base64 encoded public key material. Derived from the private key when omitted.</summary>
+    /// <summary>Base64 encoded public key material. It comes from the private key, so it can be left out. A value that
+    /// does not belong to the private key stops the start.</summary>
     public string? PublicKey { get; set; }
 
     /// <summary>Purpose, one of the constants on <see cref="SigningKeyPurposes"/>.</summary>

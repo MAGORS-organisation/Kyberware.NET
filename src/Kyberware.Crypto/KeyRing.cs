@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace Kyberware.Crypto;
@@ -21,7 +20,6 @@ namespace Kyberware.Crypto;
 public sealed class KeyRing : IKeyRing
 {
     private readonly TimeProvider _timeProvider;
-    private readonly ILogger<KeyRing> _logger;
     private readonly CryptoOptions _options;
     private readonly MultiAlgorithmVerifier _verifier;
     private readonly JwksDocument _jwks;
@@ -29,19 +27,16 @@ public sealed class KeyRing : IKeyRing
     /// <summary>Creates the ring from configuration.</summary>
     /// <param name="options">The crypto options.</param>
     /// <param name="timeProvider">Clock. The machine clock is never read directly.</param>
-    /// <param name="logger">Logger.</param>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <exception cref="InvalidOperationException">No key is available for the configured
-    /// algorithm and none can be derived from the master secret.</exception>
-    public KeyRing(IOptions<CryptoOptions> options, TimeProvider timeProvider, ILogger<KeyRing> logger)
+    /// <exception cref="InvalidOperationException">A configured key is not readable, or no key is available for
+    /// the configured algorithm and none can be derived from the master secret.</exception>
+    public KeyRing(IOptions<CryptoOptions> options, TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeProvider);
-        ArgumentNullException.ThrowIfNull(logger);
 
         _options = options.Value;
         _timeProvider = timeProvider;
-        _logger = logger;
 
         DateTimeOffset now = timeProvider.GetUtcNow();
         List<SigningKeyMaterial> configured = [];
@@ -103,24 +98,7 @@ public sealed class KeyRing : IKeyRing
                 continue;
             }
 
-            VerificationKey verificationKey;
-
-            try
-            {
-                verificationKey = SigningKeyFactory.CreateVerificationKey(material);
-            }
-            catch (Exception e) when (e is ArgumentException or NotSupportedException)
-            {
-                // One unreadable key must not take the whole ring down: the other keys still
-                // verify, and the operator gets a named diagnostic instead of a failed start.
-                _logger.LogError(
-                    e,
-                    "Signing key {Kid} ({Algorithm}) could not be loaded and is excluded from the key ring.",
-                    material.Kid,
-                    material.AlgorithmId);
-                continue;
-            }
-
+            VerificationKey verificationKey = SigningKeyFactory.CreateVerificationKey(material);
             verificationKeys.Add(verificationKey);
 
             JsonWebKey? jwk = verificationKey.ToJsonWebKey();
