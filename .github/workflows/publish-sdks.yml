@@ -15,10 +15,10 @@
 # older release, or to try again after an error:  gh workflow run publish-sdks.yml --ref v<version>
 #   - A version that a registry has already is only checked again. So a run without an error means that each registry in
 #     the variable has the complete version.
-#   - Publish older releases in their order. A dist-tag of npm names the newest version of its stage, so the check job
-#     refuses 1.0.0-b1 when npm already has 1.0.0-b2.
-#   - A release has only one run at a time, and all releases together have only one npm job at a time. So before a new
-#     start, approve or reject the jobs that still wait, the ones of the older release first.
+#   - Publish older releases in their order, and start the next one when the one before is published. A dist-tag of npm
+#     names the newest version of its stage, so the check job refuses 1.0.0-b1 when npm already has 1.0.0-b2.
+#   - A release has only one run at a time, and all releases together have only one npm job at a time. The next npm job
+#     waits until a person approves or rejects the one before.
 #   - An error in the check job stops the run for both registries. To go on with one of them, name only this one in the
 #     variable.
 #   - Without the variable, only the check job runs. It is a test of the release that publishes nothing.
@@ -39,6 +39,9 @@
 #                   2. A PGP key, with its public part on keyserver.ubuntu.com or keys.openpgp.org.
 #                   3. Secrets of the environment: MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD (a user token of the
 #                      portal), MAVEN_GPG_KEY (the secret key, ASCII-armoured) and MAVEN_GPG_PASSPHRASE.
+#   Then            In the next release, name the registries in README.md ("SDK Registry Distribution") and in the section
+#                   Install of the guides of the Web SDK and of the Android SDK. These texts name only the files of the
+#                   release until then.
 # =============================================================================
 name: Publish SDKs
 
@@ -153,9 +156,11 @@ jobs:
     if: ${{ needs.check.outputs.npm == 'absent' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # One release after the other, because the one that is published last gets the dist-tag.
+    # One release after the other, because the one that is published last gets the dist-tag. Without "queue: max", only one
+    # more job can wait: a third one cancels the second one, and the version of the second one then never comes to npm.
     concurrency:
       group: publish-sdks-npm
+      queue: max
       cancel-in-progress: false
     environment:
       name: npm
@@ -188,11 +193,13 @@ jobs:
           state="$(python3 .github/scripts/sdk-package.py npm-state "packages/kyberware-web-$VERSION.tgz" --version "$VERSION")"
           echo "state=$state" >> "$GITHUB_OUTPUT"
 
+      # With trusted publishing, npm adds the provenance also without the flag. But when a request of npm fails, it then
+      # publishes the version without one, and nobody can add it later. With the flag, npm stops before the upload.
       - name: Publish
         if: ${{ steps.npm.outputs.state == 'absent' }}
         run: |
           tag="$(python3 .github/scripts/sdk-package.py npm-tag "$VERSION")"
-          npm publish "./packages/kyberware-web-$VERSION.tgz" --access public --tag "$tag"
+          npm publish "./packages/kyberware-web-$VERSION.tgz" --access public --provenance --tag "$tag"
 
       - name: Verify the bytes, the dist-tags and the provenance
         run: python3 .github/scripts/sdk-package.py npm-verify "packages/kyberware-web-$VERSION.tgz" --version "$VERSION"
