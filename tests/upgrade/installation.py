@@ -857,10 +857,10 @@ class Helm(Installation):
             self.command(f"kind load docker-image {images} --name {self._cluster}")
         stores = (ROOT / ".github/helm/stores.yaml").read_text(encoding="utf-8")
         # README.md permits PostgreSQL 16 or later. The Compose stack has 19, so this test takes the oldest one.
-        stores, images = re.subn("image: postgres:19-alpine", "image: postgres:16-alpine", stores)
+        stores, versions = re.subn("image: postgres:19-alpine", "image: postgres:16-alpine", stores)
         # The names of README.md are free for the installation: its role is no superuser, and its database does not exist yet.
         stores, names = re.subn(r"(name: POSTGRES_(?:DB|USER)\n +value:) kyberware\n", r"\1 postgres\n", stores)
-        assert (images, names) == (1, 2), ".github/helm/stores.yaml has a different form"
+        assert (versions, names) == (1, 2), ".github/helm/stores.yaml has a different form"
         (self.work / "stores.yaml").write_text(stores, encoding="utf-8", newline="\n")
         self.command(f"kubectl apply -f stores.yaml -f {here / 'kind/front.yaml'}")
         for target in ("deploy/kyberware-postgres", "deploy/kyberware-valkey", "deploy/front -n ingress-nginx"):
