@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Edge.Configuration;
+using Kyberware.Persistence.Fast.Configuration;
 
 namespace Kyberware.ContractTests.Released;
 
@@ -26,6 +27,13 @@ internal static partial class SettingsInterface
         ["migrate"] = ["Postgres", "PostgresControl", "PostgresEdge"],
     };
 
+    /// <summary>The release that the files download.</summary>
+    private static readonly Regex DownloadedRelease = new(
+        "(?<![0-9.])"
+        + Regex.Escape(Variable().Matches(RepositoryLayout.Read("deploy/.env.example")).Single(line => line.Groups["name"].Value == "KYBERWARE_VERSION").Groups["value"].Value)
+        + "(?![0-9.-])",
+        RegexOptions.CultureInvariant);
+
     /// <summary>Builds the schema.</summary>
     /// <param name="promised">
     /// The settings of the last release. A key stays stable when the manual does not mention it anymore, so it is in the
@@ -35,9 +43,9 @@ internal static partial class SettingsInterface
     {
         Dictionary<string, Dictionary<string, JsonObject>> keys = new(StringComparer.Ordinal)
         {
-            ["kyberware-edge"] = KeysOf("kyberware-edge", typeof(EdgeOptions).Assembly),
-            ["kyberware-control"] = KeysOf("kyberware-control", typeof(KyberwareControlOptions).Assembly),
-            ["migrate"] = KeysOf("migrate", null),
+            ["kyberware-edge"] = KeysOf("kyberware-edge", typeof(EdgeOptions).Assembly, RenamedEdgeSettings.All),
+            ["kyberware-control"] = KeysOf("kyberware-control", typeof(KyberwareControlOptions).Assembly, RenamedControlSettings.All),
+            ["migrate"] = KeysOf("migrate", null, []),
         };
         SortedDictionary<string, JsonObject> settings = new(StringComparer.Ordinal);
 
@@ -97,8 +105,11 @@ internal static partial class SettingsInterface
 
     private static JsonObject? FactsOf(Dictionary<string, JsonObject> keys, string key) => keys.GetValueOrDefault(Index().Replace(key, ":0"))?.DeepClone().AsObject();
 
-    /// <summary>Each key that a service reads with its facts: from the option classes of the service and of the modules that it uses.</summary>
-    private static Dictionary<string, JsonObject> KeysOf(string service, Assembly? host)
+    /// <summary>
+    /// Each key that a service reads with its facts: from the option classes of the service and of the modules that it uses, and
+    /// the old names that still work.
+    /// </summary>
+    private static Dictionary<string, JsonObject> KeysOf(string service, Assembly? host, IReadOnlyList<RenamedSetting> renamed)
     {
         Dictionary<string, JsonObject> facts = new(StringComparer.OrdinalIgnoreCase);
 
@@ -129,6 +140,13 @@ internal static partial class SettingsInterface
             {
                 open.Enqueue(Assembly.Load(used));
             }
+        }
+
+        foreach (RenamedSetting setting in renamed.Where(setting => setting.StillWorks))
+        {
+            JsonObject old = facts[setting.New].DeepClone().AsObject();
+            old["deprecated"] = true;
+            facts.Add(setting.Old, old);
         }
 
         return facts;
@@ -340,17 +358,8 @@ internal static partial class SettingsInterface
 
     // ---- texts and files -------------------------------------------------------------------------------------------
 
-    /// <summary>
-    /// The release that the files download, and the digest of an image. They change with each release and each update, so they
-    /// are no facts of a setting.
-    /// </summary>
+    /// <summary>A value without the release and without the digest of an image: they change with each update, so they are no facts of a setting.</summary>
     private static string Shown(string value) => Digest().Replace(DownloadedRelease.Replace(value, "<release>"), "<digest>");
-
-    private static readonly Regex DownloadedRelease = new(
-        "(?<![0-9.])"
-        + Regex.Escape(Variable().Matches(RepositoryLayout.Read("deploy/.env.example")).Single(line => line.Groups["name"].Value == "KYBERWARE_VERSION").Groups["value"].Value)
-        + "(?![0-9.-])",
-        RegexOptions.CultureInvariant);
 
     private static JsonObject Json(string path) => JsonNode.Parse(
         RepositoryLayout.Read(path),

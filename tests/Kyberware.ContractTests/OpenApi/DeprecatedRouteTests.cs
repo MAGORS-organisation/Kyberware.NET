@@ -85,11 +85,20 @@ public sealed class DeprecatedRouteTests(OpenApiDocumentFixture api)
         string stability = RepositoryLayout.Read("docs/api-stability.md");
         string section = stability[stability.IndexOf("\n## 4. ", StringComparison.Ordinal)..stability.IndexOf("\n## 5. ", StringComparison.Ordinal)];
 
-        Assert.Empty(Unnamed(api.Document, section));
-        Assert.Empty(
-            from setting in RenamedControlSettings.All.Concat(RenamedEdgeSettings.All)
-            where setting.StillWorks && !section.Contains($"`{setting.Old}`", StringComparison.Ordinal)
-            select setting.Old);
+        IEnumerable<string> settings =
+        [
+            .. RenamedControlSettings.All.Concat(RenamedEdgeSettings.All).Where(setting => setting.StillWorks).Select(setting => setting.Old),
+
+            // A value of the chart with `deprecated` in values.schema.json.
+            .. from setting in SettingsInterface.Build([])["properties"]!.AsObject()
+               where (bool?)setting.Value!["deprecated"] == true
+               select setting.Key[(setting.Key.LastIndexOf(' ') + 1)..],
+        ];
+        string[] missing = [.. Unnamed(api.Document, section), .. settings.Where(setting => !section.Contains($"`{setting}`", StringComparison.Ordinal)).Distinct()];
+
+        Assert.True(
+            missing.Length == 0,
+            $"Section 4 of docs/api-stability.md must name each deprecated interface in backticks, with its replacement. It does not name {string.Join(", ", missing)}.");
     }
 
     /// <summary>The deprecated routes that a text does not name.</summary>
