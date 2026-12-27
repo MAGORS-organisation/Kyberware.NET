@@ -542,6 +542,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `unknown`.
 - **CLI client (`kyberware`), `links import`:** a row with only half of an emoji in a text ended the command with an
   error of .NET and without a report. Now only this row is `invalid`.
+- **CLI client (`kyberware`), end of a command** (#69): a command could hang after its output. This was possible when the
+  server offered HTTP/3, as Caddy does, and a network interface came or went at this moment, for example because Docker
+  started a container. The CLI client does not use HTTP/3 anymore. If a script of yours uses an older CLI client, set
+  `DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT=false` for it.
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 
