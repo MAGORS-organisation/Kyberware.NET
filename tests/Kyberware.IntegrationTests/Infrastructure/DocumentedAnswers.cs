@@ -23,7 +23,7 @@ internal sealed class DocumentedAnswers : DelegatingHandler
     private const string DocumentFile = "src/Kyberware.Control/openapi/kyberware-control.json";
 
     /// <summary>The headers that an answer has only when the document says so. It can have others without a word about them.</summary>
-    private static readonly string[] Announced = ["Deprecation", "Idempotency-Replayed", "Kyberware-Api-Version", "Retry-After"];
+    private static readonly string[] Announced = ["Idempotency-Replayed", "Kyberware-Api-Version", "Retry-After"];
 
     private static readonly string Root = FindRoot();
 
@@ -77,13 +77,21 @@ internal sealed class DocumentedAnswers : DelegatingHandler
         string[] parts = route.Split(' ');
         string status = ((int)response.StatusCode).ToString(CultureInfo.InvariantCulture);
 
-        if (Document["paths"]?[parts[1]]?[parts[0].ToLowerInvariant()]?["responses"]?[status] is not { } described)
+        JsonNode? operation = Document["paths"]?[parts[1]]?[parts[0].ToLowerInvariant()];
+
+        if (operation?["responses"]?[status] is not { } described)
         {
             return ["The document does not have this answer."];
         }
 
         JsonNode answer = Resolved(described);
         List<string> problems = [.. ProblemsOfHeaders(answer["headers"] as JsonObject ?? [], response)];
+
+        if (response.Headers.Contains("Deprecation") != ((bool?)operation["deprecated"] == true))
+        {
+            problems.Add("Each answer of a deprecated route has the header Deprecation, and no other answer has it.");
+        }
+
         JsonObject content = answer["content"] as JsonObject ?? [];
         string? media = response.Content.Headers.ContentType?.MediaType;
 

@@ -12,7 +12,7 @@ namespace Kyberware.Control.Infrastructure.OpenApi;
 
 /// <summary>
 /// Writes into each operation of the OpenAPI document what the pipeline does around the handler: the credential, the
-/// answers of each check, the version of the API and the idempotency key.
+/// answers of each check, the version of the API, the idempotency key and the deprecation.
 /// </summary>
 /// <remarks>
 /// Everything here comes from the metadata of the endpoint, which the pipeline itself reads, so the document cannot say
@@ -46,6 +46,7 @@ internal sealed class OperationContractTransformer(IAuthorizationPolicyProvider 
         await DescribeCredentialAsync(operation, context, endpoint, problems);
         DescribeAnswers(operation, context, endpoint, path, problems);
         DescribeIdempotency(operation, context, endpoint, problems);
+        DescribeDeprecation(operation, endpoint);
 
         foreach (int status in problems)
         {
@@ -163,6 +164,18 @@ internal sealed class OperationContractTransformer(IAuthorizationPolicyProvider 
         foreach (IOpenApiResponse success in operation.Responses!.Values)
         {
             AddHeader(success, IdempotencyFilter.ReplayedHeaderName, DocumentContractTransformer.IdempotencyReplayed, context);
+        }
+    }
+
+    /// <summary>Marks a deprecated route. Its answers do not name the header <c>Deprecation</c>: the text of the document does it.</summary>
+    private static void DescribeDeprecation(OpenApiOperation operation, IList<object> endpoint)
+    {
+        if (endpoint.OfType<DeprecatedRoute>().SingleOrDefault() is { } deprecated)
+        {
+            operation.Deprecated = true;
+            operation.Description = string.Create(
+                CultureInfo.InvariantCulture,
+                $"Deprecated since {deprecated.Since:yyyy-MM-dd}. Use `{deprecated.Replacement}`.\n\n{operation.Description}").TrimEnd();
         }
     }
 

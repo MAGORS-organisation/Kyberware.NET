@@ -82,6 +82,7 @@ app.Use(static (context, next) =>
 });
 
 app.UseRouting();
+app.UseMiddleware<DeprecatedRouteMiddleware>();
 app.UseMiddleware<RouteRefusalMiddleware>();
 app.UseCors();
 

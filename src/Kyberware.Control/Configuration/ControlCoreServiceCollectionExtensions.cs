@@ -274,7 +274,8 @@ public static class ControlCoreServiceCollectionExtensions
                         + "must accept a new member and a new value of an answer: `examples` has the known values. "
                         + "`x-minimum-role` is the weakest role that can use a route, and `x-instance-operator` marks the routes "
                         + "of the instance operator. Each route can also answer `500`. An answer can have more headers than this "
-                        + "document says. Most writes accept an `Idempotency-Key`: the same key with the same body gives the "
+                        + "document says. A route with `deprecated` works until the next major version, and each of its answers has "
+                        + "the header `Deprecation` (RFC 9745). Most writes accept an `Idempotency-Key`: the same key with the same body gives the "
                         + "stored answer again, and the same key with a different body is a conflict. A request that creates an "
                         + "API key or an SDK key never gets the stored answer, because the secret is shown only once: the answer "
                         + "is `409` with the reason `one_time_secret` and the `issued_id` of the key.",

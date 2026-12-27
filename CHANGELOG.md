@@ -319,6 +319,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **CLI client (`kyberware`):** `apps get` shows the Play signing fingerprints, and `domains get` shows the default Open
   Graph values.
 
+- **Control plane (`kyberware-control`), deprecated routes:** when a later version replaces a route, the old route works until
+  the next major version. Each of its answers has the headers `Deprecation` and `Link`, and the log event 5907 names each
+  tenant that uses it. No route is deprecated in this version.
+
 <!-- api-contract -->
 
 - **Database roles for the services** (#23): the edge node and the control plane can sign in to PostgreSQL with
