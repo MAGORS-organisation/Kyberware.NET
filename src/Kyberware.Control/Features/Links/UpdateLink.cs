@@ -61,7 +61,7 @@ public static class UpdateLink
                 {
                     ["slug"] = stored.Slug,
                     ["version"] = stored.Version.ToString(CultureInfo.InvariantCulture),
-                    ["fields"] = ChangedFields(request),
+                    ["fields"] = AdministrativeAudit.Fields(request),
                 }),
             cancellationToken);
 
@@ -221,38 +221,6 @@ public static class UpdateLink
             AuditActions.LinkSubject,
             link.Id.ToString(CultureInfo.InvariantCulture),
             new Dictionary<string, string>(StringComparer.Ordinal) { ["slug"] = link.Slug });
-
-    /// <summary>
-    /// Lists which fields the change touched, for the audit entry. A field that was cleared is one of them.
-    /// </summary>
-    /// <param name="request">The change.</param>
-    /// <returns>A comma separated list of field names, never a value.</returns>
-    /// <remarks>
-    /// Names only. The audit trail records that the target URL changed, not what it changed to: the
-    /// old value is in the link revision, which is where a forensic question belongs, and keeping the
-    /// trail free of payload keeps it small enough to retain for years.
-    /// </remarks>
-    private static string ChangedFields(UpdateLinkRequest request)
-    {
-        (string Name, bool IsGiven)[] fields =
-        [
-            ("title", request.Title.IsGiven),
-            ("description", request.Description.IsGiven),
-            ("target_url", request.TargetUrl.IsGiven),
-            ("deeplink_path", request.DeeplinkPath.IsGiven),
-            ("routing_rules", request.RoutingRules.IsGiven),
-            ("og", request.Og.IsGiven),
-            ("utm", request.Utm.IsGiven),
-            ("campaign_id", request.CampaignId.IsGiven),
-            ("tags", request.Tags.IsGiven),
-            ("starts_at", request.StartsAt.IsGiven),
-            ("expires_at", request.ExpiresAt.IsGiven),
-            ("expired_url", request.ExpiredUrl.IsGiven),
-            ("is_active", request.IsActive.IsGiven),
-        ];
-
-        return string.Join(',', fields.Where(static field => field.IsGiven).Select(static field => field.Name));
-    }
 }
 
 /// <summary>

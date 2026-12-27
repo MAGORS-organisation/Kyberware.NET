@@ -265,7 +265,9 @@ public static class ManageApps
 
                 return changed;
             },
-            changed => changed is null ? null : Describe(caller, AuditActions.AppUpdated, changed),
+            changed => changed is null
+                ? null
+                : Describe(caller, AuditActions.AppUpdated, changed, new() { ["fields"] = AdministrativeAudit.Fields(request) }),
             cancellationToken);
 
         if (app is null)
@@ -344,14 +346,19 @@ public static class ManageApps
     /// <param name="caller">The authenticated caller.</param>
     /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
     /// <param name="app">The stored row.</param>
+    /// <param name="details">What else the entry has.</param>
     /// <returns>The entry.</returns>
-    private static AuditLogEntry Describe(KyberwareCaller caller, string action, AppEntity app) =>
+    private static AuditLogEntry Describe(
+        KyberwareCaller caller,
+        string action,
+        AppEntity app,
+        Dictionary<string, string>? details = null) =>
         AdministrativeAudit.Entry(
             caller,
             action,
             AuditActions.AppSubject,
             app.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal)
+            new Dictionary<string, string>(details ?? [], StringComparer.Ordinal)
             {
                 ["platform"] = app.Platform,
                 ["bundle_id"] = app.BundleId,

@@ -357,7 +357,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     and `team_id` of an iOS application.
   - `null` for `routing_rules` of a short link leaves only the default rule to `target_url`.
   - An empty text still clears a text.
-  - The audit entry `link.updated` also names the members that the request cleared.
+  - The audit entries `link.updated`, `campaign.updated`, `app.updated`, and `domain.updated` name the members of the
+    request in `fields`, also the ones that it cleared. Before, only `link.updated` had this list. If the consent mode
+    of a domain changes, `domain.updated` also has `consent_mode_override_from` and `consent_mode_override_to`. The
+    value is `none` when the domain has no consent mode of its own.
 - **Management API, campaigns:** the routes are `/api/v1/campaigns`, because a short link has a `campaign_id`. Before,
   they were `/api/v1/links/templates`. `PATCH` changes only the members in the body. Before, it replaced the full
   campaign. An empty `target_url` or `deeplink_path` is the same as an absent one.

@@ -12,7 +12,7 @@ namespace Kyberware.IntegrationTests.Control;
 
 /// <summary>
 /// The rule of each <c>PATCH</c>, for each member of each resource: an absent member does not change, <c>null</c> clears the
-/// member, and a member that must have a value refuses <c>null</c>.
+/// member, and a member that must have a value refuses <c>null</c>. The audit trail names the members of the request.
 /// </summary>
 /// <remarks>
 /// The members come from the contract types, so a new member is in this test without a change. The whole row is compared, so
@@ -82,7 +82,7 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
         """;
 
     [RequiresDockerFact]
-    public async Task NullClearsAMember_AndAnAbsentMemberStays()
+    public async Task NullClearsAMember_AndAnAbsentMemberStays_AndTheTrailNamesTheMember()
     {
         Guid tenantId = await TestSeed.TenantAsync(Database, "patch-members", "full", Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("patch-members"), cancellationToken: Ct);
@@ -186,6 +186,12 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
                     {
                         different.Add($"{resource.Path}: {member} = {empty?.ToJsonString() ?? "null"} leaves {after.ToJsonString()}");
                     }
+
+                    // The entry of a tenant has the old and the new values in place of the names. Each member of a tenant must have a value.
+                    if (!refused && await FieldsAsync(resource) is var fields && fields != (inTheRow ? member : string.Empty))
+                    {
+                        different.Add($"{resource.Path}: {member} = {empty?.ToJsonString() ?? "null"} is in the trail as '{fields}'");
+                    }
                 }
             }
         }
@@ -204,10 +210,60 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
 
         async Task<JsonObject> RowAsync(Resource resource) =>
             JsonNode.Parse((await Sql.ScalarAsync<string>(
+                Database.DataSource, $"SELECT jsonb_strip_nulls(({resource.Row} WHERE id::text = $1))::text", [resource.Id], Ct))!)!.AsObject();
+
+        async Task<string?> FieldsAsync(Resource resource) =>
+            await Sql.ScalarAsync<string>(
                 Database.DataSource,
-                $"SELECT jsonb_strip_nulls(({resource.Row} WHERE id::text = $1))::text",
-                [resource.Path[(resource.Path.IndexOf('/', StringComparison.Ordinal) + 1)..]],
-                Ct))!)!.AsObject();
+                "SELECT metadata->>'fields' FROM audit_log WHERE subject_id = $1 ORDER BY occurred_at DESC LIMIT 1",
+                [resource.Id],
+                Ct);
+    }
+
+    /// <summary>
+    /// Without the override, the consent mode of the tenant applies, and it can be a wider one. The trail must be able to say
+    /// who removed the stricter mode, when, and which one it was.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ANewConsentOverrideOfADomain_IsInTheTrail_WithTheOldAndTheNewMode()
+    {
+        Guid tenantId = await TestSeed.TenantAsync(Database, "patch-consent", "full", Ct);
+        string host = TestSeed.UniqueHost("patch-consent");
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, "off", cancellationToken: Ct);
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(control, Database, tenantId, "owner", Ct);
+        using HttpClient client = control.CreateDirectClient();
+
+        foreach (string body in new[]
+        {
+            """{"consent_mode_override": null}""",
+            """{"consent_mode_override": ""}""",
+            """{"consent_mode_override": "aggregate_only", "is_default": true}""",
+            """{"consent_mode_override": "off"}""",
+            """{"is_default": true}""",
+        })
+        {
+            using HttpResponseMessage response = await key.PatchRawAsync(client, "/api/v1/domains/" + domainId, body, Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+
+        Assert.Equal(
+            [
+                "consent_mode_override: off -> none",
+                "consent_mode_override: ",
+                "is_default,consent_mode_override: none -> aggregate_only",
+                "consent_mode_override: aggregate_only -> off",
+                "is_default: ",
+            ],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                """
+                SELECT (metadata->>'fields') || ': '
+                    || coalesce((metadata->>'consent_mode_override_from') || ' -> ' || (metadata->>'consent_mode_override_to'), '')
+                FROM audit_log WHERE action = 'domain.updated' AND metadata->>'host' = $1 ORDER BY occurred_at
+                """,
+                [host],
+                Ct));
     }
 
     [RequiresDockerFact]
@@ -265,5 +321,8 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
     /// <param name="Cleared">What is stored for a cleared member. A member that is not here has no value then.</param>
     /// <param name="Refused">A member that must have a value here, although its type permits <c>null</c>.</param>
     private sealed record Resource(
-        string Path, Type Contract, string Full, string Row, string Cleared = "{}", string? Refused = null);
+        string Path, Type Contract, string Full, string Row, string Cleared = "{}", string? Refused = null)
+    {
+        public string Id => Path[(Path.IndexOf('/', StringComparison.Ordinal) + 1)..];
+    }
 }

@@ -190,6 +190,19 @@ internal static class AdministrativeAudit
             Metadata = Render(metadata),
         };
 
+    /// <summary>Lists the members that a <c>PATCH</c> names, for the member <c>fields</c> of its entry.</summary>
+    /// <typeparam name="T">The type of the body.</typeparam>
+    /// <param name="request">The body. A member that it clears is one of them.</param>
+    /// <returns>The names with a comma between them, and never a value.</returns>
+    /// <remarks>
+    /// Names only. The audit trail records that the target URL changed, not what it changed to: keeping the
+    /// trail free of payload keeps it small enough to retain for years. The old target URL is in the link
+    /// revision, which is where a forensic question belongs. A consent mode has no revision, so the entry of a
+    /// domain or of a tenant has its old and its new value too.
+    /// </remarks>
+    internal static string Fields<T>(T request)
+        where T : class => string.Join(',', Change.GivenMembers(request));
+
     /// <summary>Renders the metadata document.</summary>
     /// <param name="metadata">The entries, or <see langword="null"/>.</param>
     /// <returns>A JSON object, never <see langword="null"/>.</returns>

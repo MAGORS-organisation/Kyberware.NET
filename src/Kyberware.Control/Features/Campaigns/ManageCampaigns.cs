@@ -140,7 +140,9 @@ public static class ManageCampaigns
         KyberwareCaller caller = http.RequireKyberwareCaller();
         Campaign? campaign = await audit.RecordAsync(
             token => campaigns.ChangeAsync(caller.TenantId, id, Apply, token),
-            stored => stored is null ? null : Describe(caller, AuditActions.CampaignUpdated, stored),
+            stored => stored is null
+                ? null
+                : Describe(caller, AuditActions.CampaignUpdated, stored, new() { ["fields"] = AdministrativeAudit.Fields(request) }),
             cancellationToken);
 
         return campaign is null ? NotFound() : TypedResults.Ok(Project(campaign));
@@ -196,14 +198,19 @@ public static class ManageCampaigns
     /// <param name="caller">The authenticated caller.</param>
     /// <param name="action">What was done, from <see cref="AuditActions"/>.</param>
     /// <param name="campaign">The stored row.</param>
+    /// <param name="details">What else the entry has.</param>
     /// <returns>The entry.</returns>
-    private static AuditLogEntry Describe(KyberwareCaller caller, string action, Campaign campaign) =>
+    private static AuditLogEntry Describe(
+        KyberwareCaller caller,
+        string action,
+        Campaign campaign,
+        Dictionary<string, string>? details = null) =>
         AdministrativeAudit.Entry(
             caller,
             action,
             AuditActions.CampaignSubject,
             campaign.Id.ToString(),
-            new Dictionary<string, string>(StringComparer.Ordinal) { ["name"] = campaign.Name });
+            new Dictionary<string, string>(details ?? [], StringComparer.Ordinal) { ["name"] = campaign.Name });
 
     /// <summary>Projects a campaign row.</summary>
     /// <param name="campaign">The stored row.</param>
