@@ -47,7 +47,9 @@ namespace Kyberware.Control.Features.Bootstrap;
 /// <b>A database that is not ready.</b> When the Helm chart brings its own PostgreSQL, the migration runs after the pods
 /// start, and with <c>helm install --wait</c> only after they are ready. So the start-up never waits for the tables, and
 /// it waits only some seconds for a PostgreSQL that does not answer. The service then continues in the background, with
-/// at most 30 seconds between two tries, until it worked or the host stops.
+/// at most 30 seconds between two tries, until it worked or the host stops. When <see cref="BootstrapOptions.Enabled"/>
+/// is off, it creates no tenant, but it still waits for the database: EF Core has to learn the types of the new tables, and
+/// the log has to say why the control plane does not work yet.
 /// </para>
 /// <para>
 /// <b>Failures are loud.</b> The log says once that the control plane waits, then every five minutes, and once more at
@@ -142,6 +144,8 @@ public sealed class ControlBootstrapService : BackgroundService
                 _logger.LogInformation("Bootstrap provisioning is disabled. The operator tenant is {Source}.", source);
             }
 
+            // Only the look at the database is left, and the start-up does not have to wait for it.
+            await base.StartAsync(cancellationToken);
             return;
         }
 
@@ -170,18 +174,16 @@ public sealed class ControlBootstrapService : BackgroundService
                     return;
                 }
 
-                _logger.LogWarning(
-                    "The bootstrap waits for the database: {Reason}. The control plane tries again by itself until "
-                    + "PostgreSQL answers and the migration has ended. Restart it only after a change of its configuration.",
-                    ReasonOf(obstacle));
-
+                LogWaiting(obstacle);
                 await base.StartAsync(cancellationToken);
                 return;
             }
         }
     }
 
-    /// <summary>Tries again until it worked. Runs only when the database was not ready in the start-up.</summary>
+    /// <summary>
+    /// Tries again until it worked. Runs only when the database was not ready in the start-up, or when the bootstrap is off.
+    /// </summary>
     /// <param name="stoppingToken">Cancelled when the host stops.</param>
     /// <returns>A task that ends without an error in every case.</returns>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -189,14 +191,22 @@ public sealed class ControlBootstrapService : BackgroundService
         long started = _timeProvider.GetTimestamp();
         long reported = started;
 
-        for (int attempt = 0; ; attempt++)
+        // With the bootstrap off, the start-up has not looked at the database yet.
+        bool waits = _bootstrapOptions.CurrentValue.Enabled;
+        int pauses = 0;
+
+        while (true)
         {
             try
             {
-                await Task.Delay(DatabaseWait.After(attempt), _timeProvider, stoppingToken);
+                if (waits)
+                {
+                    await Task.Delay(DatabaseWait.After(pauses++), _timeProvider, stoppingToken);
+                }
+
                 await RunAsync(_bootstrapOptions.CurrentValue, stoppingToken);
 
-                if (_logger.IsEnabled(LogLevel.Information))
+                if (waits && _logger.IsEnabled(LogLevel.Information))
                 {
                     _logger.LogInformation("The bootstrap waited {Elapsed} for the database and has ended.", ElapsedSince(started));
                 }
@@ -211,7 +221,12 @@ public sealed class ControlBootstrapService : BackgroundService
                     return;
                 }
 
-                if (_timeProvider.GetElapsedTime(reported) >= ReminderInterval)
+                if (!waits)
+                {
+                    waits = true;
+                    LogWaiting(obstacle);
+                }
+                else if (_timeProvider.GetElapsedTime(reported) >= ReminderInterval)
                 {
                     reported = _timeProvider.GetTimestamp();
                     _logger.LogWarning(
@@ -321,6 +336,11 @@ public sealed class ControlBootstrapService : BackgroundService
         using IServiceScope scope = _scopeFactory.CreateScope();
         KyberwareDbContext db = scope.ServiceProvider.GetRequiredService<KyberwareDbContext>();
         await CheckDatabaseAsync(db, cancellationToken);
+
+        if (!options.Enabled)
+        {
+            return;
+        }
 
         string slug = string.IsNullOrWhiteSpace(options.DefaultTenantSlug)
             ? "default"
@@ -684,6 +704,12 @@ public sealed class ControlBootstrapService : BackgroundService
 
     private TimeSpan ElapsedSince(long started) =>
         TimeSpan.FromSeconds(Math.Floor(_timeProvider.GetElapsedTime(started).TotalSeconds));
+
+    private void LogWaiting(Exception obstacle) =>
+        _logger.LogWarning(
+            "The bootstrap waits for the database: {Reason}. The control plane tries again by itself until PostgreSQL "
+            + "answers and the migration has ended. Restart it only after a change of its configuration.",
+            ReasonOf(obstacle));
 
     private void LogFailure(Exception exception) =>
         _logger.LogError(

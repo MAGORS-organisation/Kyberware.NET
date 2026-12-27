@@ -48,6 +48,22 @@ public sealed class BootstrapWaitTests
         Assert.Equal(9, subject.Tries);
     }
 
+    /// <summary>EF Core has to learn the types of the new tables, and the workers write no reason, also without a first tenant.</summary>
+    [Fact]
+    public async Task WithTheBootstrapOff_TheTriesGoOnToo_AndTheOperatorReadsTheReason()
+    {
+        using Subject subject = new(static _ => NoTables, enabled: false);
+        await subject.StartAsync();
+
+        int[] seconds = await subject.Clock.EndWaitsAsync(3);
+        Assert.Equal([1, 2, 4], seconds);
+        await subject.Clock.WaitedForAsync();
+        Assert.Equal(4, subject.Tries);
+        (LogLevel level, string waits) = Assert.Single(subject.Log, static line => line.Level > LogLevel.Information);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.Contains("waits for the database: relation \"tenants\" does not exist", waits, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task WhilePostgreSqlDoesNotAnswer_TheStartUpTriesFourTimes_AndThenTheTriesGoOn()
     {
@@ -197,12 +213,12 @@ public sealed class BootstrapWaitTests
         private readonly Func<int, Exception> _error;
         private int _tries;
 
-        internal Subject(Func<int, Exception> error)
+        internal Subject(Func<int, Exception> error, bool enabled = true)
         {
             _error = error;
 
             IOptionsMonitor<BootstrapOptions> bootstrap = Substitute.For<IOptionsMonitor<BootstrapOptions>>();
-            bootstrap.CurrentValue.Returns(new BootstrapOptions());
+            bootstrap.CurrentValue.Returns(new BootstrapOptions { Enabled = enabled });
             IOptionsMonitor<KyberwareControlOptions> control = Substitute.For<IOptionsMonitor<KyberwareControlOptions>>();
             control.CurrentValue.Returns(new KyberwareControlOptions());
 

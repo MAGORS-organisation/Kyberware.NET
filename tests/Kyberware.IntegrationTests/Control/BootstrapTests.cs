@@ -82,11 +82,15 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
     /// Npgsql reads the types of a database when a pool opens its first connection, and then keeps them. A probe, a worker or
     /// a request can open each pool before the migration creates citext, the type of each host and each slug.
     /// </summary>
-    [RequiresDockerFact]
-    public async Task ServicesThatConnectBeforeTheMigration_ServeTheFirstLinkAfterIt_WithoutARestart()
+    [RequiresDockerTheory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ServicesThatConnectBeforeTheMigration_ServeTheFirstLinkAfterIt_WithoutARestart(bool bootstrap)
     {
         TestDatabase database = await NewDatabaseAsync(exists: true);
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl(database, new BootstrapLog());
+        BootstrapLog log = new();
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(
+            database, log, settings => settings["Kyberware:Bootstrap:Enabled"] = bootstrap ? "true" : "false");
         using HttpClient control = host.CreateDirectClient();
         using HttpClient edge = StartEdge(settings => settings["ConnectionStrings:Postgres"] = database.ConnectionString)
             .CreateDirectClient();
@@ -97,18 +101,25 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         _ = await VisitAsync(control, "/.well-known/jwks.json");
         Assert.Equal(HttpStatusCode.OK, await VisitAsync(edge, "/readyz"));
 
+        await log.HasAsync("waits for the database: relation \"tenants\" does not exist");
         await MigrateAsync(database);
+
+        // Without the bootstrap, the operator brings the tenant and its key.
+        ControlCredentials owner = bootstrap
+            ? Owner
+            : await ControlCredentials.IssueApiKeyAsync(
+                host, database, await TestSeed.TenantAsync(database, "default", cancellationToken: Ct), KyberwareRoles.Owner, Ct);
         await Eventually.TrueAsync(
-            async () => await SignInAsync(control) == HttpStatusCode.OK, "the first key signs in", Ct, NextTry);
+            async () => await StatusAsync(control, "/api/v1/domains", owner) == HttpStatusCode.OK, "the owner reads the domains", Ct, NextTry);
 
         string linkHost = TestSeed.UniqueHost("first-link");
-        using (HttpResponseMessage created = await Owner.PostRawAsync(
+        using (HttpResponseMessage created = await owner.PostRawAsync(
             control, "/api/v1/domains", $$"""{"host": "{{linkHost}}"}""", Ct))
         {
             Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         }
 
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(control, "/api/v1/domains"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(control, "/api/v1/domains", owner));
 
         Guid domainId = await Sql.ScalarAsync<Guid>(database.DataSource, "SELECT id FROM domains", cancellationToken: Ct);
         Guid tenantId = await Sql.ScalarAsync<Guid>(database.DataSource, "SELECT id FROM tenants", cancellationToken: Ct);
