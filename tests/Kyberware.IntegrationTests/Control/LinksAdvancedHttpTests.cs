@@ -290,6 +290,64 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         Assert.Equal(trace, answer.GetProperty("trace").GetRawText());
     }
 
+    /// <summary>
+    /// A short link can have its target only in its rules. A rule without a web URL then has nothing to fall back to, and the answer must
+    /// not have a query string in place of a URL. The visit shows what the edge node does with the same rule.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(
+        """{"action": "app_or_store", "store_url": "https://example.com/store"}""",
+        "interstitial - https://example.com/store",
+        HttpStatusCode.OK)]
+    [InlineData(
+        """{"action": "store_only", "store_url": "https://example.com/store"}""",
+        "store_ios - https://example.com/store",
+        HttpStatusCode.Found)]
+    [InlineData(
+        """{"action": "app_only", "deeplink_path": "/sale", "url": "https://example.com/web"}""",
+        "app_open https://example.com/web?dl_cid=simulation -",
+        HttpStatusCode.OK)]
+    [InlineData("""{"action": "app_only", "deeplink_path": "/sale"}""", "not_found - -", HttpStatusCode.NotFound)]
+    public async Task Simulate_ALinkWithATargetOnlyInItsRules_HasOnlyTheUrlsThatTheEdgeNodeUses(string then, string expected, HttpStatusCode visit)
+    {
+        Fixture fixture = await SeedAsync("simulate-rules-only");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE tenants SET consent_mode = 'full'", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        using HttpClient visitor = StartEdge().CreateDirectClient();
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            $$$"""
+               {
+                 "domain_id": "{{{fixture.DomainId}}}", "slug": "rules-only", "target_url": "",
+                 "routing_rules": [
+                   {"id": "ios", "when": {"platform": ["ios"]}, "then": {{{then}}}},
+                   {"id": "default", "then": {"action": "web", "url": "{{{SafeTarget}}}"}}
+                 ]
+               }
+               """,
+            Ct);
+        using JsonDocument link = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+
+        JsonElement answer = await SimulateAsync(
+            fixture, client, long.Parse(link.RootElement.GetProperty("id").GetString()!, CultureInfo.InvariantCulture), """{"platform": "ios"}""");
+
+        Assert.Equal(expected, string.Join(' ', Text("decision"), Text("url"), Text("store_url")));
+
+        // The rule decides in each case, also when it has nothing to send the client to.
+        Assert.Equal("ios", Text("matched_rule_id"));
+        Assert.Equal(then.Contains("/sale", StringComparison.Ordinal) ? "/sale" : "-", Text("deeplink_path"));
+
+        using HttpRequestMessage request = new(
+            HttpMethod.Get, new Uri($"http://{link.RootElement.GetProperty("host").GetString()}/rules-only"));
+        request.Headers.UserAgent.ParseAdd(UserAgents.IosSafari);
+        using HttpResponseMessage visited = await visitor.SendAsync(request, Ct);
+        Assert.Equal(visit, visited.StatusCode);
+
+        string Text(string member) => answer.TryGetProperty(member, out JsonElement value) ? value.GetString()! : "-";
+    }
+
     [RequiresDockerFact]
     public async Task Simulate_WithAPlatformOrChannelThatDoesNotExist_ListsTheNames()
     {

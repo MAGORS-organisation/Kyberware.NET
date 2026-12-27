@@ -13,11 +13,17 @@ public sealed class DecisionTextTests
     [InlineData("store_android", "redirect (302) to Google Play")]
     [InlineData("app_open", "open the app: a 302 to the deep link when it is a web link, otherwise the interstitial page")]
     [InlineData("blocked", "blocked: the edge answers 410 Gone")]
-    [InlineData("not_found", "not found (404)")]
+    [InlineData("not_found", "not found (404): the rule that matched has no URL to send the client to")]
     [InlineData("preview", "preview")]
     public void Each_decision_has_its_words(string decision, string expected)
     {
         Assert.Equal(expected, DecisionText.Describe(Result(decision), Action(RoutingActionKind.AppOrStore)));
+    }
+
+    [Fact]
+    public void Without_a_rule_the_words_name_only_the_answer()
+    {
+        Assert.Equal("not found (404)", DecisionText.Describe(Result("not_found") with { MatchedRuleId = null }, null));
     }
 
     [Fact]

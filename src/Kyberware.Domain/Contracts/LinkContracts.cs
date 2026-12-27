@@ -289,11 +289,15 @@ public sealed record SimulateResponse
 
     /// <summary>
     /// What the client gets: <c>web</c>, <c>store_ios</c>, <c>store_android</c>, <c>app_open</c>, <c>interstitial</c>,
-    /// <c>blocked</c> or <c>not_found</c>. A later release can have more values.
+    /// <c>blocked</c> or <c>not_found</c>. It is <c>not_found</c> when no rule matched, and when the rule that matched has no URL to
+    /// send the client to. A later release can have more values.
     /// </summary>
     public required string Decision { get; init; }
 
-    /// <summary>Web URL that would be produced. Absent when the decision is <c>blocked</c> or <c>not_found</c>.</summary>
+    /// <summary>
+    /// Web URL that would be produced. Absent when the decision is <c>blocked</c> or <c>not_found</c>, and when neither the rule
+    /// nor the short link has a web URL.
+    /// </summary>
     public string? Url { get; init; }
 
     /// <summary>Deep link path that would be handed to the application.</summary>

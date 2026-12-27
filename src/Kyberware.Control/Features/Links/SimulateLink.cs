@@ -119,16 +119,27 @@ public static class SimulateLink
 
         string? webUrl = decision.Kind is DecisionKind.NotFound or DecisionKind.Blocked
             ? null
-            : RoutingUrlBuilder.BuildWebUrl(decision, snapshot, client, clickId, consent);
+            : UsableUrl(RoutingUrlBuilder.BuildWebUrl(decision, snapshot, client, clickId, consent));
 
         string? storeUrl = decision.Kind is DecisionKind.Store or DecisionKind.Interstitial
-            ? RoutingUrlBuilder.BuildStoreUrl(decision, snapshot, client, clickId, consent)
+            ? UsableUrl(RoutingUrlBuilder.BuildStoreUrl(decision, snapshot, client, clickId, consent))
             : null;
+
+        // A link can have its target only in its rules. The edge node answers 404 when the rule that decides has nothing to
+        // send the client to. A deep link is enough only when it is a web URL itself: the page with a button needs a fallback.
+        bool hasDestination = decision.Kind switch
+        {
+            DecisionKind.Web => webUrl is not null,
+            DecisionKind.Store or DecisionKind.Interstitial => storeUrl is not null,
+            DecisionKind.AppDirect => webUrl is not null
+                || RoutingUrlBuilder.BuildDeeplinkUrl(decision, snapshot, customScheme: null, clickId, consent) is not null,
+            _ => true,
+        };
 
         return TypedResults.Ok(new SimulateResponse
         {
             MatchedRuleId = decision.MatchedRuleId.Length == 0 ? null : decision.MatchedRuleId,
-            Decision = DecisionNames.From(decision.Kind, client.Platform),
+            Decision = DecisionNames.From(hasDestination ? decision.Kind : DecisionKind.NotFound, client.Platform),
             Url = webUrl,
             DeeplinkPath = decision.DeeplinkPath ?? snapshot.DeeplinkPath,
             StoreUrl = storeUrl,
@@ -138,6 +149,20 @@ public static class SimulateLink
             Trace = BuildTrace(rules, client, at, clickId, SimulationVocabulary.English),
         });
     }
+
+    /// <summary>Takes a URL only when the edge node would redirect to it.</summary>
+    /// <param name="url">The URL as built. Without a stored target, it is only a query string.</param>
+    /// <returns>The URL, or <see langword="null"/> when it is no absolute web URL, or when it is too long.</returns>
+    /// <remarks>
+    /// The check of the edge node also refuses a user name and a control character. No stored URL has them, because
+    /// <see cref="TargetUrlPolicy"/> refuses them on each write.
+    /// </remarks>
+    private static string? UsableUrl(string url) =>
+        url.Length <= TargetUrlPolicy.MaxUrlLength
+        && Uri.TryCreate(url, UriKind.Absolute, out Uri? parsed)
+        && (parsed.Scheme == Uri.UriSchemeHttps || parsed.Scheme == Uri.UriSchemeHttp)
+            ? url
+            : null;
 
     /// <summary>Picks the instant the rules are evaluated at.</summary>
     /// <param name="requested">The instant the caller asked for, if any.</param>
