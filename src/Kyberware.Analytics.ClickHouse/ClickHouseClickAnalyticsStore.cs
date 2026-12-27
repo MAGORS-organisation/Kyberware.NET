@@ -160,11 +160,24 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         // funnel, which counts installs by their own timestamp, is the report that answers that.
         //
         // The amounts go the same way as in the PostgreSQL provider: an SDK event names no click, so it
-        // belongs to the click of the attribution of its installation. Their aliases are no names of
-        // columns, because ClickHouse can read such an alias in place of the column. And a LEFT JOIN
-        // fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
+        // belongs to the click of the attribution of its installation. No alias has the name of a
+        // column in these tables, because ClickHouse can read the alias in place of the column. A LEFT
+        // JOIN fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
         string sql = $$"""
             WITH
+            attributed AS
+            (
+                SELECT {{Keyed(keyExpression, "ce")}} AS key,
+                       a.install_id AS attributed_install,
+                       ce.occurred_at AS clicked_at
+                FROM attributions AS a FINAL
+                INNER JOIN click_events AS ce ON ce.click_id = a.click_id
+                {{attributedJoin}}
+                WHERE {{attributedWhere}}
+                  AND a.tenant_id = toUUID({tenantId:String})
+                  AND a.match_type != 'none'
+                  AND a.click_id != ''
+            ),
             ranked AS
             (
                 SELECT key,
@@ -180,16 +193,10 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                     WHERE {{clickWhere}}
                     GROUP BY key
                     UNION ALL
-                    SELECT {{Keyed(keyExpression, "ce")}} AS key,
+                    SELECT key,
                            toInt64(0) AS clicks,
                            toInt64(count()) AS installs
-                    FROM attributions AS a FINAL
-                    INNER JOIN click_events AS ce ON ce.click_id = a.click_id
-                    {{attributedJoin}}
-                    WHERE {{attributedWhere}}
-                      AND a.tenant_id = toUUID({tenantId:String})
-                      AND a.match_type != 'none'
-                      AND a.click_id != ''
+                    FROM attributed
                     GROUP BY key
                 )
                 GROUP BY key
@@ -198,24 +205,18 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
             ),
             amounts AS
             (
-                SELECT {{Keyed(keyExpression, "ce")}} AS amount_key,
+                SELECT t.key AS amount_key,
                        s.currency AS amount_currency,
                        toNullable(sum(s.value)) AS amount
-                FROM attributions AS a FINAL
-                INNER JOIN click_events AS ce ON ce.click_id = a.click_id
-                INNER JOIN installs AS ins FINAL ON ins.id = a.install_id
+                FROM attributed AS t
+                INNER JOIN installs AS ins FINAL ON ins.id = t.attributed_install
                 INNER JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id
-                {{attributedJoin}}
-                WHERE {{attributedWhere}}
-                  AND a.tenant_id = toUUID({tenantId:String})
-                  AND a.match_type != 'none'
-                  AND a.click_id != ''
-                  AND ins.tenant_id = toUUID({tenantId:String})
+                WHERE ins.tenant_id = toUUID({tenantId:String})
                   AND s.tenant_id = toUUID({tenantId:String})
                   AND s.type = 'conversion'
                   AND isNotNull(s.value)
                   AND s.occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64}, 'UTC')
-                  AND s.occurred_at >= ce.occurred_at
+                  AND s.occurred_at >= t.clicked_at
                 GROUP BY amount_key, amount_currency
             )
             SELECT r.key, r.clicks, r.installs, v.amount_currency, v.amount

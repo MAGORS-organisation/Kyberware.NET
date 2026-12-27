@@ -57,18 +57,23 @@ public sealed class ClickHouseClickAnalyticsStoreTests
 
         _ = await Store(server).GetBreakdownAsync(Query, "campaign", TestContext.Current.CancellationToken);
 
-        string amounts = Regex.Match(Assert.Single(server.Statements), @"amounts AS\s+\((.+?)\n\)\n", RegexOptions.Singleline).Groups[1].Value;
-        Assert.Contains("INNER JOIN click_events AS ce ON ce.click_id = a.click_id", amounts, StringComparison.Ordinal);
-        Assert.Contains("INNER JOIN installs AS ins FINAL ON ins.id = a.install_id", amounts, StringComparison.Ordinal);
+        string attributed = Part("attributed");
+        string amounts = Part("amounts");
+        Assert.Contains("INNER JOIN click_events AS ce ON ce.click_id = a.click_id", attributed, StringComparison.Ordinal);
+        Assert.Contains("FROM attributed AS t", amounts, StringComparison.Ordinal);
+        Assert.Contains("INNER JOIN installs AS ins FINAL ON ins.id = t.attributed_install", amounts, StringComparison.Ordinal);
         Assert.Contains(
             "INNER JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id", amounts, StringComparison.Ordinal);
-        Assert.Contains("s.occurred_at >= ce.occurred_at", amounts, StringComparison.Ordinal);
+        Assert.Contains("s.occurred_at >= t.clicked_at", amounts, StringComparison.Ordinal);
         Assert.DoesNotContain("s.click_id", amounts, StringComparison.Ordinal);
 
-        foreach (string alias in new[] { "a", "ce", "ins", "s" })
+        foreach ((string alias, string part) in new[] { ("a", attributed), ("ce", attributed), ("ins", amounts), ("s", amounts) })
         {
-            Assert.Contains($" {alias}.tenant_id = toUUID({{tenantId:String}})", amounts, StringComparison.Ordinal);
+            Assert.Contains($" {alias}.tenant_id = toUUID({{tenantId:String}})", part, StringComparison.Ordinal);
         }
+
+        string Part(string name) =>
+            Regex.Match(Assert.Single(server.Statements), name + @" AS\s+\(\n(.+?)\n\)", RegexOptions.Singleline).Groups[1].Value;
     }
 
     [Fact]

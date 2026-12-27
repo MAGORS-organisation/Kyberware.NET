@@ -229,13 +229,13 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         // click is the installation and its attribution. An installation can be older than the click,
         // and what it reported before the click is no result of it. The start of the report is no
         // further rule for the events, because each click is newer: it limits the partitions.
+        //
+        // Two parts read the attributed clicks. PostgreSQL then finds them only once.
         string sql = $"""
-            WITH facts AS (
-            {clickFacts}
-                UNION ALL
+            WITH attributed AS (
                 SELECT {Bind(resolved.RawExpression, "ce")} AS key,
-                       0::bigint        AS clicks,
-                       count(*)::bigint AS installs
+                       a.install_id,
+                       ce.occurred_at AS clicked_at
                 FROM attributions AS a
                 JOIN click_events AS ce ON ce.click_id = a.click_id
                 {RawClickJoin(query, "ce", resolved.NeedsLinkJoin)}
@@ -243,6 +243,14 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                   AND a.tenant_id = @tenantId
                   AND a.match_type <> 'none'
                   AND a.click_id IS NOT NULL
+            ),
+            facts AS (
+            {clickFacts}
+                UNION ALL
+                SELECT key,
+                       0::bigint        AS clicks,
+                       count(*)::bigint AS installs
+                FROM attributed
                 GROUP BY 1
             ),
             ranked AS (
@@ -255,24 +263,18 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                 LIMIT @rowLimit
             ),
             amounts AS (
-                SELECT {Bind(resolved.RawExpression, "ce")} AS key,
+                SELECT t.key,
                        nullif(btrim(s.currency), '') AS currency,
                        sum(s.event_value)            AS value
-                FROM attributions AS a
-                JOIN click_events AS ce ON ce.click_id = a.click_id
-                JOIN installs AS ins ON ins.id = a.install_id
+                FROM attributed AS t
+                JOIN installs AS ins ON ins.id = t.install_id
                 JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id
-                {RawClickJoin(query, "ce", resolved.NeedsLinkJoin)}
-                WHERE {RawClickFilter(query, "ce", parameters)}
-                  AND a.tenant_id = @tenantId
-                  AND a.match_type <> 'none'
-                  AND a.click_id IS NOT NULL
-                  AND ins.tenant_id = @tenantId
+                WHERE ins.tenant_id = @tenantId
                   AND s.tenant_id = @tenantId
                   AND s.event_type = 'conversion'
                   AND s.event_value IS NOT NULL
                   AND s.occurred_at >= @from
-                  AND s.occurred_at >= ce.occurred_at
+                  AND s.occurred_at >= t.clicked_at
                 GROUP BY 1, 2
             )
             SELECT r.key      AS "Key",
