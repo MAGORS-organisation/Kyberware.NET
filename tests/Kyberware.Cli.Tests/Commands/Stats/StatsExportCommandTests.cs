@@ -46,7 +46,7 @@ public sealed class StatsExportCommandTests
         Assert.Equal(
             ["GET /api/v1/analytics/export?" + StatsFixtures.DefaultWindow + "&report=timeseries&format=csv&grain=day"],
             StatsFixtures.RequestLines(cli));
-        Assert.Equal("text/csv", cli.Requests[0].Headers["Accept"]);
+        Assert.Equal("text/csv, application/problem+json", cli.Requests[0].Headers["Accept"]);
         Assert.Empty(Directory.GetFiles(cli.ScratchPath, "*.tmp"));
         StatsFixtures.AssertOnlyReads(cli);
         cli.AssertBearerOnEveryRequest();
@@ -113,6 +113,38 @@ public sealed class StatsExportCommandTests
     }
 
     [Fact]
+    public async Task An_older_server_that_refuses_the_dimension_is_named_and_not_the_dimension()
+    {
+        // 1.0.0-a3 does not know ab_bucket. It leaves the trace_id out, by which the CLI knows a Kyberware server, when the
+        // request does not accept a problem document.
+        using CliHarness cli = StatsFixtures.Harness();
+        cli.ServerNamesItsApi = false;
+        await cli.SeedSignedInAsync();
+        cli.AnswerWith(HttpMethod.Get, StatsFixtures.ExportPath, request =>
+        {
+            string trace = request.Headers.Accept.ToString().Contains("application/problem+json", StringComparison.Ordinal)
+                ? ",\"trace_id\":\"0HNR43J3PJ8PK\""
+                : string.Empty;
+
+            return new HttpResponseMessage(HttpStatusCode.BadRequest)
+            {
+                Content = new StringContent(
+                    """{"type":"https://kyberware.net/problems/validation-failed","status":400,"errors":{"dimension":["Supported dimensions: ab_variant."]}"""
+                    + trace + "}",
+                    Encoding.UTF8,
+                    "application/problem+json"),
+            };
+        });
+
+        int exit = await cli.RunAsync(
+            "stats", "export", "--report", "breakdown", "--dimension", "ab-bucket", "-o", Path.Combine(cli.ScratchPath, "buckets.csv"));
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Contains("✗ This server is too old for this CLI client.", cli.StderrLines);
+        Assert.DoesNotContain("ab_variant", cli.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_quality_report_is_counted_exactly_and_a_parquet_name_chooses_the_format()
     {
         using CliHarness cli = StatsFixtures.Harness();
@@ -127,7 +159,7 @@ public sealed class StatsExportCommandTests
         Assert.Equal(
             ["GET /api/v1/analytics/export?from=2026-09-06T17:42:13Z&to=2026-12-05T17:42:13Z&report=attribution_quality&format=parquet"],
             StatsFixtures.RequestLines(cli));
-        Assert.Equal(ParquetType, cli.Requests[0].Headers["Accept"]);
+        Assert.Equal(ParquetType + ", application/problem+json", cli.Requests[0].Headers["Accept"]);
         Assert.Equal(
             // Bratislava keeps summer time in September (UTC+2) and winter time in December (UTC+1).
             ["✓ Saved the attribution quality for 2026-09-06 19:42 to 2026-12-05 18:42 to " + path + " (" + StatsTestSupport.Size(ParquetBody) + ")."],

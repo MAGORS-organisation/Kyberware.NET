@@ -412,17 +412,19 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   sent the full template and could undo a change that somebody else made at the same time. The names of the commands do
   not change.
 - **CLI client (`kyberware`), `links test` and `links versions`:** with `--json` and `--output yaml`, `trace` and
-  `snapshot` have the new forms of the API. `links test --output csv` has the new column `detail`. `result` is
-  `matched`, `not_matched`, or `not_evaluated` (before: `no_match` and `skipped`), and `reason` has the value of the
-  API. The A/B variant is only in the table and in the output with `--json` and `--output yaml`.
+  `snapshot` have the new forms of the API, and `matched_rule_id` is absent when no rule matched. Before, it was an empty
+  text. `links test --output csv` has the new column `detail`. `result` is `matched`, `not_matched`, or `not_evaluated`
+  (before: `no_match` and `skipped`), and `reason` has the value of the API. The A/B variant is only in the table and in
+  the output with `--json` and `--output yaml`.
 - **CLI client (`kyberware`), conversions in `stats` and `watch`:** with `--link`, `--template`, and `--platform`, the
   conversions are the ones of this selection (see "conversions in the reports" in the section Fixed). Thus the note "not
   conversions" and the warning for `--platform` are gone. If a period with `--link` or `--template` starts more than 30
   days ago, a warning says that old conversions can be missing.
 - **CLI client (`kyberware`), `stats`:** `stats breakdown` shows the conversion values for each currency. With `--json`
   and `--output yaml`, each row of `stats breakdown` and each channel of `stats summary` has the list `values` in place
-  of `value`. The CSV output of `stats breakdown` has the column `values`, as the export of the control plane. The
-  dimension `ab-bucket` replaces `ab-variant`.
+  of `value`. The number of all rows of `stats breakdown` is `row_count`. Before, it was `values`. The CSV output of
+  `stats breakdown` has the column `values`, as the export of the control plane. The dimension `ab-bucket` replaces
+  `ab-variant`.
 
 <!-- api-contract -->
 

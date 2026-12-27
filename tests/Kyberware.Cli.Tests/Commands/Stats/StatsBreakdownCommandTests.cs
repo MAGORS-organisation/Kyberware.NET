@@ -147,7 +147,7 @@ public sealed class StatsBreakdownCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         JsonNode document = JsonNode.Parse(cli.Stdout)!;
         long total = Enumerable.Range(0, 37).Sum(i => 1000L - i);
-        Assert.Equal(37, (int)document["values"]!);
+        Assert.Equal(37, (int)document["row_count"]!);
         Assert.True((bool)document["complete"]!);
         Assert.Equal(total, (long)document["clicks"]!);
         Assert.Equal(10, document["rows"]!.AsArray().Count);
@@ -295,7 +295,7 @@ public sealed class StatsBreakdownCommandTests
             [UtcDaysInfo, InstallsWarning, "! Showing the top 5,000 of 6,000 countries, the most this command shows."],
             cli.StderrLines);
         JsonNode document = JsonNode.Parse(cli.Stdout)!;
-        Assert.Equal(6000, (int)document["values"]!);
+        Assert.Equal(6000, (int)document["row_count"]!);
         Assert.Equal(5000, document["rows"]!.AsArray().Count);
         Assert.True((bool)document["utc_days"]!);
         Assert.Equal("2026-09-07T00:00:00+00:00", (string?)document["from"]);
@@ -472,7 +472,7 @@ public sealed class StatsBreakdownCommandTests
         Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country", "--json"));
         JsonNode document = JsonNode.Parse(cli.Stdout)!;
         Assert.Empty(document["rows"]!.AsArray());
-        Assert.Equal(0, (int)document["values"]!);
+        Assert.Equal(0, (int)document["row_count"]!);
 
         cli.ClearOutput();
         Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country", "--output", "csv"));

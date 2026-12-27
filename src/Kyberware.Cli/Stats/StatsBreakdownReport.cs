@@ -21,8 +21,8 @@ internal sealed record StatsBreakdownReport
     /// <summary>The API name of the dimension.</summary>
     public required string Dimension { get; init; }
 
-    /// <summary>How many rows the server returned, merged.</summary>
-    public required int Values { get; init; }
+    /// <summary>How many rows the server returned, merged. Not all of them are in <see cref="Rows"/>.</summary>
+    public required int RowCount { get; init; }
 
     /// <summary>Whether the rows are surely all there are (<see cref="StatsBreakdown.Complete"/>).</summary>
     public required bool Complete { get; init; }

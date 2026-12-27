@@ -107,7 +107,7 @@ internal static class StatsBreakdownCommand
                     UtcDays = plan.UtcDays ? true : null,
                     Filters = StatsFilters.From(filter),
                     Dimension = dimension.ApiName,
-                    Values = rows.Count,
+                    RowCount = rows.Count,
                     Complete = breakdown.Complete,
                     Clicks = clicks,
                     Installs = installs,
