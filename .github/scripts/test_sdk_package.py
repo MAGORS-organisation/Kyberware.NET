@@ -62,7 +62,7 @@ def zipped(files: dict[str, bytes]) -> bytes:
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as z:
         for name, content in files.items():
-            z.writestr(name, content)
+            z.writestr(zipfile.ZipInfo(name), content)  # with a fixed time, so that the same files give the same bytes
     return data.getvalue()
 
 
@@ -225,7 +225,7 @@ class SdkPackageTests(unittest.TestCase):
             entries = z.infolist()
         self.assertEqual(len(entries), 25)
         self.assertTrue(all(entry.filename.startswith(f"net/kyberware/kyberware-sdk/{V}/") for entry in entries))
-        # Nothing of the computer or of the time is in it: both archives above come from the same second.
+        # Nothing of the computer or of the time is in it. Both archives above can come from the same second.
         self.assertEqual({(entry.date_time, entry.create_system, entry.external_attr) for entry in entries},
                          {((1980, 1, 1, 0, 0, 0), 3, 0o644 << 16)})
 
