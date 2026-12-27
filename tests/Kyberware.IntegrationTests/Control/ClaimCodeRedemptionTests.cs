@@ -88,6 +88,7 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
     [InlineData("""{"click_id": "click-1", "click_id": "click-2"}""", "click_id")]
     [InlineData("""{"click_id": "click-1", "link_id": 1}""", "link_id")]
     [InlineData("""{"click_id": "click-1", "link_id": "campaign"}""", "link_id")]
+    [InlineData("""{"click_id": "click-1", "link_id": " +1 "}""", "link_id")]
     [InlineData("""{"click_id": " "}""", "click_id")]
     [InlineData("""{"link_id": "1"}""", "click_id")]
     public async Task Issue_WithAWrongBody_NamesTheMember(string body, string member)
@@ -101,6 +102,34 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
         Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
         Assert.Equal(member, Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
         Assert.Equal(0L, await ClaimCodesAsync());
+    }
+
+    [RequiresDockerFact]
+    public async Task Issue_HasALimitOfItsOwn_ForAllKeysOfATenant()
+    {
+        Fixture fixture = await SeedAsync(settings =>
+        {
+            settings["Kyberware:RateLimits:ClaimCodeIssuePermitLimit"] = "2";
+            settings["Kyberware:RateLimits:ClaimCodeIssueWindowSeconds"] = "3600";
+        });
+        ControlCredentials second = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, fixture.TenantId, KyberwareRoles.Owner, Ct);
+        Guid otherTenant = await TestSeed.TenantAsync(Database, "claim-codes-other", "full", Ct);
+        ControlCredentials other = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, otherTenant, KyberwareRoles.Editor, Ct);
+        string clickOfNobody = fixture.Host.Services.GetRequiredService<IClickIdCodec>().New(DateTimeOffset.UtcNow);
+
+        _ = await IssueCodeAsync(fixture, await MintClickAsync(fixture));
+        _ = await IssueCodeAsync(fixture, await MintClickAsync(fixture));
+        using HttpResponseMessage refused = await second.PostRawAsync(
+            fixture.Client, ClaimCodesPath, $$"""{"click_id": "{{await MintClickAsync(fixture)}}"}""", Ct);
+        using HttpResponseMessage permitted = await other.PostRawAsync(
+            fixture.Client, ClaimCodesPath, $$"""{"click_id": "{{clickOfNobody}}"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.True(refused.Headers.RetryAfter?.Delta > TimeSpan.Zero);
+        using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.RateLimited, problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal(HttpStatusCode.Created, permitted.StatusCode);
+        Assert.Equal(3L, await ClaimCodesAsync());
     }
 
     [RequiresDockerFact]
@@ -583,7 +612,7 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
             [fixture.SubscriptionId],
             Ct);
 
-    private async Task<Fixture> SeedAsync()
+    private async Task<Fixture> SeedAsync(Action<Dictionary<string, string?>>? configure = null)
     {
         Guid tenantId = await TestSeed.TenantAsync(Database, "claim-codes", "full", Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("claim-codes"), cancellationToken: Ct);
@@ -610,7 +639,7 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
             subscriptionId = Assert.IsType<WebhookSubscription>(subscription).Id;
         }
 
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl();
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(configure);
         ControlCredentials sdkKey = await ControlCredentials.IssueSdkKeyAsync(host, Database, tenantId, appId, Ct);
         ControlCredentials serverKey = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, KyberwareRoles.Editor, Ct);
 

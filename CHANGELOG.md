@@ -300,6 +300,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     empty;
   - a time of a report outside the years 1970 to 9998;
   - an unknown `platform` or `channel` of a simulation. Before, it was the same as `unknown`;
+  - a `link_id` of a claim code that is not only digits, for example with a sign or with white space. A path with such an
+    identifier of a short link gets HTTP `404`;
   - a value in a routing rule that is not exactly one of its names, for example `"action": 0`, `"action": "Web"`,
     or `"action": "AppOrStore"`. Send `web` or `app_or_store`. The archive of a tenant and a `snapshot` have these names
     now, also for older data. If you saved one of them from `1.0.0-a3` or an earlier release, correct the spelling
@@ -400,6 +402,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - The routing rules have the names of the API, for example `app_or_store`. You can send them back to the API without
     a change. If the control plane cannot read one of the rules of a short link or of a campaign, all of them are there
     as they are stored.
+  - The identifier of a short link is a text, as in the API: `id` in `links.ndjson`, and `link_id` in
+    `attributions.ndjson` and `abuse_reports.ndjson`. Before, it was a number, and not each JSON reader can hold it.
+  - `target_url` in `links.ndjson` is `null` when only the routing rules have a target. Before, it was an empty text.
   - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
 - **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
   Before, it had the current time. The SDKs need no change.

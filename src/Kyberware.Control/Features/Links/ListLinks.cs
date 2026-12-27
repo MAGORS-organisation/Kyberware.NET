@@ -88,7 +88,7 @@ public static class ListLinks
         ArgumentNullException.ThrowIfNull(domains);
         ArgumentNullException.ThrowIfNull(presenter);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -132,7 +132,7 @@ public static class ListLinks
         ArgumentNullException.ThrowIfNull(domains);
         ArgumentNullException.ThrowIfNull(presenter);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }

@@ -74,7 +74,7 @@ public static class SimulateLink
             return KyberwareProblem.Validation(errors);
         }
 
-        if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }

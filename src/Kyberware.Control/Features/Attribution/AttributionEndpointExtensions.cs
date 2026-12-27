@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Threading.RateLimiting;
 
 using Kyberware.Control.Features.Attribution;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Attribution;
@@ -490,7 +491,7 @@ public static class AttributionEndpointExtensions
 
         if (!string.IsNullOrWhiteSpace(request.LinkId))
         {
-            if (!long.TryParse(request.LinkId, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed))
+            if (!LinkId.TryParse(request.LinkId, out long parsed))
             {
                 return KyberwareProblem.Validation("link_id", "The link identifier must be a 64 bit integer in decimal.");
             }

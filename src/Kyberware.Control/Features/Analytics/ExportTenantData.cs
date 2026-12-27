@@ -59,8 +59,8 @@ public static class ExportTenantData
 {
     /// <summary>Version of the export layout, published in the manifest.</summary>
     /// <remarks>
-    /// <c>1.0</c> had all values of a campaign in the member <c>utm</c>, and the routing rules of a link with
-    /// the names of .NET, for example <c>AppOrStore</c>.
+    /// <c>1.0</c> had all values of a campaign in the member <c>utm</c>, the routing rules of a link with
+    /// the names of .NET, for example <c>AppOrStore</c>, and the identifier of a link as a number.
     /// </remarks>
     public const string SchemaVersion = "2.0";
 
@@ -380,7 +380,7 @@ public static class ExportTenantData
     private static void WriteLink(Utf8JsonWriter writer, Link link)
     {
         writer.WriteStartObject();
-        writer.WriteNumber("id", link.Id);
+        WriteLinkId(writer, "id", link.Id);
         writer.WriteString("domain_id", link.DomainId);
         writer.WriteString("slug", link.Slug);
         WriteNullableString(writer, "title", link.Title);
@@ -458,7 +458,7 @@ public static class ExportTenantData
 
         if (record.LinkId is { } linkId)
         {
-            writer.WriteNumber("link_id", linkId);
+            WriteLinkId(writer, "link_id", linkId);
         }
 
         writer.WriteString("match_type", record.MatchType);
@@ -478,7 +478,7 @@ public static class ExportTenantData
     {
         writer.WriteStartObject();
         writer.WriteString("id", report.Id);
-        writer.WriteNumber("link_id", report.LinkId);
+        WriteLinkId(writer, "link_id", report.LinkId);
         writer.WriteString("reason", report.Reason);
         WriteNullableString(writer, "details", report.Details);
         writer.WriteString("status", report.Status);
@@ -513,6 +513,10 @@ public static class ExportTenantData
         ControlJson.CanReadRoutingRules(link)
             ? JsonSerializer.Serialize(ControlJson.ReadRoutingRules(link.RoutingRules), KyberwareJson.Default)
             : link.RoutingRules;
+
+    /// <summary>Writes the identifier of a link as the API does: as a text, because not each JSON reader can hold a number of 64 bits.</summary>
+    private static void WriteLinkId(Utf8JsonWriter writer, string name, long id) =>
+        writer.WriteString(name, id.ToString(CultureInfo.InvariantCulture));
 
     private static void WriteNullableString(Utf8JsonWriter writer, string name, string? value)
     {

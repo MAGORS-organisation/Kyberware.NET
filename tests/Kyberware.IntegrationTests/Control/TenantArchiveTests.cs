@@ -57,6 +57,11 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         JsonObject link = Assert.Single(archive["links.ndjson"]);
         Assert.Equal("""{"utm_medium":"email"}""", (string?)link["utm"]);
 
+        // A reader in JavaScript changes a number of 64 bits without an error.
+        Assert.Equal("6000", (string?)link["id"]);
+        Assert.Equal("6000", (string?)Assert.Single(archive["attributions.ndjson"])["link_id"]);
+        Assert.Equal("6000", (string?)Assert.Single(archive["abuse_reports.ndjson"])["link_id"]);
+
         // One member for each value. Before, "utm" had all of them.
         Assert.All(
             archive["campaigns.ndjson"],

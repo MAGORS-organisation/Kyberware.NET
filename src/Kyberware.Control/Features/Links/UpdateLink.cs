@@ -41,7 +41,7 @@ public static class UpdateLink
         ArgumentNullException.ThrowIfNull(presenter);
         ArgumentNullException.ThrowIfNull(cache);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -99,7 +99,7 @@ public static class UpdateLink
         ArgumentNullException.ThrowIfNull(presenter);
         ArgumentNullException.ThrowIfNull(cache);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -158,7 +158,7 @@ public static class UpdateLink
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
 
-        if (!LinkRoute.TryParseId(id, out long linkId))
+        if (!LinkId.TryParse(id, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -221,22 +221,4 @@ public static class UpdateLink
             AuditActions.LinkSubject,
             link.Id.ToString(CultureInfo.InvariantCulture),
             new Dictionary<string, string>(StringComparer.Ordinal) { ["slug"] = link.Slug });
-}
-
-/// <summary>
-/// Parses the identifier segment of a link route.
-/// </summary>
-/// <remarks>
-/// A link identifier is a 64 bit Snowflake and travels as text, because JSON numbers above 2^53 are
-/// not safe in every client. A value that is not a number is not an error: it is an identifier that
-/// does not exist, and it gets the same 404 as one that does not exist.
-/// </remarks>
-internal static class LinkRoute
-{
-    /// <summary>Reads a link identifier from a route segment.</summary>
-    /// <param name="value">The segment.</param>
-    /// <param name="id">The identifier.</param>
-    /// <returns><see langword="true"/> when the segment is a link identifier.</returns>
-    internal static bool TryParseId(string? value, out long id) =>
-        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out id);
 }
