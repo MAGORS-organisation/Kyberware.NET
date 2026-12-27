@@ -353,7 +353,7 @@ public static class AttributionEndpointExtensions
             return invalid;
         }
 
-        if (batch.Events.Count == 0)
+        if (batch.Events is not { Count: > 0 })
         {
             return AttributionProblem.Validation("The batch must carry at least one event.");
         }

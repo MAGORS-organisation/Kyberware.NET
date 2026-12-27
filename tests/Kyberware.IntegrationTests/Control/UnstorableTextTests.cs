@@ -108,6 +108,21 @@ public sealed class UnstorableTextTests(KyberwareInfrastructureFixture infrastru
         Assert.Equal(1L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM sdk_events", cancellationToken: Ct));
     }
 
+    /// <summary>An SDK repeats a request after a 500, so a wrong list must not end in one.</summary>
+    [RequiresDockerTheory]
+    [InlineData("null")]
+    [InlineData("[]")]
+    public async Task ABatchWithoutEvents_IsA400(string events)
+    {
+        Fixture fixture = await SeedAsync();
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await fixture.SdkKey.PostRawAsync(
+            client, "/v1/events", $$"""{"install_id": "i-1", "platform": "ios", "events": {{events}} }""", Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
     /// <summary>
     /// A text that is too long is cut. PostgreSQL cannot store half of a character, and the write of a batch fails as a
     /// whole.
