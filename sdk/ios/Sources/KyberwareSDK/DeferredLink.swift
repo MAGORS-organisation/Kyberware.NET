@@ -92,6 +92,10 @@ public struct DeferredLink: Sendable, Hashable, Codable {
     /// The result of an installation nobody could match: run the normal onboarding.
     public static let unmatched = DeferredLink(matched: false, matchType: .none, confidence: 0)
 
+    /// The answer without attribution consent. Not final, because the user can still agree: 30 days, the default of
+    /// the engine for this case.
+    static let withoutConsent = DeferredLink(matched: false, matchType: .none, confidence: 0, expiresIn: 2_592_000)
+
     /// `true` only for a match the engine established exactly, with full confidence:
     /// `login`, `claim_code`, `direct_open` (and `install_referrer` on Android).
     ///

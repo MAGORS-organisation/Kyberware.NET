@@ -46,7 +46,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Your own client of `POST /v1/resolve`:** if a server or an app of yours calls this route without an SDK of
+  Kyberware, let it send the consent of the user in each request (`consent.attribution`). Without this consent, the
+  answer has no match anymore, also when one is stored. The SDKs already do this.
 
 <!-- sdk-packages -->
 
@@ -97,7 +99,25 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **SDKs:** update the SDKs in your apps and on your website. The ones of `1.0.0-a1` to `1.0.0-a3` continue to work with
+  this version, but only the new ones apply all [consent rules](docs/sdk-consent.md) on the device. The sections Changed
+  and Fixed have the details.
+- **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
+  consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
+  control plane already ignored them in this case.
+- **Apps that act on a match:** when the user withdraws the attribution consent and agrees again, `resolve()` gives the
+  same match one more time, now also in the Android SDK. If your app must not act two times on one match, keep a note of
+  your own. Also keep the check of `cachedLink` (Android) or `deferredLink` (iOS) before `resolve()`. A match from an
+  older SDK is stored already and has no note, and without this check the app would act on it again after the update. The
+  guides of the [Android SDK](sdk/android/README.md#use) and of the [iOS SDK](sdk/ios/README.md#use) name this case, and
+  their sample apps show it.
+- **Android apps with more than one process:** start the SDK only in the main process. Each process has its own copy of
+  the consent decision. See [Use](sdk/android/README.md#use).
+- **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
+  call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
+  `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
+- **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
+  section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
 <!-- sdk-packages -->
 
@@ -157,7 +177,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Consent rules of the SDKs:** [docs/sdk-consent.md](docs/sdk-consent.md) says what the SDKs store, send, and delete
+  when the user gives or withdraws a consent. The rules are the same for the three SDKs.
+  ([#61](https://github.com/MAGORS-organisation/Kyberware.NET/issues/61))
+- **Android SDK and iOS SDK:** `Kyberware.deleteLocalData()` stops the SDK and deletes everything that it keeps on the
+  device, also the installation ID. Call it when the user withdraws a consent that your app needs for this ID. In the
+  Android SDK, it has the parameter `context`.
+- **Android SDK:** `Kyberware.track()`, the name that the other SDKs have.
 
 <!-- sdk-packages -->
 
@@ -225,7 +251,32 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Control plane (`kyberware-control`), `POST /v1/resolve`:** the answer has a stored match only when a new match is
+  permitted too. Thus a request without the attribution consent gets no match. The same is true when the tenant, or the
+  domain of the link, is in the consent mode `aggregate_only` or `off`. Before, an app got the match back after the user
+  withdrew the consent.
+  - The match stays stored until you erase the installation, and the answer is not final (`expires_in` is not zero).
+    When the user gives the consent again, the answer has the match again.
+  - The `direct_open` of a short link that opened the app is a stored match too. Thus `/v1/resolve` does not give it
+    anymore in `aggregate_only`, the default consent mode. For the screen of this link, use `resolveLink()` of the
+    Android SDK or the iOS SDK, or `POST /v1/resolve-link`. They work in each consent mode.
+  - The SDKs of `1.0.0-a1` to `1.0.0-a3` continue to work, because they know this answer. After a withdrawal, they get
+    no match from the control plane anymore. But the Android SDKs of these versions keep the match on the device. The
+    iOS SDKs keep it too when the app gives the decision only in the configuration. So update the SDK in your apps.
+- **Android SDK and iOS SDK:** without the attribution consent, `resolve()` gives no match and stores none. It also
+  sends no claim code and no login key. The log has a warning when your app gives one of them without the consent.
+- **All SDKs:** when the user withdraws the attribution consent while `resolve()` runs, it answers without a match, and
+  the SDK does not store the answer. This is also true when the user agrees again in the meantime. Before, the app or
+  the page still got the match. In the Android SDK and the iOS SDK, the same is true when the user gives the consent
+  while `resolve()` runs. Call `resolve()` again after the user agrees.
+- **Android SDK:** while the SDK does not run, `Kyberware.track()` and `Kyberware.flush()` do nothing, and
+  `Kyberware.handleIntent()` returns the link but does not report it. This is the case before `Kyberware.initialize()`
+  and after `Kyberware.deleteLocalData()`. A callback of `resolve()` or `resolveLink()` then gets the exception
+  `KyberwareException.Configuration`. Before, these calls threw this exception, and could end the app. The other calls
+  still throw it.
+- **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The SDK does not
+  write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
+  entries, correct it.
 
 <!-- sdk-packages -->
 
@@ -249,7 +300,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Android SDK and iOS SDK:** use `track()` instead of `trackEvent()` (Android), and `setConsent(_:)` instead of
+  `updateConsent(_:)` (iOS). The old names still work, but the compiler gives a warning. If your build treats warnings
+  as errors, change the name when you update the SDK.
 
 <!-- sdk-packages -->
 
@@ -273,7 +326,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **SDKs:** these names were public, but only the SDKs use them. A page or an app does not need them.
+  - **Web SDK:** `buildEventBatch`, `buildResolveRequest`, `collectSignals`, `createTraceparent`,
+    `detectChannel`, `detectOsVersion`, `detectPlatform`, `generateInstallId`, `isInAppChannel`, `MAX_EVENTS_PER_BATCH`,
+    `parseResolveResponse`, `parseRetryAfter`, `problemCodeOf`, `referrerFromSearch`, `toEventWire`, and the types whose
+    names end with `Wire`. Use `detect()` instead of `detectChannel`, `detectOsVersion`, `detectPlatform` and
+    `isInAppChannel`, and `KyberwareError.problemCode` instead of `problemCodeOf`. In the build for the script tag,
+    `Kyberware.boot` is removed.
+  - **iOS SDK:** `KyberwareClock`, `KyberwareSystemClock`, `KyberwareRandomSource`, `KyberwareSystemRandomSource`,
+    `UniversalLinkHandler`, `KyberwareUniversalLink`, `KyberwareMatchType.reachableOnIOS`, and each function of
+    `KyberwareLog` except `setSink(_:)`. `KyberwareLog.level` stays too.
 
 <!-- sdk-packages -->
 
@@ -327,7 +389,48 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- bootstrap -->
 
-<!-- sdk-consent -->
+- **Android SDK:** when the user withdraws the attribution consent, the SDK now deletes the stored match and the install
+  referrer. Before, it kept both, and `resolve()` continued to give the match.
+- **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on
+  the device again.
+- **Android SDK and iOS SDK:**
+  - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
+    stayed for 30 days, and the install was not matched.
+  - An app that gives the consent only in the configuration kept the match and the events of an earlier start after a
+    withdrawal, and sent these events. After the user agreed, `resolve()` continued to answer without a match: for 30
+    days, or forever when the answer was final.
+  - When the storage of the device was full, the SDK could forget a withdrawal at the next start.
+- **iOS SDK:** when an app called `configure(_:)` again, a request of the first instance could store the old consent
+  decision and a match after a withdrawal. The second instance now goes on with the state of the first one, and a
+  decision that your app gives to the first one is in force in both.
+- **iOS SDK:** when iOS started an app before the first unlock after a restart of the device, the SDK could later write
+  over the stored consent decision, the match, and the waiting events. It now reads them after the unlock. Until then,
+  it permits nothing that needs a consent. The events wait until the next `configure(_:)` or the next start of the app.
+  Before, the SDK sent them with a temporary installation ID.
+- **iOS SDK:** when an app used two storage namespaces, a withdrawal of the analytics consent in the first one left its
+  waiting events on the device.
+- **iOS SDK:** `storageNamespace` cannot be `.` or `..` anymore, because these names put the files outside of the folder
+  of the SDK.
+- **iOS SDK:** an app could hang when the storage of the device was full, and the log sink of the app
+  (`KyberwareLog.setSink(_:)`) read the state of the SDK.
+- **Android SDK:** an app could hang when its logger waited for a different thread, and this thread called the SDK. An
+  app could end when its logger threw an exception that is not a `RuntimeException`, for example an `IOException`.
+- **Android SDK:** `resolve()` wrote its files on the thread of the caller, in most apps the main thread. It now writes
+  them on a background thread.
+- **Web SDK:**
+  - Some events could stay in the browser after the visitor withdrew the analytics consent, and the SDK sent them when
+    the visitor agreed again. These were the events of an earlier page, and the events of a request that failed while
+    the page was hidden. The SDK now deletes them.
+  - When the storage of the browser was full, the SDK could forget a withdrawal at the next page load.
+  - An open tab, and a page that the browser showed again from its back/forward cache, continued with the old decision.
+    They now use the decision that a different page stored.
+  - When the visitor changed only one of the two consents, the SDK could write an old decision about the other one over
+    a newer one from a different tab.
+  - A refusal now also deletes the data that a different tab stored. A withdrawal now also deletes the data when your
+    page called `destroy()` before.
+  - The SDK could send an event two times when the visitor went back to a page, and the next page had sent this event
+    already.
+- **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 <!-- sdk-packages -->
 

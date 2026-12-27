@@ -26,10 +26,50 @@ internal class SdkLog(
 
     private fun emit(candidate: KyberwareLogLevel, message: String, throwable: Throwable?) {
         if (!isEnabled(candidate)) return
+        val line = {
+            try {
+                sink.log(candidate, message, throwable)
+            } catch (_: Exception) {
+                // A logger that throws must not take the SDK down with it. In Kotlin, it can throw an IOException too.
+            }
+        }
+        val lines = held.get()
+        if (lines == null) line() else lines += line
+    }
+
+    companion object {
+        /** The lines of a thread that holds an [SdkLock]. They wait until it has left the last one. */
+        private val held = ThreadLocal<ArrayList<() -> Unit>>()
+
+        /** From now on, the lines of this thread wait for [release]. Returns `false` when they already do. */
+        fun hold(): Boolean {
+            if (held.get() != null) return false
+            held.set(ArrayList())
+            return true
+        }
+
+        /** Writes the lines that came since [hold]. */
+        fun release() {
+            val lines = held.get() ?: return
+            held.remove()
+            lines.forEach { it() }
+        }
+    }
+}
+
+/**
+ * A lock of the SDK that no thread holds while the logger runs. The logger belongs to the application: it can call the
+ * SDK, and it can have a lock of its own. Two threads could then wait for each other forever. So a line that comes under
+ * a lock of the SDK is written after the thread has left the last one.
+ */
+internal class SdkLock {
+    /** Runs [block] under the lock. The same thread can take the lock again. */
+    inline fun <R> withLock(block: () -> R): R {
+        val isOutermost = SdkLog.hold()
         try {
-            sink.log(candidate, message, throwable)
-        } catch (_: RuntimeException) {
-            // A logger that throws must not take the SDK down with it.
+            return synchronized(this, block)
+        } finally {
+            if (isOutermost) SdkLog.release()
         }
     }
 }

@@ -50,7 +50,7 @@ public enum class KyberwareEventType(
  * through the factories in the companion object; they enforce what the server would otherwise
  * reject, so constructing an invalid event throws `IllegalArgumentException` (a blank name, a
  * non-finite value, a currency that is not three letters, more than [MAX_PROPERTIES] properties).
- * [KyberwareClient.trackEvent] itself never throws; validate computed values before building the event.
+ * [KyberwareClient.track] itself never throws; validate computed values before building the event.
  *
  * Keep [properties] free of personal data: the engine stores them as sent, and the deletion
  * endpoint keyed on `install_id` is the only remedy afterwards.

@@ -1,7 +1,9 @@
 package net.kyberware.sdk
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.io.TempDir
 import net.kyberware.sdk.internal.EventQueue
 import net.kyberware.sdk.internal.EventWire
 import net.kyberware.sdk.internal.MAX_EVENTS_PER_BATCH
+import net.kyberware.sdk.internal.SdkLog
 import java.io.File
 import kotlin.random.Random
 
@@ -246,6 +249,82 @@ class EventQueueTest {
         val queue = queue(RecordingSender())
 
         assertEquals(0, queue.size)
+    }
+
+    @Test
+    fun clearBehavioural_leavesNoFileWithTheDroppedEvents_alsoWhenTheFileCannotBeReplaced() = runTest {
+        val queue = queue(RecordingSender(), flushDelayMillis = 60_000L)
+        queue.enqueue(KyberwareEvent.session())
+        queue.enqueue(KyberwareEvent.linkOpen("https://links.example.test/aB3xK9pQ"))
+        // A folder in the place of the temporary file makes each write fail.
+        assertTrue(File(dir, "${EventQueue.FILE_NAME}.tmp/folder").mkdirs())
+
+        queue.clearBehavioural()
+
+        assertEquals(listOf("link_open"), queue.snapshot().map { it.type })
+        assertFalse(File(dir, EventQueue.FILE_NAME).exists())
+    }
+
+    @Test
+    fun theLoggerRunsWithoutTheLockOfTheQueue() = runTest {
+        lateinit var queue: EventQueue
+        val logger = CallingLogger { queue.size }
+        queue = EventQueue(
+            directory = dir,
+            maxSize = 1,
+            flushDelayMillis = 60_000L,
+            // One more event waits after the delivery, so the queue writes the file again.
+            sender = { batch -> if (batch.single().type == "session") queue.enqueue(KyberwareEvent.custom("next")) },
+            scope = this,
+            log = SdkLog(KyberwareLogLevel.WARN, logger),
+            clock = clock,
+        )
+        // A folder in the place of the temporary file makes each write fail.
+        assertTrue(File(dir, "${EventQueue.FILE_NAME}.tmp/folder").mkdirs())
+        queue.enqueue(KyberwareEvent.session())
+        assertEquals(listOf("event buffer could not be persisted"), logger.lines)
+
+        queue.flush()
+        advanceUntilIdle()
+
+        assertTrue(logger.lines.any { it.startsWith("event buffer full") }, "${logger.lines}")
+        assertTrue(logger.lines.size > 3, "the write after the delivery failed too: ${logger.lines}")
+        assertEquals(emptyList<String>(), logger.stuck)
+    }
+
+    @Test
+    fun close_dropsTheEvents_endsTheDelivery_andLeavesTheFileOfANewQueueAlone() = runTest {
+        val server = CompletableDeferred<Unit>()
+        var attempts = 0
+        val closed = EventQueue(
+            directory = dir,
+            maxSize = 10,
+            flushDelayMillis = 0L,
+            sender = {
+                attempts++
+                server.await()
+            },
+            scope = CoroutineScope(coroutineContext + Job()),
+            log = silentLog(),
+            clock = clock,
+        )
+        closed.enqueue(KyberwareEvent.session())
+        runCurrent()
+        assertEquals(1, attempts, "the batch is on its way")
+
+        closed.close()
+        assertFalse(File(dir, EventQueue.FILE_NAME).exists())
+        val next = queue(RecordingSender(), flushDelayMillis = 60_000L)
+        next.enqueue(KyberwareEvent.custom("next"))
+        closed.enqueue(KyberwareEvent.session())
+        closed.clearBehavioural()
+        closed.flush()
+        server.complete(Unit)
+        runCurrent()
+
+        assertEquals(0, closed.size)
+        assertEquals(1, attempts)
+        assertTrue(File(dir, EventQueue.FILE_NAME).readText().contains("next"))
     }
 
     @Test
