@@ -427,7 +427,10 @@ async function standInNode(t, { dearer = false, status = 302 }) {
   return server.address().port;
 }
 
-/** Runs the complete comparison. Only docker and git are stand-ins. The id of a container is the port of its node. */
+/**
+ * Runs the complete comparison. Only docker and git are stand-ins. The id of a container is the port of its node.
+ * accepted.json never has an entry for the base 0.0.0, so the next accepted change does not change the result.
+ */
 async function compareNodes(t, base, head) {
   const folder = folderFor(t);
   const [basePort, headPort] = [await standInNode(t, base), await standInNode(t, head)];
@@ -448,7 +451,7 @@ async function compareNodes(t, base, head) {
         esac`,
       git: `case "$*" in *archive*) tar -c -C "${ROOT}" tests/load ;; esac`,
     },
-    { KYBERWARE_COMPARE_BASE: '1.0.0-a3', NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(noWait)}` },
+    { KYBERWARE_COMPARE_BASE: '0.0.0', NODE_OPTIONS: `--import=data:text/javascript,${encodeURIComponent(noWait)}` },
   );
   const written = (name) => existsSync(join(folder, name)) && readFileSync(join(folder, name), 'utf8');
   return { ...ended, text: written('compare.md'), result: JSON.parse(written('compare.json') || 'null') };
@@ -457,7 +460,7 @@ async function compareNodes(t, base, head) {
 test('a complete run finds a more expensive visit', { skip: SKIP }, async (t) => {
   const { status, stderr, text, result } = await compareNodes(t, {}, { dearer: true });
   assert.equal(status, 1, stderr);
-  assert.match(text, /^\*\*Regression\*\* against 1\.0\.0-a3: /);
+  assert.match(text, /^\*\*Regression\*\* against 0\.0\.0: /);
   for (const kind of KINDS) {
     assert.deepEqual(result.measurements[0][kind].base, { valkey: 3, postgres: 2, allocated: 1000 });
     assert.deepEqual(result.measurements[0][kind].head, { valkey: 4, postgres: 2, allocated: 1500 });
