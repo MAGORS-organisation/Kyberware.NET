@@ -262,6 +262,7 @@ public sealed class LoginHintTests : IDisposable
         Assert.Equal(StatusCodes.Status202Accepted, statusCode);
         Assert.NotNull(response);
         Assert.False(response.Accepted);
+        Assert.Null(response.ExpiresAt);
         Assert.Empty(_hints.Recorded);
     }
 
@@ -319,6 +320,7 @@ public sealed class LoginHintTests : IDisposable
         Assert.Equal(StatusCodes.Status202Accepted, statusCode);
         Assert.NotNull(response);
         Assert.False(response.Accepted);
+        Assert.Null(response.ExpiresAt);
         Assert.Empty(_hints.Recorded);
     }
 
@@ -344,6 +346,7 @@ public sealed class LoginHintTests : IDisposable
         Assert.Equal(StatusCodes.Status202Accepted, statusCode);
         Assert.NotNull(response);
         Assert.False(response.Accepted);
+        Assert.Null(response.ExpiresAt);
         Assert.Empty(_hints.Recorded);
     }
 
@@ -376,6 +379,7 @@ public sealed class LoginHintTests : IDisposable
         Assert.Equal(StatusCodes.Status202Accepted, statusCode);
         Assert.NotNull(response);
         Assert.False(response.Accepted);
+        Assert.Null(response.ExpiresAt);
         Assert.Empty(_hints.Recorded);
     }
 
@@ -403,6 +407,8 @@ public sealed class LoginHintTests : IDisposable
         ClickLoginHint hint = Assert.Single(_hints.Recorded);
         Assert.Equal(clickId, hint.ClickId);
         Assert.Null(hint.LinkId);
+        Assert.Equal(Now.AddHours(_options.LoginWindowHours), response.ExpiresAt);
+        Assert.Equal(hint.ExpiresAt, response.ExpiresAt);
     }
 
     [Fact]

@@ -21,7 +21,8 @@ using Npgsql;
 namespace Kyberware.IntegrationTests.Control;
 
 /// <summary>
-/// Redeeming a claim code through <c>POST /v1/resolve</c> against a real PostgreSQL.
+/// Issuing a claim code through <c>POST /api/v1/claim-codes</c>, and redeeming it through <c>POST /v1/resolve</c>, against a
+/// real PostgreSQL.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -44,8 +45,63 @@ namespace Kyberware.IntegrationTests.Control;
 public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infrastructure)
     : KyberwareIntegrationTest(infrastructure)
 {
+    private const string ClaimCodesPath = "/api/v1/claim-codes";
+
     private const string ConsentGranted =
         "\"consent\": { \"analytics\": true, \"attribution\": true, \"ts\": \"2026-09-01T10:00:00Z\" }";
+
+    /// <summary>The route stores a code, so a key that may only read is not enough.</summary>
+    [RequiresDockerTheory]
+    [InlineData(KyberwareRoles.Viewer, new string[0], HttpStatusCode.Forbidden)]
+    [InlineData(KyberwareRoles.Editor, new string[0], HttpStatusCode.Created)]
+    [InlineData(KyberwareRoles.Owner, new[] { KyberwareScopes.LinksRead }, HttpStatusCode.Forbidden)]
+    [InlineData(KyberwareRoles.Owner, new[] { KyberwareScopes.LinksWrite }, HttpStatusCode.Created)]
+    public async Task Issue_NeedsTheRightToWriteLinks(string role, string[] scopes, HttpStatusCode expected)
+    {
+        Fixture fixture = await SeedAsync();
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, fixture.TenantId, role, Ct);
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE api_keys SET scopes = $1 WHERE role = $2", [scopes, role], Ct);
+
+        using HttpResponseMessage response = await key.PostRawAsync(
+            fixture.Client, ClaimCodesPath, $$"""{"click_id": "{{await MintClickAsync(fixture)}}"}""", Ct);
+
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal(expected == HttpStatusCode.Created ? 1L : 0L, await ClaimCodesAsync());
+    }
+
+    [RequiresDockerFact]
+    public async Task Issue_WithAnSdkKey_IsRefused()
+    {
+        // Each person can read the SDK key of an app. With it, somebody could make codes for the clicks of other people.
+        Fixture fixture = await SeedAsync();
+        string body = $$"""{"click_id": "{{await MintClickAsync(fixture)}}"}""";
+
+        using HttpResponseMessage response = await fixture.SdkKey.PostRawAsync(fixture.Client, ClaimCodesPath, body, Ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Equal(0L, await ClaimCodesAsync());
+    }
+
+    /// <summary>The body follows the rules of the management API, and not the ones of the SDK routes.</summary>
+    [RequiresDockerTheory]
+    [InlineData("""{"click_id": "click-1", "link": "1"}""", "link")]
+    [InlineData("""{"click_id": "click-1", "click_id": "click-2"}""", "click_id")]
+    [InlineData("""{"click_id": "click-1", "link_id": 1}""", "link_id")]
+    [InlineData("""{"click_id": "click-1", "link_id": "campaign"}""", "link_id")]
+    [InlineData("""{"click_id": " "}""", "click_id")]
+    [InlineData("""{"link_id": "1"}""", "click_id")]
+    public async Task Issue_WithAWrongBody_NamesTheMember(string body, string member)
+    {
+        Fixture fixture = await SeedAsync();
+
+        using HttpResponseMessage response = await fixture.ServerKey.PostRawAsync(fixture.Client, ClaimCodesPath, body, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal(member, Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        Assert.Equal(0L, await ClaimCodesAsync());
+    }
 
     [RequiresDockerFact]
     public async Task Redeem_AValidCode_CreditsTheClickAndSpendsTheCode()
@@ -461,7 +517,7 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
     {
         using HttpResponseMessage response = await fixture.ServerKey.PostRawAsync(
             fixture.Client,
-            "/v1/claim-codes",
+            ClaimCodesPath,
             string.Create(CultureInfo.InvariantCulture, $$"""{"click_id": "{{clickId}}", "link_id": "{{fixture.LinkId}}"}"""),
             Ct);
 
@@ -513,6 +569,9 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
             [installId],
             Ct);
 
+    private Task<long> ClaimCodesAsync() =>
+        Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM claim_codes", cancellationToken: Ct);
+
     /// <summary>Whether the one claim code of the test is spent.</summary>
     private Task<bool> IsSpentAsync() =>
         Sql.ScalarAsync<bool>(Database.DataSource, "SELECT consumed_at IS NOT NULL FROM claim_codes", cancellationToken: Ct);
@@ -553,7 +612,7 @@ public sealed class ClaimCodeRedemptionTests(KyberwareInfrastructureFixture infr
 
         KyberwareTestHost<KyberwareControlOptions> host = StartControl();
         ControlCredentials sdkKey = await ControlCredentials.IssueSdkKeyAsync(host, Database, tenantId, appId, Ct);
-        ControlCredentials serverKey = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, KyberwareRoles.Viewer, Ct);
+        ControlCredentials serverKey = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, KyberwareRoles.Editor, Ct);
 
         return new Fixture(host, host.CreateDirectClient(), sdkKey, serverKey, tenantId, appId, linkId, subscriptionId);
     }

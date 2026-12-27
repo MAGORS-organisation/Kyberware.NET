@@ -13,7 +13,7 @@ using Xunit;
 namespace Kyberware.UnitTests.Control;
 
 /// <summary>
-/// <c>POST /v1/claim-codes</c> stores a click identifier, so it follows the consent mode of the tenant and of the domain
+/// <c>POST /api/v1/claim-codes</c> stores a click identifier, so it follows the consent mode of the tenant and of the domain
 /// of the click. A code that this mode does not allow could never be redeemed.
 /// </summary>
 public sealed class IssueClaimCodeTests : IDisposable

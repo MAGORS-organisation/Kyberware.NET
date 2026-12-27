@@ -72,42 +72,38 @@ internal static class LinkDetailRows
     /// <summary>
     /// The rows of one version: Version, Changed, By, Note, then the values of the link at that
     /// version: Title, Target URL, Deep link path, Tags, UTM, Active, Starts, Expires, Expired URL.
+    /// A version without a snapshot has only the first four.
     /// </summary>
     /// <param name="version">The version as the server returned it.</param>
-    /// <param name="snapshot">Its values, read from the snapshot.</param>
     /// <param name="zone">The zone times are shown in.</param>
     /// <returns>The rows.</returns>
-    public static IReadOnlyList<(string Label, string? Value)> ForVersion(
-        LinkVersionSummary version,
-        VersionSnapshot snapshot,
-        TimeZoneInfo zone)
+    public static IReadOnlyList<(string Label, string? Value)> ForVersion(LinkVersionResponse version, TimeZoneInfo zone)
     {
         ArgumentNullException.ThrowIfNull(version);
-        ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(zone);
 
-        string? active = snapshot.IsActive switch
-        {
-            true => "yes",
-            false => "no",
-            null => null,
-        };
-        return
+        List<(string Label, string? Value)> rows =
         [
             ("Version", version.Version.ToString(CultureInfo.InvariantCulture)),
             ("Changed", DisplayFormat.Timestamp(version.ChangedAt, zone)),
             ("By", version.ChangedBy?.ToString("D", CultureInfo.InvariantCulture)),
             ("Note", Text(version.ChangeNote)),
-            ("Title", Text(snapshot.Title)),
-            ("Target URL", Text(snapshot.TargetUrl)),
-            ("Deep link path", Text(snapshot.DeeplinkPath)),
-            ("Tags", Tags(snapshot.Tags)),
-            ("UTM", Utm(snapshot.Utm)),
-            ("Active", active),
-            ("Starts", DisplayFormat.Timestamp(snapshot.StartsAt, zone)),
-            ("Expires", DisplayFormat.Timestamp(snapshot.ExpiresAt, zone)),
-            ("Expired URL", Text(snapshot.ExpiredUrl)),
         ];
+
+        if (version.Snapshot is { } link)
+        {
+            rows.Add(("Title", Text(link.Title)));
+            rows.Add(("Target URL", Text(link.TargetUrl)));
+            rows.Add(("Deep link path", Text(link.DeeplinkPath)));
+            rows.Add(("Tags", Tags(link.Tags)));
+            rows.Add(("UTM", Utm(link.Utm)));
+            rows.Add(("Active", link.IsActive ? "yes" : "no"));
+            rows.Add(("Starts", DisplayFormat.Timestamp(link.StartsAt, zone)));
+            rows.Add(("Expires", DisplayFormat.Timestamp(link.ExpiresAt, zone)));
+            rows.Add(("Expired URL", Text(link.ExpiredUrl)));
+        }
+
+        return rows;
     }
 
     /// <summary>A text value; an empty or blank one counts as absent.</summary>

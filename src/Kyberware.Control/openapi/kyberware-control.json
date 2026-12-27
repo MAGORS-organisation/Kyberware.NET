@@ -571,7 +571,7 @@
           "Links"
         ],
         "summary": "Reads the revisions of a link, newest first.",
-        "description": "The stored snapshot is returned as it was written rather than re-projected into the current\r\nresponse shape. A history that silently changes shape when the API does is not a history, and\r\nthe question after an incident is what this link was serving at that moment — including the\r\nfields the current version no longer has.",
+        "description": "Each version has the whole link as it was, so nobody has to replay a chain of changes after an incident. The\r\nsnapshot has the members of `GET /api/v1/links/{id}`, also for a version that an earlier release stored.\r\nThus a client can send a value of it back, for example the routing rules from before a mistake. The host and the\r\ntwo URLs with it are the ones of today. A version whose stored values cannot be read has no snapshot.",
         "operationId": "ListLinkVersions",
         "parameters": [
           {
@@ -610,7 +610,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PagedResponseOfLinkVersionSummary"
+                  "$ref": "#/components/schemas/PagedResponseOfLinkVersionResponse"
                 }
               }
             }
@@ -649,133 +649,13 @@
       }
     },
     "/api/v1/links/{id}/simulate": {
-      "get": {
-        "tags": [
-          "Links"
-        ],
-        "summary": "Answers what a given client would get, without generating a click.",
-        "description": "Runs the same routing engine the edge runs and returns the decision together with a line per rule saying why it matched or why it lost. Nothing is written: no click event, no attribution.",
-        "operationId": "SimulateLink",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ua",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "platform",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "country",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "region",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "language",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "os_version",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "app_version",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "channel",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "at",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "click_id",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SimulateResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
       "post": {
         "tags": [
           "Links"
         ],
-        "summary": "The rule simulator, with the client described in the request body.",
-        "operationId": "SimulateLinkFromBody",
+        "summary": "Answers what a given client would get, without generating a click.",
+        "description": "Runs the same routing engine the edge runs and returns the decision together with a step per rule that says why it matched or why it lost. Nothing is written: no click event, no attribution.",
+        "operationId": "SimulateLink",
         "parameters": [
           {
             "name": "id",
@@ -803,6 +683,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SimulateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -3778,98 +3668,6 @@
         }
       }
     },
-    "/v1/claim-codes": {
-      "post": {
-        "tags": [
-          "SDK"
-        ],
-        "summary": "Exchanges a click identifier for a claim code, for a page of your own server.",
-        "description": "For a server that shows the code on a page of its own; the edge issues the codes of its interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave the attribution consent. It is exchanged for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else. The code belongs to the link of the stored click; link_id counts only while the click is not stored. Without the consent mode full, of the tenant and of the domain of the link, the answer is a 400 with the reason consent_mode. When no link is found, the strictest consent mode among the domains of the tenant decides. The edge stores a click shortly after the redirect, normally in less than a second. If your domains have different consent modes, send link_id, or call the route again after a second.",
-        "operationId": "IssueClaimCode",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IssueClaimCodeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClaimCodeResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Payload Too Large",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too Many Requests",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service Unavailable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/login-hints": {
       "post": {
         "tags": [
@@ -3941,6 +3739,108 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/claim-codes": {
+      "post": {
+        "tags": [
+          "Claim codes"
+        ],
+        "summary": "Exchanges a click identifier for a claim code, for a page of your own server.",
+        "description": "For a server that shows the code on a page of its own; the edge issues the codes of its interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave the attribution consent. It is exchanged for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else. Thus the route has no Idempotency-Key: a repeated request gives a new code. The code belongs to the link of the stored click; link_id counts only while the click is not stored. Without the consent mode full, of the tenant and of the domain of the link, the answer is a 400 with the reason consent_mode. When no link is found, the strictest consent mode among the domains of the tenant decides. The edge stores a click shortly after the redirect, normally in less than a second. If your domains have different consent modes, send link_id, or call the route again after a second.",
+        "operationId": "IssueClaimCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueClaimCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimCodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6445,9 +6345,9 @@
             "description": "Link the click belongs to, as a string because the value is a 64 bit identifier. It\r\n    counts only while the click is not stored: a stored click knows its link."
           }
         },
-        "description": "Body of `POST /v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
+        "additionalProperties": false,
+        "description": "Body of `POST /api/v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
       },
-      "JsonElement": { },
       "JsonWebKey": {
         "required": [
           "kid",
@@ -6694,17 +6594,16 @@
         },
         "description": "Representation of a link returned by the control plane."
       },
-      "LinkVersionSummary": {
+      "LinkVersionResponse": {
         "required": [
           "version",
-          "changed_at",
-          "snapshot"
+          "changed_at"
         ],
         "type": "object",
         "properties": {
           "version": {
             "type": "integer",
-            "description": "Revision number.",
+            "description": "Version number.",
             "format": "int32"
           },
           "changed_by": {
@@ -6712,7 +6611,7 @@
               "null",
               "string"
             ],
-            "description": "Operator who made the change.",
+            "description": "Who made the change.",
             "format": "uuid"
           },
           "changed_at": {
@@ -6728,11 +6627,18 @@
             "description": "Note supplied with the change."
           },
           "snapshot": {
-            "description": "The stored link document, exactly as it was written.",
-            "$ref": "#/components/schemas/JsonElement"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The link as it was at this version, with the members of `GET /api/v1/links/{id}`. Absent when the control\r\nplane cannot read what is stored.",
+                "$ref": "#/components/schemas/LinkResponse"
+              }
+            ]
           }
         },
-        "description": "One historical revision of a link, as stored."
+        "description": "One historical version of a link."
       },
       "LoginHintRequestDto": {
         "required": [
@@ -6781,8 +6687,7 @@
       },
       "LoginHintResponseDto": {
         "required": [
-          "accepted",
-          "expires_at"
+          "accepted"
         ],
         "type": "object",
         "properties": {
@@ -6791,8 +6696,11 @@
             "description": "Whether consent permitted storing the hint for S2 attribution."
           },
           "expires_at": {
-            "type": "string",
-            "description": "Expiry instant in UTC (or current timestamp when declined by consent).",
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "When the hint stops to count, in UTC. Absent when `accepted` is `false`.",
             "format": "date-time"
           }
         },
@@ -7032,7 +6940,7 @@
         },
         "description": "A page of results plus the cursor needed to fetch the next one."
       },
-      "PagedResponseOfLinkVersionSummary": {
+      "PagedResponseOfLinkVersionResponse": {
         "required": [
           "items"
         ],
@@ -7041,7 +6949,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LinkVersionSummary"
+              "$ref": "#/components/schemas/LinkVersionResponse"
             },
             "description": "The items on this page."
           },
@@ -7759,19 +7667,21 @@
           }
         },
         "additionalProperties": false,
-        "description": "Query for `GET /api/v1/links/{id}/simulate`. Answers \"what happens for an iPhone 15 on\r\niOS 18 in Slovakia, opened from Instagram\" without generating a click event."
+        "description": "Body of `POST /api/v1/links/{id}/simulate`. Answers \"what happens for an iPhone 15 on\r\niOS 18 in Slovakia, opened from Instagram\" without generating a click event."
       },
       "SimulateResponse": {
         "required": [
-          "matched_rule_id",
           "decision",
           "consent_mode"
         ],
         "type": "object",
         "properties": {
           "matched_rule_id": {
-            "type": "string",
-            "description": "Identifier of the rule that won."
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The identifier of the rule that decides. Absent when no rule matched."
           },
           "decision": {
             "type": "string",
@@ -7820,12 +7730,48 @@
           "trace": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/SimulationStep"
             },
-            "description": "Per rule explanation in evaluation order, so a marketer can see why rule 2 lost."
+            "description": "One item for each routing rule, in their order, so a marketer can see why rule 2 lost. Empty for a link without rules."
           }
         },
         "description": "Outcome of a rule simulation, including why each rule did or did not match."
+      },
+      "SimulationStep": {
+        "required": [
+          "rule_number",
+          "rule_id",
+          "result",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "rule_number": {
+            "type": "integer",
+            "description": "The place of the rule in `routing_rules`. The first rule has the number 1.",
+            "format": "int32"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "The `id` of the rule."
+          },
+          "result": {
+            "type": "string",
+            "description": "`matched`, `not_matched` or `not_evaluated`. Only one rule can match."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the rule has this result. `matched`: `conditions_met` or `default_rule`. `not_matched`: the\r\nfirst member of `when` that does not agree with the client, for example `platform` or `os_version`, or\r\n`no_action` for a rule without an action. `not_evaluated`: `earlier_rule_matched`. A later release\r\ncan have more values."
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The reason as an English sentence for a person. The text can change in each release. Absent when it would say\r\nnothing more than `reason`."
+          }
+        },
+        "description": "What a simulation did with one routing rule: an item of `trace`."
       },
       "TenantResponse": {
         "required": [
@@ -8665,6 +8611,9 @@
     },
     {
       "name": "Campaigns"
+    },
+    {
+      "name": "Claim codes"
     },
     {
       "name": "Domains"

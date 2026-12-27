@@ -14,7 +14,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Kyberware.IntegrationTests.Control;
 
 /// <summary>
-/// What the SDK routes and <c>POST /v1/claim-codes</c> leave in a real PostgreSQL in each consent mode.
+/// What the SDK routes and <c>POST /api/v1/claim-codes</c> leave in a real PostgreSQL in each consent mode.
 /// </summary>
 /// <remarks>
 /// The unit suite covers the decisions. Here the point is that no table has a row, whichever component writes it, that
@@ -241,15 +241,15 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
         return clickId;
     }
 
-    /// <summary>Asks for a claim code as a server of the tenant does, with the weakest role.</summary>
+    /// <summary>Asks for a claim code as a server of the tenant does, with the weakest role that may.</summary>
     private async Task<(HttpStatusCode Status, JsonElement Body)> IssueClaimCodeAsync(Fixture fixture, string clickId, long? linkId)
     {
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(
-            fixture.Host, Database, fixture.TenantId, KyberwareRoles.Viewer, Ct);
+            fixture.Host, Database, fixture.TenantId, KyberwareRoles.Editor, Ct);
         string link = linkId is { } named ? string.Create(CultureInfo.InvariantCulture, $"\"{named}\"") : "null";
         using HttpClient client = fixture.Host.CreateDirectClient();
         using HttpResponseMessage response = await key.PostRawAsync(
-            client, "/v1/claim-codes", $$"""{"click_id": "{{clickId}}", "link_id": {{link}}}""", Ct);
+            client, "/api/v1/claim-codes", $$"""{"click_id": "{{clickId}}", "link_id": {{link}}}""", Ct);
         using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
 
         return (response.StatusCode, document.RootElement.Clone());

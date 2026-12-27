@@ -277,4 +277,15 @@ describe('api client', () => {
       window.history.replaceState({}, '', originalUrl);
     }
   });
+
+  it('recordLoginHint gives no expiry when the engine refuses the hint', async () => {
+    // For example, the consent mode of the tenant does not permit it. The answer has only this member.
+    const { fetch, calls } = createFetchMock(() => jsonResponse(202, { accepted: false }));
+    const kyberware = createKyberware({ endpoint: 'https://links.example.sk', sdkKey: SDK_KEY, fetchImpl: fetch });
+    kyberware.setConsent({ attribution: true });
+    const refused = await kyberware.recordLoginHint({ loginKey: 'usr_1', clickId: 'clk_123' });
+    expect(calls).toHaveLength(1);
+    expect(refused).toStrictEqual({ accepted: false, expiresAt: undefined });
+    kyberware.destroy();
+  });
 });

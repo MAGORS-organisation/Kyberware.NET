@@ -321,5 +321,6 @@ export interface LoginHintOptions {
 /** Result of `recordLoginHint`. */
 export interface LoginHintResult {
   readonly accepted: boolean;
+  /** When the hint stops to count, as an ISO 8601 time. Absent when `accepted` is `false`. */
   readonly expiresAt?: string;
 }
