@@ -39,6 +39,7 @@ public sealed class RefusalContractTests(ControlApiFactory host) : IClassFixture
     [InlineData("PUT", "/api/v1/tenants/me", "GET, PATCH")]
     [InlineData("GET", "/abuse-reports", "POST")]
     [InlineData("GET", "/v1/resolve", "POST")]
+    [InlineData("GET", "/api/v1/links/1/simulate", "POST")]
     public async Task AWrongMethod_IsNotAllowed_AndTheAnswerHasTheCorrectOnes(string method, string path, string allowed)
     {
         using HttpResponseMessage response = await SendAsync(method, path);

@@ -176,58 +176,6 @@ public static class LinkEndpointExtensions
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
-        links.MapGet(
-                "/{id}/simulate",
-                static (
-                    string id,
-                    [FromQuery(Name = "ua")] string? userAgent,
-                    [FromQuery(Name = "platform")] string? platform,
-                    [FromQuery(Name = "country")] string? country,
-                    [FromQuery(Name = "region")] string? region,
-                    [FromQuery(Name = "language")] string? language,
-                    [FromQuery(Name = "os_version")] string? osVersion,
-                    [FromQuery(Name = "app_version")] string? appVersion,
-                    [FromQuery(Name = "channel")] string? channel,
-                    [FromQuery(Name = "at")] DateTimeOffset? at,
-                    [FromQuery(Name = "click_id")] string? clickId,
-                    LinkRepository linkStore,
-                    DomainRepository domainStore,
-                    IRoutingEngine engine,
-                    [FromServices] IClientClassifier? classifier,
-                    TimeProvider timeProvider,
-                    CancellationToken cancellationToken) => SimulateLink.HandleAsync(
-                        id,
-                        new SimulateRequest
-                        {
-                            UserAgent = userAgent,
-                            Platform = platform,
-                            Country = country,
-                            Region = region,
-                            Language = language,
-                            OsVersion = osVersion,
-                            AppVersion = appVersion,
-                            Channel = channel,
-                            At = at,
-                            ClickId = clickId,
-                        },
-                        linkStore,
-                        domainStore,
-                        engine,
-                        classifier,
-                        timeProvider,
-                        cancellationToken))
-            .RequireAuthorization(KyberwarePolicies.LinksRead)
-            .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
-            .WithName("SimulateLink")
-            .WithSummary("Answers what a given client would get, without generating a click.")
-            .WithDescription(
-                "Runs the same routing engine the edge runs and returns the decision together with a "
-                + "line per rule saying why it matched or why it lost. Nothing is written: no click "
-                + "event, no attribution.")
-            .Produces<SimulateResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound);
-
         links.MapPost(
                 "/{id}/simulate",
                 static (
@@ -249,9 +197,14 @@ public static class LinkEndpointExtensions
                         cancellationToken))
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
-            .WithName("SimulateLinkFromBody")
-            .WithSummary("The rule simulator, with the client described in the request body.")
+            .WithName("SimulateLink")
+            .WithSummary("Answers what a given client would get, without generating a click.")
+            .WithDescription(
+                "Runs the same routing engine the edge runs and returns the decision together with a "
+                + "line per rule saying why it matched or why it lost. Nothing is written: no click "
+                + "event, no attribution.")
             .Produces<SimulateResponse>()
+            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }

@@ -244,31 +244,17 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         using HttpClient client = fixture.Host.CreateDirectClient();
         long id = await CreateRoutedLinkAsync(fixture, client, "routed");
 
-        using HttpResponseMessage ios = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=ios&country=sk", Ct);
-        Assert.Equal(HttpStatusCode.OK, ios.StatusCode);
-        using JsonDocument iosAnswer = JsonDocument.Parse(await ios.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("ios-store", iosAnswer.RootElement.GetProperty("matched_rule_id").GetString());
-        Assert.Equal("store_ios", iosAnswer.RootElement.GetProperty("decision").GetString());
-        Assert.StartsWith("https://example.com/store", iosAnswer.RootElement.GetProperty("store_url").GetString(), StringComparison.Ordinal);
-        Assert.Equal("aggregate_only", iosAnswer.RootElement.GetProperty("consent_mode").GetString());
-        Assert.True(iosAnswer.RootElement.GetProperty("trace").GetArrayLength() > 0, "the simulator explains its decision");
+        JsonElement ios = await SimulateAsync(fixture, client, id, """{"platform": "ios", "country": "sk"}""");
+        Assert.Equal("ios-store", ios.GetProperty("matched_rule_id").GetString());
+        Assert.Equal("store_ios", ios.GetProperty("decision").GetString());
+        Assert.StartsWith("https://example.com/store", ios.GetProperty("store_url").GetString(), StringComparison.Ordinal);
+        Assert.Equal("aggregate_only", ios.GetProperty("consent_mode").GetString());
+        Assert.True(ios.GetProperty("trace").GetArrayLength() > 0, "the simulator explains its decision");
 
-        using HttpResponseMessage android = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=android", Ct);
-        Assert.Equal(HttpStatusCode.OK, android.StatusCode);
-        using JsonDocument androidAnswer = JsonDocument.Parse(await android.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("default", androidAnswer.RootElement.GetProperty("matched_rule_id").GetString());
-        Assert.Equal("web", androidAnswer.RootElement.GetProperty("decision").GetString());
-        Assert.StartsWith(SafeTarget, androidAnswer.RootElement.GetProperty("url").GetString(), StringComparison.Ordinal);
-
-        // The same question asked with a body instead of a query string gets the same answer.
-        using HttpResponseMessage posted = await fixture.Key.PostRawAsync(
-            client,
-            LinkPath(id) + "/simulate",
-            """{"platform": "ios", "language": "SK"}""",
-            Ct);
-        Assert.Equal(HttpStatusCode.OK, posted.StatusCode);
-        using JsonDocument postedAnswer = JsonDocument.Parse(await posted.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("ios-store", postedAnswer.RootElement.GetProperty("matched_rule_id").GetString());
+        JsonElement android = await SimulateAsync(fixture, client, id, """{"platform": "android"}""");
+        Assert.Equal("default", android.GetProperty("matched_rule_id").GetString());
+        Assert.Equal("web", android.GetProperty("decision").GetString());
+        Assert.StartsWith(SafeTarget, android.GetProperty("url").GetString(), StringComparison.Ordinal);
 
         // A simulation is a question, not a visit.
         Assert.Equal(
@@ -284,23 +270,18 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         using HttpClient client = fixture.Host.CreateDirectClient();
         long id = await CreateRoutedLinkAsync(fixture, client, "named");
 
-        using HttpResponseMessage asked = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=iphone&channel=tiktok", Ct);
-        using HttpResponseMessage posted = await fixture.Key.PostRawAsync(
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
             client, LinkPath(id) + "/simulate", """{"platform": "iphone", "channel": "tiktok"}""", Ct);
 
-        foreach (HttpResponseMessage response in (HttpResponseMessage[])[asked, posted])
-        {
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
-            Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
-            JsonElement errors = problem.RootElement.GetProperty("errors");
-            Assert.Contains("ios", errors.GetProperty("platform")[0].GetString(), StringComparison.Ordinal);
-            Assert.Contains("in_app_tiktok", errors.GetProperty("channel")[0].GetString(), StringComparison.Ordinal);
-        }
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+        JsonElement errors = problem.RootElement.GetProperty("errors");
+        Assert.Contains("ios", errors.GetProperty("platform")[0].GetString(), StringComparison.Ordinal);
+        Assert.Contains("in_app_tiktok", errors.GetProperty("channel")[0].GetString(), StringComparison.Ordinal);
 
         // "unknown" is a name too: a rule can ask for a client that nobody could recognise.
-        using HttpResponseMessage unknown = await fixture.Key.GetAsync(client, LinkPath(id) + "/simulate?platform=unknown&channel=IN_APP_FB", Ct);
-        Assert.Equal(HttpStatusCode.OK, unknown.StatusCode);
+        _ = await SimulateAsync(fixture, client, id, """{"platform": "unknown", "channel": "IN_APP_FB"}""");
     }
 
     [RequiresDockerFact]
@@ -314,17 +295,15 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         ControlCredentials viewer = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, fixture.TenantId, "viewer", Ct);
         using HttpClient client = fixture.Host.CreateDirectClient();
 
-        using HttpResponseMessage foreign = await fixture.Key.GetAsync(client, LinkPath(theirs) + "/simulate?platform=ios", Ct);
-        using HttpResponseMessage unknown = await fixture.Key.GetAsync(client, LinkPath(mine + 1_000_000) + "/simulate", Ct);
-        using HttpResponseMessage nonsense = await fixture.Key.GetAsync(client, "/api/v1/links/not-a-number/simulate", Ct);
-        using HttpResponseMessage asViewer = await viewer.GetAsync(client, LinkPath(mine) + "/simulate?platform=desktop", Ct);
+        foreach (string path in (string[])[LinkPath(theirs), LinkPath(mine + 1_000_000), "/api/v1/links/not-a-number"])
+        {
+            using HttpResponseMessage response = await fixture.Key.PostRawAsync(client, path + "/simulate", """{"platform": "ios"}""", Ct);
 
-        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, nonsense.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, asViewer.StatusCode);
-        using JsonDocument answer = JsonDocument.Parse(await asViewer.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("web", answer.RootElement.GetProperty("decision").GetString());
+            Assert.Equal((path, HttpStatusCode.NotFound), (path, response.StatusCode));
+        }
+
+        JsonElement answer = await SimulateAsync(fixture with { Key = viewer }, client, mine, """{"platform": "desktop"}""");
+        Assert.Equal("web", answer.GetProperty("decision").GetString());
     }
 
     [RequiresDockerFact]
@@ -506,6 +485,17 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
 
     private static string LinkPath(long id) =>
         string.Create(CultureInfo.InvariantCulture, $"/api/v1/links/{id}");
+
+    /// <summary>Asks where a short link sends a client.</summary>
+    private static async Task<JsonElement> SimulateAsync(Fixture fixture, HttpClient client, long id, string body)
+    {
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(client, LinkPath(id) + "/simulate", body, Ct);
+        string text = await response.Content.ReadAsStringAsync(Ct);
+        Assert.True(response.StatusCode == HttpStatusCode.OK, text);
+        using JsonDocument document = JsonDocument.Parse(text);
+
+        return document.RootElement.Clone();
+    }
 
     private static string Row(string reference, Guid domainId, string? extraMembers)
     {

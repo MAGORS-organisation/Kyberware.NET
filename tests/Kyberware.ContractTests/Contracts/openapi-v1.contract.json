@@ -2625,126 +2625,8 @@
         }
       }
     },
-    "GET /api/v1/links/{id}/simulate": {
-      "operationId": "SimulateLink",
-      "parameters": {
-        "app_version@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "at@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "date-time"
-          }
-        },
-        "channel@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "click_id@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "country@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "id@path": {
-          "required": true,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "language@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "os_version@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "platform@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "region@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "ua@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        }
-      },
-      "requestBody": null,
-      "responses": {
-        "200": {
-          "content": {
-            "application/json": {
-              "$ref": "#/components/schemas/SimulateResponse"
-            }
-          }
-        },
-        "401": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "404": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
     "POST /api/v1/links/{id}/simulate": {
-      "operationId": "SimulateLinkFromBody",
+      "operationId": "SimulateLink",
       "parameters": {
         "id@path": {
           "required": true,
@@ -2768,6 +2650,13 @@
           "content": {
             "application/json": {
               "$ref": "#/components/schemas/SimulateResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
             }
           }
         },

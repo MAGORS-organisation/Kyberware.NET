@@ -944,133 +944,13 @@
       }
     },
     "/api/v1/links/{id}/simulate": {
-      "get": {
+      "post": {
         "tags": [
           "Links"
         ],
         "summary": "Answers what a given client would get, without generating a click.",
         "description": "Runs the same routing engine the edge runs and returns the decision together with a line per rule saying why it matched or why it lost. Nothing is written: no click event, no attribution.",
         "operationId": "SimulateLink",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "ua",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "platform",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "country",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "region",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "language",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "os_version",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "app_version",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "channel",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "at",
-            "in": "query",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "click_id",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SimulateResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      },
-      "post": {
-        "tags": [
-          "Links"
-        ],
-        "summary": "The rule simulator, with the client described in the request body.",
-        "operationId": "SimulateLinkFromBody",
         "parameters": [
           {
             "name": "id",
@@ -1098,6 +978,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SimulateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
                 }
               }
             }
@@ -7858,7 +7748,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Query for `GET /api/v1/links/{id}/simulate`. Answers \"what happens for an iPhone 15 on\r\niOS 18 in Slovakia, opened from Instagram\" without generating a click event."
+        "description": "Body of `POST /api/v1/links/{id}/simulate`. Answers \"what happens for an iPhone 15 on\r\niOS 18 in Slovakia, opened from Instagram\" without generating a click event."
       },
       "SimulateResponse": {
         "required": [

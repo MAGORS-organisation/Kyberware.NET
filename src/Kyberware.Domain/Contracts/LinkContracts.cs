@@ -231,7 +231,7 @@ public sealed record BulkLinkResult
 }
 
 /// <summary>
-/// Query for <c>GET /api/v1/links/{id}/simulate</c>. Answers "what happens for an iPhone 15 on
+/// Body of <c>POST /api/v1/links/{id}/simulate</c>. Answers "what happens for an iPhone 15 on
 /// iOS 18 in Slovakia, opened from Instagram" without generating a click event.
 /// </summary>
 public sealed record SimulateRequest
