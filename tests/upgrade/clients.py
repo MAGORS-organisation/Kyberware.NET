@@ -82,8 +82,9 @@ class Clients:
             "KYBERWARE_CONFIG_DIR": str(on.work / "cli"),
             "SSL_CERT_FILE": str(on.work / "ca.crt"),
             "NO_COLOR": "1",
-            # Caddy offers HTTP/3 in each answer. The client then listens for changes of the network, and it can hang at its own
-            # end when a container starts or stops at this moment (issue #69, in each release). Without HTTP/3, it does not listen.
+            # Caddy offers HTTP/3 in each answer. A client of 1.0.0-a1 to 1.0.0-a3 then listens for changes of the network, and it
+            # can hang at its own end when a container starts or stops at this moment (issue #69). Without HTTP/3, it does not
+            # listen.
             "DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT": "false",
         }
         try:
