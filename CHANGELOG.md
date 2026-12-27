@@ -47,7 +47,27 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Proxy in front of the control plane:** if your proxy removes answer headers that it does not know, let
   `Kyberware-Api-Version` pass. The CLI client needs this header.
 
-<!-- api-resources -->
+- **`null` in a `PATCH` of the management API:** `null` clears a member now. Before, it changed nothing. If a client of
+  yours sends `null` for a member that must not change, leave the member out. Look at `consent_mode_override` of a
+  domain first: `null` removes the stricter consent mode of the domain, and then the consent mode of the tenant
+  applies.
+- **Routes and members of the management API:** change each client of yours that uses one of these. The section Changed
+  has the details.
+  - `/api/v1/links/templates` is now `/api/v1/campaigns`. A `PATCH` does not clear the members that it leaves out
+    anymore. To clear a member, send `null`.
+  - `GET /api/v1/analytics/clicks` and `GET /api/v1/analytics/installs` are now `GET /api/v1/analytics/timeseries`. The
+    parameters and the answer are the same.
+  - In the answer of `GET /api/v1/analytics/breakdown`, read `values` in place of `value`. Send the dimension
+    `ab_bucket` in place of `ab_variant`, also to `GET /api/v1/analytics/export`.
+  - `GET /api/v1/links/{id}/simulate` is removed. Send `POST`, and send the browser in `user_agent`, not in `ua`. In
+    the answer, `trace` has a new form, and `matched_rule_id` is absent when no rule matched.
+  - `snapshot` in the answer of `GET /api/v1/links/{id}/versions` has a new form.
+  - `min_app_version` of an application is removed. A request with this member gets HTTP `400`.
+- **Claim codes on your own server:** the route is now `POST /api/v1/claim-codes`. The API key needs the role `editor`,
+  `admin`, or `owner`. If the key has scopes, give it `links:write` and `links:read`: `1.0.0-a3` needs the second one,
+  so this key works with both releases. Make the key before the upgrade, and change the path during the upgrade. If
+  your proxy does not send `/api` to the control plane on the host that your server calls, use the host of the control
+  plane.
 
 <!-- api-contract -->
 
@@ -123,7 +143,14 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Removed configuration keys:** delete the six keys that the section Removed names. They have no effect
   anymore.
 
-<!-- api-resources -->
+- **Scripts with the CLI client:** remove the option `--min-version` of `apps add` and `apps edit`, and write the
+  dimension `ab-bucket` in place of `ab-variant`. Check the scripts that read the output of `links test`,
+  `links versions`, `stats breakdown`, or `stats summary`. The section Changed has the new forms.
+- **Scripts that read an export:** the CSV and Parquet files of a breakdown have the column `values` in place of
+  `value`. The archive of `kyberware export` has the layout `2.0` (see "archive of a tenant" in the section Changed).
+- **Tools that read the audit log:** new entries of campaigns have the actions `campaign.created`, `campaign.updated`,
+  and `campaign.deleted`, and the subject type `campaign`. The stored entries keep the old names, for example
+  `template.created`.
 
 <!-- api-contract -->
 
@@ -170,7 +197,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `GET /api/v1/links?domain_id=…` with the short links of all domains. The CLI client `1.0.0-b1` notices this
   and stops.
 
-<!-- api-resources -->
+- **Campaigns, applications, and versions:** the database needs no step. `1.0.0-a3` can read each campaign and each
+  version of a short link, and the applications still have their old `min_app_version`. For `1.0.0-a3`, `null` in a
+  `PATCH` means "no change" again.
+- **Claim codes on your own server:** also go back to the path `POST /v1/claim-codes`. A key with scopes needs
+  `links:read` there.
 
 <!-- api-contract -->
 
@@ -206,7 +237,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **CLI client (`kyberware`):** `domains history` has the option `--limit`, for up to 5,000 results.
 - **SDKs, problem codes:** the lists of the three SDKs have `payload-too-large` and `internal-error`.
 
-<!-- api-resources -->
+- **CLI client (`kyberware`), `links edit`:** `--starts-at ""`, `--expires-at ""`, and `--template ""` remove the value
+  from a short link.
 
 <!-- api-contract -->
 
@@ -267,15 +299,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - a time of a report outside the years 1970 to 9998;
   - an unknown `platform` or `channel` of a simulation. Before, it was the same as `unknown`;
   - a value in a routing rule that is not exactly one of its names, for example `"action": 0`, `"action": "Web"`,
-    or `"action": "AppOrStore"`. Send `web` or `app_or_store`. The rules of the short links in the archive of a
-    tenant, and in a `snapshot` from `1.0.0-a3`, have the old spelling. Correct it before you send such a rule;
+    or `"action": "AppOrStore"`. Send `web` or `app_or_store`. The archive of a tenant and a `snapshot` have these names
+    now, also for older data. If you saved one of them from `1.0.0-a3` or an earlier release, correct the spelling
+    before you send such a rule;
   - an empty `Idempotency-Key`. Before, the control plane ignored it, so a repetition was not safe. A bulk import
     also refuses a key with more than 255 characters now, as each other route does. Send a shorter key;
   - `null` for `scopes` of a new API key, because a key without scopes can do all that its role permits;
-  - `null` for `target_url` of a new short link that has routing rules or a template. Send an empty text;
-  - `null` for a UTM parameter, and `null` in a list of a template, for example in `tags`. Before, the control
-    plane stored it, and each answer had it too. An answer omits a UTM parameter, a tag, or a rule that is stored
-    so, also an answer to an SDK. The target URL had an empty parameter before, and now it has none.
+  - `null` for `target_url` of a new short link that has routing rules or a campaign. Send an empty text;
+  - `null` for a UTM parameter, and `null` in a list of a campaign, for example in `tags`. Before, the control plane
+    stored it, and each answer had it too. An answer omits a UTM parameter, a tag, or a rule that is stored so, also an
+    answer to an SDK. The target URL had an empty parameter before, and now it has none.
 - **Control plane (`kyberware-control`), errors:** each cause has one problem type
   (`https://kyberware.net/problems/…`):
   - HTTP `401` is `unauthorized`, and `403` is `forbidden`. A body or a parameter that the control plane cannot
@@ -310,9 +343,64 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     ends with exit code `5`. `--dry-run` finds these rows before the import. A CSV file needs no change.
   - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
     client, or that does not have the operation, gives exit code `1`.
-  - The form of the output with `--json` does not change.
+  - The form of the output with `--json` changes only for `links test`, `links versions`, `stats breakdown`, and
+    `stats summary` (see below).
 
-<!-- api-resources -->
+- **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
+  member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.
+  - You can now clear `starts_at`, `expires_at`, and `campaign_id` of a short link.
+  - A member that must have a value refuses `null` with HTTP `400`: `target_url` and `is_active` of a short link,
+    `is_default` and `is_active` of a domain, `name`, `consent_mode`, and `status` of a tenant, `name` of a campaign,
+    and `team_id` of an iOS application.
+  - `null` for `routing_rules` of a short link leaves only the default rule to `target_url`.
+  - An empty text still clears a text.
+  - The audit entry `link.updated` also names the members that the request cleared.
+- **Management API, campaigns:** the routes are `/api/v1/campaigns`, because a short link has a `campaign_id`. Before,
+  they were `/api/v1/links/templates`. `PATCH` changes only the members in the body. Before, it replaced the full
+  campaign. An empty `target_url` or `deeplink_path` is the same as an absent one.
+- **Management API, claim codes:** `POST /api/v1/claim-codes` replaces `POST /v1/claim-codes`. It needs the role
+  `editor` or higher, and `links:write` if the key has scopes. Before, the role `viewer` and `links:read` were enough,
+  although the route stores a code. An unknown member in the body gets HTTP `400`. Now all routes below `/v1` are for
+  an SDK key.
+- **Management API, simulation of a short link:** `trace` has one object for each routing rule, with `rule_number`,
+  `rule_id`, `result` (`matched`, `not_matched`, or `not_evaluated`), and `reason`. For a rule that did not match,
+  `reason` is the name of the member in `when`, for example `platform`. `detail` is an English sentence for a person.
+  It can change in each release, so use `reason` in a program. Before, `trace` was a list of sentences.
+  `matched_rule_id` is absent when no rule matched. Before, it was an empty text.
+- **Management API, versions of a short link:** `snapshot` has the members of `GET /api/v1/links/{id}`, also for a
+  version that an earlier release stored. Thus a client can send the values of a version back, for example its routing
+  rules. Before, `id` was a number, `routing_rules`, `utm`, and `og_meta` were texts that held JSON, and some values
+  had a spelling that the API refuses, for example `AppOrStore`. `snapshot` is absent when the control plane cannot
+  read what is stored. Before, it was an empty object.
+- **Management API, time series:** `GET /api/v1/analytics/timeseries` replaces `GET /api/v1/analytics/clicks` and
+  `GET /api/v1/analytics/installs`, which gave the same answer. The answer does not change.
+- **Management API, A/B buckets:** the dimension `ab_bucket` replaces `ab_variant`, because its keys are the numbers of
+  the buckets and not the names of the variants. The keys do not change.
+- **Management API, amounts in a breakdown:** `values` replaces `value`. It has one amount for each currency, for
+  example `[{"currency":"EUR","value":120.5000},{"value":3.0000}]`. Before, `value` added the amounts of different
+  currencies. The values that an app sent without a currency code of three letters are in an amount without `currency`.
+  The CSV export has the column `values` with one text, for example `EUR=120.5000;unknown=3.0000`. The Parquet export
+  has a list of amounts.
+- **Management API, archive of a tenant (`GET /api/v1/exports/tenant`, `kyberware export`):** the layout is `2.0`, and
+  `schema_version` in `manifest.json` has this number.
+  - `campaigns.ndjson` has a member for each value of a campaign: `target_url`, `deeplink_path`, `routing_rules`,
+    `og_meta`, `utm`, and `tags`. Before, `utm` had all of them.
+  - The routing rules have the names of the API, for example `app_or_store`. You can send them back to the API without
+    a change.
+  - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
+- **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
+  Before, it had the current time. The SDKs need no change.
+- **CLI client (`kyberware`), `links templates edit`:** the command sends only the values that you name. Before, it
+  sent the full template and could undo a change that somebody else made at the same time. The names of the commands do
+  not change.
+- **CLI client (`kyberware`), `links test` and `links versions`:** with `--json` and `--output yaml`, `trace` and
+  `snapshot` have the new forms of the API. `links test --output csv` has the new column `detail`. `result` is
+  `matched`, `not_matched`, or `not_evaluated` (before: `no_match` and `skipped`), and `reason` has the value of the
+  API. The A/B variant is only in the table and in the output with `--json` and `--output yaml`.
+- **CLI client (`kyberware`), `stats`:** `stats breakdown` shows the conversion values for each currency. With `--json`
+  and `--output yaml`, each row of `stats breakdown` and each channel of `stats summary` has the list `values` in place
+  of `value`. The CSV output of `stats breakdown` has the column `values`, as the export of the control plane. The
+  dimension `ab-bucket` replaces `ab-variant`.
 
 <!-- api-contract -->
 
@@ -356,9 +444,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
   exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The
   counters `accepted` and `rejected` do not tell anymore whether a slug exists on such a domain.
-- **Control plane (`kyberware-control`), display names:** the names of API keys and link templates have the rule of
-  the names of tenants: 1 to 200 characters, without control characters. Other names get HTTP `400` with the name
-  of the field. A stored name does not change.
+- **Control plane (`kyberware-control`), display names:** the names of API keys and campaigns have the rule of the
+  names of tenants: 1 to 200 characters, without control characters. Other names get HTTP `400` with the name of the
+  field. A stored name does not change.
 - **Control plane (`kyberware-control`), `install_id`:** the SDK routes refuse an `install_id` with white space,
   control characters or a slash, and the values `.` and `..` (HTTP `400`). An installation with such an identifier
   could not be erased, because `DELETE /api/v1/privacy/installs/{install_id}` reads the identifier from the URL. If
@@ -436,7 +524,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Management API:** `total` in the answers of the lists. It was the number of the items in the answer, and not
   of all items.
 
-<!-- api-resources -->
+- **Management API and CLI client (`kyberware`):** `min_app_version` of an application, and the option `--min-version`
+  of `apps add` and `apps edit`. No routing rule and no SDK used the value. To route by the version of an app, use
+  `app_version` in a routing rule. The database keeps the column until a later release.
+- **Management API:** `GET /api/v1/links/{id}/simulate`. Use `POST`.
 
 <!-- api-contract -->
 
@@ -471,8 +562,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   It is now as fast as the first page, and the last page is not empty anymore.
 - **Management API, `null` in a new object:** `null` for `tags` of a short link, and for `cert_fingerprints` or
   `domain_ids` of an application, gave HTTP `500`. It is now the same as an absent member.
-- **Management API, templates:** a template with `null` for the `id` or for `then` of a routing rule lost all its
-  other values without an error. It now gets HTTP `400`.
+- **Management API, campaigns:** a campaign with `null` for the `id` or for `then` of a routing rule lost all its other
+  values without an error. It now gets HTTP `400`.
 - **Management API, bulk import:** the result of a row that the control plane cannot read had no `ref`, and its text
   had the name of a .NET type. It now has the `ref` of the row, and the text names the member.
 - **Management API, abuse reports:** a `status` in capital letters gave an empty list.
@@ -492,7 +583,19 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 
-<!-- api-resources -->
+- **Control plane (`kyberware-control`), conversion values:** a breakdown had no conversion values for the events of
+  the SDKs. The control plane looked for a click identifier in these events, but an app does not know it. Now it finds
+  the click through the installation and its attribution. A conversion before this click does not count. An
+  installation without an attributed click has no values in a breakdown, for example in the consent mode
+  `aggregate_only` or after a direct open. ([#68](https://github.com/MAGORS-organisation/Kyberware.NET/issues/68))
+- **Management API, versions of a short link:** `created_at` and `updated_at` in `snapshot` were wrong. Version 1 had
+  the year 1, and each later version had the time of the change before it.
+- **Management API, applications:** when two requests changed different members of one application at the same time,
+  the later one could undo the earlier one. Now both changes are stored.
+- **Management API, campaigns:** a stored campaign showed none of its values when one of its routing rules had no `id`
+  or no `action`, or when the request that stored it had `null` for `utm`. `1.0.0-a3` accepted both. Now only the
+  broken rule is left out.
+- **ClickHouse provider (experimental):** no report gave an answer, because the statements had a syntax error.
 
 <!-- api-contract -->
 
