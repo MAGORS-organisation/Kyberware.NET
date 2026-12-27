@@ -978,6 +978,13 @@ jobs:
           python .github/scripts/sdk-package.py web "$web" --version "$release"
           python .github/scripts/sdk-package.py android "$android" --version "$release"
 
+      # The next step signs each file of these two folders too, and sbom.yml runs tools from outside this repository.
+      - name: Check the list of the chart, the CBOM and the SBOMs
+        run: |
+          diff <(printf '%s\n' "assets/chart/kyberware-$VERSION.tgz" assets/sbom/kyberware-{cbom,dotnet,web-sdk}.cdx.json) \
+            <(find assets/chart assets/sbom -mindepth 1 | LC_ALL=C sort) ||
+            { echo "::error::assets/chart and assets/sbom must have exactly these four files"; exit 1; }
+
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
