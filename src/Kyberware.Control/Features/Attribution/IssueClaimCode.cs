@@ -29,7 +29,7 @@ public enum ClaimCodeIssueStatus
 public readonly record struct ClaimCodeIssueOutcome(ClaimCodeIssueStatus Status, ClaimCodeResponse? Response);
 
 /// <summary>
-/// <c>POST /v1/claim-codes</c> — exchanges a click identifier for a claim code outside the interstitial.
+/// <c>POST /api/v1/claim-codes</c> — exchanges a click identifier for a claim code outside the interstitial.
 /// </summary>
 /// <remarks>
 /// <para>

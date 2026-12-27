@@ -3879,98 +3879,6 @@
         }
       }
     },
-    "/v1/claim-codes": {
-      "post": {
-        "tags": [
-          "SDK"
-        ],
-        "summary": "Exchanges a click identifier for a claim code, for a page of your own server.",
-        "description": "For a server that shows the code on a page of its own; the edge issues the codes of its interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave the attribution consent. It is exchanged for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else. The code belongs to the link of the stored click; link_id counts only while the click is not stored. Without the consent mode full, of the tenant and of the domain of the link, the answer is a 400 with the reason consent_mode. When no link is found, the strictest consent mode among the domains of the tenant decides. The edge stores a click shortly after the redirect, normally in less than a second. If your domains have different consent modes, send link_id, or call the route again after a second.",
-        "operationId": "IssueClaimCode",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/IssueClaimCodeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ClaimCodeResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not Found",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "413": {
-            "description": "Payload Too Large",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Too Many Requests",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "Service Unavailable",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/v1/login-hints": {
       "post": {
         "tags": [
@@ -4042,6 +3950,108 @@
           },
           "429": {
             "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/claim-codes": {
+      "post": {
+        "tags": [
+          "Claim codes"
+        ],
+        "summary": "Exchanges a click identifier for a claim code, for a page of your own server.",
+        "description": "For a server that shows the code on a page of its own; the edge issues the codes of its interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave the attribution consent. It is exchanged for a short lived, single use code the user can read off the screen and type into the application. Only the keyed hash of the code is stored; the plaintext exists in this response and nowhere else. Thus the route has no Idempotency-Key: a repeated request gives a new code. The code belongs to the link of the stored click; link_id counts only while the click is not stored. Without the consent mode full, of the tenant and of the domain of the link, the answer is a 400 with the reason consent_mode. When no link is found, the strictest consent mode among the domains of the tenant decides. The edge stores a click shortly after the redirect, normally in less than a second. If your domains have different consent modes, send link_id, or call the route again after a second.",
+        "operationId": "IssueClaimCode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IssueClaimCodeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimCodeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Payload Too Large",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too Many Requests",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service Unavailable",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -6393,7 +6403,8 @@
             "description": "Link the click belongs to, as a string because the value is a 64 bit identifier. It\r\n    counts only while the click is not stored: a stored click knows its link."
           }
         },
-        "description": "Body of `POST /v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
+        "additionalProperties": false,
+        "description": "Body of `POST /api/v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
       },
       "JsonElement": { },
       "JsonWebKey": {
@@ -8718,6 +8729,9 @@
     },
     {
       "name": "Auth"
+    },
+    {
+      "name": "Claim codes"
     },
     {
       "name": "Domains"

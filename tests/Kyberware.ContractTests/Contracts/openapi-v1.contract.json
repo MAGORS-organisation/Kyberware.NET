@@ -1525,6 +1525,76 @@
         }
       }
     },
+    "POST /api/v1/claim-codes": {
+      "operationId": "IssueClaimCode",
+      "parameters": {},
+      "requestBody": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "$ref": "#/components/schemas/IssueClaimCodeRequest"
+          }
+        }
+      },
+      "responses": {
+        "201": {
+          "content": {
+            "application/json": {
+              "$ref": "#/components/schemas/ClaimCodeResponse"
+            }
+          }
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "401": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "403": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "404": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "413": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "429": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        },
+        "503": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
     "GET /api/v1/domains": {
       "operationId": "ListDomains",
       "parameters": {
@@ -3529,69 +3599,6 @@
         }
       }
     },
-    "POST /v1/claim-codes": {
-      "operationId": "IssueClaimCode",
-      "parameters": {},
-      "requestBody": {
-        "required": true,
-        "content": {
-          "application/json": {
-            "$ref": "#/components/schemas/IssueClaimCodeRequest"
-          }
-        }
-      },
-      "responses": {
-        "201": {
-          "content": {
-            "application/json": {
-              "$ref": "#/components/schemas/ClaimCodeResponse"
-            }
-          }
-        },
-        "400": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "401": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "404": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "413": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "429": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        },
-        "503": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
     "POST /v1/events": {
       "operationId": "RecordSdkEvents",
       "parameters": {},
@@ -5214,6 +5221,7 @@
       "type": [
         "object"
       ],
+      "additionalProperties": false,
       "required": [
         "click_id"
       ],

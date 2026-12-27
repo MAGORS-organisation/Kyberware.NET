@@ -24,6 +24,9 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     /// <summary>The limit of <c>POST /api/v1/webhooks</c>.</summary>
     private const int LimitOfAWebhook = 32 * 1024;
 
+    /// <summary>The limit of <c>POST /api/v1/claim-codes</c>.</summary>
+    private const int LimitOfAClaimCode = 32 * 1024;
+
     [RequiresDockerTheory]
     [InlineData("/api/v1/links", LimitWithAKey, "key-1", false)]
     [InlineData("/api/v1/links", LimitWithAKey, "key-1", true)]
@@ -31,6 +34,8 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     [InlineData("/api/v1/webhooks", LimitOfAWebhook, null, true)]
     [InlineData("/api/v1/webhooks", LimitOfAWebhook, "key-1", false)] // A key does not give the route a larger limit.
     [InlineData("/api/v1/webhooks", LimitOfAWebhook, "key-1", true)]
+    [InlineData("/api/v1/claim-codes", LimitOfAClaimCode, null, false)]
+    [InlineData("/api/v1/claim-codes", LimitOfAClaimCode, null, true)]
     public async Task ABodyAboveTheLimit_IsPayloadTooLarge_WhateverCountsIt(string path, int limit, string? key, bool isChunked)
     {
         KyberwareTestHost<KyberwareControlOptions> host = StartServer();

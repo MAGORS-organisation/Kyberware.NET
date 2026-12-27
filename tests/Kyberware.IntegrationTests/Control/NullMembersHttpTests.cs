@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Attribution;
 using Kyberware.Domain.Contracts;
 
 namespace Kyberware.IntegrationTests.Control;
@@ -29,7 +30,7 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
     [RequiresDockerFact]
     public async Task NullForAMember_IsTheSameAsAnAbsentMember_OrIsRefusedWithItsName()
     {
-        Guid tenantId = await TestSeed.TenantAsync(Database, "null-members", cancellationToken: Ct);
+        Guid tenantId = await TestSeed.TenantAsync(Database, "null-members", "full", Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("null-members"), cancellationToken: Ct);
         _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "simulated", "https://example.com/", linkId: 6000, cancellationToken: Ct);
         KyberwareTestHost<KyberwareControlOptions> host = StartControl(settings =>
@@ -59,6 +60,7 @@ public sealed class NullMembersHttpTests(KyberwareInfrastructureFixture infrastr
             ("/api/v1/apps", typeof(CreateAppRequest), """{"platform": "android", "bundle_id": "test.null#"}"""),
             ("/api/v1/tenants", typeof(CreateTenantRequest), """{"slug": "null-#", "name": "Null"}"""),
             ("/api/v1/api-keys", typeof(CreateApiKeyRequest), """{"name": "Null", "role": "viewer"}"""),
+            ("/api/v1/claim-codes", typeof(IssueClaimCodeRequest), """{"click_id": "null-#"}"""),
             ("/api/v1/webhooks", typeof(CreateWebhookRequest), """{"url": "https://127.0.0.1/#", "event_types": ["link.created"]}"""),
         ])
         {

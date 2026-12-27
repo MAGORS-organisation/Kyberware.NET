@@ -4,6 +4,7 @@ using System.Threading.RateLimiting;
 
 using Kyberware.Control.Features.Attribution;
 using Kyberware.Control.Identity;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Attribution;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Contracts;
@@ -16,6 +17,7 @@ using Kyberware.Domain.Routing;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Options;
@@ -23,15 +25,16 @@ using Microsoft.Extensions.Options;
 namespace Microsoft.AspNetCore.Builder;
 
 /// <summary>
-/// The SDK facing endpoints.
+/// The SDK facing endpoints, and the one that gives a server of the tenant a claim code.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Three routes, and they are deliberately not under <c>/api/v1</c>. The control plane API is
+/// The SDK routes are deliberately not under <c>/api/v1</c>. The control plane API is
 /// operated by people with credentials that can change configuration; these are called by an
 /// application binary on a device, with a key that anybody who downloads the application can
 /// extract. Different prefix, different authentication scheme, different limits — the separation
-/// is the trust boundary between the two made structural.
+/// is the trust boundary between the two made structural. <c>POST /api/v1/claim-codes</c> is on the
+/// other side of this boundary: a server calls it, with an API key.
 /// </para>
 /// <para>
 /// Both SDK routes read and write through the source generated
@@ -49,8 +52,11 @@ namespace Microsoft.AspNetCore.Builder;
 /// </remarks>
 public static class AttributionEndpointExtensions
 {
+    /// <summary>Largest body of <c>POST /api/v1/claim-codes</c>, in bytes. It has two short texts.</summary>
+    private const int MaxClaimCodeRequestBytes = 32 * 1024;
+
     /// <summary>
-    /// Maps <c>POST /v1/resolve</c>, <c>POST /v1/events</c> and <c>POST /v1/claim-codes</c>.
+    /// Maps the SDK routes under <c>/v1</c>, and <c>POST /api/v1/claim-codes</c>.
     /// </summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same builder, for chaining.</returns>
@@ -149,31 +155,6 @@ public static class AttributionEndpointExtensions
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
-        sdk.MapPost("/claim-codes", IssueClaimCodeAsync)
-            .RequireAuthorization(KyberwarePolicies.LinksRead)
-            .WithName("IssueClaimCode")
-            .WithSummary("Exchanges a click identifier for a claim code, for a page of your own server.")
-            .WithDescription(
-                "For a server that shows the code on a page of its own; the edge issues the codes of its "
-                + "interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave "
-                + "the attribution consent. It is exchanged for a short lived, single use code the user "
-                + "can read off the screen and type into the application. Only the keyed hash of the code "
-                + "is stored; the plaintext exists in this response and nowhere else. The code belongs to "
-                + "the link of the stored click; link_id counts only while the click is not stored. "
-                + "Without the consent mode full, of the tenant and of the domain of the link, the answer "
-                + "is a 400 with the reason consent_mode. When no link is found, the strictest consent mode "
-                + "among the domains of the tenant decides. The edge stores a click shortly after the redirect, "
-                + "normally in less than a second. If your domains have different consent modes, send link_id, or "
-                + "call the route again after a second.")
-            .Accepts<IssueClaimCodeRequest>("application/json")
-            .Produces<ClaimCodeResponse>(StatusCodes.Status201Created, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
-
         sdk.MapPost("/login-hints", RecordLoginHintAsync)
             .RequireAuthorization(KyberwarePolicies.SdkIngest)
             .WithName("RecordLoginHint")
@@ -189,6 +170,37 @@ public static class AttributionEndpointExtensions
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
+
+        // The handler has a limit of its own for each tenant (Kyberware:RateLimits:ClaimCodeIssuePermitLimit). A policy of
+        // the middleware would be a second, lower limit for an operator that raised it.
+        app.MapPost("/api/v1/claim-codes", IssueClaimCodeAsync)
+            .WithTags("Claim codes")
+            .RequireAuthorization(KyberwarePolicies.LinksWrite)
+            .DisableRateLimiting()
+            .WithMetadata(new RequestSizeLimitAttribute(MaxClaimCodeRequestBytes))
+            .WithName("IssueClaimCode")
+            .WithSummary("Exchanges a click identifier for a claim code, for a page of your own server.")
+            .WithDescription(
+                "For a server that shows the code on a page of its own; the edge issues the codes of its "
+                + "interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave "
+                + "the attribution consent. It is exchanged for a short lived, single use code the user "
+                + "can read off the screen and type into the application. Only the keyed hash of the code "
+                + "is stored; the plaintext exists in this response and nowhere else. Thus the route has no "
+                + "Idempotency-Key: a repeated request gives a new code. The code belongs to "
+                + "the link of the stored click; link_id counts only while the click is not stored. "
+                + "Without the consent mode full, of the tenant and of the domain of the link, the answer "
+                + "is a 400 with the reason consent_mode. When no link is found, the strictest consent mode "
+                + "among the domains of the tenant decides. The edge stores a click shortly after the redirect, "
+                + "normally in less than a second. If your domains have different consent modes, send link_id, or "
+                + "call the route again after a second.")
+            .Produces<ClaimCodeResponse>(StatusCodes.Status201Created, "application/json")
+            .ProducesProblem(StatusCodes.Status400BadRequest)
+            .ProducesProblem(StatusCodes.Status401Unauthorized)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
+            .ProducesProblem(StatusCodes.Status429TooManyRequests)
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
 
         return app;
     }
@@ -438,36 +450,28 @@ public static class AttributionEndpointExtensions
             statusCode: StatusCodes.Status202Accepted);
     }
 
-    /// <summary>Handles <c>POST /v1/claim-codes</c>.</summary>
-    /// <param name="context">The request.</param>
+    /// <summary>Handles <c>POST /api/v1/claim-codes</c>.</summary>
+    /// <param name="request">The click, and its link if the caller knows it.</param>
+    /// <param name="context">The request, for the authenticated caller.</param>
     /// <param name="claimCodes">Knows whether claim codes are switched on.</param>
     /// <param name="issue">The use case.</param>
-    /// <param name="limiters">The SDK rate limiters.</param>
-    /// <param name="options">Attribution options.</param>
+    /// <param name="limiters">The limiters of the module, for the limit of this route.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>201 with the code, or a problem document.</returns>
     /// <remarks>
-    /// The caller is a server of the tenant that shows the code on a page of its own, presenting a
-    /// control plane key with the weakest role there is. That is the right level: issuing a code
-    /// creates no configuration and reveals nothing the caller did not already supply — it needs the
-    /// click identifier to ask at all — while the code it produces is single use, short lived and
-    /// stored only as a keyed hash. The edge does not call this route: it stores the codes of its
-    /// interstitial itself.
+    /// The caller is a server of the tenant that shows the code on a page of its own. It stores a code that connects an
+    /// installation with a click, so it needs the right to write links, and not only the right to read them. The edge does
+    /// not call this route: it stores the codes of its interstitial itself.
     /// </remarks>
     private static async Task<IResult> IssueClaimCodeAsync(
+        IssueClaimCodeRequest request,
         HttpContext context,
         ClaimCodeService claimCodes,
         IssueClaimCode issue,
         AttributionRateLimiters limiters,
-        IOptionsMonitor<AttributionOptions> options,
         CancellationToken cancellationToken)
     {
-        KyberwareCaller? caller = context.User.GetKyberwareCaller();
-
-        if (caller is null)
-        {
-            return AttributionProblem.Unauthenticated();
-        }
+        KyberwareCaller caller = context.RequireKyberwareCaller();
 
         if (!claimCodes.Enabled)
         {
@@ -477,24 +481,9 @@ public static class AttributionEndpointExtensions
                 canReissue: false);
         }
 
-        AttributionOptions current = options.CurrentValue;
-
-        BodyResult<IssueClaimCodeRequest> body = await ReadBodyAsync(
-            context,
-            current.MaxRequestBytes,
-            AttributionJsonContext.Default.IssueClaimCodeRequest,
-            cancellationToken);
-
-        if (body.Problem is { } problem)
-        {
-            return problem;
-        }
-
-        IssueClaimCodeRequest request = body.Value!;
-
         if (string.IsNullOrWhiteSpace(request.ClickId) || request.ClickId.Length > 128)
         {
-            return AttributionProblem.Validation("A click identifier of at most 128 characters is required.");
+            return KyberwareProblem.Validation("click_id", "A click identifier of at most 128 characters is required.");
         }
 
         long? linkId = null;
@@ -503,7 +492,7 @@ public static class AttributionEndpointExtensions
         {
             if (!long.TryParse(request.LinkId, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed))
             {
-                return AttributionProblem.Validation("The link identifier must be a 64 bit integer in decimal.");
+                return KyberwareProblem.Validation("link_id", "The link identifier must be a 64 bit integer in decimal.");
             }
 
             linkId = parsed;
@@ -534,10 +523,10 @@ public static class AttributionEndpointExtensions
                 statusCode: StatusCodes.Status201Created),
 
             ClaimCodeIssueStatus.LinkNotFound =>
-                Kyberware.Control.Infrastructure.KyberwareProblem.NotFound("There is no link with that identifier."),
+                KyberwareProblem.NotFound("There is no link with that identifier."),
 
             ClaimCodeIssueStatus.ClickNotFound =>
-                Kyberware.Control.Infrastructure.KyberwareProblem.NotFound("Click not found."),
+                KyberwareProblem.NotFound("Click not found."),
 
             _ => AttributionProblem.ClaimCodeInvalid(
                 "consent_mode",
@@ -1037,7 +1026,7 @@ public static class AttributionEndpointExtensions
                 {
                     if (click.TenantId != caller.TenantId)
                     {
-                        return Kyberware.Control.Infrastructure.KyberwareProblem.NotFound("Click not found.");
+                        return KyberwareProblem.NotFound("Click not found.");
                     }
 
                     // A quarantined or deleted link is not found. The strictest domain of the tenant decides then,
@@ -1102,7 +1091,7 @@ public static class AttributionEndpointExtensions
 
             if (link is null)
             {
-                return Kyberware.Control.Infrastructure.KyberwareProblem.NotFound("Link not found.");
+                return KyberwareProblem.NotFound("Link not found.");
             }
 
             if (!ConsentGate.Evaluate(tenantMode, link.DomainConsentMode, signal).AllowClickIdLinking)

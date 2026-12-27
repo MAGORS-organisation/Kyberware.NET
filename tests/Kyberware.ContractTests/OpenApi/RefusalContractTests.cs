@@ -25,6 +25,7 @@ public sealed class RefusalContractTests(ControlApiFactory host) : IClassFixture
     [InlineData("/api/v1/domains/not-a-uuid")]
     [InlineData("/api/v1/links/1/nothing")]
     [InlineData("/v1/nothing")]
+    [InlineData("/v1/claim-codes")] // Until 1.0.0-a3. It is below /api/v1 now.
     public async Task AnUnknownPath_IsNotFound_AlsoWithoutAKey(string path)
     {
         using HttpResponseMessage response = await SendAsync("GET", path);

@@ -224,7 +224,7 @@ INVENTORY: list[dict] = [
     {"id": "K3", "ref": "inv:k3-claim-code", "name": "Claim code",
      "assetType": "related-crypto-material", "material": "token",
      "lifetime": "60 minutes by default, for codes the iOS interstitial shows "
-                 "(Kyberware:Edge:ClaimCode:TtlMinutes, 5-1440) and for POST /v1/claim-codes "
+                 "(Kyberware:Edge:ClaimCode:TtlMinutes, 5-1440) and for POST /api/v1/claim-codes "
                  "(Kyberware:Attribution:ClaimCode:TtlMinutes, 1-1440)", "pqRisk": "none",
      "uses": ["alg:csprng"]},
     {"id": "K4", "ref": "inv:k4-webhook-signature", "name": "Webhook signature (v1 HMAC + v2 Ed25519)",

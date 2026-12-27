@@ -29,7 +29,7 @@ public static class KyberwarePolicies
     /// <summary>Read links, revisions and templates. Viewer, scope <c>links:read</c>.</summary>
     public const string LinksRead = "kyberware.links.read";
 
-    /// <summary>Create, edit, archive and delete links. Editor, scope <c>links:write</c>.</summary>
+    /// <summary>Create, edit, archive and delete links, and issue claim codes. Editor, scope <c>links:write</c>.</summary>
     public const string LinksWrite = "kyberware.links.write";
 
     /// <summary>Read domains and verification history. Viewer, scope <c>domains:read</c>.</summary>

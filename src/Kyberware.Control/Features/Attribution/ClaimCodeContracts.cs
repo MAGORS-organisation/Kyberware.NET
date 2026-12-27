@@ -1,7 +1,7 @@
 namespace Kyberware.Control.Features.Attribution;
 
 /// <summary>
-/// Body of <c>POST /v1/claim-codes</c>: a server of the tenant asking for the six characters it will
+/// Body of <c>POST /api/v1/claim-codes</c>: a server of the tenant asking for the six characters it will
 /// show the user on a page of its own (S3).
 /// </summary>
 /// <remarks>
