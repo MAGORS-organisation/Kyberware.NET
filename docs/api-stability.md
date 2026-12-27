@@ -106,13 +106,17 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 - **Routing rules of a later release:** a later release can add an action or a condition. During a rolling upgrade, and
   after you go back to the previous release, an older release then finds it in a stored rule.
   - A rule with a condition that the release does not know does not match, so no visitor gets a target that is meant for
-    others. Only a rule with the action `block` applies without this condition, as soon as its other conditions match. An
-    action that the release does not know makes all rules of the short link unreadable: the edge node answers `404`.
+    others. Only a rule with the action `block` applies without this condition, as soon as its other conditions match. If
+    such a rule has no other condition, it blocks each visitor of the short link until all edge nodes know the condition.
+  - An action that the release does not know makes all rules of the short link unreadable. The edge node answers `404`, and
+    `POST /v1/resolve-link` answers `matched: false`. The nodes that know the action continue to serve the short link.
   - An answer of the management API has the unknown condition in `when`. A request with this condition gets `400`, as for
     each other unknown name. Thus you cannot remove a condition without a sign when you send the rules back.
   - A later release adds a condition only as a new member of `when`. It never adds one beside `when`, or a new member to a
     condition that exists, for example to `time_window`: an older release would ignore it there, and the rule would match
     too many visitors.
+  - An older release also ignores a new member of `then`, and its answers do not have it. So a later release adds only a
+    member without which the rule still sends each visitor to the correct target.
 - **Lists:** a list has the query parameters `limit` (1 to 200, 50 by default) and `cursor`. It answers with an object
   that has `items`. If this object has `next_cursor`, there can be more items: send this value as `cursor`, with the same
   filters. The last page can be empty. An item that somebody adds or removes in the meantime does not move the other
@@ -167,8 +171,16 @@ An answer must have each member that a request can set. Now, `play_signing_finge
   short link that is too large give `422`. In a bulk import, the row has the error.
 - An identifier in a body that names no object of the tenant is a value that is not valid, for example `domain_id` or
   `campaign_id` of a short link, or an item of `domain_ids` of an application. The answer is the same for an object of a
-  different tenant. Only `POST /api/v1/claim-codes` gives `404`, because the click is the resource that this route
-  exchanges.
+  different tenant.
+- `POST /api/v1/claim-codes` is different, because the click is the resource that this route exchanges:
+  - A `click_id` that is not from this installation is a value that is not valid (`400`).
+  - A click of a different tenant gives `404`, and so does a `link_id` that the tenant does not have.
+  - A click that is not stored yet gets a code, because the edge node stores a click shortly after the redirect. Without a
+    `link_id`, this code has no short link.
+- A campaign can have values that a short link cannot have, for example an unsafe target URL or routing rules without a
+  default rule. The control plane checks them when a new short link gets them. The answer to this request then has the error,
+  with the name of the member of the short link. Thus you can store a campaign that is not complete. Only its `name`,
+  `og.image_url`, and a `null` in a list or in a map are checked when you store it.
 - The archive of `GET /api/v1/exports/tenant` has a layout with a version of its own, which is in `manifest.json`. A member
   that the API has too has the same name and the same value in the archive. These differences stay:
   - A member without a value is `null`, so each line of a file has the same members.
@@ -176,8 +188,9 @@ An answer must have each member that a request can set. Now, `play_signing_finge
   - The archive does not have what the control plane calculates for an answer: `host`, `short_url`, and `qr_url` of a short
     link, `warnings` of an application, and `ownership_txt_host` and `ownership_txt_value` of a domain. The hosts are in
     `domains.ndjson`, and a different installation calculates the other values again.
-  - A value that the control plane cannot read is in the archive as it is stored, for example a routing rule with an unknown
-    action. An answer leaves it out.
+  - When the control plane cannot read all of `routing_rules`, `og`, `utm`, or `tags` of a short link or of a campaign, this
+    member is in the archive as it is stored, for example with an unknown action. An answer leaves such a value out. A member
+    of a campaign that only a later release knows is not in the archive.
   - The archive has the short links and the API keys that a list has without a parameter: no quarantined short link, and no
     revoked key. It has the removed webhooks too, with `is_active` set to `false`.
   - The archive has stored values that no answer of the management API has: `settings` of the tenant, `branding` and

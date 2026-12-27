@@ -618,8 +618,10 @@ kyberware links templates list
 kyberware links create --template "Winter sale" --slug winter
 ```
 
-- A link created with `--template` takes the template's values for everything it does not set itself.
-- `links templates edit` changes only the values that you name.
+- A link created with `--template` takes the template's values for everything it does not set itself. If the default rule
+  of the template goes to the target URL of the template, it goes to the target URL of the link.
+- `links templates edit` changes only the values that you name. A new target URL also changes a default rule that goes to
+  the old one.
 - `links templates delete <template>` asks you to type the template's name; links created from it keep their values.
 
 ### `links test`, `qr`, `import`
@@ -888,8 +890,9 @@ kyberware stats quality --last 90d
 
 - The period: `--from` and `--to` (a date includes the whole day) or `--last`; the default is the last 30 days, the
   longest 731 days.
-- `--country` narrows the clicks; what else it narrows depends on the report. `--platform` narrows all numbers: the
-  clicks by the browser, and the installs and conversions by the app.
+- `--country` narrows the clicks; what else it narrows depends on the report. `--platform` narrows all numbers. In a
+  breakdown (`stats breakdown`, its export, and the channels of `stats summary`), the browser of the click decides for
+  all of them. In the other numbers, the browser decides for the clicks, and the app for the installs and conversions.
 - `--link` and `--template` narrow all numbers too. Only the installs that are attributed to these links count, and only
   the conversions that these installs sent after the click.
 - `stats breakdown <dimension>` ranks by `country`, `region`, `platform`, `os-family`, `device-class`, `channel`,

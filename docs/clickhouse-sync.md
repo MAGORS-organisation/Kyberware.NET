@@ -115,7 +115,9 @@ This option uses read-only projection views in PostgreSQL (which normalize types
        confidence,
        matched_at,
        COALESCE(window_seconds, 0)                 AS window_seconds,
-       (EXTRACT(EPOCH FROM matched_at) * 1000)::bigint AS row_version
+       -- A match replaces "none", also when its time is earlier: a direct open has the time of the device.
+       (EXTRACT(EPOCH FROM matched_at) * 1000)::bigint
+           + CASE WHEN match_type = 'none' THEN 0 ELSE 10000000000000 END AS row_version
    FROM public.attributions;
 
    CREATE OR REPLACE VIEW clickhouse_sync.v_links AS
@@ -254,7 +256,7 @@ For deployments above roughly 50 million events per month — or when you retain
    FOR TABLE public.click_events, public.sdk_events, public.installs, public.attributions, public.links
    WITH (publish_via_partition_root = true);
    ```
-3. Configure your CDC connector (**PeerDB** or **Debezium**) against `kyberware_analytics_pub` and apply the same column projections shown in Step A1 (`event_type` → `type`, `event_name` → `name`, `event_value` → `value`, `NULL` strings to `''`, `NULL` `ab_bucket`/`latency_ms` to `-1`, and `NULL` `links.campaign_id` to `00000000-0000-0000-0000-000000000000`). Do **not** forward PostgreSQL partition-drop `DELETE` events when ClickHouse manages its own longer `TTL`.
+3. Configure your CDC connector (**PeerDB** or **Debezium**) against `kyberware_analytics_pub` and apply the same column projections shown in Step A1 (`event_type` → `type`, `event_name` → `name`, `event_value` → `value`, `NULL` strings to `''`, `NULL` `ab_bucket`/`latency_ms` to `-1`, and `NULL` `links.campaign_id` to `00000000-0000-0000-0000-000000000000`). Take the `row_version` of each table from Step A1 too: ClickHouse keeps the row with the highest one. Do **not** forward PostgreSQL partition-drop `DELETE` events when ClickHouse manages its own longer `TTL`.
 4. **Verification:** Insert a test short link and click, then query `SELECT count(), any(platform) FROM kyberware_analytics.click_events;` in ClickHouse and confirm that the row arrives with its materialized `platform` populated.
 
 ---

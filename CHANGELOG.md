@@ -33,7 +33,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
      `include_payload`, and `intervalSeconds` to `interval_seconds`. Do not send `onlyActive=true` anymore. In
      place of `onlyActive=false`, send `include_deleted=true`. If you generate a client from the OpenAPI document,
      four path parameters have new names too: `link_id`, `report_id`, `key_id`, and `install_id`. Before, they
-     were `linkId`, `reportId`, `keyId`, and `installId`. The paths do not change.
+     were `linkId`, `reportId`, `keyId`, and `installId`. The paths of these four parameters do not change. Other
+     paths change: see "Routes and members of the management API" below.
   2. Read each list to its end. A page has 50 items if you do not send `limit` (at most 200). If the answer has
      `next_cursor`, send this value as `cursor` with the same filters. Do not use `total`: it does not exist
      anymore.
@@ -346,6 +347,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - an unknown `platform` or `channel` of a simulation. Before, it was the same as `unknown`;
   - a `link_id` of a claim code that is not only digits, for example with a sign or with white space. A path with such an
     identifier of a short link gets HTTP `404`;
+  - a `click_id` of a claim code that is not from your installation, for example with a typing error. Before, each text got
+    a code. The app that redeemed it got a match with the confidence `1.00` and without a short link, and the reports
+    counted the installation as attributed;
+  - a `bundle_id`, a `team_id`, or an `app_clip_bundle_id` of an application with a wrong form, for example with a space.
+    The CLI client already refused the first two. The edge node publishes them, and iOS refuses the association file of the
+    whole host because of one malformed entry. A `team_id` is stored in capitals;
   - a domain that your tenant does not have, in `domain_id` of a new short link or in `domain_ids` of an application (see
     below);
   - a value in a routing rule that is not exactly one of its names, for example `"action": 0`, `"action": "Web"`,
@@ -426,8 +433,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Management API, campaigns:** the routes are `/api/v1/campaigns`, because a short link has a `campaign_id`. Before,
   they were `/api/v1/links/templates`. `PATCH` changes only the members in the body. Before, it replaced the full
   campaign. In a `POST`, an empty `target_url` or `deeplink_path` is the same as an absent one. In a `PATCH`, an empty
-  text clears the member. Each answer has `og`, which is `{}` for a campaign without Open Graph values. Before, it was
-  absent.
+  text clears the member. If a `PATCH` has a new `target_url` and no `routing_rules`, a default rule that goes to the old
+  target goes to the new one, as for a short link. Each answer has `og`, which is `{}` for a campaign without Open Graph
+  values. Before, it was absent.
 - **Management API, claim codes:** `POST /api/v1/claim-codes` replaces `POST /v1/claim-codes`. It needs the role
   `editor` or higher, and `links:write` if the key has scopes. Before, the role `viewer` and `links:read` were enough,
   although the route stores a code. An unknown member in the body gets HTTP `400`. Now all routes below `/v1` are for
@@ -436,7 +444,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `rule_id`, `result` (`matched`, `not_matched`, or `not_evaluated`), and `reason`. For a rule that did not match,
   `reason` is the name of the member in `when`, for example `platform`. `detail` is an English sentence for a person.
   It can change in each release, so use `reason` in a program. Before, `trace` was a list of sentences.
-  `matched_rule_id` is absent when no rule matched. Before, it was an empty text.
+  `matched_rule_id` is absent when no rule matched. Before, it was an empty text. `url` is absent when neither the rule nor
+  the short link has a web URL. Before, it was only a query string. When the rule that matches has no URL to send the client
+  to, `decision` is `not_found`, because the edge node answers `404`.
 - **Management API, versions of a short link:** `snapshot` has the members of `GET /api/v1/links/{id}`, also for a
   version that an earlier release stored. Thus a client can send the values of a version back, for example its routing
   rules. Before, `id` was a number, `routing_rules`, `utm`, and `og_meta` were texts that held JSON, and some values
@@ -463,8 +473,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - `campaigns.ndjson` has a member for each value of a campaign: `target_url`, `deeplink_path`, `routing_rules`, `og`,
     `utm`, and `tags`. Before, `utm` had all of them.
   - The routing rules have the names of the API, for example `app_or_store`. You can send them back to the API without
-    a change. If the control plane cannot read one of the rules of a short link or of a campaign, all of them are there
-    as they are stored.
+    a change.
+  - If the control plane cannot read all of `routing_rules`, `og`, `utm`, or `tags` of a short link or of a campaign, this
+    member is there as it is stored.
   - The identifier of a short link is a text, as in the API: `id` in `links.ndjson`, and `link_id` in
     `attributions.ndjson` and `abuse_reports.ndjson`. Before, it was a number, and not each JSON reader can hold it.
   - `target_url` in `links.ndjson` is `null` when only the routing rules have a target. Before, it was an empty text.
@@ -696,6 +707,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - An installation without an attributed click has no values in a breakdown, for example in the consent mode
     `aggregate_only` or after a direct open. The time series and the funnel count its conversions for the short link of
     the direct open.
+  - The attribution of a direct open now has the time at which the device opened the link: `matched_at` in the archive of a
+    tenant, and `occurred_at` in the webhook `attribution.created`. Before, it had the time at which the control plane got
+    the event. An SDK sends an open together with the next events, so these conversions looked older than the open.
   - With `link_id` or `campaign_id`, the time series and the funnel do not have the conversions that are older than
     `Kyberware:Privacy:Retention:RawDays` (30 days by default).
 - **Management API, filter `platform` of the time series and the funnel:** it now also applies to the conversions, with
@@ -709,10 +723,18 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Routing rules with a condition of a later release:** you can have such a rule after you go back from a later release,
   and while the pods of two releases run during an upgrade. The edge nodes and the control plane ignored a condition that
   they do not know, so a visitor could get a target that is meant for others. Now such a rule does not match. Only a rule
-  with the action `block` applies without the condition, as soon as its other conditions match.
+  with the action `block` applies without the condition, as soon as its other conditions match. If such a rule has no other
+  condition, it blocks each visitor of the short link until all edge nodes know the condition.
   - Each answer of the management API has the condition in `when`, and so have a `snapshot` and the archive of a tenant.
     The simulation of a short link names it. The CLI client shows it as `unknown condition`.
   - A request with the condition gets HTTP `400`. Before, a client that sent the rules back removed it, and nothing said so.
+- **Routing rules with an action of a later release:** this release cannot read the rules of such a short link, so its edge
+  nodes answer `404`. These three cases were different:
+  - With Valkey, the edge node answered `503` when a node of the later release had put the short link into the shared cache.
+  - An edge node of this release put the short link without its rules into the shared cache. Then the nodes that know the
+    action answered `404` too, for up to 10 minutes.
+  - `POST /v1/resolve-link` gave the app the deep link, also when one of the rules blocks the device. Now the answer is
+    `matched: false`.
 - **Management API, routing rules that the control plane cannot read:** a `PATCH` of a different member removed all rules
   of such a short link. Now it leaves the rules as they are stored. A later release can store such rules, for example with a
   new action. A `PATCH` with a new `target_url` needs `routing_rules` in this case, because the default rule cannot follow the
@@ -721,15 +743,23 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   campaign, for example a condition or an action of a later release, the request needs `routing_rules`. Without them, the
   answer is HTTP `400`. Before, the short link got the rules without this condition, or no rule of the campaign, and nothing
   said so.
+- **Management API, target of a new short link with a campaign:** if the short link had a `target_url` of its own, the default
+  rule from the campaign still sent each visitor to the target of the campaign. Now a default rule that goes to the target of
+  the campaign goes to the target of the short link.
 - **Management API, applications:** when two requests changed different members of one application at the same time,
   the later one could undo the earlier one. Now both changes are stored. Two lists of `domain_ids` are stored one after
   the other.
+- **Management API, two deletions at the same time:** the second one of a campaign, an application, or a domain got HTTP
+  `500`. It gets `404` now. The same error was possible for an application or a new short link when somebody deleted its
+  domain at this moment.
 - **Management API, stored campaigns:** `1.0.0-a3` accepted `null` for `utm`, and for the `id` or for `then` of a
   routing rule. Then the campaign showed none of its values. With `null` for `utm`, `routing_rules`, and `tags` in one
   request, it showed its target URL as a UTM parameter, and each new short link got this parameter. Now a campaign shows
   its values again. An answer does not have a rule that cannot be read. This rule stays stored until a request replaces
   `routing_rules`, and the archive of the tenant has it.
-- **ClickHouse provider (experimental):** no report gave an answer, because the statements had a syntax error.
+- **ClickHouse provider (experimental):** no report gave an answer, because the statements had a syntax error. If you stream
+  the changes of PostgreSQL to ClickHouse, use the new `row_version` of the attributions in
+  [docs/clickhouse-sync.md](docs/clickhouse-sync.md).
 
 <!-- api-contract -->
 
