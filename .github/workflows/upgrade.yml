@@ -25,15 +25,12 @@ name: Upgrade
 on:
   pull_request:
     paths:
+      # Each part of the source reads or sends something that a different release wrote or expects: rows of PostgreSQL, entries of
+      # Valkey, tokens, webhooks, and the requests of the CLI client.
+      - "src/**"
       - "deploy/**"
-      - "src/Kyberware.Domain/Contracts/**"
-      - "src/Kyberware.Domain/Entities/**"
-      - "src/Kyberware.Crypto/**"
-      - "src/Kyberware.Persistence/**"
-      - "src/Kyberware.Persistence.Fast/**"
-      - "src/Kyberware.Analytics.Postgres/**"
-      # The tests fill the installation through these routes, so a change of a route can need a change of the tests.
-      - "src/Kyberware.Control/Features/**"
+      # The commands of the procedures come from this file.
+      - "README.md"
       - "tests/upgrade/**"
       - ".github/helm/stores.yaml"
       - ".github/workflows/upgrade.yml"

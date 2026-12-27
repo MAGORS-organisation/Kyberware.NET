@@ -89,8 +89,8 @@ jobs:
   # ---------------------------------------------------------------------------------------------
   upgrade:
     name: Upgrade
-    # upgrade.yml runs on pull requests that change the database, the keys, the routes or the deployment. Any other
-    # change below src/ can break an upgrade too, and it shows here one night later.
+    # upgrade.yml runs on pull requests that change the source, the deployment or a procedure of README.md. Something else
+    # can break an upgrade too, for example a new image behind the tag postgres:19, and it shows here one night later.
     uses: ./.github/workflows/upgrade.yml
 
   # ---------------------------------------------------------------------------------------------

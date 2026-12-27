@@ -428,7 +428,8 @@ jobs:
         run: python3 .github/scripts/test_version_files.py
 
       - name: The upgrade test plays the procedures of README.md
-        # upgrade.yml runs these procedures. It has a path filter, so a change of README.md alone shows here.
+        # Without Docker: this sees a new step, a missing one, and a step that starts with other words. Only upgrade.yml runs
+        # the commands.
         run: python3 tests/upgrade/test_upgrade.py
 
       - name: Every version file pins the release of Directory.Build.props

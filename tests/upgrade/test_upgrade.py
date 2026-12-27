@@ -805,6 +805,21 @@ class PinTests(unittest.TestCase):
         self.assertEqual(re.findall(r"upgrade\.py (\w+) .*?--to (\S+)", own), ways)
         self.assertEqual(set(re.findall(r"^ +TO: (.*?)(?: #.*)?$", own, re.M)), {"${{ inputs.version }}"})
 
+    def test_a_release_waits_for_the_upgrade(self) -> None:
+        """A job that does not name this gate also runs when the gate fails, and nothing else says so."""
+        text = self.text(".github/workflows/release.yml")
+        jobs = dict(re.findall(r"^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.M | re.S))
+        for name in ("helm", "promote", "release"):
+            with self.subTest(job=name):
+                self.assertRegex(jobs[name], r"(?m)^    needs: \[.*\bupgrade\b.*\]$")
+        # This job has a condition of its own, and then GitHub does not look at the results of the needs.
+        self.assertIn("needs.upgrade.result == 'success'", jobs["release"])
+
+    def test_the_workflow_runs_when_a_command_of_a_procedure_changes(self) -> None:
+        """The unit tests of this file do not run the commands."""
+        paths = re.search(r"^    paths:\n(.*?)^  workflow_dispatch:", self.text(".github/workflows/upgrade.yml"), re.M | re.S)
+        self.assertLessEqual({"README.md", "src/**", "deploy/**"}, set(re.findall(r'^      - "(.*)"$', paths[1], re.M)))
+
     def test_the_size_job_gets_the_tag_of_the_oldest_release(self) -> None:
         tag = f"refs/tags/v{size.OLDEST_RELEASE}"
         self.assertIn(f"origin {tag}:{tag}\n", self.text(".github/workflows/upgrade.yml"))
