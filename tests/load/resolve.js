@@ -10,6 +10,12 @@
 //   p(95) < 25 ms and p(99) < 50 ms on the steady scenario
 //   http_req_failed rate < 0.001 across the whole run
 //
+// `-e SPIKE=off` leaves the spike out, for a machine that cannot generate it. A standard GitHub runner (4 vCPU) could
+// not start one of six to one of three arrivals of the spike on time, so its latency was the one of the generator. Only
+// a pre-release can go out without the spike: release.yml stops a plain release that has no machine for it.
+//
+// These budgets find a disaster. compare.sh finds a redirect that became slower than in the previous release.
+//
 // Traffic mix: 80 % of requests hit one of the hundred hottest links, 15 % hit a random
 // existing link, 5 % ask for a slug that does not exist — the last of those is deliberate, because
 // the 404 path and the anti-enumeration budget are part of what is being measured, not noise
@@ -134,6 +140,8 @@ const correctOutcome = new Rate('kyberware_correct_outcome');
 // Options
 // ---------------------------------------------------------------------------------------------
 
+const SPIKE = __ENV.SPIKE !== 'off';
+
 export const options = {
   // No check reads a body (status and Location only), so k6 receives each body off the wire, which
   // http_req_duration still times, and drops it instead of copying it into the VU. At the spike that
@@ -150,7 +158,7 @@ export const options = {
       maxVUs: 2000,
       exec: 'resolve',
     },
-    spike: {
+    ...(SPIKE && { spike: {
       executor: 'ramping-arrival-rate',
       startTime: '10m',
       startRate: 2000,
@@ -163,7 +171,7 @@ export const options = {
         { target: 2000, duration: '1m' },
       ],
       exec: 'resolve',
-    },
+    } }),
   },
 
   thresholds: {
@@ -173,7 +181,7 @@ export const options = {
 
     // The spike has no steady-state latency threshold, but p99 must stay under 200 ms while the
     // autoscaler catches up, and that is what this asserts.
-    'http_req_duration{scenario:spike}': ['p(99)<200'],
+    ...(SPIKE && { 'http_req_duration{scenario:spike}': ['p(99)<200'] }),
 
     // Every response has to be the response that request should have got. Without this a run can
     // hit every latency target while quietly answering 404 to everything.
@@ -318,7 +326,7 @@ export function handleSummary(data) {
     'Acceptance criteria k6 cannot decide on its own:',
     '  cache hit rate >= 95 %       cache="l1" share of kyberware_resolve_duration_count on the edge, links that exist',
     '  dropped click events = 0     kyberware_click_events_dropped_total must not have moved during the run',
-    '  p99 <= 200 ms while scaling  the spike scenario',
+    `  p99 <= 200 ms while scaling  the spike scenario${SPIKE ? '' : ', which this run left out'}`,
     '',
   ].join('\n');
 

@@ -415,6 +415,15 @@ jobs:
         with:
           persist-credentials: false
 
+      # The version that loadtest.yml and release.yml make the comparison with.
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: The rules of the load comparison (tests/load/compare.mjs)
+        run: node --test tests/load/compare.test.mjs
+
       - name: Test the check itself
         run: python3 .github/scripts/test_version_files.py
 

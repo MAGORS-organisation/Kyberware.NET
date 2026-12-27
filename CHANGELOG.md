@@ -279,7 +279,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- sdk-packages -->
 
-<!-- load-gate -->
+- **Comparison with the previous release:** before a release is published, the release workflow compares a
+  visit of a short link with the previous release, on one computer and at the same time. The workflow stops
+  when a visit asks Valkey or PostgreSQL more often, allocates more than 10 % more memory, or takes clearly
+  more time. It finds a visit that takes 20 % more time, and a smaller difference can pass. When the workflow
+  stops, there is no release page, no Helm chart, and no new `latest` tag of the images. A change that is
+  worth its cost is an exception: `tests/load/accepted.json` names it with its reason. The page of each
+  release has the numbers, in the section "Gates".
+  - A failed load test (k6) now also stops a pre-release. Before, the pre-release was published, and its page
+    said "FAILED": a computer of GitHub cannot generate the 12,000 requests per second of the last part of this
+    test. A pre-release is now tested without this part, and its page says so.
 
 - **Upgrade tests:** before a release is published, an installation of each of the last three releases goes
   to the new release, back, and to the new release again, with Docker Compose. The last release does the
@@ -553,6 +562,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `unknown`.
 - **CLI client (`kyberware`), `links import`:** a row with only half of an emoji in a text ended the command with an
   error of .NET and without a report. Now only this row is `invalid`.
+- **CLI client (`kyberware`), end of a command** (#69): a command could hang after its output. This was possible when the
+  server offered HTTP/3, as Caddy does, and a network interface came or went at this moment, for example because Docker
+  started a container. The CLI client does not use HTTP/3 anymore. If a script of yours uses an older CLI client, set
+  `DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT=false` for it.
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 

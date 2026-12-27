@@ -191,7 +191,7 @@ Kyberware.sln
 │   ├── Kyberware.IntegrationTests       End-to-end tests against PostgreSQL 19 and Valkey 8 (Testcontainers)
 │   ├── Kyberware.Cli.Tests              CLI commands, credential stores, completion scripts, and exit codes
 │   ├── Kyberware.FuzzDriver             SharpFuzz driver for security fuzz targets
-│   ├── load/                            k6 resolve load test profiles
+│   ├── load/                            Load test of the redirect (k6), and its comparison with the previous release
 │   └── upgrade/                         Upgrade from the last releases and back, in Compose and in Kubernetes
 ├── deploy/
 │   ├── docker/                          Dockerfiles for edge, control, and PostgreSQL 19 with pg_partman

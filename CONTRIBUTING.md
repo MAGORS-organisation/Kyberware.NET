@@ -82,6 +82,37 @@ Two thresholds apply to coverage:
 
 A change in behaviour comes with a test that fails without it.
 
+A redirect must not become slower. When your pull request changes what a visit of a short link goes
+through, the workflow `Load test` compares it with the previous release (`tests/load/compare.sh`): it
+starts both versions on one machine and visits them in turn. It reports a regression when a visit
+
+- sends more commands to Valkey, or scans more tables in PostgreSQL;
+- allocates more than 10 % more memory;
+- takes clearly more time. The time is not exact, because other work on the machine disturbs it. The
+  workflow finds a median that is 20 % slower, and a p95 (the slow visits) that is 30 % slower. A smaller
+  difference can pass, and the workflow does not report one below 10 %.
+
+This check is not a required one, because it runs only for these changes. But the release workflow makes
+the same comparison, and a regression stops the release. If a visit costs more for a good reason, write
+the change and the reason to `tests/load/accepted.json`, with the version of the previous release in
+`base`. If the file has an entry for this version already, add to its numbers and to its reason. When the
+median becomes more than about 5 % slower, write `time` too. Without it, your change uses most of the 10 %,
+and the comparison then fails at random, for your change and for later ones. The header of
+`tests/load/compare.mjs` has an example.
+
+The previous release is the newest version in `CHANGELOG.md` that has a release page on GitHub. To make the
+comparison on your computer, you need Linux (WSL 2 is enough) with Docker Engine, Node 22, git with the tags
+of the releases, curl, jq and openssl. It takes about five minutes:
+
+```sh
+docker build -f deploy/docker/Dockerfile.edge -t kyberware-edge:dev .
+docker build -f deploy/docker/Dockerfile.control -t kyberware-control:dev .
+KYBERWARE_EDGE_IMAGE=kyberware-edge:dev KYBERWARE_CONTROL_IMAGE=kyberware-control:dev \
+  bash tests/load/compare.sh
+```
+
+To compare with a different release, set `KYBERWARE_COMPARE_BASE` to its version, for example to `1.0.0-a2`.
+
 ## Versions
 
 A release branch bumps every version file to the same version at once, and the check
@@ -108,6 +139,11 @@ only the files that say what the source tree builds: `Directory.Build.props`, `A
 Dockerfiles, the web SDK, the Android SDK and `Kyberware.swift`. The other files keep the last release,
 because a user can download only a release. The check compares both groups. It refuses a `-dev` tag, and
 a version that does not follow the scheme below.
+
+When the release workflow stops a version because of an error in the code, this version is not a release.
+Nobody can delete or move its tag, so correct the error and release the next version, for example
+`1.0.0-b2` after `1.0.0-b1`. Only a release has a section in `CHANGELOG.md`, so the section of the stopped
+version gets the number and the date of the next one.
 
 Versions follow the phpBB-style scheme defined in [CHANGELOG.md](CHANGELOG.md#versioning):
 `X.Y.Z-aN` → `X.Y.Z-bN` → `X.Y.Z-RCN` → `X.Y.Z`, with `N` from `1` to `9` per stage (`a` and `b`
