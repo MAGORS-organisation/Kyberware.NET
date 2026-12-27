@@ -74,6 +74,7 @@ public sealed class CampaignStoreTests
     [InlineData("""{"then": {"action": "block"}}""")]
     [InlineData("""{"id": "broken", "then": {"action": "teleport"}}""")]
     [InlineData("""{"id": "broken", "when": {"platform": "ios"}, "then": {"action": "block"}}""")]
+    [InlineData("""{"id": "broken", "when": {"weather": ["rain"]}, "then": {"action": "block"}}""")]
     [InlineData("""{"id": "broken", "when": {"country": [null]}, "then": {"action": "block"}}""")]
     [InlineData("""{"id": "broken", "when": {"platform": ["ios"], "ab": [null, null]}, "then": {"action": "block"}}""")]
     [InlineData("7")]
@@ -188,11 +189,12 @@ public sealed class CampaignStoreTests
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), JsonNode.Parse(changed)), changed);
     }
 
-    [Fact]
-    public void TheRulesOfAnExport_AreTheOnesOfTheApi_OrAsTheyAreStored()
+    [Theory]
+    [InlineData("""{"when": {"platform": ["ios"]}, "then": {"action": "block"}}""")]
+    [InlineData("""{"id": "later", "when": {"platform": ["ios"], "weather": ["rain"]}, "then": {"action": "block"}}""")]
+    public void TheRulesOfAnExport_AreTheOnesOfTheApi_OrAsTheyAreStored(string broken)
     {
         const string withNull = """{"id": "a", "when": {"platform": ["ios", null]}, "then": {"action": "block"}}""";
-        const string broken = """{"when": {"platform": ["ios"]}, "then": {"action": "block"}}""";
 
         Assert.Equal("[]", CampaignStore.RulesForExport("""{"utm_source": "mail"}"""));
         Assert.Equal(["a", "default"], Ids(CampaignStore.RulesForExport($$"""{"routing_rules": [{{withNull}}, null, {{Rule}}]}""")));

@@ -634,8 +634,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Management API, versions of a short link:** `created_at` and `updated_at` in `snapshot` were wrong. Version 1 had
   the year 1, and each later version had the time of the change before it.
 - **Management API, routing rules that the control plane cannot read:** a `PATCH` of a different member removed all rules
-  of such a short link. Now it leaves them as they are stored. A later release can store such rules, for example with a
-  new action.
+  of such a short link, or a condition that the control plane does not know. Now it leaves the rules as they are stored. A
+  later release can store such rules, for example with a new action. Two requests need `routing_rules` in this case. The
+  answer is HTTP `400` if the member is absent:
+  - a `PATCH` with a new `target_url`, because the default rule cannot follow the new target;
+  - a new short link with a campaign that has such a rule. Before, the short link got no rule of this campaign, and nothing
+    said so.
 - **Management API, applications:** when two requests changed different members of one application at the same time,
   the later one could undo the earlier one. Now both changes are stored.
 - **Management API, stored campaigns:** `1.0.0-a3` accepted `null` for `utm`, and for the `id` or for `then` of a

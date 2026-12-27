@@ -785,8 +785,10 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     /// </summary>
     [RequiresDockerTheory]
     [InlineData("routing_rules", """[{"id": "blocked", "when": {"country": ["US"]}, "then": {"action": "Teleport"}}, {"id": "default", "then": {"action": "Block"}}]""")]
+    [InlineData("routing_rules", """[{"id": "blocked", "when": {"country": ["US"], "weather": ["rain"]}, "then": {"action": "Block"}}, {"id": "default", "then": {"action": "Block"}}]""")]
     [InlineData("utm", """{"utm_source": 7}""")]
     [InlineData("og_meta", "[]")]
+    [InlineData("og_meta", """{"title": "Sale", "video_url": "https://example.com/video"}""")]
     public async Task AChange_KeepsAValueThatNobodyCanRead_AndNoVersionShowsItAsEmpty(string column, string stored)
     {
         Fixture fixture = await SeedAsync("links-unreadable");
@@ -810,6 +812,41 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         using HttpResponseMessage newer = await fixture.Key.GetAsync(client, LinkPath(id) + "/versions?limit=1", Ct);
         Assert.Equal(HttpStatusCode.OK, replaced.StatusCode);
         Assert.Equal("Changed", (string?)(await ReadAsync(newer))["items"]?[0]?["snapshot"]?["title"]);
+    }
+
+    /// <summary>
+    /// The default rule follows the target. In rules that cannot be read, it would keep the old one. The short link would then go
+    /// to the old target as soon as a release that can read the rules runs again.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("""{"country": ["US"]}""", "Teleport")]
+    [InlineData("""{"country": ["US"], "weather": ["rain"]}""", "Block")]
+    public async Task ANewTarget_WithStoredRulesThatNobodyCanRead_NeedsRulesToo(string when, string action)
+    {
+        Fixture fixture = await SeedAsync("links-unreadable-target");
+        string stored =
+            $$$"""[{"id": "first", "when": {{{when}}}, "then": {"action": "{{{action}}}"}}, {"id": "default", "then": {"action": "Web", "url": "{{{SafeTarget}}}"}}]""";
+        long id = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "future", SafeTarget, stored, cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage same = await fixture.Key.PatchRawAsync(
+            client, LinkPath(id), $$"""{"target_url": "{{SafeTarget}}", "title": "The same target"}""", Ct);
+        using HttpResponseMessage refused = await fixture.Key.PatchRawAsync(
+            client, LinkPath(id), """{"target_url": "https://example.com/moved"}""", Ct);
+        string? kept = await Sql.ScalarAsync<string>(
+            Database.DataSource, "SELECT jsonb_build_array(target_url, routing_rules)::text FROM links", cancellationToken: Ct);
+
+        Assert.Equal(HttpStatusCode.OK, same.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        JsonNode problem = JsonNode.Parse(await refused.Content.ReadAsStringAsync(Ct))!;
+        Assert.Equal(["routing_rules"], problem["errors"]!.AsObject().Select(error => error.Key));
+        Assert.True(JsonNode.DeepEquals(new JsonArray(SafeTarget, JsonNode.Parse(stored)), JsonNode.Parse(kept!)), kept);
+
+        using HttpResponseMessage moved = await fixture.Key.PatchRawAsync(
+            client, LinkPath(id), """{"target_url": "https://example.com/moved", "routing_rules": null}""", Ct);
+        JsonNode answer = await ReadAsync(moved);
+        Assert.Equal("https://example.com/moved", (string?)answer["target_url"]);
+        Assert.Equal("https://example.com/moved", (string?)Assert.Single(answer["routing_rules"]!.AsArray())!["then"]!["url"]);
     }
 
     [RequiresDockerFact]

@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 
 using Kyberware.Control.Infrastructure;
@@ -37,6 +38,16 @@ internal static class ControlJson
 
     private const string NotNull = "The value cannot be null. Leave it out.";
 
+    /// <summary>
+    /// Reads the stored documents, and refuses a member that this release does not know. The other readers ignore such a member,
+    /// because the edge node does it too.
+    /// </summary>
+    private static readonly KyberwareDomainJsonContext KnownMembers = new(
+        new JsonSerializerOptions(KyberwareDomainJsonContext.Default.Options)
+        {
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+        });
+
     /// <summary>Renders a rule set for the <c>links.routing_rules</c> column.</summary>
     /// <param name="rules">The rules, in evaluation order.</param>
     /// <returns>The document to store.</returns>
@@ -63,23 +74,22 @@ internal static class ControlJson
     internal static IReadOnlyList<RoutingRule> ReadRoutingRules(string? json) =>
         TryRead(json, KyberwareDomainJsonContext.Default.RoutingRuleArray, out RoutingRule[]? rules) ? rules : [];
 
-    /// <summary>Whether this release can read the stored rule set of a link.</summary>
+    /// <summary>Whether this release can read each value in the stored rule set of a link.</summary>
     /// <param name="link">The link.</param>
-    /// <returns><see langword="false"/> for example when a rule has an action that only a later release knows.</returns>
-    internal static bool CanReadRoutingRules(Link link) =>
-        TryRead(link.RoutingRules, KyberwareDomainJsonContext.Default.RoutingRuleArray, out _);
+    /// <returns><see langword="false"/> for example when a rule has an action or a condition that only a later release knows.</returns>
+    internal static bool CanReadRoutingRules(Link link) => TryRead(link.RoutingRules, KnownMembers.RoutingRuleArray, out _);
 
-    /// <summary>Whether this release can read each document of a stored link.</summary>
+    /// <summary>Whether this release can read each value in the documents of a stored link.</summary>
     /// <param name="link">The link, as it is or as one of its versions stored it.</param>
-    /// <returns><see langword="false"/> when an answer would have an empty value in place of a stored one.</returns>
+    /// <returns><see langword="false"/> when an answer would leave out a stored value.</returns>
     /// <remarks>
-    /// The routing engine needs such an empty value. But a client that sends it back removes what is stored, for example the
-    /// rule that blocks a country.
+    /// The routing engine goes on without this value. But a client that sends such an answer back removes what is stored, for
+    /// example the rule that blocks a country.
     /// </remarks>
     internal static bool CanRead(Link link) =>
         CanReadRoutingRules(link)
-        && TryRead(link.OgMeta, KyberwareDomainJsonContext.Default.OgMeta, out _)
-        && TryRead(link.Utm, KyberwareDomainJsonContext.Default.DictionaryStringString, out _);
+        && TryRead(link.OgMeta, KnownMembers.OgMeta, out _)
+        && TryRead(link.Utm, KnownMembers.DictionaryStringString, out _);
 
     /// <summary>Renders Open Graph metadata for the <c>links.og_meta</c> column.</summary>
     /// <param name="og">The metadata, or <see langword="null"/>.</param>

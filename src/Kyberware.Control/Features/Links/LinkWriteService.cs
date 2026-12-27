@@ -206,7 +206,7 @@ public sealed class LinkWriteService
 
         if (domain is null)
         {
-            return Unknown(
+            return Refuse(
                 "domain_id",
                 "The domain does not exist.",
                 "There is no such domain. Register the host first, or use one of the tenant's own.");
@@ -224,6 +224,15 @@ public sealed class LinkWriteService
             if (campaign is null)
             {
                 return UnknownCampaign();
+            }
+
+            // Without this rule, the link would serve clients that the campaign blocks or sends to a different place.
+            if (request.RoutingRules is not { Count: > 0 } && !CampaignStore.CanReadRules(campaign.Utm))
+            {
+                return Refuse(
+                    "campaign_id",
+                    "A routing rule of the campaign cannot be read. Send routing_rules, or replace the rules of the campaign.",
+                    "The routing rules of the campaign cannot be copied to the link.");
             }
 
             defaults = CampaignStore.Parse(campaign.Utm);
@@ -437,15 +446,23 @@ public sealed class LinkWriteService
             fieldErrors["og.image_url"] = [ogError];
         }
 
-        if (request.TargetUrl.IsGiven
-            && string.IsNullOrWhiteSpace(request.TargetUrl.Value)
-            && link.TargetUrl.Length > 0
-            && request.RoutingRules.Value is not { Count: > 0 })
+        string targetUrl = request.TargetUrl.IsGiven ? request.TargetUrl.Value?.Trim() ?? string.Empty : link.TargetUrl;
+        bool isNewTarget = !string.Equals(targetUrl, link.TargetUrl, StringComparison.Ordinal);
+
+        if (isNewTarget && targetUrl.Length == 0 && request.RoutingRules.Value is not { Count: > 0 })
         {
             // Without new rules, the stored ones would keep serving the old URL while the link itself
             // showed none. New rules must have a target of their own, as for a new link.
             fieldErrors["target_url"] =
                 ["A link needs a target URL. It can be empty only together with routing rules that have a target."];
+        }
+
+        if (isNewTarget && !request.RoutingRules.IsGiven && !ControlJson.CanReadRoutingRules(link))
+        {
+            // The default rule cannot move to the new target. The link would go to the old one as soon as
+            // a release that can read the rules runs again.
+            fieldErrors["routing_rules"] =
+                ["The stored routing rules cannot be read, so they cannot follow the new target URL. Send routing_rules too."];
         }
 
         if (fieldErrors.Count > 0)
@@ -455,8 +472,6 @@ public sealed class LinkWriteService
                 "One or more fields are unusable.",
                 fieldErrors);
         }
-
-        string targetUrl = request.TargetUrl.IsGiven ? request.TargetUrl.Value!.Trim() : link.TargetUrl;
 
         if (request.TargetUrl.IsGiven)
         {
@@ -473,9 +488,10 @@ public sealed class LinkWriteService
             return MissingTarget();
         }
 
+        bool rulesChange = request.RoutingRules.IsGiven || isNewTarget;
         IReadOnlyList<RoutingRule> rules = request.RoutingRules.IsGiven
             ? ResolveRules(request.RoutingRules.Value, targetUrl)
-            : Retarget(ControlJson.ReadRoutingRules(link.RoutingRules), link.TargetUrl, request.TargetUrl.Value);
+            : Retarget(ControlJson.ReadRoutingRules(link.RoutingRules), link.TargetUrl, targetUrl);
 
         if (request.RoutingRules.IsGiven)
         {
@@ -518,10 +534,10 @@ public sealed class LinkWriteService
         link.Description = Trim(request.Description.Or(link.Description));
         link.TargetUrl = targetUrl;
         link.DeeplinkPath = Trim(request.DeeplinkPath.Or(link.DeeplinkPath));
-        // Rules that this release cannot read stay as they are stored, because nobody asked to remove them.
-        link.RoutingRules = request.RoutingRules.IsGiven || ControlJson.CanReadRoutingRules(link)
-            ? ControlJson.WriteRoutingRules(rules)
-            : link.RoutingRules;
+
+        // Without a change, the rules stay as they are stored. A later release can store a condition that
+        // this one does not know, and nobody asked to remove it.
+        link.RoutingRules = rulesChange ? ControlJson.WriteRoutingRules(rules) : link.RoutingRules;
         link.OgMeta = request.Og.IsGiven ? ControlJson.WriteOgMeta(request.Og.Value) : link.OgMeta;
         link.Utm = request.Utm.IsGiven ? ControlJson.WriteStringMap(request.Utm.Value) : link.Utm;
         link.CampaignId = request.CampaignId.Or(link.CampaignId);
@@ -641,27 +657,23 @@ public sealed class LinkWriteService
         ];
     }
 
-    /// <summary>The refusal of a request that names an object that the tenant does not have.</summary>
-    /// <param name="member">The member with the identifier.</param>
+    /// <summary>The refusal of a request because of one member.</summary>
+    /// <param name="member">The member.</param>
     /// <param name="message">What is wrong with it.</param>
     /// <param name="detail">Human readable explanation.</param>
-    /// <returns>The outcome. It is the same for an object of another tenant, so it does not tell that this object exists.</returns>
-    private static LinkWriteOutcome Unknown(string member, string message, string detail) => LinkWriteOutcome.Failure(
+    /// <returns>The outcome.</returns>
+    private static LinkWriteOutcome Refuse(string member, string message, string detail) => LinkWriteOutcome.Failure(
         LinkWriteError.Validation,
         detail,
         new Dictionary<string, string[]>(StringComparer.Ordinal) { [member] = [message] });
 
+    /// <summary>The refusal of a campaign that the tenant does not have. It does not tell that another tenant has it.</summary>
     private static LinkWriteOutcome UnknownCampaign() =>
-        Unknown("campaign_id", "The campaign does not exist.", "There is no such campaign.");
+        Refuse("campaign_id", "The campaign does not exist.", "There is no such campaign.");
 
     /// <summary>The refusal of a link that has no URL at all, neither as its target nor in its rules.</summary>
-    private static LinkWriteOutcome MissingTarget() => LinkWriteOutcome.Failure(
-        LinkWriteError.Validation,
-        "A link needs a target.",
-        new Dictionary<string, string[]>(StringComparer.Ordinal)
-        {
-            ["target_url"] = ["An absolute http or https target URL is required."],
-        });
+    private static LinkWriteOutcome MissingTarget() =>
+        Refuse("target_url", "An absolute http or https target URL is required.", "A link needs a target.");
 
     /// <summary>Validates the rule set that will be stored.</summary>
     /// <param name="supplied">What the caller sent, so an omitted set is not blamed on them.</param>

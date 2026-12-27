@@ -243,6 +243,40 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal("[]", campaign["tags"]?.ToJsonString());
     }
 
+    /// <summary>Without the rule, the new short link would serve clients that the campaign blocks, and nobody would notice.</summary>
+    [RequiresDockerTheory]
+    [InlineData("""{"id": "first", "when": {"country": ["US"], "weather": ["rain"]}, "then": {"action": "block"}}""")]
+    [InlineData("""{"id": "first", "when": {"country": [null]}, "then": {"action": "block"}}""")]
+    [InlineData("""{"when": {"country": ["US"]}, "then": {"action": "block"}}""")]
+    public async Task ANewLink_DoesNotLeaveOutARuleOfItsCampaign_ThatNobodyCanRead(string rule)
+    {
+        Fixture fixture = await SeedAsync("campaigns-rule-lost");
+        Guid id = await InsertAsync(
+            fixture.TenantId,
+            "Later",
+            $$$"""
+               {
+                 "utm": {"utm_source": "kept"}, "target_url": "https://example.com/kept",
+                 "routing_rules": [{{{rule}}}, {"id": "default", "then": {"action": "web", "url": "https://example.com/"}}]
+               }
+               """);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string request = $$"""{"domain_id": "{{fixture.DomainId}}", "campaign_id": "{{id}}", "target_url": "", "routing_rules": """;
+
+        using HttpResponseMessage refused = await fixture.Key.PostRawAsync(client, "/api/v1/links", request + "[]}", Ct);
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, "/api/v1/links", request + """[{"id": "own", "then": {"action": "web", "url": "https://example.com/own"}}]}""", Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(["campaign_id"], (await ReadAsync(refused))["errors"]!.AsObject().Select(error => error.Key));
+
+        // The rules of the request replace the ones of the campaign. The other values of the campaign apply.
+        JsonObject link = await ReadAsync(created);
+        Assert.True(created.StatusCode == HttpStatusCode.Created, link.ToJsonString());
+        Assert.Equal(["own"], link["routing_rules"]!.AsArray().Select(own => (string?)own?["id"]));
+        Assert.Equal("https://example.com/kept", (string?)link["target_url"]);
+    }
+
     [RequiresDockerFact]
     public async Task ACampaignWithANumberThatHasNoName_DoesNotHideTheOthers()
     {

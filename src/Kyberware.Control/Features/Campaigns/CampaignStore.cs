@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 using Kyberware.Control.Features.Shared;
 
@@ -50,6 +51,15 @@ public sealed class CampaignStore
     /// <summary>The order of the campaigns: newest first.</summary>
     public static readonly PageOrder<Campaign> Order =
         PageOrder.Descending("campaigns", (Campaign c) => c.CreatedAt, c => c.Id);
+
+    /// <summary>
+    /// The format of a rule. A member that this release does not know is an error: without this condition, the rule would match
+    /// more clients.
+    /// </summary>
+    private static readonly JsonSerializerOptions RuleFormat = new(KyberwareJson.Default)
+    {
+        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
+    };
 
     private readonly KyberwareDbContext _db;
 
@@ -189,6 +199,11 @@ public sealed class CampaignStore
         };
     }
 
+    /// <summary>Whether this release can read each routing rule of a stored campaign column.</summary>
+    /// <param name="json">The stored document.</param>
+    /// <returns><see langword="false"/> when a rule is not in <see cref="CampaignDocument.RoutingRules"/>.</returns>
+    public static bool CanReadRules(string? json) => RulesOf(Document(json)).All(static rule => Rule(rule) is not null);
+
     /// <summary>Replaces members of a stored campaign column.</summary>
     /// <param name="json">The stored document.</param>
     /// <param name="values">Has the new values.</param>
@@ -290,15 +305,15 @@ public sealed class CampaignStore
             }
         }
 
-        return Read<RoutingRule>(stored);
+        return Read<RoutingRule>(stored, RuleFormat);
     }
 
-    private static T? Read<T>(JsonNode? value)
+    private static T? Read<T>(JsonNode? value, JsonSerializerOptions? options = null)
         where T : class
     {
         try
         {
-            return value.Deserialize<T>(KyberwareJson.Default);
+            return value.Deserialize<T>(options ?? KyberwareJson.Default);
         }
         catch (JsonException)
         {

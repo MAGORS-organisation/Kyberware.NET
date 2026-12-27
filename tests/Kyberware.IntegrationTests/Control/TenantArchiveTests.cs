@@ -153,7 +153,9 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         // Without them, the owner would not know that the short link had rules, and a copy of it would send everybody to the target.
         Fixture fixture = await SeedAsync("archive-broken");
         _ = await Sql.ExecuteAsync(
-            Database.DataSource, """UPDATE links SET routing_rules = '[{"id": "a", "then": {"action": "Teleport"}}]'""", cancellationToken: Ct);
+            Database.DataSource,
+            """UPDATE links SET routing_rules = '[{"id": "a", "when": {"weather": ["rain"]}, "then": {"action": "Block"}}]'""",
+            cancellationToken: Ct);
         _ = await Sql.ExecuteAsync(
             Database.DataSource,
             """
@@ -165,7 +167,7 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
 
         Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
 
-        Assert.Contains("Teleport", (string?)Assert.Single(archive["links.ndjson"])["routing_rules"], StringComparison.Ordinal);
+        Assert.Contains("weather", (string?)Assert.Single(archive["links.ndjson"])["routing_rules"], StringComparison.Ordinal);
 
         // The first rule of the campaign has no identifier. The API does not show it, so the archive must.
         JsonObject campaign = archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Winter sale");
