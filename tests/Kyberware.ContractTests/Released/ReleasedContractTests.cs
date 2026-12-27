@@ -16,6 +16,11 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
     /// <summary>The members of these keywords are names, and not keywords.</summary>
     private static readonly string[] Maps = ["paths", "schemas", "properties", "responses", "content", "headers", "$defs", "definitions"];
 
+    private static SortedDictionary<string, JsonObject>? _present;
+
+    /// <summary>The present interfaces. They start an edge node, so one copy is for all tests, and nobody changes it.</summary>
+    private SortedDictionary<string, JsonObject> Present => _present ??= ReleasedContract.Present(api.Document);
+
     [Fact]
     public void TheCommittedDocument_IsTheServedOne()
     {
@@ -44,15 +49,14 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
                 AssertNamed();
             }
 
-            ReleasedContract.Write(ReleasedContract.Present(api.Document));
+            ReleasedContract.Write(Present);
             Assert.Fail($"{ReleasedContract.Folder} is written. Run the tests again without {ReleasedContract.UpdateVariable}.");
         }
 
         Assert.SkipUnless(ReleasedContract.IsInPreparation, $"{ReleasedContract.Version} is released, so its contract is fixed.");
 
-        SortedDictionary<string, JsonObject> present = ReleasedContract.Present(api.Document);
         SortedDictionary<string, JsonObject> prepared = ReleasedContract.Released(ReleasedContract.Folder);
-        string[] different = [.. present.Keys.Union(prepared.Keys).Where(file => !JsonNode.DeepEquals(present.GetValueOrDefault(file), prepared.GetValueOrDefault(file)))];
+        string[] different = [.. Present.Keys.Union(prepared.Keys).Where(file => !JsonNode.DeepEquals(Present.GetValueOrDefault(file), prepared.GetValueOrDefault(file)))];
 
         Assert.True(
             different.Length == 0,
@@ -60,7 +64,7 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
              Contracts/released is the contract of {ReleasedContract.Version}, but this source tree has other interfaces ({string.Join(", ", different)}).
              {Update}
 
-             {string.Join(Environment.NewLine, ReleasedContract.Changes(prepared, present))}
+             {string.Join(Environment.NewLine, ReleasedContract.Changes(prepared, Present))}
              """);
     }
 
@@ -129,8 +133,7 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
     [InlineData("settings.json", "properties|kyberware-edge Kyberware:Edge:Cache:L1Seconds", null, true, "kyberware-edge Kyberware:Edge:Cache:L1Seconds: it is removed, or it has a new name.", "Kyberware:Edge:Cache:L1Seconds")]
     public void AChangeOfEachInterface_IsFound(string file, string path, string? value, bool isBreaking, string message, string name)
     {
-        SortedDictionary<string, JsonObject> present = ReleasedContract.Present(api.Document);
-        SortedDictionary<string, JsonObject> changed = new(present, StringComparer.Ordinal) { [file] = present[file].DeepClone().AsObject() };
+        SortedDictionary<string, JsonObject> changed = new(Present, StringComparer.Ordinal) { [file] = Present[file].DeepClone().AsObject() };
         string[] keys = path.Split(path.Contains('|', StringComparison.Ordinal) ? '|' : ' ');
         JsonObject parent = keys[..^1].Aggregate((JsonNode)changed[file], (node, key) => node[key]!).AsObject();
 
@@ -143,7 +146,7 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
             parent[keys[^1]] = JsonNode.Parse(value);
         }
 
-        ContractChange change = Assert.Single(ReleasedContract.Changes(present, changed), change => change.ToString().StartsWith(message, StringComparison.Ordinal));
+        ContractChange change = Assert.Single(ReleasedContract.Changes(Present, changed), change => change.ToString().StartsWith(message, StringComparison.Ordinal));
 
         Assert.Equal((isBreaking, name), (change.IsBreaking, change.Name));
     }
@@ -158,7 +161,7 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
         List<string> missed = [];
         int kinds = 0;
 
-        foreach ((string file, JsonObject content) in ReleasedContract.Present(api.Document))
+        foreach ((string file, JsonObject content) in Present)
         {
             foreach (string[] path in Facts(content, []).GroupBy(KindOf).Select(kind => kind.First()))
             {
@@ -270,7 +273,7 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
     }
 
     private IReadOnlyList<ContractChange> Changes() =>
-        ReleasedContract.Changes(ReleasedContract.Released(ReleasedContract.Base), ReleasedContract.Present(api.Document));
+        ReleasedContract.Changes(ReleasedContract.Released(ReleasedContract.Base), Present);
 
     /// <summary>The sections of the changelog above the one of the release, on one line, because a name can be next to a line break.</summary>
     private static string NewsSinceTheRelease()
