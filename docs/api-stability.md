@@ -1,15 +1,13 @@
 # Kyberware API Stability
 
 **Audience:** developers that integrate with Kyberware, system administrators, and contributors.
-**Purpose:** this file says which interfaces become stable with `1.0.0-b1`, how they can change after it, and which
-breaking changes are planned before it.
+**Purpose:** this file says which interfaces are stable from `1.0.0-b1`, and how they can change.
 
-Until `1.0.0-b1`, each release can change an interface. [CHANGELOG.md](../CHANGELOG.md) names each change. If you write a
-client now, follow the conventions in section 3, and read section 4 for the interfaces that you use.
+[CHANGELOG.md](../CHANGELOG.md) names each change. If you write a client, follow the conventions in section 3.
 
 ---
 
-## 1. Interfaces That Become Stable
+## 1. Stable Interfaces
 
 | Interface | Reference |
 | :--- | :--- |
@@ -18,6 +16,10 @@ client now, follow the conventions in section 3, and read section 4 for the inte
 | Webhooks: the event types, the payloads, and the headers `Kyberware-Signature`, `Kyberware-Alg`, and `Kyberware-Event` | [JSON schemas](../tests/Kyberware.ContractTests/Contracts) |
 | Public routes of the edge node: `/{slug}`, `/{slug}/qr`, and the association files, with the query parameters below | [docs/arch.md](arch.md) |
 | Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
+
+The folder [Contracts/released](../tests/Kyberware.ContractTests/Contracts/released) has these interfaces for programs, for
+example the statuses of the edge node in `edge.json`, and each setting with its default in `settings.json`. In the Git tag of
+a release, it has the interfaces of this release. A test compares each later version with it.
 
 Each answer of `/api/v1/*` has the header `Kyberware-Api-Version`. Its value is the major version of the management API.
 
@@ -35,25 +37,29 @@ The edge node has these query parameters:
 - The edge node adds `dl_cid`, the click identifier, to the target URL, the deep link, and the install referrer, if the
   consent permits it.
 
-These parts can change in each release, also after `1.0.0-b1`:
+These parts can change in each release:
 
 - the database schema;
 - a configuration key that is not in these files;
 - the log messages and the HTML of the interstitial;
+- a header that the OpenAPI document does not have;
 - the text in `detail` of a step in the `trace` of a simulation. Use `reason`;
-- the commands, the options, and the output of the CLI client. `CHANGELOG.md` names each change. In a script, use
-  `--output json` and the [exit codes](cli.md#exit-codes).
+- the commands, the options, the environment variables, and the output of the CLI client. `CHANGELOG.md` names each change.
+  In a script, use `--output json` and the [exit codes](cli.md#exit-codes).
 
-This document makes no promise yet for other parts, for example the metrics, and the classes and the functions of the
-SDKs. `CHANGELOG.md` names each change of them.
+This document makes no promise yet for other parts. Examples are the metrics, the classes and the functions of the SDKs, and
+the names of the operations and the schemas in the OpenAPI document. A generated client gets the names of its methods and
+types from them. `CHANGELOG.md` names each change of these parts.
 
-## 2. Rules from 1.0.0-b1
+## 2. Rules
 
-These changes do not break a client, and each release can have them. A client must accept them:
+These changes do not break a client or an installation, and each release can have them. A client must accept them:
 
 - a new route, a new optional member of a request, or a new member of an answer;
-- a new value in an answer, for example a new event type, status, or problem type;
+- a new value in an answer, for example a new event type, status, or problem type. The OpenAPI document and the JSON
+  schemas have the known values of an answer as `examples`, and not as `enum`;
 - a new configuration key, if its default keeps the behavior;
+- a different default of a configuration key. `CHANGELOG.md` names it;
 - a further version of the signature of a webhook, and a further kind of key (see below).
 
 **Signature of a webhook:** a later release can add a further version to the header `Kyberware-Signature`, next to `v1` and
@@ -65,17 +71,26 @@ with the ones that it knows. `v1` and `v2` keep their meaning. To find the algor
 These changes break a client. Only a new major version can have them:
 
 - a route, a parameter, a member, a value, a problem type, or a configuration key that is removed or gets a new name;
-- a new type, unit, or meaning;
+- a new type, unit, or meaning, or a different default of a parameter or of a member of a request;
 - a new required member, or a stricter check;
+- a member that was always in an answer and can be absent now;
 - a different status code or problem type for the same cause.
 
-An interface that must go becomes deprecated first. `CHANGELOG.md` and the OpenAPI document name it, and its answers have
-the header `Deprecation` (RFC 9745). It works until the next major version. The only exception is the correction of a
-vulnerability, if no compatible correction is possible.
+An interface that must go becomes deprecated first, and it works until the next major version. `CHANGELOG.md` and section 4
+name it:
+
+- **Route:** it has `deprecated: true` in the OpenAPI document. Each of its answers has the header `Deprecation` (RFC 9745)
+  with the date, and the header `Link` with the address of this document. The log of the control plane names each tenant
+  that uses the route.
+- **Parameter or member:** it has `deprecated: true` in the OpenAPI document or in the JSON schema.
+- **Configuration key:** the service uses its value, and writes a warning to its log at each start.
+
+The only exception is the correction of a vulnerability, if no compatible correction is possible. `CHANGELOG.md` then has the
+number of the advisory.
 
 ## 3. Conventions
 
-Each new route follows these conventions. Section 4 lists the interfaces that do not follow them yet.
+Each route follows these conventions.
 
 - **Names:** query and path parameters, members, and the values that Kyberware defines are in snake_case. Some values have
   more than one part, for example the event type `link.created` and the scope `links:read`. Problem types are in
@@ -137,7 +152,7 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   `not-found` with the `reason` `unknown_path` is about the path. Without it, the resource does not exist. `trace_id`
   finds the request in the log of the control plane.
 
-## 4. Planned Breaking Changes
+## 4. Deprecated Interfaces
 
 There is none.
 

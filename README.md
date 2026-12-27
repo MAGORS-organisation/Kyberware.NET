@@ -465,7 +465,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Upgrade
 
-> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
+> **CAUTION — Changed Configuration:** Some configuration keys have a new name in `1.0.0-b1`, and each release can have different defaults. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
 
 1. If you changed `deploy/docker-compose.yml`, move your changes to `deploy/docker-compose.override.yml`. A change that you do not move is lost.
    - Put each change below the name of its service. A shared part of the file, for example `x-postgres-connection`, has no effect in `docker-compose.override.yml`.
@@ -481,7 +481,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Upgrade a Helm Installation
 
-> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
+> **CAUTION — Changed Configuration:** Some configuration keys and one chart value have a new name in `1.0.0-b1`, and each release can have different defaults. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
 
 1. Back up your external PostgreSQL server with your own tools.
 
@@ -503,13 +503,13 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Go Back to the Previous Release
 
-> **CAUTION — New Database:** An old release works with a new database only if the section of the new release in [CHANGELOG.md](CHANGELOG.md) says so. The same section says what the old release does differently. `1.0.0-a2` works with the database of `1.0.0-a3`, and `1.0.0-a3` works with the database of `1.0.0-b1`. But `1.0.0-a3` knows only the old names of the settings that have a new name in `1.0.0-b1`. If an old release does not work with the new database, use the backup from before the upgrade ([Restore the Database](#restore-the-database)). The data that is newer than this backup is then lost.
+> **CAUTION — New Database:** An old release works with a new database only if the section of the new release in [CHANGELOG.md](CHANGELOG.md) says so. The same section says what the old release does differently. `1.0.0-a2` works with the database of `1.0.0-a3`, and `1.0.0-a3` works with the database of `1.0.0-b1`. If an old release does not work with the new database, use the backup from before the upgrade ([Restore the Database](#restore-the-database)). The data that is newer than this backup is then lost.
 
 **Docker Compose:**
 
 1. Wait until no backup (`pg_dump`) runs. The `migrate` service of `1.0.0-a1` and `1.0.0-a2` waits only 30 seconds for a backup. Then it ends with an error, and the short links do not answer until you run `docker compose up -d` again after the backup.
 2. Replace `deploy/docker-compose.yml` with the file from the Git tag of the previous release (`v<release>`). Keep your `docker-compose.override.yml`. If this file gives the services [database roles](#database-roles) of their own and the previous release is `1.0.0-a3` or older, set the role that owns the tables for all three services first.
-3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release.
+3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release. If you go back from `1.0.0-b1` and you removed the old name of a setting that has a new name in this release, write the old name again, also in `docker-compose.override.yml`. The previous release ignores the new name.
 4. Run `docker compose pull`, and then `docker compose up -d`.
 5. **Verification:** Do the last step of [Upgrade](#upgrade) with the previous release. Use the CLI client of the previous release.
 
@@ -723,9 +723,9 @@ Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent
 
 ## Management API Reference
 
-- **OpenAPI Specification:** [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json).
+- **OpenAPI Specification:** [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json). It has the credential, the role, the answers, and the permitted values of each route.
 - **Interactive Reference:** The control plane serves `/openapi/v1.json` and `/scalar/v1` on port `8081` in the `Development` environment. In other environments, it serves them only when `Kyberware:Control:ExposeApiDocs` is `true`. By default, the public custom domain does not expose them.
-- **Stability:** [docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking changes that are planned before the API becomes stable in `1.0.0-b1`.
+- **Stability:** The API, the webhooks, the public routes of the edge node, and the configuration keys are stable from `1.0.0-b1`. [docs/api-stability.md](docs/api-stability.md) says how they can change, and gives the conventions of the API. A deprecated route has the header `Deprecation` in each answer.
 - **Authentication:** Send `Authorization: Bearer kyberware_...` with a scoped API key, or sign in through OIDC SSO in the CLI client (`kyberware login --sso`).
 - **Error Format:** The API returns errors as RFC 9457 Problem Details with a type under `https://kyberware.net/problems/`. For a value that is not valid, `errors` names the parameter or the member. `trace_id` finds the request in the log of the control plane.
 - **Lists:** A page of a list has 50 items if you do not send `limit` (at most 200). If the answer has `next_cursor`, send this value as `cursor` with the same filters to get the next page.
@@ -753,7 +753,7 @@ Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent
 
 ## Known Limitations
 
-- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0-b1`. [docs/api-stability.md](docs/api-stability.md#4-planned-breaking-changes) lists the planned changes.
+- **Beta Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. The behavior can change before `1.0.0-RC1`. From `1.0.0-b1`, the API and the configuration keys change only by the rules in [docs/api-stability.md](docs/api-stability.md).
 - **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
 - **SDK Registry Distribution:** The project does not publish the SDKs to npm or Maven Central yet. CocoaPods trunk is read-only, so the project does not use it. Build the Web and Android packages from `sdk/`. Add `KyberwareSDK` through SwiftPM from this repository.
 - **GeoIP Database:** Country routing rules and geographic breakdowns require a GeoIP database, which Kyberware does not include ([Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database)). In Kubernetes, the automatic refresh requires a volume with the access mode `ReadWriteMany`. Without one, supply the file yourself.

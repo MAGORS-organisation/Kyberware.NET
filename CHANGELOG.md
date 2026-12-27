@@ -82,8 +82,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Login hints without our SDKs (`POST /v1/login-hints`):** if a client of yours calls this route itself, read `accepted`
   first. `expires_at` is absent when `accepted` is `false`.
 
-<!-- api-contract -->
-
 - **A PostgreSQL role of your own for the control plane:** do this step only if `kyberware-control` signs in
   to PostgreSQL with a different role than `migrate`. The control plane made the analytics tables, so they
   belong to this role, and the database migration ends with an error that has the words `must be owner of` or
@@ -146,9 +144,7 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     `Kyberware__Edge__BotDetection__VerificationTimeoutMilliseconds`.
 
   An old name with the default (`false`, `1200`, or `750`) changes nothing, and so does an old name that has the same value
-  as the new one. You can remove it. If you keep it, you can go back to `1.0.0-a3` without a change of your files.
-
-<!-- api-contract -->
+  as the new one. You can remove it. If you keep it, `1.0.0-a3` finds it when you go back.
 
 - **Bundled PostgreSQL of the Helm chart:** its pod restarts one time during the upgrade, because the chart
   adds a volume to it. Until PostgreSQL is ready again, the API and the short links that are not in a cache do
@@ -199,8 +195,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **Webhooks:** if your endpoint checks the payload with our JSON schemas, load the new schemas. The old ones refuse a new
   member, and a later release can add one.
-
-<!-- api-contract -->
 
 - **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
   services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
@@ -262,8 +256,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   no step. If you install the old chart with your own values file, use `control.config.allowTenantSelfService` in place of
   `control.config.singleTenant`, because the old chart does not accept the new name.
 
-<!-- api-contract -->
-
 - **Database roles:** `1.0.0-a3` works with the new database, so you do not need the backup from before the
   upgrade. It uses one PostgreSQL role for all services again. The new variables in `deploy/.env` then have no
   effect, and you can keep them. `helm rollback` needs no step. But if your `docker-compose.override.yml` gives
@@ -322,8 +314,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Control plane (`kyberware-control`), deprecated routes:** when a later version replaces a route, the old route works until
   the next major version. Each of its answers has the headers `Deprecation` and `Link`, and the log event 5907 names each
   tenant that uses it. No route is deprecated in this version.
-
-<!-- api-contract -->
 
 - **Database roles for the services** (#23): the edge node and the control plane can sign in to PostgreSQL with
   roles that have only the necessary rights. The edge node reads short links, domains, apps and tenants, and
@@ -578,7 +568,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `Kyberware:Edge:BotDetection:VerificationTimeoutMilliseconds` replace the old names (see the steps for the upgrade). The
   meaning and the defaults did not change.
 
-<!-- api-contract -->
+- **Stable interfaces:** from this version, the API, the webhooks, the public routes of the edge node, and the configuration
+  keys change only by the rules in [docs/api-stability.md](docs/api-stability.md). An interface that must go works until the
+  next major version.
 
 - **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
   more passwords are required. Without them, `migrate` ends with an error that names the role, and the two
@@ -682,8 +674,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- api-resources -->
 
-<!-- api-contract -->
-
 <!-- db-roles -->
 
 <!-- limits -->
@@ -720,8 +710,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `ApiKeyPrefix`, and `SdkKeyName` anymore. An installation must keep their values, or it loses its short links or its keys,
   so they are not a stable interface. The services still read them. The file of the edge node also had
   `ConnectionStrings:ClickHouse`, which the edge node never read.
-
-<!-- api-contract -->
 
 <!-- db-roles -->
 
@@ -864,8 +852,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Edge node (`kyberware-edge`), QR codes:** when the edge node cannot read the domain from PostgreSQL, `/{slug}/qr`
   answers `503` with the problem type `dependency-unavailable`, like the other public routes. Before, it answered `500`.
 
-<!-- api-contract -->
-
 - **Daily partitions:** one event with an impossible time in the database, for example `infinity`, stopped the
   creation of new partitions, and the control plane then did not remove old network prefixes and old statistics.
   Such an event now stays in the default partition and has no other effect.
@@ -1007,8 +993,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- api-conventions -->
 
 <!-- api-resources -->
-
-<!-- api-contract -->
 
 <!-- db-roles -->
 
