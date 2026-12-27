@@ -661,6 +661,7 @@ class Data:
             self.stored_values,
             self.same_answers,
             self.settings_of_the_operator,
+            self.database_roles,
             self._tokens_in_flight,
             self._consent_form_in_flight,
             self._request_in_flight,
@@ -715,6 +716,18 @@ class Data:
             "control", ["curl", "-s", "-o", "/dev/null", "-w", "%{http_code}", "http://127.0.0.1:8081/metrics"]
         )
         self.check.same(status, "200", "ExposePrometheusMetrics of the operator counts")
+
+    def database_roles(self) -> None:
+        """With the role that owns the tables, a service has no error, but it also has too many rights."""
+        for node in (1, 2):
+            self.on.on_edge("localhost", "/readyz", node=node)  # it asks PostgreSQL, so each edge node has a connection
+        wrong = self.on.wrong_roles(
+            self.on.sql(
+                "SELECT DISTINCT usename, application_name FROM pg_stat_activity WHERE application_name LIKE 'kyberware-%'"
+            )
+        )
+        roles = " and ".join(sorted(set(self.on.roles().values())))
+        self.check(not wrong, f"the services sign in to PostgreSQL with {roles}", ", ".join(wrong))
 
     def _no_service_ended(self) -> None:
         """Docker and Kubernetes start a service again that ends by itself, and it is healthy some seconds later. Without an

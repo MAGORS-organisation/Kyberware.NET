@@ -60,13 +60,18 @@ class ReaderTests(unittest.TestCase):
    ```
    Text after it with `kubectl get pods`.
 
+To stop it, run `docker compose down`.
+
 **Helm:**
 
 1. Run `helm history a`.
 
 ### Second
 
-1. Run `docker compose up -d`.
+1. Do the command of a different procedure (step 2 of [First](#first)):
+   ```sql
+   CREATE ROLE a;
+   ```
 """
 
     def test_a_step_has_its_notes_and_commands(self) -> None:
@@ -74,6 +79,20 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual([step.number for step in steps], [1, 2])
         self.assertEqual(steps[0].commands, ["docker compose pull", "docker compose config"])
         self.assertEqual(steps[1].commands, ["helm upgrade a \\\n  --wait", "kubectl get pods"])
+
+    def test_a_step_has_one_block_of_a_language(self) -> None:
+        step = readme_with(self.TEXT).steps("Second")[0]
+        self.assertEqual((step.block("sql"), step.commands), ("CREATE ROLE a;", []))
+        with self.assertRaisesRegex(ProcedureChanged, "expected one block of yaml, found 0"):
+            step.block("yaml")
+
+    def test_a_step_can_name_a_step_of_another_procedure(self) -> None:
+        text = readme_with(self.TEXT)
+        named = text.step_named_in(text.steps("Second")[0], "First")
+        self.assertEqual((named.procedure, named.number), ("First", 2))
+        for changed in (self.TEXT.replace("step 2 of", "step 3 of"), self.TEXT.replace("step 2 of", "the end of")):
+            with self.subTest(changed=changed[-120:]), self.assertRaisesRegex(ProcedureChanged, "names no step"):
+                readme_with(changed).step_named_in(readme_with(changed).steps("Second")[0], "First")
 
     def test_a_part_ends_before_the_next_heading(self) -> None:
         self.assertEqual(
@@ -312,8 +331,8 @@ class DataTests(unittest.TestCase):
             start_of_valkey=note("look at Valkey", ""),
         )
         found = Data(on, mock.Mock(), Checks())
-        for name in """stored_values same_answers settings_of_the_operator _tokens_in_flight _login_hint _consent_form_in_flight
-                _request_in_flight _deliveries_in_flight _new_data _consent_modes""".split():
+        for name in """stored_values same_answers settings_of_the_operator database_roles _tokens_in_flight _login_hint
+                _consent_form_in_flight _request_in_flight _deliveries_in_flight _new_data _consent_modes""".split():
             setattr(found, name, note(name))
         with mock.patch("data.print", create=True):
             found.after_move(0.0)
@@ -359,6 +378,95 @@ class DataTests(unittest.TestCase):
         found.api = lambda *_: mock.Mock(json=pages.pop(0))  # type: ignore[method-assign]
         with self.assertRaisesRegex(AssertionError, "two times"):
             found._all_links()
+
+
+class RoleTests(unittest.TestCase):
+    """Which database role each service must have, and what the test says when it has a different one."""
+
+    OWN = "kyberware_control|kyberware-analytics\nkyberware_control|kyberware-control\nkyberware_edge|kyberware-edge"
+    ONE = "kyberware|kyberware-control\nkyberware|kyberware-edge"
+
+    def failures(self, answer: str, *, own_roles: bool, release: str = "1.0.0-b1") -> list[str]:
+        on = installation.Installation(Path(), 1)
+        on.own_roles, on.release, on.owner_key, asked = own_roles, release, "", []  # type: ignore[attr-defined]
+        on.on_edge = lambda *arguments, node: asked.append((*arguments, node))  # type: ignore[method-assign]
+        on.sql = lambda _: answer if len(asked) == 2 else ""  # type: ignore[attr-defined]
+        checks = Checks()
+        with mock.patch("data.print", create=True):
+            Data(on, mock.Mock(), checks).database_roles()
+        self.assertEqual(asked, [("localhost", "/readyz", 1), ("localhost", "/readyz", 2)])
+        self.assertEqual(len(checks.results), 1)
+        return [text for _, text in checks.failed]
+
+    def test_each_service_has_its_role(self) -> None:
+        self.assertEqual(self.failures(self.OWN, own_roles=True), [])
+        self.assertEqual(self.failures(self.ONE, own_roles=False), [])
+
+    def test_a_service_with_the_role_that_owns_the_tables_is_a_failure(self) -> None:
+        """It has all rights, so no answer and no log is different."""
+        said = "the services sign in to PostgreSQL with kyberware_control and kyberware_edge"
+        analytics = self.OWN.replace("kyberware_control|kyberware-analytics", "kyberware|kyberware-analytics")
+        for answer, wrong in (
+            (self.OWN + "\nkyberware|kyberware-edge", "kyberware-edge has the role kyberware"),
+            (analytics, "kyberware-analytics has the role kyberware"),
+            (self.OWN.replace("kyberware_edge|kyberware-edge", ""), "kyberware-edge is absent"),
+        ):
+            with self.subTest(wrong=wrong):
+                self.assertEqual(self.failures(answer, own_roles=True), [f"{said}: {wrong}"])
+
+    def test_an_old_release_uses_one_role_although_the_configuration_names_three(self) -> None:
+        self.assertEqual(self.failures(self.ONE, own_roles=True, release="1.0.0-a3"), [])
+        self.assertEqual(len(self.failures(self.OWN, own_roles=True, release="1.0.0-a3")), 1)
+
+
+class MoveTests(unittest.TestCase):
+    """The order of the moves, with an installation and checks that do nothing."""
+
+    def moves(self, old: str, new: str = "1.0.0-b1", *, restore: bool = False, by_backup: bool = False) -> list[str]:
+        done: list[str] = []
+        on = installation.Compose(Path(), project="t", http_port=1, https_port=2, subnet="10.0.0.0/24")
+        on.install = lambda release: done.append(f"install {release}")  # type: ignore[method-assign]
+        for name in ("upgrade", "go_back", "give_roles", "restore"):
+            setattr(on, name, lambda _, release, name=name: done.append(f"{name} {release}"))
+        on.back_up, on.keep_backup = lambda _: done.append("back_up"), lambda: None  # type: ignore[method-assign]
+        checks = Checks()
+        with (
+            mock.patch("upgrade.Data") as data,
+            mock.patch("upgrade.Visitor", **{"return_value.stop.return_value": 0.1}),
+            mock.patch("upgrade.print", create=True),
+            mock.patch("data.print", create=True),
+            mock.patch.object(installation.Compose, "own_roles", False),
+            mock.patch.dict(upgrade.ONLY_WITH_THE_BACKUP, {old: "a reason"} if by_backup else {}),
+        ):
+            data.return_value.after_move.side_effect = lambda _: done.append("check")
+            upgrade.upgrade(mock.Mock(old=old, new=new, cli=None, restore=restore), on, checks, mock.Mock())
+        self.assertEqual(checks.failed, [])
+        return done
+
+    def test_an_installation_with_one_role_gets_three_after_the_moves_and_goes_back(self) -> None:
+        three = ["upgrade 1.0.0-b1", "check", "go_back 1.0.0-a3", "check", "upgrade 1.0.0-b1", "check"]
+        self.assertEqual(
+            self.moves("1.0.0-a3"),
+            ["install 1.0.0-a3", *three, "give_roles 1.0.0-b1", "check", "go_back 1.0.0-a3", "check"],
+        )
+
+    def test_an_installation_that_has_three_roles_or_cannot_have_them_makes_three_moves(self) -> None:
+        for old, new in (("1.0.0-b1", "1.0.0-b2"), ("1.0.0-a2", "1.0.0-a3")):
+            with self.subTest(old=old):
+                moves = [line for line in self.moves(old, new) if line != "check"]
+                self.assertEqual(moves, [f"install {old}", f"upgrade {new}", f"go_back {old}", f"upgrade {new}"])
+
+    def test_a_release_that_cannot_use_the_new_database_goes_back_only_with_the_backup(self) -> None:
+        self.assertEqual(
+            [line for line in self.moves("1.0.0-a3", by_backup=True) if line != "check"],
+            ["install 1.0.0-a3", "upgrade 1.0.0-b1", "give_roles 1.0.0-b1", "restore 1.0.0-a3"],
+        )
+
+    def test_a_first_start_restores_its_own_backup(self) -> None:
+        self.assertEqual(self.moves("1.0.0-b1"), ["install 1.0.0-b1", "check"])
+        self.assertEqual(
+            self.moves("1.0.0-b1", restore=True), ["install 1.0.0-b1", "check", "back_up", "restore 1.0.0-b1"]
+        )
 
 
 class SizeTests(unittest.TestCase):
@@ -536,8 +644,14 @@ class ProcedureTests(unittest.TestCase):
         return found
 
     def test_install(self) -> None:
-        self.compose().install(installation.tree_version())
+        found = self.compose()
+        self.assertFalse(found.own_roles)
+        found.install(installation.tree_version())
         self.assertEqual(self.lines, ["docker compose up -d"])
+        self.assertTrue(found.own_roles)
+        text = (self.work / "deploy/.env").read_text(encoding="utf-8")
+        passwords = re.findall(r"^(?:POSTGRES|KYBERWARE_CONTROL_DB|KYBERWARE_EDGE_DB)_PASSWORD=(\w+)$", text, re.M)
+        self.assertEqual(len(set(passwords)), 3)
 
     def test_the_images_of_this_computer_are_not_pulled(self) -> None:
         for built, line in (("1.0.0", "docker compose pull --policy missing"), ("", "docker compose pull")):
@@ -581,6 +695,38 @@ class ProcedureTests(unittest.TestCase):
         self.compose().go_back(Readme(README), "1.0.0")
         self.assertEqual(self.lines[-2:], ["docker compose pull", "docker compose up -d"])
 
+    def roles_with_compose(self, said: str = "", own: bool = True) -> list[str]:
+        """The commands of the change to three roles. The migration says `said`, and the services have their own roles."""
+        found = self.compose()
+        answers = {"docker compose run": said, "docker compose exec": RoleTests.OWN if own else RoleTests.ONE}
+        found.command = lambda line, **_: self.lines.append(line) or next(  # type: ignore[method-assign]
+            (answer for start, answer in answers.items() if line.startswith(start)), ""
+        )
+        found.request = lambda *_: mock.Mock(text="Degraded\ndatabase: Healthy\n")  # type: ignore[method-assign]
+        self.lines.clear()
+        found.give_roles(Readme(README), "1.0.0-b1")
+        self.assertTrue(found.own_roles)
+        return self.lines
+
+    def test_three_roles_with_compose(self) -> None:
+        lines = self.roles_with_compose("The edge node uses the role kyberware_edge.\nDone.\n")
+        self.assertEqual(lines[:2], ["docker compose run --rm migrate", "docker compose up -d"])
+        self.assertRegex(lines[2], "SELECT DISTINCT usename, application_name FROM pg_stat_activity")
+        text = (self.work / "deploy/.env").read_text(encoding="utf-8")
+        self.assertEqual(len(re.findall(r"^KYBERWARE_(?:CONTROL|EDGE)_DB_(?:USER|PASSWORD)=\w+$", text, re.M)), 4)
+
+    def test_the_services_keep_their_role_when_the_migration_does_not_say_what_it_should(self) -> None:
+        good = "The edge node uses the role kyberware_edge.\n"
+        for said in ("", good + "WARNING: The role kyberware_edge has more rights than its service needs, for example"):
+            with self.subTest(said=said):
+                with self.assertRaisesRegex(installation.CommandFailed, "the output of the migration"):
+                    self.roles_with_compose(said)
+                self.assertNotIn("docker compose up -d", self.lines)
+
+    def test_a_service_that_still_has_the_old_role_stops_the_test(self) -> None:
+        with self.assertRaisesRegex(installation.CommandFailed, "kyberware-edge has the role kyberware"):
+            self.roles_with_compose("The edge node uses the role kyberware_edge.", own=False)
+
     def test_restore(self) -> None:
         found = self.compose()
         found.command("docker compose up")
@@ -589,6 +735,8 @@ class ProcedureTests(unittest.TestCase):
         found._extract = lambda _: found.deploy.mkdir()  # type: ignore[method-assign]
         found.restore(Readme(README), "1.0.0")
         self.assertIn("docker compose up -d --wait postgres", self.lines)
+        # The roles of the services do not exist yet on a new server.
+        self.assertEqual([" --no-privileges " in line for line in self.lines if "pg_restore" in line], [True])
         self.assertEqual(self.lines[-1], "docker compose up -d")
 
     def test_a_restore_that_comes_too_early_runs_again(self) -> None:
@@ -647,18 +795,86 @@ class ProcedureTests(unittest.TestCase):
         found.verify = lambda *_: None  # type: ignore[method-assign]
         found._follow_logs = lambda *_: None  # type: ignore[method-assign]
         found._secrets = {"owner_key": "k", "master_secret": "m", "edge_secret": "e"}
+        found.request = lambda *_: mock.Mock(text="Healthy\ndatabase: Healthy\n")  # type: ignore[method-assign]
+        self.statements: list[str] = []
+        said = "The control plane uses the role kyberware_control.\nThe edge node uses the role kyberware_edge.\n"
+        answers = {"owner_key=": "k m e", "kubectl get job": "1", "kubectl logs job/kyberware-migrate | grep ": said}
+
+        def command(line: str, stdin: str = "", **_: object) -> str:
+            self.lines.append(line)
+            self.statements += [part.strip() for part in stdin.split(";") if part.strip()]
+            if stdin.startswith("SELECT"):
+                return RoleTests.OWN
+            return next((answer for start, answer in answers.items() if line.startswith(start)), "")
+
+        found.command = command  # type: ignore[method-assign]
         return found
+
+    DATABASE = [
+        "CREATE ROLE kyberware LOGIN PASSWORD 'kind-ci-postgres'",
+        "GRANT kyberware TO CURRENT_USER",
+        "CREATE DATABASE kyberware OWNER kyberware",
+    ]
+    SERVICES = [
+        "CREATE ROLE kyberware_control LOGIN PASSWORD 'kind-ci-control'",
+        "CREATE ROLE kyberware_edge LOGIN PASSWORD 'kind-ci-edge'",
+    ]
+
+    def connections(self) -> dict[str, str]:
+        """The database role of each connection string in the values of the operator."""
+        text = (self.work / "my-values.yaml").read_text(encoding="utf-8")
+        server = "Host=kyberware-postgres;Database=kyberware"
+        return dict(re.findall(rf'^  (\w+): "{server};Username=(\w+);Password=kind-ci-\w+"$', text, re.M))
+
+    ROLES = {
+        "connectionString": "kyberware",
+        "controlConnectionString": "kyberware_control",
+        "edgeConnectionString": "kyberware_edge",
+    }
 
     def test_install_with_helm(self) -> None:
         found = self.helm()
-        answers = {"owner_key=": "k m e", "kubectl get job": "1"}
-        found.command = lambda line, **_: self.lines.append(line) or next(  # type: ignore[method-assign]
-            (answer for start, answer in answers.items() if line.startswith(start)), ""
-        )
         found.install("9.9.9")
         installs = [line for line in self.lines if line.startswith("helm install")]
         self.assertEqual(len(installs), 1)
         self.assertIn("oci://ghcr.io/magors-organisation/charts/kyberware --version 9.9.9 \\\n", installs[0])
+        self.assertEqual(self.statements[:-1], self.DATABASE + self.SERVICES)
+        self.assertEqual((self.connections(), found.own_roles), (self.ROLES, True))
+
+    # Option B in the words of each release before 1.0.0-b1.
+    ONE_ROLE = """### Option B: Kubernetes (Helm)
+
+1. Create `my-values.yaml` with your host:
+2. Generate a bootstrap owner key and two secrets:
+   ```sh
+   owner_key="k"
+   ```
+3. Install the chart:
+   ```sh
+   helm install kyberware oci://ghcr.io/magors-organisation/charts/kyberware --version 1.0.0-a3
+   ```
+4. **Verification:** Run `kubectl get pods`.
+"""
+
+    def test_an_old_release_gets_its_database_and_one_role(self) -> None:
+        """Its chart refuses the other two connection strings."""
+        with mock.patch("installation.git_show", lambda *_: self.ONE_ROLE):
+            found = self.helm()
+            found.install("1.0.0-a3")
+        self.assertEqual(self.statements, self.DATABASE)
+        self.assertEqual((self.connections(), found.own_roles), ({"connectionString": "kyberware"}, False))
+
+    def test_three_roles_with_helm(self) -> None:
+        found = self.helm()
+        found._write_values()
+        self.assertEqual(self.connections(), {"connectionString": "kyberware"})
+        found.give_roles(Readme(README), "9.9.9")
+        self.assertEqual(self.statements[:-1], self.SERVICES)
+        self.assertRegex(self.statements[-1], "^SELECT DISTINCT usename, application_name FROM pg_stat_activity")
+        self.assertEqual(self.connections(), self.ROLES)
+        # Only the job of this `helm upgrade` says which roles the services have.
+        lines = [" ".join(line.split()[:2]) for line in self.lines if line.startswith(("helm", "kubectl logs"))]
+        self.assertEqual(lines, ["helm upgrade", "kubectl logs"])
 
     def test_the_cluster_gets_the_images_of_this_computer(self) -> None:
         for built, count in (("1.0.0", 1), ("", 0)):

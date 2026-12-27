@@ -13,6 +13,7 @@ import string
 import subprocess
 import tarfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from io import BytesIO
 from pathlib import Path
@@ -57,8 +58,15 @@ OWN_SETTINGS = {
 }
 
 
-# As the superuser of both ways. One line for each row, with | between the values.
-PSQL = ("psql", "-U", "kyberware", "-v", "ON_ERROR_STOP=1", "-qAtF", "|")
+# As the superuser of the server. One line for each row, with | between the values.
+PSQL = ("psql", "-d", "kyberware", "-v", "ON_ERROR_STOP=1", "-qAtF", "|", "-f", "-", "-U")
+
+# The services of these releases use the database role that owns the tables, also when the configuration of the operator
+# names a role for each service.
+ONE_ROLE = ("1.0.0-a1", "1.0.0-a2", "1.0.0-a3")
+# The section of README.md for the releases after them.
+ROLES_WITH_COMPOSE = ("Database Roles", "Docker Compose with the PostgreSQL of the Compose file")
+ROLES_ON_AN_EXTERNAL_SERVER = ("Database Roles", "External PostgreSQL server (Docker Compose or Helm)")
 
 
 class CommandFailed(Exception):
@@ -167,6 +175,7 @@ class Installation:
 
     context: ssl.SSLContext
     migrated = True  # The last move ran the migration bundle. With Compose, `docker compose up -d` always does.
+    own_roles = False  # The configuration of the operator names a database role for each service.
     built = ""  # The version whose images are only on this computer. The images of the others come from the registry.
 
     def __init__(self, work: Path, port: int) -> None:
@@ -197,6 +206,28 @@ class Installation:
             return Answer(answer.status, {name.lower(): value for name, value in answer.getheaders()}, answer.read())
         finally:
             connection.close()
+
+    def roles(self) -> dict[str, str]:
+        """The database role that each service must have now, by the names that the services give to their connections."""
+        own = self.own_roles and self.release not in ONE_ROLE
+        edge, control = ("kyberware_edge", "kyberware_control") if own else ("kyberware", "kyberware")
+        return {"kyberware-edge": edge, "kyberware-control": control, "kyberware-analytics": control}
+
+    def wrong_roles(self, answer: str) -> list[str]:
+        """What is wrong in the answer of the SELECT statement of "Database Roles". Only kyberware-analytics can be absent."""
+        rows, wanted = re.findall(r"^ *(\w+) *\| *(kyberware-[\w-]+) *$", answer, re.M), self.roles()
+        wrong = [f"{name} has the role {role}" for role, name in rows if role != wanted.get(name)]
+        names = {name for _, name in rows}
+        return wrong + [f"{name} is absent" for name in ("kyberware-edge", "kyberware-control") if name not in names]
+
+    def _verify_roles(self, select: Callable[[], str]) -> None:
+        """The last step of "Database Roles". An edge node that nobody asks can have no connection to PostgreSQL."""
+        ready = self.request("GET", "/readyz").text
+        if "database: Healthy" not in ready.splitlines():
+            raise CommandFailed(f"/readyz does not show `database: Healthy`: {ready}")
+        answer = select()
+        if wrong := self.wrong_roles(answer):
+            raise CommandFailed(f"a service does not have its role: {', '.join(wrong)}\n{answer}")
 
     def keep_sessions(self) -> None:
         """What PostgreSQL does now, and who waits for whom: the reason when something hangs."""
@@ -259,7 +290,8 @@ class Installation:
             process.wait()
         self._followers.clear()
 
-    # What a subclass has: sql(query), inside(service, command, node), restart_control(), set_rotation_days(days),
+    # What a subclass has: install(release), upgrade(readme, release), go_back(readme, release), give_roles(readme, release),
+    # sql(query), inside(service, command, node), restart_control(), set_rotation_days(days),
     # logs(service, since), pods(), restarts(), host_address(), keep_logs(), removal, remove().
 
 
@@ -288,6 +320,14 @@ def errors_in(log: str) -> list[str]:
     return sorted({f"{line} {text}"[:300] for line, text in pairs if error.match(line)})
 
 
+def check_the_migration(said: str, *wanted: str) -> None:
+    """The output of the migration must have these texts of "Database Roles", and no warning about a right of a service."""
+    missing = [text for text in wanted if text not in said]
+    warnings = [line for line in said.splitlines() if "WARNING: The role" in line]
+    if missing or warnings:
+        raise CommandFailed(f"the output of the migration lacks {missing}, and its warnings are {warnings}\n{said[-2000:]}")
+
+
 def wait_for(read, wanted, seconds: float, what: str):
     """Reads until the value is right. The message of the failure has the last value."""
     end = time.monotonic() + seconds
@@ -314,6 +354,8 @@ class Compose(Installation):
             "KYBERWARE_NETWORK_SUBNET": subnet,
             "KYBERWARE_CONSENT_MODE": "full",
             "POSTGRES_PASSWORD": random_text(40),
+            "KYBERWARE_CONTROL_DB_PASSWORD": random_text(40),
+            "KYBERWARE_EDGE_DB_PASSWORD": random_text(40),
             "VALKEY_PASSWORD": random_text(40),
             "KYBERWARE_MASTER_SECRET": random_text(60),
             "KYBERWARE_EDGE_SECRET": random_text(60),
@@ -326,6 +368,10 @@ class Compose(Installation):
         self._project, self._env = project, {"COMPOSE_PROJECT_NAME": project, "COMPOSE_PROGRESS": "quiet"}
         self._subnet = subnet
 
+    @property
+    def own_roles(self) -> bool:
+        return "\nKYBERWARE_EDGE_DB_USER=" in (self.deploy / ".env").read_text(encoding="utf-8")
+
     # ---- the commands of an operator -----------------------------------------------------------
 
     def command(self, line: str, **options) -> str:
@@ -337,11 +383,16 @@ class Compose(Installation):
         shutil.copytree(ROOT / "deploy", self.deploy, ignore=own, dirs_exist_ok=True)
 
     def prepare_tree(self, version: str) -> None:
-        """The folder `deploy` of the working tree with an .env, and no installation yet."""
+        """The folder `deploy` of the working tree with the .env of an operator who has one database role for all services, as
+        each release before 1.0.0-b1. There is no installation yet."""
         self._copy_tree()
-        shutil.copy(self.deploy / ".env.example", self.deploy / ".env")
+        file = self.deploy / ".env"
+        shutil.copy(self.deploy / ".env.example", file)
         for name, value in {**self._values, "KYBERWARE_VERSION": version}.items():
             self.set_value(name, value)
+        lines = file.read_text(encoding="utf-8").splitlines(keepends=True)
+        kept = [line for line in lines if not re.match(r"KYBERWARE_(CONTROL|EDGE)_DB_(USER|PASSWORD)=", line)]
+        file.write_text("".join(kept), encoding="utf-8", newline="\n")
 
     def set_value(self, name: str, value: str) -> None:
         file = self.deploy / ".env"
@@ -502,6 +553,33 @@ class Compose(Installation):
             ],
         )
 
+    def give_roles(self, readme: Readme, release: str) -> None:
+        """An operator of a release before 1.0.0-b1 does this some time after the upgrade, or never."""
+
+        def add_variables(step: Step) -> None:
+            for name, value in (line.split("=") for line in step.block("sh").splitlines()):
+                self.set_value(name, value or self._values[name])
+
+        def migrate(step: Step) -> None:
+            lines = re.findall(r"must have the line `([^`]+)`", step.text)
+            check_the_migration(self.command(step.command("docker compose run")), *lines)
+
+        def verify(step: Step) -> None:
+            self._wait_until_ready()
+            self._wait_for_control(40)
+            self._verify_roles(lambda: self.command(step.command("docker compose exec")))
+
+        play(
+            readme.steps(*ROLES_WITH_COMPOSE),
+            [
+                ("Add these lines to `deploy/.env`", add_variables),
+                ("Make sure that no backup", lambda _: self._no_backup_runs()),
+                ("Run `docker compose run --rm migrate`", migrate),
+                ("Run `docker compose up -d`", lambda step: self._up(step.command("docker compose up"))),
+                ("**Verification:**", verify),
+            ],
+        )
+
     def keep_backup(self) -> None:
         """The backup from before the first upgrade. The next one would replace it."""
         shutil.copytree(self.work / "backup", self.work / "first-backup", dirs_exist_ok=True)
@@ -648,7 +726,7 @@ class Compose(Installation):
 
     def sql(self, query: str) -> str:
         container = f"{self._project}-postgres-1"
-        return run(["docker", "exec", "-i", container, *PSQL, "-d", "kyberware", "-f", "-"], stdin=query).strip()
+        return run(["docker", "exec", "-i", container, *PSQL, "kyberware"], stdin=query).strip()
 
     def inside(self, service: str, command: list[str], node: int = 1) -> str:
         return run(["docker", "exec", f"{self._project}-kyberware-{service}-{node}", *command])
@@ -717,6 +795,12 @@ class Helm(Installation):
     """README.md, Option B, in a kind cluster, with a PostgreSQL that does not belong to the chart."""
 
     REGISTRY = f"oci://ghcr.io/{OWNER}/charts/kyberware"
+    # The cluster ends with the test, and only this computer can reach it.
+    PASSWORDS = {
+        "kyberware": "kind-ci-postgres",
+        "kyberware_control": "kind-ci-control",
+        "kyberware_edge": "kind-ci-edge",
+    }
 
     def __init__(self, work: Path, *, cluster: str, https_port: int) -> None:
         super().__init__(work, https_port)
@@ -735,7 +819,14 @@ class Helm(Installation):
             text = text.replace(
                 f"@{service.upper()}@", "\n".join(f'      {name}: "{value}"' for name, value in settings.items())
             )
-        text = text.replace("@TAG@", self._tag).replace("@DAYS@", str(self._days))
+        # An old chart refuses a value that it does not know, so these two are only there after the step that asks for them.
+        connection = 'ConnectionString: "Host=kyberware-postgres;Database=kyberware;Username=kyberware'
+        roles = [
+            f'  {service}{connection}_{service};Password={self.PASSWORDS[f"kyberware_{service}"]}"'
+            for service in ("control", "edge")
+            if self.own_roles
+        ]
+        text = text.replace("@ROLES@", "\n".join(roles)).replace("@TAG@", self._tag).replace("@DAYS@", str(self._days))
         (self.work / "my-values.yaml").write_text(text, encoding="utf-8", newline="\n")
 
     def _chart(self, line: str, release: str) -> str:
@@ -764,25 +855,40 @@ class Helm(Installation):
         if self.built:
             images = " ".join(f"ghcr.io/{OWNER}/kyberware-{name}:{self.built}" for name in ("edge", "control"))
             self.command(f"kind load docker-image {images} --name {self._cluster}")
-        # README.md permits PostgreSQL 16 or later. The Compose stack has 19, so this test takes the oldest one.
         stores = (ROOT / ".github/helm/stores.yaml").read_text(encoding="utf-8")
-        assert "image: postgres:19-alpine" in stores
-        (self.work / "stores.yaml").write_text(
-            stores.replace("image: postgres:19-alpine", "image: postgres:16-alpine"), encoding="utf-8", newline="\n"
-        )
+        # README.md permits PostgreSQL 16 or later. The Compose stack has 19, so this test takes the oldest one.
+        stores, images = re.subn("image: postgres:19-alpine", "image: postgres:16-alpine", stores)
+        # The names of README.md are free for the installation: its role is no superuser, and its database does not exist yet.
+        stores, names = re.subn(r"(name: POSTGRES_(?:DB|USER)\n +value:) kyberware\n", r"\1 postgres\n", stores)
+        assert (images, names) == (1, 2), ".github/helm/stores.yaml has a different form"
+        (self.work / "stores.yaml").write_text(stores, encoding="utf-8", newline="\n")
         self.command(f"kubectl apply -f stores.yaml -f {here / 'kind/front.yaml'}")
         for target in ("deploy/kyberware-postgres", "deploy/kyberware-valkey", "deploy/front -n ingress-nginx"):
             self.command(f"kubectl rollout status {target} --timeout=180s")
-        # A managed PostgreSQL gives the operator no superuser. The user of the chart owns the database, and nothing more.
+        # As with a managed service, the operator has an administrator that can create roles and databases, and no superuser.
         self.command(
-            "kubectl exec -i deploy/kyberware-postgres -- psql -U kyberware -v ON_ERROR_STOP=1",
-            stdin="CREATE ROLE operator LOGIN PASSWORD 'kind-ci-postgres';\nCREATE DATABASE links OWNER operator;\n",
+            "kubectl exec -i deploy/kyberware-postgres -- psql -U postgres -v ON_ERROR_STOP=1",
+            stdin="CREATE ROLE administrator LOGIN CREATEROLE CREATEDB;",
+        )
+
+    def _as_administrator(self, sql: str) -> str:
+        """SQL of README.md, with the passwords of this installation."""
+        with_password = lambda role: f"{role[1]} '{self.PASSWORDS[role[2]]}'"
+        return self.command(
+            "kubectl exec -i deploy/kyberware-postgres -- psql -U administrator -d postgres -v ON_ERROR_STOP=1",
+            stdin=re.sub(r"(ROLE (\w+) LOGIN PASSWORD) 'REPLACE_ME'", with_password, sql),
         )
 
     def install(self, release: str) -> None:
         self.release = self._tag = release
         old = self.work / "README.md"
         old.write_text(git_show(release, "README.md"), encoding="utf-8", newline="\n")
+        readme = Readme(old)
+
+        def create_roles(_: Step) -> None:
+            for step in readme.steps(*ROLES_ON_AN_EXTERNAL_SERVER)[:2]:  # the owner with the database, then the services
+                self._as_administrator(step.block("sql"))
+            self.own_roles = True
 
         def generate(step: Step) -> None:
             block = step.commands[0]
@@ -803,8 +909,10 @@ class Helm(Installation):
                 60,
                 "/healthz does not answer 200",
             )
+            if self.own_roles:
+                self._verify_job_and_roles(readme)
 
-        steps = Readme(old).steps("Option B: Kubernetes (Helm)")
+        steps = readme.steps("Option B: Kubernetes (Helm)")
         # As in the class Compose: add a new step only when `steps` has it.
         known = [
             ("Create `my-values.yaml`", lambda _: self._write_values()),
@@ -812,11 +920,52 @@ class Helm(Installation):
             ("Install the chart", lambda step: self._helm(self._chart(step.command("helm install"), release))),
             ("**Verification:**", verify),
         ]
+        if steps[0].text.startswith("Create the database and the three roles"):  # since 1.0.0-b1
+            known.insert(0, ("Create the database and the three roles", create_roles))
+        else:
+            # An older README.md only asks for a server. The database and its owner then come from the README.md of today.
+            self._as_administrator(Readme(ROOT / "README.md").steps(*ROLES_ON_AN_EXTERNAL_SERVER)[0].block("sql"))
         play(steps, known)
+
+    def _verify_job_and_roles(self, readme: Readme) -> None:
+        """Steps 5 and 6 of "Database Roles" for an external server, without `helm upgrade`."""
+        log = self.command(readme.steps(*ROLES_ON_AN_EXTERNAL_SERVER)[4].command("kubectl logs"))
+        check_the_migration(log, "kyberware_control", "kyberware_edge")
+        above = readme.steps(*ROLES_WITH_COMPOSE)[-1].command("docker compose exec")  # "the `SELECT` statement above"
+        self._verify_roles(lambda: self._as_administrator(re.search(r'"(SELECT .+)"$', above)[1]))
+
+    def give_roles(self, readme: Readme, release: str) -> None:
+        """As in the class Compose."""
+
+        def name_roles(_: Step) -> None:
+            self.own_roles = True
+            self._write_values()
+
+        def apply(step: Step) -> None:
+            upgrade = readme.step_named_in(step, "Upgrade a Helm Installation")
+            self._helm(self._chart(upgrade.command("helm upgrade kyberware"), release))
+
+        def verify(_: Step) -> None:
+            self._wait_until_ready()
+            self._verify_job_and_roles(readme)
+
+        self._follow_logs("edge, control", "--since=1s")  # what they say during the move
+        self.migrated = True
+        play(
+            readme.steps(*ROLES_ON_AN_EXTERNAL_SERVER),
+            [
+                ("Sign in to the server as an administrator", lambda _: None),  # The database and its owner exist.
+                ("Create the roles of the two services", lambda step: self._as_administrator(step.block("sql"))),
+                ("Set the three roles in your configuration", name_roles),
+                ("If the edge nodes read from a replica", lambda _: None),  # They do not.
+                ("Apply the configuration", apply),
+                ("**Verification:**", verify),
+            ],
+        )
 
     def upgrade(self, readme: Readme, release: str) -> None:
         def back_up(_: Step) -> None:
-            self.command("kubectl exec deploy/kyberware-postgres -- pg_dump -U kyberware -Fc links > kyberware.dump")
+            self.command("kubectl exec deploy/kyberware-postgres -- pg_dump -U postgres -Fc kyberware > kyberware.dump")
 
         def remove_tags(_: Step) -> None:
             self._tag = ""
@@ -960,7 +1109,7 @@ class Helm(Installation):
 
     def sql(self, query: str) -> str:
         server = ["kubectl", "exec", "-i", "deploy/kyberware-postgres", "--"]
-        return run([*server, *PSQL, "-d", "links", "-f", "-"], env=self._env, stdin=query).strip()
+        return run([*server, *PSQL, "postgres"], env=self._env, stdin=query).strip()
 
     def inside(self, service: str, command: list[str], node: int = 1) -> str:
         pods = sorted(self.command(f"kubectl get pods -l app.kubernetes.io/component={service} -o name").split())

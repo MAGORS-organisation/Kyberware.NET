@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Upgrades a running installation of a published release to this version, goes back, and upgrades again.
+"""Upgrades a running installation of a published release to this version, goes back, and upgrades again. When the old release
+has one database role for all services, it then gives each service its own role, and goes back one more time.
 
 Each step is a step of README.md, and the commands are the ones that README.md has: when a procedure changes, this test
 plays the new one, or it stops and says which step it does not know. After each move it checks that each stored value is
@@ -12,8 +13,8 @@ README.md in this folder says what the tests need when you change a procedure, a
     python3 tests/upgrade/upgrade.py plan
 
 compose  Option A of README.md with the tag of the old release: PostgreSQL 19, two edge nodes, one control plane. When
-         --from is the new version itself, only its first start. With --restore, it also plays "Restore the Database". With
-         --cli <folder>, it compares the CLI clients of both versions.
+         --from is the new version itself, only its first start, with three database roles. With --restore, it also plays
+         "Restore the Database". With --cli <folder>, it compares the CLI clients of both versions.
 helm     Option B with the published chart of the old release, in a kind cluster: PostgreSQL 16, two pods of each service.
 size     Each migration since 1.0.0-a1 on 1 million short links and 5 million clicks, with the time that a visitor waits.
 plan     The versions for .github/workflows/upgrade.yml, as lines for GITHUB_OUTPUT.
@@ -46,7 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from clients import Clients
 from data import Checks, Data
 from hooks import Receiver
-from installation import OWNER, ROOT, CommandFailed, Compose, Helm, Installation, run, tree_version
+from installation import ONE_ROLE, OWNER, ROOT, CommandFailed, Compose, Helm, Installation, run, tree_version
 from readme import ProcedureChanged, Readme
 from size import measure
 
@@ -131,12 +132,18 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
     if old == new:
         # The first start of the new version: its procedure in README.md, the seed data in its own API, and each check once.
         data.prepare_move()
+        first = data.tables
         data.after_move(started)
         checks.group(data.logs)
     by_backup = old in ONLY_WITH_THE_BACKUP
-    moves = [(old, new, installation.upgrade), (new, old, installation.go_back), (old, new, installation.upgrade)]
-    for number, (before, after, move) in enumerate([] if old == new else moves[:1] if by_backup else moves):
-        phase(f"{before} -> {after}")
+    up, back = (old, new, installation.upgrade), (new, old, installation.go_back)
+    moves = [] if old == new else [up] if by_backup else [up, back, up]
+    if old in ONE_ROLE and new not in ONE_ROLE:
+        # After the upgrade, the operator can give each service a database role of its own, and can still go back.
+        moves += [(new, new, installation.give_roles), *([] if by_backup else [back])]
+    for number, (before, after, move) in enumerate(moves):
+        roles = " with three database roles" if installation.own_roles else ""
+        phase(f"{before}{roles} -> {after}" if before != after else f"{after}: from one database role to three")
         data.prepare_move()
         started, visitor = time.time(), Visitor(installation)
         visitor.start()
@@ -150,22 +157,25 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
             f"longer than {LONGEST_BREAK[type(installation)]:.0f} s",
         )
         data.after_move(started)
-        if clients:
+        if clients and before != after:
             checks.group(functools.partial(clients.compare, checks, after, before))
-        else:
+        elif not clients:
             print("   --    the CLI clients of both versions: not compared without --cli", flush=True)
         checks.group(data.logs)
         if number == 0 and isinstance(installation, Compose):
             first = data.tables
             installation.keep_backup()
 
-    if old != new and isinstance(installation, Compose):
+    if isinstance(installation, Compose):
         phase(f"restore the backup of {old}")
         if options.restore or by_backup:
+            if old == new:  # no upgrade made a backup
+                installation.back_up(readme)
+                installation.keep_backup()
             installation.restore(readme, old)
             data.tables = first
             # The settings too: without them, the retention worker deletes the old partitions some seconds later.
-            checks.group(data.settings_of_the_operator, data.stored_values, data.same_answers)
+            checks.group(data.settings_of_the_operator, data.database_roles, data.stored_values, data.same_answers)
         else:
             print("   --    the restore of the backup: not played without --restore", flush=True)
 
@@ -218,7 +228,7 @@ def parse(arguments: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--restore",
         action="store_true",
-        help="compose: at the end, also restore the backup from before the first upgrade",
+        help="compose: at the end, also restore the backup from before the first upgrade, or the one of the first start",
     )
     parser.add_argument(
         "--cli",

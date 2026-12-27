@@ -5,7 +5,8 @@ ingress:
   # The proxy of front.yaml serves this host. No controller reads the Ingress objects.
   host: localhost
 externalPostgres:
-  connectionString: "Host=kyberware-postgres;Database=links;Username=operator;Password=kind-ci-postgres"
+  connectionString: "Host=kyberware-postgres;Database=kyberware;Username=kyberware;Password=kind-ci-postgres"
+@ROLES@
 externalValkey:
   connectionString: "kyberware-valkey:6379"
 networkPolicy:

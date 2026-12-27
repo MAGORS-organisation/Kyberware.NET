@@ -42,6 +42,13 @@ class Step:
             raise ProcedureChanged(f"{self}: expected one command `{start} …`, found {found or 'none'}")
         return found[0]
 
+    def block(self, language: str) -> str:
+        """The one code block of the step in this language, for example `sql`."""
+        found = re.findall(rf"^ *```{language}\n(.*?)^ *```", self.text, re.S | re.M)
+        if len(found) != 1:
+            raise ProcedureChanged(f"{self}: expected one block of {language}, found {len(found)}")
+        return textwrap.dedent(found[0]).strip()
+
     def __str__(self) -> str:
         return f'README.md, "{self.procedure}", step {self.number}'
 
@@ -68,12 +75,19 @@ class Readme:
             number = re.match(r"(\d+)\. (.*)", line)
             if number and int(number[1]) == len(texts) + 1:
                 texts.append(number[2])
-            elif texts and (number or re.match(r"\*\*[^*]+:\*\*$", line)):
-                break  # the next list or the next part
+            elif texts and re.match(r"\S", line):
+                break  # the text after the list, the next list or the next part: what belongs to a step is indented
             elif texts:
                 texts[-1] += "\n" + line
         name = f"{heading}, {part}" if part else heading
         return [Step(name, number, text.strip()) for number, text in enumerate(texts, 1)]
+
+    def step_named_in(self, step: Step, heading: str) -> Step:
+        """The step of another procedure that this one names, for example "step 4 of [Upgrade a Helm Installation](…)"."""
+        found, steps = re.findall(rf"step (\d+) of \[{re.escape(heading)}\]", step.text), self.steps(heading)
+        if len(found) != 1 or int(found[0]) > len(steps):
+            raise ProcedureChanged(f'{step} names no step of "{heading}"')
+        return steps[int(found[0]) - 1]
 
 
 Play = Callable[[Step], None]
