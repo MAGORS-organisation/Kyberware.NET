@@ -269,11 +269,11 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   the SDK does not store the answer. This is also true when the user agrees again in the meantime. Before, the app or
   the page still got the match. In the Android SDK and the iOS SDK, the same is true when the user gives the consent
   while `resolve()` runs. Call `resolve()` again after the user agrees.
-- **Android SDK:** while the SDK does not run, `Kyberware.track()` and `Kyberware.flush()` do nothing, and
-  `Kyberware.handleIntent()` returns the link but does not report it. This is the case before `Kyberware.initialize()`
-  and after `Kyberware.deleteLocalData()`. A callback of `resolve()` or `resolveLink()` then gets the exception
-  `KyberwareException.Configuration`. Before, these calls threw this exception, and could end the app. The other calls
-  still throw it.
+- **Android SDK:** before `Kyberware.initialize()` and after `Kyberware.deleteLocalData()`, the SDK does not run.
+  `Kyberware.track()` and `Kyberware.flush()` then do nothing, and a callback of `resolve()` or `resolveLink()` gets the
+  exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first
+  `initialize()` of a process. After `deleteLocalData()`, it returns a link of your `linkHosts` but does not report it.
+  Before, these calls threw this exception, and could end the app. The other calls still throw it.
 - **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The SDK does not
   write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
   entries, correct it.
