@@ -121,6 +121,11 @@ def git_show(release: str, path: str) -> str:
         ) from None
 
 
+def file_of(release: str, path: str) -> str:
+    """A file of a release, from the working tree when this is its version."""
+    return (ROOT / path).read_text(encoding="utf-8") if release == tree_version() else git_show(release, path)
+
+
 def cpus() -> int:
     """The CPUs of a service: 4, or all when the computer has fewer. Docker refuses more than the computer has."""
     return min(4, os.cpu_count() or 1)
@@ -628,11 +633,7 @@ class Compose(Installation):
         )
 
     def _take_compose_file(self, release: str) -> None:
-        text = (
-            (ROOT / "deploy/docker-compose.yml").read_text(encoding="utf-8")
-            if release == tree_version()
-            else git_show(release, "deploy/docker-compose.yml")
-        )
+        text = file_of(release, "deploy/docker-compose.yml")
         (self.deploy / "docker-compose.yml").write_text(text, encoding="utf-8", newline="\n")
 
     def _pull(self, line: str, release: str) -> None:
@@ -859,8 +860,8 @@ class Helm(Installation):
         # README.md permits PostgreSQL 16 or later. The Compose stack has 19, so this test takes the oldest one.
         stores, versions = re.subn("image: postgres:19-alpine", "image: postgres:16-alpine", stores)
         # The names of README.md are free for the installation: its role is no superuser, and its database does not exist yet.
-        stores, names = re.subn(r"(name: POSTGRES_(?:DB|USER)\n +value:) kyberware\n", r"\1 postgres\n", stores)
-        assert (versions, names) == (1, 2), ".github/helm/stores.yaml has a different form"
+        stores, names = re.subn(r'(value: |")kyberware(?=["\n])', r"\1postgres", stores)
+        assert (versions, names) == (1, 4), ".github/helm/stores.yaml has a different form"
         (self.work / "stores.yaml").write_text(stores, encoding="utf-8", newline="\n")
         self.command(f"kubectl apply -f stores.yaml -f {here / 'kind/front.yaml'}")
         for target in ("deploy/kyberware-postgres", "deploy/kyberware-valkey", "deploy/front -n ingress-nginx"):
@@ -881,9 +882,9 @@ class Helm(Installation):
 
     def install(self, release: str) -> None:
         self.release = self._tag = release
-        old = self.work / "README.md"
-        old.write_text(git_show(release, "README.md"), encoding="utf-8", newline="\n")
-        readme = Readme(old)
+        own = self.work / "README.md"
+        own.write_text(file_of(release, "README.md"), encoding="utf-8", newline="\n")
+        readme = Readme(own)
 
         def create_roles(_: Step) -> None:
             for step in readme.steps(*ROLES_ON_AN_EXTERNAL_SERVER)[:2]:  # the owner with the database, then the services
@@ -1131,10 +1132,11 @@ class Helm(Installation):
     def set_rotation_days(self, days: int) -> None:
         self._days = days
         self._write_values()
-        self._helm(
+        line = (
             f'helm upgrade kyberware {self.REGISTRY} --version {self.release} -f my-values.yaml --set secrets.masterSecret="$master_secret" '
             '--set secrets.edgeSecret="$edge_secret" --set secrets.bootstrapOwnerKey="$owner_key" --wait --timeout 10m'
         )
+        self._helm(self._chart(line, self.release))
 
     def _follow_logs(self, components: str, *options: str) -> None:
         """The logs of pods that go now. Kubernetes deletes them with the pod."""

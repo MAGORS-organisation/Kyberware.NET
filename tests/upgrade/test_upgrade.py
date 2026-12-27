@@ -841,6 +841,18 @@ class ProcedureTests(unittest.TestCase):
         self.assertEqual(self.statements[:-1], self.DATABASE + self.SERVICES)
         self.assertEqual((self.connections(), found.own_roles), (self.ROLES, True))
 
+    def test_a_first_start_with_helm_takes_the_working_tree(self) -> None:
+        """Nobody has published its chart, and its tag does not exist."""
+        version = installation.tree_version()
+        (self.work / f"kyberware-{version}.tgz").write_bytes(b"")
+        with mock.patch("installation.git_show", side_effect=AssertionError("a tag")):
+            found = self.helm()
+            found.install(version)
+            found.set_rotation_days(1)
+        charts = [line.split()[3] for line in self.lines if line.startswith("helm ")]
+        self.assertEqual(charts, [str(self.work / f"kyberware-{version}.tgz")] * 2)
+        self.assertEqual(self.connections(), self.ROLES)
+
     # Option B in the words of each release before 1.0.0-b1.
     ONE_ROLE = """### Option B: Kubernetes (Helm)
 
@@ -885,6 +897,15 @@ class ProcedureTests(unittest.TestCase):
                 found.prepare()
                 images = "ghcr.io/magors-organisation/kyberware-edge:1.0.0 ghcr.io/magors-organisation/kyberware-control:1.0.0"
                 self.assertEqual(self.lines.count(f"kind load docker-image {images} --name t"), count)
+
+    def test_the_names_of_the_installation_are_free_in_the_cluster(self) -> None:
+        """README.md creates them. Before that, each question of the readiness probe with one of them is an error in the log."""
+        self.helm().prepare()
+        text = (self.work / "stores.yaml").read_text(encoding="utf-8")
+        self.assertIn("image: postgres:16-alpine", text)
+        self.assertIn('command: ["pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "postgres"]', text)
+        names = dict(re.findall(r"name: POSTGRES_(DB|USER)\n +value: (\S+)", text))
+        self.assertEqual(names, {"DB": "postgres", "USER": "postgres"})
 
     def test_a_pod_that_kubernetes_started_again(self) -> None:
         def pod(name: str, restarts: int, **state: object) -> dict:

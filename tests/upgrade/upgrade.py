@@ -16,6 +16,7 @@ compose  Option A of README.md with the tag of the old release: PostgreSQL 19, t
          --from is the new version itself, only its first start, with three database roles. With --restore, it also plays
          "Restore the Database". With --cli <folder>, it compares the CLI clients of both versions.
 helm     Option B with the published chart of the old release, in a kind cluster: PostgreSQL 16, two pods of each service.
+         When --from is the new version itself, only its first start, as for compose.
 size     Each migration since 1.0.0-a1 on 1 million short links and 5 million clicks, with the time that a visitor waits.
 plan     The versions for .github/workflows/upgrade.yml, as lines for GITHUB_OUTPUT.
 
@@ -251,8 +252,6 @@ def parse(arguments: list[str] | None = None) -> argparse.Namespace:
     if options.build and options.new != tree_version():
         parser.error(f"--build makes the images of this working tree ({tree_version()}), not of {options.new}")
     options.old = (options.old or releases(1)[0]) if options.way in ("compose", "helm") else ""
-    if options.way == "helm" and options.old == tree_version():
-        parser.error("helm: --from must be a release with a published chart")
     return options
 
 
