@@ -103,13 +103,13 @@ public sealed class StatsExportCommandTests
         cli.AnswerDownload(StatsFixtures.ExportPath, TimeSeriesBody, CsvType);
 
         int exit = await cli.RunAsync(
-            "stats", "export", "--dimension", "ab_variant", "--from", "2026-09-01", "--to", "2026-09-30", "-o", Path.Combine(cli.ScratchPath, "ab.csv"));
+            "stats", "export", "--dimension", "ab_bucket", "--from", "2026-09-01", "--to", "2026-09-30", "-o", Path.Combine(cli.ScratchPath, "ab.csv"));
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(
-            ["! Clicks older than 30 days may be missing: the server ranks by A/B variant only from single clicks, which Kyberware keeps for 30 days by default."],
+            ["! Clicks older than 30 days may be missing: the server ranks by A/B bucket only from single clicks, which Kyberware keeps for 30 days by default."],
             cli.StderrLines);
-        Assert.EndsWith("&dimension=ab_variant", StatsFixtures.RequestLines(cli)[0], StringComparison.Ordinal);
+        Assert.EndsWith("&dimension=ab_bucket", StatsFixtures.RequestLines(cli)[0], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -192,7 +192,7 @@ public sealed class StatsExportCommandTests
     [InlineData(new[] { "--report", "daily" }, "\"daily\" is not a report. Use timeseries, breakdown or quality.")]
     [InlineData(
         new[] { "--dimension", "city" },
-        "\"city\" is not a dimension. Use one of: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template, ab-variant.")]
+        "\"city\" is not a dimension. Use one of: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template, ab-bucket.")]
     [InlineData(new[] { "--report", "timeseries", "--dimension", "country" }, "--dimension works only with the breakdown report: leave it out, or use --report breakdown.")]
     [InlineData(new[] { "--report", "quality", "--dimension", "country" }, "--dimension works only with the breakdown report: leave it out, or use --report breakdown.")]
     [InlineData(new[] { "--report", "breakdown" }, "The breakdown report needs --dimension, for example --dimension channel.")]

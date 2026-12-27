@@ -296,5 +296,5 @@ For deployments above roughly 50 million events per month — or when you retain
 
 ### Verification
 
-1. Run `kyberware stats` (or `GET /api/v1/analytics/clicks`) against `kyberware-control`.
-2. Confirm that time-series, breakdown (`--by platform`), funnel, and attribution-quality queries return HTTP `200` with data served from `kyberware_analytics`.
+1. Run `kyberware stats summary` (or `GET /api/v1/analytics/timeseries`) against `kyberware-control`.
+2. Confirm that time-series, breakdown (`kyberware stats breakdown platform`), funnel, and attribution-quality queries return HTTP `200` with data served from `kyberware_analytics`.

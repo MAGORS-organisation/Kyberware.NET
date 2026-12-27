@@ -178,7 +178,7 @@ public sealed class BreakdownLabelsTests
         Assert.Equal("Instagram in-app", labels.Of("in_app_ig"));
         Assert.Equal("in_app_new", labels.Of("in_app_new"));
         Assert.Empty(cli.Requests);
-        Assert.Equal("no A/B test", BreakdownLabels.Static(StatsDimension.AbVariant).Of("unknown"));
+        Assert.Equal("no A/B test", BreakdownLabels.Static(StatsDimension.AbBucket).Of("unknown"));
     }
 
     private static BreakdownRow Row(string key) => new(key, 10, 1, null);

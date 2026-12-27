@@ -89,7 +89,7 @@ public sealed class StatsBreakdownCommandTests
     [InlineData("referrer_host", "referrer_host")]
     [InlineData("template", "campaign")]
     [InlineData("campaign", "campaign")]
-    [InlineData("ab-variant", "ab_variant")]
+    [InlineData("ab-bucket", "ab_bucket")]
     [InlineData("decision", "decision")]
     public async Task Every_dimension_name_and_alias_reaches_the_api_name(string typed, string apiName)
     {
@@ -289,7 +289,7 @@ public sealed class StatsBreakdownCommandTests
     }
 
     [Theory]
-    [InlineData("city", "✗ \"city\" is not a dimension. Use one of: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template, ab-variant.")]
+    [InlineData("city", "✗ \"city\" is not a dimension. Use one of: country, region, platform, os-family, device-class, channel, language, referrer-host, decision, link, template, ab-bucket.")]
     [InlineData(" ", "✗ Name the dimension, for example channel.")]
     public async Task An_unknown_dimension_is_refused_before_any_request(string dimension, string message)
     {

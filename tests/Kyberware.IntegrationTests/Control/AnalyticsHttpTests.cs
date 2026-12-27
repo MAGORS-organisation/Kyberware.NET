@@ -40,7 +40,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Seeded seeded = await SeedEventsAsync(fixture);
         using HttpClient client = fixture.Host.CreateDirectClient();
 
-        using HttpResponseMessage hourly = await fixture.Key.GetAsync(client, Analytics + "/clicks?grain=hour", Ct);
+        using HttpResponseMessage hourly = await fixture.Key.GetAsync(client, Analytics + "/timeseries?grain=hour", Ct);
         Assert.Equal(HttpStatusCode.OK, hourly.StatusCode);
         using JsonDocument series = JsonDocument.Parse(await hourly.Content.ReadAsStringAsync(Ct));
         Assert.Equal("hour", series.RootElement.GetProperty("grain").GetString());
@@ -51,22 +51,29 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(1, totals.GetProperty("installs").GetInt64());
         Assert.Equal(1, totals.GetProperty("attributed").GetInt64());
 
-        using HttpResponseMessage withBots = await fixture.Key.GetAsync(client, Analytics + "/clicks?grain=day&include_bots=true", Ct);
+        using HttpResponseMessage withBots = await fixture.Key.GetAsync(client, Analytics + "/timeseries?grain=day&include_bots=true", Ct);
         using JsonDocument daily = JsonDocument.Parse(await withBots.Content.ReadAsStringAsync(Ct));
         Assert.Equal("day", daily.RootElement.GetProperty("grain").GetString());
         Assert.Equal(3, SumOf(daily.RootElement.GetProperty("points"), "clicks"));
 
         using HttpResponseMessage oneLink = await fixture.Key.GetAsync(
             client,
-            Analytics + "/clicks?link_id=" + seeded.OtherLinkId.ToString(CultureInfo.InvariantCulture),
+            Analytics + "/timeseries?link_id=" + seeded.OtherLinkId.ToString(CultureInfo.InvariantCulture),
             Ct);
         using JsonDocument filtered = JsonDocument.Parse(await oneLink.Content.ReadAsStringAsync(Ct));
         Assert.Equal(0, SumOf(filtered.RootElement.GetProperty("points"), "clicks"));
 
-        using HttpResponseMessage installs = await fixture.Key.GetAsync(client, Analytics + "/installs?platform=android", Ct);
+        using HttpResponseMessage installs = await fixture.Key.GetAsync(client, Analytics + "/timeseries?platform=android", Ct);
         Assert.Equal(HttpStatusCode.OK, installs.StatusCode);
         using JsonDocument installSeries = JsonDocument.Parse(await installs.Content.ReadAsStringAsync(Ct));
         Assert.Equal(1, SumOf(installSeries.RootElement.GetProperty("points"), "installs"));
+
+        // 1.0.0-b1 has one route for the series. Before, it had two, and both gave this answer.
+        foreach (string before in new[] { "/clicks", "/installs" })
+        {
+            using HttpResponseMessage removed = await fixture.Key.GetAsync(client, Analytics + before, Ct);
+            Assert.Equal(HttpStatusCode.NotFound, removed.StatusCode);
+        }
     }
 
     [RequiresDockerFact]
@@ -108,6 +115,33 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
     }
 
     [RequiresDockerFact]
+    public async Task Breakdown_ByAbBucket_HasTheNumbersOfTheBuckets_AndTheOldNameIsRefused()
+    {
+        Fixture fixture = await SeedAsync("analytics-buckets");
+        _ = await SeedEventsAsync(fixture);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE click_events SET ab_bucket = 82 WHERE click_id = $1", [fixture.Tag + "-ios"], Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage response = await fixture.Key.GetAsync(client, Analytics + "/breakdown?dimension=ab_bucket", Ct);
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("ab_bucket", document.RootElement.GetProperty("dimension").GetString());
+        Assert.Equal(
+            ["82 1 1", "unknown 1 0"],
+            document.RootElement.GetProperty("rows").EnumerateArray().Select(
+                row => row.GetProperty("key").GetString() + " " + row.GetProperty("clicks") + " " + row.GetProperty("installs")));
+
+        // The keys were never the names of the variants, so the old name of the dimension is not known anymore.
+        using HttpResponseMessage refused = await fixture.Key.GetAsync(client, Analytics + "/breakdown?dimension=ab_variant", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+        Assert.EndsWith(
+            ", campaign, ab_bucket.",
+            Assert.Single(problem.RootElement.GetProperty("errors").GetProperty("dimension").EnumerateArray()).GetString(),
+            StringComparison.Ordinal);
+    }
+
+    [RequiresDockerFact]
     public async Task Funnel_AndAttributionQuality_ComeFromTheSameEvents()
     {
         Fixture fixture = await SeedAsync("analytics-funnel");
@@ -144,7 +178,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Fixture fixture = await SeedAsync("analytics-validation-" + field + query.Length.ToString(CultureInfo.InvariantCulture));
         using HttpClient client = fixture.Host.CreateDirectClient();
 
-        using HttpResponseMessage response = await fixture.Key.GetAsync(client, Analytics + "/clicks?" + query, Ct);
+        using HttpResponseMessage response = await fixture.Key.GetAsync(client, Analytics + "/timeseries?" + query, Ct);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
@@ -161,15 +195,15 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
 
         foreach ((string query, string name) in new (string, string)[]
         {
-            ("/clicks?platform=iphone", "platform"),
-            ("/clicks?country=SVK", "country"),
-            ("/clicks?grain=minute", "grain"),
-            ("/clicks?include_bots=1", "include_bots"),
-            ("/clicks?from=2026-02-01T00:00:00", "from"),
-            ("/clicks?to=0001-01-20T00:00:00Z", "to"),
-            ("/clicks?to=9999-12-31T23:59:59.9999999Z", "to"),
-            ("/clicks?to=9999-12-31T23:59:59.999999999Z", "to"),
-            ("/clicks?limit=5", "limit"),
+            ("/timeseries?platform=iphone", "platform"),
+            ("/timeseries?country=SVK", "country"),
+            ("/timeseries?grain=minute", "grain"),
+            ("/timeseries?include_bots=1", "include_bots"),
+            ("/timeseries?from=2026-02-01T00:00:00", "from"),
+            ("/timeseries?to=0001-01-20T00:00:00Z", "to"),
+            ("/timeseries?to=9999-12-31T23:59:59.9999999Z", "to"),
+            ("/timeseries?to=9999-12-31T23:59:59.999999999Z", "to"),
+            ("/timeseries?limit=5", "limit"),
             ("/funnels?grain=day", "grain"),
             ("/attribution-quality?country=SK", "country"),
             ("/attribution-quality?include_bots=true", "include_bots"),
@@ -393,7 +427,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         string window = string.Create(
             CultureInfo.InvariantCulture,
             $"from={seeded.AlignedFrom:yyyy-MM-dd'T'HH:mm:ss'Z'}&to={seeded.AlignedTo:yyyy-MM-dd'T'HH:mm:ss'Z'}");
-        using HttpResponseMessage aligned = await fixture.Key.GetAsync(client, Analytics + "/clicks?grain=hour&" + window, Ct);
+        using HttpResponseMessage aligned = await fixture.Key.GetAsync(client, Analytics + "/timeseries?grain=hour&" + window, Ct);
         Assert.Equal(HttpStatusCode.OK, aligned.StatusCode);
         using JsonDocument series = JsonDocument.Parse(await aligned.Content.ReadAsStringAsync(Ct));
         Assert.Equal(fromRollup, SumOf(series.RootElement.GetProperty("points"), "clicks"));
@@ -415,7 +449,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         string oldWindow = string.Create(
             CultureInfo.InvariantCulture,
             $"from={oldFrom:yyyy-MM-dd'T'HH:mm:ss'Z'}&to={oldFrom.AddDays(1):yyyy-MM-dd'T'HH:mm:ss'Z'}");
-        using HttpResponseMessage older = await fixture.Key.GetAsync(client, Analytics + "/clicks?grain=day&" + oldWindow, Ct);
+        using HttpResponseMessage older = await fixture.Key.GetAsync(client, Analytics + "/timeseries?grain=day&" + oldWindow, Ct);
         Assert.Equal(HttpStatusCode.OK, older.StatusCode);
         using JsonDocument beyond = JsonDocument.Parse(await older.Content.ReadAsStringAsync(Ct));
         Assert.Equal(1, SumOf(beyond.RootElement.GetProperty("points"), "clicks"));
@@ -528,7 +562,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         string window = string.Create(
             CultureInfo.InvariantCulture,
             $"from={today.AddDays(-45):yyyy-MM-dd'T'HH:mm:ss'Z'}&to={today.AddDays(-30):yyyy-MM-dd'T'HH:mm:ss'Z'}");
-        using HttpResponseMessage report = await fixture.Key.GetAsync(client, Analytics + "/clicks?grain=day&" + window, Ct);
+        using HttpResponseMessage report = await fixture.Key.GetAsync(client, Analytics + "/timeseries?grain=day&" + window, Ct);
         Assert.Equal(HttpStatusCode.OK, report.StatusCode);
         using JsonDocument series = JsonDocument.Parse(await report.Content.ReadAsStringAsync(Ct));
         Assert.Equal(2, SumOf(series.RootElement.GetProperty("points"), "clicks"));

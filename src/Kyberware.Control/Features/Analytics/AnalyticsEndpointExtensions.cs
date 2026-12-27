@@ -51,24 +51,13 @@ public static class AnalyticsEndpointExtensions
             .WithTags("Analytics")
             .RequireAuthorization(KyberwarePolicies.AnalyticsRead);
 
-        analytics.MapGet("/clicks", GetAnalytics.TimeSeriesAsync)
-            .WithName("GetClickAnalytics")
+        analytics.MapGet("/timeseries", GetAnalytics.TimeSeriesAsync)
+            .WithName("GetAnalyticsTimeSeries")
             .WithSummary("Clicks, installs and conversions over time.")
             .WithDescription(
                 "Bucketed by hour, day, week or month, filtered by link, campaign, country or "
                 + "platform. Bot traffic is excluded unless include_bots=true is passed explicitly, "
                 + "because a crawler's click is a real event that must not inflate a campaign.")
-            .Produces<TimeSeriesResponse>(StatusCodes.Status200OK, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest);
-
-        analytics.MapGet("/installs", GetAnalytics.TimeSeriesAsync)
-            .WithName("GetInstallAnalytics")
-            .WithSummary("The same series, from the install side.")
-            .WithDescription(
-                "Named separately so the install side has its own route, and answered by the same query: clicks, "
-                + "installs and conversions come out of one pass over one window, and serving them "
-                + "from three requests would triple the work to produce numbers that have to agree "
-                + "anyway.")
             .Produces<TimeSeriesResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 

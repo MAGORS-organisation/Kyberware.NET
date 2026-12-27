@@ -15,7 +15,7 @@ namespace Kyberware.Cli.Tests.Stats;
 internal static class StatsFixtures
 {
     /// <summary>The time series path.</summary>
-    public const string ClicksPath = "/api/v1/analytics/clicks";
+    public const string TimeSeriesPath = "/api/v1/analytics/timeseries";
 
     /// <summary>The funnel path.</summary>
     public const string FunnelsPath = "/api/v1/analytics/funnels";
@@ -228,7 +228,7 @@ internal static class StatsFixtures
     public static void AnswerExampleSummary(CliHarness cli)
     {
         cli.AnswerTenant();
-        AnswerJson(cli, ClicksPath, DaySeries(ExampleTotals()));
+        AnswerJson(cli, TimeSeriesPath, DaySeries(ExampleTotals()));
         AnswerJson(cli, FunnelsPath, ExamplePrevious());
         AnswerJson(cli, QualityPath, ExampleQuality());
         AnswerJson(cli, BreakdownPath, AnalyticsFixtures.Breakdown("channel", ExampleChannels()));

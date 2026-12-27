@@ -2862,115 +2862,14 @@
         }
       }
     },
-    "/api/v1/analytics/clicks": {
+    "/api/v1/analytics/timeseries": {
       "get": {
         "tags": [
           "Analytics"
         ],
-        "summary": "Handles the time series report.",
-        "description": "The points carry clicks, installs and conversions together because that is what the port\r\nreturns: the three come out of one pass over the same window, and splitting them into three\r\nrequests would triple the work to produce numbers that have to line up anyway.",
-        "operationId": "GetClickAnalytics",
-        "parameters": [
-          {
-            "name": "from",
-            "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "to",
-            "in": "query",
-            "description": "End of the period. The period does not include this instant. Default: now.",
-            "schema": {
-              "type": "string",
-              "format": "date-time"
-            }
-          },
-          {
-            "name": "link_id",
-            "in": "query",
-            "description": "Only this short link.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "campaign_id",
-            "in": "query",
-            "description": "Only the short links of this campaign.",
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "country",
-            "in": "query",
-            "description": "Only the clicks from this country, a code of two letters, for example SK.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "platform",
-            "in": "query",
-            "description": "Only this platform: ios, android, desktop, other, bot or unknown.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "include_bots",
-            "in": "query",
-            "description": "Whether the clicks of crawlers count too. Default: false.",
-            "schema": {
-              "type": "boolean"
-            }
-          },
-          {
-            "name": "grain",
-            "in": "query",
-            "description": "The bucket size: `hour`, `day`, `week` or `month`. Default: `day`.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TimeSeriesResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Bad Request",
-            "content": {
-              "application/problem+json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProblemDetails"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/analytics/installs": {
-      "get": {
-        "tags": [
-          "Analytics"
-        ],
-        "summary": "Handles the time series report.",
-        "description": "The points carry clicks, installs and conversions together because that is what the port\r\nreturns: the three come out of one pass over the same window, and splitting them into three\r\nrequests would triple the work to produce numbers that have to line up anyway.",
-        "operationId": "GetInstallAnalytics",
+        "summary": "Clicks, installs and conversions over time.",
+        "description": "Bucketed by hour, day, week or month, filtered by link, campaign, country or platform. Bot traffic is excluded unless include_bots=true is passed explicitly, because a crawler's click is a real event that must not inflate a campaign.",
+        "operationId": "GetAnalyticsTimeSeries",
         "parameters": [
           {
             "name": "from",

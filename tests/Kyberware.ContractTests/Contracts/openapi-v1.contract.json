@@ -497,95 +497,6 @@
         }
       }
     },
-    "GET /api/v1/analytics/clicks": {
-      "operationId": "GetClickAnalytics",
-      "parameters": {
-        "campaign_id@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "uuid"
-          }
-        },
-        "country@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "from@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "date-time"
-          }
-        },
-        "grain@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "include_bots@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "boolean"
-            ]
-          }
-        },
-        "link_id@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "platform@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "to@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "date-time"
-          }
-        }
-      },
-      "requestBody": null,
-      "responses": {
-        "200": {
-          "content": {
-            "application/json": {
-              "$ref": "#/components/schemas/TimeSeriesResponse"
-            }
-          }
-        },
-        "400": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
     "GET /api/v1/analytics/export": {
       "operationId": "ExportAnalytics",
       "parameters": {
@@ -787,95 +698,6 @@
         }
       }
     },
-    "GET /api/v1/analytics/installs": {
-      "operationId": "GetInstallAnalytics",
-      "parameters": {
-        "campaign_id@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "uuid"
-          }
-        },
-        "country@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "from@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "date-time"
-          }
-        },
-        "grain@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "include_bots@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "boolean"
-            ]
-          }
-        },
-        "link_id@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "platform@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ]
-          }
-        },
-        "to@query": {
-          "required": false,
-          "schema": {
-            "type": [
-              "string"
-            ],
-            "format": "date-time"
-          }
-        }
-      },
-      "requestBody": null,
-      "responses": {
-        "200": {
-          "content": {
-            "application/json": {
-              "$ref": "#/components/schemas/TimeSeriesResponse"
-            }
-          }
-        },
-        "400": {
-          "content": {
-            "application/problem\u002Bjson": {
-              "$ref": "#/components/schemas/ProblemDetails"
-            }
-          }
-        }
-      }
-    },
     "GET /api/v1/analytics/stream": {
       "operationId": "StreamAnalytics",
       "parameters": {
@@ -954,6 +776,95 @@
       "responses": {
         "200": {
           "content": {}
+        },
+        "400": {
+          "content": {
+            "application/problem\u002Bjson": {
+              "$ref": "#/components/schemas/ProblemDetails"
+            }
+          }
+        }
+      }
+    },
+    "GET /api/v1/analytics/timeseries": {
+      "operationId": "GetAnalyticsTimeSeries",
+      "parameters": {
+        "campaign_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "uuid"
+          }
+        },
+        "country@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "from@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        },
+        "grain@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "include_bots@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "boolean"
+            ]
+          }
+        },
+        "link_id@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "platform@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ]
+          }
+        },
+        "to@query": {
+          "required": false,
+          "schema": {
+            "type": [
+              "string"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "requestBody": null,
+      "responses": {
+        "200": {
+          "content": {
+            "application/json": {
+              "$ref": "#/components/schemas/TimeSeriesResponse"
+            }
+          }
         },
         "400": {
           "content": {

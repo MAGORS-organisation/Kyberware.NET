@@ -99,7 +99,7 @@ internal static class AnalyticsFixtures
         };
 
     /// <summary>
-    /// The answer of <c>GET /api/v1/analytics/clicks</c> and <c>/installs</c>:
+    /// The answer of <c>GET /api/v1/analytics/timeseries</c>:
     /// <c>{"grain":…,"points":[…],"totals":{…}}</c>, <c>totals</c> left out when <see langword="null"/>.
     /// </summary>
     /// <param name="grain">The grain the server applied, for example <c>day</c>.</param>

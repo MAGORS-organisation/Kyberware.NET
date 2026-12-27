@@ -4,10 +4,7 @@ namespace Kyberware.Cli.Analytics;
 internal static class AnalyticsApi
 {
     /// <summary>Clicks, installs and conversions per bucket of a period, with their totals (<c>TimeSeriesResponse</c>).</summary>
-    public const string Clicks = "/api/v1/analytics/clicks";
-
-    /// <summary>The same time series as <see cref="Clicks"/>, by the installs' route of the API.</summary>
-    public const string Installs = "/api/v1/analytics/installs";
+    public const string TimeSeries = "/api/v1/analytics/timeseries";
 
     /// <summary>Clicks, installs and conversion values per value of one dimension (<c>BreakdownResponse</c>).</summary>
     public const string Breakdown = "/api/v1/analytics/breakdown";

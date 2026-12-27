@@ -22,7 +22,7 @@ public sealed class StatsReaderTests
         using CliHarness cli = StatsFixtures.Harness();
         StatsFixtures.AnswerByFrom(
             cli,
-            StatsFixtures.ClicksPath,
+            StatsFixtures.TimeSeriesPath,
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["2026-09-07T00:00:00Z"] = AnalyticsFixtures.TimeSeries(
@@ -40,8 +40,8 @@ public sealed class StatsReaderTests
 
         Assert.Equal(
             [
-                "GET /api/v1/analytics/clicks?from=2026-09-07T00:00:00Z&to=2026-12-05T00:00:00Z&grain=week",
-                "GET /api/v1/analytics/clicks?from=2026-12-05T00:00:00Z&to=2026-12-05T17:42:13Z&grain=week",
+                "GET /api/v1/analytics/timeseries?from=2026-09-07T00:00:00Z&to=2026-12-05T00:00:00Z&grain=week",
+                "GET /api/v1/analytics/timeseries?from=2026-12-05T00:00:00Z&to=2026-12-05T17:42:13Z&grain=week",
             ],
             StatsFixtures.RequestLines(cli));
         Assert.Equal(new FunnelSummary(1500, 150, 130, 15, 0.0100m), series.Totals);
@@ -90,7 +90,7 @@ public sealed class StatsReaderTests
     public async Task A_refusal_says_that_the_key_may_not_read_statistics()
     {
         using CliHarness cli = StatsFixtures.Harness();
-        StatsFixtures.Forbid(cli, StatsFixtures.ClicksPath);
+        StatsFixtures.Forbid(cli, StatsFixtures.TimeSeriesPath);
         StatsReader reader = new(await ApiAsync(cli));
 
         CliException error = await Assert.ThrowsAsync<CliException>(
@@ -114,7 +114,7 @@ public sealed class StatsReaderTests
             _ => StatsTestSupport.Invalid(
                 "The requested breakdown dimension is not supported.",
                 "dimension",
-                "Supported dimensions: country, region, platform, os_family, device_class, channel, language, referrer_host, decision, link, campaign, ab_variant."));
+                "Supported dimensions: country, region, platform, os_family, device_class, channel, language, referrer_host, decision, link, campaign, ab_bucket."));
         StatsReader reader = new(await ApiAsync(cli));
 
         CliException error = await Assert.ThrowsAsync<CliException>(
@@ -126,7 +126,7 @@ public sealed class StatsReaderTests
                 Environment.NewLine,
                 "The server rejected the request because some values are not valid.",
                 "The requested breakdown dimension is not supported.",
-                "dimension: Supported dimensions: country, region, platform, os_family, device_class, channel, language, referrer_host, decision, link, campaign, ab_variant."),
+                "dimension: Supported dimensions: country, region, platform, os_family, device_class, channel, language, referrer_host, decision, link, campaign, ab_bucket."),
             error.Message);
         Assert.IsType<KyberwareApiException>(error.InnerException);
     }
@@ -156,7 +156,7 @@ public sealed class StatsReaderTests
         using CliHarness cli = StatsFixtures.Harness();
         cli.AnswerWith(
             HttpMethod.Get,
-            StatsFixtures.ClicksPath,
+            StatsFixtures.TimeSeriesPath,
             _ => StatsTestSupport.Invalid("The report parameters are not valid.", "grain", "The grain must be hour, day, week or month."));
         StatsReader reader = new(await ApiAsync(cli));
 
@@ -172,7 +172,7 @@ public sealed class StatsReaderTests
         using CliHarness cli = StatsFixtures.Harness();
         StatsFixtures.AnswerJson(
             cli,
-            StatsFixtures.ClicksPath,
+            StatsFixtures.TimeSeriesPath,
             AnalyticsFixtures.TimeSeries("day", [AnalyticsFixtures.PointObject(Utc(2026, 12, 5), 1, 0, 0)]));
         StatsReader reader = new(await ApiAsync(cli));
 

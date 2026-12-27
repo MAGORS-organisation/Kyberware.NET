@@ -408,7 +408,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
             case "link":
                 keyExpression = "toString({0}.link_id)";
                 return true;
-            case "ab_variant":
+            case "ab_bucket":
                 keyExpression = "if({0}.ab_bucket < 0, 'unknown', toString({0}.ab_bucket))";
                 return true;
             case "campaign":

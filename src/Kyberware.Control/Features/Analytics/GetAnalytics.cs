@@ -29,7 +29,7 @@ namespace Kyberware.Control.Features.Analytics;
 public static class GetAnalytics
 {
     /// <summary>
-    /// Handles the time series report.
+    /// Clicks, installs and conversions over time.
     /// </summary>
     /// <param name="report">The period and the filters.</param>
     /// <param name="grain">The bucket size: <c>hour</c>, <c>day</c>, <c>week</c> or <c>month</c>. Default: <c>day</c>.</param>
@@ -39,11 +39,6 @@ public static class GetAnalytics
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the buckets and the totals, or a problem document.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
-    /// <remarks>
-    /// The points carry clicks, installs and conversions together because that is what the port
-    /// returns: the three come out of one pass over the same window, and splitting them into three
-    /// requests would triple the work to produce numbers that have to line up anyway.
-    /// </remarks>
     public static async Task<IResult> TimeSeriesAsync(
         [AsParameters] ReportQuery report,
         [FromQuery(Name = "grain")] string? grain,
