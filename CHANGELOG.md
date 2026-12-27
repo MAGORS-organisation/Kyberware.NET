@@ -696,6 +696,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own
   dependency on OkHttp.
+- **Android SDK:** an app that calls `kyberwareConfig` could not be compiled with Java 11, the default of the Android
+  Gradle plugin, or with an older version ("Cannot inline bytecode built with JVM target 17"). The function is not
+  `inline` anymore. Thus a `return` in its block cannot leave the surrounding function, and the block cannot call a
+  `suspend` function.
 
 <!-- load-gate -->
 
