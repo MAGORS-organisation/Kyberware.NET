@@ -26,7 +26,7 @@ internal static class LinkApi
     /// <summary><c>GET</c> lists the registered apps; the same path as <see cref="AppApi.Apps"/>.</summary>
     public const string Apps = AppApi.Apps;
 
-    /// <summary>The query parameter of the link list that keeps the links of one domain.</summary>
+    /// <summary>The query parameter of the link list that keeps the links of one domain, and the member of a new link with its domain.</summary>
     public const string DomainId = "domain_id";
 
     /// <summary>

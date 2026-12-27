@@ -100,6 +100,30 @@ public sealed class LinkCreateTests
     }
 
     [Fact]
+    public async Task A_domain_id_that_the_server_does_not_know_is_not_found_as_an_unknown_host_is()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        cli.Answer(
+            HttpMethod.Post,
+            LinksPath,
+            HttpStatusCode.BadRequest,
+            """
+            {"type":"https://kyberware.net/problems/validation-failed","title":"The request failed validation.","status":400,
+             "errors":{"domain_id":["The domain does not exist."]},"trace_id":"0HNR43J3PJ8PK"}
+            """,
+            "application/problem+json");
+
+        int exit = await cli.RunAsync("links", "create", LinkFixtures.TargetUrl, "--domain", LinkFixtures.OtherDomainId);
+
+        Assert.Equal(ExitCodes.NotFound, exit);
+        Assert.Equal(
+            ["✗ There is no domain with the id " + LinkFixtures.OtherDomainId + ".", "  `kyberware domains list` shows the domains."],
+            cli.StderrLines);
+        Assert.Empty(cli.Stdout);
+    }
+
+    [Fact]
     public async Task A_host_is_looked_up()
     {
         using CliHarness cli = new();

@@ -263,12 +263,20 @@ internal sealed class LinkCreateCommand
             ExpiredUrl = NullIfBlank(parse.GetValue(_expiredUrl)),
             IsActive = !parse.GetValue(_inactive),
         };
-        LinkResponse created = await api.SendAsync<CreateLinkRequest, LinkResponse>(
-            HttpMethod.Post,
-            LinkApi.Links,
-            request,
-            IdempotencyKeys.New(),
-            cancellationToken);
+        LinkResponse created;
+        try
+        {
+            created = await api.SendAsync<CreateLinkRequest, LinkResponse>(
+                HttpMethod.Post,
+                LinkApi.Links,
+                request,
+                IdempotencyKeys.New(),
+                cancellationToken);
+        }
+        catch (KyberwareApiException ex) when (domain is null && ex.Problem?.Errors.ContainsKey(LinkApi.DomainId) == true)
+        {
+            throw DomainResolver.NoDomainWithId(domainId, ex);
+        }
 
         foreach (AppResponse app in apps.DistinctBy(candidate => candidate.Id))
         {
@@ -294,8 +302,8 @@ internal sealed class LinkCreateCommand
     }
 
     /// <summary>
-    /// The domain of the new link: <c>--domain &lt;id&gt;</c> as it is, without a request (an unknown id
-    /// is the server's 404); <c>--domain &lt;host&gt;</c> looked up; without <c>--domain</c> the default domain.
+    /// The domain of the new link: <c>--domain &lt;id&gt;</c> as it is, without a request (the server refuses an
+    /// unknown id); <c>--domain &lt;host&gt;</c> looked up; without <c>--domain</c> the default domain.
     /// </summary>
     /// <param name="domains">The domain resolver.</param>
     /// <param name="domainText">The value of <c>--domain</c>, or <see langword="null"/>.</param>
