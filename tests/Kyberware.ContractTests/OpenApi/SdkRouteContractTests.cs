@@ -3,6 +3,7 @@ using Kyberware.Control.Identity;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Cors.Infrastructure;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 
 namespace Kyberware.ContractTests.OpenApi;
@@ -38,6 +39,10 @@ public sealed class SdkRouteContractTests(OpenApiDocumentFixture api)
 
         // Only the answer has the code. A stored answer would put it into the database, next to its hash.
         Assert.Null(route.Metadata.GetMetadata<IdempotencyMetadata>());
+
+        // The handler counts the codes of a tenant. The limit of the middleware would be a second one, which an operator that
+        // raises ClaimCodeIssuePermitLimit does not expect.
+        Assert.NotNull(route.Metadata.GetMetadata<DisableRateLimitingAttribute>());
     }
 
     private string[] PathsOf(Func<RouteEndpoint, bool> condition) =>
