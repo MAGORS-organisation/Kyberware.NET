@@ -37,6 +37,7 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
     private static readonly string[] AllEvents = ["link.created", "link.updated", "link.quarantined", "link.released"];
 
     private readonly PublishedTxtRecords _dns = new();
+    private readonly RefusedStatements _refused = new();
     private TestDatabase? _database;
     private KyberwareTestHost<KyberwareControlOptions>? _host;
     private HttpClient? _client;
@@ -76,7 +77,7 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
         (TenantId, DomainId) = await TenantWithDomainAsync();
 
         Dictionary<string, string?> settings = KyberwareTestSettings.Control(
-            _database.ConnectionString,
+            _database.ControlConnectionString,
             infrastructure.ValkeyConnectionString);
 
         settings["Kyberware:Control:InstanceTenantId"] = TenantId.ToString();
@@ -107,6 +108,9 @@ public sealed class AuditedControlPlane(KyberwareInfrastructureFixture infrastru
         {
             await _database.DisposeAsync();
         }
+
+        _refused.Dispose();
+        _refused.AssertNone();
     }
 
     /// <summary>A name no other case uses.</summary>

@@ -489,6 +489,10 @@ jobs:
           pg="$(openssl rand -hex 24)"; vk="$(openssl rand -hex 24)"; ms="$(openssl rand -base64 48 | tr -d '\n')"; es="$(openssl rand -base64 48 | tr -d '\n')"
           echo "::add-mask::$pg"; echo "::add-mask::$vk"; echo "::add-mask::$ms"; echo "::add-mask::$es"
           echo "POSTGRES_PASSWORD=$pg" >> "$GITHUB_ENV"
+          # The two services with roles of their own, as .env.example recommends.
+          cdb="$(openssl rand -hex 24)"; edb="$(openssl rand -hex 24)"; echo "::add-mask::$cdb"; echo "::add-mask::$edb"
+          { echo "KYBERWARE_CONTROL_DB_USER=kyberware_control"; echo "KYBERWARE_CONTROL_DB_PASSWORD=$cdb"
+            echo "KYBERWARE_EDGE_DB_USER=kyberware_edge"; echo "KYBERWARE_EDGE_DB_PASSWORD=$edb"; } >> "$GITHUB_ENV"
           echo "VALKEY_PASSWORD=$vk" >> "$GITHUB_ENV"
           echo "KYBERWARE_MASTER_SECRET=$ms" >> "$GITHUB_ENV"
           echo "KYBERWARE_EDGE_SECRET=$es" >> "$GITHUB_ENV"
@@ -617,6 +621,10 @@ jobs:
           key="kyberware_$(openssl rand -hex 4)_$(openssl rand -hex 22 | cut -c1-43)"
           echo "::add-mask::$pg"; echo "::add-mask::$vk"; echo "::add-mask::$ms"; echo "::add-mask::$es"; echo "::add-mask::$key"
           echo "POSTGRES_PASSWORD=$pg" >> "$GITHUB_ENV"
+          # The two services with roles of their own, as .env.example recommends.
+          cdb="$(openssl rand -hex 24)"; edb="$(openssl rand -hex 24)"; echo "::add-mask::$cdb"; echo "::add-mask::$edb"
+          { echo "KYBERWARE_CONTROL_DB_USER=kyberware_control"; echo "KYBERWARE_CONTROL_DB_PASSWORD=$cdb"
+            echo "KYBERWARE_EDGE_DB_USER=kyberware_edge"; echo "KYBERWARE_EDGE_DB_PASSWORD=$edb"; } >> "$GITHUB_ENV"
           echo "VALKEY_PASSWORD=$vk" >> "$GITHUB_ENV"
           echo "KYBERWARE_MASTER_SECRET=$ms" >> "$GITHUB_ENV"
           echo "KYBERWARE_EDGE_SECRET=$es" >> "$GITHUB_ENV"

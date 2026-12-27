@@ -90,9 +90,8 @@ public sealed partial class PostgresRetentionService : IRetentionService
         try
         {
             // Reading the watermark first is deliberate. It fails before anything has been
-            // dropped when the analytics schema is missing — the state the start-up applier leaves
-            // behind when it cannot create its tables (event 6501) — so a run that could not be
-            // recorded in analytics_retention_runs has not deleted anything either. It also gives
+            // dropped when the migration has not created the analytics tables yet, so a run that could
+            // not be recorded in analytics_retention_runs has not deleted anything either. It also gives
             // the second guard below the instant up to which the raw events have been aggregated.
             DateTimeOffset aggregatedThrough = await ReadHourlyWatermarkAsync(connection, ct);
             DateTimeOffset requestedCutoff = TruncateDay(startedAt.AddDays(-options.RawDays));
@@ -118,6 +117,7 @@ public sealed partial class PostgresRetentionService : IRetentionService
             await PostgresPartitionMaintenance.EnsureUpcomingAsync(
                 connection,
                 _connections.CommandTimeoutSeconds,
+                _timeProvider,
                 _logger,
                 ct);
 
@@ -191,40 +191,6 @@ public sealed partial class PostgresRetentionService : IRetentionService
 
             throw;
         }
-    }
-
-    /// <summary>
-    /// Whether a relation name coming out of the system catalogue is safe to place in a DDL
-    /// statement.
-    /// </summary>
-    /// <param name="identifier">The candidate name.</param>
-    /// <returns><see langword="true"/> for a non-empty name of at most 63 characters made only of
-    /// ASCII letters, digits and underscores.</returns>
-    /// <remarks>
-    /// The names already come from <c>pg_class</c> rather than from a caller, so this is the second
-    /// lock on the door rather than the first. It exists because <c>ALTER TABLE … DETACH
-    /// PARTITION</c> cannot take the partition name as a bound parameter, and a rule that says
-    /// "this string is trusted because of where it came from" is exactly the rule that stops being
-    /// true after a refactor.
-    /// </remarks>
-    internal static bool IsSafeIdentifier(string? identifier)
-    {
-        if (string.IsNullOrEmpty(identifier) || identifier.Length > 63)
-        {
-            return false;
-        }
-
-        foreach (char c in identifier)
-        {
-            bool ok = c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_';
-
-            if (!ok)
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     private static DateTimeOffset TruncateDay(DateTimeOffset value)
@@ -310,15 +276,11 @@ public sealed partial class PostgresRetentionService : IRetentionService
                 continue;
             }
 
-            if (!IsSafeIdentifier(partition.PartitionName))
+            // A partition that is gone already is not a result of this run, for example when pg_partman dropped it
+            // after the list was read.
+            if (!options.DryRun && !await DetachAndDropAsync(connection, parent, partition.PartitionName, ct))
             {
-                LogPartitionSkipped(partition.PartitionName);
                 continue;
-            }
-
-            if (!options.DryRun)
-            {
-                await DetachAndDropAsync(connection, parent, partition.PartitionName, ct);
             }
 
             dropped.Add(partition.PartitionName);
@@ -326,21 +288,20 @@ public sealed partial class PostgresRetentionService : IRetentionService
         }
     }
 
-    private async Task DetachAndDropAsync(
+    /// <summary>
+    /// Detaches and drops one partition with the function of the migrations, because only the owner of a table can do it.
+    /// </summary>
+    /// <returns><see langword="false"/> when there is no such partition.</returns>
+    private async Task<bool> DetachAndDropAsync(
         NpgsqlConnection connection,
         string parent,
         string partition,
-        CancellationToken ct)
-    {
-        string detach = $"ALTER TABLE \"{parent}\" DETACH PARTITION \"{partition}\"";
-        string drop = $"DROP TABLE IF EXISTS \"{partition}\"";
-
-        await connection.ExecuteAsync(new CommandDefinition(
-            detach, commandTimeout: _connections.CommandTimeoutSeconds, cancellationToken: ct));
-
-        await connection.ExecuteAsync(new CommandDefinition(
-            drop, commandTimeout: _connections.CommandTimeoutSeconds, cancellationToken: ct));
-    }
+        CancellationToken ct) =>
+        await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+            "SELECT kyberware_event_partition_drop(@parent, @partition)",
+            new { parent, partition },
+            commandTimeout: _connections.CommandTimeoutSeconds,
+            cancellationToken: ct));
 
     private async Task<long> ExecuteWithCutoffAsync(
         NpgsqlConnection connection,
@@ -433,13 +394,6 @@ public sealed partial class PostgresRetentionService : IRetentionService
         string parentTable,
         DateTimeOffset upperBound,
         bool dryRun);
-
-    [LoggerMessage(
-        EventId = 6302,
-        Level = LogLevel.Warning,
-        Message = "Retention refused to touch partition {Partition}: the relation name is not a "
-                  + "plain identifier.")]
-    private partial void LogPartitionSkipped(string partition);
 
     [LoggerMessage(
         EventId = 6303,

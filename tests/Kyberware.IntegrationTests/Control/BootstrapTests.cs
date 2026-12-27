@@ -37,6 +37,10 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
 
     private static readonly ControlCredentials Owner = ControlCredentials.FromToken(OwnerKey, Guid.Empty);
 
+    /// <summary>The bundle gives the roles of the services their rights after the last migration. A look at the tables between
+    /// the two is refused.</summary>
+    protected override bool ProvokesRefusals => true;
+
     /// <summary>Docker Compose starts the control plane after the migration, and scripts sign in at once.</summary>
     [RequiresDockerFact]
     public async Task OnADatabaseThatIsReady_TheFirstRequestCanSignIn()
@@ -92,7 +96,7 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         KyberwareTestHost<KyberwareControlOptions> host = StartControl(
             database, log, settings => settings["Kyberware:Bootstrap:Enabled"] = bootstrap ? "true" : "false");
         using HttpClient control = host.CreateDirectClient();
-        using HttpClient edge = StartEdge(settings => settings["ConnectionStrings:Postgres"] = database.ConnectionString)
+        using HttpClient edge = StartEdge(settings => settings["ConnectionStrings:Postgres"] = database.EdgeConnectionString)
             .CreateDirectClient();
 
         // Each of the three opens a pool of its own: EF Core, the plain statements of the control plane, and the edge node.
@@ -404,7 +408,9 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
     /// </summary>
     private static Task MigrateAsync(TestDatabase database) => KyberwareInfrastructureFixture.ApplyMigrationAsync(
         new NpgsqlConnectionStringBuilder(database.ConnectionString) { Pooling = false }.ConnectionString,
-        cancellationToken: Ct);
+        KyberwareInfrastructureFixture.Login("kyberware_control"),
+        KyberwareInfrastructureFixture.Login("kyberware_edge"),
+        Ct);
 
     /// <summary>The last line of the log does not prove that no further try comes.</summary>
     private static Task TheTriesEndAsync(KyberwareTestHost<KyberwareControlOptions> host) =>
@@ -444,7 +450,7 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
             _ = await Sql.ExecuteAsync(Database.DataSource, "CREATE DATABASE " + name + " TEMPLATE template0", cancellationToken: Ct);
         }
 
-        TestDatabase database = new(name, Infrastructure.DatabaseConnectionString(name), Infrastructure.AdminConnectionString);
+        TestDatabase database = Infrastructure.OpenDatabase(name);
         DisposeWithTest(database);
 
         return database;
@@ -457,7 +463,7 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
         Action<IServiceCollection>? replaceServices = null)
     {
         Dictionary<string, string?> settings = KyberwareTestSettings.Control(
-            database.ConnectionString,
+            database.ControlConnectionString,
             Infrastructure.ValkeyConnectionString);
         settings["Kyberware:Bootstrap:InitialApiKey"] = OwnerKey;
         settings["Logging:LogLevel:Kyberware.Control"] = "Information";

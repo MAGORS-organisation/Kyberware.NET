@@ -18,6 +18,8 @@
 # (runs on the runtime already in the image) and uses KyberwareDesignTimeDbContextFactory, which reads
 # ConnectionStrings__Postgres (or KYBERWARE_DESIGN_TIME_CONNECTION) from the environment:
 #   docker run --rm -e ConnectionStrings__Postgres="Host=…" --entrypoint /app/efbundle kyberware-control
+# When the services have database roles of their own, it also needs ConnectionStrings__PostgresControl and
+# ConnectionStrings__PostgresEdge ("Username=…;Password=…"), and gives these roles their rights.
 # Fallback without the bundle: `dotnet tool restore && dotnet ef database update --project
 # src/Kyberware.Persistence` from a checkout, with the same environment variable.
 #

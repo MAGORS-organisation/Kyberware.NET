@@ -77,7 +77,7 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: {{ include "kyberware.secretName" . }}
-                  key: {{ .Values.secrets.keys.postgresConnectionString }}
+                  key: {{ include "kyberware.postgres.edgeKey" . }}
             # Optional read replica (the edge reads from a replica). Absent key = primary.
             - name: ConnectionStrings__PostgresRead
               valueFrom:

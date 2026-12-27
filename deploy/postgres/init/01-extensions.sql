@@ -20,8 +20,9 @@ CREATE EXTENSION IF NOT EXISTS citext;
 --   * nothing — the InitialSchema migration (KyberwarePostgresScripts.ConfigurePartitioning) detects
 --     the absence at migration time, raises a WARNING, and installs kyberware_click_events_maintain()
 --     and kyberware_sdk_events_maintain() — plain-SQL functions that pre-create 7 days of partitions and
---     drop those older than the retention — to be called daily (pg_cron, a cron job, or the Kyberware
---     maintenance worker).
+--     drop those older than the retention. While the rollup and retention workers of kyberware-control
+--     run, they do the same with two functions of their own. If they do not run, call the two functions
+--     daily (pg_cron or a cron job) with the role that owns the tables.
 --
 -- Schema `partman` is what the migration looks for (it reads pg_extension for the installed
 -- schema, so any schema works, but `partman` is the convention it creates itself).

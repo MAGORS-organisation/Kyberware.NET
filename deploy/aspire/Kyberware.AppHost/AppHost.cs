@@ -37,11 +37,12 @@ IResourceBuilder<RedisResource> valkey = builder
 // connectionName pins that contract here rather than forcing the resource names to double as
 // configuration keys.
 //
-// The control plane owns the schema, the workers and the administrative API. It waits for the
-// database because its first action on a cold start is to check the migration state. On an empty
-// database it creates the first tenant with the owner key KYBERWARE_BOOTSTRAP_INITIAL_API_KEY: from the
-// environment, else from deploy/.env (which setup-dev.ps1 / setup-dev.sh write). With neither, the
-// variable is left unset, so a key in Kyberware.Control's own user secrets still applies.
+// The control plane has the workers and the administrative API. The migrations own the schema, so apply
+// them first (dotnet ef database update). The control plane waits for the database because it looks for a
+// tenant when it starts. On an empty database it creates the first tenant with the owner key
+// KYBERWARE_BOOTSTRAP_INITIAL_API_KEY: from the environment, else from deploy/.env (which setup-dev.ps1 /
+// setup-dev.sh write). With neither, the variable is left unset, so a key in Kyberware.Control's own user
+// secrets still applies.
 string? ownerKey = builder.Configuration["KYBERWARE_BOOTSTRAP_INITIAL_API_KEY"];
 
 if (string.IsNullOrWhiteSpace(ownerKey))

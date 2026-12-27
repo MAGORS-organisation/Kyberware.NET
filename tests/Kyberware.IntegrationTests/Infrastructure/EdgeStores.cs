@@ -25,16 +25,20 @@ namespace Kyberware.IntegrationTests.Infrastructure;
 public sealed class EdgeStores : IAsyncDisposable
 {
     private readonly NpgsqlDataSource _dataSource;
+    private readonly NpgsqlDataSource _controlDataSource;
     private readonly KyberwareReadDataSource _readDataSource;
 
-    private EdgeStores(NpgsqlDataSource dataSource, FastPersistenceOptions options)
+    private EdgeStores(NpgsqlDataSource dataSource, NpgsqlDataSource controlDataSource, FastPersistenceOptions options)
     {
         _dataSource = dataSource;
+        _controlDataSource = controlDataSource;
         _readDataSource = new KyberwareReadDataSource(dataSource, isReplica: false);
 
         Links = new DapperLinkStore(_readDataSource, options);
         Domains = new DapperDomainConfigStore(_readDataSource, options);
-        Clicks = new DapperClickLookup(dataSource, options, NullLogger<DapperClickLookup>.Instance);
+
+        // Only the control plane looks a click up again. The role of the edge node cannot read the click events.
+        Clicks = new DapperClickLookup(controlDataSource, options, NullLogger<DapperClickLookup>.Instance);
         ClickWriter = new CopyClickEventWriter(dataSource);
     }
 
@@ -60,7 +64,8 @@ public sealed class EdgeStores : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(database);
 
         return new EdgeStores(
-            NpgsqlDataSource.Create(database.ConnectionString),
+            NpgsqlDataSource.Create(database.EdgeConnectionString),
+            NpgsqlDataSource.Create(database.ControlConnectionString),
             options ?? new FastPersistenceOptions());
     }
 
@@ -69,5 +74,6 @@ public sealed class EdgeStores : IAsyncDisposable
     {
         await _readDataSource.DisposeAsync();
         await _dataSource.DisposeAsync();
+        await _controlDataSource.DisposeAsync();
     }
 }

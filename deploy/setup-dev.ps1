@@ -96,11 +96,15 @@ if (-not (Test-Path $EnvFile)) {
         $masterSecret = New-HexSecret 32
         $edgeSecret = New-HexSecret 32
         $pgPassword = New-HexSecret 18
+        $controlDbPassword = New-HexSecret 18
+        $edgeDbPassword = New-HexSecret 18
         $valkeyPassword = New-HexSecret 18
         $ownerKey = New-OwnerKey
 
         # Replace required secrets & defaults (anchored to the start of a line)
         $content = $content -replace '(?m)^POSTGRES_PASSWORD=.*$', "POSTGRES_PASSWORD=$pgPassword"
+        $content = $content -replace '(?m)^KYBERWARE_CONTROL_DB_PASSWORD=.*$', "KYBERWARE_CONTROL_DB_PASSWORD=$controlDbPassword"
+        $content = $content -replace '(?m)^KYBERWARE_EDGE_DB_PASSWORD=.*$', "KYBERWARE_EDGE_DB_PASSWORD=$edgeDbPassword"
         $content = $content -replace '(?m)^VALKEY_PASSWORD=.*$', "VALKEY_PASSWORD=$valkeyPassword"
         $content = $content -replace '(?m)^KYBERWARE_MASTER_SECRET=.*$', "KYBERWARE_MASTER_SECRET=$masterSecret"
         $content = $content -replace '(?m)^KYBERWARE_EDGE_SECRET=.*$', "KYBERWARE_EDGE_SECRET=$edgeSecret"
@@ -109,8 +113,8 @@ if (-not (Test-Path $EnvFile)) {
         $content = $content -replace '(?m)^KYBERWARE_TLS=.*$', 'KYBERWARE_TLS=internal'
 
         Set-Content -Path $EnvFile -Value $content -NoNewline
-        Write-Host "      Created $EnvFile with generated POSTGRES_PASSWORD, VALKEY_PASSWORD, KYBERWARE_MASTER_SECRET," -ForegroundColor Green
-        Write-Host "      KYBERWARE_EDGE_SECRET and KYBERWARE_BOOTSTRAP_INITIAL_API_KEY." -ForegroundColor Green
+        Write-Host "      Created $EnvFile with generated POSTGRES_PASSWORD, KYBERWARE_CONTROL_DB_PASSWORD, KYBERWARE_EDGE_DB_PASSWORD," -ForegroundColor Green
+        Write-Host "      VALKEY_PASSWORD, KYBERWARE_MASTER_SECRET, KYBERWARE_EDGE_SECRET and KYBERWARE_BOOTSTRAP_INITIAL_API_KEY." -ForegroundColor Green
     } else {
         Write-Host " FAILED ($EnvExample template not found)" -ForegroundColor Red
         exit 1

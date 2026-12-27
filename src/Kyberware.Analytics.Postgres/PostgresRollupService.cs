@@ -225,6 +225,7 @@ public sealed partial class PostgresRollupService : IRollupService
         await PostgresPartitionMaintenance.EnsureUpcomingAsync(
             connection,
             _connections.CommandTimeoutSeconds,
+            _timeProvider,
             _logger,
             ct);
     }

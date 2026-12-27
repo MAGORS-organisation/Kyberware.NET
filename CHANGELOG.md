@@ -51,7 +51,19 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **A PostgreSQL role of your own for the control plane:** do this step only if `kyberware-control` signs in
+  to PostgreSQL with a different role than `migrate`. The control plane made the analytics tables, so they
+  belong to this role, and the database migration ends with an error that has the words `must be owner of` or
+  `REASSIGN OWNED BY`.
+  1. Name the role in the configuration, as "Database Roles" in `README.md` describes: the migration gives the
+     control plane its rights only when it knows the role.
+  2. Immediately before the upgrade, sign in to the database of Kyberware as a superuser, and run
+     `REASSIGN OWNED BY <role of the control plane> TO <role of migrate>;`. If your managed service has no
+     superuser, use an administrator, and first run
+     `GRANT <role of the control plane>, <role of migrate> TO CURRENT_USER;`.
+  3. If the role of the control plane is a member of the role of `migrate`, also run
+     `REVOKE <role of migrate> FROM <role of the control plane>;`. The migration refuses such a member, because it
+     can do everything that the role of `migrate` can do.
 
 - **Limits of the edge nodes and of the management API:** compare them with your traffic, also if you have only
   one replica. With Valkey, one network and one API key now get the configured limit. Before, one replica
@@ -93,7 +105,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Bundled PostgreSQL of the Helm chart:** its pod restarts one time during the upgrade, because the chart
+  adds a volume to it. Until PostgreSQL is ready again, the API and the short links that are not in a cache do
+  not answer.
 
 - **Valkey with Docker Compose:** if your `deploy/.env` has `KYBERWARE_VALKEY_CPUS=0.25`, which was the default,
   set it to `0.5`. The edge nodes now count each visit in Valkey.
@@ -130,7 +144,13 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
+  services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
+  describes. A person who takes control of an edge node can then not read keys, installations or clicks, and
+  cannot change a short link. If the edge nodes read from a replica, this is only true when they use their own
+  role for the replica too. With the bundled PostgreSQL of the Helm chart, the API does not answer for some
+  minutes during this change. Without Valkey, no short link answers either. With Valkey, only the short links
+  that are not in its cache do not answer.
 
 - **Alerts:** check the ones that use the metrics `kyberware_resolve_duration` or `aspnetcore.rate_limiting`. Their
   values change (see "exact rate limits" in the section Changed). For revoked keys, the control plane has the
@@ -177,7 +197,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Database roles:** `1.0.0-a3` works with the new database, so you do not need the backup from before the
+  upgrade. It uses one PostgreSQL role for all services again. The new variables in `deploy/.env` then have no
+  effect, and you can keep them. `helm rollback` needs no step. But if your `docker-compose.override.yml` gives
+  the services roles of their own (external PostgreSQL server), first set the role that owns the tables for
+  `kyberware-control` and `kyberware-edge` again. With a role of its own, the control plane of `1.0.0-a3` does not
+  compute the statistics and does not delete old events, and the edge node shows no claim code.
 
 - **Rate limits:** `1.0.0-a3` permits a multiple of each limit again (see "exact rate limits" in the section Changed).
   Its Compose file does not read the three new variables. If you changed these limits, set
@@ -213,7 +238,21 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Database roles for the services** (#23): the edge node and the control plane can sign in to PostgreSQL with
+  roles that have only the necessary rights. The edge node reads short links, domains, apps and tenants, and
+  writes clicks and claim codes. The control plane cannot change the schema, and cannot change or delete an
+  entry of the audit log. The database migration gives both roles exactly these rights at each run, and takes
+  each other right on the tables away from them. When a role has a right through `PUBLIC` or through another
+  role, the migration writes a warning. With Docker Compose, it also creates the roles.
+  - Docker Compose: `KYBERWARE_CONTROL_DB_USER`, `KYBERWARE_CONTROL_DB_PASSWORD`, `KYBERWARE_EDGE_DB_USER` and
+    `KYBERWARE_EDGE_DB_PASSWORD`. They need the `deploy/docker-compose.yml` of this release.
+  - Helm: `externalPostgres.controlConnectionString` and `externalPostgres.edgeConnectionString`, or
+    `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString` with an
+    existing Secret. The chart stops with an error when you set the first two values and an existing Secret, but
+    no names of keys. For the bundled PostgreSQL: `postgresql.auth.controlPassword` and
+    `postgresql.auth.edgePassword`.
+  - `README.md` has the procedures for Docker Compose, for an external PostgreSQL server, and for the bundled
+    PostgreSQL of the Helm chart. It also says how to use a read replica and PgBouncer.
 
 - **Control plane (`kyberware-control`), limits for each caller network:** the limits of the SDK routes for one
   network (`/24` or `/48`) are in the deployment files. With Docker Compose, set
@@ -319,7 +358,18 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
+  more passwords are required. Without them, `migrate` ends with an error that names the role, and the two
+  services do not start. An `.env` file of an earlier release works without a change.
+- **Analytics tables:** the database migration creates these tables. Before, the control plane created them at
+  each start, and its PostgreSQL role had to own them. The log events 6302, 6500 and 6501 of the control plane do
+  not exist anymore.
+- **Readiness of the edge node:** `GET /readyz` shows `database: Degraded` when the edge node can sign in to
+  PostgreSQL but cannot read the short links, for example because its role has no rights yet. Before, it showed
+  `Healthy`. The status of the answer stays `200`.
+- **Restore of a backup:** `pg_restore` needs the option `--no-privileges`, because the roles of the services do
+  not exist on a new server yet. `README.md` has the new command. The option also omits the rights of the roles
+  that you made yourself, for example for ClickHouse. After the restore, give them their rights again.
 
 - **Edge node and control plane, exact rate limits:** with Valkey, all replicas together now permit the configured
   number of requests. Before, each replica permitted this number, and Valkey permitted it one time more. Thus the
@@ -499,7 +549,15 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- api-contract -->
 
-<!-- db-roles -->
+- **Daily partitions:** one event with an impossible time in the database, for example `infinity`, stopped the
+  creation of new partitions, and the control plane then did not remove old network prefixes and old statistics.
+  Such an event now stays in the default partition and has no other effect.
+- **Daily partitions after a gap:** when the workers of the control plane did not run for more than a week, the
+  events went to the default partition. If there were some million events, their move did not end within the time
+  limit of 60 seconds. Each later run started again from the beginning, no new partition came, and the edge nodes
+  lost clicks during each run. Now a run first creates the partitions of the next days, and then moves the events
+  of one day after another. An error or a restart stops only the day that moves. When another transaction uses the
+  event tables, for example a backup, the next run does this work, and the log has the new event 6307.
 
 - **Control plane (`kyberware-control`), revoked keys:** after an interruption of Valkey, a replica of the control
   plane could accept a revoked key, or a key of a suspended tenant, for up to 60 seconds
