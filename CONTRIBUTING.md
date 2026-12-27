@@ -141,9 +141,8 @@ a version that does not follow the scheme below.
 
 When the release workflow stops a version because of an error in the code, this version is not a release.
 Nobody can delete or move its tag, so correct the error and release the next version, for example
-`1.0.0-b2` after `1.0.0-b1`. In `CHANGELOG.md`, give the section of the stopped version the number and the
-date of the next one, because `Version files agree` takes the newest section as the release that a user can
-download.
+`1.0.0-b2` after `1.0.0-b1`. Only a release has a section in `CHANGELOG.md`, so the section of the stopped
+version gets the number and the date of the next one.
 
 Versions follow the phpBB-style scheme defined in [CHANGELOG.md](CHANGELOG.md#versioning):
 `X.Y.Z-aN` → `X.Y.Z-bN` → `X.Y.Z-RCN` → `X.Y.Z`, with `N` from `1` to `9` per stage (`a` and `b`
