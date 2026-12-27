@@ -8,6 +8,7 @@ using Kyberware.Control.Configuration;
 using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -468,10 +469,17 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, expired, now.AddDays(-45), ipPrefix: "198.51.100.0/24", cancellationToken: Ct);
         IRetentionService retention = fixture.Host.Services.GetRequiredService<IRetentionService>();
 
+        // The last of the next days is missing, as after each midnight.
+        string next = string.Create(CultureInfo.InvariantCulture, $"click_events_p{now.AddDays(7):yyyyMMdd}");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE IF EXISTS " + next, cancellationToken: Ct);
+
         // First run, before any rollup: raw events are the only copy of what the rollups have not
-        // read, so with no watermark nothing is dropped. The run's partition maintenance gives the
-        // stranded days partitions of their own, and prefixes older than a day go.
+        // read, so with no watermark nothing is dropped. The run's partition maintenance makes the
+        // missing day, gives the stranded days partitions of their own, and prefixes older than a day go.
         RetentionRunResult first = await retention.RunAsync(Ct);
+        Assert.True(await Sql.RelationExistsAsync(Database.DataSource, next, Ct));
+        Assert.True(await Sql.RelationExistsAsync(
+            Database.DataSource, string.Create(CultureInfo.InvariantCulture, $"click_events_p{now.AddDays(-45):yyyyMMdd}"), Ct));
         Assert.Equal(RetentionRunResult.StatusOk, first.Status);
         Assert.False(first.DryRun);
         Assert.Equal(30, first.RawDays);
@@ -563,6 +571,37 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Contains(
             string.Create(CultureInfo.InvariantCulture, $"click_events_p{expired:yyyyMMdd}"),
             await Sql.StringsAsync(Database.DataSource, "SELECT partition_name FROM asked", cancellationToken: Ct));
+    }
+
+    /// <summary>A backup reads the event tables for a long time. The run then leaves the partitions to the next one, and does the rest.</summary>
+    [RequiresDockerFact]
+    public async Task Retention_WhileABackupReadsTheEvents_StillForgetsIpPrefixes()
+    {
+        Fixture fixture = await SeedAsync(
+            "analytics-retention-backup",
+            settings => settings["Kyberware:Privacy:Retention:IpPrefixDays"] = "1");
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "backup", "https://example.com/", cancellationToken: Ct);
+        DateTimeOffset clicked = DateTimeOffset.UtcNow.AddDays(-3);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, fixture.Tag + "-backup", clicked, ipPrefix: "203.0.113.0/24", cancellationToken: Ct);
+        string partition = string.Create(CultureInfo.InvariantCulture, $"click_events_p{clicked:yyyyMMdd}");
+        IRetentionService retention = fixture.Host.Services.GetRequiredService<IRetentionService>();
+
+        await using (NpgsqlConnection backup = await Database.OpenAsync(Ct))
+        await using (NpgsqlTransaction snapshot = await backup.BeginTransactionAsync(Ct))
+        {
+            await using NpgsqlCommand read = new("LOCK TABLE click_events IN ACCESS SHARE MODE", backup, snapshot);
+            _ = await read.ExecuteNonQueryAsync(Ct);
+
+            RetentionRunResult during = await retention.RunAsync(Ct);
+
+            Assert.Equal(RetentionRunResult.StatusOk, during.Status);
+            Assert.Equal(1, during.RowsAnonymised);
+            Assert.False(await Sql.RelationExistsAsync(Database.DataSource, partition, Ct));
+        }
+
+        _ = await retention.RunAsync(Ct);
+
+        Assert.True(await Sql.RelationExistsAsync(Database.DataSource, partition, Ct));
     }
 
     [RequiresDockerFact]

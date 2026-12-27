@@ -322,9 +322,10 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
             1L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM sdk_events_default", cancellationToken: Ct));
 
+        // As the daily job of an operator. Without a retention, a call moves the rows of one day only.
         int created = await Sql.ScalarAsync<int>(
             Database.DataSource,
-            "SELECT kyberware_sdk_events_maintain(40, NULL)",
+            "SELECT kyberware_sdk_events_maintain(40, 180)",
             cancellationToken: Ct);
 
         Assert.True(created > 0, "the maintenance function created no partition");
@@ -345,7 +346,7 @@ public sealed class InitialSchemaMigrationTests(KyberwareInfrastructureFixture i
         // Idempotent: a second run has nothing to do and nothing to complain about.
         Assert.Equal(
             0,
-            await Sql.ScalarAsync<int>(Database.DataSource, "SELECT kyberware_sdk_events_maintain(40, NULL)", cancellationToken: Ct));
+            await Sql.ScalarAsync<int>(Database.DataSource, "SELECT kyberware_sdk_events_maintain(40, 180)", cancellationToken: Ct));
     }
 
     [RequiresDockerFact]

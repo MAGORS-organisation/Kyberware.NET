@@ -226,7 +226,7 @@ internal static class KyberwarePostgresScripts
             part_name      text;
             range_from     timestamptz;
             range_to       timestamptz;
-            stranded       bigint;
+            stranded       boolean;
             created        int := 0;
             victim         record;
         BEGIN
@@ -235,6 +235,11 @@ internal static class KyberwarePostgresScripts
             END IF;
 
             default_name := p_parent || '_default';
+
+            -- One call at a time, and none while a partition is dropped: each of them needs both the
+            -- parent and the default partition, and without an order they wait for each other. A writer
+            -- of events does not wait for this lock.
+            EXECUTE format('LOCK TABLE ONLY public.%I IN SHARE UPDATE EXCLUSIVE MODE', p_parent);
 
             IF to_regclass('public.' || quote_ident(default_name)) IS NULL THEN
                 EXECUTE format(
@@ -252,13 +257,14 @@ internal static class KyberwarePostgresScripts
             --
             -- The writer of an event sends its time, so a row can have any time. 'infinity' has no day,
             -- and each day more makes the call slower. Therefore a call takes the earlier days only
-            -- since 1970 and at most 100 of them, the newest first. The next call takes the next ones.
-            -- A row of a later day waits in the default partition until p_days_ahead reaches its day.
+            -- since 1970 and at most 100 of them. The next call takes the next ones. A row of a later
+            -- day waits in the default partition until p_days_ahead reaches its day. The newest day
+            -- comes first, so that the next days never wait for the rows of earlier ones.
             FOR partition_day IN EXECUTE format(
                 'SELECT d::date FROM generate_series(%1$L::date, %2$L::date, interval ''1 day'') AS g(d) '
                 'UNION (SELECT DISTINCT (occurred_at AT TIME ZONE ''UTC'')::date FROM public.%3$I '
                        'WHERE occurred_at >= ''1970-01-01Z'' AND occurred_at < %4$L ORDER BY 1 DESC LIMIT 100) '
-                'ORDER BY 1',
+                'ORDER BY 1 DESC',
                 today_utc - 1,
                 today_utc + p_days_ahead,
                 default_name,
@@ -274,14 +280,22 @@ internal static class KyberwarePostgresScripts
                 range_to   := (partition_day + 1)::timestamp AT TIME ZONE 'UTC';
 
                 EXECUTE format(
-                    'SELECT count(*) FROM public.%I WHERE occurred_at >= %L AND occurred_at < %L',
+                    'SELECT EXISTS (SELECT FROM public.%I WHERE occurred_at >= %L AND occurred_at < %L)',
                     default_name, range_from, range_to)
                    INTO stranded;
 
-                IF stranded > 0 THEN
+                -- The rows of a day can be many. Their move must not hold up the other days, and it must
+                -- not undo them when it ends with an error. Therefore the control plane, which passes no
+                -- retention, calls again and again until nothing is left, and the move of each day has a
+                -- call, thus a transaction, of its own. The daily job of an operator has one call for all.
+                EXIT WHEN stranded AND created > 0 AND p_retention_days IS NULL;
+
+                IF stranded THEN
                     -- Detach the default, create the day, move the day's rows over, attach again.
                     -- All of it is one transaction: a concurrent COPY into the parent waits on the
-                    -- lock and finds both tables in place when it proceeds.
+                    -- lock and finds both tables in place when it proceeds. A weaker lock is not enough:
+                    -- a statement that waits only for the default partition does not find the rows after
+                    -- the move, and an erasure would then leave them in the table.
                     EXECUTE format('ALTER TABLE public.%I DETACH PARTITION public.%I', p_parent, default_name);
                     EXECUTE format(
                         'CREATE TABLE public.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)',

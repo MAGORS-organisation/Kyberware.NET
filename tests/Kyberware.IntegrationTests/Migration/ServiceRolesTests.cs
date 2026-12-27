@@ -161,34 +161,79 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
         Assert.True(await Sql.RelationExistsAsync(Database.DataSource, today, Ct));
     }
 
-    /// <summary>An edge node sends the time of a click, so a click of any time can be in the table.</summary>
+    /// <summary>
+    /// An edge node sends the time of a click, so a click of any time can be in the table. The move of the clicks of a day can
+    /// take long or end with an error. Thus the next days come first, and each earlier day has a call of its own.
+    /// </summary>
     [RequiresDockerFact]
     public async Task AClickOfAnyTime_DoesNotStopTheMaintenanceOfThePartitions()
     {
-        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE " + await LastPartitionAsync("click_events"), cancellationToken: Ct);
-        _ = await Sql.ExecuteAsync(
-            Database.EdgeSource,
-            """
-            INSERT INTO click_events (occurred_at, tenant_id, link_id, click_id, decision, consent_mode)
-            SELECT clicked_at, gen_random_uuid(), 1, 'c', 'web', 'off'
-            FROM (SELECT unnest('{infinity,-infinity,0044-03-15 BC,2300-01-01,1970-01-01 12:00Z}'::timestamptz[])
-                  UNION ALL
-                  SELECT now() - generate_series(10, 129) * interval '1 day') AS clicks (clicked_at)
-            """,
-            cancellationToken: Ct);
+        string last = await LastPartitionAsync("click_events");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE " + last, cancellationToken: Ct);
+        await AddClicksAsync(
+            "unnest('{infinity,-infinity,0044-03-15 BC,2300-01-01,1970-01-01 12:00Z}'::timestamptz[] "
+            + "|| ARRAY[now() - interval '20 days', now() - interval '10 days'])");
 
-        // The missing day, and in each call at most 100 of the 121 days of the past.
-        foreach (int created in (int[])[101, 21, 0])
+        foreach (string next in (string[])[last, await PartitionOfAsync(-10), await PartitionOfAsync(-20), "click_events_p19700101"])
         {
-            Assert.Equal(created, await Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct));
+            Assert.False(await Sql.RelationExistsAsync(Database.DataSource, next, Ct));
+            Assert.Equal(1, await CreatePartitionsAsync());
+            Assert.True(await Sql.RelationExistsAsync(Database.DataSource, next, Ct), next + " comes next");
         }
 
+        Assert.Equal(0, await CreatePartitionsAsync());
         Assert.Equal(
             "-infinity, 0044-03-15 BC, 2300-01-01, infinity",
             await Sql.ScalarAsync<string>(
                 Database.DataSource,
                 "SELECT string_agg(occurred_at::date::text, ', ' ORDER BY occurred_at) FROM click_events_default",
                 cancellationToken: Ct));
+    }
+
+    /// <summary>With the ClickHouse provider, the daily job of an operator calls this function, once and without a timeout.</summary>
+    [RequiresDockerFact]
+    public async Task TheDailyJobOfAnOperator_DoesEverythingInOneCall()
+    {
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE " + await LastPartitionAsync("click_events"), cancellationToken: Ct);
+        await AddClicksAsync("now() - generate_series(10, 129) * interval '1 day'");
+
+        // The missing day, and at most 100 of the 120 earlier days.
+        foreach (int created in (int[])[101, 20, 0])
+        {
+            Assert.Equal(created, await Sql.ScalarAsync<int>(Database.DataSource, "SELECT kyberware_click_events_maintain(7, 180)", cancellationToken: Ct));
+        }
+    }
+
+    /// <summary>
+    /// A statement that starts while events move finds them after the move. With a weaker lock, an erasure leaves these events in
+    /// the table, and a report does not count them.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AnErasureThatStartsWhileEventsMove_FindsThem()
+    {
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            INSERT INTO sdk_events (occurred_at, tenant_id, app_id, install_id, event_type)
+            VALUES (now() - interval '10 days', gen_random_uuid(), gen_random_uuid(), 'person', 'session')
+            """,
+            cancellationToken: Ct);
+        await using NpgsqlConnection control = await Database.ControlSource.OpenConnectionAsync(Ct);
+        await using NpgsqlTransaction transaction = await control.BeginTransactionAsync(Ct);
+        await using NpgsqlCommand maintenance = new("SELECT kyberware_event_partitions_create()", control, transaction);
+        Assert.Equal(1, await maintenance.ExecuteScalarAsync(Ct));
+
+        Task<int> erasure = Sql.ExecuteAsync(Database.ControlSource, "DELETE FROM sdk_events WHERE install_id = 'person'", cancellationToken: Ct);
+        await Eventually.TrueAsync(
+            () => Sql.ScalarAsync<bool>(
+                Database.DataSource,
+                "SELECT EXISTS (SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')",
+                cancellationToken: Ct),
+            "the erasure to wait for the end of the move",
+            Ct);
+        await transaction.CommitAsync(Ct);
+
+        Assert.Equal(1, await erasure);
     }
 
     /// <summary>
@@ -691,6 +736,16 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
 
     private Task<int> CreatePartitionsAsync() =>
         Sql.ScalarAsync<int>(Database.ControlSource, "SELECT kyberware_event_partitions_create()", cancellationToken: Ct);
+
+    /// <summary>Writes a click for each time of an SQL expression, as the edge node.</summary>
+    private async Task AddClicksAsync(string times) =>
+        _ = await Sql.ExecuteAsync(
+            Database.EdgeSource,
+            $"""
+            INSERT INTO click_events (occurred_at, tenant_id, link_id, click_id, decision, consent_mode)
+            SELECT clicked_at, gen_random_uuid(), 1, 'c', 'web', 'off' FROM (SELECT {times}) AS clicks (clicked_at)
+            """,
+            cancellationToken: Ct);
 
     private async Task<string> PartitionOfAsync(int day) =>
         (await Sql.ScalarAsync<string>(

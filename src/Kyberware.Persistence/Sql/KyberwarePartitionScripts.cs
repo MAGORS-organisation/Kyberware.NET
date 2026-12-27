@@ -11,6 +11,12 @@ namespace Kyberware.Persistence.Sql;
 /// event of the last day.
 /// </para>
 /// <para>
+/// The caller calls the first function until it returns 0. It first creates the missing partitions of the next days. Then each
+/// call moves the events of one earlier day out of the default partition. A call locks the tables of the events, and an edge
+/// node drops a batch of clicks that waits for 10 seconds. Thus a call waits for its lock for 5 seconds only, because each
+/// writer then waits behind it, for example while a backup runs.
+/// </para>
+/// <para>
 /// A function of this kind must not use an object that its caller can put in front of the real one. Hence the fixed
 /// <c>search_path</c> with <c>pg_temp</c> at the end, and the schema before each table name. Each argument of a function
 /// in <c>public</c> has its exact type: in a database from PostgreSQL 14 or earlier, everybody can create a function there,
@@ -27,6 +33,7 @@ internal static class KyberwarePartitionScripts
         LANGUAGE sql
         SECURITY DEFINER
         SET search_path = pg_catalog, pg_temp
+        SET lock_timeout = '5s'
         AS $kyberware_fn$
             SELECT public.kyberware_partitions_maintain('click_events'::text, 7::int, NULL::int)
                  + public.kyberware_partitions_maintain('sdk_events'::text, 7::int, NULL::int);
@@ -34,7 +41,9 @@ internal static class KyberwarePartitionScripts
 
         COMMENT ON FUNCTION kyberware_event_partitions_create() IS
             'Creates the partitions of click_events and sdk_events for the next 7 days, with the rights of the owner.
-             Returns how many it created. The rollup and the retention worker of the control plane call it.';
+             When none is missing, it moves the events of one earlier day from the default partition to a partition of
+             their own. Returns how many partitions it created. The rollup and the retention worker of the control plane
+             call it until it returns 0.';
 
         CREATE OR REPLACE FUNCTION kyberware_event_partition_drop(p_parent text, p_partition text)
         RETURNS boolean

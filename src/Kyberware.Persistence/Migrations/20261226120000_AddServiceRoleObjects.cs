@@ -12,8 +12,9 @@ namespace Kyberware.Persistence.Migrations;
 /// </summary>
 /// <remarks>
 /// <para>
-/// It also replaces the maintenance function that <c>InitialSchema</c> created. One event with an impossible time stopped
-/// that function forever, and a control plane that may not delete a click could not repair this.
+/// It also replaces the maintenance function that <c>InitialSchema</c> created. One event with an impossible time, or the
+/// events of some weeks in the default partition, stopped that function forever, and a control plane that may not delete a
+/// click could not repair this.
 /// </para>
 /// <para>
 /// The model of EF Core has none of these objects, so the snapshot does not change. The rights of the roles are not here:

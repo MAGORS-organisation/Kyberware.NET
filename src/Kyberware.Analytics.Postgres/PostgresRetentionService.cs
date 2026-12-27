@@ -117,6 +117,7 @@ public sealed partial class PostgresRetentionService : IRetentionService
             await PostgresPartitionMaintenance.EnsureUpcomingAsync(
                 connection,
                 _connections.CommandTimeoutSeconds,
+                _timeProvider,
                 _logger,
                 ct);
 
