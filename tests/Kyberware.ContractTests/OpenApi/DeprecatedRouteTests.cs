@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kyberware.ContractTests.OpenApi;
 
@@ -124,7 +125,7 @@ public sealed class DeprecatedRouteTests(OpenApiDocumentFixture api)
 
         if (log is not null)
         {
-            builder.Logging.AddProvider(log).AddFilter((category, _) => category?.EndsWith(nameof(DeprecatedRouteMiddleware), StringComparison.Ordinal) == true);
+            builder.Logging.AddProvider(log);
         }
 
         WebApplication app = builder.Build();
@@ -145,12 +146,13 @@ public sealed class DeprecatedRouteTests(OpenApiDocumentFixture api)
         return app;
     }
 
-    /// <summary>Keeps the lines of the log.</summary>
+    /// <summary>Keeps the lines that the middleware writes to the log.</summary>
     private sealed class LogLines : ILoggerProvider, ILogger
     {
         internal List<string> Lines { get; } = [];
 
-        public ILogger CreateLogger(string categoryName) => this;
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName.EndsWith(nameof(DeprecatedRouteMiddleware), StringComparison.Ordinal) ? this : NullLogger.Instance;
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;

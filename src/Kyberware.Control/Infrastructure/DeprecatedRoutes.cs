@@ -52,27 +52,29 @@ internal sealed partial class DeprecatedRouteMiddleware(RequestDelegate next, IL
     /// <summary>Handles a request.</summary>
     /// <param name="context">The request, after routing.</param>
     /// <returns>A task that completes when the request has been handled.</returns>
-    public async Task InvokeAsync(HttpContext context)
+    public Task InvokeAsync(HttpContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        if (context.GetEndpoint() is not RouteEndpoint endpoint || endpoint.Metadata.GetMetadata<DeprecatedRoute>() is not { } deprecated)
+        if (context.GetEndpoint() is RouteEndpoint endpoint && endpoint.Metadata.GetMetadata<DeprecatedRoute>() is { } deprecated)
         {
-            await next(context);
-            return;
+            // Not at once: the exception handler removes the headers of an answer before it writes its own, and the caller is
+            // known only after the authentication.
+            context.Response.OnStarting(() =>
+            {
+                context.Response.Headers[Header] = deprecated.HeaderValue;
+                context.Response.Headers.Append("Link", Documentation);
+                NoteUse(context, endpoint, deprecated);
+
+                return Task.CompletedTask;
+            });
         }
 
-        // Not set at once: the exception handler removes the headers of an answer before it writes its own.
-        context.Response.OnStarting(() =>
-        {
-            context.Response.Headers[Header] = deprecated.HeaderValue;
-            context.Response.Headers.Append("Link", Documentation);
+        return next(context);
+    }
 
-            return Task.CompletedTask;
-        });
-
-        await next(context);
-
+    private void NoteUse(HttpContext context, RouteEndpoint endpoint, DeprecatedRoute deprecated)
+    {
         Guid? tenant = context.User.GetKyberwareCaller()?.TenantId;
 
         // A request that the route refuses because of its credential does not say that somebody uses the route.
