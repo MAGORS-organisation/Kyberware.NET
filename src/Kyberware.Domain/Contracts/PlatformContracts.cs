@@ -115,10 +115,14 @@ public sealed record CreateAppRequest
     /// <summary>Platform: <c>ios</c> or <c>android</c>.</summary>
     public required string Platform { get; init; }
 
-    /// <summary>Bundle identifier or package name, for example <c>sk.customer.app</c>.</summary>
+    /// <summary>
+    /// Bundle identifier or package name, for example <c>sk.customer.app</c>, in the form that Apple or Google permits.
+    /// </summary>
     public required string BundleId { get; init; }
 
-    /// <summary>Apple team identifier, for example <c>ABCDE12345</c>. Required on iOS.</summary>
+    /// <summary>
+    /// Apple team identifier: 10 letters and digits, for example <c>ABCDE12345</c>. Required on iOS. It is stored in capitals.
+    /// </summary>
     public string? TeamId { get; init; }
 
     /// <summary>SHA-256 signing certificate fingerprints. On Android these must come from Play
@@ -141,7 +145,7 @@ public sealed record CreateAppRequest
     /// it: any application can claim the same scheme (CVE-2026-26123).</summary>
     public string? CustomScheme { get; init; }
 
-    /// <summary>App Clip bundle identifier, published in the association file.</summary>
+    /// <summary>App Clip bundle identifier, published in the association file. It has the form of a bundle identifier.</summary>
     public string? AppClipBundleId { get; init; }
 
     /// <summary>

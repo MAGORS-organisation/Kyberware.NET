@@ -11,7 +11,10 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record UpdateAppRequest
 {
-    /// <summary>Apple team identifier, for example <c>ABCDE12345</c>. An iOS application cannot be without it.</summary>
+    /// <summary>
+    /// Apple team identifier: 10 letters and digits, for example <c>ABCDE12345</c>. An iOS application cannot be without it. It is
+    /// stored in capitals.
+    /// </summary>
     public Change<string?> TeamId { get; init; }
 
     /// <summary>
@@ -36,7 +39,7 @@ public sealed record UpdateAppRequest
     /// <summary>Custom URI scheme, used only as a last-resort fallback.</summary>
     public Change<string?> CustomScheme { get; init; }
 
-    /// <summary>App Clip bundle identifier published in the association file.</summary>
+    /// <summary>App Clip bundle identifier published in the association file. It has the form of a bundle identifier.</summary>
     public Change<string?> AppClipBundleId { get; init; }
 
     /// <summary>

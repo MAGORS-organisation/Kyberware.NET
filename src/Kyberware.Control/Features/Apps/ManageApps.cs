@@ -119,6 +119,14 @@ public static class ManageApps
         {
             errors["bundle_id"] = ["A bundle identifier or package name is required."];
         }
+        else if (platform == IosPlatform && !AppIdentifiers.IsIosBundleId(request.BundleId.Trim()))
+        {
+            errors["bundle_id"] = [AppIdentifiers.IosBundleIdRule];
+        }
+        else if (platform == AndroidPlatform && !AppIdentifiers.IsAndroidPackageName(request.BundleId.Trim()))
+        {
+            errors["bundle_id"] = [AppIdentifiers.AndroidPackageNameRule];
+        }
 
         if (platform == IosPlatform && string.IsNullOrWhiteSpace(request.TeamId))
         {
@@ -129,6 +137,8 @@ public static class ManageApps
                 + "file rather than just that entry.",
             ];
         }
+
+        ValidateAppleIdentifiers(platform, request.TeamId, request.AppClipBundleId, errors);
 
         List<string> fingerprints = NormalizeFingerprints("cert_fingerprints", request.CertFingerprints, errors);
         List<string> playSigningFingerprints =
@@ -147,7 +157,7 @@ public static class ManageApps
             TenantId = caller.TenantId,
             Platform = platform,
             BundleId = request.BundleId.Trim(),
-            TeamId = Trim(request.TeamId),
+            TeamId = Trim(request.TeamId)?.ToUpperInvariant(),
             CertFingerprints = fingerprints,
             PlaySigningFingerprints = playSigningFingerprints,
             StoreId = Trim(request.StoreId),
@@ -241,6 +251,8 @@ public static class ManageApps
             ];
         }
 
+        ValidateAppleIdentifiers(app.Platform, request.TeamId.Value, request.AppClipBundleId.Value, errors);
+
         ValidateStoreUrl(request.StoreUrl.Value, errors);
         await pairings.ValidateAsync(request.DomainIds.Value ?? [], errors, cancellationToken);
 
@@ -283,7 +295,7 @@ public static class ManageApps
 
         void Apply(AppEntity stored)
         {
-            stored.TeamId = Trim(request.TeamId.Or(stored.TeamId));
+            stored.TeamId = request.TeamId.IsGiven ? Trim(request.TeamId.Value)?.ToUpperInvariant() : stored.TeamId;
             stored.CertFingerprints = request.CertFingerprints.IsGiven ? fingerprints : stored.CertFingerprints;
             stored.PlaySigningFingerprints =
                 request.PlaySigningFingerprints.IsGiven ? playSigningFingerprints : stored.PlaySigningFingerprints;
@@ -554,6 +566,33 @@ public static class ManageApps
     /// <returns>The trimmed value, or <see langword="null"/>.</returns>
     private static string? Trim(string? value) =>
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    /// <summary>Checks the identifiers that the association file of an iOS application has, apart from its bundle identifier.</summary>
+    /// <param name="platform">The platform. Nobody reads these identifiers for an Android application.</param>
+    /// <param name="teamId">The team identifier of the request, if any.</param>
+    /// <param name="appClipBundleId">The App Clip bundle identifier of the request, if any.</param>
+    /// <param name="errors">Field errors collected so far.</param>
+    private static void ValidateAppleIdentifiers(
+        string platform,
+        string? teamId,
+        string? appClipBundleId,
+        Dictionary<string, string[]> errors)
+    {
+        if (!string.Equals(platform, IosPlatform, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (Trim(teamId) is { } team && !AppIdentifiers.IsTeamId(team))
+        {
+            errors["team_id"] = [AppIdentifiers.TeamIdRule];
+        }
+
+        if (Trim(appClipBundleId) is { } clip && !AppIdentifiers.IsIosBundleId(clip))
+        {
+            errors["app_clip_bundle_id"] = [AppIdentifiers.IosBundleIdRule];
+        }
+    }
 
     /// <summary>
     /// Holds an application's store URL to the syntax rules of a link target.

@@ -139,6 +139,52 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM apps WHERE tenant_id = $1", [fixture.TenantId], Ct));
     }
 
+    /// <summary>
+    /// The edge node publishes these identifiers in the association files. iOS refuses the whole file of a host because of one
+    /// malformed entry, and then no application of this host opens a link.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AnIdentifierWithAWrongForm_IsRefusedWithItsName_InPostAndPatch()
+    {
+        Fixture fixture = await SeedAsync("apps-form");
+        Guid ios = await TestSeed.AppAsync(
+            Database, fixture.TenantId, fixture.DomainId, "ios", "sk.example.known", "ABCDE12345", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach ((HttpMethod method, string body, string members) in ((HttpMethod, string, string)[])
+                 [
+                     (HttpMethod.Post, """{"platform": "ios", "bundle_id": "com bad/15425849", "team_id": "my team"}""", "bundle_id team_id"),
+                     (HttpMethod.Post, """{"platform": "ios", "bundle_id": "sk.example_app", "team_id": "ABCDE12345"}""", "bundle_id"),
+                     (HttpMethod.Post, """{"platform": "android", "bundle_id": "sk.example-app"}""", "bundle_id"),
+                     (
+                         HttpMethod.Post,
+                         """{"platform": "ios", "bundle_id": "sk.example.new", "team_id": "ABCDE12345", "app_clip_bundle_id": "Clip"}""",
+                         "app_clip_bundle_id"),
+                     (HttpMethod.Patch, """{"team_id": "ABCDE1234", "app_clip_bundle_id": "sk.example.new/Clip"}""", "team_id app_clip_bundle_id"),
+                 ])
+        {
+            using HttpResponseMessage refused = method == HttpMethod.Post
+                ? await fixture.Key.PostRawAsync(client, "/api/v1/apps", body, Ct)
+                : await fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + ios.ToString(), body, Ct);
+            string answer = await refused.Content.ReadAsStringAsync(Ct);
+            Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, body + ": " + answer);
+            using JsonDocument problem = JsonDocument.Parse(answer);
+            Assert.Equal(members, string.Join(' ', problem.RootElement.GetProperty("errors").EnumerateObject().Select(error => error.Name)));
+        }
+
+        // Apple writes a team identifier in capitals, and the association file must have it so.
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+            client,
+            "/api/v1/apps/" + ios.ToString(),
+            """{"team_id": " vwxyz67890 ", "app_clip_bundle_id": "sk.example.known.Clip"}""",
+            Ct);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal(
+            ["sk.example.known VWXYZ67890 sk.example.known.Clip"],
+            await Sql.StringsAsync(
+                Database.DataSource, "SELECT concat_ws(' ', bundle_id, team_id, appclip_bundle_id) FROM apps", cancellationToken: Ct));
+    }
+
     [RequiresDockerFact]
     public async Task Create_WithNullForTheLists_IsTheSameAsWithoutThem()
     {
