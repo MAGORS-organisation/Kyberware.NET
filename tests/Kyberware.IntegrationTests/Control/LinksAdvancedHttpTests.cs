@@ -122,6 +122,7 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         using HttpResponseMessage first = await PostBatchAsync(fixture.Key, client, batch, key);
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         Assert.Equal(BulkContentType, first.Content.Headers.ContentType?.MediaType);
+        Assert.False(first.Headers.Contains("Idempotency-Replayed"));
         IReadOnlyList<JsonDocument> lines = await LinesOf(first);
         Assert.Equal(2, lines.Count);
         foreach (JsonDocument line in lines)
@@ -135,12 +136,36 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         // rows were streamed once and the outcome is what the caller who lost the first answer needs.
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal("application/json", replay.Content.Headers.ContentType?.MediaType);
-        using JsonDocument summary = JsonDocument.Parse(await replay.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(2, summary.RootElement.GetProperty("created").GetInt32());
-        Assert.Equal(0, summary.RootElement.GetProperty("failed").GetInt32());
+        Assert.Equal("true", Assert.Single(replay.Headers.GetValues("Idempotency-Replayed")));
+        Assert.Equal("""{"created":2,"failed":0}""", await replay.Content.ReadAsStringAsync(Ct));
 
         Assert.Equal(
             2L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE tenant_id = $1", [fixture.TenantId], Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task Bulk_WhileTheFirstImportWithItsKeyRuns_IsRefusedWithAReason()
+    {
+        Fixture fixture = await SeedAsync("bulk-running");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string key = Guid.NewGuid().ToString("N");
+        string batch = Row("a", fixture.DomainId, null);
+        using HttpResponseMessage first = await PostBatchAsync(fixture.Key, client, batch, key);
+        _ = await first.Content.ReadAsStringAsync(Ct);
+
+        // The state of a key before its import has ended.
+        Assert.Equal(1, await Sql.ExecuteAsync(Database.DataSource, "UPDATE idempotency_records SET response_status = 0", cancellationToken: Ct));
+
+        using HttpResponseMessage refused = await PostBatchAsync(fixture.Key, client, batch, key);
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.False(refused.Headers.Contains("Idempotency-Replayed"));
+        using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.IdempotencyConflict, problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal("in_progress", problem.RootElement.GetProperty("reason").GetString());
+        Assert.Equal(
+            1L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE tenant_id = $1", [fixture.TenantId], Ct));
     }
 

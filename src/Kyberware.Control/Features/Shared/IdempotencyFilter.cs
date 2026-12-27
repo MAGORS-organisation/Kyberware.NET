@@ -183,7 +183,7 @@ internal sealed class IdempotencyFilter : IEndpointFilter
     /// <param name="detail">Explanation of this occurrence.</param>
     /// <param name="more">Further extension members, if any.</param>
     /// <returns>The problem result.</returns>
-    private static IResult IdempotencyConflict(
+    internal static IResult IdempotencyConflict(
         string reason,
         string title,
         string detail,

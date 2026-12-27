@@ -9,10 +9,6 @@ namespace Kyberware.Cli.Commands.Domains;
 /// default Open Graph values (<c>--og-title</c> and the rest), read into <see cref="OgChanges"/>;
 /// <c>edit</c> adds <c>--clear-og</c> and <c>inherit</c> for the consent mode.
 /// </summary>
-/// <remarks>
-/// The server stores the default Open Graph values but never returns them, so <c>edit</c> cannot merge
-/// them: it replaces all six, and the help of every <c>--og-*</c> option of <c>edit</c> says so.
-/// </remarks>
 internal sealed class DomainOptions
 {
     /// <summary>The consent mode that counts clicks without data about the visitor.</summary>
@@ -35,7 +31,7 @@ internal sealed class DomainOptions
     public const string OgDescription = "Default Open Graph value for links on this domain that set none.";
 
     /// <summary>What the help of every <c>--og-*</c> option of <c>edit</c> adds.</summary>
-    public const string OgReplaceNote = "Replaces all six default values; those you do not name become empty.";
+    public const string OgRemoveNote = "\"\" removes it.";
 
     /// <summary>Whether the options belong to <c>edit</c>.</summary>
     private readonly bool _edit;
@@ -43,12 +39,12 @@ internal sealed class DomainOptions
     /// <summary>Creates the options of one command.</summary>
     /// <param name="edit">
     /// <see langword="true"/> for <c>domains edit</c>: <c>--consent-mode</c> also takes <c>inherit</c>, the
-    /// <c>--og-*</c> help names the replacement, and <c>--clear-og</c> is added.
+    /// <c>--og-*</c> help says how to remove a value, and <c>--clear-og</c> is added.
     /// </param>
     public DomainOptions(bool edit)
     {
         _edit = edit;
-        string og = edit ? OgDescription + " " + OgReplaceNote : OgDescription;
+        string og = edit ? OgDescription + " " + OgRemoveNote : OgDescription;
 
         ConsentMode = new Option<string?>("--consent-mode")
         {

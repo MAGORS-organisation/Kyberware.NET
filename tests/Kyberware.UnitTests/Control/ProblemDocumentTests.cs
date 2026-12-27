@@ -52,6 +52,45 @@ public sealed class ProblemDocumentTests
         }
     }
 
+    [Theory]
+    [InlineData(429, "60")]
+    [InlineData(503, "5")]
+    [InlineData(409, "")]
+    [InlineData(500, "")]
+    public async Task AClient_LearnsHowLongItWaits(int status, string seconds)
+    {
+        IResult[] answers =
+        [
+            KyberwareProblem.ForStatus(status),
+            KyberwareProblem.Create(status, ProblemCodes.TooManyStreams, "Our title", "Our detail"),
+        ];
+
+        foreach (IResult answer in answers)
+        {
+            DefaultHttpContext http = ControlCore.Request(HttpMethods.Get, "/api/v1/analytics/stream");
+
+            await answer.ExecuteAsync(http);
+
+            Assert.Equal(seconds, http.Response.Headers.RetryAfter.ToString());
+        }
+    }
+
+    [Fact]
+    public async Task ATimeThatTheCauseKnows_Stays()
+    {
+        DefaultHttpContext management = ControlCore.Request(HttpMethods.Get, "/api/v1/links");
+        DefaultHttpContext sdk = ControlCore.Request(HttpMethods.Post, "/v1/resolve");
+        DefaultHttpContext unknown = ControlCore.Request(HttpMethods.Post, "/v1/resolve");
+
+        await KyberwareProblem.RateLimited(7, "Too many links.").ExecuteAsync(management);
+        await AttributionProblem.RateLimited(TimeSpan.FromSeconds(6.2), "Too many calls.").ExecuteAsync(sdk);
+        await AttributionProblem.RateLimited(retryAfter: null, "Too many calls.").ExecuteAsync(unknown);
+
+        Assert.Equal("7", management.Response.Headers.RetryAfter.ToString());
+        Assert.Equal("7", sdk.Response.Headers.RetryAfter.ToString());
+        Assert.Equal("60", unknown.Response.Headers.RetryAfter.ToString());
+    }
+
     [Fact]
     public async Task ADocumentOfAnSdkRoute_IsWrittenAlsoForAClientThatAcceptsOnlyHtml()
     {

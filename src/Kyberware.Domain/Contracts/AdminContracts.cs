@@ -79,6 +79,9 @@ public sealed record ApiKeyCreatedResponse
     /// <summary>Assigned role.</summary>
     public required string Role { get; init; }
 
+    /// <summary>The scopes of the key. Empty when the key can do all that its role permits.</summary>
+    public IReadOnlyList<string> Scopes { get; init; } = [];
+
     /// <summary>Expiry instant.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 }

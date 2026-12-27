@@ -31,8 +31,8 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
           "title": "Full", "description": "Each member has a value", "target_url": "https://example.com/full",
           "deeplink_path": "/full", "expired_url": "https://example.com/expired", "campaign_id": "#", "tags": ["full"],
           "routing_rules": [
-            {"id": "ios", "when": {"platform": ["ios"]}, "then": {"action": "block"}},
-            {"id": "default", "then": {"action": "web", "url": "https://example.com/rule"}}
+            {"id": "ios", "when": {"platform": ["ios"]}, "then": {"action": "block", "interstitial": "auto"}},
+            {"id": "default", "then": {"action": "web", "url": "https://example.com/rule", "interstitial": "auto"}}
           ],
           "og": {"title": "Preview"}, "utm": {"utm_source": "mail"},
           "starts_at": "2026-01-01T00:00:00Z", "expires_at": "2030-01-01T00:00:00Z", "is_active": false,
@@ -76,7 +76,7 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
         """
         {
           "name": "Full", "target_url": "https://example.com/full", "deeplink_path": "/full", "tags": ["full"],
-          "routing_rules": [{"id": "default", "then": {"action": "web", "url": "https://example.com/rule"}}],
+          "routing_rules": [{"id": "default", "then": {"action": "web", "url": "https://example.com/rule", "interstitial": "auto"}}],
           "og": {"title": "Preview"}, "utm": {"utm_source": "mail"}
         }
         """;
@@ -218,6 +218,69 @@ public sealed class PatchMembersHttpTests(KyberwareInfrastructureFixture infrast
                 "SELECT metadata->>'fields' FROM audit_log WHERE subject_id = $1 ORDER BY occurred_at DESC LIMIT 1",
                 [resource.Id],
                 Ct);
+    }
+
+    /// <summary>A client can read each value that it can set, already in the answer to the first request.</summary>
+    [RequiresDockerFact]
+    public async Task TheAnswerToANewResource_HasEachMemberOfTheRequest()
+    {
+        Guid tenantId = await TestSeed.TenantAsync(Database, "answer-members", "full", Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("answer-members"), cancellationToken: Ct);
+        Guid campaignId = await Sql.ScalarAsync<Guid>(
+            Database.DataSource, "INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Assigned') RETURNING id", [tenantId], Ct);
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(settings =>
+        {
+            settings["Kyberware:Control:InstanceTenantId"] = tenantId.ToString();
+            settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true";
+        });
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
+        using HttpClient client = host.CreateDirectClient();
+
+        JsonObject link = Body(FullLink.Replace("#", campaignId.ToString(), StringComparison.Ordinal));
+        link["domain_id"] = domainId;
+        link["slug"] = "answer-members";
+        _ = link.Remove("change_note");
+
+        // An answer has these values in one form.
+        link["starts_at"] = "2026-01-01T00:00:00+00:00";
+        link["expires_at"] = "2030-01-01T00:00:00+00:00";
+        JsonObject app = Body(FullApp.Replace("#", domainId.ToString(), StringComparison.Ordinal));
+        app["platform"] = "ios";
+        app["bundle_id"] = "com.example.answer";
+        app["cert_fingerprints"] = new JsonArray(string.Join(':', Enumerable.Repeat("AA", 32)));
+        app["play_signing_fingerprints"] = new JsonArray(string.Join(':', Enumerable.Repeat("BB", 32)));
+
+        (string Path, Type Contract, JsonObject Body)[] requests =
+        [
+            ("campaigns", typeof(CreateCampaignRequest), Body(FullCampaign)),
+            ("links", typeof(CreateLinkRequest), link),
+            ("apps", typeof(CreateAppRequest), app),
+            ("domains", typeof(CreateDomainRequest),
+                Body("""{"host": "answer.example.com", "is_default": true, "consent_mode_override": "off", "default_og": {"title": "Preview"}}""")),
+            ("api-keys", typeof(CreateApiKeyRequest),
+                Body("""{"name": "Full", "role": "editor", "scopes": ["links:read"], "expires_at": "2030-01-01T00:00:00+00:00"}""")),
+            ("tenants", typeof(CreateTenantRequest), Body("""{"slug": "answer-other", "name": "Full", "consent_mode": "full"}""")),
+            ("webhooks", typeof(CreateWebhookRequest),
+                Body("""{"url": "https://example.com/hook", "event_types": ["link.created"], "is_active": true}""")),
+        ];
+
+        foreach ((string path, Type contract, JsonObject body) in requests)
+        {
+            Assert.Equal(
+                contract.GetProperties().Select(property => JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name)).Order(StringComparer.Ordinal),
+                body.Select(member => member.Key).Order(StringComparer.Ordinal));
+
+            using HttpResponseMessage response = await key.PostRawAsync(client, "/api/v1/" + path, body.ToJsonString(), Ct);
+            string text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.StatusCode == HttpStatusCode.Created, path + ": " + text);
+            JsonObject answer = Body(text);
+
+            Assert.Equal(
+                body.Select(member => $"{path}.{member.Key}: {member.Value?.ToJsonString()}"),
+                body.Select(member => $"{path}.{member.Key}: {answer[member.Key]?.ToJsonString()}"));
+        }
+
+        static JsonObject Body(string json) => JsonNode.Parse(json)!.AsObject();
     }
 
     /// <summary>

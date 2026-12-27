@@ -12,6 +12,13 @@ public sealed partial class OpenApiDocumentTests(OpenApiDocumentFixture api)
     /// <summary>The routes that need no credential.</summary>
     private static readonly string[] Public = ["GET /.well-known/jwks.json", "GET /api/v1/auth/config", "POST /abuse-reports"];
 
+    /// <summary>The members of a request that its answer leaves out on purpose.</summary>
+    private static readonly string[] OnlyInTheRequest =
+    [
+        // A note about the change, for the list of the versions.
+        "UpdateLinkRequest.change_note",
+    ];
+
     private Dictionary<string, JsonObject> Operations => OpenApiComparison.Operations(api.Document);
 
     [Fact]
@@ -147,6 +154,21 @@ public sealed partial class OpenApiDocumentTests(OpenApiDocumentFixture api)
     }
 
     [Fact]
+    public void EachMemberThatARequestCanSet_IsInTheAnswer() =>
+        AssertNone(
+            from operation in Operations
+            where operation.Key.StartsWith("POST ", StringComparison.Ordinal) || operation.Key.StartsWith("PATCH ", StringComparison.Ordinal)
+            let request = SchemaOf(operation.Value["requestBody"])
+            let answer = SchemaOf(operation.Value["responses"]!["201"] ?? operation.Value["responses"]!["200"])
+            where answer.Contains(Resource(request), StringComparison.Ordinal)
+            from member in api.Schemas[request]!["properties"]!.AsObject()
+            where api.Schemas[answer]!["properties"]![member.Key] is null
+            let name = $"{request}.{member.Key}"
+            where !OnlyInTheRequest.Contains(name)
+            select $"{operation.Key}: {name} is not in {answer}",
+            "Add the member to the answer. A client cannot read what is stored, and a tool that compares the state with its own cannot work.");
+
+    [Fact]
     public void TheValuesInAText_AreTheValuesOfTheSchema()
     {
         IEnumerable<(string Place, string? Text, JsonNode Schema)> members =
@@ -169,6 +191,13 @@ public sealed partial class OpenApiDocumentTests(OpenApiDocumentFixture api)
             select $"{place.Place}: the text has {string.Join(", ", named.Order(StringComparer.Ordinal))}; the schema has {string.Join(", ", listed?.Order(StringComparer.Ordinal).ToArray() ?? ["no list"])}",
             "Add the place to KnownValues, or correct the text.");
     }
+
+    /// <summary>The resource that a request is about: <c>App</c> for <c>CreateAppRequest</c>.</summary>
+    private static string Resource(string request) => ResourceInAName().Match(request) is { Success: true } match ? match.Groups[1].Value : "\0";
+
+    /// <summary>The name of the first schema in a request or in an answer, or an empty text.</summary>
+    private static string SchemaOf(JsonNode? message) =>
+        ((string?)(message?["content"] as JsonObject)?.FirstOrDefault().Value?["schema"]?["$ref"] ?? string.Empty).Split('/')[^1];
 
     /// <summary>The text of a member. A member that can be null and is an object has it one level deeper.</summary>
     private static string? TextOf(JsonNode member) =>
@@ -235,6 +264,9 @@ public sealed partial class OpenApiDocumentTests(OpenApiDocumentFixture api)
 
     [GeneratedRegex("\"\\$ref\":\"([^\"]+)\"", RegexOptions.CultureInvariant)]
     private static partial Regex Reference();
+
+    [GeneratedRegex("^(?:Create|Update)(?:Own)?([A-Z][A-Za-z]+)Request$", RegexOptions.CultureInvariant)]
+    private static partial Regex ResourceInAName();
 
     /// <summary>Two words that are written together, for example <c>PlatformNames</c>. The other names of this form are known to a client developer.</summary>
     [GeneratedRegex(@"(?<![\w/:.`-])(?!KyberwareSdk|KyberwareSDK|OpenID|ClickHouse|PostgreSQL|TikTok|LinkedIn)[A-Z][a-z]+[A-Z]\w+(?![\w:/-])|&[a-z]+;", RegexOptions.CultureInvariant)]

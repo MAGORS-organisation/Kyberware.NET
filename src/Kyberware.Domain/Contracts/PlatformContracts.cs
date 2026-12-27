@@ -63,6 +63,9 @@ public sealed record DomainResponse
     /// <summary>The consent mode of this domain. Absent when the consent mode of the tenant applies.</summary>
     public string? ConsentModeOverride { get; init; }
 
+    /// <summary>The Open Graph metadata of a short link that has none of its own.</summary>
+    public OgMeta DefaultOg { get; init; } = new();
+
     /// <summary>When a DNS TXT record proved the ownership of the host. Absent without such a proof.</summary>
     public DateTimeOffset? OwnershipVerifiedAt { get; init; }
 
@@ -188,6 +191,9 @@ public sealed record AppResponse
 
     /// <summary>Registered signing certificate fingerprints.</summary>
     public IReadOnlyList<string> CertFingerprints { get; init; } = [];
+
+    /// <summary>The SHA-256 fingerprints from the Play Console. The association file has them too.</summary>
+    public IReadOnlyList<string> PlaySigningFingerprints { get; init; } = [];
 
     /// <summary>Store identifier.</summary>
     public string? StoreId { get; init; }

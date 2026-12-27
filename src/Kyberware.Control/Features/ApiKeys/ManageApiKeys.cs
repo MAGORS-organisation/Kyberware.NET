@@ -233,6 +233,7 @@ public static class ManageApiKeys
                 Secret = credential.Token,
                 Prefix = credential.Prefix,
                 Role = key.Role,
+                Scopes = key.Scopes,
                 ExpiresAt = key.ExpiresAt,
             });
     }

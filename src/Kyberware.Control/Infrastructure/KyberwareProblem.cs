@@ -187,6 +187,12 @@ public static class KyberwareProblem
     /// <summary>Makes each document the same, also one that the framework made.</summary>
     private static void Complete(HttpContext http, ProblemDetails problem)
     {
+        // The OpenAPI document promises the header, so that a client never has to guess how long it waits.
+        if (http.Response.Headers.RetryAfter.Count == 0 && RetryAfterSeconds(http.Response.StatusCode) is { } seconds)
+        {
+            http.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+        }
+
         // The trace identifier is what turns "it returned 500" into a log query. Nothing else is added: a caller
         // without a credential can get this document, so it has no header value and no address.
         problem.Extensions.Remove("traceId");
@@ -225,6 +231,17 @@ public static class KyberwareProblem
             }
         }
     }
+
+    /// <summary>The time until a new attempt makes sense, when the cause of the error does not know a better one.</summary>
+    private static int? RetryAfterSeconds(int status) => status switch
+    {
+        // The longest period of a normal rate limit.
+        StatusCodes.Status429TooManyRequests => 60,
+
+        // A database that restarts, or its replacement, is usually there again after some seconds.
+        StatusCodes.Status503ServiceUnavailable => 5,
+        _ => null,
+    };
 
     private static (string Type, string Title, string? Detail) Default(int status) => status switch
     {

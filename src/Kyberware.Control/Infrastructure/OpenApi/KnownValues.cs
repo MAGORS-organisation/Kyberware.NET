@@ -63,6 +63,7 @@ internal static class KnownValues
         (typeof(AbuseReportDetailResponse), nameof(AbuseReportDetailResponse.Status), ReportStatuses, false),
         (typeof(AbuseReportResponse), nameof(AbuseReportResponse.Status), ReportStatuses, false),
         (typeof(ApiKeyCreatedResponse), nameof(ApiKeyCreatedResponse.Role), KyberwareRoles.All, false),
+        (typeof(ApiKeyCreatedResponse), nameof(ApiKeyCreatedResponse.Scopes), KyberwareScopes.All, false),
         (typeof(ApiKeyResponse), nameof(ApiKeyResponse.Role), KyberwareRoles.All, false),
         (typeof(ApiKeyResponse), nameof(ApiKeyResponse.Scopes), KyberwareScopes.All, false),
         (typeof(AppResponse), nameof(AppResponse.Platform), AppPlatforms, false),

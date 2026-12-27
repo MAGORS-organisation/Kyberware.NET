@@ -707,6 +707,7 @@ internal static class WorkspaceFixtures
             ["secret"] = NewKeySecret,
             ["prefix"] = NewKeyPrefix,
             ["role"] = role,
+            ["scopes"] = new JsonArray(),
         };
         if (expiresAt is not null)
         {

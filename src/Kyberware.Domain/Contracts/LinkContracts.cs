@@ -252,6 +252,16 @@ public sealed record BulkLinkResult
     public string? Detail { get; init; }
 }
 
+/// <summary>The stored answer of <c>POST /api/v1/links/bulk</c>, for a repeated request with the same <c>Idempotency-Key</c>.</summary>
+public sealed record BulkImportSummary
+{
+    /// <summary>The number of short links that the first request created.</summary>
+    public required int Created { get; init; }
+
+    /// <summary>The number of its lines that failed.</summary>
+    public required int Failed { get; init; }
+}
+
 /// <summary>
 /// Body of <c>POST /api/v1/links/{id}/simulate</c>: the client of the simulation, for example an iPhone in Slovakia
 /// that opens the short link from Instagram.

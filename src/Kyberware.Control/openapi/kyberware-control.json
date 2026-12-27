@@ -133,7 +133,7 @@
           "Links"
         ],
         "summary": "Creates a short link.",
-        "description": "The control plane checks the target URL, and it refuses routing rules without a default rule. Without `slug`, the short link gets a slug of 8 characters. With `campaign_id`, it gets the values of the campaign that the request does not have. If the tenant does not have the domain, the answer is `404`.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "The control plane checks the target URL, and it refuses routing rules without a default rule. Without `slug`, the short link gets a slug of 8 characters. With `campaign_id`, it gets the values of the campaign that the request does not have.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "CreateLink",
         "parameters": [
           {
@@ -179,9 +179,6 @@
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
-          "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
           "409": {
             "$ref": "#/components/responses/Conflict"
           },
@@ -217,8 +214,13 @@
           "Links"
         ],
         "summary": "Creates many short links in one request.",
-        "description": "Each line of the body is one JSON object: `link` is the body of `POST /api/v1/links`, and `ref` is a value of your own. The answer has one line for each row, in the same order, as soon as the row is processed. A row that fails does not stop the import. A tenant can run two imports at the same time (`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows (`Kyberware:Control:BulkMaxRows`).\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "Each line of the body is one JSON object: `link` is the body of `POST /api/v1/links`, and `ref` is a value of your own. The answer has one line for each row, in the same order, as soon as the row is processed. A row that fails does not stop the import. A tenant can run two imports at the same time (`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows (`Kyberware:Control:BulkMaxRows`).\n\nA repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first import, as `application/json`. The control plane does not compare the rows, so use a new key for each import.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "BulkCreateLinks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/IdempotencyKey"
+          }
+        ],
         "requestBody": {
           "content": {
             "application/x-ndjson": {
@@ -235,9 +237,17 @@
             "headers": {
               "Kyberware-Api-Version": {
                 "$ref": "#/components/headers/ApiVersion"
+              },
+              "Idempotency-Replayed": {
+                "$ref": "#/components/headers/IdempotencyReplayed"
               }
             },
             "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkImportSummary"
+                }
+              },
               "application/x-ndjson": {
                 "schema": {
                   "$ref": "#/components/schemas/BulkLinkResult"
@@ -5457,7 +5467,8 @@
           "name",
           "secret",
           "prefix",
-          "role"
+          "role",
+          "scopes"
         ],
         "type": "object",
         "properties": {
@@ -5487,6 +5498,26 @@
             ],
             "type": "string",
             "description": "Assigned role."
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "examples": [
+                "links:read",
+                "links:write",
+                "domains:read",
+                "domains:write",
+                "apps:read",
+                "apps:write",
+                "tenants:read",
+                "tenants:write",
+                "keys:read",
+                "keys:write",
+                "analytics:read"
+              ],
+              "type": "string"
+            },
+            "description": "The scopes of the key. Empty when the key can do all that its role permits."
           },
           "expires_at": {
             "type": "string",
@@ -5581,6 +5612,7 @@
           "bundle_id",
           "created_at",
           "cert_fingerprints",
+          "play_signing_fingerprints",
           "domain_ids",
           "warnings"
         ],
@@ -5618,6 +5650,13 @@
               "type": "string"
             },
             "description": "Registered signing certificate fingerprints."
+          },
+          "play_signing_fingerprints": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The SHA-256 fingerprints from the Play Console. The association file has them too."
           },
           "store_id": {
             "type": "string",
@@ -5801,6 +5840,26 @@
           }
         },
         "description": "One value of the dimension with its numbers."
+      },
+      "BulkImportSummary": {
+        "required": [
+          "created",
+          "failed"
+        ],
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "integer",
+            "description": "The number of short links that the first request created.",
+            "format": "int32"
+          },
+          "failed": {
+            "type": "integer",
+            "description": "The number of its lines that failed.",
+            "format": "int32"
+          }
+        },
+        "description": "The stored answer of `POST /api/v1/links/bulk`, for a repeated request with the same `Idempotency-Key`."
       },
       "BulkLinkItem": {
         "required": [
@@ -6521,7 +6580,8 @@
           "tls_status",
           "aasa_status",
           "assetlinks_status",
-          "created_at"
+          "created_at",
+          "default_og"
         ],
         "type": "object",
         "properties": {
@@ -6590,6 +6650,10 @@
             ],
             "type": "string",
             "description": "The consent mode of this domain. Absent when the consent mode of the tenant applies."
+          },
+          "default_og": {
+            "description": "The Open Graph metadata of a short link that has none of its own.",
+            "$ref": "#/components/schemas/OgMeta"
           },
           "ownership_verified_at": {
             "type": "string",

@@ -495,6 +495,7 @@ public static class ManageDomains
         AssetlinksStatus = domain.AssetlinksStatus,
         LastVerifiedAt = domain.LastVerifiedAt,
         ConsentModeOverride = domain.ConsentModeOverride,
+        DefaultOg = ControlJson.ReadOgMeta(domain.DefaultOg),
         OwnershipVerifiedAt = domain.OwnershipVerifiedAt,
         OwnershipTxtHost = ownership is null ? null : DomainOwnershipVerifier.GetTxtHost(domain.Host),
         OwnershipTxtValue = ownership is null ? null : ownership.GetExpectedTxtValue(domain.TenantId, domain.Host),

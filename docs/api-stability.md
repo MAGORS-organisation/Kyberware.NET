@@ -143,19 +143,6 @@ possible only when the list is empty.
 | 18 | `KYBERWARE_ALLOW_TENANT_SELF_SERVICE` (`Kyberware:Control:AllowTenantSelfService`, Helm: `control.config.allowTenantSelfService`) lets the owner of the only tenant administer the installation. Its name does not say this. | `KYBERWARE_SINGLE_TENANT` (`Kyberware:Control:SingleTenant`, Helm: `control.config.singleTenant`). |
 | 19 | The `appsettings.json` files have keys that must keep their values: `SlugSequenceName`, `SlugFeistelRounds`, `ApiKeyPrefix`, `SdkKeyName`, and `QrPathSuffix`. | These keys are not in the files, so they are not a stable interface. |
 
-### 4.4 Additions That Do Not Break a Client
-
-The OpenAPI document must also be complete before `1.0.0-b1`:
-
-- the credential that each route needs;
-- the answers `400`, `401`, `403`, `409`, `413`, `429`, and `503` of each route that can give them;
-- the header `Idempotency-Key`, and the headers `Retry-After` and `Idempotency-Replayed` of the answers;
-- the permitted values, for example of `role`, `status`, and `consent_mode`;
-- the extension members of a problem document, for example `errors`, `reason`, and `trace_id`.
-
-An answer must have each member that a request can set. Now, `play_signing_fingerprints` of an application and
-`default_og` of a domain are not in the answers.
-
 ## 5. Decisions to Keep an Interface
 
 - The identifier of a short link is a string, because not each JSON reader can hold a number of 64 bits.

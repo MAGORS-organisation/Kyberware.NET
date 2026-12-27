@@ -55,23 +55,37 @@ public sealed class DomainEditTests
     }
 
     [Fact]
-    public async Task Open_graph_options_replace_all_six_values_with_a_warning()
+    public async Task An_open_graph_option_changes_only_its_own_value()
     {
-        using CliHarness cli = await SignedInAsync(false, WorkspaceFixtures.DomainObject());
+        using CliHarness cli = await SignedInAsync(false, WithDefaultOg());
         AnswerPatch(cli, WorkspaceFixtures.DomainObject());
 
-        int exit = await cli.RunAsync("domains", "edit", "go.example.com", "--og-title", "Shop", "--og-type", "website");
+        int exit = await cli.RunAsync("domains", "edit", "go.example.com", "--og-title", "Shop", "--og-image", "", "--og-type", "website");
 
         Assert.Equal(ExitCodes.Success, exit);
-        AssertBody("""{"default_og":{"title":"Shop","type":"website"}}""", Assert.Single(Writes(cli)));
+        AssertBody("""{"default_og":{"title":"Shop","description":"Shoes","type":"website"}}""", Assert.Single(Writes(cli)));
         Assert.Equal(["✓ Domain go.example.com updated.", "· Changed: Open Graph defaults."], cli.StdoutLines);
-        Assert.Equal(["! The default Open Graph values were replaced; values you did not name are now empty."], cli.StderrLines);
+        Assert.Empty(cli.StderrLines);
+    }
+
+    [Theory]
+    [InlineData("--og-title", "Old shop")]
+    [InlineData("--og-type", "")]
+    public async Task An_open_graph_value_that_the_domain_already_has_is_not_sent(string option, string value)
+    {
+        using CliHarness cli = await SignedInAsync(false, WithDefaultOg());
+
+        int exit = await cli.RunAsync("domains", "edit", "go.example.com", option, value);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Empty(Writes(cli));
+        Assert.Equal(["· Domain go.example.com already has these values, so nothing was saved."], cli.StdoutLines);
     }
 
     [Fact]
-    public async Task Clear_og_alone_sends_an_empty_object_without_the_replacement_warning()
+    public async Task Clear_og_alone_sends_an_empty_object()
     {
-        using CliHarness cli = await SignedInAsync(false, WorkspaceFixtures.DomainObject());
+        using CliHarness cli = await SignedInAsync(false, WithDefaultOg());
         AnswerPatch(cli, WorkspaceFixtures.DomainObject());
 
         int exit = await cli.RunAsync("domains", "edit", "go.example.com", "--clear-og");
@@ -83,9 +97,9 @@ public sealed class DomainEditTests
     }
 
     [Fact]
-    public async Task Clear_og_with_og_options_sends_the_named_values_alone_without_the_replacement_warning()
+    public async Task Clear_og_with_og_options_sends_the_named_values_alone()
     {
-        using CliHarness cli = await SignedInAsync(false, WorkspaceFixtures.DomainObject());
+        using CliHarness cli = await SignedInAsync(false, WithDefaultOg());
         AnswerPatch(cli, WorkspaceFixtures.DomainObject());
 
         int exit = await cli.RunAsync("domains", "edit", "go.example.com", "--clear-og", "--og-title", "Shop");
@@ -402,7 +416,6 @@ public sealed class DomainEditTests
             cli.StdoutLines);
         Assert.Equal(
             [
-                "! The default Open Graph values were replaced; values you did not name are now empty.",
                 SwitchedOffWarning,
                 "! No domain is the default now, so `kyberware links create` needs --domain.",
             ],
@@ -468,6 +481,19 @@ public sealed class DomainEditTests
     }
 
     /// <summary>Answers <c>PATCH /api/v1/domains/{id}</c> with the domain.</summary>
+    private static JsonObject WithDefaultOg()
+    {
+        JsonObject domain = WorkspaceFixtures.DomainObject();
+        domain["default_og"] = new JsonObject
+        {
+            ["title"] = "Old shop",
+            ["description"] = "Shoes",
+            ["image_url"] = "https://example.com/card.png",
+        };
+
+        return domain;
+    }
+
     private static void AnswerPatch(CliHarness cli, JsonObject domain, string id = WorkspaceFixtures.DomainId) =>
         cli.Answer(HttpMethod.Patch, WorkspaceFixtures.DomainPath(id), HttpStatusCode.OK, domain.ToJsonString());
 }

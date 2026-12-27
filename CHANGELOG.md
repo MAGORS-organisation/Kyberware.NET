@@ -290,6 +290,13 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `Retry-After`, the permitted values and the defaults of the parameters, and the extension members of an error. Kyberware
   takes these facts from its own code.
 
+- **Management API, answers:** an application has `play_signing_fingerprints`, a domain has `default_og`, and the answer to
+  a new API key has `scopes`. Before, you could set these values, but not read them.
+- **Management API, bulk import:** the answer to a repeated import has the header `Idempotency-Replayed: true`. When the
+  first import still runs, the `409` has the `reason` `in_progress`.
+- **CLI client (`kyberware`):** `apps get` shows the Play signing fingerprints, and `domains get` shows the default Open
+  Graph values.
+
 <!-- api-contract -->
 
 - **Database roles for the services** (#23): the edge node and the control plane can sign in to PostgreSQL with
@@ -533,6 +540,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   of `value`. The number of all rows of `stats breakdown` is `row_count`. Before, it was `values`. The CSV output of
   `stats breakdown` has the column `values`, as the export of the control plane. The dimension `ab-bucket` replaces
   `ab-variant`.
+
+- **CLI client (`kyberware`), `domains edit`:** an `--og-*` option changes only its own value. Before, it also removed the
+  other default Open Graph values.
 
 <!-- api-contract -->
 
@@ -797,8 +807,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **OpenAPI document, texts:** many texts were notes for the developers of Kyberware, and some were not true. Now each text is
   for the developer of a client. For example, the state of a webhook delivery is `pending`, `delivered`, or `dead` (`failed`
   never existed), and the state of a domain check can also be `warning`.
-- **OpenAPI document, answers:** `POST /api/v1/links` and `POST /api/v1/domains` can answer `404`, and the three routes for
-  downloads and for the analytics stream now have their media types.
+- **OpenAPI document, media types:** the export of a report, the analytics stream, and the archive of the tenant now have
+  their media types.
+
+- **Control plane (`kyberware-control`), `Retry-After`:** each `429` and each `503` with a problem document has this header.
+  Before, it was missing when an analytics stream was refused, and in some answers with `503`.
 
 <!-- api-contract -->
 

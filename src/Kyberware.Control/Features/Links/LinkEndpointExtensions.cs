@@ -61,9 +61,8 @@ public static class LinkEndpointExtensions
             .WithDescription(
                 "The control plane checks the target URL, and it refuses routing rules without a default rule. Without "
                 + "`slug`, the short link gets a slug of 8 characters. With `campaign_id`, it gets the values of the campaign "
-                + "that the request does not have. If the tenant does not have the domain, the answer is `404`.")
+                + "that the request does not have.")
             .Produces<LinkResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
@@ -77,10 +76,14 @@ public static class LinkEndpointExtensions
                 + "of your own. The answer has one line for each row, in the same order, as soon as the row is processed. A "
                 + "row that fails does not stop the import. A tenant can run two imports at the same time "
                 + "(`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows "
-                + "(`Kyberware:Control:BulkMaxRows`).")
+                + "(`Kyberware:Control:BulkMaxRows`).\n\n"
+                + "A repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first "
+                + "import, as `application/json`. The control plane does not compare the rows, so use a new key for each import.")
+            // The handler itself reserves the key, because the filter would keep the whole body in memory.
+            .WithMetadata(new IdempotencyMetadata(IdempotentReplay.StoredResponse))
             .Accepts<BulkLinkItem>(BulkCreateLinks.ContentType)
             .Produces<BulkLinkResult>(StatusCodes.Status200OK, BulkCreateLinks.ContentType)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .Produces<BulkImportSummary>(StatusCodes.Status200OK, "application/json");
     }
 
     /// <summary>Maps the routes that act on one link.</summary>

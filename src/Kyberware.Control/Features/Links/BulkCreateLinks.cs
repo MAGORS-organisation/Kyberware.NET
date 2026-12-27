@@ -87,6 +87,11 @@ public static class BulkCreateLinks
 
         if (reservation.Replay is not null)
         {
+            if (reservation.IsStoredAnswer)
+            {
+                http.Response.Headers[IdempotencyFilter.ReplayedHeaderName] = "true";
+            }
+
             return reservation.Replay;
         }
 
@@ -270,7 +275,7 @@ public static class BulkCreateLinks
         // Every created link already has an entry of its own, stored with it. This one is about the
         // batch, whose state change is the answer that a repeat of its idempotency key gets.
         await audit.RecordAsync(
-            token => reservation.CompleteAsync(idempotency, created, failed, token),
+            token => reservation.CompleteAsync(idempotency, new() { Created = created, Failed = failed }, json, token),
             _ => AdministrativeAudit.Entry(
                 caller,
                 AuditActions.LinkBulkImported,
@@ -396,21 +401,22 @@ public static class BulkCreateLinks
                     lookup.ResponseBody ?? "{}",
                     "application/json",
                     Encoding.UTF8,
-                    lookup.ResponseStatus)),
+                    lookup.ResponseStatus),
+                IsStoredAnswer: true),
 
             IdempotencyOutcome.InProgress => new BulkReservation(
                 key,
                 endpoint,
-                KyberwareProblem.Conflict(
-                    ProblemCodes.IdempotencyConflict,
+                IdempotencyFilter.IdempotencyConflict(
+                    ProblemReasons.InProgress,
                     "The first batch with this idempotency key has not finished.",
                     "An earlier batch carrying this Idempotency-Key is still being imported.")),
 
             IdempotencyOutcome.Conflict => new BulkReservation(
                 key,
                 endpoint,
-                KyberwareProblem.Conflict(
-                    ProblemCodes.IdempotencyConflict,
+                IdempotencyFilter.IdempotencyConflict(
+                    ProblemReasons.DifferentRequest,
                     "The idempotency key has already been used.",
                     "This Idempotency-Key was used for a different request. Use a fresh key.")),
 
@@ -466,21 +472,22 @@ public static class BulkCreateLinks
     /// <param name="Key">The presented key, or <see langword="null"/> when none was.</param>
     /// <param name="Endpoint">The route the key was reserved against.</param>
     /// <param name="Replay">A result to return instead of running, when the key has been seen or is not valid.</param>
-    private sealed record BulkReservation(string? Key, string Endpoint, IResult? Replay)
+    /// <param name="IsStoredAnswer">Whether <paramref name="Replay"/> is the stored summary, and not a refusal.</param>
+    private sealed record BulkReservation(string? Key, string Endpoint, IResult? Replay, bool IsStoredAnswer = false)
     {
         /// <summary>A batch that carries no idempotency key.</summary>
         internal static BulkReservation None { get; } = new(null, string.Empty, null);
 
         /// <summary>Stores the summary of a finished batch.</summary>
         /// <param name="store">The replay store.</param>
-        /// <param name="created">How many links were created.</param>
-        /// <param name="failed">How many rows failed.</param>
+        /// <param name="summary">How many links were created, and how many rows failed.</param>
+        /// <param name="json">Serializer options shared with the rest of the API.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
         /// <returns>The number of rows written: none without an idempotency key.</returns>
         internal async Task<int> CompleteAsync(
             IdempotencyStore store,
-            int created,
-            int failed,
+            BulkImportSummary summary,
+            JsonSerializerOptions json,
             CancellationToken cancellationToken)
         {
             if (Key is null)
@@ -488,15 +495,11 @@ public static class BulkCreateLinks
                 return 0;
             }
 
-            string summary = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{{\"created\":{created},\"failed\":{failed}}}");
-
             return await store.CompleteAsync(
                 Key,
                 Endpoint,
                 StatusCodes.Status200OK,
-                summary,
+                JsonSerializer.Serialize(summary, json),
                 cancellationToken);
         }
 
