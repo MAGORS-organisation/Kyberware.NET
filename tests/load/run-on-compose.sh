@@ -50,7 +50,7 @@ status=$(api -o "$out/domain.json" -w '%{http_code}' -X POST "$control/api/v1/do
 case $status in
   201) domain=$(jq -c . "$out/domain.json") ;;
   409) # registered by an earlier run against the same stack
-       domain=$(api "$control/api/v1/domains" | jq -c --arg host "$host" '.items[] | select(.host == $host)') ;;
+       domain=$(api "$control/api/v1/domains?limit=200" | jq -c --arg host "$host" '.items[] | select(.host == $host)') ;;
   *) die "registering $host returned HTTP $status: $(head -c 400 "$out/domain.json")" ;;
 esac
 rm -f "$out/domain.json"

@@ -133,6 +133,16 @@ changes that are planned for `1.0.0-b1`. A new route that follows the convention
 `ApiConventionTests` fails when a new parameter, member, list or problem type does not follow them, and
 its message says what to do. If you correct a planned item, remove it from the test and from the list.
 
+For a route of the management API (`/api/v1/*`):
+- **Query parameter:** give it `[FromQuery(Name = "…")]`. Without this attribute, the control plane refuses
+  the parameter. A range comes from `[Range]`.
+- **List:** take `PageQuery`, and add `WithPaging` with the `PageOrder` of the list to the route. The last key
+  of the order must be unique. If you change the order, also change the name of the list in it.
+- **CLI client:** `Kyberware.Cli.Tests` compares each request of a command with the readable copy. If a test
+  says that the document has no such request, change the command, or generate the copy again. A command that
+  sends a request with a new meaning must read something first: only then does it notice an older server
+  before it changes something.
+
 ## Contributor License Agreement (CLA)
 
 Every external contributor must sign the [Kyberware Contributor License Agreement](CLA.md) before a

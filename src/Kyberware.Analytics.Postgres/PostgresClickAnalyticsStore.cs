@@ -188,7 +188,7 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         DynamicParameters parameters = CommonParameters(query);
         parameters.Add(
             "rowLimit",
-            Math.Clamp(query.Limit, 1, _options.CurrentValue.MaxBreakdownRows));
+            Math.Clamp(query.Limit, 1, AnalyticsLimits.MaxExportRows));
 
         await using NpgsqlConnection connection = await _connections.OpenAsync(ct);
 

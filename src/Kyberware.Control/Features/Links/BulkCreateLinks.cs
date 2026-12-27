@@ -125,7 +125,7 @@ public static class BulkCreateLinks
                         new BulkLinkResult
                         {
                             Ok = false,
-                            Error = ProblemCodes.RateLimited,
+                            Error = ProblemCodes.PayloadTooLarge,
                             Detail = string.Create(
                                 CultureInfo.InvariantCulture,
                                 $"The batch exceeds the maximum of {maxRows} rows. "
@@ -170,9 +170,10 @@ public static class BulkCreateLinks
                         json,
                         new BulkLinkResult
                         {
+                            Ref = ReferenceOf(raw),
                             Ok = false,
                             Error = ProblemCodes.ValidationFailed,
-                            Detail = exception.Message,
+                            Detail = BodyErrors.Describe(exception),
                         },
                         cancellationToken);
 
@@ -375,18 +376,9 @@ public static class BulkCreateLinks
         IdempotencyStore idempotency,
         CancellationToken cancellationToken)
     {
-        if (!http.Request.Headers.TryGetValue(
-                IdempotencyFilter.HeaderName,
-                out Microsoft.Extensions.Primitives.StringValues values))
+        if (!IdempotencyFilter.TryReadKey(http.Request, out string key, out IResult? malformed))
         {
-            return BulkReservation.None;
-        }
-
-        string key = values.ToString().Trim();
-
-        if (key.Length == 0)
-        {
-            return BulkReservation.None;
+            return malformed is null ? BulkReservation.None : new BulkReservation(null, string.Empty, malformed);
         }
 
         const string endpoint = "POST /api/v1/links/bulk";
@@ -426,6 +418,31 @@ public static class BulkCreateLinks
         };
     }
 
+    /// <summary>
+    /// The <c>ref</c> of a row that is not a valid item, for example because of an unknown member. With it, the client knows
+    /// which row it has to correct.
+    /// </summary>
+    /// <param name="row">The text of the row.</param>
+    /// <returns>The reference, or <see langword="null"/> when the row has none or is not JSON.</returns>
+    private static string? ReferenceOf(string row)
+    {
+        try
+        {
+            using JsonDocument item = JsonDocument.Parse(row);
+
+            return item.RootElement.ValueKind == JsonValueKind.Object
+                && item.RootElement.TryGetProperty("ref", out JsonElement reference)
+                && reference.ValueKind == JsonValueKind.String
+                    ? reference.GetString()
+                    : null;
+        }
+        catch (Exception unreadable) when (unreadable is JsonException or InvalidOperationException)
+        {
+            // Not JSON, or a text with an incomplete character.
+            return null;
+        }
+    }
+
     /// <summary>Writes one result line and its newline.</summary>
     /// <param name="http">The request being answered.</param>
     /// <param name="json">Serializer options shared with the rest of the API.</param>
@@ -448,7 +465,7 @@ public static class BulkCreateLinks
     /// <summary>The idempotency reservation held by a running batch.</summary>
     /// <param name="Key">The presented key, or <see langword="null"/> when none was.</param>
     /// <param name="Endpoint">The route the key was reserved against.</param>
-    /// <param name="Replay">A result to return instead of running, when the key has been seen.</param>
+    /// <param name="Replay">A result to return instead of running, when the key has been seen or is not valid.</param>
     private sealed record BulkReservation(string? Key, string Endpoint, IResult? Replay)
     {
         /// <summary>A batch that carries no idempotency key.</summary>

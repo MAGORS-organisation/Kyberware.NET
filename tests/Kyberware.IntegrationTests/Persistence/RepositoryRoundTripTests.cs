@@ -1,5 +1,4 @@
 using System.Text.Json;
-
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
 using Kyberware.Domain.Links;
@@ -7,6 +6,7 @@ using Kyberware.Domain.Ports;
 using Kyberware.Domain.Privacy;
 using Kyberware.Domain.Routing;
 using Kyberware.Domain.Serialization;
+using Kyberware.Persistence.Paging;
 using Kyberware.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 
@@ -99,7 +99,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
             },
             Ct);
 
-        IReadOnlyList<DomainVerification> history = await domains.GetVerificationHistoryAsync(created.Id, 10, Ct);
+        IReadOnlyList<DomainVerification> history = (await domains.GetVerificationHistoryAsync(created.Id, new PageRequest(10), Ct)).Items;
 
         Assert.Single(history);
         Assert.Equal("aasa", history[0].Kind);
@@ -200,7 +200,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
 
         Assert.Equal(2, version);
 
-        IReadOnlyList<LinkVersion> revisions = await links.GetRevisionsAsync(id, 10, Ct);
+        IReadOnlyList<LinkVersion> revisions = (await links.GetRevisionsAsync(id, new PageRequest(10), Ct)).Items;
 
         Assert.Equal(2, revisions.Count);
         Assert.Equal(2, revisions[0].Version);
@@ -387,7 +387,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
                 [linkId],
                 Ct));
 
-        IReadOnlyList<AbuseReport> queue = await abuse.ListForTriageAsync(status: null, 50, Ct);
+        IReadOnlyList<AbuseReport> queue = (await abuse.ListForTriageAsync(status: null, new PageRequest(50), Ct)).Items;
         Assert.Single(queue);
     }
 
@@ -424,13 +424,13 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         scope.Db.WebhookDeliveries.AddRange(prepared);
         _ = await scope.Db.SaveChangesAsync(Ct);
 
-        IReadOnlyList<WebhookDelivery> deliveries = await webhooks.ListDeliveriesAsync(null, 10, Ct);
+        IReadOnlyList<WebhookDelivery> deliveries = (await webhooks.ListDeliveriesAsync(null, new PageRequest(10), Ct)).Items;
 
         Assert.Single(deliveries);
         Assert.Equal("link.created", deliveries[0].EventType);
         Assert.Equal(WebhookRepository.PendingStatus, deliveries[0].Status);
 
-        IReadOnlyList<WebhookSubscription> read = await webhooks.ListSubscriptionsAsync(onlyActive: true, Ct);
+        IReadOnlyList<WebhookSubscription> read = (await webhooks.ListSubscriptionsAsync(includeDeleted: false, new PageRequest(50), Ct)).Items;
 
         Assert.Single(read);
         Assert.Equal(["link.created", "attribution.created"], read[0].EventTypes);
@@ -513,7 +513,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
 
         // One version per state change, each with its own revision row, so the history says
         // when the link was withdrawn and when it came back.
-        IReadOnlyList<LinkVersion> revisions = await links.GetRevisionsAsync(id, 10, Ct);
+        IReadOnlyList<LinkVersion> revisions = (await links.GetRevisionsAsync(id, new PageRequest(10), Ct)).Items;
         Assert.Equal(link.Version, revisions[0].Version);
         Assert.Contains(revisions, r => r.ChangeNote == "Quarantined by abuse enforcement.");
         Assert.Contains(revisions, r => r.ChangeNote == "Released from quarantine after review.");

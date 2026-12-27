@@ -147,7 +147,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         }
 
         ClickHouseParameterSet parameters = new();
-        parameters.Add("rowLimit", "UInt32", (uint)Math.Clamp(query.Limit, 1, 10_000));
+        parameters.Add("rowLimit", "UInt32", (uint)Math.Clamp(query.Limit, 1, AnalyticsLimits.MaxExportRows));
 
         string clickWhere = BuildClickFilter(query, "e", parameters);
         string attributedWhere = BuildClickFilter(query, "ce", parameters);

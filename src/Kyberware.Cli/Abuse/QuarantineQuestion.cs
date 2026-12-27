@@ -20,8 +20,8 @@ namespace Kyberware.Cli.Abuse;
 internal static class QuarantineQuestion
 {
     /// <summary>
-    /// Reads what the question names and words it: the open queue (three status reads of
-    /// <see cref="AbuseApi.MaxLimit"/> each) and, when a report names the link, the workspace list.
+    /// Reads what the question names and words it: the open queue (three statuses, at most
+    /// <see cref="AbuseApi.MaxLimit"/> reports of each) and, when a report names the link, the workspace list.
     /// </summary>
     /// <param name="context">The context of the invocation, for the <c>--verbose</c> lines.</param>
     /// <param name="api">The API client.</param>
@@ -79,7 +79,7 @@ internal static class QuarantineQuestion
     /// <summary>Words the question of a quarantine or a release.</summary>
     /// <param name="linkId">The link id.</param>
     /// <param name="matches">The open reports that name the link, oldest first.</param>
-    /// <param name="partial">Whether a status read of the queue was full, so more open reports may name the link.</param>
+    /// <param name="partial">Whether the queue has more open reports than were read, so more of them may name the link.</param>
     /// <param name="readFailed">Whether the queue could not be read, or was not read at all.</param>
     /// <param name="workspace">The workspace of the oldest match (its slug or short id), when there is a match.</param>
     /// <param name="release"><see langword="true"/> for the release question.</param>

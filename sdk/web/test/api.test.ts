@@ -102,9 +102,10 @@ describe('api client', () => {
     [400, PROBLEM_CODES.validationFailed, false],
     [401, PROBLEM_CODES.unauthorized, false],
     [403, PROBLEM_CODES.forbidden, false],
-    [413, PROBLEM_CODES.validationFailed, false],
+    [413, PROBLEM_CODES.payloadTooLarge, false],
     [408, undefined, true],
     [500, undefined, true],
+    [500, PROBLEM_CODES.internalError, true],
     [503, PROBLEM_CODES.dependencyUnavailable, true],
   ])('classifies HTTP %i (retriable: %s)', async (status, code, retriable) => {
     const type = code === undefined ? undefined : problemType(code);

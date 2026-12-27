@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Text.Json;
 
+using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Attribution;
 using Kyberware.Domain.Entities;
 using Kyberware.Domain.Links;
@@ -477,12 +478,8 @@ public sealed partial class EfAttributionStore : IAttributionStore
 
         try
         {
-            Dictionary<string, string>? values =
-                JsonSerializer.Deserialize(json, KyberwareDomainJsonContext.Default.DictionaryStringString);
-
-            return values is null || values.Count == 0
-                ? ReadOnlyDictionary<string, string>.Empty
-                : new ReadOnlyDictionary<string, string>(values);
+            return new ReadOnlyDictionary<string, string>(ControlJson.WithoutNulls(
+                JsonSerializer.Deserialize(json, KyberwareDomainJsonContext.Default.DictionaryStringString)));
         }
         catch (JsonException exception)
         {

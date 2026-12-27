@@ -9,22 +9,19 @@ namespace Kyberware.Cli.Overview;
 internal static class OverviewApi
 {
     /// <summary>
-    /// <c>GET</c> lists the webhook subscriptions as a plain JSON array; <c>onlyActive=true</c> hides the
-    /// switched-off ones. Needs an admin or owner key with <c>keys:read</c>.
+    /// <c>GET</c> lists the active webhook subscriptions. Needs an admin or owner key with <c>keys:read</c>.
     /// </summary>
     public const string Webhooks = "/api/v1/webhooks";
 
     /// <summary>
-    /// <c>GET</c> lists the newest webhook deliveries of every subscription as a plain JSON array, newest
-    /// first; <c>limit</c> is clamped by the server (100 by default). Needs an admin or owner key with
-    /// <c>keys:read</c>.
+    /// <c>GET</c> lists the webhook deliveries of every subscription, newest first. Needs an admin or owner key
+    /// with <c>keys:read</c>.
     /// </summary>
     public const string Deliveries = "/api/v1/webhooks/deliveries";
 
     /// <summary>
-    /// <c>GET</c> lists the abuse reports filed against the workspace's links as a page, oldest first;
-    /// <c>status</c> filters (lower case) and <c>limit</c> is clamped by the server (200 by default).
-    /// Needs a key with <c>links:read</c>.
+    /// <c>GET</c> lists the abuse reports filed against the workspace's links, oldest first; <c>status</c>
+    /// filters. Needs a key with <c>links:read</c>.
     /// </summary>
     public const string AbuseReports = "/api/v1/abuse-reports";
 }

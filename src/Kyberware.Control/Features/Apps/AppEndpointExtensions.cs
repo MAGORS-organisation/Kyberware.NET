@@ -27,6 +27,7 @@ public static class AppEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListApps")
             .WithSummary("Lists the registered mobile applications.")
+            .WithPaging(AppRepository.Order)
             .Produces<PagedResponse<AppResponse>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
@@ -87,6 +88,7 @@ public static class AppEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListSdkKeys")
             .WithSummary("Lists the keys embedded in this application, without their secrets.")
+            .WithPaging(AppSdkKeys.Order)
             .Produces<PagedResponse<SdkKeyResponse>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
@@ -107,7 +109,7 @@ public static class AppEndpointExtensions
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
-        apps.MapDelete("/{id:guid}/sdk-keys/{keyId:guid}", AppSdkKeys.RevokeAsync)
+        apps.MapDelete("/{id:guid}/sdk-keys/{key_id:guid}", AppSdkKeys.RevokeAsync)
             .RequireAuthorization(KyberwarePolicies.AppsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()

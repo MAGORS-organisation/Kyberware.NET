@@ -12,6 +12,9 @@ namespace Kyberware.Persistence.Repositories;
 /// </remarks>
 public sealed class TenantRepository : ITenantLookup
 {
+    /// <summary>The order of the tenants: by identifier, which is the order of their creation.</summary>
+    public static readonly PageOrder<Tenant> Order = PageOrder.Ascending("tenants", (Tenant t) => t.Id);
+
     private readonly KyberwareDbContext _db;
 
     /// <summary>Creates the repository.</summary>
@@ -68,16 +71,14 @@ public sealed class TenantRepository : ITenantLookup
 
     /// <summary>Lists tenants for the instance operator.</summary>
     /// <param name="includeDeleted">Whether to include tenants marked deleted.</param>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The tenants, oldest first, which for UUIDv7 keys is creation order.</returns>
-    public async Task<IReadOnlyList<Tenant>> ListAsync(
+    public async Task<PagedResponse<Tenant>> ListAsync(
         bool includeDeleted,
-        int limit,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-
         using CrossTenantScope scope = _db.BeginCrossTenantScope(
             "instance administration lists every tenant");
 
@@ -88,10 +89,7 @@ public sealed class TenantRepository : ITenantLookup
             query = query.IncludeSoftDeleted();
         }
 
-        return await query
-            .OrderBy(t => t.Id)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
+        return await query.ToPageAsync(Order, page, cancellationToken);
     }
 
     /// <summary>Counts provisioned tenants across the instance.</summary>

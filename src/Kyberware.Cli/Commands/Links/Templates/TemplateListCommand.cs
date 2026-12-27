@@ -8,7 +8,7 @@ using Kyberware.Domain.Contracts;
 
 namespace Kyberware.Cli.Commands.Links.Templates;
 
-/// <summary><c>kyberware links templates list</c>: the templates, newest first, as the server lists them.</summary>
+/// <summary><c>kyberware links templates list</c>: all templates, newest first, as the server lists them.</summary>
 internal static class TemplateListCommand
 {
     /// <summary>The description of the command in help.</summary>
@@ -16,9 +16,6 @@ internal static class TemplateListCommand
 
     /// <summary>What the table shows when there is no template.</summary>
     public const string EmptyMessage = "There are no templates yet.";
-
-    /// <summary>The warning when the server may have left older templates out.</summary>
-    public const string LimitWarning = "The server lists only the 200 newest templates.";
 
     /// <summary>Builds the command.</summary>
     /// <param name="services">The services the command runs with.</param>
@@ -43,21 +40,12 @@ internal static class TemplateListCommand
     private static async Task<int> RunAsync(CliContext context, CancellationToken cancellationToken)
     {
         KyberwareApiClient api = await TemplateCommands.ConnectAsync(context, cancellationToken);
-        PagedResponse<LinkTemplateResponse> page =
-            await api.GetAsync<PagedResponse<LinkTemplateResponse>>(LinkApi.Templates, null, cancellationToken);
+        IReadOnlyList<LinkTemplateResponse> templates = await new TemplateResolver(api).ListAsync(cancellationToken);
 
         IReadOnlyList<Column<LinkTemplateResponse>> columns = context.Output.Format == OutputFormat.Csv
             ? TemplateColumns.Csv
             : TemplateColumns.Table(context.LocalTimeZone);
-        context.Output.WriteList(page.Items, columns, EmptyMessage);
-
-        // The server returns at most the 200 newest templates and counts only those, so a full list
-        // may leave older ones out.
-        if (Math.Max(page.Total ?? 0, page.Items.Count) >= TemplateResolver.ListLimit)
-        {
-            context.Output.Warning(LimitWarning);
-        }
-
+        context.Output.WriteList(templates, columns, EmptyMessage);
         return ExitCodes.Success;
     }
 }

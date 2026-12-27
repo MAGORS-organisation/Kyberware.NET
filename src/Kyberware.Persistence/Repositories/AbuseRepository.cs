@@ -16,6 +16,14 @@ namespace Kyberware.Persistence.Repositories;
 /// </remarks>
 public sealed class AbuseRepository
 {
+    /// <summary>The order of the abuse reports of a tenant: oldest first.</summary>
+    public static readonly PageOrder<AbuseReport> Order =
+        PageOrder.Ascending("abuse-reports", (AbuseReport r) => r.CreatedAt, r => r.Id);
+
+    /// <summary>The order of the abuse reports of all tenants: oldest first.</summary>
+    public static readonly PageOrder<AbuseReport> TriageOrder =
+        PageOrder.Ascending("abuse-triage", (AbuseReport r) => r.CreatedAt, r => r.Id);
+
     private readonly KyberwareDbContext _db;
     private readonly TimeProvider _timeProvider;
     private readonly LinkRepository _links;
@@ -107,16 +115,14 @@ public sealed class AbuseRepository
 
     /// <summary>Lists the reports of the tenant in scope.</summary>
     /// <param name="status">Restrict to one status, or <see langword="null"/> for all.</param>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The reports, oldest first — the reaction target runs from submission.</returns>
-    public async Task<IReadOnlyList<AbuseReport>> ListAsync(
+    public Task<PagedResponse<AbuseReport>> ListAsync(
         string? status,
-        int limit,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-
         IQueryable<AbuseReport> query = _db.AbuseReports.AsNoTracking();
 
         if (!string.IsNullOrWhiteSpace(status))
@@ -124,24 +130,19 @@ public sealed class AbuseRepository
             query = query.Where(r => r.Status == status);
         }
 
-        return await query
-            .OrderBy(r => r.CreatedAt)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
+        return query.ToPageAsync(Order, page, cancellationToken);
     }
 
     /// <summary>Lists reports of every tenant, for the instance operator's triage queue.</summary>
     /// <param name="status">Restrict to one status, or <see langword="null"/> for all.</param>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The reports, oldest first.</returns>
-    public async Task<IReadOnlyList<AbuseReport>> ListForTriageAsync(
+    public async Task<PagedResponse<AbuseReport>> ListForTriageAsync(
         string? status,
-        int limit,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-
         using CrossTenantScope scope = _db.BeginCrossTenantScope(
             "abuse triage is the instance operator's duty and spans every tenant");
 
@@ -152,10 +153,7 @@ public sealed class AbuseRepository
             query = query.Where(r => r.Status == status);
         }
 
-        return await query
-            .OrderBy(r => r.CreatedAt)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
+        return await query.ToPageAsync(TriageOrder, page, cancellationToken);
     }
 
     /// <summary>Closes a report with an outcome.</summary>

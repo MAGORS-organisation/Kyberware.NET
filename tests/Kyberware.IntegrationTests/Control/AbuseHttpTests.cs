@@ -148,7 +148,7 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
         Guid otherDomain = await TestSeed.DomainAsync(Database, otherTenant, TestSeed.UniqueHost("abuse-tenant-list-other"), cancellationToken: Ct);
         long theirs = await TestSeed.LinkAsync(Database, otherTenant, otherDomain, "theirs", "https://example.com/", cancellationToken: Ct);
         Guid myReport = await SeedReportAsync(mine, fixture.TenantId, "spam", "new");
-        _ = await SeedReportAsync(mine, fixture.TenantId, "malware", "rejected");
+        Guid rejected = await SeedReportAsync(mine, fixture.TenantId, "malware", "rejected");
         _ = await SeedReportAsync(theirs, otherTenant, "phishing", "new");
         using HttpClient client = fixture.Host.CreateDirectClient();
 
@@ -164,6 +164,14 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal(myReport, only.GetProperty("id").GetGuid());
         Assert.Equal(mine.ToString(CultureInfo.InvariantCulture), only.GetProperty("link_id").GetString());
         Assert.False(only.GetProperty("has_reporter_contact").GetBoolean());
+
+        // The filter accepts capital letters, so it must also find the reports.
+        foreach ((string status, Guid report) in new[] { ("REJECTED", rejected), ("New", myReport) })
+        {
+            using HttpResponseMessage capital = await fixture.Key.GetAsync(client, "/api/v1/abuse-reports?status=" + status, Ct);
+            using JsonDocument found = JsonDocument.Parse(await capital.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(report, Assert.Single(found.RootElement.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+        }
 
         using HttpResponseMessage badStatus = await fixture.Key.GetAsync(client, "/api/v1/abuse-reports?status=whatever", Ct);
         Assert.Equal(HttpStatusCode.BadRequest, badStatus.StatusCode);

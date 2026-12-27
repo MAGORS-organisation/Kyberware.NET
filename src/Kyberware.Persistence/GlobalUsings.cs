@@ -5,7 +5,9 @@
 // touches the join table to write the fully qualified name.
 
 global using System.Globalization;
+global using Kyberware.Domain.Contracts;
 global using Kyberware.Domain.Entities;
+global using Kyberware.Persistence.Paging;
 global using Kyberware.Persistence.Tenancy;
 global using Microsoft.EntityFrameworkCore;
 global using Microsoft.EntityFrameworkCore.Metadata.Builders;

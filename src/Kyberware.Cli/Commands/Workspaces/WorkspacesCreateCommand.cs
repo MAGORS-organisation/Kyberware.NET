@@ -129,11 +129,11 @@ internal sealed class WorkspacesCreateCommand
         {
             throw AccessDenied.InstanceOperator(OperatorAction, ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 409 && ex.Problem?.Type == ProblemTranslator.TenantSlugTaken)
+        catch (KyberwareApiException ex) when (ex.StatusCode == 409 && ex.Problem?.Type == ProblemCodes.TenantSlugTaken)
         {
             throw WorkspaceProblems.SlugTaken(request.Slug, ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 409 && ex.Problem?.Type == ProblemTranslator.SingleTenantLimit)
+        catch (KyberwareApiException ex) when (ex.StatusCode == 409 && ex.Problem?.Type == ProblemCodes.SingleTenantLimit)
         {
             throw WorkspaceProblems.SingleWorkspace(ex);
         }

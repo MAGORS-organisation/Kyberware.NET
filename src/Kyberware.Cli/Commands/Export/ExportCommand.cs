@@ -269,7 +269,7 @@ internal sealed class ExportCommand
         {
             throw AccessDenied.ExportWorkspace(ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw WorkspaceProblems.OwnGone(ex);
         }

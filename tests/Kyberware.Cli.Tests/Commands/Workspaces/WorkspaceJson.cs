@@ -90,18 +90,14 @@ internal static partial class WorkspaceJson
     /// <summary>The deleted workspace <c>closed-shop</c>.</summary>
     public static JsonObject Closed() => Workspace(ClosedId, "closed-shop", "Closed Shop", "deleted", "off");
 
-    /// <summary>The answer of a workspace list: <c>{"items":[…],"total":n}</c>.</summary>
+    /// <summary>The answer of a workspace list: <c>{"items":[…]}</c>.</summary>
     public static string List(params JsonObject[] workspaces) =>
         new JsonObject
         {
             ["items"] = new JsonArray(workspaces.Select(workspace => (JsonNode?)workspace).ToArray()),
-            ["total"] = workspaces.Length,
         }.ToJsonString();
 
-    /// <summary>
-    /// Workspaces <c>w0001</c> to <c>w&lt;count&gt;</c> with ids of one minute, as the server lists them up to its
-    /// cap of 500.
-    /// </summary>
+    /// <summary>Workspaces <c>w0001</c> to <c>w&lt;count&gt;</c> with ids of one minute, for a list of more than one page.</summary>
     public static JsonObject[] Many(int count) =>
         Enumerable.Range(1, count)
             .Select(index => Workspace(
@@ -110,12 +106,12 @@ internal static partial class WorkspaceJson
                 string.Create(CultureInfo.InvariantCulture, $"Workspace {index}")))
             .ToArray();
 
-    /// <summary>Answers every <c>GET /api/v1/tenants</c>, with or without <c>includeDeleted</c>.</summary>
+    /// <summary>Answers every <c>GET /api/v1/tenants</c>, with or without <c>include_deleted</c>.</summary>
     public static void AnswerList(CliHarness cli, params JsonObject[] workspaces) =>
         cli.Answer(HttpMethod.Get, TenantsPath, HttpStatusCode.OK, List(workspaces));
 
     /// <summary>
-    /// Answers <c>GET /api/v1/tenants?includeDeleted=true</c> with one list and <c>GET /api/v1/tenants</c> with
+    /// Answers <c>GET /api/v1/tenants?include_deleted=true</c> with one list and <c>GET /api/v1/tenants</c> with
     /// another, as the server does.
     /// </summary>
     public static void AnswerLists(CliHarness cli, JsonObject[] withDeleted, JsonObject[] withoutDeleted) =>
@@ -143,9 +139,9 @@ internal static partial class WorkspaceJson
         cli.AnswerWith(method, path, _ => CliHarness.ProblemResponse(status, type, detail));
 
     /// <summary>Whether a request asked for the deleted workspaces too.</summary>
-    public static bool IncludesDeleted(Uri uri) => uri.Query.Contains("includeDeleted=true", StringComparison.Ordinal);
+    public static bool IncludesDeleted(Uri uri) => uri.Query.Contains("include_deleted=true", StringComparison.Ordinal);
 
-    /// <summary>The <c>GET /api/v1/tenants</c> requests, with or without <c>includeDeleted</c>.</summary>
+    /// <summary>The <c>GET /api/v1/tenants</c> requests, with or without <c>include_deleted</c>.</summary>
     public static List<CapturedRequest> ListRequests(CliHarness cli) => cli.RequestsTo(HttpMethod.Get, TenantsPath);
 
     /// <summary>The cells of a table line: the text between runs of two or more spaces.</summary>

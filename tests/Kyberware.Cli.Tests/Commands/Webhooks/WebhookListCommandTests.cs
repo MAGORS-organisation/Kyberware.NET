@@ -30,7 +30,7 @@ public sealed class WebhookListCommandTests
         Assert.Empty(cli.StderrLines);
         CapturedRequest request = Assert.Single(cli.Requests);
         Assert.Equal(WebhookFixtures.WebhooksPath, request.Uri.AbsolutePath);
-        Assert.Equal(string.Empty, request.Uri.Query);
+        Assert.Equal("?include_deleted=true&limit=200", request.Uri.Query);
         WebhookFixtures.AssertOnlyReads(cli);
         cli.AssertBearerOnEveryRequest();
         cli.AssertNoSecretLeaked();

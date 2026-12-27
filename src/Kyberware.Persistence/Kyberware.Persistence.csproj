@@ -44,4 +44,8 @@
     </PackageReference>
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyberware.UnitTests" />
+  </ItemGroup>
+
 </Project>

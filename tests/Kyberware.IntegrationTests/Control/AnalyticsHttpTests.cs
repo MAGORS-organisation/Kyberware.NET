@@ -153,6 +153,90 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
     }
 
     [RequiresDockerFact]
+    public async Task AWrongValue_OrAParameterThatTheReportDoesNotUse_IsRefusedByItsName()
+    {
+        // Before, each of these gave a report with zeros, for a different period or with a part of the rows, or an internal error.
+        Fixture fixture = await SeedAsync("analytics-strict");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach ((string query, string name) in new (string, string)[]
+        {
+            ("/clicks?platform=iphone", "platform"),
+            ("/clicks?country=SVK", "country"),
+            ("/clicks?grain=minute", "grain"),
+            ("/clicks?include_bots=1", "include_bots"),
+            ("/clicks?from=2026-02-01T00:00:00", "from"),
+            ("/clicks?to=0001-01-20T00:00:00Z", "to"),
+            ("/clicks?to=9999-12-31T23:59:59.9999999Z", "to"),
+            ("/clicks?to=9999-12-31T23:59:59.999999999Z", "to"),
+            ("/clicks?limit=5", "limit"),
+            ("/funnels?grain=day", "grain"),
+            ("/attribution-quality?country=SK", "country"),
+            ("/attribution-quality?include_bots=true", "include_bots"),
+            ("/breakdown?dimension=country&limit=0", "limit"),
+            ("/breakdown?dimension=country&limit=5001", "limit"),
+            ("/export?dimension=country", "dimension"),
+            ("/export?report=timeseries&limit=5", "limit"),
+            ("/export?report=breakdown&dimension=country&grain=day", "grain"),
+            ("/export?report=breakdown&dimension=country&limit=100001", "limit"),
+            ("/export?report=attribution_quality&country=SK", "country"),
+            ("/export?report=attribution_quality&include_bots=false", "include_bots"),
+            ("/stream?interval_seconds=1", "interval_seconds"),
+            ("/stream?intervalSeconds=5", "intervalSeconds"),
+        })
+        {
+            using HttpResponseMessage refused = await fixture.Key.GetAsync(client, Analytics + query, Ct);
+            string body = await refused.Content.ReadAsStringAsync(Ct);
+
+            Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, query + ": " + body);
+            using JsonDocument problem = JsonDocument.Parse(body);
+            Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+            Assert.Equal(name, Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        }
+
+        // The names of values ignore case, and an empty text is the same as an absent one.
+        _ = await SeedEventsAsync(fixture);
+        using HttpResponseMessage capital = await fixture.Key.GetAsync(client, Analytics + "/funnels?platform=IOS&country=", Ct);
+        using JsonDocument funnel = JsonDocument.Parse(await capital.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(1, funnel.RootElement.GetProperty("clicks").GetInt64());
+        using HttpResponseMessage empty = await fixture.Key.GetAsync(client, Analytics + "/export?report=attribution_quality&grain=&country=", Ct);
+        Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+
+        // The check and the framework read each form of a time that other languages write.
+        using HttpResponseMessage precise = await fixture.Key.GetAsync(
+            client, Analytics + "/funnels?from=2026-12-01T00:00:00.123456789Z&to=2026-12-24T18:00%2B01:00", Ct);
+        Assert.Equal(HttpStatusCode.OK, precise.StatusCode);
+    }
+
+    [RequiresDockerFact]
+    public async Task ABreakdownInAFile_HasAllRows_AlsoMoreThanTheReportCanHave()
+    {
+        Fixture fixture = await SeedAsync("analytics-many-rows");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            INSERT INTO click_events (occurred_at, tenant_id, link_id, click_id, decision, consent_mode)
+            SELECT now() - interval '1 hour', $1, 900000 + n, 'many-' || n, 'web', 'full' FROM generate_series(1, 5001) AS n
+            """,
+            [fixture.TenantId],
+            Ct);
+
+        using HttpResponseMessage file = await fixture.Key.GetAsync(client, Analytics + "/export?report=breakdown&dimension=link", Ct);
+        string[] lines = (await file.Content.ReadAsStringAsync(Ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+        // One line is the header. Before, a file without a limit had 500 rows, and no limit gave more than 5,000.
+        Assert.Equal(5002, lines.Length);
+
+        foreach ((string limit, int rows) in new[] { (string.Empty, 500), ("&limit=5000", 5000), ("&limit=1", 1) })
+        {
+            using HttpResponseMessage report = await fixture.Key.GetAsync(client, Analytics + "/breakdown?dimension=link" + limit, Ct);
+            using JsonDocument document = JsonDocument.Parse(await report.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(rows, document.RootElement.GetProperty("rows").GetArrayLength());
+        }
+    }
+
+    [RequiresDockerFact]
     public async Task Figures_AreTheCallersTenantsOnly_AViewerMayRead_AndNobodyElse()
     {
         Fixture fixture = await SeedAsync("analytics-scope");
@@ -227,7 +311,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
-        using HttpRequestMessage request = new(HttpMethod.Get, new Uri(Analytics + "/stream?intervalSeconds=2", UriKind.Relative));
+        using HttpRequestMessage request = new(HttpMethod.Get, new Uri(Analytics + "/stream?interval_seconds=2", UriKind.Relative));
         request.Headers.Add(KyberwareKeyAuthenticationOptions.ApiKeyHeader, fixture.Key.Token);
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
 

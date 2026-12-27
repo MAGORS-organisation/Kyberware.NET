@@ -21,8 +21,9 @@ namespace Kyberware.Cli.Commands.Webhooks;
 /// the webhook, so the failure then says how to find and remove it.
 /// </para>
 /// <para>
-/// Before the request the command reads the active webhooks, tolerating any failure, to name the old webhook on
-/// the same address (add the new one, then remove the old one) and the count in the quota message.
+/// Before the request the command reads the active webhooks to name the old webhook on the same address (add the new
+/// one, then remove the old one) and the count in the quota message. A failure of this read does not matter, except that
+/// a server that is too old for the CLI client ends the command.
 /// </para>
 /// </remarks>
 internal sealed class WebhookAddCommand
@@ -120,8 +121,8 @@ internal sealed class WebhookAddCommand
     }
 
     /// <summary>
-    /// Reads the active webhooks (<c>GET /api/v1/webhooks?onlyActive=true</c>). Any failure, a 403 included,
-    /// skips them with a <c>--verbose</c> line; only Ctrl+C ends the command, before anything was sent.
+    /// Reads the active webhooks (<c>GET /api/v1/webhooks</c>). A failure, a 403 included, skips them with a
+    /// <c>--verbose</c> line; only Ctrl+C and a server that is too old end the command, before anything was sent.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="api">The API client.</param>
@@ -132,17 +133,13 @@ internal sealed class WebhookAddCommand
         KyberwareApiClient api,
         CancellationToken cancellationToken)
     {
-        Dictionary<string, string?> query = new(StringComparer.Ordinal) { [WebhookApi.OnlyActive] = "true" };
         try
         {
-            IReadOnlyList<WebhookResponse> listed = await api.GetAsync<IReadOnlyList<WebhookResponse>>(
-                WebhookApi.Webhooks,
-                query,
-                cancellationToken,
-                retryOnRateLimit: true);
-            return [.. listed.Where(webhook => webhook.IsActive)];
+            ApiList<WebhookResponse> listed =
+                await api.GetListAsync<WebhookResponse>(WebhookApi.Webhooks, null, cancellationToken, retryOnRateLimit: true);
+            return [.. listed.Items.Where(webhook => webhook.IsActive)];
         }
-        catch (Exception ex) when (ex is KyberwareApiException or CliException)
+        catch (Exception ex) when (ex is KyberwareApiException or CliException { IsServerTooOld: false })
         {
             if (context.Verbose)
             {
@@ -190,7 +187,7 @@ internal sealed class WebhookAddCommand
             throw AccessDenied.ChangeWebhooks(ex);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 409
-            && string.Equals(ex.Problem?.Type, ProblemCodes.RateLimited, StringComparison.Ordinal))
+            && string.Equals(ex.Problem?.Type, ProblemCodes.QuotaExceeded, StringComparison.Ordinal))
         {
             throw QuotaReached(ex, active);
         }
@@ -217,7 +214,7 @@ internal sealed class WebhookAddCommand
     }
 
     /// <summary>
-    /// The failure for the server's quota of active webhooks (409 <c>rate-limited</c>), worded without the
+    /// The failure for the server's quota of active webhooks (409 <c>quota-exceeded</c>), worded without the
     /// server's detail, which speaks of tenants and subscriptions.
     /// </summary>
     /// <param name="exception">The refusal.</param>

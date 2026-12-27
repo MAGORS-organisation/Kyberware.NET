@@ -213,7 +213,7 @@ public sealed class KyberwareApiClientTests
         {
             HttpResponseMessage response = Json(
                 HttpStatusCode.Unauthorized,
-                """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Unauthorized","status":401,"traceId":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}""",
+                """{"type":"https://tools.ietf.org/html/rfc9110#section-15.5.2","title":"Unauthorized","status":401,"trace_id":"00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"}""",
                 "application/problem+json");
             response.Headers.WwwAuthenticate.Add(new AuthenticationHeaderValue("Bearer"));
             return response;
@@ -255,7 +255,7 @@ public sealed class KyberwareApiClientTests
         Assert.Equal(404, failure.StatusCode);
         ApiProblem? problem = failure.Problem;
         Assert.NotNull(problem);
-        Assert.Equal(ProblemTranslator.NotFound, problem.Type);
+        Assert.Equal(ProblemCodes.NotFound, problem.Type);
         Assert.Equal("There is no key with that identifier.", problem.Detail);
         Assert.Equal("t-404", problem.TraceId);
     }

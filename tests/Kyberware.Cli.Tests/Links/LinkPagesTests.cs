@@ -4,6 +4,7 @@ using Kyberware.Cli.Http;
 using Kyberware.Cli.Links;
 using Kyberware.Cli.Tests.Commands;
 using Kyberware.Cli.Tests.Http;
+using Kyberware.Domain.Contracts;
 
 namespace Kyberware.Cli.Tests.Links;
 
@@ -32,14 +33,14 @@ public sealed class LinkPagesTests
             IncludeQuarantined = true,
         };
 
-        List<LinkPage> pages = await ReadAllAsync(api, query, () => 50);
+        List<PagedResponse<LinkResponse>> pages = await ReadAllAsync(api, query, () => 50);
 
         Assert.Equal(2, pages.Count);
         Assert.Equal("cursor-2", pages[0].NextCursor);
         Assert.Equal("winter", Assert.Single(pages[1].Items).Slug);
         List<CapturedRequest> requests = cli.RequestsTo(HttpMethod.Get, "/api/v1/links");
-        string filters = "search=autumn%20sale&tags=q4%2Csale&domainId=" + LinkFixtures.DomainId + "&campaignId=" + LinkFixtures.TemplateId
-            + "&isActive=true&includeArchived=true&limit=50";
+        string filters = "search=autumn%20sale&tags=q4%2Csale&domain_id=" + LinkFixtures.DomainId + "&campaign_id=" + LinkFixtures.TemplateId
+            + "&is_active=true&include_quarantined=true&limit=50";
         Assert.Equal(filters, LinkTestSupport.Query(requests[0]));
         Assert.Equal(filters + "&cursor=cursor-2", LinkTestSupport.Query(requests[1]));
         cli.AssertBearerOnEveryRequest();
@@ -54,7 +55,7 @@ public sealed class LinkPagesTests
 
         await ReadAllAsync(api, new LinkQuery { IsActive = false }, () => 200);
 
-        Assert.Equal("isActive=false&limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, "/api/v1/links"))));
+        Assert.Equal("is_active=false&limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, "/api/v1/links"))));
     }
 
     [Fact]
@@ -69,7 +70,7 @@ public sealed class LinkPagesTests
             () => CliHarness.JsonResponse(HttpStatusCode.OK, LinkFixtures.Page(LinkFixtures.LinkObject())));
         (_, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
 
-        List<LinkPage> pages = await ReadAllAsync(api, new LinkQuery(), () => 1);
+        List<PagedResponse<LinkResponse>> pages = await ReadAllAsync(api, new LinkQuery(), () => 1);
 
         Assert.Equal(2, pages.Count);
         Assert.Empty(pages[1].Items);
@@ -77,7 +78,7 @@ public sealed class LinkPagesTests
     }
 
     [Fact]
-    public async Task The_page_size_is_asked_before_every_page_and_clamped()
+    public async Task The_links_still_wanted_are_asked_before_every_page_and_clamped_to_a_page()
     {
         using CliHarness cli = new();
         cli.AnswerSequence(
@@ -87,9 +88,9 @@ public sealed class LinkPagesTests
             () => CliHarness.JsonResponse(HttpStatusCode.OK, LinkFixtures.Page([LinkFixtures.LinkObject()], "cursor-3")),
             () => CliHarness.JsonResponse(HttpStatusCode.OK, LinkFixtures.Page(LinkFixtures.LinkObject())));
         (_, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
-        Queue<int> sizes = new([500, 7, 0]);
+        Queue<int> wanted = new([500, 7, 0]);
 
-        await ReadAllAsync(api, new LinkQuery(), sizes.Dequeue);
+        await ReadAllAsync(api, new LinkQuery(), wanted.Dequeue);
 
         string[] limits = cli.RequestsTo(HttpMethod.Get, "/api/v1/links")
             .Select(request => LinkTestSupport.Query(request).Split('&')[0])
@@ -104,7 +105,7 @@ public sealed class LinkPagesTests
         cli.Answer(HttpMethod.Get, "/api/v1/links", HttpStatusCode.OK, LinkFixtures.Page([LinkFixtures.LinkObject()], "cursor-2"));
         (_, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
 
-        await foreach (LinkPage page in LinkPages.ReadAsync(api, new LinkQuery(), () => 1, TestContext.Current.CancellationToken))
+        await foreach (PagedResponse<LinkResponse> page in LinkPages.ReadAsync(api, new LinkQuery(), () => 1, TestContext.Current.CancellationToken))
         {
             Assert.Single(page.Items);
             break;
@@ -124,7 +125,7 @@ public sealed class LinkPagesTests
             () => CliHarness.JsonResponse(HttpStatusCode.OK, LinkFixtures.Page(LinkFixtures.LinkObject())));
         (_, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
 
-        List<LinkPage> pages = await ReadAllAsync(api, new LinkQuery { Search = "autumn" }, () => 50);
+        List<PagedResponse<LinkResponse>> pages = await ReadAllAsync(api, new LinkQuery { Search = "autumn" }, () => 50);
 
         Assert.Single(pages);
         List<CapturedRequest> requests = cli.RequestsTo(HttpMethod.Get, "/api/v1/links");
@@ -133,10 +134,10 @@ public sealed class LinkPagesTests
         Assert.Equal(new[] { TimeSpan.FromSeconds(2) }, cli.Delays);
     }
 
-    private static async Task<List<LinkPage>> ReadAllAsync(KyberwareApiClient api, LinkQuery query, Func<int> pageSize)
+    private static async Task<List<PagedResponse<LinkResponse>>> ReadAllAsync(KyberwareApiClient api, LinkQuery query, Func<int> wanted)
     {
-        List<LinkPage> pages = [];
-        await foreach (LinkPage page in LinkPages.ReadAsync(api, query, pageSize, TestContext.Current.CancellationToken))
+        List<PagedResponse<LinkResponse>> pages = [];
+        await foreach (PagedResponse<LinkResponse> page in LinkPages.ReadAsync(api, query, wanted, TestContext.Current.CancellationToken))
         {
             pages.Add(page);
         }

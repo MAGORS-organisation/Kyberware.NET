@@ -248,7 +248,10 @@ public sealed partial class DapperLinkStore : ILinkStore
         return meta is null ? OgMeta.Empty : meta.MergeWith(OgMeta.Empty);
     }
 
-    /// <summary>Decodes the <c>utm</c> JSON document.</summary>
+    /// <summary>
+    /// Decodes the <c>utm</c> JSON document, without the parameters that have no value. The control plane stored such a
+    /// parameter until <c>1.0.0-a3</c>, and the SDKs for iOS and Android cannot read an answer that has it.
+    /// </summary>
     private static IReadOnlyDictionary<string, string> ReadUtm(DbDataReader reader, int ordinal)
     {
         if (reader.IsDBNull(ordinal))
@@ -259,7 +262,20 @@ public sealed partial class DapperLinkStore : ILinkStore
         Dictionary<string, string>? utm =
             JsonSerializer.Deserialize(reader.GetString(ordinal), KyberwareDomainJsonContext.Default.DictionaryStringString);
 
-        return utm is null || utm.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : utm;
+        if (utm is null)
+        {
+            return ReadOnlyDictionary<string, string>.Empty;
+        }
+
+        foreach (KeyValuePair<string, string> parameter in utm)
+        {
+            if (parameter.Value is null)
+            {
+                _ = utm.Remove(parameter.Key);
+            }
+        }
+
+        return utm.Count == 0 ? ReadOnlyDictionary<string, string>.Empty : utm;
     }
 
     /// <summary>Decodes the optional per-domain consent override.</summary>

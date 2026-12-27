@@ -7,14 +7,10 @@ namespace Kyberware.Cli.Links;
 
 /// <summary>
 /// Finds a link template by id or by name. A name is matched, trimmed and ignoring case, against the
-/// template list, which the server limits to the 200 newest templates; an older template can only be
-/// named by its id.
+/// template list.
 /// </summary>
 internal sealed class TemplateResolver
 {
-    /// <summary>How many templates the server lists at most.</summary>
-    public const int ListLimit = 200;
-
     /// <summary>The hint that names the list command.</summary>
     internal const string ListHint = "`kyberware links templates list` shows the templates.";
 
@@ -40,19 +36,18 @@ internal sealed class TemplateResolver
         _retryOnRateLimit = retryOnRateLimit;
     }
 
-    /// <summary>The templates, newest first, at most <see cref="ListLimit"/>; read once.</summary>
-    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <summary>The templates, newest first; read once.</summary>
+    /// <param name="cancellationToken">Cancels the requests.</param>
     /// <returns>The templates.</returns>
     public async Task<IReadOnlyList<LinkTemplateResponse>> ListAsync(CancellationToken cancellationToken)
     {
         if (_templates is null)
         {
-            PagedResponse<LinkTemplateResponse> page = await _api.GetAsync<PagedResponse<LinkTemplateResponse>>(
+            _templates = (await _api.GetListAsync<LinkTemplateResponse>(
                 LinkApi.Templates,
                 null,
                 cancellationToken,
-                _retryOnRateLimit);
-            _templates = page.Items;
+                retryOnRateLimit: _retryOnRateLimit)).Items;
         }
 
         return _templates;
@@ -82,7 +77,7 @@ internal sealed class TemplateResolver
             {
                 return await _api.GetAsync<LinkTemplateResponse>(LinkApi.Template(id), null, cancellationToken, _retryOnRateLimit);
             }
-            catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+            catch (KyberwareApiException ex) when (ex.IsNotFound)
             {
                 throw new CliException("There is no template with the id " + text + ".", ExitCodes.NotFound, ListHint, ex);
             }
@@ -100,10 +95,7 @@ internal sealed class TemplateResolver
 
         if (matches.Length == 0)
         {
-            string hint = templates.Count >= ListLimit
-                ? "The server lists only the 200 newest templates, so an older one needs its id; " + ListHint
-                : ListHint;
-            throw new CliException("There is no template named \"" + text + "\".", ExitCodes.NotFound, hint);
+            throw new CliException("There is no template named \"" + text + "\".", ExitCodes.NotFound, ListHint);
         }
 
         throw new CliException(

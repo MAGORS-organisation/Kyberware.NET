@@ -13,7 +13,7 @@ namespace Kyberware.IntegrationTests.Control;
 
 /// <summary>
 /// The SDK routes store an installation only under an identifier that
-/// <c>DELETE /api/v1/privacy/installs/{installId}</c> can erase.
+/// <c>DELETE /api/v1/privacy/installs/{install_id}</c> can erase.
 /// </summary>
 /// <remarks>
 /// There, the identifier is a part of the URL path, and the web server decides what arrives of it. So these tests use Kestrel

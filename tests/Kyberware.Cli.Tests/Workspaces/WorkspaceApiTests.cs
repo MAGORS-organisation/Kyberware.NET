@@ -17,9 +17,5 @@ public sealed class WorkspaceApiTests
     }
 
     [Fact]
-    public void The_list_query_and_cap_are_the_server_s()
-    {
-        Assert.Equal("includeDeleted", WorkspaceApi.IncludeDeleted);
-        Assert.Equal(500, WorkspaceApi.ListLimit);
-    }
+    public void The_list_query_is_the_server_s() => Assert.Equal("include_deleted", WorkspaceApi.IncludeDeleted);
 }

@@ -21,7 +21,7 @@ public sealed class LinkListTests
         int exit = await cli.RunAsync("links", "list");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("includeArchived=true&limit=50", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
+        Assert.Equal("include_quarantined=true&limit=50", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
         string[] lines = cli.StdoutLines;
         Assert.Equal(4, lines.Length);
         Assert.Equal(["Link", "Title", "Routing", "Status", "Updated"], Cells(lines[0]));
@@ -115,7 +115,7 @@ public sealed class LinkListTests
         int exit = await cli.RunAsync("links", "list", "--limit", "2", "--output", format);
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("includeArchived=true&limit=2", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
+        Assert.Equal("include_quarantined=true&limit=2", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
         Assert.Equal(["! Showing the first 2 links. Add --all or a larger --limit to see more."], cli.StderrLines);
         if (format == "table")
         {
@@ -141,7 +141,7 @@ public sealed class LinkListTests
         int exit = await cli.RunAsync("links", "list", "--status", "active", "--limit", "1");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("isActive=true&limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
+        Assert.Equal("is_active=true&limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
         Assert.Equal(["! Showing the first link. Add --all or a larger --limit to see more."], cli.StderrLines);
         Assert.Equal(3, cli.StdoutLines.Length);
         Assert.Equal("go.example.com/autumn", Cells(cli.StdoutLines[1])[0]);
@@ -164,8 +164,8 @@ public sealed class LinkListTests
         Assert.Equal(ExitCodes.Success, exit);
         List<CapturedRequest> requests = cli.RequestsTo(HttpMethod.Get, LinksPath);
         Assert.Equal(2, requests.Count);
-        Assert.Equal("tags=q4&includeArchived=true&limit=200", LinkTestSupport.Query(requests[0]));
-        Assert.Equal("tags=q4&includeArchived=true&limit=200&cursor=cursor-2", LinkTestSupport.Query(requests[1]));
+        Assert.Equal("tags=q4&include_quarantined=true&limit=200", LinkTestSupport.Query(requests[0]));
+        Assert.Equal("tags=q4&include_quarantined=true&limit=200&cursor=cursor-2", LinkTestSupport.Query(requests[1]));
         Assert.Equal("· 2 links · details: kyberware links get autumn · for scripts: --json", cli.StdoutLines[^1]);
         Assert.Empty(cli.StderrLines);
     }
@@ -187,8 +187,8 @@ public sealed class LinkListTests
         Assert.Equal(ExitCodes.Success, exit);
         List<CapturedRequest> requests = cli.RequestsTo(HttpMethod.Get, LinksPath);
         Assert.Equal(2, requests.Count);
-        Assert.Equal("includeArchived=true&limit=200", LinkTestSupport.Query(requests[0]));
-        Assert.Equal("includeArchived=true&limit=50&cursor=cursor-2", LinkTestSupport.Query(requests[1]));
+        Assert.Equal("include_quarantined=true&limit=200", LinkTestSupport.Query(requests[0]));
+        Assert.Equal("include_quarantined=true&limit=50&cursor=cursor-2", LinkTestSupport.Query(requests[1]));
         Assert.Equal(250, JsonNode.Parse(cli.Stdout)!.AsArray().Count);
         Assert.Equal(["! Showing the first 250 links. Add --all or a larger --limit to see more."], cli.StderrLines);
     }
@@ -235,8 +235,8 @@ public sealed class LinkListTests
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(
-            "search=sale&tags=q4%2Cblack-friday&domainId=" + LinkFixtures.DomainId + "&campaignId=" + LinkFixtures.TemplateId
-                + "&includeArchived=true&limit=50",
+            "search=sale&tags=q4%2Cblack-friday&domain_id=" + LinkFixtures.DomainId + "&campaign_id=" + LinkFixtures.TemplateId
+                + "&include_quarantined=true&limit=50",
             LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
         Assert.Equal(["· No links match."], cli.StdoutLines);
     }
@@ -255,11 +255,11 @@ public sealed class LinkListTests
     }
 
     [Theory]
-    [InlineData("active", "isActive=true&limit=200", "autumn")]
-    [InlineData("scheduled", "isActive=true&limit=200", "later")]
-    [InlineData("expired", "isActive=true&limit=200", "over")]
-    [InlineData("archived", "isActive=false&limit=200", "winter")]
-    [InlineData("QUARANTINED", "includeArchived=true&limit=200", "held")]
+    [InlineData("active", "is_active=true&limit=200", "autumn")]
+    [InlineData("scheduled", "is_active=true&limit=200", "later")]
+    [InlineData("expired", "is_active=true&limit=200", "over")]
+    [InlineData("archived", "is_active=false&limit=200", "winter")]
+    [InlineData("QUARANTINED", "include_quarantined=true&limit=200", "held")]
     public async Task A_status_is_asked_from_the_server_and_checked_on_every_link(string status, string query, string listed)
     {
         using CliHarness cli = new();
@@ -301,7 +301,7 @@ public sealed class LinkListTests
         int exit = await cli.RunAsync("links", "list", "--search", "a_b", "--json");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("search=a_b&includeArchived=true&limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
+        Assert.Equal("search=a_b&include_quarantined=true&limit=200", LinkTestSupport.Query(Assert.Single(cli.RequestsTo(HttpMethod.Get, LinksPath))));
         JsonArray links = JsonNode.Parse(cli.Stdout)!.AsArray();
         Assert.Equal(new[] { "a_b" }, links.Select(link => link!["slug"]!.GetValue<string>()).ToArray());
     }

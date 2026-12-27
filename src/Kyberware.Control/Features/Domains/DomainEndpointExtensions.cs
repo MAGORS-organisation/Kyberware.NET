@@ -27,6 +27,7 @@ public static class DomainEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListDomains")
             .WithSummary("Lists the hosts this tenant serves links from.")
+            .WithPaging(DomainRepository.Order)
             .Produces<PagedResponse<DomainResponse>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
@@ -117,6 +118,7 @@ public static class DomainEndpointExtensions
             .WithDescription(
                 "Association file problems are usually intermittent, so the useful question is since "
                 + "when rather than right now.")
+            .WithPaging(DomainRepository.VerificationOrder)
             .Produces<PagedResponse<DomainVerificationRecord>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);

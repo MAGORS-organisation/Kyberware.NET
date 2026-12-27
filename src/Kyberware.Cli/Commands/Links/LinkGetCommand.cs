@@ -106,7 +106,7 @@ internal sealed class LinkGetCommand
             LinkTemplateResponse template = await api.GetAsync<LinkTemplateResponse>(LinkApi.Template(id), null, cancellationToken);
             return template.Name + " (" + text + ")";
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             return text + " (deleted)";
         }

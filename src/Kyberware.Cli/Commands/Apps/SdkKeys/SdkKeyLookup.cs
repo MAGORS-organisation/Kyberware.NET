@@ -115,17 +115,17 @@ internal sealed class SdkKeyLookup
                 "Name the key by its prefix; `" + listCommand + "` shows the prefixes.");
         }
 
-        PagedResponse<SdkKeyResponse> page;
+        IReadOnlyList<SdkKeyResponse> keys;
         try
         {
-            page = await api.GetAsync<PagedResponse<SdkKeyResponse>>(AppApi.SdkKeys(app.Id), null, cancellationToken);
+            keys = (await api.GetListAsync<SdkKeyResponse>(AppApi.SdkKeys(app.Id), null, cancellationToken)).Items;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {
             throw AccessDenied.ChangeApps(ex);
         }
 
-        return Find(page.Items, Text)
+        return Find(keys, Text)
             ?? throw new CliException(
                 "App " + appReference + " has no SDK key " + TerminalText.Reveal(ApiKeyShape.RedactKeys(Text)) + ".",
                 ExitCodes.NotFound,

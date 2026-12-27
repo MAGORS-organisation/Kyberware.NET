@@ -26,12 +26,14 @@ public static class ManageDomains
     private const string UniqueViolation = "23505";
 
     /// <summary>Lists the tenant's domains.</summary>
+    /// <param name="page">Which page.</param>
     /// <param name="domains">Domain storage.</param>
     /// <param name="ownership">DNS TXT challenge generator.</param>
     /// <param name="controlOptions">Control-plane options.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The domains, ordered by host.</returns>
     public static async Task<IResult> ListAsync(
+        [AsParameters] PageQuery page,
         DomainRepository domains,
         DomainOwnershipVerifier ownership,
         IOptions<KyberwareControlOptions> controlOptions,
@@ -42,19 +44,9 @@ public static class ManageDomains
         ArgumentNullException.ThrowIfNull(controlOptions);
 
         bool includeTxt = controlOptions.Value.RequireDomainOwnershipVerification;
-        IReadOnlyList<LinkDomain> rows = await domains.ListAsync(cancellationToken);
-        List<DomainResponse> items = new(rows.Count);
+        PagedResponse<LinkDomain> rows = await domains.ListAsync(page.Request, cancellationToken);
 
-        foreach (LinkDomain row in rows)
-        {
-            items.Add(Project(row, includeTxt ? ownership : null));
-        }
-
-        return TypedResults.Ok(new PagedResponse<DomainResponse>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+        return TypedResults.Ok(rows.Map(row => Project(row, includeTxt ? ownership : null)));
     }
 
     /// <summary>Reads one domain.</summary>

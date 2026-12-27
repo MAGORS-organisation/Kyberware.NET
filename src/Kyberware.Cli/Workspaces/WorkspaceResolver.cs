@@ -9,7 +9,7 @@ namespace Kyberware.Cli.Workspaces;
 /// <summary>
 /// Finds the workspace a <c>&lt;workspace&gt;</c> argument names and reads the workspace lists of the
 /// server: a whole id directly (<c>GET /api/v1/tenants/{id}</c>), anything else in the list with the deleted
-/// workspaces (<c>GET /api/v1/tenants?includeDeleted=true</c>, read once): the folded slug first, then the
+/// workspaces (<c>GET /api/v1/tenants?include_deleted=true</c>, read once): the folded slug first, then the
 /// short form of an id (its last hex digits).
 /// </summary>
 /// <remarks>
@@ -73,7 +73,7 @@ internal sealed class WorkspaceResolver
             {
                 throw _forbidden(ex);
             }
-            catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+            catch (KyberwareApiException ex) when (ex.IsNotFound)
             {
                 throw WorkspaceProblems.NotFoundById(id, ex);
             }
@@ -107,15 +107,12 @@ internal sealed class WorkspaceResolver
             }
         }
 
-        throw WorkspaceProblems.NotFound(text, listAtCap: all.Count >= WorkspaceApi.ListLimit);
+        throw WorkspaceProblems.NotFound(text);
     }
 
-    /// <summary>
-    /// The workspaces of the server, oldest first, at most <see cref="WorkspaceApi.ListLimit"/>; read once per
-    /// kind of list.
-    /// </summary>
-    /// <param name="includeDeleted">Whether deleted workspaces are listed too (<c>includeDeleted=true</c>).</param>
-    /// <param name="cancellationToken">Cancels the request.</param>
+    /// <summary>The workspaces of the server, oldest first; read once per kind of list.</summary>
+    /// <param name="includeDeleted">Whether deleted workspaces are listed too (<c>include_deleted=true</c>).</param>
+    /// <param name="cancellationToken">Cancels the requests.</param>
     /// <returns>The workspaces as the server lists them.</returns>
     /// <exception cref="CliException">The server refused the list (the forbidden factory's failure), or could not be reached.</exception>
     /// <exception cref="KyberwareApiException">The server failed the list for another reason.</exception>
@@ -129,23 +126,22 @@ internal sealed class WorkspaceResolver
         Dictionary<string, string?>? query = includeDeleted
             ? new Dictionary<string, string?>(StringComparer.Ordinal) { [WorkspaceApi.IncludeDeleted] = "true" }
             : null;
-        PagedResponse<TenantResponse> page;
+        IReadOnlyList<TenantResponse> workspaces;
         try
         {
-            page = await _api.GetAsync<PagedResponse<TenantResponse>>(
+            workspaces = (await _api.GetListAsync<TenantResponse>(
                 WorkspaceApi.Tenants,
                 query,
                 cancellationToken,
-                retryOnRateLimit: true);
+                retryOnRateLimit: true)).Items;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {
             throw _forbidden(ex);
         }
 
-        IReadOnlyList<TenantResponse> items = page.Items ?? [];
-        _lists[includeDeleted] = items;
-        return items;
+        _lists[includeDeleted] = workspaces;
+        return workspaces;
     }
 
     /// <summary>Reads the workspace of the credential in use (<c>GET /api/v1/tenants/me</c>).</summary>
@@ -169,7 +165,7 @@ internal sealed class WorkspaceResolver
         {
             throw AccessDenied.ReadWorkspace(ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw WorkspaceProblems.OwnGone(ex);
         }

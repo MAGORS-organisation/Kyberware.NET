@@ -82,10 +82,10 @@ public sealed class KyberwareInstanceOperatorHandler : AuthorizationHandler<Kybe
         {
             using IServiceScope scope = _scopeFactory.CreateScope();
             TenantRepository tenants = scope.ServiceProvider.GetRequiredService<TenantRepository>();
-            IReadOnlyList<Tenant> existing = await tenants.ListAsync(
+            IReadOnlyList<Tenant> existing = (await tenants.ListAsync(
                 includeDeleted: false,
-                limit: 2,
-                CancellationToken.None);
+                new PageRequest(2),
+                CancellationToken.None)).Items;
 
             if (existing.Count == 0 || (existing.Count == 1 && existing[0].Id == caller.TenantId))
             {

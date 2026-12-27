@@ -28,7 +28,7 @@ internal static class StatsBreakdownCommand
     public const int DefaultLimit = 10;
 
     /// <summary>The most rows <c>--limit</c> may show.</summary>
-    public const int MaxLimit = 5000;
+    public const int MaxLimit = AnalyticsLimits.MaxBreakdownRows;
 
     /// <summary>Builds <c>kyberware stats breakdown</c>.</summary>
     /// <param name="services">The services the command runs with.</param>

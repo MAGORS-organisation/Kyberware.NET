@@ -4,7 +4,7 @@ namespace Kyberware.Domain.Primitives;
 
 /// <summary>
 /// The one rule for an <c>install_id</c>: the SDK routes store an installation only under an identifier that
-/// <c>DELETE /api/v1/privacy/installs/{installId}</c> can erase.
+/// <c>DELETE /api/v1/privacy/installs/{install_id}</c> can erase.
 /// </summary>
 /// <remarks>
 /// The erasure route reads the identifier from the URL path. There, the router decodes each escape but <c>%2F</c>, so an

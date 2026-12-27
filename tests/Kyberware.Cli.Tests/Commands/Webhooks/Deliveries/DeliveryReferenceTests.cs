@@ -93,16 +93,17 @@ public sealed class DeliveryReferenceTests
     }
 
     [Fact]
-    public async Task A_short_form_matches_among_the_newest_100()
+    public async Task A_short_form_matches_among_the_newest_1000()
     {
         using CliHarness cli = new();
-        DeliveryLookup lookup = await LookupAsync(cli, WebhookFixtures.Retrying(), WebhookFixtures.GivenUp());
+        DeliveryLookup lookup = await LookupAsync(cli, [.. Newer(999), WebhookFixtures.GivenUp()]);
 
         (Guid id, WebhookDeliveryResponse? listed) = await ResolveAsync(lookup, WebhookFixtures.GivenUpShort);
 
         Assert.Equal(Guid.Parse(WebhookFixtures.GivenUpId), id);
         Assert.NotNull(listed);
-        Assert.Equal("?limit=100", Assert.Single(cli.Requests).Uri.Query);
+        Assert.Equal(5, cli.Requests.Count);
+        Assert.All(cli.Requests, request => Assert.Equal("200", WebhookFixtures.Query(request)["limit"]));
     }
 
     [Fact]
@@ -128,7 +129,20 @@ public sealed class DeliveryReferenceTests
 
         Assert.Equal(ExitCodes.NotFound, ex.ExitCode);
         Assert.Equal("None of the newest 2 deliveries has an id that ends with 9f3a4b06.", ex.Message);
-        Assert.Equal("Name it by its whole id: the CLI reads only the newest 100 deliveries.", ex.Hint);
+        Assert.Equal("`kyberware webhooks deliveries list --all --json` shows the whole ids.", ex.Hint);
+    }
+
+    [Fact]
+    public async Task A_short_form_of_an_older_delivery_needs_its_whole_id()
+    {
+        using CliHarness cli = new();
+        DeliveryLookup lookup = await LookupAsync(cli, [.. Newer(1000), WebhookFixtures.GivenUp()]);
+
+        CliException ex = await FailAsync(lookup, WebhookFixtures.GivenUpShort);
+
+        Assert.Equal(ExitCodes.NotFound, ex.ExitCode);
+        Assert.Equal("None of the newest 1,000 deliveries has an id that ends with 9f3a4b06.", ex.Message);
+        Assert.Equal("Name it by its whole id: the CLI reads only the newest 1,000 deliveries.", ex.Hint);
     }
 
     [Fact]
@@ -147,10 +161,13 @@ public sealed class DeliveryReferenceTests
         Assert.Equal("Name the delivery by its whole id.", ex.Hint);
     }
 
+    private static IEnumerable<JsonObject> Newer(int count) =>
+        Enumerable.Range(1, count).Select(number => WebhookFixtures.Delivered(WebhookFixtures.NumberedDeliveryId(number)));
+
     private static async Task<DeliveryLookup> LookupAsync(CliHarness cli, params JsonObject[] deliveries)
     {
         await cli.SeedSignedInAsync();
-        cli.Answer(HttpMethod.Get, WebhookFixtures.DeliveriesPath, HttpStatusCode.OK, WorkspaceFixtures.Deliveries(deliveries));
+        cli.AnswerPages(WebhookFixtures.DeliveriesPath, deliveries);
         CliContext context = cli.CreateContext("webhooks", "deliveries", "list");
         ResolvedProfile profile = await context.ResolveProfileAsync(requireCredential: true, TestContext.Current.CancellationToken);
         return new DeliveryLookup(context.CreateApiClient(profile), AccessDenied.ChangeWebhooks);

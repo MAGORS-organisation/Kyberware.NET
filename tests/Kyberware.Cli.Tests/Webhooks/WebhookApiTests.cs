@@ -20,13 +20,12 @@ public sealed class WebhookApiTests
     }
 
     [Fact]
-    public void The_query_names_are_the_camel_case_names_of_the_server()
+    public void The_query_names_are_the_names_of_the_server()
     {
-        Assert.Equal("onlyActive", WebhookApi.OnlyActive);
-        Assert.Equal("subscriptionId", WebhookApi.SubscriptionId);
-        Assert.Equal("includePayload", WebhookApi.IncludePayload);
+        Assert.Equal("include_deleted", WebhookApi.IncludeDeleted);
+        Assert.Equal("subscription_id", WebhookApi.SubscriptionId);
+        Assert.Equal("include_payload", WebhookApi.IncludePayload);
         Assert.Equal("limit", WebhookApi.Limit);
-        Assert.Equal(100, WebhookApi.MaxDeliveries);
     }
 
     [Fact]

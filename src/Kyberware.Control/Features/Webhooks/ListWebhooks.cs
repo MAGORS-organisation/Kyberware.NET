@@ -1,9 +1,10 @@
+using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
 using Kyberware.Persistence.Repositories;
 
 using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Options;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Webhooks;
 
@@ -27,85 +28,67 @@ namespace Kyberware.Control.Features.Webhooks;
 /// </remarks>
 public static class ListWebhooks
 {
-    /// <summary>Lists the subscriptions of the tenant in scope.</summary>
-    /// <param name="onlyActive">Whether inactive subscriptions are hidden.</param>
+    /// <summary>Lists the tenant's webhook subscriptions.</summary>
+    /// <param name="includeDeleted">Whether the list also has the subscriptions that are not active: the removed ones, and the ones that were registered with <c>is_active</c> <c>false</c>.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="webhooks">Subscription storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the subscriptions, newest first.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="webhooks"/> is <see langword="null"/>.</exception>
     public static async Task<IResult> HandleAsync(
-        bool onlyActive,
+        [FromQuery(Name = "include_deleted")] bool? includeDeleted,
+        [AsParameters] PageQuery page,
         WebhookRepository webhooks,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(webhooks);
 
-        IReadOnlyList<WebhookSubscription> subscriptions =
-            await webhooks.ListSubscriptionsAsync(onlyActive, cancellationToken);
+        PagedResponse<WebhookSubscription> rows =
+            await webhooks.ListSubscriptionsAsync(includeDeleted ?? false, page.Request, cancellationToken);
 
-        List<WebhookResponse> response = new(subscriptions.Count);
-
-        foreach (WebhookSubscription subscription in subscriptions)
+        return TypedResults.Ok(rows.Map(static row => new WebhookResponse
         {
-            response.Add(new WebhookResponse
-            {
-                Id = subscription.Id,
-                Url = subscription.Url,
-                EventTypes = subscription.EventTypes,
-                IsActive = subscription.IsActive,
-                CreatedAt = subscription.CreatedAt,
-            });
-        }
-
-        return TypedResults.Json(response, WebhookJsonContext.Default.ListWebhookResponse);
+            Id = row.Id,
+            Url = row.Url,
+            EventTypes = row.EventTypes,
+            IsActive = row.IsActive,
+            CreatedAt = row.CreatedAt,
+        }));
     }
 
-    /// <summary>Lists recent delivery attempts of the tenant in scope.</summary>
-    /// <param name="subscriptionId">Restrict to one subscription, or <see langword="null"/>.</param>
-    /// <param name="limit">Maximum rows, bounded by configuration.</param>
-    /// <param name="includePayload">Whether the sent body is included.</param>
+    /// <summary>Lists recent delivery attempts.</summary>
+    /// <param name="subscriptionId">Only the deliveries of this subscription.</param>
+    /// <param name="includePayload">Whether each delivery has the body that was sent.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="webhooks">Delivery storage.</param>
-    /// <param name="options">Webhook options, for the page bound.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the deliveries, newest first.</returns>
-    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="webhooks"/> is <see langword="null"/>.</exception>
     public static async Task<IResult> HandleDeliveriesAsync(
-        Guid? subscriptionId,
-        int? limit,
-        bool includePayload,
+        [FromQuery(Name = "subscription_id")] Guid? subscriptionId,
+        [FromQuery(Name = "include_payload")] bool? includePayload,
+        [AsParameters] PageQuery page,
         WebhookRepository webhooks,
-        IOptionsMonitor<WebhookOptions> options,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(webhooks);
-        ArgumentNullException.ThrowIfNull(options);
 
-        int maximum = options.CurrentValue.MaxDeliveryPageSize;
-        int take = Math.Clamp(limit ?? maximum, 1, maximum);
+        PagedResponse<WebhookDelivery> rows =
+            await webhooks.ListDeliveriesAsync(subscriptionId, page.Request, cancellationToken);
 
-        IReadOnlyList<WebhookDelivery> deliveries =
-            await webhooks.ListDeliveriesAsync(subscriptionId, take, cancellationToken);
-
-        List<WebhookDeliveryResponse> response = new(deliveries.Count);
-
-        foreach (WebhookDelivery delivery in deliveries)
+        return TypedResults.Ok(rows.Map(row => new WebhookDeliveryResponse
         {
-            response.Add(new WebhookDeliveryResponse
-            {
-                Id = delivery.Id,
-                SubscriptionId = delivery.SubscriptionId,
-                EventType = delivery.EventType,
-                Status = delivery.Status,
-                Attempt = delivery.Attempt,
-                ResponseCode = delivery.ResponseCode,
-                LastError = delivery.LastError,
-                NextAttemptAt = delivery.NextAttemptAt,
-                CreatedAt = delivery.CreatedAt,
-                DeliveredAt = delivery.DeliveredAt,
-                Payload = includePayload ? delivery.Payload : null,
-            });
-        }
-
-        return TypedResults.Json(response, WebhookJsonContext.Default.ListWebhookDeliveryResponse);
+            Id = row.Id,
+            SubscriptionId = row.SubscriptionId,
+            EventType = row.EventType,
+            Status = row.Status,
+            Attempt = row.Attempt,
+            ResponseCode = row.ResponseCode,
+            LastError = row.LastError,
+            NextAttemptAt = row.NextAttemptAt,
+            CreatedAt = row.CreatedAt,
+            DeliveredAt = row.DeliveredAt,
+            Payload = includePayload == true ? row.Payload : null,
+        }));
     }
 }

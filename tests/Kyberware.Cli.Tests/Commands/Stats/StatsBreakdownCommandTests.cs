@@ -533,7 +533,7 @@ public sealed class StatsBreakdownCommandTests
         Assert.Equal(["Template", "Clicks", "Share", "Installs"], StatsTestSupport.Cells(cli.StdoutLines[3]));
         Assert.Equal("Autumn", StatsTestSupport.Cells(cli.StdoutLines[4])[0]);
         Assert.Equal("no template", StatsTestSupport.Cells(cli.StdoutLines[5])[0]);
-        Assert.Equal("GET " + StatsFixtures.TemplatesPath, StatsFixtures.RequestLines(cli)[^1]);
+        Assert.Equal("GET " + StatsFixtures.TemplatesPath + "?limit=200", StatsFixtures.RequestLines(cli)[^1]);
     }
 
     [Fact]

@@ -245,7 +245,15 @@ public sealed class LinkWriteService
 
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
+        if (request.TargetUrl is null)
+        {
+            // The member is required, so null is a mistake. An empty text says that the rules or the campaign have the target.
+            fieldErrors["target_url"] =
+                ["The value cannot be null. Send an empty text if the routing rules or the campaign have the target."];
+        }
+
         ValidateTags(tags, fieldErrors);
+        ControlJson.ValidateUtm(request.Utm, fieldErrors);
         ValidateWindow(request.StartsAt, request.ExpiresAt, fieldErrors);
         ValidateDeeplinkPath(deeplinkPath, "deeplink_path", fieldErrors);
 
@@ -266,6 +274,11 @@ public sealed class LinkWriteService
         IReadOnlyList<RoutingRule>? supplied = request.RoutingRules is { Count: > 0 }
             ? request.RoutingRules
             : template?.RoutingRules is { Count: > 0 } fromTemplate ? fromTemplate : null;
+
+        if (supplied is null && targetUrl.Length == 0)
+        {
+            return MissingTarget();
+        }
 
         LinkWriteOutcome? syntaxFailure = ValidateTargetSyntax(targetUrl);
 
@@ -423,6 +436,7 @@ public sealed class LinkWriteService
             ValidateTags(request.Tags, fieldErrors);
         }
 
+        ControlJson.ValidateUtm(request.Utm, fieldErrors);
         ValidateWindow(
             request.StartsAt ?? link.StartsAt,
             request.ExpiresAt ?? link.ExpiresAt,
@@ -639,6 +653,15 @@ public sealed class LinkWriteService
         ];
     }
 
+    /// <summary>The refusal of a link that has no URL at all, neither as its target nor in its rules.</summary>
+    private static LinkWriteOutcome MissingTarget() => LinkWriteOutcome.Failure(
+        LinkWriteError.Validation,
+        "A link needs a target.",
+        new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            ["target_url"] = ["An absolute http or https target URL is required."],
+        });
+
     /// <summary>Validates the rule set that will be stored.</summary>
     /// <param name="supplied">What the caller sent, so an omitted set is not blamed on them.</param>
     /// <param name="effective">The set that would be stored.</param>
@@ -828,13 +851,7 @@ public sealed class LinkWriteService
 
         if (candidates.Count == 0)
         {
-            return LinkWriteOutcome.Failure(
-                LinkWriteError.Validation,
-                "A link needs a target.",
-                new Dictionary<string, string[]>(StringComparer.Ordinal)
-                {
-                    ["target_url"] = ["An absolute http or https target URL is required."],
-                });
+            return MissingTarget();
         }
 
         foreach (KeyValuePair<string, string> candidate in candidates)

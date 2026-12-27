@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Kyberware.Domain.Contracts;
 
 /// <summary>
@@ -23,11 +25,13 @@ public sealed record LinkTemplateRequest
     public required string Name { get; init; }
 
     /// <summary>UTM parameters copied into links created from this template.</summary>
-    public IReadOnlyDictionary<string, string> Utm { get; init; } =
-        new Dictionary<string, string>(StringComparer.Ordinal);
+    [AllowNull]
+    public IReadOnlyDictionary<string, string> Utm { get; init => field = value ?? ReadOnlyDictionary<string, string>.Empty; } =
+        ReadOnlyDictionary<string, string>.Empty;
 
     /// <summary>Routing rules copied into a link that supplies none of its own.</summary>
-    public IReadOnlyList<RoutingRule> RoutingRules { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<RoutingRule> RoutingRules { get; init => field = value ?? []; } = [];
 
     /// <summary>Default web fallback target for links created from this template.</summary>
     public string? TargetUrl { get; init; }
@@ -39,7 +43,8 @@ public sealed record LinkTemplateRequest
     public OgMeta? Og { get; init; }
 
     /// <summary>Tags added to every link created from this template.</summary>
-    public IReadOnlyList<string> Tags { get; init; } = [];
+    [AllowNull]
+    public IReadOnlyList<string> Tags { get; init => field = value ?? []; } = [];
 }
 
 /// <summary>Representation of a link template.</summary>

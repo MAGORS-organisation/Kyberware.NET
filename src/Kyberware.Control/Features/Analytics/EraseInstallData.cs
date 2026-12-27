@@ -2,17 +2,19 @@ using System.Globalization;
 
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
 using Kyberware.Domain.Primitives;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Kyberware.Control.Features.Analytics;
 
 /// <summary>
-/// <c>DELETE /api/v1/privacy/installs/{installId}</c> — tenant-scoped GDPR Article 17 / DSAR
+/// <c>DELETE /api/v1/privacy/installs/{install_id}</c> — tenant-scoped GDPR Article 17 / DSAR
 /// erasure of end-user installation records.
 /// </summary>
 /// <remarks>
@@ -30,7 +32,7 @@ public static class EraseInstallData
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with erased counts per table, or 400 when the identifier is malformed.</returns>
     public static async Task<IResult> HandleAsync(
-        string installId,
+        [FromRoute(Name = "install_id")] string installId,
         HttpContext context,
         IPrivacyErasureStore store,
         IAuditLogWriter audit,
@@ -45,7 +47,7 @@ public static class EraseInstallData
         // is stored.
         if (!InstallIdentifier.IsUsable(installId, InstallIdentifier.MaxLength) || HasEncodedSlash(context))
         {
-            return KyberwareProblemResults.ValidationFailed(InstallIdentifier.Rule(InstallIdentifier.MaxLength));
+            return KyberwareProblem.Validation("install_id", InstallIdentifier.Rule(InstallIdentifier.MaxLength));
         }
 
         KyberwareCaller caller = context.RequireKyberwareCaller();

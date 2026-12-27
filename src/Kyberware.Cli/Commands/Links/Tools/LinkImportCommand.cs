@@ -14,7 +14,6 @@ using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Primitives;
 using Kyberware.Domain.Routing;
-using Kyberware.Domain.Serialization;
 
 namespace Kyberware.Cli.Commands.Links.Tools;
 
@@ -675,20 +674,9 @@ internal sealed class LinkImportCommand
                 continue;
             }
 
-            CreateLinkRequest? request;
-            try
+            if (!StrictLinkReader.TryRead(link, out CreateLinkRequest? request, out string? unreadable))
             {
-                request = link.Deserialize<CreateLinkRequest>(KyberwareJson.Default);
-            }
-            catch (JsonException ex)
-            {
-                row.MarkInvalid("The row is not a valid link: " + ex.Message);
-                continue;
-            }
-
-            if (request is null)
-            {
-                row.MarkInvalid(ImportReader.NotAnObjectMessage);
+                row.MarkInvalid(unreadable);
                 continue;
             }
 
@@ -790,6 +778,11 @@ internal sealed class LinkImportCommand
         if (tags.Any(tag => string.IsNullOrWhiteSpace(tag) || tag.Trim().Length > MaxTagLength))
         {
             return string.Create(CultureInfo.InvariantCulture, $"A tag must be between 1 and {MaxTagLength} characters.");
+        }
+
+        if (request.Utm.FirstOrDefault(parameter => parameter.Value is null).Key is { } withoutValue)
+        {
+            return "The UTM parameter \"" + withoutValue + "\" has no value. Leave it out.";
         }
 
         if (request.StartsAt is DateTimeOffset startsAt && request.ExpiresAt is DateTimeOffset expiresAt && expiresAt <= startsAt)

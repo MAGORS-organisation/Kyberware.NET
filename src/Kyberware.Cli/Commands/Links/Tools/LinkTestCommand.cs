@@ -435,8 +435,8 @@ internal sealed class LinkTestCommand
     }
 
     /// <summary>
-    /// Builds the request: the preset's values, then the options given, each checked first because the
-    /// server silently treats a value it does not know as unknown.
+    /// Builds the request: the preset's values, then the options given, each checked first, so that the message about a
+    /// wrong value names the option. The server also reads a version without a number as an unknown version.
     /// </summary>
     /// <param name="context">The context of the invocation, for the time zone of <c>--at</c>.</param>
     /// <param name="parse">The parsed command line.</param>

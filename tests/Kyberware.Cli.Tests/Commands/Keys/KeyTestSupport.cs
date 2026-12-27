@@ -13,8 +13,11 @@ internal static class KeyTestSupport
     /// <summary>The path of the key list and of key creation.</summary>
     public const string KeysPath = WorkspaceFixtures.ApiKeysPath;
 
+    /// <summary>The query of a key list without revoked keys.</summary>
+    public const string ListQuery = "?limit=200";
+
     /// <summary>The query of a key list with revoked keys.</summary>
-    public const string IncludeRevokedQuery = "?includeRevoked=true";
+    public const string IncludeRevokedQuery = "?include_revoked=true&limit=200";
 
     /// <summary>The hint of every refusal.</summary>
     public const string WhoamiHint = "  `kyberware whoami` shows the key in use.";

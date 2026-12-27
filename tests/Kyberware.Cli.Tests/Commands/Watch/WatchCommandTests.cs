@@ -258,7 +258,7 @@ public sealed partial class WatchCommandTests
             ],
             cli.Requests.Select(request => request.Method.Method + " " + request.Uri.AbsolutePath).ToArray());
         Assert.Equal(
-            ["from=2026-12-01T11:59:00Z", "intervalSeconds=5"],
+            ["from=2026-12-01T11:59:00Z", "interval_seconds=5"],
             WatchTestData.QueryPairs(cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath)[0].Uri));
         Assert.Equal("text/event-stream", cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath)[0].Headers["Accept"]);
         StatusTestSupport.AssertReadsOnly(cli);
@@ -335,7 +335,7 @@ public sealed partial class WatchCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(LinksPath, cli.Requests[0].Uri.AbsolutePath);
         Assert.Equal(
-            ["from=2026-12-01T11:45:00Z", "intervalSeconds=5", "link_id=" + LinkFixtures.LinkId],
+            ["from=2026-12-01T11:45:00Z", "interval_seconds=5", "link_id=" + LinkFixtures.LinkId],
             WatchTestData.QueryPairs(cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath)[0].Uri));
         ScreenBuffer screen = ScreenBuffer.Play(cli.Stdout);
         Assert.Equal(Line("Last 15 minutes · link go.example.com/autumn · bots excluded"), screen.Lines[1]);
@@ -434,8 +434,8 @@ public sealed partial class WatchCommandTests
         Assert.NotNull(duringSession);
         Assert.Contains("GET /api/v1/analytics/stream", duringSession, StringComparison.Ordinal);
         Assert.DoesNotContain("GET /api/v1/webhooks", duringSession, StringComparison.Ordinal);
-        Assert.Contains(cli.StderrLines, line => line.StartsWith("GET /api/v1/webhooks →", StringComparison.Ordinal));
-        Assert.Contains(cli.StderrLines, line => line.StartsWith("GET /api/v1/domains →", StringComparison.Ordinal));
+        Assert.Contains(cli.StderrLines, line => line.StartsWith("GET /api/v1/webhooks?include_deleted=true&limit=200 →", StringComparison.Ordinal));
+        Assert.Contains(cli.StderrLines, line => line.StartsWith("GET /api/v1/domains?limit=200 →", StringComparison.Ordinal));
         Assert.DoesNotContain("GET /api/v1", cli.Stdout, StringComparison.Ordinal);
     }
 
@@ -602,6 +602,31 @@ public sealed partial class WatchCommandTests
         Assert.Equal(ExitCodes.ServerError, exit);
         Assert.StartsWith("✗ Cannot reach the Kyberware server", cli.StderrLines[0], StringComparison.Ordinal);
         Assert.Empty(cli.Stdout);
+    }
+
+    [Fact]
+    public async Task A_server_that_is_too_old_ends_the_command_with_exit_1()
+    {
+        using CliHarness cli = Terminal();
+        await cli.SeedSignedInAsync();
+        AnswerWorkspace(cli);
+        cli.AnswerWith(HttpMethod.Get, WatchTestData.StreamPath, _ =>
+        {
+            cli.ServerNamesItsApi = false;
+            return CliHarness.EventStreamResponse(Events(), keepOpen: true);
+        });
+
+        int exit = await cli.RunAsync("watch");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal(
+            [
+                "✗ This server is too old for this CLI client.",
+                "  The server must have version 1.0.0-b1 or later. Update it first, or install the CLI client of the server's release.",
+            ],
+            cli.StderrLines);
+        Assert.Empty(cli.Stdout);
+        Assert.Single(cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath));
     }
 
     [Fact]
@@ -825,7 +850,7 @@ public sealed partial class WatchCommandTests
 
         Assert.Equal(ExitCodes.Cancelled, exit);
         Assert.Equal(
-            ["country=SK", "from=2026-12-01T11:00:00Z", "include_bots=true", "intervalSeconds=30", "platform=bot"],
+            ["country=SK", "from=2026-12-01T11:00:00Z", "include_bots=true", "interval_seconds=30", "platform=bot"],
             WatchTestData.QueryPairs(cli.RequestsTo(HttpMethod.Get, WatchTestData.StreamPath)[0].Uri));
     }
 

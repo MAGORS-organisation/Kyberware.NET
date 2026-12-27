@@ -7,6 +7,7 @@ using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 
 namespace Kyberware.Control.Features.Abuse;
@@ -44,7 +45,7 @@ public static class TriageAbuseReport
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>204 when the decision was recorded, 404 when the report does not exist.</returns>
     public static async Task<IResult> HandleAsync(
-        Guid reportId,
+        [FromRoute(Name = "report_id")] Guid reportId,
         TriageDecisionRequest request,
         ClaimsPrincipal user,
         AbuseRepository reports,

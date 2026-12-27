@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Net;
 
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace Kyberware.Control.Features.Attribution;
 
@@ -20,9 +20,8 @@ namespace Kyberware.Control.Features.Attribution;
 /// validation failure means the integration is wrong and retrying will not help.
 /// </para>
 /// <para>
-/// The documents are written through <see cref="IProblemDetailsService"/> so that whatever the host
-/// configured — a trace identifier, an instance URI, a customisation callback — applies to these
-/// responses too.
+/// <see cref="KyberwareProblem"/> writes the documents, so they have the same members as each other
+/// failure, for example the trace identifier.
 /// </para>
 /// </remarks>
 public static class AttributionProblem
@@ -96,7 +95,7 @@ public static class AttributionProblem
     /// <returns>A 413 problem document.</returns>
     public static IResult PayloadTooLarge(int maximumBytes) => new ProblemResult(
         HttpStatusCode.RequestEntityTooLarge,
-        ProblemCodes.ValidationFailed,
+        ProblemCodes.PayloadTooLarge,
         "Payload too large",
         string.Create(
             CultureInfo.InvariantCulture,
@@ -112,7 +111,7 @@ public static class AttributionProblem
         detail);
 
     /// <summary>
-    /// An <see cref="IResult"/> that renders itself through <see cref="IProblemDetailsService"/>.
+    /// An <see cref="IResult"/> that renders itself through <see cref="KyberwareProblem"/>.
     /// </summary>
     private sealed class ProblemResult : IResult
     {
@@ -138,7 +137,7 @@ public static class AttributionProblem
         /// <summary>Value of the <c>Retry-After</c> header, when the failure is a rate limit.</summary>
         internal TimeSpan? RetryAfter { get; init; }
 
-        public async Task ExecuteAsync(HttpContext httpContext)
+        public Task ExecuteAsync(HttpContext httpContext)
         {
             ArgumentNullException.ThrowIfNull(httpContext);
 
@@ -169,14 +168,7 @@ public static class AttributionProblem
                 problem.Extensions[extension.Key] = extension.Value;
             }
 
-            IProblemDetailsService service = httpContext.RequestServices
-                .GetRequiredService<IProblemDetailsService>();
-
-            await service.WriteAsync(new ProblemDetailsContext
-            {
-                HttpContext = httpContext,
-                ProblemDetails = problem,
-            });
+            return KyberwareProblem.WriteAsync(httpContext, problem);
         }
     }
 }

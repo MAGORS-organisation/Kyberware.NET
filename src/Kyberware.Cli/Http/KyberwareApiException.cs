@@ -67,6 +67,15 @@ internal sealed class KyberwareApiException : Exception
     /// <summary>The problem document of the answer, or <see langword="null"/> when the body held none.</summary>
     public ApiProblem? Problem { get; }
 
+    /// <summary>
+    /// Whether the server does not have the path of the request: a 404 with the <c>reason</c> <c>unknown_path</c>. The
+    /// server then runs a different version, and nothing is known about the object that the path names.
+    /// </summary>
+    public bool IsUnknownPath => StatusCode == 404 && Problem?.GetExtensionString("reason") == "unknown_path";
+
+    /// <summary>Whether the object that the request names does not exist: a 404 that is not <see cref="IsUnknownPath"/>.</summary>
+    public bool IsNotFound => StatusCode == 404 && !IsUnknownPath;
+
     /// <summary>The wait the <c>Retry-After</c> header asked for, or <see langword="null"/> when it was absent.</summary>
     public TimeSpan? RetryAfter { get; }
 

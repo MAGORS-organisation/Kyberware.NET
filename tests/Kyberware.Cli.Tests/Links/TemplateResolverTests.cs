@@ -73,24 +73,20 @@ public sealed class TemplateResolverTests
     }
 
     [Fact]
-    public async Task With_200_templates_listed_an_older_one_needs_its_id()
+    public async Task A_template_behind_200_newer_ones_is_found_by_its_name()
     {
         using CliHarness cli = new();
-        JsonObject[] templates = Enumerable.Range(1, TemplateResolver.ListLimit)
+        IEnumerable<JsonObject> newer = Enumerable.Range(1, 200)
             .Select(index => LinkFixtures.TemplateObject(
                 "Template " + index.ToString(CultureInfo.InvariantCulture),
-                "0193a7c2-0000-7000-8000-" + index.ToString("D12", CultureInfo.InvariantCulture)))
-            .ToArray();
-        cli.Answer(HttpMethod.Get, TemplatesPath, HttpStatusCode.OK, LinkFixtures.Templates(templates));
+                "0193a7c2-0000-7000-8000-" + index.ToString("D12", CultureInfo.InvariantCulture)));
+        cli.AnswerPages(TemplatesPath, [.. newer, LinkFixtures.TemplateObject()]);
         TemplateResolver resolver = await CreateAsync(cli);
 
-        CliException error = await Assert.ThrowsAsync<CliException>(
-            () => resolver.ResolveAsync("Autumn", TestContext.Current.CancellationToken));
+        LinkTemplateResponse template = await resolver.ResolveAsync("Autumn", TestContext.Current.CancellationToken);
 
-        Assert.Equal(ExitCodes.NotFound, error.ExitCode);
-        Assert.Equal(
-            "The server lists only the 200 newest templates, so an older one needs its id; `kyberware links templates list` shows the templates.",
-            error.Hint);
+        Assert.Equal(Guid.Parse(LinkFixtures.TemplateId), template.Id);
+        Assert.Equal(2, cli.RequestsTo(HttpMethod.Get, TemplatesPath).Count);
     }
 
     [Fact]

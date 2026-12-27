@@ -308,8 +308,8 @@ internal sealed class KeyCreateCommand
     }
 
     /// <summary>
-    /// The scopes sentence for a key created without <c>--scope</c>, from one more read of the key list
-    /// (a read, so without an idempotency key). Nothing about that read is an error: the key exists and
+    /// The scopes sentence for a key created without <c>--scope</c>, from the first page of the key list (newest first,
+    /// so the new key is on it; a read, so without an idempotency key). Nothing about that read is an error: the key exists and
     /// its secret still has to be shown, so any failure, Ctrl+C included, gives <see cref="ScopesUnknown"/>.
     /// </summary>
     /// <param name="api">The API client.</param>
@@ -318,10 +318,10 @@ internal sealed class KeyCreateCommand
     /// <returns>The sentence.</returns>
     private static async Task<string> ReadBackScopesAsync(KyberwareApiClient api, Guid id, CancellationToken cancellationToken)
     {
-        PagedResponse<ApiKeyResponse> page;
+        ApiList<ApiKeyResponse> newest;
         try
         {
-            page = await api.GetAsync<PagedResponse<ApiKeyResponse>>(ApiKeyApi.ApiKeys, null, cancellationToken);
+            newest = await api.GetListAsync<ApiKeyResponse>(ApiKeyApi.ApiKeys, null, cancellationToken, most: PageLimits.Max);
         }
         catch (KyberwareApiException)
         {
@@ -336,7 +336,7 @@ internal sealed class KeyCreateCommand
             return ScopesUnknown;
         }
 
-        ApiKeyResponse? key = page.Items.FirstOrDefault(item => item.Id == id);
+        ApiKeyResponse? key = newest.Items.FirstOrDefault(item => item.Id == id);
         return key is null ? ScopesUnknown : "Scopes: " + KeyColumns.Scopes(key.Scopes) + ".";
     }
 

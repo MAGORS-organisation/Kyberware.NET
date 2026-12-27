@@ -4,6 +4,7 @@ using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -37,13 +38,10 @@ public static class ManageTenants
     /// <summary>The refusal for a slug that a tenant has or had.</summary>
     private static IResult SlugTaken() =>
         KyberwareProblem.Conflict(
-            ProblemCodes.Base + "tenant-slug-taken",
+            ProblemCodes.TenantSlugTaken,
             "The tenant slug is already in use.",
             "Tenant slugs are unique across the instance and are never reused, because the audit "
             + "trail refers to them.");
-
-    /// <summary>Most tenants returned in one listing.</summary>
-    private const int ListLimit = 500;
 
     /// <summary>Reads the caller's own tenant.</summary>
     /// <param name="http">The request, for the authenticated caller.</param>
@@ -121,32 +119,23 @@ public static class ManageTenants
     }
 
     /// <summary>Lists every tenant on the instance.</summary>
-    /// <param name="includeDeleted">Whether deactivated tenants are listed too.</param>
+    /// <param name="includeDeleted">Whether deleted tenants are in the list too.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="tenants">Tenant storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The tenants, oldest first.</returns>
     public static async Task<IResult> ListAsync(
-        bool? includeDeleted,
+        [FromQuery(Name = "include_deleted")] bool? includeDeleted,
+        [AsParameters] PageQuery page,
         TenantRepository tenants,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tenants);
 
-        IReadOnlyList<Tenant> rows =
-            await tenants.ListAsync(includeDeleted ?? false, ListLimit, cancellationToken);
+        PagedResponse<Tenant> rows =
+            await tenants.ListAsync(includeDeleted ?? false, page.Request, cancellationToken);
 
-        List<TenantResponse> items = new(rows.Count);
-
-        foreach (Tenant row in rows)
-        {
-            items.Add(Project(row));
-        }
-
-        return TypedResults.Ok(new PagedResponse<TenantResponse>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+        return TypedResults.Ok(rows.Map(Project));
     }
 
     /// <summary>Reads one tenant.</summary>
@@ -213,7 +202,7 @@ public static class ManageTenants
             if (existingCount >= 1)
             {
                 return KyberwareProblem.Conflict(
-                    ProblemCodes.Base + "single-tenant-limit",
+                    ProblemCodes.SingleTenantLimit,
                     "This instance is restricted to a single tenant.",
                     "Single-tenant self-service mode allows only one active tenant. Configure "
                     + "Kyberware:Control:InstanceTenantId to operate a multi-tenant instance.");

@@ -31,6 +31,11 @@ JOB_FILES = {
 # Directories that no part of the CLI is built from.
 UNRELATED = {".github", "deploy", "docs", "sdk"}
 
+# Files of another project that the tests of the CLI contain, and that need no Mac. The tests compare each request of a
+# command with the OpenAPI document. This comparison is the same on each operating system, and each pull request makes it
+# on Linux and on Windows. A free Mac is rare on GitHub, so a change of the API alone does not ask for one.
+SAME_ON_EACH_SYSTEM = {"src/Kyberware.Control/openapi/kyberware-control.json"}
+
 
 def cli_projects(root: Path) -> set[str]:
     """Returns the directories of the CLI's test project and of every project it references, directly or not."""
@@ -50,6 +55,8 @@ def cli_projects(root: Path) -> set[str]:
 
 def affects_cli(path: str, projects: set[str]) -> bool:
     """Tells whether a change of one file can change what the macOS jobs see."""
+    if path in SAME_ON_EACH_SYSTEM:
+        return False
     parts = path.split("/")
     if len(parts) == 1:
         # Build settings, package versions, the SDK version, the licence in the archives. Not the documents.

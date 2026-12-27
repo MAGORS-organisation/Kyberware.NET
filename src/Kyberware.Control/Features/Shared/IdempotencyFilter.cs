@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 
 using Kyberware.Control.Infrastructure;
 
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing.Patterns;
 
 namespace Kyberware.Control.Features.Shared;
@@ -406,7 +407,7 @@ internal sealed class IdempotencyFilter : IEndpointFilter
     /// <param name="key">The key, when one was presented.</param>
     /// <param name="malformed">A problem document when the header is present but unusable.</param>
     /// <returns><see langword="true"/> when a usable key was presented.</returns>
-    private static bool TryReadKey(HttpRequest request, out string key, out IResult? malformed)
+    internal static bool TryReadKey(HttpRequest request, out string key, out IResult? malformed)
     {
         key = string.Empty;
         malformed = null;
@@ -418,18 +419,13 @@ internal sealed class IdempotencyFilter : IEndpointFilter
 
         string candidate = values.ToString().Trim();
 
-        if (candidate.Length == 0)
-        {
-            return false;
-        }
-
-        if (candidate.Length > MaxKeyLength)
+        if (candidate.Length is 0 or > MaxKeyLength)
         {
             malformed = KyberwareProblem.Validation(
                 HeaderName,
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"An idempotency key may be at most {MaxKeyLength} characters."));
+                    $"An idempotency key has 1 to {MaxKeyLength} characters."));
 
             return false;
         }
@@ -517,7 +513,9 @@ internal sealed class IdempotencyFilter : IEndpointFilter
                 return;
             }
 
-            httpContext.Response.ContentType = "application/json; charset=utf-8";
+            httpContext.Response.ContentType = _status < StatusCodes.Status400BadRequest
+                ? "application/json; charset=utf-8"
+                : KyberwareProblem.ContentType;
             await httpContext.Response.WriteAsync(_body, Encoding.UTF8, httpContext.RequestAborted);
         }
     }
@@ -607,14 +605,17 @@ internal sealed class IdempotencyBufferingMiddleware
 
         if (ShouldBuffer(context.Request))
         {
+            // The server counts a chunked body too, so that a body without a length gets the same answer. A route
+            // with a smaller limit keeps it.
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size
+                && size.MaxRequestBodySize is null or > MaxBufferedBodyBytes)
+            {
+                size.MaxRequestBodySize = MaxBufferedBodyBytes;
+            }
+
             if (context.Request.ContentLength is > MaxBufferedBodyBytes)
             {
-                await KyberwareProblem.Create(
-                        StatusCodes.Status413PayloadTooLarge,
-                        ProblemCodes.Base + "payload-too-large",
-                        "Payload Too Large",
-                        "The request body exceeds the maximum size permitted for an idempotent request.")
-                    .ExecuteAsync(context);
+                context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
                 return;
             }
 

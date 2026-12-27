@@ -44,14 +44,19 @@ internal sealed record AnalyticsFilter(
     /// <c>link_id</c>, <c>campaign_id</c>, <c>country</c>, <c>platform</c>, <c>include_bots</c>. Absent
     /// values are left out, and <c>include_bots</c> is sent only as <c>true</c>. The caller adds its own
     /// parameters, such as <c>grain</c>, <c>limit</c>, <c>dimension</c>, <c>report</c>, <c>format</c> or
-    /// <c>intervalSeconds</c>.
+    /// <c>interval_seconds</c>.
     /// </summary>
     /// <param name="window">
     /// The period, sent as <c>from</c> and <c>to</c> (<see cref="TimeWindow.Wire"/>); <see langword="null"/>
     /// for neither, as for the event stream, which takes <c>from</c> only.
     /// </param>
+    /// <param name="clicks">
+    /// Whether the report counts clicks. The attribution quality counts installs, which have no country, and bots only
+    /// click. Thus the server refuses <c>country</c> and <c>include_bots</c> there, and
+    /// <see langword="false"/> leaves them out.
+    /// </param>
     /// <returns>A new dictionary the caller may add to.</returns>
-    public Dictionary<string, string?> ToQuery(TimeWindow? window)
+    public Dictionary<string, string?> ToQuery(TimeWindow? window, bool clicks = true)
     {
         Dictionary<string, string?> query = new(StringComparer.Ordinal);
         if (window is not null)
@@ -70,7 +75,7 @@ internal sealed record AnalyticsFilter(
             query["campaign_id"] = campaign.ToString("D", CultureInfo.InvariantCulture);
         }
 
-        if (Country is not null)
+        if (Country is not null && clicks)
         {
             query["country"] = Country;
         }
@@ -80,7 +85,7 @@ internal sealed record AnalyticsFilter(
             query["platform"] = Platform;
         }
 
-        if (IncludeBots)
+        if (IncludeBots && clicks)
         {
             query["include_bots"] = "true";
         }

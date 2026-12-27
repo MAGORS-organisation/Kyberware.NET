@@ -17,6 +17,14 @@ namespace Kyberware.Persistence.Repositories;
 /// </remarks>
 public sealed class WebhookRepository : IWebhookReplayStore
 {
+    /// <summary>The order of the subscriptions: newest first.</summary>
+    public static readonly PageOrder<WebhookSubscription> Order =
+        PageOrder.Descending("webhooks", (WebhookSubscription s) => s.CreatedAt, s => s.Id);
+
+    /// <summary>The order of the deliveries: newest first.</summary>
+    public static readonly PageOrder<WebhookDelivery> DeliveryOrder =
+        PageOrder.Descending("webhook-deliveries", (WebhookDelivery d) => d.CreatedAt, d => d.Id);
+
     /// <summary>Delivery state of a row waiting to be sent.</summary>
     public const string PendingStatus = "pending";
 
@@ -49,23 +57,23 @@ public sealed class WebhookRepository : IWebhookReplayStore
     }
 
     /// <summary>Lists the subscriptions of the tenant in scope.</summary>
-    /// <param name="onlyActive">Whether inactive subscriptions are hidden.</param>
+    /// <param name="includeDeleted">Whether the removed subscriptions are listed too.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The subscriptions, newest first.</returns>
-    public async Task<IReadOnlyList<WebhookSubscription>> ListSubscriptionsAsync(
-        bool onlyActive,
+    public Task<PagedResponse<WebhookSubscription>> ListSubscriptionsAsync(
+        bool includeDeleted,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
         IQueryable<WebhookSubscription> query = _db.WebhookSubscriptions.AsNoTracking();
 
-        if (onlyActive)
+        if (!includeDeleted)
         {
             query = query.Where(s => s.IsActive);
         }
 
-        return await query
-            .OrderByDescending(s => s.CreatedAt)
-            .ToListAsync(cancellationToken);
+        return query.ToPageAsync(Order, page, cancellationToken);
     }
 
     /// <summary>Registers a subscription for the tenant in scope, up to a number of active ones.</summary>
@@ -324,16 +332,14 @@ public sealed class WebhookRepository : IWebhookReplayStore
 
     /// <summary>Reads the recent deliveries of the tenant in scope, for the customer's own view.</summary>
     /// <param name="subscriptionId">Restrict to one subscription, or <see langword="null"/>.</param>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The deliveries, newest first.</returns>
-    public async Task<IReadOnlyList<WebhookDelivery>> ListDeliveriesAsync(
+    public Task<PagedResponse<WebhookDelivery>> ListDeliveriesAsync(
         Guid? subscriptionId,
-        int limit,
+        PageRequest page,
         CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-
         IQueryable<WebhookDelivery> query = _db.WebhookDeliveries.AsNoTracking();
 
         if (subscriptionId is Guid id)
@@ -341,10 +347,7 @@ public sealed class WebhookRepository : IWebhookReplayStore
             query = query.Where(d => d.SubscriptionId == id);
         }
 
-        return await query
-            .OrderByDescending(d => d.CreatedAt)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
+        return query.ToPageAsync(DeliveryOrder, page, cancellationToken);
     }
 
     /// <inheritdoc />

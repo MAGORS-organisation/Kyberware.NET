@@ -103,7 +103,7 @@ internal sealed class AbuseQuarantineCommand
         {
             throw AccessDenied.InstanceOperator(OperatorActions.Quarantine, ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw NoSuchLink(id, ex);
         }

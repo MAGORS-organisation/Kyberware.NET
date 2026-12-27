@@ -120,9 +120,9 @@ internal static class WatchTexts
     /// <summary>The word of deliveries that were given up.</summary>
     public const string GivenUp = "given up";
 
-    /// <summary>The note of the webhooks row when the API returned a full page of deliveries.</summary>
+    /// <summary>The note of the webhooks row when as many deliveries were read as the session asks for.</summary>
     public static readonly string NewestNote =
-        string.Create(CultureInfo.InvariantCulture, $"of the newest {WebhookApi.MaxDeliveries}");
+        string.Create(CultureInfo.InvariantCulture, $"of the newest {WebhookApi.NewestDeliveries}");
 
     /// <summary>The heading of the delivery lines.</summary>
     public const string RecentDeliveries = "Recent deliveries";

@@ -16,8 +16,8 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 /// <remarks>
 /// <para>
 /// NDJSON: one JSON object per line. A line with a <c>link</c> member is a bulk item (<c>ref</c>,
-/// <c>link</c>); any other object is the link itself. Member names are checked against the API's,
-/// because the server ignores a name it does not know and the value would be lost without a word.
+/// <c>link</c>); any other object is the link itself. The names of the members of a link are checked here, so
+/// that a wrong name is found before the first batch is sent. The server checks the names at each level.
 /// </para>
 /// <para>
 /// CSV: a header row names the columns, case-insensitively. The columns of <c>kyberware links list
@@ -45,6 +45,9 @@ internal static class ImportReader
 
     /// <summary>The detail of a row that is not a JSON object.</summary>
     public const string NotAnObjectMessage = "The row is not a JSON object.";
+
+    /// <summary>The detail of a row with a surrogate that has no partner, for example <c>\ud83d</c> without <c>\ude00</c>.</summary>
+    private const string HalfCharacterMessage = "A text in the row has only half of a character, for example of an emoji.";
 
     /// <summary>The members of a bulk item.</summary>
     public static IReadOnlyList<string> ItemMembers { get; } = ["ref", "link"];
@@ -294,12 +297,21 @@ internal static class ImportReader
                 return null;
             }
 
+            // The parser accepts half of a character and fails only when somebody reads the text. This reads each text now.
+            using Utf8JsonWriter everyText = new(Stream.Null);
+            root.WriteTo(everyText);
+
             problem = null;
             return JsonObject.Create(root.Clone());
         }
         catch (JsonException)
         {
             problem = NotAnObjectMessage;
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            problem = HalfCharacterMessage;
             return null;
         }
     }

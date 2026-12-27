@@ -446,6 +446,21 @@ public sealed class PrivacyEraseCommandTests
     }
 
     [Fact]
+    public async Task A_server_that_is_too_old_is_not_worth_another_run()
+    {
+        using CliHarness cli = new() { ServerNamesItsApi = false };
+        await cli.SeedSignedInAsync();
+        cli.AnswerWith(HttpMethod.Delete, ErasePath, _ => CliHarness.ProblemResponse(HttpStatusCode.BadRequest, "validation-failed"));
+
+        int exit = await cli.RunAsync("privacy", "erase", InstallId, "--yes");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Contains("✗ This server is too old for this CLI client.", cli.StderrLines);
+        Assert.DoesNotContain("again is safe", cli.Stderr, StringComparison.Ordinal);
+        Assert.Single(cli.RequestsTo(HttpMethod.Delete, ErasePath));
+    }
+
+    [Fact]
     public async Task No_answer_after_the_retries_keeps_the_message_and_says_that_running_again_is_safe()
     {
         using CliHarness cli = new();
