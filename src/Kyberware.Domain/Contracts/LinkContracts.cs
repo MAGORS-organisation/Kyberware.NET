@@ -71,7 +71,8 @@ public sealed record UpdateLinkRequest
 
     /// <summary>
     /// New web fallback target. Re-validated against the safety policy. It cannot be null. It can be empty only together with
-    /// routing rules that have a target, as for a new link.
+    /// routing rules that have a target, as for a new link. Without new routing rules, a default rule that goes to the old target
+    /// goes to the new one.
     /// </summary>
     public Change<string> TargetUrl { get; init; }
 

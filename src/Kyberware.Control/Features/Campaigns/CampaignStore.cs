@@ -215,13 +215,16 @@ public sealed class CampaignStore
     /// <returns>The JSON to store.</returns>
     /// <remarks>
     /// Each other member stays as it is stored, also when this release cannot read it. So a change of the tags does not
-    /// remove a routing rule that nobody sees, and not a member that a later release added.
+    /// remove a routing rule that nobody sees, and not a member that a later release added. With a new target and without new
+    /// rules, only the URL of a default rule that goes to the old target changes too, as for a short link.
     /// </remarks>
-    public static string Replace(string? json, CampaignDocument values, IEnumerable<string> members)
+    public static string Replace(string? json, CampaignDocument values, IReadOnlyCollection<string> members)
     {
+        ArgumentNullException.ThrowIfNull(values);
         ArgumentNullException.ThrowIfNull(members);
 
         JsonObject document = Document(json);
+        string? previousTarget = Text(Read<string>(document["target_url"]));
         JsonObject given = JsonSerializer.SerializeToNode(values, KyberwareJson.Default)!.AsObject();
 
         foreach (string member in members)
@@ -231,6 +234,17 @@ public sealed class CampaignStore
             if (given.TryGetPropertyValue(member, out JsonNode? value))
             {
                 document.Add(member, value?.DeepClone());
+            }
+        }
+
+        if (previousTarget is not null
+            && values.TargetUrl is { } target
+            && members.Contains("target_url")
+            && !members.Contains("routing_rules"))
+        {
+            foreach (JsonNode rule in RulesOf(document).Where(rule => Read<RoutingRule>(rule)?.FollowsTarget(previousTarget) == true))
+            {
+                rule["then"]!["url"] = target;
             }
         }
 

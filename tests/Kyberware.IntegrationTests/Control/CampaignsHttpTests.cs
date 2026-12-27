@@ -371,6 +371,81 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.True((await ReadAsync(unknown))["errors"]!.AsObject().ContainsKey("campaign_id"));
     }
 
+    /// <summary>
+    /// The edge node reads only the rules of a link. If the default rule stayed at the old target, each answer would show the new
+    /// target, and each visitor would go to the old one. A short link has this rule for its own target too.
+    /// </summary>
+    /// <param name="defaultUrl">Where the default rule of the campaign goes. The target of the campaign is <c>/old</c>.</param>
+    /// <param name="ofALinkWithATarget">Where the default rule goes in a new link with the target <c>/own</c>.</param>
+    /// <param name="afterANewTarget">Where it goes after the campaign gets the target <c>/new</c>.</param>
+    [RequiresDockerTheory]
+    [InlineData("https://example.com/old", "https://example.com/own", "https://example.com/new")]
+    [InlineData("https://example.com/authored", "https://example.com/authored", "https://example.com/authored")]
+    public async Task ANewTarget_MovesTheDefaultRule_OnlyWhenItGoesToTheOldTarget(
+        string defaultUrl, string ofALinkWithATarget, string afterANewTarget)
+    {
+        Fixture fixture = await SeedAsync("campaigns-target");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        using HttpClient visitor = StartEdge().CreateDirectClient();
+        string host = (await Sql.ScalarAsync<string>(Database.DataSource, "SELECT host::text FROM domains", cancellationToken: Ct))!;
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            Campaigns,
+            $$$"""
+               {
+                 "name": "Moves", "target_url": "https://example.com/old",
+                 "routing_rules": [
+                   {"id": "ios", "when": {"platform": ["ios"]}, "then": {"action": "web", "url": "https://example.com/old"}},
+                   {"id": "default", "then": {"action": "web", "url": "{{{defaultUrl}}}"}}
+                 ]
+               }
+               """,
+            Ct);
+        string id = (string)(await ReadAsync(created))["id"]!;
+
+        await AssertNewLinkAsync("own", "https://example.com/own", "https://example.com/own", ofALinkWithATarget);
+
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+            client, Campaigns + "/" + id, """{"target_url": "https://example.com/new"}""", Ct);
+        JsonObject campaign = await ReadAsync(changed);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        Assert.Equal("https://example.com/new", (string?)campaign["target_url"]);
+        Assert.Equal(["https://example.com/old", afterANewTarget], UrlsOf(campaign));
+        await AssertNewLinkAsync("copied", string.Empty, "https://example.com/new", afterANewTarget);
+
+        // Rules in the same request stay as the client wrote them, and without a target there is nothing to follow.
+        foreach (string body in new[]
+        {
+            """{"target_url": "https://example.com/next", "routing_rules": [{"id": "default", "then": {"action": "web", "url": "https://example.com/new"}}]}""",
+            """{"target_url": null}""",
+        })
+        {
+            using HttpResponseMessage kept = await fixture.Key.PatchRawAsync(client, Campaigns + "/" + id, body, Ct);
+            Assert.Equal(["https://example.com/new"], UrlsOf(await ReadAsync(kept)));
+        }
+
+        async Task AssertNewLinkAsync(string slug, string target, string expectedTarget, string expectedDefault)
+        {
+            using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+                client,
+                "/api/v1/links",
+                $$"""{"domain_id": "{{fixture.DomainId}}", "slug": "{{slug}}", "target_url": "{{target}}", "campaign_id": "{{id}}"}""",
+                Ct);
+            JsonObject link = await ReadAsync(response);
+            Assert.True(response.StatusCode == HttpStatusCode.Created, link.ToJsonString());
+            Assert.Equal(expectedTarget, (string?)link["target_url"]);
+            Assert.Equal(["https://example.com/old", expectedDefault], UrlsOf(link));
+
+            using HttpRequestMessage visit = new(HttpMethod.Get, new Uri($"http://{host}/{slug}"));
+            visit.Headers.UserAgent.ParseAdd(UserAgents.DesktopChrome);
+            using HttpResponseMessage redirect = await visitor.SendAsync(visit, Ct);
+            Assert.Equal(expectedDefault, redirect.Headers.Location?.ToString());
+        }
+
+        static IEnumerable<string?> UrlsOf(JsonObject resource) =>
+            resource["routing_rules"]!.AsArray().Select(rule => (string?)rule!["then"]!["url"]);
+    }
+
     private static void AssertSame(JsonNode expected, JsonNode? actual) =>
         Assert.True(JsonNode.DeepEquals(expected, actual), $"expected {expected.ToJsonString()}, got {actual?.ToJsonString()}");
 

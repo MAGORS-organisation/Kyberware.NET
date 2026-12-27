@@ -273,9 +273,10 @@ public sealed class LinkWriteService
                 fieldErrors);
         }
 
+        // The target of the request wins over the one of the campaign, so the default rule of the campaign must go there too.
         IReadOnlyList<RoutingRule>? supplied = request.RoutingRules is { Count: > 0 }
             ? request.RoutingRules
-            : defaults?.RoutingRules is { Count: > 0 } fromCampaign ? fromCampaign : null;
+            : defaults?.RoutingRules is { Count: > 0 } fromCampaign ? Retarget(fromCampaign, defaults.TargetUrl, targetUrl) : null;
 
         if (supplied is null && targetUrl.Length == 0)
         {
@@ -731,7 +732,8 @@ public sealed class LinkWriteService
 
     /// <summary>
     /// Moves a catch-all web rule that was pointing at the link's target along with the target, so
-    /// that a <c>PATCH</c> of <c>target_url</c> alone cannot leave the two disagreeing.
+    /// that a <c>PATCH</c> of <c>target_url</c> alone cannot leave the two disagreeing. A new link
+    /// with a target of its own needs the same for the rules of its campaign.
     /// </summary>
     /// <param name="stored">The rule set as it is stored.</param>
     /// <param name="previousTarget">The target the stored rules were written against.</param>
@@ -746,10 +748,10 @@ public sealed class LinkWriteService
     /// the product disagreeing with anything else.
     /// </remarks>
     /// <remarks>
-    /// Only a rule that was in step with the target moves: a catch-all (no <c>when</c>) web rule
-    /// whose URL is the previous target. A rule set the caller authored to send the default case
-    /// somewhere other than <c>target_url</c> is left exactly as written, because there the two
-    /// fields are meant to differ.
+    /// Only a rule that was in step with the target moves (<see cref="RoutingRule.FollowsTarget"/>): a
+    /// catch-all (no <c>when</c>) web rule whose URL is the previous target. A rule set the caller
+    /// authored to send the default case somewhere other than <c>target_url</c> is left exactly as
+    /// written, because there the two fields are meant to differ.
     /// </remarks>
     private static IReadOnlyList<RoutingRule> Retarget(
         IReadOnlyList<RoutingRule> stored,
@@ -770,9 +772,7 @@ public sealed class LinkWriteService
         {
             RoutingRule rule = stored[i];
 
-            if (rule.When is not null
-                || rule.Then.Action != RoutingActionKind.Web
-                || !string.Equals(rule.Then.Url?.Trim(), previous, StringComparison.Ordinal))
+            if (!rule.FollowsTarget(previous))
             {
                 continue;
             }

@@ -27,7 +27,10 @@ public sealed record CreateCampaignRequest
     public IReadOnlyDictionary<string, string> Utm { get; init => field = value ?? ReadOnlyDictionary<string, string>.Empty; } =
         ReadOnlyDictionary<string, string>.Empty;
 
-    /// <summary>Routing rules copied into a link that supplies none of its own.</summary>
+    /// <summary>
+    /// Routing rules copied into a link that supplies none of its own. If the default rule goes to the target of the campaign, it
+    /// goes to the target of the link when the link has one of its own.
+    /// </summary>
     [AllowNull]
     public IReadOnlyList<RoutingRule> RoutingRules { get; init => field = value ?? []; } = [];
 
@@ -63,7 +66,9 @@ public sealed record UpdateCampaignRequest
     /// <summary>Replacement routing rule set.</summary>
     public Change<IReadOnlyList<RoutingRule>?> RoutingRules { get; init; }
 
-    /// <summary>New default web fallback target.</summary>
+    /// <summary>
+    /// New default web fallback target. Without new routing rules, a default rule that goes to the old target goes to the new one.
+    /// </summary>
     public Change<string?> TargetUrl { get; init; }
 
     /// <summary>New default deep link path.</summary>

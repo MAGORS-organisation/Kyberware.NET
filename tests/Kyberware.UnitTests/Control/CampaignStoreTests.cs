@@ -196,6 +196,53 @@ public sealed class CampaignStoreTests
         Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(changed)), changed);
     }
 
+    /// <summary>
+    /// A new link gets the rules of the campaign, and the edge node reads only the rules. So the default rule goes where the target of
+    /// the campaign goes, as the one of a short link does. All other values of the rule stay as they are stored.
+    /// </summary>
+    [Theory]
+    [InlineData("""{"id": "default", "then": {"action": "web", "url": "https://example.com/old", "delay": 5}}""", true)]
+    [InlineData("""{"id": "default", "when": null, "then": {"action": "web", "url": " https://example.com/old "}}""", true)]
+    [InlineData("""{"id": "default", "then": {"action": "web", "url": "https://example.com/authored"}}""", false)]
+    [InlineData("""{"id": "default", "then": {"action": "app_only", "url": "https://example.com/old"}}""", false)]
+    [InlineData("""{"id": "ios", "when": {"platform": ["ios"]}, "then": {"action": "web", "url": "https://example.com/old"}}""", false)]
+    [InlineData("""{"id": "default", "then": {"action": "teleport", "url": "https://example.com/old"}}""", false)]
+    [InlineData("7", false)]
+    public void ANewTarget_MovesTheDefaultRuleThatGoesToTheOldOne(string rule, bool moves)
+    {
+        string stored = $$"""{"utm": {}, "target_url": " https://example.com/old", "routing_rules": [{{rule}}, null, {{Rule}}]}""";
+        CampaignDocument values = new() { TargetUrl = "https://example.com/new" };
+
+        string changed = CampaignStore.Replace(stored, values, ["target_url"]);
+
+        JsonObject expected = JsonNode.Parse(stored)!.AsObject();
+        expected["target_url"] = "https://example.com/new";
+
+        if (moves)
+        {
+            expected["routing_rules"]![0]!["then"]!["url"] = "https://example.com/new";
+        }
+
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(changed)), changed);
+    }
+
+    [Fact]
+    public void NoRuleMoves_WhenTheTargetIsCleared_OrWhenTheRequestHasRules()
+    {
+        const string stored =
+            """{"target_url": "https://example.com/old", "routing_rules": [{"id": "default", "then": {"action": "web", "url": "https://example.com/old"}}]}""";
+        CampaignDocument withRules = CampaignStore.Parse(stored) with { TargetUrl = "https://example.com/new" };
+
+        foreach (string changed in new[]
+        {
+            CampaignStore.Replace(stored, new CampaignDocument(), ["target_url"]),
+            CampaignStore.Replace(stored, withRules, ["target_url", "routing_rules"]),
+        })
+        {
+            Assert.Equal("https://example.com/old", Assert.Single(CampaignStore.Parse(changed).RoutingRules).Then.Url);
+        }
+    }
+
     [Theory]
     [InlineData("""{"target_url": "https://example.com/"}""", """{"target_url": "https://example.com/", "tags": ["b"], "utm": {}}""")]
     [InlineData("""{"utm_source": "mail"}""", """{"utm": {"utm_source": "mail"}, "tags": ["b"]}""")]
