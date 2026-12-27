@@ -231,6 +231,8 @@ def parse(arguments: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--keep", action="store_true")
     options = parser.parse_args(arguments)
+    # The tag of a release can have build metadata (v1.0.0+5). Its images, its files and its CLI client do not have it.
+    options.new = options.new.partition("+")[0]
     # --to names a published release, so its images are in the registry. Without it, they are only on this computer. The version
     # does not say this: on the pull request of a release, the working tree already has the one that nobody has published yet.
     published = options.new != "" and not options.build and not options.new.endswith("-dev")  # a -dev version never is

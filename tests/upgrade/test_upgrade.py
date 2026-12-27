@@ -395,6 +395,10 @@ class OptionTests(unittest.TestCase):
         self.assertEqual(self.built("compose", "--to", "1.0.0-b1", tree="1.0.0-b1"), "")
         self.assertEqual(self.built("compose", "--from", "1.0.0-a2", "--to", "1.0.0-a3"), "")
 
+    def test_the_images_of_a_tag_with_build_metadata_do_not_have_it(self) -> None:
+        """release.yml permits the tag v1.0.0+5, and publishes the images and the CLI client as 1.0.0."""
+        self.assertEqual(upgrade.parse(["plan", "--to", "1.0.0+5"]).new, "1.0.0")
+
 
 class ReleaseTests(unittest.TestCase):
     def test_the_workflow_takes_the_last_three_releases(self) -> None:
