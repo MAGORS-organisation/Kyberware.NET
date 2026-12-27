@@ -308,7 +308,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - `null` for `target_url` of a new short link that has routing rules or a campaign. Send an empty text;
   - `null` for a UTM parameter, and `null` in a list of a campaign, for example in `tags`. Before, the control plane
     stored it, and each answer had it too. An answer omits a UTM parameter, a tag, or a rule that is stored so, also an
-    answer to an SDK. The target URL had an empty parameter before, and now it has none.
+    answer to an SDK. The target URL had an empty parameter before, and now it has none;
+  - an empty text and `null` in `cert_fingerprints` or `play_signing_fingerprints` of an application. Before, the
+    control plane left it out. So a `PATCH` with only such an item removed all fingerprints, and the App Links of the
+    application did not verify anymore. The error for a wrong fingerprint now has the name of its list.
 - **Control plane (`kyberware-control`), errors:** each cause has one problem type
   (`https://kyberware.net/problems/…`):
   - HTTP `401` is `unauthorized`, and `403` is `forbidden`. A body or a parameter that the control plane cannot
@@ -592,9 +595,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   the year 1, and each later version had the time of the change before it.
 - **Management API, applications:** when two requests changed different members of one application at the same time,
   the later one could undo the earlier one. Now both changes are stored.
-- **Management API, campaigns:** a stored campaign showed none of its values when one of its routing rules had no `id`
-  or no `action`, or when the request that stored it had `null` for `utm`. `1.0.0-a3` accepted both. Now only the
-  broken rule is left out.
+- **Management API, stored campaigns:** `1.0.0-a3` accepted `null` for `utm`, and for the `id` or for `then` of a
+  routing rule. Then the campaign showed none of its values. Now it shows them again. Only the broken rule is left out.
 - **ClickHouse provider (experimental):** no report gave an answer, because the statements had a syntax error.
 
 <!-- api-contract -->
