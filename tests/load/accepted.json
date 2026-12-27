@@ -1,3 +1,7 @@
 {
-  "base": "none"
+  "base": "1.0.0-a3",
+  "reason": "Issue 59: each visit is counted in Valkey, so that all replicas together have one limit. The script has five commands. It goes to Valkey together with the question for the shadow ban, so a visit needs no further round trip.",
+  "hot": { "valkey": 5 },
+  "first": { "valkey": 5 },
+  "unknown": { "valkey": 5 }
 }
