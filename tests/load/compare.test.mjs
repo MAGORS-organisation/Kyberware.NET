@@ -263,7 +263,12 @@ const LOG_IMAGES =
   'echo "${KYBERWARE_EDGE_IMAGE-none} ${KYBERWARE_CONTROL_IMAGE-none} ${KYBERWARE_VERSION-none} $*" >> "$LOG"';
 const DOCKER = `${LOG_IMAGES}; echo 127.0.0.1:1`;
 const GIT = 'echo "git $*" >> "$LOG"; case "$*" in *archive*) tar -c -T /dev/null ;; esac';
-const CURL = `echo '{"id": "1"}'`;
+/** Answers for the control plane, and for GitHub: each version has a release page there, except for STOPPED. */
+const CURL = `case "$*" in
+  *https://api.github.com/repos/example/kyberware/releases/tags/v$STOPPED) echo 404 ;;
+  *https://api.github.com/*) echo 200 ;;
+  *) echo '{"id": "1"}' ;;
+esac`;
 const WRITES_A_RESULT = 'echo {} > "$out/compare.json"';
 /** Does nothing in the place of the seeder, and `body` in the place of compare.mjs. */
 const node = (body) => `echo "node $1" >> "$LOG"; out=$(printf '%s\\n' "$@" | sed -n '/^--out$/{n;p}')
@@ -297,14 +302,16 @@ for (const [name, status, message, standIns = {}] of [
 }
 
 /** A source tree with only what compare.sh reads. */
-function treeWith(folder, version, releases) {
+function treeWith(folder, version, releases, linked = releases) {
   const [prefix, suffix] = version.split(/-(.*)/);
   const properties = [`    <VersionPrefix>${prefix}</VersionPrefix>`];
   if (suffix) properties.push(`    <VersionSuffix>${suffix}</VersionSuffix>`);
   mkdirSync(join(folder, 'tree/tests/load'), { recursive: true });
   writeFileSync(join(folder, 'tree/Directory.Build.props'), properties.map((line) => `${line}\r\n`).join(''));
   const headings = releases.map((release) => `## [${release}] - 2026-12-26\n\n- A change of [a link](README.md).\n`);
-  writeFileSync(join(folder, 'tree/CHANGELOG.md'), ['# Changelog\n', '## [Unreleased]\n', ...headings].join('\n'));
+  const links = linked.map((release) => `[${release}]: https://github.com/example/kyberware/releases/tag/v${release}`);
+  const changelog = ['# Changelog\n', '## [Unreleased]\n', ...headings, ...links, ''];
+  writeFileSync(join(folder, 'tree/CHANGELOG.md'), changelog.join('\n'));
   copyFileSync(join(HERE, 'compare.sh'), join(folder, 'tree/tests/load/compare.sh'));
   return join(folder, 'tree/tests/load/compare.sh');
 }
@@ -315,6 +322,9 @@ for (const [name, version, releases, base, env = {}] of [
   ['for a stable release', '1.0.0', ['1.0.0', '1.0.0-RC1'], '1.0.0-RC1'],
   // Its branch comes from 1.0.0, so its changelog does not have 1.1.0-a1.
   ['for a correction of 1.0.0', '1.0.1', ['1.0.1', '1.0.0'], '1.0.0'],
+  // Their tags stay. But against 1.0.0-b2, the regression that stopped 1.0.0-b2 would pass.
+  ['after two versions that the release workflow stopped', '1.0.0-b3', ['1.0.0-b3', '1.0.0-b2', '1.0.0-b1', '1.0.0-a3'],
+    '1.0.0-a3', { STOPPED: '1.0.0-b[12]' }],
   ['by hand', '1.0.0-b1-dev', ['1.0.0-a3', '1.0.0-a2'], '1.0.0-a2', { KYBERWARE_COMPARE_BASE: 'v1.0.0-a2' }],
 ]) {
   test(`compare.sh compares with the previous release: ${name}`, { skip: SKIP }, async (t) => {
@@ -352,18 +362,21 @@ test('compare.sh finds the previous release in the files of this tree', { skip: 
   assert.ok(calls.some((call) => call.endsWith(` archive v${previous} deploy tests/load`)), calls.join('\n'));
 });
 
-for (const [name, version, releases, message] of [
+for (const [name, version, releases, message, { linked, curl = CURL } = {}] of [
   ['a previous release', '1.0.0-a1', ['1.0.0-a1'], /CHANGELOG\.md has no release before 1\.0\.0-a1/],
   ['the tag of the previous release', '1.0.0-a2', ['1.0.0-a2', '1.0.0-a1'], /there is no tag v1\.0\.0-a1/],
   // Otherwise the tag of a release is compared with itself, which always passes.
   ['its own version', '', ['1.0.0-a2', '1.0.0-a1'], /Directory\.Build\.props has no version/],
+  // Otherwise a release looks like a stopped version, and the script takes an older one without a word.
+  ['the link of a release', '1.0.0-a2', ['1.0.0-a2', '1.0.0-a1'], /has no link .* of 1\.0\.0-a1/, { linked: [] }],
+  ['an answer of GitHub', '1.0.0-a2', ['1.0.0-a2', '1.0.0-a1'], /not say whether 1\.0\.0-a1/, { curl: 'echo 403' }],
 ]) {
   test(`compare.sh stops without ${name}`, { skip: SKIP }, async (t) => {
     const folder = folderFor(t);
     const { status, stderr } = await run(
       folder,
-      { docker: DOCKER, git: 'exit 1', curl: CURL, node: node(WRITES_A_RESULT) },
-      { script: treeWith(folder, version, releases) },
+      { docker: DOCKER, git: 'exit 1', curl, node: node(WRITES_A_RESULT) },
+      { script: treeWith(folder, version, releases, linked) },
     );
     assert.equal(status, 2);
     assert.match(stderr, message);

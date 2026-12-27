@@ -12,7 +12,7 @@
 #            standard runner (4 vCPU). That one holds the steady scenario but cannot generate the 12 000/s spike next
 #            to the stack, so the spike is left out there.
 #
-# Read-only: no registry login, no push, no secret.
+# Read-only: no registry login, no push, no secret but the token of the run, which can only read.
 
 name: Load test
 
@@ -94,6 +94,7 @@ jobs:
         env:
           KYBERWARE_EDGE_IMAGE: kyberware-edge:loadtest
           KYBERWARE_CONTROL_IMAGE: kyberware-control:loadtest
+          GH_TOKEN: ${{ github.token }} # to ask which version has a release page
         run: |
           status=0
           bash tests/load/compare.sh compare-out || status=$?

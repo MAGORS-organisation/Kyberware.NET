@@ -100,9 +100,9 @@ median becomes more than about 5 % slower, write `time` too. Without it, your ch
 and the comparison then fails at random, for your change and for later ones. The header of
 `tests/load/compare.mjs` has an example.
 
-The previous release is the newest one in `CHANGELOG.md`. To make the comparison on your computer, you need
-Linux (WSL 2 is enough) with Docker Engine, Node 22, git with the tags of the releases, curl, jq and
-openssl. It takes about five minutes:
+The previous release is the newest version in `CHANGELOG.md` that has a release page on GitHub. To make the
+comparison on your computer, you need Linux (WSL 2 is enough) with Docker Engine, Node 22, git with the tags
+of the releases, curl, jq and openssl. It takes about five minutes:
 
 ```sh
 docker build -f deploy/docker/Dockerfile.edge -t kyberware-edge:dev .
@@ -138,6 +138,12 @@ only the files that say what the source tree builds: `Directory.Build.props`, `A
 Dockerfiles, the web SDK, the Android SDK and `Kyberware.swift`. The other files keep the last release,
 because a user can download only a release. The check compares both groups. It refuses a `-dev` tag, and
 a version that does not follow the scheme below.
+
+When the release workflow stops a version because of an error in the code, this version is not a release.
+Nobody can delete or move its tag, so correct the error and release the next version, for example
+`1.0.0-b2` after `1.0.0-b1`. In `CHANGELOG.md`, give the section of the stopped version the number and the
+date of the next one, because `Version files agree` takes the newest section as the release that a user can
+download.
 
 Versions follow the phpBB-style scheme defined in [CHANGELOG.md](CHANGELOG.md#versioning):
 `X.Y.Z-aN` → `X.Y.Z-bN` → `X.Y.Z-RCN` → `X.Y.Z`, with `N` from `1` to `9` per stage (`a` and `b`

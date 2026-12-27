@@ -7,10 +7,12 @@
 #
 #   KYBERWARE_EDGE_IMAGE=<this tree> KYBERWARE_CONTROL_IMAGE=<this tree> bash tests/load/compare.sh [output-dir]
 #
-# Optional: KYBERWARE_COMPARE_BASE, a version such as 1.0.0-b1. The default is the newest release in CHANGELOG.md that is
-# not the version of this tree. The script gets the tag of this release from origin when the clone does not have it. It
-# needs Docker with Compose, git, Node 22, curl, jq and openssl. The output directory (default compare-out) receives
-# compare.md and compare.json.
+# Optional: KYBERWARE_COMPARE_BASE, a version such as 1.0.0-b1. The default is the newest version in CHANGELOG.md that
+# has a release page on GitHub and is not the version of this tree. The script gets its tag from origin when the clone
+# does not have it. Also optional: GH_TOKEN, because GitHub answers only 60 requests in an hour without a token.
+#
+# The script needs Docker with Compose, git, Node 22, curl, jq and openssl. The output directory (default compare-out)
+# receives compare.md and compare.json.
 #
 # Exit status: 0 no regression, 1 regression, 2 the comparison was not possible.
 # =============================================================================
@@ -45,6 +47,21 @@ compose() {
 }
 down() { for side in base head; do compose "$side" down --volumes --remove-orphans >/dev/null 2>&1 || true; done; }
 
+# Whether a version has a release page on GitHub. A version that the release workflow stopped has a tag, but no page.
+# The question goes to the API, because the address of the page also answers when there is only a tag.
+published() {
+  local page answer
+  page=$(sed -n "s#^\[$1]: https://github.com/\(.*\)/tag/#\1/tags/#p" "$root/CHANGELOG.md")
+  [ -n "$page" ] || die "CHANGELOG.md has no link to the release page of $1"
+  answer=$(curl -sSL -m 30 -o /dev/null -w '%{http_code}' ${GH_TOKEN:+-H "Authorization: Bearer $GH_TOKEN"} \
+    "https://api.github.com/repos/$page") || true
+  case $answer in
+    200) return 0 ;;
+    404) return 1 ;;
+  esac
+  die "GitHub does not say whether $1 has a release page (HTTP $answer)"
+}
+
 finish() {
   status=$?
   trap - ERR
@@ -64,13 +81,18 @@ for tool in docker git node curl jq openssl; do
   command -v "$tool" >/dev/null || die "$tool is required"
 done
 
-# 1. The files of the base. CHANGELOG.md has a heading for each release, the newest one first. On a release branch and on
-# its tag, the first one is this version.
+# 1. The files of the base. CHANGELOG.md has a heading for each version, the newest one first. On a release branch and
+# on its tag, the first one is this version. A version that the release workflow stopped can have a heading too, but it
+# must not be the base: the regression that stopped it would then pass.
 base=${KYBERWARE_COMPARE_BASE:-}
 if [ -z "$base" ]; then
   version=$(sed -nE 's#.*<Version(Prefix|Suffix)>([^<]+)</.*#\2#p' "$root/Directory.Build.props" | paste -sd- -)
   [ -n "$version" ] || die "Directory.Build.props has no version"
-  base=$(awk -F '[][]' -v version="$version" '/^## \[[0-9]/ && $2 != version { print $2; exit }' "$root/CHANGELOG.md")
+  others=$(awk -F '[][]' -v version="$version" '/^## \[[0-9]/ && $2 != version { print $2 }' "$root/CHANGELOG.md")
+  for other in $others; do
+    if published "$other"; then base=$other; break; fi
+    echo "$other has no release page"
+  done
   [ -n "$base" ] || die "CHANGELOG.md has no release before $version"
 fi
 base=${base#v}
