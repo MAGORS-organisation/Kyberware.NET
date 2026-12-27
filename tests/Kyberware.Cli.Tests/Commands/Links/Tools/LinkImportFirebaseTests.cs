@@ -576,6 +576,37 @@ public sealed class LinkImportFirebaseTests
     }
 
     [Fact]
+    public async Task Resume_waits_for_the_minute_of_the_server_when_the_lookups_meet_the_rate_limit()
+    {
+        // Each lookup is one request, so more than 600 of them always meet the limit. If the command stopped there, it would
+        // write no report, and the next run would stop at the same row.
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+        cli.AnswerSequence(
+            HttpMethod.Get,
+            ToolTestSupport.LinksPath,
+            () => CliHarness.JsonResponse(HttpStatusCode.OK, LinkFixtures.Page([])),
+            () => CliHarness.ProblemResponse(HttpStatusCode.TooManyRequests, "rate-limited", retryAfter: TimeSpan.FromSeconds(50)),
+            () => CliHarness.JsonResponse(HttpStatusCode.OK, LinkFixtures.Page([])));
+        string earlier = cli.WriteFile(
+            "earlier.ndjson",
+            "{\"row\":2,\"ref\":\"https://example.page.link/one\",\"status\":\"unknown\"}\n"
+                + "{\"row\":3,\"ref\":\"https://example.page.link/two\",\"status\":\"unknown\"}\n");
+        string file = cli.WriteFile("links.csv", FirebaseTestSupport.Export(
+            FirebaseTestSupport.Row((FirebaseField.ShortLink, "https://example.page.link/one")),
+            FirebaseTestSupport.Row((FirebaseField.ShortLink, "https://example.page.link/two"))));
+
+        int exit = await cli.RunAsync("links", "import", file, "--from", "firebase", "--domain", LinkFixtures.LinkHost, "--resume", earlier);
+
+        Assert.True(exit == ExitCodes.Success, cli.Stderr);
+        Assert.Equal([TimeSpan.FromSeconds(50)], cli.Delays);
+        Assert.Equal(
+            ["?search=one", "?search=two", "?search=two"],
+            cli.RequestsTo(HttpMethod.Get, ToolTestSupport.LinksPath).Select(request => request.Uri.Query.Split('&')[0]));
+        Assert.Equal(2, ToolTestSupport.Refs(Assert.Single(cli.RequestsTo(HttpMethod.Post, ToolTestSupport.BulkPath))).Count);
+    }
+
+    [Fact]
     public async Task Resume_with_a_key_that_may_not_read_links_sends_the_rows_again_with_a_warning()
     {
         using CliHarness cli = new();

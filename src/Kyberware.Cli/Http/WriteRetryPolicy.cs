@@ -20,7 +20,7 @@ namespace Kyberware.Cli.Http;
 /// </para>
 /// <para>
 /// The wait is the server's <c>Retry-After</c> when it is present; a <c>Retry-After</c> longer than
-/// <see cref="MaxRetryAfter"/> means no retry at all, except for a later page of a list
+/// <see cref="MaxRetryAfter"/> means no retry at all, except for one of many reads
 /// (<see cref="MaxPageRetryAfter"/>). Without one the wait is 1 second before the second attempt and
 /// 3 seconds before the third, 5 seconds for a rate limit and 2 seconds for an earlier attempt that is
 /// still running.
@@ -35,8 +35,9 @@ internal static class WriteRetryPolicy
     public static readonly TimeSpan MaxRetryAfter = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// The longest <c>Retry-After</c> the CLI waits out for a later page of a list. The server counts the requests of one
-    /// minute, so its rate limit never asks for more, and a fast reader is often asked for almost all of it.
+    /// The longest <c>Retry-After</c> the CLI waits out for a later page of a list, and for the lookup of one of many rows.
+    /// The server counts the requests of one minute, so its rate limit never asks for more, and a fast reader is often asked
+    /// for almost all of it.
     /// </summary>
     public static readonly TimeSpan MaxPageRetryAfter = TimeSpan.FromSeconds(60);
 

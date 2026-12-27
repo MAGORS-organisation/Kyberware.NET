@@ -576,7 +576,8 @@ kyberware links delete autumn
 
 - `--app` turns the store addresses of a registered app into app-or-store routing rules.
 - `links list` shows the newest 50 links. `--limit` shows up to 100,000, and `--all` shows every link. When a command
-  that reads a long list comes to the rate limit of the server, it waits for up to one minute and then continues.
+  that reads a long list comes to the rate limit of the server, it waits for up to one minute and then continues. If it
+  must wait for more than 30 seconds before the first page, it ends with exit code 1.
 - `links versions` shows the newest 50 versions of a link. `--limit` shows up to 500, and `--version <n>` shows one
   version in full, however old it is.
 - Times without an offset, such as `2026-12-31T23:59`, are local time.

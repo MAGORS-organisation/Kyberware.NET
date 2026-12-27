@@ -282,7 +282,8 @@ internal sealed class KyberwareApiClient
         ArgumentOutOfRangeException.ThrowIfLessThan(most, 1);
 
         List<T> items = [];
-        await foreach (PagedResponse<T> page in GetPagesAsync<T>(path, query, () => most - items.Count, cancellationToken, retryOnRateLimit))
+        TimeSpan? firstWait = retryOnRateLimit ? WriteRetryPolicy.MaxRetryAfter : null;
+        await foreach (PagedResponse<T> page in GetPagesAsync<T>(path, query, () => most - items.Count, cancellationToken, firstWait))
         {
             items.AddRange(page.Items);
             if (items.Count >= most)
@@ -307,7 +308,10 @@ internal sealed class KyberwareApiClient
     /// The <c>limit</c> of a page is this number, but at least 1 and at most <see cref="PageLimits.Max"/>.
     /// </param>
     /// <param name="cancellationToken">Cancels the requests and any wait between attempts.</param>
-    /// <param name="retryOnRateLimit">Whether a 429 of the first page is waited out, as for <see cref="GetListAsync{T}"/>.</param>
+    /// <param name="firstWait">
+    /// The longest <c>Retry-After</c> of a 429 that is waited out for the first page, or <see langword="null"/> to wait out
+    /// none. For a later page it is always <see cref="WriteRetryPolicy.MaxPageRetryAfter"/>.
+    /// </param>
     /// <returns>The pages in order. Stop the enumeration to stop the reading.</returns>
     /// <exception cref="KyberwareApiException">The server answered with a status outside 2xx.</exception>
     /// <exception cref="CliException">
@@ -319,7 +323,7 @@ internal sealed class KyberwareApiClient
         IReadOnlyDictionary<string, string?>? query,
         Func<int> wanted,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        bool retryOnRateLimit = false)
+        TimeSpan? firstWait = null)
     {
         ArgumentNullException.ThrowIfNull(wanted);
 
@@ -333,10 +337,7 @@ internal sealed class KyberwareApiClient
                 ["cursor"] = cursor,
             };
 
-            TimeSpan? longestWait =
-                cursor is not null ? WriteRetryPolicy.MaxPageRetryAfter
-                : retryOnRateLimit ? WriteRetryPolicy.MaxRetryAfter
-                : null;
+            TimeSpan? longestWait = cursor is null ? firstWait : WriteRetryPolicy.MaxPageRetryAfter;
             PagedResponse<T> page = await GetWithWaitAsync<PagedResponse<T>>(path, parameters, longestWait, cancellationToken);
             if (page.Items is null)
             {

@@ -347,8 +347,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Control plane (`kyberware-control`), answers:** `500` and `503` have the security headers. A client that does
   not accept JSON gets a problem document for a `500` too. On an SDK route, it got a `500` in place of a `400` or a
   `429`.
-- **CLI client (`kyberware`):** `links list` with many short links stopped at the rate limit of the server. A command
-  that reads a long list now waits for up to one minute and then continues.
+- **CLI client (`kyberware`), rate limit:** `links list` with many short links stopped at the rate limit of the
+  server. A command that reads a long list now waits for up to one minute and then continues. When you resume
+  `links import --from firebase`, it does the same. Before, it always stopped if more than about 600 rows were
+  `unknown`.
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 

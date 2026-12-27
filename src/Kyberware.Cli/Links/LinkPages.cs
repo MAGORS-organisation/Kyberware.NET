@@ -11,7 +11,7 @@ namespace Kyberware.Cli.Links;
 /// </summary>
 /// <remarks>
 /// A long listing can meet the read rate limit (600 requests a minute), so a 429 is waited out: a later page for up to
-/// one minute, and the first page for up to 30 seconds.
+/// one minute, and the first page for up to 30 seconds if the caller names no other time.
 /// </remarks>
 internal static class LinkPages
 {
@@ -22,18 +22,21 @@ internal static class LinkPages
     /// How many more links the caller wants, asked before every request; a page holds at most <see cref="LinkApi.MaxPageSize"/>.
     /// </param>
     /// <param name="cancellationToken">Cancels the reading.</param>
+    /// <param name="firstWait">The longest wait for the first page; <see cref="WriteRetryPolicy.MaxRetryAfter"/> when absent.</param>
     /// <returns>The pages in order; stop enumerating to stop reading.</returns>
     public static IAsyncEnumerable<PagedResponse<LinkResponse>> ReadAsync(
         KyberwareApiClient api,
         LinkQuery query,
         Func<int> wanted,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        TimeSpan? firstWait = null)
     {
         ArgumentNullException.ThrowIfNull(api);
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(wanted);
 
-        return api.GetPagesAsync<LinkResponse>(LinkApi.Links, BuildQuery(query), wanted, cancellationToken, retryOnRateLimit: true);
+        return api.GetPagesAsync<LinkResponse>(
+            LinkApi.Links, BuildQuery(query), wanted, cancellationToken, firstWait ?? WriteRetryPolicy.MaxRetryAfter);
     }
 
     /// <summary>
