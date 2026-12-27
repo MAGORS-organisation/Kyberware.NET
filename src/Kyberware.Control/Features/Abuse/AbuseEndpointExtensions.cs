@@ -1,7 +1,7 @@
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Abuse;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
-
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace Microsoft.AspNetCore.Builder;
@@ -56,8 +56,8 @@ public static class AbuseEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListTenantAbuseReports")
             .WithSummary("Lists the reports filed against this tenant's links.")
+            .WithPaging(AbuseRepository.Order)
             .Produces<PagedResponse<AbuseReportDetailResponse>>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized);
 
         RouteGroupBuilder triage = app.MapGroup("/api/v1/admin/abuse-reports").WithTags("Abuse triage");
@@ -68,12 +68,12 @@ public static class AbuseEndpointExtensions
             .WithName("ListAbuseTriageQueue")
             .WithSummary("The instance operator's triage queue across every tenant.")
             .WithDescription("Oldest first: the reaction target runs from submission, not from triage.")
+            .WithPaging(AbuseRepository.TriageOrder)
             .Produces<PagedResponse<AbuseReportDetailResponse>>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status403Forbidden);
 
-        triage.MapPost("/{reportId:guid}/decision", TriageAbuseReport.HandleAsync)
+        triage.MapPost("/{report_id:guid}/decision", TriageAbuseReport.HandleAsync)
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("TriageAbuseReport")
@@ -86,7 +86,7 @@ public static class AbuseEndpointExtensions
 
         RouteGroupBuilder quarantine = app.MapGroup("/api/v1/admin/links").WithTags("Abuse triage");
 
-        quarantine.MapPost("/{linkId}/quarantine", QuarantineLink.QuarantineAsync)
+        quarantine.MapPost("/{link_id}/quarantine", QuarantineLink.QuarantineAsync)
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("QuarantineLink")
@@ -104,7 +104,7 @@ public static class AbuseEndpointExtensions
         // Release is a POST rather than a DELETE on the quarantine resource: the decision carries a
         // stated reason in its body, and a DELETE with a body is refused by proxies, by some client
         // libraries and by the minimal API binder itself.
-        quarantine.MapPost("/{linkId}/quarantine/release", QuarantineLink.ReleaseAsync)
+        quarantine.MapPost("/{link_id}/quarantine/release", QuarantineLink.ReleaseAsync)
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("ReleaseLinkFromQuarantine")

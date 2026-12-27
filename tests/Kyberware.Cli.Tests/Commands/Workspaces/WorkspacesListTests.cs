@@ -8,8 +8,6 @@ namespace Kyberware.Cli.Tests.Commands.Workspaces;
 
 public sealed class WorkspacesListTests
 {
-    private const string CapWarning = "! The server lists at most 500 workspaces, oldest first, so newer ones may be missing.";
-
     [Fact]
     public async Task The_table_lists_the_workspaces_oldest_first_and_marks_the_current_one()
     {
@@ -175,32 +173,28 @@ public sealed class WorkspacesListTests
         Assert.Empty(cli.RequestsTo(HttpMethod.Get, WorkspaceJson.OwnPath));
     }
 
-    [Fact]
-    public async Task A_list_at_the_cap_warns_in_the_table()
+    [Theory]
+    [InlineData("table")]
+    [InlineData("json")]
+    public async Task More_than_500_workspaces_are_all_listed_without_a_warning(string format)
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        WorkspaceJson.AnswerList(cli, WorkspaceJson.Many(500));
+        cli.AnswerPages(WorkspaceJson.TenantsPath, WorkspaceJson.Many(501));
 
-        int exit = await cli.RunAsync("workspaces", "list");
-
-        Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal([CapWarning], cli.StderrLines);
-        Assert.Equal("· 500 workspaces · new one: kyberware workspaces create <slug> · for scripts: --json", cli.StdoutLines[^1]);
-    }
-
-    [Fact]
-    public async Task A_list_at_the_cap_warns_in_json_too()
-    {
-        using CliHarness cli = new();
-        await cli.SeedSignedInAsync();
-        WorkspaceJson.AnswerList(cli, WorkspaceJson.Many(500));
-
-        int exit = await cli.RunAsync("workspaces", "list", "--json");
+        int exit = await cli.RunAsync("workspaces", "list", "--output", format);
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal([CapWarning], cli.StderrLines);
-        Assert.Equal(500, JsonNode.Parse(cli.Stdout)!.AsArray().Count);
+        Assert.Empty(cli.StderrLines);
+        Assert.Contains("w0501", cli.Stdout, StringComparison.Ordinal);
+        if (format == "json")
+        {
+            Assert.Equal(501, JsonNode.Parse(cli.Stdout)!.AsArray().Count);
+        }
+        else
+        {
+            Assert.Equal("· 501 workspaces · new one: kyberware workspaces create <slug> · for scripts: --json", cli.StdoutLines[^1]);
+        }
     }
 
     [Fact]

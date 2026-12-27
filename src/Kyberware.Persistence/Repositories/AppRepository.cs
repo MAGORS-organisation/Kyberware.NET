@@ -8,6 +8,9 @@ namespace Kyberware.Persistence.Repositories;
 /// </summary>
 public sealed class AppRepository
 {
+    /// <summary>The order of the applications: by platform, then by bundle identifier.</summary>
+    public static readonly PageOrder<App> Order = PageOrder.Ascending("apps", (App a) => a.Platform, a => a.BundleId);
+
     /// <summary>Stored platform value for an iOS application.</summary>
     public const string IosPlatform = "ios";
 
@@ -34,16 +37,11 @@ public sealed class AppRepository
     }
 
     /// <summary>Lists the applications of the tenant in scope.</summary>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The applications, grouped by platform then bundle identifier.</returns>
-    public async Task<IReadOnlyList<App>> ListAsync(CancellationToken cancellationToken)
-    {
-        return await _db.Apps
-            .AsNoTracking()
-            .OrderBy(a => a.Platform)
-            .ThenBy(a => a.BundleId)
-            .ToListAsync(cancellationToken);
-    }
+    public Task<PagedResponse<App>> ListAsync(PageRequest page, CancellationToken cancellationToken) =>
+        _db.Apps.AsNoTracking().ToPageAsync(Order, page, cancellationToken);
 
     /// <summary>Registers an application for the tenant in scope.</summary>
     /// <param name="app">The application to add.</param>

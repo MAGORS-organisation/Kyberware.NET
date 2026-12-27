@@ -28,8 +28,11 @@ image:
     tag: ci
     pullPolicy: Never
 
-# External stores handed in as connection strings. The password matches stores.yaml.
+# External stores handed in as connection strings. The password matches stores.yaml. The migration job creates the
+# roles of the two services, because the role of stores.yaml is a superuser.
 externalPostgres:
+  controlConnectionString: "Host=kyberware-postgres;Port=5432;Database=kyberware;Username=kyberware_control;Password=kind-ci-control;Include Error Detail=true"
+  edgeConnectionString: "Host=kyberware-postgres;Port=5432;Database=kyberware;Username=kyberware_edge;Password=kind-ci-edge;Include Error Detail=true"
   connectionString: "Host=kyberware-postgres;Port=5432;Database=kyberware;Username=kyberware;Password=kind-ci-postgres;Application Name=kyberware-control;Include Error Detail=true"
 externalValkey:
   connectionString: "kyberware-valkey:6379"

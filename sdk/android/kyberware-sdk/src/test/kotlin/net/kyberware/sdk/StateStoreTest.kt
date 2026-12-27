@@ -35,18 +35,45 @@ class StateStoreTest {
     }
 
     @Test
-    fun clearResolve_forgetsTheAnswerButNotThatAResolveHappened() {
-        store.saveResolve(DeferredLink.none().copy(expiresIn = 3600), atMillis = CONTRACT_MOMENT_MILLIS)
+    fun theAttributionConsent_forgetsTheAnswerButNotThatAResolveHappened() {
+        store.saveResolve(DeferredLink.none().copy(expiresIn = 3600), atMillis = CONTRACT_MOMENT_MILLIS, withConsent = false)
 
-        store.clearResolve()
+        store.saveConsent(KyberwareConsent.granted(CONTRACT_MOMENT_MILLIS))
 
         assertNull(store.cachedResolve())
         assertTrue(store.isResolveDone)
     }
 
     @Test
+    fun anAnswerWithTheConsent_staysAtEachStart_alsoWhenItIsNotFinal() {
+        val hint = DeferredLink.none().copy(expiresIn = 3600)
+        store.saveResolve(hint, atMillis = CONTRACT_MOMENT_MILLIS, withConsent = true)
+
+        store.applyConsent(KyberwareConsent.granted())
+
+        assertEquals(hint, store.cachedResolve()?.link)
+    }
+
+    @Test
+    fun anAnswerOfAnOlderVersion_isAskedForAgain_onlyWhenItIsNotFinal() {
+        // 1.0.0-a1 to 1.0.0-a3 did not note whether they had the consent.
+        for ((link, stays) in listOf(
+            DeferredLink.none().copy(expiresIn = 3600) to false,
+            DeferredLink.none() to true,
+            attributed to true,
+        )) {
+            store.saveResolve(link, atMillis = CONTRACT_MOMENT_MILLIS, withConsent = true)
+            prefs.edit().remove(StateStore.KEY_RESOLVE_CONSENT).commit()
+
+            store.applyConsent(KyberwareConsent.granted())
+
+            assertEquals(link.takeIf { stays }, store.cachedResolve()?.link)
+        }
+    }
+
+    @Test
     fun resolve_isRememberedWithItsTime() {
-        store.saveResolve(attributed, atMillis = CONTRACT_MOMENT_MILLIS)
+        store.saveResolve(attributed, atMillis = CONTRACT_MOMENT_MILLIS, withConsent = true)
 
         assertTrue(store.isResolveDone)
         val cached = store.cachedResolve()!!
@@ -56,7 +83,7 @@ class StateStoreTest {
 
     @Test
     fun resolve_survivesAReopenOfTheSamePreferences() {
-        store.saveResolve(DeferredLink.none(), atMillis = CONTRACT_MOMENT_MILLIS)
+        store.saveResolve(DeferredLink.none(), atMillis = CONTRACT_MOMENT_MILLIS, withConsent = true)
 
         val reopened = StateStore(prefs)
 
@@ -161,7 +188,7 @@ class StateStoreTest {
 
     @Test
     fun clear_forgetsEverything() {
-        store.saveResolve(attributed, CONTRACT_MOMENT_MILLIS)
+        store.saveResolve(attributed, CONTRACT_MOMENT_MILLIS, withConsent = true)
         store.saveReferrerOutcome(ReferrerOutcome(ReferrerStatus.OK, "dl_cid=x"))
         store.isFirstOpenTracked = true
         store.saveConsent(KyberwareConsent.granted(CONTRACT_MOMENT_MILLIS))

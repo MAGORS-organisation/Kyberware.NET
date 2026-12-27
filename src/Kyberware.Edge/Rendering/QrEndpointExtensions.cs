@@ -35,7 +35,12 @@ namespace Microsoft.AspNetCore.Builder;
 public static class QrEndpointExtensions
 {
     /// <summary>Route pattern of the endpoint.</summary>
-    public const string RoutePattern = "/{slug}/qr";
+    /// <remarks>
+    /// The slug has the length of the short link route. The request limiter does not count a path with a longer one, and the
+    /// handler removes white space around the slug. So without this constraint, enough spaces would give codes without a
+    /// limit.
+    /// </remarks>
+    public const string RoutePattern = "/{slug:minlength(1):maxlength(64)}/qr";
 
     /// <summary>
     /// Name of the rate limiting policy for this endpoint: a sliding window of thirty

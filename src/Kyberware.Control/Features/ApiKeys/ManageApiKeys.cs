@@ -3,6 +3,8 @@ using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 using Kyberware.Crypto;
 
+using Microsoft.AspNetCore.Mvc;
+
 namespace Kyberware.Control.Features.ApiKeys;
 
 /// <summary>
@@ -24,47 +26,35 @@ namespace Kyberware.Control.Features.ApiKeys;
 /// </remarks>
 public static class ManageApiKeys
 {
-    /// <summary>Longest key name accepted.</summary>
-    private const int MaxNameLength = 200;
-
     /// <summary>Lists the tenant's keys, without their secrets.</summary>
-    /// <param name="includeRevoked">Whether revoked keys are listed too.</param>
+    /// <param name="includeRevoked">Whether revoked keys are in the list too.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="keys">Key storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The keys, newest first.</returns>
     public static async Task<IResult> ListAsync(
-        bool? includeRevoked,
+        [FromQuery(Name = "include_revoked")] bool? includeRevoked,
+        [AsParameters] PageQuery page,
         ApiKeyRepository keys,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(keys);
 
-        IReadOnlyList<ApiKey> rows =
-            await keys.ListAsync(includeRevoked ?? false, cancellationToken);
+        PagedResponse<ApiKey> rows =
+            await keys.ListAsync(includeRevoked ?? false, page.Request, cancellationToken);
 
-        List<ApiKeyResponse> items = new(rows.Count);
-
-        foreach (ApiKey row in rows)
+        return TypedResults.Ok(rows.Map(static row => new ApiKeyResponse
         {
-            items.Add(new ApiKeyResponse
-            {
-                Id = row.Id,
-                Name = row.Name,
-                Prefix = row.Prefix,
-                Role = row.Role,
-                Scopes = row.Scopes,
-                LastUsedAt = row.LastUsedAt,
-                ExpiresAt = row.ExpiresAt,
-                RevokedAt = row.RevokedAt,
-                CreatedAt = row.CreatedAt,
-            });
-        }
-
-        return TypedResults.Ok(new PagedResponse<ApiKeyResponse>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+            Id = row.Id,
+            Name = row.Name,
+            Prefix = row.Prefix,
+            Role = row.Role,
+            Scopes = row.Scopes,
+            LastUsedAt = row.LastUsedAt,
+            ExpiresAt = row.ExpiresAt,
+            RevokedAt = row.RevokedAt,
+            CreatedAt = row.CreatedAt,
+        }));
     }
 
     /// <summary>Issues a key.</summary>
@@ -100,17 +90,9 @@ public static class ManageApiKeys
         KyberwareCaller caller = http.RequireKyberwareCaller();
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
-        string name = request.Name?.Trim() ?? string.Empty;
-
-        if (name.Length == 0 || name.Length > MaxNameLength)
+        if (!DisplayName.TryRead(request.Name, out string name))
         {
-            errors["name"] =
-            [
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"A name is required so that a key can be identified without revealing it, and "
-                    + $"may be at most {MaxNameLength} characters."),
-            ];
+            errors["name"] = [DisplayName.Rule];
         }
 
         string role = request.Role?.Trim().ToLowerInvariant() ?? string.Empty;
@@ -130,7 +112,18 @@ public static class ManageApiKeys
 
         List<string> scopes = [];
 
-        foreach (string scope in request.Scopes)
+        // Without scopes, a key can do all that its role permits. A client that sends null by mistake must not get
+        // that. An absent member and an empty list say it on purpose.
+        if (request.Scopes is null)
+        {
+            errors["scopes"] =
+            [
+                "The value cannot be null. Leave the member out, or send an empty list, for a key that can do all "
+                + "that its role permits.",
+            ];
+        }
+
+        foreach (string scope in request.Scopes ?? [])
         {
             string candidate = scope?.Trim().ToLowerInvariant() ?? string.Empty;
 
@@ -303,7 +296,7 @@ public static class ManageApiKeys
                 "Create another owner key first, without scopes or with the scope keys:write.");
         }
 
-        await credentialCache.InvalidateKeyAsync(id, CancellationToken.None);
+        await credentialCache.InvalidateKeyAsync(id);
 
         return TypedResults.NoContent();
     }

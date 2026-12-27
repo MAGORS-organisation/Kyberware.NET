@@ -178,17 +178,17 @@ public sealed class WorkspaceResolverTests
     }
 
     [Fact]
-    public async Task A_list_at_the_cap_adds_how_to_name_a_newer_workspace()
+    public async Task A_workspace_behind_500_older_ones_is_found_by_its_slug()
     {
         using CliHarness cli = new();
-        WorkspaceJson.AnswerList(cli, WorkspaceJson.Many(500));
+        cli.AnswerPages(WorkspaceJson.TenantsPath, [.. WorkspaceJson.Many(500), WorkspaceJson.Acme()]);
         WorkspaceResolver resolver = await ResolverAsync(cli);
 
-        CliException error = await FailAsync(resolver, "acme");
+        TenantResponse workspace = await resolver.ResolveAsync("acme", TestContext.Current.CancellationToken);
 
-        Assert.Equal(
-            WorkspaceProblems.ListHint + " The server lists only its 500 oldest workspaces; name a newer one by its id.",
-            error.Hint);
+        Assert.Equal(WorkspaceJson.AcmeId, workspace.Id.ToString("D"));
+        Assert.Equal(3, WorkspaceJson.ListRequests(cli).Count);
+        Assert.All(WorkspaceJson.ListRequests(cli), request => Assert.True(WorkspaceJson.IncludesDeleted(request.Uri)));
     }
 
     [Theory]
@@ -237,7 +237,7 @@ public sealed class WorkspaceResolverTests
         Assert.Equal(2, lists.Count);
         Assert.True(WorkspaceJson.IncludesDeleted(lists[0].Uri));
         Assert.False(WorkspaceJson.IncludesDeleted(lists[1].Uri));
-        Assert.Equal(string.Empty, lists[1].Uri.Query);
+        Assert.Equal("?limit=200", lists[1].Uri.Query);
     }
 
     [Fact]

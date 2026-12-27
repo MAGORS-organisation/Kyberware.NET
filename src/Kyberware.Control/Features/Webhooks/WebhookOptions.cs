@@ -79,10 +79,6 @@ public sealed class WebhookOptions
     [Range(1, 1000)]
     public int MaxSubscriptionsPerTenant { get; set; } = 20;
 
-    /// <summary>Largest number of deliveries a customer may list in one request.</summary>
-    [Range(1, 1000)]
-    public int MaxDeliveryPageSize { get; set; } = 100;
-
     /// <summary>
     /// Whether a subscription may point at a host that is not resolvable to a public address.
     /// </summary>

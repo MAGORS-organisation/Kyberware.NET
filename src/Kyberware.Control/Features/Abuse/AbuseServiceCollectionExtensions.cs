@@ -1,9 +1,11 @@
 using System.Net;
 using System.Threading.RateLimiting;
 
+using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Abuse;
 using Kyberware.Domain.Ports;
 using Kyberware.Domain.Primitives;
+using Kyberware.Persistence.Fast.Caching;
 
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
@@ -97,7 +99,7 @@ public static class AbuseServiceCollectionExtensions
     /// A fixed window of one hour keyed by the caller's address, allowing
     /// <see cref="AbuseOptions.ReportsPerHourPerIp"/> reports (five by default). Fixed rather than
     /// sliding because the limit exists to stop a flood, not to smooth a legitimate burst: nobody
-    /// files five genuine abuse reports a minute apart.
+    /// files five genuine abuse reports a minute apart. All replicas count together in Valkey.
     /// </para>
     /// <para>
     /// <c>AddRateLimiter</c> configures options additively, so calling it here composes with the
@@ -122,14 +124,15 @@ public static class AbuseServiceCollectionExtensions
 
                 string key = PartitionKey(httpContext.Connection.RemoteIpAddress);
 
-                return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = abuse.ReportsPerHourPerIp,
-                    Window = TimeSpan.FromHours(1),
-                    QueueLimit = 0,
-                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                    AutoReplenishment = true,
-                });
+                ValkeyRateLimitStore? store = httpContext.RequestServices.GetService<ValkeyRateLimitStore>();
+
+                return RateLimitPartition.Get(
+                    key,
+                    address => ValkeyBackedRateLimiter.FixedWindow(
+                        "ctrl:abuse|" + address,
+                        abuse.ReportsPerHourPerIp,
+                        TimeSpan.FromHours(1),
+                        store));
             });
         });
     }

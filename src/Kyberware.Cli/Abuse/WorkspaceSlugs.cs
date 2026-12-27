@@ -9,15 +9,14 @@ namespace Kyberware.Cli.Abuse;
 
 /// <summary>
 /// The slugs of the server's workspaces, so the operator's abuse commands name a report's workspace by slug.
-/// One read of the workspace list, deleted workspaces included; when it fails, the workspaces are named by
-/// their short ids instead.
+/// They come from the workspace list, deleted workspaces included; when it cannot be read, the workspaces are named
+/// by their short ids instead.
 /// </summary>
 internal static class WorkspaceSlugs
 {
     /// <summary>
-    /// Reads <c>GET /api/v1/tenants?includeDeleted=true</c> (at most <see cref="WorkspaceApi.ListLimit"/>
-    /// workspaces; a 429 is waited out). An answer outside 2xx other than 401 gives no slugs and writes a
-    /// <c>--verbose</c> line; a 401 and a server that cannot be reached end the command.
+    /// Reads <c>GET /api/v1/tenants?include_deleted=true</c> (a 429 is waited out). An answer outside 2xx other than
+    /// 401 gives no slugs and writes a <c>--verbose</c> line; a 401 and a server that cannot be reached end the command.
     /// </summary>
     /// <param name="context">The context of the invocation, for the <c>--verbose</c> line.</param>
     /// <param name="api">The API client.</param>
@@ -38,10 +37,10 @@ internal static class WorkspaceSlugs
             [WorkspaceApi.IncludeDeleted] = "true",
         };
 
-        PagedResponse<TenantResponse> page;
+        IReadOnlyList<TenantResponse> workspaces;
         try
         {
-            page = await api.GetAsync<PagedResponse<TenantResponse>>(WorkspaceApi.Tenants, query, cancellationToken, retryOnRateLimit: true);
+            workspaces = (await api.GetListAsync<TenantResponse>(WorkspaceApi.Tenants, query, cancellationToken, retryOnRateLimit: true)).Items;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode != 401)
         {
@@ -56,7 +55,7 @@ internal static class WorkspaceSlugs
         }
 
         Dictionary<Guid, string> slugs = [];
-        foreach (TenantResponse workspace in page.Items ?? [])
+        foreach (TenantResponse workspace in workspaces)
         {
             if (workspace is not null && !string.IsNullOrWhiteSpace(workspace.Slug))
             {

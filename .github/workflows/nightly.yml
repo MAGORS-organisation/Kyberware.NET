@@ -55,6 +55,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test the script itself
+        run: python3 .github/scripts/test_verify_domains.py
+
       - name: Verify every domain
         run: |
           if [ "$CONFIGURED" != "true" ]; then

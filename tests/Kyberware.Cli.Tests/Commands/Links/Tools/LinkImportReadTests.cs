@@ -92,6 +92,34 @@ public sealed class LinkImportReadTests
         Assert.Equal(["row-9"], ToolTestSupport.Refs(Assert.Single(cli.RequestsTo(HttpMethod.Post, ToolTestSupport.BulkPath))));
     }
 
+    [Theory]
+    [InlineData(false, "created")]
+    [InlineData(true, "valid")]
+    public async Task A_row_with_half_of_a_character_is_invalid_and_the_other_rows_go_on(bool dryRun, string status)
+    {
+        // JavaScript writes such a row when it cuts a text in the middle of an emoji.
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+        string file = cli.WriteFile(
+            "links.ndjson",
+            "{\"target_url\":\"https://a.example/1\",\"title\":\"Sale \\ud83d\\ude00\"}\n"
+                + "{\"target_url\":\"https://a.example/2\",\"title\":\"Sale \\ud83d\"}\n"
+                + "{\"target_url\":\"https://a.example/\\ude00\"}\n"
+                + "{\"ref\":\"\\ud83d\",\"link\":{\"target_url\":\"https://a.example/4\"}}\n"
+                + "{\"target_url\":\"https://a.example/5\",\"utm\":{\"\\ud83d\":\"x\"}}\n"
+                + "{\"\\ud83d\":\"x\"}\n"
+                + "{\"target_url\":\"https://a.example/7\"}\n");
+
+        int exit = await cli.RunAsync(["links", "import", file, "--json", .. dryRun ? ["--dry-run"] : Array.Empty<string>()]);
+
+        Assert.True(exit == ExitCodes.InvalidData, cli.Stderr);
+        List<JsonObject> results = Results(cli);
+        Assert.Equal([status, "invalid", "invalid", "invalid", "invalid", "invalid", status], results.Select(result => (string)result["status"]!));
+        Assert.All(
+            results.Take(1..6),
+            result => Assert.Equal("A text in the row has only half of a character, for example of an emoji.", (string?)result["detail"]));
+    }
+
     [Fact]
     public async Task Rows_are_completed_with_domain_template_tags_and_an_empty_target_where_the_api_takes_one()
     {

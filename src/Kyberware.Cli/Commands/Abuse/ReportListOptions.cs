@@ -14,8 +14,8 @@ internal sealed class ReportListOptions
     /// <summary>The message when <c>--all</c> and <c>--status</c> are both given.</summary>
     internal const string AllWithStatus = "Use either --all or --status, not both.";
 
-    /// <summary>The message for a <c>--limit</c> outside 1 to 200.</summary>
-    internal const string LimitOutOfRange = "--limit must be between 1 and 200.";
+    /// <summary>The message for a <c>--limit</c> outside 1 to 10000.</summary>
+    internal const string LimitOutOfRange = "--limit must be between 1 and 10000.";
 
     /// <summary>Creates the options with their help texts; <c>--status</c> completes to every status.</summary>
     public ReportListOptions()
@@ -36,7 +36,7 @@ internal sealed class ReportListOptions
 
         Limit = new Option<int?>("--limit")
         {
-            Description = "How many reports to read per status, 1 to 200. The server lists the oldest first. Default: 200.",
+            Description = "How many reports to read per status, 1 to 10000. The server lists the oldest first. Default: 200.",
             HelpName = "n",
         };
     }
@@ -68,7 +68,7 @@ internal sealed class ReportListOptions
     /// <param name="parse">The parsed command line.</param>
     /// <returns>
     /// The open statuses without options, the one status of <c>--status</c>, or every status with <c>--all</c>;
-    /// <c>--limit</c> or <see cref="AbuseApi.MaxLimit"/> reports per status.
+    /// <c>--limit</c> or <see cref="AbuseApi.DefaultLimit"/> reports per status.
     /// </returns>
     /// <exception cref="CliException">An option is not valid (exit code <see cref="ExitCodes.Usage"/>).</exception>
     public ReportSelection Read(ParseResult parse)
@@ -91,7 +91,7 @@ internal sealed class ReportListOptions
             throw new CliException(LimitOutOfRange, ExitCodes.Usage);
         }
 
-        int perStatus = limit ?? AbuseApi.MaxLimit;
+        int perStatus = limit ?? AbuseApi.DefaultLimit;
         return parsed is not null
             ? new ReportSelection(ReportScope.One, parsed, perStatus)
             : new ReportSelection(all ? ReportScope.All : ReportScope.Open, null, perStatus);

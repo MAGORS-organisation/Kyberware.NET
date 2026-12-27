@@ -3,7 +3,8 @@
 # nothing here depends on deploy/aspire. It is deliberately not called docker-compose.override.yml,
 # which `docker compose up` would merge on its own, production hosts included.
 #
-#   cp .env.example .env    # set KYBERWARE_DOMAIN=localhost, KYBERWARE_TLS=internal, POSTGRES_PASSWORD, VALKEY_PASSWORD,
+#   cp .env.example .env    # set KYBERWARE_DOMAIN=localhost, KYBERWARE_TLS=internal, POSTGRES_PASSWORD,
+#                           # KYBERWARE_CONTROL_DB_PASSWORD, KYBERWARE_EDGE_DB_PASSWORD, VALKEY_PASSWORD,
 #                           # KYBERWARE_MASTER_SECRET, KYBERWARE_EDGE_SECRET and KYBERWARE_BOOTSTRAP_INITIAL_API_KEY
 #                           # (see .env.example) — or run setup-dev.sh / setup-dev.ps1, which does all of it
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build

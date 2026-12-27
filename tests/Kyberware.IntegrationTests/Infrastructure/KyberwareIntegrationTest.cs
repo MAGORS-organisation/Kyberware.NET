@@ -16,6 +16,10 @@ namespace Kyberware.IntegrationTests.Infrastructure;
 /// there to make.
 /// </para>
 /// <para>
+/// The hosts sign in to PostgreSQL with the roles of their services, as in an installation. A statement for which such a role
+/// has no right fails the test (<see cref="RefusedStatements"/>).
+/// </para>
+/// <para>
 /// When there is no container runtime this class does nothing at all: every test method is decorated
 /// with <see cref="RequiresDockerFactAttribute"/> and is skipped before it runs, so the fields stay
 /// unset and no container is ever asked for.
@@ -24,6 +28,7 @@ namespace Kyberware.IntegrationTests.Infrastructure;
 public abstract class KyberwareIntegrationTest : IAsyncLifetime
 {
     private readonly List<IAsyncDisposable> _disposables = [];
+    private readonly RefusedStatements _refused = new();
     private TestDatabase? _database;
 
     /// <summary>Creates the test.</summary>
@@ -44,6 +49,9 @@ public abstract class KyberwareIntegrationTest : IAsyncLifetime
         _database ?? throw new InvalidOperationException(
             "The test database was never created, which means the infrastructure was not available. "
             + "A test that reaches this should have been skipped by RequiresDockerFactAttribute.");
+
+    /// <summary>Whether the tests of this class make PostgreSQL refuse statements on purpose.</summary>
+    protected virtual bool ProvokesRefusals => false;
 
     /// <summary>The token xUnit cancels when the test is abandoned.</summary>
     protected static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -74,8 +82,14 @@ public abstract class KyberwareIntegrationTest : IAsyncLifetime
 
         _disposables.Clear();
         _database = null;
+        _refused.Dispose();
 
         GC.SuppressFinalize(this);
+
+        if (!ProvokesRefusals)
+        {
+            _refused.AssertNone();
+        }
     }
 
     /// <summary>
@@ -93,7 +107,7 @@ public abstract class KyberwareIntegrationTest : IAsyncLifetime
         string? valkey = null)
     {
         Dictionary<string, string?> settings = KyberwareTestSettings.Edge(
-            Database.ConnectionString,
+            Database.EdgeConnectionString,
             valkey ?? Infrastructure.ValkeyConnectionString);
 
         configure?.Invoke(settings);
@@ -117,7 +131,7 @@ public abstract class KyberwareIntegrationTest : IAsyncLifetime
         Action<IServiceCollection>? replaceServices = null)
     {
         Dictionary<string, string?> settings = KyberwareTestSettings.Control(
-            Database.ConnectionString,
+            Database.ControlConnectionString,
             valkey ?? Infrastructure.ValkeyConnectionString);
 
         configure?.Invoke(settings);

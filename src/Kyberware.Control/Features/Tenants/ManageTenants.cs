@@ -4,6 +4,7 @@ using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using Npgsql;
@@ -15,13 +16,6 @@ namespace Kyberware.Control.Features.Tenants;
 /// </summary>
 public static class ManageTenants
 {
-    /// <summary>Longest tenant name accepted.</summary>
-    private const int MaxNameLength = 200;
-
-    /// <summary>The message for a display name that cannot be stored (<see cref="IsUsableName"/>).</summary>
-    private static readonly string NameRule = string.Create(
-        CultureInfo.InvariantCulture, $"A display name has 1 to {MaxNameLength} characters and no control characters.");
-
     /// <summary>Whether a tenant is the one whose owners administer the instance.</summary>
     private static bool IsOperatorTenant(HttpContext http, Guid id) =>
         http.RequestServices.GetRequiredService<KyberwareInstanceOperator>().IsOperator(id);
@@ -44,13 +38,10 @@ public static class ManageTenants
     /// <summary>The refusal for a slug that a tenant has or had.</summary>
     private static IResult SlugTaken() =>
         KyberwareProblem.Conflict(
-            ProblemCodes.Base + "tenant-slug-taken",
+            ProblemCodes.TenantSlugTaken,
             "The tenant slug is already in use.",
             "Tenant slugs are unique across the instance and are never reused, because the audit "
             + "trail refers to them.");
-
-    /// <summary>Most tenants returned in one listing.</summary>
-    private const int ListLimit = 500;
 
     /// <summary>Reads the caller's own tenant.</summary>
     /// <param name="http">The request, for the authenticated caller.</param>
@@ -128,32 +119,23 @@ public static class ManageTenants
     }
 
     /// <summary>Lists every tenant on the instance.</summary>
-    /// <param name="includeDeleted">Whether deactivated tenants are listed too.</param>
+    /// <param name="includeDeleted">Whether deleted tenants are in the list too.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="tenants">Tenant storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The tenants, oldest first.</returns>
     public static async Task<IResult> ListAsync(
-        bool? includeDeleted,
+        [FromQuery(Name = "include_deleted")] bool? includeDeleted,
+        [AsParameters] PageQuery page,
         TenantRepository tenants,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(tenants);
 
-        IReadOnlyList<Tenant> rows =
-            await tenants.ListAsync(includeDeleted ?? false, ListLimit, cancellationToken);
+        PagedResponse<Tenant> rows =
+            await tenants.ListAsync(includeDeleted ?? false, page.Request, cancellationToken);
 
-        List<TenantResponse> items = new(rows.Count);
-
-        foreach (Tenant row in rows)
-        {
-            items.Add(Project(row));
-        }
-
-        return TypedResults.Ok(new PagedResponse<TenantResponse>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+        return TypedResults.Ok(rows.Map(Project));
     }
 
     /// <summary>Reads one tenant.</summary>
@@ -220,7 +202,7 @@ public static class ManageTenants
             if (existingCount >= 1)
             {
                 return KyberwareProblem.Conflict(
-                    ProblemCodes.Base + "single-tenant-limit",
+                    ProblemCodes.SingleTenantLimit,
                     "This instance is restricted to a single tenant.",
                     "Single-tenant self-service mode allows only one active tenant. Configure "
                     + "Kyberware:Control:InstanceTenantId to operate a multi-tenant instance.");
@@ -237,11 +219,9 @@ public static class ManageTenants
             ];
         }
 
-        string name = request.Name?.Trim() ?? string.Empty;
-
-        if (!IsUsableName(name))
+        if (!DisplayName.TryRead(request.Name, out string name))
         {
-            errors["name"] = [NameRule];
+            errors["name"] = [DisplayName.Rule];
         }
 
         string configuredDefault = privacyOptions.Value.ConsentMode;
@@ -372,7 +352,7 @@ public static class ManageTenants
         // tenant must not work in the meantime.
         if (change.Status is not null)
         {
-            await credentialCache.InvalidateTenantAsync(tenant.Id, CancellationToken.None);
+            await credentialCache.InvalidateTenantAsync(tenant.Id);
         }
 
         await DropCachesAsync(tenant.Id, change, tenants, cache);
@@ -431,7 +411,7 @@ public static class ManageTenants
         TenantChange deletion = new(Name: null, ConsentMode: null, TenantStatuses.Deleted);
 
         // As for a suspension. A repeated call does not find the tenant anymore, so it could not do this later.
-        await credentialCache.InvalidateTenantAsync(id, CancellationToken.None);
+        await credentialCache.InvalidateTenantAsync(id);
         await DropCachesAsync(id, deletion, tenants, cache);
 
         return TypedResults.NoContent();
@@ -453,11 +433,9 @@ public static class ManageTenants
     {
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
-        name = name?.Trim();
-
-        if (name is not null && !IsUsableName(name))
+        if (name is not null && !DisplayName.TryRead(name, out name))
         {
-            errors["name"] = [NameRule];
+            errors["name"] = [DisplayName.Rule];
         }
 
         if (consentMode is not null)
@@ -493,13 +471,6 @@ public static class ManageTenants
 
         return failure is null;
     }
-
-    /// <summary>Whether a display name can be stored.</summary>
-    /// <param name="name">The trimmed name.</param>
-    /// <returns><see langword="true"/> for 1 to <see cref="MaxNameLength"/> characters without a control character.</returns>
-    /// <remarks>PostgreSQL cannot store U+0000, and no other control character belongs in a name either.</remarks>
-    private static bool IsUsableName(string name) =>
-        name.Length is > 0 and <= MaxNameLength && !name.Any(char.IsControl);
 
     /// <summary>Stores a change of a tenant together with its audit entry.</summary>
     /// <param name="change">The values to store.</param>

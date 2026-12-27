@@ -3,13 +3,13 @@
   <!--
     Implementations of the Kyberware.Domain.Crypto abstractions: ISigner/IVerifier,
     the keyed Feistel slug permutation, click-id codec, IP hashing,
-    JWKS and key rotation.
+    and JWKS.
   -->
 
   <PropertyGroup>
     <IsPackable>true</IsPackable>
     <PackageId>Kyberware.Crypto</PackageId>
-    <Description>Kyberware cryptography: crypto-agile signing (HS256, Ed25519, ML-DSA-65, SLH-DSA), JWKS, key rotation, keyed slug permutation and click-id codec.</Description>
+    <Description>Kyberware cryptography: crypto-agile signing (HS256, Ed25519, ML-DSA-65, SLH-DSA), JWKS, keyed slug permutation and click-id codec.</Description>
 
     <!--
       As of .NET 11, SLH-DSA, Composite ML-DSA and Composite ML-KEM, and the

@@ -14,10 +14,10 @@ public sealed class DeadDeliveryReplayerTests
     [Fact]
     public void A_batch_asks_for_its_size_and_names_the_webhook_when_given()
     {
-        Assert.Equal(100, DeadDeliveryReplayer.BatchSize);
-        Assert.Equal("/api/v1/webhooks/deliveries/replay-dead?limit=100", DeadDeliveryReplayer.PathOf(100, null));
+        Assert.Equal(200, DeadDeliveryReplayer.BatchSize);
+        Assert.Equal("/api/v1/webhooks/deliveries/replay-dead?limit=200", DeadDeliveryReplayer.PathOf(200, null));
         Assert.Equal(
-            "/api/v1/webhooks/deliveries/replay-dead?limit=20&subscriptionId=" + WebhookFixtures.ActiveId,
+            "/api/v1/webhooks/deliveries/replay-dead?limit=20&subscription_id=" + WebhookFixtures.ActiveId,
             DeadDeliveryReplayer.PathOf(20, Guid.Parse(WebhookFixtures.ActiveId)));
     }
 
@@ -73,14 +73,14 @@ public sealed class DeadDeliveryReplayerTests
     {
         using CliHarness cli = new();
         DeadDeliveryReplayer replayer = await ReplayerAsync(cli, null);
-        AnswerBatches(cli, WebhookFixtures.Ids(1, 100), WebhookFixtures.Ids(101, 30));
+        AnswerBatches(cli, WebhookFixtures.Ids(1, 200), WebhookFixtures.Ids(201, 30));
 
-        DeadReplayOutcome outcome = await replayer.RunAsync(null, 130, TestContext.Current.CancellationToken);
+        DeadReplayOutcome outcome = await replayer.RunAsync(null, 230, TestContext.Current.CancellationToken);
 
         Assert.Equal(DeadReplayStop.LimitReached, outcome.Stop);
-        Assert.Equal(130, outcome.DeliveryIds.Count);
+        Assert.Equal(230, outcome.DeliveryIds.Count);
         Assert.Equal(
-            ["?limit=100", "?limit=30"],
+            ["?limit=200", "?limit=30"],
             cli.RequestsTo(HttpMethod.Post, Path).Select(request => request.Uri.Query).ToArray());
     }
 
@@ -127,7 +127,7 @@ public sealed class DeadDeliveryReplayerTests
 
         List<CapturedRequest> posts = cli.RequestsTo(HttpMethod.Post, Path);
         Assert.Equal(2, posts.Count);
-        Assert.All(posts, post => Assert.Equal("?limit=100&subscriptionId=" + WebhookFixtures.ActiveId, post.Uri.Query));
+        Assert.All(posts, post => Assert.Equal("?limit=200&subscription_id=" + WebhookFixtures.ActiveId, post.Uri.Query));
         Assert.NotEqual(WebhookFixtures.KeyOf(posts[0]), WebhookFixtures.KeyOf(posts[1]));
     }
 

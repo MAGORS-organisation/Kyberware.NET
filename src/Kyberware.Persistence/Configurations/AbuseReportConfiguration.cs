@@ -64,6 +64,10 @@ public sealed class AbuseReportConfiguration : IEntityTypeConfiguration<AbuseRep
         builder.HasIndex(r => new { r.Status, r.CreatedAt })
             .HasDatabaseName("ix_abuse_reports_queue");
 
+        // The list of one tenant, oldest first. Without this index, the list of each tenant reads the reports of all
+        // tenants.
+        builder.HasIndex(r => new { r.TenantId, r.CreatedAt }).HasDatabaseName("ix_abuse_reports_tenant_created");
+
         builder.HasIndex(r => r.LinkId).HasDatabaseName("ix_abuse_reports_link");
     }
 }

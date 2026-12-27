@@ -1,6 +1,7 @@
 using Kyberware.Cli.Http;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Output;
+using Kyberware.Domain.Contracts;
 
 namespace Kyberware.Cli.Watch;
 
@@ -11,10 +12,10 @@ namespace Kyberware.Cli.Watch;
 /// <remarks>
 /// <para>
 /// Recovered from: HTTP 408, 429 and 5xx; a body that broke off; every <see cref="CliException"/> with exit code 1
-/// that is not a redirect (no answer, an answer that is not an event stream, an unreadable event, the token source's
-/// exit 1 when the identity provider cannot be reached). Everything else ends the session: a refused credential or
-/// permission, a missing route, a refused request, a redirect, and a sign-in that cannot be renewed (the token
-/// source's exit 4 or 5), so no reconnect keeps asking the identity provider.
+/// that is not a redirect or a server that is too old (no answer, an answer that is not an event stream, an unreadable
+/// event, the token source's exit 1 when the identity provider cannot be reached). Everything else ends the session: a
+/// refused credential or permission, a missing route, a refused request, a redirect, a server that is too old, and a
+/// sign-in that cannot be renewed (the token source's exit 4 or 5), so no reconnect keeps asking the identity provider.
 /// </para>
 /// <para>
 /// The background reads of the session use the same test for their <see cref="CliException"/>s (<see cref="WatchReads"/>).
@@ -36,7 +37,7 @@ internal static class StreamErrors
 
         return exception switch
         {
-            CliException { ExitCode: ExitCodes.ServerError, IsRedirect: false } failure =>
+            CliException { ExitCode: ExitCodes.ServerError, IsRedirect: false, IsServerTooOld: false } failure =>
                 new StreamFailure(StreamFailureKind.NoAnswer, TerminalText.SplitLines(failure.Message)[0], null),
             CliException => null,
             KyberwareApiException { StatusCode: 429 } refused when IsTooManyStreams(refused) =>
@@ -56,6 +57,10 @@ internal static class StreamErrors
     /// <see cref="AccessDenied.ReadAnalytics"/> for 403, E3 for a 400 that lists a field error under <c>from</c>,
     /// E4 for too many streams; any other failure as it is (the translator words an API failure).
     /// </summary>
+    /// <remarks>
+    /// A 404 about the path (<see cref="KyberwareApiException.IsUnknownPath"/>) has exit code 1, as for each other command:
+    /// the server does not have the operation.
+    /// </remarks>
     /// <param name="exception">The failure.</param>
     /// <param name="window">The moving window, which E3 names.</param>
     /// <returns>The exception to throw.</returns>
@@ -65,8 +70,11 @@ internal static class StreamErrors
 
         return exception switch
         {
-            KyberwareApiException { StatusCode: 404 } missing =>
-                new CliException(WatchTexts.NoStream, ExitCodes.NotFound, WatchTexts.NoStreamHint, missing),
+            KyberwareApiException { StatusCode: 404 } missing => new CliException(
+                WatchTexts.NoStream,
+                missing.IsUnknownPath ? ExitCodes.ServerError : ExitCodes.NotFound,
+                WatchTexts.NoStreamHint,
+                missing),
             KyberwareApiException { StatusCode: 403 } refused => AccessDenied.ReadAnalytics(refused),
             KyberwareApiException refused when IsFromError(refused) =>
                 new CliException(WatchTexts.ClockAhead(window), ExitCodes.InvalidData, WatchTexts.ClockAheadHint, refused),
@@ -118,5 +126,5 @@ internal static class StreamErrors
     /// <param name="exception">The answer.</param>
     /// <returns><see langword="true"/> for too many open streams.</returns>
     private static bool IsTooManyStreams(KyberwareApiException exception) =>
-        exception is { StatusCode: 429, Problem.Type: ProblemTranslator.TooManyStreams };
+        exception is { StatusCode: 429, Problem.Type: ProblemCodes.TooManyStreams };
 }

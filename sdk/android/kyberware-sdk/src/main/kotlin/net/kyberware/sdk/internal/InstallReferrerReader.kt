@@ -10,14 +10,20 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
+/** Where the Install Referrer comes from. The Play Store in production, a fake in tests. */
+internal fun interface ReferrerSource {
+    /** Asks once and returns how it ended. Never throws, except for a cancellation. */
+    suspend fun read(): ReferrerOutcome
+}
+
 /**
- * Reads the Google Play Install Referrer once per installation (S1).
+ * Reads the Google Play Install Referrer (S1).
  *
- * The outcome is persisted through [StateStore] before it is returned. A terminal outcome
- * ([ReferrerStatus.isTerminal]: an answer, or a Play Store that cannot answer on this device) is
- * final, so no later launch connects to the Play Store again. A timeout or a transient failure is
- * not: the next resolve that goes to the server reads again, so one slow Play Store at first
- * launch does not cost the attribution.
+ * It stores nothing: [net.kyberware.sdk.KyberwareClient] keeps the outcome while the attribution consent
+ * permits it, and does not ask again after a terminal one ([ReferrerStatus.isTerminal]: an answer, or a
+ * Play Store that cannot answer on this device). A timeout or a transient failure is not terminal: the
+ * next resolve that goes to the server reads again, so one slow Play Store at first launch does not
+ * cost the attribution.
  *
  * Response handling follows the library's documentation: `OK` yields the raw string;
  * `FEATURE_NOT_SUPPORTED`, `DEVELOPER_ERROR` and `PERMISSION_ERROR` are terminal;
@@ -25,23 +31,17 @@ import kotlin.coroutines.resume
  * [timeoutMillis] has elapsed. The connection is closed after every attempt.
  *
  * @param context any context; the application context is used.
- * @param state where the outcome is persisted.
  * @param timeoutMillis [net.kyberware.sdk.KyberwareConfig.referrerTimeoutMillis]. Zero skips the read.
  * @param log the SDK log. The referrer value itself is never logged.
  */
 internal class InstallReferrerReader(
     context: Context,
-    private val state: StateStore,
     private val timeoutMillis: Long,
     private val log: SdkLog,
-) {
+) : ReferrerSource {
     private val context: Context = context.applicationContext
 
-    /**
-     * Returns the persisted outcome when it is terminal, and reads (again) otherwise.
-     */
-    suspend fun readOnce(): ReferrerOutcome {
-        state.referrerOutcome()?.takeIf { it.status.isTerminal }?.let { return it }
+    override suspend fun read(): ReferrerOutcome {
         val outcome = if (timeoutMillis <= 0L) {
             ReferrerOutcome(ReferrerStatus.TIMEOUT)
         } else {
@@ -49,7 +49,6 @@ internal class InstallReferrerReader(
             withTimeoutOrNull(timeoutMillis) { readWithRetries(transientFlag) }
                 ?: ReferrerOutcome(if (transientFlag.get()) ReferrerStatus.UNAVAILABLE else ReferrerStatus.TIMEOUT)
         }
-        state.saveReferrerOutcome(outcome)
         when (outcome.status) {
             ReferrerStatus.OK -> log.info(
                 "install referrer read: " + if (outcome.clickId == null) "organic" else "click id present",

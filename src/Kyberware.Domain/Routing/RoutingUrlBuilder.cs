@@ -218,15 +218,16 @@ public static class RoutingUrlBuilder
             locked.Add(pair.Key);
         }
 
-        // 1. UTM defaults configured on the link. Parameters already on the target URL win.
+        // 1. UTM defaults configured on the link. Parameters already on the target URL win. The control plane stored a
+        //    parameter without a value until 1.0.0-a3. No answer of the API has it, so the URL does not have it either.
         foreach (KeyValuePair<string, string> utm in link.Utm)
         {
-            if (string.IsNullOrEmpty(utm.Key) || locked.Contains(utm.Key))
+            if (string.IsNullOrEmpty(utm.Key) || utm.Value is null || locked.Contains(utm.Key))
             {
                 continue;
             }
 
-            Set(parts.Query, Uri.EscapeDataString(utm.Key), Uri.EscapeDataString(utm.Value ?? string.Empty));
+            Set(parts.Query, Uri.EscapeDataString(utm.Key), Uri.EscapeDataString(utm.Value));
         }
 
         // 2. Allowlisted parameters from the incoming request. They describe the actual traffic source,

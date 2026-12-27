@@ -64,7 +64,7 @@ public sealed class PostgresUnavailableTests(KyberwareInfrastructureFixture infr
 
         await KyberwareInfrastructureFixture.ApplyMigrationAsync(
             new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString,
-            Ct);
+            cancellationToken: Ct);
 
         _chaosDatabase = new TestDatabase("postgres", connectionString, connectionString, dropOnDispose: false);
     }

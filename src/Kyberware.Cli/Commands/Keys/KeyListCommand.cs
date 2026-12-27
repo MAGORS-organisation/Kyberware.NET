@@ -67,17 +67,16 @@ internal static class KeyListCommand
         Dictionary<string, string?>? query = includeRevoked
             ? new Dictionary<string, string?>(StringComparer.Ordinal) { [ApiKeyApi.IncludeRevoked] = "true" }
             : null;
-        PagedResponse<ApiKeyResponse> page;
+        IReadOnlyList<ApiKeyResponse> keys;
         try
         {
-            page = await api.GetAsync<PagedResponse<ApiKeyResponse>>(ApiKeyApi.ApiKeys, query, cancellationToken);
+            keys = (await api.GetListAsync<ApiKeyResponse>(ApiKeyApi.ApiKeys, query, cancellationToken)).Items;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {
             throw AccessDenied.ListKeys(ex);
         }
 
-        IReadOnlyList<ApiKeyResponse> keys = page.Items;
         DateTimeOffset now = context.Now;
         IReadOnlyList<Column<ApiKeyResponse>> columns = context.Output.Format == OutputFormat.Csv
             ? KeyColumns.Csv(now)

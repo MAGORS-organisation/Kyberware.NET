@@ -9,4 +9,9 @@
     <ProjectReference Include="..\..\src\Kyberware.Cli\Kyberware.Cli.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- What the control plane accepts. The tests compare each request of a command with it (Http/ApiDocument.cs). -->
+    <EmbeddedResource Include="..\..\src\Kyberware.Control\openapi\kyberware-control.json" LogicalName="kyberware-control.json" />
+  </ItemGroup>
+
 </Project>

@@ -569,7 +569,6 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         public ISigner CurrentSigner { get; }
         public IVerifier Verifier { get; }
         public JwksDocument GetJwks() => throw new NotSupportedException();
-        public ValueTask RotateAsync(CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
     }
 
     private sealed class UnavailableReplayGuard : ITokenReplayGuard

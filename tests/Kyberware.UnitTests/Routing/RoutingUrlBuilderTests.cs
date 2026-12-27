@@ -169,6 +169,19 @@ public sealed class RoutingUrlBuilderTests
     }
 
     [Fact]
+    public void BuildWebUrl_LinkUtmDefaultWithoutAValue_IsNotInTheTarget()
+    {
+        // The control plane stored null until 1.0.0-a3, and no answer of the management API shows such a parameter.
+        LinkSnapshot link = TestLinks.Snapshot(
+            "https://shop.example.com/p",
+            utm: TestLinks.Map(("utm_source", null!), ("utm_medium", "print")));
+
+        string url = RoutingUrlBuilder.BuildWebUrl(WebDecision, link, TestClients.Client(), ClickId, TestClients.NoConsent);
+
+        Assert.Equal("https://shop.example.com/p?utm_medium=print", url);
+    }
+
+    [Fact]
     public void BuildWebUrl_ParameterAlreadyOnTheTargetUrl_BeatsTheLinkUtmDefault()
     {
         LinkSnapshot link = TestLinks.Snapshot(

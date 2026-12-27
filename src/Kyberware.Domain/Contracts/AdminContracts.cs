@@ -42,13 +42,14 @@ public sealed record TenantResponse
 /// <summary>Body of <c>POST /api/v1/api-keys</c>.</summary>
 public sealed record CreateApiKeyRequest
 {
-    /// <summary>Human readable name, so a key can be identified without revealing it.</summary>
+    /// <summary>Display name: 1 to 200 characters, without control characters. It identifies the key without its secret.</summary>
     public required string Name { get; init; }
 
     /// <summary>Role: <c>owner</c>, <c>admin</c>, <c>editor</c> or <c>viewer</c>.</summary>
     public required string Role { get; init; }
 
-    /// <summary>Optional narrower scopes within the role.</summary>
+    /// <summary>Optional narrower scopes within the role. Without this member, the key can do all that its role permits,
+    /// but never more than the credential that issues it. <c>null</c> is refused.</summary>
     public IReadOnlyList<string> Scopes { get; init; } = [];
 
     /// <summary>Expiry instant. Keys without one never expire, which is discouraged.</summary>
@@ -167,8 +168,8 @@ public sealed record CreateWebhookRequest
     public required IReadOnlyList<string> EventTypes { get; init; }
 
     /// <summary>
-    /// Whether the subscription is active on creation. Omitted means active; only an explicit
-    /// <see langword="false"/> registers a subscription that receives nothing until it is enabled.
+    /// Whether the subscription is active. Default: <c>true</c>. A subscription with <c>false</c> receives nothing, and no
+    /// request can activate it later. The list has it only with <c>include_deleted=true</c>, as a removed one.
     /// </summary>
     public bool? IsActive { get; init; }
 }
@@ -185,7 +186,7 @@ public sealed record WebhookResponse
     /// <summary>Subscribed event types.</summary>
     public IReadOnlyList<string> EventTypes { get; init; } = [];
 
-    /// <summary>Whether the subscription is active.</summary>
+    /// <summary>Whether the subscription is active. A removed subscription is not.</summary>
     public required bool IsActive { get; init; }
 
     /// <summary>Creation instant.</summary>
@@ -212,7 +213,12 @@ public sealed record WebhookPayload
     public IReadOnlyDictionary<string, string> Data { get; init; } = ReadOnlyDictionary<string, string>.Empty;
 }
 
-/// <summary>Body of <c>POST /api/v1/abuse-reports</c>. Public and rate limited.</summary>
+/// <summary>Body of <c>POST /abuse-reports</c>. Public and rate limited.</summary>
+/// <remarks>
+/// The bodies of the management API refuse an unknown member. This one ignores it: a notice with one member too many is
+/// still a notice.
+/// </remarks>
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Skip)]
 public sealed record CreateAbuseReportRequest
 {
     /// <summary>The reported short URL.</summary>

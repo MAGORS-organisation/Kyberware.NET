@@ -72,10 +72,6 @@ public sealed class AbuseOptions
     [Range(0, 20_000)]
     public int MaxDetailsLength { get; set; } = 4_000;
 
-    /// <summary>Largest triage page an operator may ask for.</summary>
-    [Range(1, 1000)]
-    public int MaxTriagePageSize { get; set; } = 200;
-
     /// <summary>
     /// Whether a re-check that finds a target malicious quarantines the link on its own.
     /// </summary>

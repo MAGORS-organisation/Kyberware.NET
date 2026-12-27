@@ -37,7 +37,7 @@ internal static class StatsOptions
 
     /// <summary>The help text of <c>--limit</c> of <c>stats export</c>.</summary>
     public const string ExportLimitDescription =
-        "Most rows of the breakdown report, from 1 to 100000. Default: as many as the server allows (5000 unless its operator changed that).";
+        "Most rows of the breakdown report, from 1 to 100000. Default: 100000.";
 
     /// <summary>The help text of <c>--format</c> of <c>stats export</c>.</summary>
     public const string FormatDescription = "The file format: csv or parquet. Default: from the file name, else csv.";

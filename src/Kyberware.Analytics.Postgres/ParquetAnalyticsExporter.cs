@@ -136,7 +136,7 @@ public sealed class ParquetAnalyticsExporter : IAnalyticsExporter
     /// Parquet.Net flushes its column pages with synchronous writes, which Kestrel refuses on a
     /// response body (<c>AllowSynchronousIO</c> is off): written straight to the response, the
     /// export died mid-stream with a 500 the client saw as a truncated file. An export is bounded
-    /// (at most <see cref="AnalyticsOptions.MaxBreakdownRows"/> rows, or one point per bucket of a
+    /// (at most <see cref="AnalyticsLimits.MaxExportRows"/> rows, or one point per bucket of a
     /// window of at most two years), so the whole file fits comfortably in memory.
     /// </remarks>
     private static async Task WriteBufferedAsync(

@@ -1,15 +1,13 @@
 namespace Kyberware.Domain.Entities;
 
 /// <summary>
-/// One signing key in the ring. Maps to <c>signing_keys</c>.
+/// One webhook signing key. Maps to <c>signing_keys</c>.
 /// </summary>
 /// <remarks>
-/// Rotation is the reason this is a table rather than a configuration value. The verifier accepts
-/// every key whose validity window still covers the artefacts in circulation, while the signer uses
-/// exactly one, so a key can be replaced without a window in which existing signatures stop
-/// verifying. The algorithm is stored alongside the key because crypto agility is a design
-/// commitment here: adding ML-DSA later must not change the token format, only the value of
-/// <see cref="Algorithm"/>.
+/// The control plane replaces this key on a schedule, so it is in a table that each replica reads and not in the
+/// configuration. One key signs. A key that stopped signing stays in the JWKS document until its window ends, so a
+/// receiver can still check an older delivery. The token keys are not in this table: they come from the configuration or
+/// from the secret of the service, and they do not rotate.
 /// </remarks>
 public class SigningKeyRecord
 {
@@ -29,18 +27,18 @@ public class SigningKeyRecord
     public byte[] PublicKey { get; set; } = [];
 
     /// <summary>
-    /// Private key material, encrypted at rest. Never leaves the control plane: the edge resolver
-    /// verifies but does not sign, so it never needs this.
+    /// Private key material, encrypted at rest. Only the control plane reads it, because only the control plane signs
+    /// webhook deliveries.
     /// </summary>
     public byte[]? PrivateKeyEncrypted { get; set; }
 
-    /// <summary>Purpose: <c>webhook</c>, <c>click_id</c>, <c>slug</c> or <c>token</c>.</summary>
+    /// <summary>Purpose of the key. The control plane stores only <c>webhook</c>.</summary>
     public string Purpose { get; set; } = string.Empty;
 
-    /// <summary>Start of the validity window.</summary>
+    /// <summary>Start of the validity window. The current key signs from then on.</summary>
     public DateTimeOffset NotBefore { get; set; }
 
-    /// <summary>End of the validity window. Signatures made before it stay verifiable after it.</summary>
+    /// <summary>End of the validity window. The JWKS document has the key until then.</summary>
     public DateTimeOffset? NotAfter { get; set; }
 
     /// <summary>Whether this is the key the signer currently uses. Exactly one per purpose.</summary>

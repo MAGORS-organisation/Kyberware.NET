@@ -410,7 +410,7 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     }
 
     [RequiresDockerFact]
-    public async Task List_FiltersBySearchTagsAndActivity_AndPagesWithACursor()
+    public async Task List_FiltersByEachParameter_AndPagesWithACursor()
     {
         Fixture fixture = await SeedAsync("links-list");
         long alpha = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "alpha-one", SafeTarget, title: "Alpha launch", cancellationToken: Ct);
@@ -421,12 +421,24 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         using HttpClient client = fixture.Host.CreateDirectClient();
 
         Assert.Equal([alpha, beta, paused], await IdsOf(fixture.Key, client, "/api/v1/links"));
-        Assert.Equal([alpha, beta], await IdsOf(fixture.Key, client, "/api/v1/links?isActive=true"));
-        Assert.Equal([paused], await IdsOf(fixture.Key, client, "/api/v1/links?isActive=false"));
+        Assert.Equal([alpha, beta], await IdsOf(fixture.Key, client, "/api/v1/links?is_active=true"));
+        Assert.Equal([paused], await IdsOf(fixture.Key, client, "/api/v1/links?is_active=False"));
         Assert.Equal([beta], await IdsOf(fixture.Key, client, "/api/v1/links?search=beta"));
         Assert.Equal([alpha], await IdsOf(fixture.Key, client, "/api/v1/links?tags=spring,print"));
         Assert.Equal([alpha, beta], await IdsOf(fixture.Key, client, "/api/v1/links?tags=spring"));
-        Assert.Empty(await IdsOf(fixture.Key, client, "/api/v1/links?domainId=" + Guid.NewGuid().ToString()));
+        Assert.Empty(await IdsOf(fixture.Key, client, "/api/v1/links?domain_id=" + Guid.NewGuid().ToString()));
+        Assert.Empty(await IdsOf(fixture.Key, client, "/api/v1/links?campaign_id=" + Guid.NewGuid().ToString()));
+
+        // A short link of a second domain, which is also in a campaign.
+        Guid domainId = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("links-list-second"), cancellationToken: Ct);
+        long delta = await TestSeed.LinkAsync(Database, fixture.TenantId, domainId, "delta", SafeTarget, cancellationToken: Ct);
+        Guid campaignId = await Sql.ScalarAsync<Guid>(
+            Database.DataSource, "INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Autumn') RETURNING id", [fixture.TenantId], Ct);
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET campaign_id = $1 WHERE id = $2", [campaignId, delta], Ct);
+        Assert.Equal([alpha, beta, paused], await IdsOf(fixture.Key, client, "/api/v1/links?domain_id=" + fixture.DomainId.ToString()));
+        Assert.Equal([delta], await IdsOf(fixture.Key, client, "/api/v1/links?domain_id=" + domainId.ToString()));
+        Assert.Equal([delta], await IdsOf(fixture.Key, client, "/api/v1/links?campaign_id=" + campaignId.ToString()));
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DELETE FROM links WHERE id = $1", [delta], Ct);
 
         // Keyset paging: one item per page, the cursor carries the reader to the next.
         using HttpResponseMessage firstPage = await fixture.Key.GetAsync(client, "/api/v1/links?limit=1", Ct);
@@ -440,8 +452,80 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         Assert.Single(secondPage);
         Assert.NotEqual(IdOf(first), secondPage[0]);
 
-        using HttpResponseMessage tooLarge = await fixture.Key.GetAsync(client, "/api/v1/links?limit=0", Ct);
-        await AssertProblemAsync(tooLarge, HttpStatusCode.BadRequest, ProblemCodes.ValidationFailed, "page size");
+        // A withdrawn link is in the list only when the client asks for it.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET quarantined_at = now() WHERE id = $1", [beta], Ct);
+        Assert.Equal([alpha, paused], await IdsOf(fixture.Key, client, "/api/v1/links"));
+        Assert.Equal([alpha, beta, paused], await IdsOf(fixture.Key, client, "/api/v1/links?include_quarantined=true"));
+    }
+
+    [RequiresDockerFact]
+    public async Task List_WithAWrongParameter_IsRefusedByItsName()
+    {
+        // Before, a typing error gave the links of all domains, or the first page again, without a sign.
+        Fixture fixture = await SeedAsync("links-parameters");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach ((string query, string name) in new (string, string)[]
+        {
+            ("domainId=" + fixture.DomainId.ToString(), "domainId"),
+            ("includeArchived=true", "includeArchived"),
+            ("domain_id=all", "domain_id"),
+            ("is_active=yes", "is_active"),
+            ("tags=spring&tags=print", "tags"),
+            ("search=a%00b", "search"),
+        })
+        {
+            using HttpResponseMessage refused = await fixture.Key.GetAsync(client, "/api/v1/links?" + query, Ct);
+            JsonElement problem = await AssertProblemAsync(refused, HttpStatusCode.BadRequest, ProblemCodes.ValidationFailed, null);
+            Assert.Equal(name, Assert.Single(problem.GetProperty("errors").EnumerateObject()).Name);
+        }
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_WithABodyThatIsNotExact_NamesTheMember_AndKeepsTheIdempotencyKeyFree()
+    {
+        Fixture fixture = await SeedAsync("links-exact");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Dictionary<string, string> headers = new(StringComparer.Ordinal) { ["Idempotency-Key"] = "exact-" + Guid.NewGuid().ToString("N") };
+
+        foreach ((string members, string name) in new (string, string)[]
+        {
+            ("\"domainId\": 1", "domainId"),
+            ("\"slug\": \"one\", \"slug\": \"two\"", "slug"),
+            ("\"starts_at\": \"2026-12-24T18:00:00\"", "starts_at"),
+            ("\"tags\": \"spring\"", "tags"),
+            ("""
+             "routing_rules": [{"id": "all", "when": {"plattform": ["ios"]}, "then": {"action": "web", "url": "https://example.com/"}}]
+             """, "routing_rules[0].when.plattform"),
+        })
+        {
+            using HttpResponseMessage refused = await fixture.Key.SendRawAsync(
+                client, HttpMethod.Post, "/api/v1/links", Body(fixture.DomainId, members), headers, Ct);
+            JsonElement problem = await AssertProblemAsync(refused, HttpStatusCode.BadRequest, ProblemCodes.ValidationFailed, null);
+            Assert.Equal(name, Assert.Single(problem.GetProperty("errors").EnumerateObject()).Name);
+        }
+
+        Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links", cancellationToken: Ct));
+
+        // The client corrects its body and keeps the key.
+        using HttpResponseMessage created = await fixture.Key.SendRawAsync(
+            client, HttpMethod.Post, "/api/v1/links", Body(fixture.DomainId), headers, Ct);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_WithNullForTheTags_IsTheSameAsWithoutThem()
+    {
+        // Some typed clients send null for an empty list.
+        Fixture fixture = await SeedAsync("links-null-tags");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, "/api/v1/links", Body(fixture.DomainId, "\"tags\": null"), Ct);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using JsonDocument document = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(0, document.RootElement.GetProperty("tags").GetArrayLength());
     }
 
     [RequiresDockerFact]
@@ -752,6 +836,24 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         Assert.Equal(
             1L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE tenant_id = $1", [fixture.TenantId], Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task ARefusalThatIsReplayed_IsStillAProblemDocument()
+    {
+        Fixture fixture = await SeedAsync("links-idem-refusal");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Dictionary<string, string> headers = new(StringComparer.Ordinal) { ["Idempotency-Key"] = "refused-" + Guid.NewGuid().ToString("N") };
+
+        using HttpResponseMessage first = await fixture.Key.SendRawAsync(
+            client, HttpMethod.Patch, LinkPath(1), """{"title": "Nobody's"}""", headers, Ct);
+        using HttpResponseMessage replay = await fixture.Key.SendRawAsync(
+            client, HttpMethod.Patch, LinkPath(1), """{"title": "Nobody's"}""", headers, Ct);
+
+        await AssertProblemAsync(first, HttpStatusCode.NotFound, ProblemCodes.NotFound, "no link");
+        await AssertProblemAsync(replay, HttpStatusCode.NotFound, ProblemCodes.NotFound, "no link");
+        Assert.Equal(["true"], replay.Headers.GetValues("Idempotency-Replayed"));
+        Assert.Equal(await first.Content.ReadAsStringAsync(Ct), await replay.Content.ReadAsStringAsync(Ct));
     }
 
     /// <summary>A generated slug: eight characters of the base62 alphabet, nothing else.</summary>

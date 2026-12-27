@@ -50,6 +50,10 @@ public sealed record LinkTemplateDocument
 /// </remarks>
 public sealed class LinkTemplateStore
 {
+    /// <summary>The order of the templates: newest first.</summary>
+    public static readonly PageOrder<Campaign> Order =
+        PageOrder.Descending("templates", (Campaign c) => c.CreatedAt, c => c.Id);
+
     /// <summary>Property name that distinguishes a template document from a bare UTM map.</summary>
     private const string TemplateMarker = "utm";
 
@@ -64,19 +68,11 @@ public sealed class LinkTemplateStore
     }
 
     /// <summary>Lists the tenant's templates, newest first.</summary>
-    /// <param name="limit">Maximum number of rows.</param>
+    /// <param name="page">Which page.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The templates.</returns>
-    public async Task<IReadOnlyList<Campaign>> ListAsync(int limit, CancellationToken cancellationToken)
-    {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
-
-        return await _db.Campaigns
-            .AsNoTracking()
-            .OrderByDescending(c => c.CreatedAt)
-            .Take(limit)
-            .ToListAsync(cancellationToken);
-    }
+    public Task<PagedResponse<Campaign>> ListAsync(PageRequest page, CancellationToken cancellationToken) =>
+        _db.Campaigns.AsNoTracking().ToPageAsync(Order, page, cancellationToken);
 
     /// <summary>Loads one template.</summary>
     /// <param name="id">The template identifier, which is also the campaign identifier.</param>
@@ -198,8 +194,15 @@ public sealed class LinkTemplateStore
                 };
             }
 
-            return JsonSerializer.Deserialize<LinkTemplateDocument>(json, KyberwareJson.Default)
+            LinkTemplateDocument template = JsonSerializer.Deserialize<LinkTemplateDocument>(json, KyberwareJson.Default)
                 ?? new LinkTemplateDocument();
+
+            return template with
+            {
+                Utm = ControlJson.WithoutNulls(template.Utm),
+                RoutingRules = ControlJson.WithoutNulls(template.RoutingRules),
+                Tags = ControlJson.WithoutNulls(template.Tags),
+            };
         }
         catch (JsonException)
         {
@@ -218,35 +221,19 @@ public sealed class LinkTemplateStore
 /// </remarks>
 public static class LinkTemplates
 {
-    /// <summary>Longest template name accepted.</summary>
-    private const int MaxNameLength = 200;
-
-    /// <summary>Most templates returned in one listing.</summary>
-    private const int ListLimit = 200;
-
     /// <summary>Lists the tenant's templates.</summary>
+    /// <param name="page">Which page.</param>
     /// <param name="templates">Template storage.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The templates.</returns>
     public static async Task<IResult> ListAsync(
+        [AsParameters] PageQuery page,
         LinkTemplateStore templates,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(templates);
 
-        IReadOnlyList<Campaign> rows = await templates.ListAsync(ListLimit, cancellationToken);
-        List<LinkTemplateResponse> items = new(rows.Count);
-
-        foreach (Campaign row in rows)
-        {
-            items.Add(Project(row));
-        }
-
-        return TypedResults.Ok(new PagedResponse<LinkTemplateResponse>
-        {
-            Items = items,
-            Total = items.Count,
-        });
+        return TypedResults.Ok((await templates.ListAsync(page.Request, cancellationToken)).Map(Project));
     }
 
     /// <summary>Reads one template.</summary>
@@ -292,9 +279,9 @@ public static class LinkTemplates
             return failure!;
         }
 
-        if (!ControlJson.TryValidateOgMeta(request.Og, out string? ogError))
+        if (!TryCheckValues(request, out failure))
         {
-            return KyberwareProblem.Validation("og.image_url", ogError);
+            return failure!;
         }
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
@@ -334,9 +321,9 @@ public static class LinkTemplates
             return failure!;
         }
 
-        if (!ControlJson.TryValidateOgMeta(request.Og, out string? ogError))
+        if (!TryCheckValues(request, out failure))
         {
-            return KyberwareProblem.Validation("og.image_url", ogError);
+            return failure!;
         }
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
@@ -435,6 +422,25 @@ public static class LinkTemplates
         Tags = request.Tags,
     };
 
+    /// <summary>Checks the values that are refused in a template already, and not only in a link that is created from it.</summary>
+    /// <param name="request">The request.</param>
+    /// <param name="failure">The problem document when a value is unusable.</param>
+    /// <returns><see langword="true"/> when the values may be stored.</returns>
+    private static bool TryCheckValues(LinkTemplateRequest request, out IResult? failure)
+    {
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+
+        if (!ControlJson.TryValidateOgMeta(request.Og, out string? ogError))
+        {
+            errors["og.image_url"] = [ogError];
+        }
+
+        ControlJson.ValidateNulls(ToDocument(request), errors);
+        failure = errors.Count == 0 ? null : KyberwareProblem.Validation(errors);
+
+        return failure is null;
+    }
+
     /// <summary>Validates the template name.</summary>
     /// <param name="value">The supplied name.</param>
     /// <param name="name">The trimmed name.</param>
@@ -442,20 +448,8 @@ public static class LinkTemplates
     /// <returns><see langword="true"/> when the name may be stored.</returns>
     private static bool TryReadName(string? value, out string name, out IResult? failure)
     {
-        name = value?.Trim() ?? string.Empty;
+        failure = DisplayName.TryRead(value, out name) ? null : KyberwareProblem.Validation("name", DisplayName.Rule);
 
-        if (name.Length == 0 || name.Length > MaxNameLength)
-        {
-            failure = KyberwareProblem.Validation(
-                "name",
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"A template name is required and may be at most {MaxNameLength} characters."));
-
-            return false;
-        }
-
-        failure = null;
-        return true;
+        return failure is null;
     }
 }

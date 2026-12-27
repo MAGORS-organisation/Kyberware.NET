@@ -49,33 +49,22 @@ public sealed class AppDomainPairings
             select pairing.DomainId).ToListAsync(cancellationToken);
     }
 
-    /// <summary>Reads the pairings of every application of the tenant.</summary>
+    /// <summary>Reads the pairings of some applications of the tenant.</summary>
+    /// <param name="appIds">The applications.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Application identifier to domain identifiers.</returns>
-    public async Task<IReadOnlyDictionary<Guid, IReadOnlyList<Guid>>> ForTenantAsync(
+    public async Task<ILookup<Guid, Guid>> ForAppsAsync(
+        IReadOnlyCollection<Guid> appIds,
         CancellationToken cancellationToken)
     {
         var rows = await (
             from pairing in _db.AppDomains.AsNoTracking()
             join app in _db.Apps.AsNoTracking() on pairing.AppId equals app.Id
             join domain in _db.Domains.AsNoTracking() on pairing.DomainId equals domain.Id
+            where appIds.Contains(pairing.AppId)
             select new { pairing.AppId, pairing.DomainId }).ToListAsync(cancellationToken);
 
-        Dictionary<Guid, IReadOnlyList<Guid>> pairings = [];
-
-        foreach (var row in rows)
-        {
-            if (pairings.TryGetValue(row.AppId, out IReadOnlyList<Guid>? existing))
-            {
-                ((List<Guid>)existing).Add(row.DomainId);
-            }
-            else
-            {
-                pairings[row.AppId] = new List<Guid> { row.DomainId };
-            }
-        }
-
-        return pairings;
+        return rows.ToLookup(row => row.AppId, row => row.DomainId);
     }
 
     /// <summary>Resolves domain identifiers to their hosts.</summary>

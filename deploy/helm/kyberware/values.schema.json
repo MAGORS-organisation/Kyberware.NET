@@ -174,6 +174,8 @@
             "masterSecret": { "$ref": "#/definitions/nonEmptyString" },
             "edgeSecret": { "$ref": "#/definitions/nonEmptyString" },
             "postgresConnectionString": { "$ref": "#/definitions/nonEmptyString" },
+            "postgresControlConnectionString": { "type": "string", "description": "Key with the connection string of the control plane. Empty = postgresConnectionString." },
+            "postgresEdgeConnectionString": { "type": "string", "description": "Key with the connection string of the edge. Empty = postgresConnectionString." },
             "postgresReadConnectionString": { "$ref": "#/definitions/nonEmptyString" },
             "valkeyConnectionString": { "$ref": "#/definitions/nonEmptyString" },
             "clickHouseConnectionString": { "$ref": "#/definitions/nonEmptyString" },
@@ -215,6 +217,8 @@
       "type": "object",
       "properties": {
         "connectionString": { "type": "string" },
+        "controlConnectionString": { "type": "string" },
+        "edgeConnectionString": { "type": "string" },
         "readConnectionString": { "type": "string" }
       },
       "additionalProperties": false
@@ -231,7 +235,9 @@
           "properties": {
             "username": { "$ref": "#/definitions/nonEmptyString" },
             "database": { "$ref": "#/definitions/nonEmptyString" },
-            "password": { "type": "string" }
+            "password": { "type": "string" },
+            "controlPassword": { "type": "string", "pattern": "^[A-Za-z0-9]*$" },
+            "edgePassword": { "type": "string", "pattern": "^[A-Za-z0-9]*$" }
           }
         }
       }
@@ -388,6 +394,15 @@
             "requireDomainOwnershipVerification": { "type": "boolean" },
             "keyRotationDays": { "type": "integer", "minimum": 1, "maximum": 3650 },
             "keyOverlapDays": { "type": "integer", "minimum": 1, "maximum": 365 },
+            "rateLimits": {
+              "type": "object",
+              "properties": {
+                "resolvePerNetworkPerMinute": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+                "linkResolvePerNetworkPerMinute": { "type": "integer", "minimum": 0, "maximum": 1000000 },
+                "eventsPerNetworkPerMinute": { "type": "integer", "minimum": 0, "maximum": 10000000 }
+              },
+              "additionalProperties": false
+            },
             "oidc": {
               "type": "object",
               "properties": {

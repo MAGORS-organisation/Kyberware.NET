@@ -1,6 +1,9 @@
+using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Abuse;
 
 namespace Kyberware.Control.Features.Shared;
@@ -30,6 +33,8 @@ internal static class ControlJson
 
     /// <summary>An empty JSON array, the default of the routing rule column.</summary>
     internal const string EmptyArray = "[]";
+
+    private const string NotNull = "The value cannot be null. Leave it out.";
 
     /// <summary>Renders a rule set for the <c>links.routing_rules</c> column.</summary>
     /// <param name="rules">The rules, in evaluation order.</param>
@@ -105,6 +110,84 @@ internal static class ControlJson
         return true;
     }
 
+    /// <summary>Names each UTM parameter of a request whose value is <c>null</c>.</summary>
+    /// <param name="utm">The parameters, or <see langword="null"/>.</param>
+    /// <param name="errors">The errors of the request. A parameter without a value adds one.</param>
+    /// <remarks>
+    /// Only the compiler knows that the values of the map cannot be <see langword="null"/>. The JSON reader accepts it, and an
+    /// answer would then have a member without a value.
+    /// </remarks>
+    internal static void ValidateUtm(IReadOnlyDictionary<string, string>? utm, Dictionary<string, string[]> errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+
+        foreach ((string name, string? value) in utm ?? ReadOnlyDictionary<string, string>.Empty)
+        {
+            if (value is null)
+            {
+                errors["utm." + name] = [NotNull];
+            }
+        }
+    }
+
+    /// <summary>Names the values of a document that are <c>null</c>, although the contract permits no <c>null</c> there.</summary>
+    /// <typeparam name="T">The type of the document.</typeparam>
+    /// <param name="document">What the request would store.</param>
+    /// <param name="errors">
+    /// The errors of the request. Each <c>null</c> in a list or in a map adds one, and so does the first required member
+    /// that is <c>null</c>.
+    /// </param>
+    /// <remarks>
+    /// The JSON reader accepts such a value, because only the compiler knows better. The wire format then omits a member
+    /// without a value. Thus a <c>null</c> that is still there is in a list or in a map, and each answer would have it. And
+    /// without a required member, nobody could read the stored document again, so all its other values would be lost.
+    /// </remarks>
+    internal static void ValidateNulls<T>(T document, Dictionary<string, string[]> errors)
+    {
+        ArgumentNullException.ThrowIfNull(errors);
+
+        JsonNode? stored = JsonSerializer.SerializeToNode(document, KyberwareJson.Default);
+        Visit(stored, string.Empty);
+
+        try
+        {
+            _ = stored.Deserialize<T>(KyberwareJson.Default);
+        }
+        catch (JsonException exception)
+        {
+            BodyErrors.Add(errors, exception);
+        }
+
+        void Visit(JsonNode? node, string path)
+        {
+            switch (node)
+            {
+                case null:
+                    errors[path] = [NotNull];
+                    break;
+
+                case JsonArray items:
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        Visit(items[i], string.Create(CultureInfo.InvariantCulture, $"{path}[{i}]"));
+                    }
+
+                    break;
+
+                case JsonObject members:
+                    foreach ((string name, JsonNode? value) in members)
+                    {
+                        Visit(value, path.Length == 0 ? name : path + "." + name);
+                    }
+
+                    break;
+
+                default:
+                    break;
+            }
+        }
+    }
+
     /// <summary>Reads Open Graph metadata, treating a malformed document as none.</summary>
     /// <param name="json">The stored document.</param>
     /// <returns>The metadata, never <see langword="null"/>.</returns>
@@ -160,12 +243,30 @@ internal static class ControlJson
 
         try
         {
-            return JsonSerializer.Deserialize(json, KyberwareDomainJsonContext.Default.DictionaryStringString)
-                ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            return WithoutNulls(JsonSerializer.Deserialize(json, KyberwareDomainJsonContext.Default.DictionaryStringString));
         }
         catch (JsonException)
         {
             return new Dictionary<string, string>(StringComparer.Ordinal);
         }
     }
+
+    /// <summary>The entries of a stored map that have a value.</summary>
+    /// <param name="map">The entries, or <see langword="null"/>.</param>
+    /// <returns>The entries, never <see langword="null"/>.</returns>
+    /// <remarks>
+    /// <c>1.0.0-a3</c> stored a UTM parameter without a value, which <see cref="ValidateUtm"/> refuses now. An answer omits it.
+    /// </remarks>
+    internal static Dictionary<string, string> WithoutNulls(IReadOnlyDictionary<string, string>? map) =>
+        (map ?? ReadOnlyDictionary<string, string>.Empty)
+            .Where(static entry => entry.Value is not null)
+            .ToDictionary(StringComparer.Ordinal);
+
+    /// <summary>The items of a stored list that are not <c>null</c>, which <see cref="ValidateNulls"/> refuses now.</summary>
+    /// <typeparam name="T">The type of an item.</typeparam>
+    /// <param name="list">The items, or <see langword="null"/>.</param>
+    /// <returns>The items, never <see langword="null"/>.</returns>
+    internal static IReadOnlyList<T> WithoutNulls<T>(IReadOnlyList<T>? list)
+        where T : class =>
+        [.. (list ?? []).Where(static item => item is not null)];
 }

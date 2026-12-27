@@ -30,6 +30,8 @@ public sealed class TestDatabase : IAsyncDisposable
     private bool _disposed;
 
     private readonly bool _dropOnDispose;
+    private readonly Lazy<NpgsqlDataSource> _control;
+    private readonly Lazy<NpgsqlDataSource> _edge;
 
     /// <summary>Creates the handle.</summary>
     /// <param name="name">Database name on the container.</param>
@@ -40,11 +42,15 @@ public sealed class TestDatabase : IAsyncDisposable
     /// container's own — the container goes away instead, and dropping the database an admin
     /// connection is made through is not possible anyway.
     /// </param>
+    /// <param name="controlConnectionString">Connection string of the control plane; the owner's when omitted.</param>
+    /// <param name="edgeConnectionString">Connection string of the edge node; the owner's when omitted.</param>
     public TestDatabase(
         string name,
         string connectionString,
         string adminConnectionString,
-        bool dropOnDispose = true)
+        bool dropOnDispose = true,
+        string? controlConnectionString = null,
+        string? edgeConnectionString = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
@@ -52,6 +58,10 @@ public sealed class TestDatabase : IAsyncDisposable
 
         Name = name;
         ConnectionString = connectionString;
+        ControlConnectionString = controlConnectionString ?? connectionString;
+        EdgeConnectionString = edgeConnectionString ?? connectionString;
+        _control = new Lazy<NpgsqlDataSource>(() => NpgsqlDataSource.Create(ControlConnectionString));
+        _edge = new Lazy<NpgsqlDataSource>(() => NpgsqlDataSource.Create(EdgeConnectionString));
         _adminConnectionString = adminConnectionString;
         _dropOnDispose = dropOnDispose;
         _dataSource = NpgsqlDataSource.Create(connectionString);
@@ -60,11 +70,25 @@ public sealed class TestDatabase : IAsyncDisposable
     /// <summary>The database name.</summary>
     public string Name { get; }
 
-    /// <summary>Connection string addressing this database.</summary>
+    /// <summary>
+    /// Connection string addressing this database as the owner of the tables. A test prepares and reads its rows with it.
+    /// </summary>
     public string ConnectionString { get; }
 
-    /// <summary>A pooled data source over this database.</summary>
+    /// <summary>Connection string with the role of the control plane.</summary>
+    public string ControlConnectionString { get; }
+
+    /// <summary>Connection string with the role of the edge node.</summary>
+    public string EdgeConnectionString { get; }
+
+    /// <summary>A pooled data source over this database, as the owner of the tables.</summary>
     public NpgsqlDataSource DataSource => _dataSource;
+
+    /// <summary>A pooled data source with the role of the control plane.</summary>
+    public NpgsqlDataSource ControlSource => _control.Value;
+
+    /// <summary>A pooled data source with the role of the edge node.</summary>
+    public NpgsqlDataSource EdgeSource => _edge.Value;
 
     /// <summary>Opens a connection to this database.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -86,6 +110,14 @@ public sealed class TestDatabase : IAsyncDisposable
         }
 
         _disposed = true;
+
+        foreach (Lazy<NpgsqlDataSource> source in (Lazy<NpgsqlDataSource>[])[_control, _edge])
+        {
+            if (source.IsValueCreated)
+            {
+                await source.Value.DisposeAsync();
+            }
+        }
 
         await _dataSource.DisposeAsync();
 

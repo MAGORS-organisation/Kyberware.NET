@@ -57,6 +57,23 @@ public static class SimulateLink
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+
+        if (!string.IsNullOrWhiteSpace(request.Platform) && !PlatformNames.TryParse(request.Platform, out _))
+        {
+            errors["platform"] = ["The platform must be one of: " + string.Join(", ", PlatformNames.All) + "."];
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Channel) && !ChannelNames.TryParse(request.Channel, out _))
+        {
+            errors["channel"] = ["The channel must be one of: " + string.Join(", ", ChannelNames.All) + "."];
+        }
+
+        if (errors.Count > 0)
+        {
+            return KyberwareProblem.Validation(errors);
+        }
+
         if (!long.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out long linkId))
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
@@ -154,10 +171,8 @@ public static class SimulateLink
     {
         ClientContext derived = ClassifyUserAgent(request.UserAgent, classifier, at);
 
-        Platform platform = ParsePlatform(request.Platform) ?? derived.Platform;
-        ClientChannel channel = string.IsNullOrWhiteSpace(request.Channel)
-            ? derived.Channel
-            : ChannelNames.Parse(request.Channel);
+        Platform platform = PlatformNames.TryParse(request.Platform, out Platform named) ? named : derived.Platform;
+        ClientChannel channel = ChannelNames.TryParse(request.Channel, out ClientChannel given) ? given : derived.Channel;
 
         string? osVersion = Normalize(request.OsVersion) ?? derived.OsVersion;
         string? appVersion = Normalize(request.AppVersion);
@@ -375,7 +390,7 @@ public static class SimulateLink
         {
             RuleConditionField.None => null,
             RuleConditionField.Platform => SimulationVocabulary.Format(
-                words.ReasonPlatform, PlatformName(client.Platform), Join(when.Platform)),
+                words.ReasonPlatform, PlatformNames.From(client.Platform), Join(when.Platform)),
             RuleConditionField.Country => SimulationVocabulary.Format(
                 words.ReasonCountry, client.Country ?? words.Unknown, Join(when.Country)),
             RuleConditionField.Region => SimulationVocabulary.Format(
@@ -415,38 +430,6 @@ public static class SimulateLink
         }
 
         return kept.Count == 0 ? "\"\"" : string.Join(", ", kept);
-    }
-
-    /// <summary>Canonical lowercase name of a platform, as written in the JSON rule format.</summary>
-    /// <param name="platform">The platform.</param>
-    /// <returns>The name.</returns>
-    private static string PlatformName(Platform platform) => platform switch
-    {
-        Platform.Ios => "ios",
-        Platform.Android => "android",
-        Platform.Desktop => "desktop",
-        Platform.Other => "other",
-        _ => "unknown",
-    };
-
-    /// <summary>Reads a platform name from the request.</summary>
-    /// <param name="value">The value supplied.</param>
-    /// <returns>The platform, or <see langword="null"/> when none was supplied.</returns>
-    private static Platform? ParsePlatform(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return null;
-        }
-
-        return value.Trim().ToLowerInvariant() switch
-        {
-            "ios" => Platform.Ios,
-            "android" => Platform.Android,
-            "desktop" => Platform.Desktop,
-            "other" => Platform.Other,
-            _ => Platform.Unknown,
-        };
     }
 
     /// <summary>Picks a plausible device class for a platform.</summary>

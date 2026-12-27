@@ -26,7 +26,7 @@ public sealed class LoginHintStoreTests(KyberwareInfrastructureFixture infrastru
         _ = valkey.IsConnected.Returns(true);
         _ = valkey.GetDatabase().ReturnsForAnyArgs(cache);
 
-        DapperLoginHintStore store = new(Database.DataSource, new FastPersistenceOptions(), valkey);
+        DapperLoginHintStore store = new(Database.ControlSource, new FastPersistenceOptions(), valkey);
         Guid tenantId = await TestSeed.TenantAsync(Database, "login-hints", cancellationToken: Ct);
         byte[] loginKeyHash = [.. Enumerable.Repeat((byte)7, 32)];
         DateTimeOffset now = DateTimeOffset.UtcNow;

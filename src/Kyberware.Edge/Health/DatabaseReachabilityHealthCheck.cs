@@ -5,10 +5,15 @@ using Npgsql;
 namespace Kyberware.Edge.Health;
 
 /// <summary>
-/// Reports whether the edge can currently reach PostgreSQL, as a <em>degraded</em> rather than an
-/// unhealthy condition.
+/// Reports whether the edge can currently read short links from PostgreSQL, as a <em>degraded</em>
+/// rather than an unhealthy condition.
 /// </summary>
 /// <remarks>
+/// <para>
+/// A connection alone proves too little. The database role of the edge can sign in before the
+/// migration gives it its rights, or before there is a table, and each link that is not in a cache
+/// then answers 503.
+/// </para>
 /// <para>
 /// A PostgreSQL outage has a defined meaning for the edge: cached links keep
 /// resolving from L1 and L2, uncached ones answer 503. An instance in that state is still the best
@@ -59,7 +64,7 @@ public sealed class DatabaseReachabilityHealthCheck : IHealthCheck
         {
             await using NpgsqlConnection connection = await _readDataSource.DataSource.OpenConnectionAsync(budget.Token);
             await using NpgsqlCommand probe = connection.CreateCommand();
-            probe.CommandText = "SELECT 1";
+            probe.CommandText = "SELECT 1 FROM links LIMIT 0";
             _ = await probe.ExecuteScalarAsync(budget.Token);
 
             return HealthCheckResult.Healthy(
@@ -68,6 +73,10 @@ public sealed class DatabaseReachabilityHealthCheck : IHealthCheck
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
             return Degraded("PostgreSQL did not answer within the probe budget", exception: null);
+        }
+        catch (PostgresException exception)
+        {
+            return Degraded("PostgreSQL answers, but this instance cannot read the short links", exception);
         }
         catch (NpgsqlException exception)
         {

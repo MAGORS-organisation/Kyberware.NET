@@ -52,10 +52,10 @@ internal sealed class SdkKeyListCommand
         (AppResponse app, IReadOnlyList<AppResponse>? all) =
             await AppArgument.ResolveAsync(new AppResolver(api, AccessDenied.ReadApps), reference, cancellationToken);
 
-        PagedResponse<SdkKeyResponse> page;
+        IReadOnlyList<SdkKeyResponse> keys;
         try
         {
-            page = await api.GetAsync<PagedResponse<SdkKeyResponse>>(AppApi.SdkKeys(app.Id), null, cancellationToken);
+            keys = (await api.GetListAsync<SdkKeyResponse>(AppApi.SdkKeys(app.Id), null, cancellationToken)).Items;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {
@@ -67,7 +67,7 @@ internal sealed class SdkKeyListCommand
             ? SdkKeyColumns.Csv
             : SdkKeyColumns.Table(context.LocalTimeZone);
         context.Output.WriteList(
-            page.Items,
+            keys,
             columns,
             "App " + shown + " has no SDK keys yet. Create one with `kyberware apps sdk-keys create " + shown + "`.");
         return ExitCodes.Success;

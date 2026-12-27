@@ -406,7 +406,7 @@ public sealed class PrivacyEraseCommandTests
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        const string Detail = "The install identifier must be at most 256 printable characters with no whitespace or control characters.";
+        const string Detail = "An install_id has 1 to 512 characters, without white space, control characters and slashes, and it is not '.' or '..'.";
         cli.AnswerWith(HttpMethod.Delete, ErasePath, _ => AbuseFixtures.Invalid(Detail));
 
         int exit = await cli.RunAsync("privacy", "erase", InstallId, "--yes");
@@ -443,6 +443,21 @@ public sealed class PrivacyEraseCommandTests
             cli.StderrLines);
         Assert.Single(cli.RequestsTo(HttpMethod.Delete, PathOf(installId)));
         Assert.Empty(cli.Stdout);
+    }
+
+    [Fact]
+    public async Task A_server_that_is_too_old_is_not_worth_another_run()
+    {
+        using CliHarness cli = new() { ServerNamesItsApi = false };
+        await cli.SeedSignedInAsync();
+        cli.AnswerWith(HttpMethod.Delete, ErasePath, _ => CliHarness.ProblemResponse(HttpStatusCode.BadRequest, "validation-failed"));
+
+        int exit = await cli.RunAsync("privacy", "erase", InstallId, "--yes");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Contains("✗ This server is too old for this CLI client.", cli.StderrLines);
+        Assert.DoesNotContain("again is safe", cli.Stderr, StringComparison.Ordinal);
+        Assert.Single(cli.RequestsTo(HttpMethod.Delete, ErasePath));
     }
 
     [Fact]

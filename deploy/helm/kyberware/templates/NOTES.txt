@@ -43,7 +43,8 @@ Ingress is disabled: expose the Services yourself and keep /.well-known/* free o
 
 3. First credential: on an empty database the control plane creates the tenant "default" with the
    owner API key "root-bootstrap" you supplied in secrets.bootstrapOwnerKey (or, with
-   secrets.existingSecret, under the "{{ .Values.secrets.keys.bootstrapOwnerKey }}" key of that Secret). The key is
+   secrets.existingSecret, under the "{{ .Values.secrets.keys.bootstrapOwnerKey }}" key of that Secret). When the
+   migration job runs after the pods start, this can take about 30 seconds after the job has ended. The key is
    never printed or logged. Sign in with `kyberware login`, create a named owner key with
    `kyberware keys create` and revoke "root-bootstrap"; the value is unused from then on.
 {{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.bootstrapOwnerKey) }}
@@ -123,9 +124,22 @@ must run daily. A running control plane creates partitions ahead of time (the ro
 the retention job on every run) and drops expired ones itself at Kyberware:Privacy:Retention:RawDays,
 but only while both the rollup and the retention worker run and dry run is off. In any other
 case, and with control.config.analytics.provider=clickhouse, schedule
-"SELECT kyberware_click_events_maintain(), kyberware_sdk_events_maintain();" (pg_cron, cron or a CronJob);
+"SELECT kyberware_click_events_maintain(), kyberware_sdk_events_maintain();" (pg_cron, cron or a CronJob)
+with the role that owns the tables ({{ .Values.postgresql.auth.username }});
 with their defaults they keep 7 days ahead and drop partitions older than 180 days.
 {{- end }}
+{{- end }}
+{{- $owner := .Values.secrets.keys.postgresConnectionString }}
+{{- $edge := eq (include "kyberware.postgres.edgeKey" .) $owner }}
+{{- $control := eq (include "kyberware.postgres.controlKey" .) $owner }}
+{{- if or $edge $control }}
+
+NOTE — database roles: {{ if and $edge $control }}the edge node and the control plane use{{ else if $edge }}the edge node uses{{ else }}the control plane uses{{ end }} the PostgreSQL role that owns the tables.
+A role with only the necessary rights is safer: see
+{{- if .Values.postgresql.enabled }} postgresql.auth.controlPassword and .edgePassword
+{{- else if .Values.secrets.existingSecret }} secrets.keys.postgresControlConnectionString and .postgresEdgeConnectionString
+{{- else }} externalPostgres.controlConnectionString and .edgeConnectionString
+{{- end }} in values.yaml.
 {{- end }}
 {{- if .Values.geoIpUpdate.enabled }}
 

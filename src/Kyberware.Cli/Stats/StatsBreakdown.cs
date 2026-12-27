@@ -8,6 +8,6 @@ namespace Kyberware.Cli.Stats;
 /// <param name="Complete">
 /// Whether the rows are surely all there are: every part returned fewer rows than
 /// <see cref="StatsReader.BreakdownFetchLimit"/> and, where the totals of the parts are known, each part's rows
-/// add up to at least its clicks. A server whose operator set a lower row cap cuts the rows silently.
+/// add up to at least its clicks.
 /// </param>
 internal sealed record StatsBreakdown(string Dimension, IReadOnlyList<BreakdownRow> Rows, bool Complete);

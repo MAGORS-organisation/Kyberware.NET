@@ -11,14 +11,17 @@ namespace Kyberware.Cli.Commands.Webhooks.Deliveries;
 
 /// <summary>
 /// <c>kyberware webhooks deliveries list</c>: the newest deliveries of the webhooks, newest first. The server has no
-/// status filter and no cursor, so the command reads one page (at most 100) and filters it: without options it
-/// shows the deliveries of the active webhooks, exactly the set <c>kyberware status</c> counts. Only admin and owner
-/// keys with <c>keys:read</c> may list them.
+/// status filter, so the command reads the newest <c>--limit</c> deliveries and filters them: without options it shows
+/// the deliveries of the active webhooks, exactly the set <c>kyberware status</c> counts. Only admin and owner keys with
+/// <c>keys:read</c> may list them.
 /// </summary>
 internal static class DeliveryListCommand
 {
     /// <summary>The description of the command in help.</summary>
     public const string Description = "List the recent deliveries, newest first.";
+
+    /// <summary>The largest <c>--limit</c>.</summary>
+    public const int MaxLimit = 10_000;
 
     /// <summary>Builds the command.</summary>
     /// <param name="services">The services the command runs with.</param>
@@ -38,7 +41,7 @@ internal static class DeliveryListCommand
         status.CompletionSources.Add(DeliveryStatusFilters.Names.ToArray());
         Option<int?> limit = new("--limit")
         {
-            Description = "Read this many of the newest deliveries, from 1 to 100; the other options filter them. Default: 100.",
+            Description = "Read this many of the newest deliveries, from 1 to 10000; the other options filter them. Default: 100.",
             HelpName = "n",
             Arity = ArgumentArity.ExactlyOne,
         };
@@ -87,7 +90,7 @@ internal static class DeliveryListCommand
     /// up, else <c>replay</c> of the first one that is retrying, else left out.
     /// </summary>
     /// <param name="shown">The deliveries in the table.</param>
-    /// <param name="returned">The number of deliveries the server returned.</param>
+    /// <param name="returned">The number of deliveries that were read.</param>
     /// <param name="webhooks">The webhooks of the workspace by id.</param>
     /// <param name="named">The webhook <c>--webhook</c> named, or <see langword="null"/>.</param>
     /// <returns>The line.</returns>
@@ -127,9 +130,9 @@ internal static class DeliveryListCommand
     /// <exception cref="CliException">An option is not valid (exit code <see cref="ExitCodes.Usage"/>).</exception>
     private static Request Read(string? webhook, string? status, int? limit, bool all, bool payload)
     {
-        if (limit is < 1 or > WebhookApi.MaxDeliveries)
+        if (limit is < 1 or > MaxLimit)
         {
-            throw new CliException("--limit must be between 1 and 100.", ExitCodes.Usage);
+            throw new CliException("--limit must be between 1 and 10000.", ExitCodes.Usage);
         }
 
         DeliveryStatusFilter? filter = status is null ? null : DeliveryStatusFilters.Parse(status);
@@ -138,7 +141,7 @@ internal static class DeliveryListCommand
             reference,
             filter,
             status?.Trim().ToLowerInvariant(),
-            limit ?? WebhookApi.MaxDeliveries,
+            limit ?? WebhookApi.NewestDeliveries,
             all,
             payload);
     }
@@ -164,23 +167,25 @@ internal static class DeliveryListCommand
 
         Dictionary<string, string?> query = new(StringComparer.Ordinal)
         {
-            [WebhookApi.Limit] = request.Limit.ToString(CultureInfo.InvariantCulture),
             [WebhookApi.SubscriptionId] = named?.Id.ToString("D", CultureInfo.InvariantCulture),
             [WebhookApi.IncludePayload] = request.Payload ? "true" : null,
         };
-        IReadOnlyList<WebhookDeliveryResponse> returned;
+        ApiList<WebhookDeliveryResponse> read;
         try
         {
-            returned = await api.GetAsync<IReadOnlyList<WebhookDeliveryResponse>>(
+            read = await api.GetListAsync<WebhookDeliveryResponse>(
                 WebhookApi.Deliveries,
                 query,
                 cancellationToken,
+                most: request.Limit,
                 retryOnRateLimit: true);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {
             throw AccessDenied.ReadWebhooks(ex);
         }
+
+        IReadOnlyList<WebhookDeliveryResponse> returned = read.Items;
 
         // Without --webhook and --all only the deliveries of the active webhooks count, as kyberware status counts them.
         WebhookDeliveryResponse[] ofActive = named is null && !request.All
@@ -219,13 +224,12 @@ internal static class DeliveryListCommand
             context.Output.Info(Footer(shown, returned.Count, webhooks, named));
         }
 
-        if (returned.Count == request.Limit)
+        if (read.HasMore)
         {
-            // The page is full, whatever the filters kept: older deliveries may exist.
-            context.Output.Warning(request.Limit == WebhookApi.MaxDeliveries
-                ? "Only the newest 100 deliveries were read: the server cannot page further, so older ones are not shown."
-                : "Only the newest " + DisplayFormat.Count(request.Limit) + " deliveries were read, so older ones are not shown."
-                    + " Add a larger --limit, at most 100, to read more.");
+            // Whatever the filters kept, the limit ended the reading.
+            context.Output.Warning(
+                "Only the newest " + DisplayFormat.Count(request.Limit) + " deliveries were read, so older ones are not shown."
+                    + (request.Limit < MaxLimit ? " Add a larger --limit, at most 10000, to read more." : string.Empty));
         }
 
         return ExitCodes.Success;
@@ -242,7 +246,7 @@ internal static class DeliveryListCommand
     /// <param name="Webhook">The webhook <c>--webhook</c> names, or <see langword="null"/>.</param>
     /// <param name="Filter">The state <c>--status</c> names, or <see langword="null"/>.</param>
     /// <param name="StatusText">The <c>--status</c> value as typed, trimmed and lower case, or <see langword="null"/>.</param>
-    /// <param name="Limit">The number of deliveries to read, 1 to 100.</param>
+    /// <param name="Limit">The number of deliveries to read, 1 to <see cref="MaxLimit"/>.</param>
     /// <param name="All">Whether <c>--all</c> was given.</param>
     /// <param name="Payload">Whether <c>--payload</c> was given.</param>
     private sealed record Request(

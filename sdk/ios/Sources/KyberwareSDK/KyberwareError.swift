@@ -27,6 +27,8 @@ public struct KyberwareProblem: Sendable, Hashable, Decodable {
     public enum Code {
         /// The request body failed validation.
         public static let validationFailed = "validation-failed"
+        /// The request body is larger than the engine accepts.
+        public static let payloadTooLarge = "payload-too-large"
         /// A rate limit was exceeded. Carries `Retry-After`.
         public static let rateLimited = "rate-limited"
         /// The SDK key is missing, malformed, unknown or inactive.
@@ -37,6 +39,8 @@ public struct KyberwareProblem: Sendable, Hashable, Decodable {
         public static let claimCodeInvalid = "claim-code-invalid"
         /// A dependency the engine needs did not answer.
         public static let dependencyUnavailable = "dependency-unavailable"
+        /// The engine failed.
+        public static let internalError = "internal-error"
     }
 
     /// The code of a problem type URI: its last path segment, ignoring a query, a fragment and

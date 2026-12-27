@@ -9,7 +9,6 @@ using Kyberware.Domain.Ports;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.Extensions.Options;
 
 namespace Microsoft.AspNetCore.Builder;
 
@@ -73,14 +72,7 @@ public static class AnalyticsEndpointExtensions
             .Produces<TimeSeriesResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
-        analytics.MapGet("/breakdown", static (
-                string? dimension,
-                HttpContext context,
-                IClickAnalyticsStore store,
-                IOptionsMonitor<AnalyticsOptions> options,
-                TimeProvider timeProvider,
-                CancellationToken cancellationToken) =>
-                GetAnalytics.BreakdownAsync(dimension, context, store, options, timeProvider, cancellationToken))
+        analytics.MapGet("/breakdown", GetAnalytics.BreakdownAsync)
             .WithName("GetAnalyticsBreakdown")
             .WithSummary("One dimension of the window, grouped and ranked.")
             .WithDescription(
@@ -108,26 +100,7 @@ public static class AnalyticsEndpointExtensions
             .Produces<AttributionQualityResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
-        analytics.MapGet("/export", static (
-                string? report,
-                string? format,
-                string? dimension,
-                HttpContext context,
-                IClickAnalyticsStore store,
-                IEnumerable<IAnalyticsExporter> exporters,
-                IOptionsMonitor<AnalyticsOptions> options,
-                TimeProvider timeProvider,
-                CancellationToken cancellationToken) =>
-                ExportAnalytics.HandleAsync(
-                    report,
-                    format,
-                    dimension,
-                    context,
-                    store,
-                    exporters,
-                    options,
-                    timeProvider,
-                    cancellationToken))
+        analytics.MapGet("/export", ExportAnalytics.HandleAsync)
             .WithName("ExportAnalytics")
             .WithSummary("A report as a CSV or Parquet download.")
             .WithDescription(
@@ -138,13 +111,7 @@ public static class AnalyticsEndpointExtensions
             .Produces(StatusCodes.Status200OK, contentType: "text/csv")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
-        analytics.MapGet("/stream", static (
-                int? intervalSeconds,
-                HttpContext context,
-                IClickAnalyticsStore store,
-                IOptionsMonitor<AnalyticsOptions> options,
-                TimeProvider timeProvider) =>
-                StreamAnalytics.Handle(intervalSeconds, context, store, options, timeProvider))
+        analytics.MapGet("/stream", StreamAnalytics.Handle)
             .WithName("StreamAnalytics")
             .WithSummary("A live view of the window over Server-Sent Events.")
             .WithDescription(
@@ -175,7 +142,7 @@ public static class AnalyticsEndpointExtensions
         RouteGroupBuilder privacy = app.MapGroup("/api/v1/privacy")
             .WithTags("Analytics");
 
-        privacy.MapDelete("/installs/{installId}", EraseInstallData.HandleAsync)
+        privacy.MapDelete("/installs/{install_id}", EraseInstallData.HandleAsync)
             .RequireAuthorization(KyberwarePolicies.KeysWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("EraseInstallData")
@@ -183,7 +150,9 @@ public static class AnalyticsEndpointExtensions
             .WithDescription(
                 "Removes attributions, installation records and SDK event rows belonging to the "
                 + "given install_id within the authenticated caller's tenant. The administrative audit "
-                + "entry records only aggregate counts and never writes the install_id.")
+                + "entry records only aggregate counts and never writes the install_id. An identifier with white space, "
+                + "a control character or a slash (%2F), and one with more than 512 characters, is refused: the SDK "
+                + "routes do not store such an installation.")
             .Produces<InstallErasureResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

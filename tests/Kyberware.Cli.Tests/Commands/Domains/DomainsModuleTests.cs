@@ -51,6 +51,17 @@ public sealed class DomainsModuleTests
     }
 
     [Fact]
+    public void The_limit_of_the_history_has_its_help_text()
+    {
+        using CliHarness cli = new();
+
+        Option limit = Assert.Single(Find(cli, "history").Options);
+
+        Assert.Equal("--limit", limit.Name);
+        Assert.Equal("How many results to read, from 1 to 5000. Default: 200.", limit.Description);
+    }
+
+    [Fact]
     public void The_open_graph_options_of_edit_say_that_they_replace_all_six_values()
     {
         using CliHarness cli = new();

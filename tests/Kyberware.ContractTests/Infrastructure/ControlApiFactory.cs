@@ -13,12 +13,12 @@ namespace Kyberware.ContractTests.Infrastructure;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Nothing here talks to PostgreSQL or to Valkey, and nothing in this assembly makes a request that
-/// would. The OpenAPI document, the problem type table and the wire shapes are all decided at
-/// composition time, so the host has to be <em>built</em> but never has to be <em>reachable</em>.
-/// The connection string below is syntactically valid and deliberately unroutable: it satisfies
-/// <c>AddKyberwarePersistence</c>, which refuses to register without one, and any test that accidentally
-/// issued a query against it would fail loudly rather than silently pass.
+/// Nothing here talks to PostgreSQL or to Valkey. The OpenAPI document, the problem type table and the
+/// wire shapes are all decided at composition time, and <see cref="OpenApi.RefusalContractTests"/> sends
+/// only requests that need no data. The connection string below is syntactically valid and
+/// deliberately unroutable: it satisfies <c>AddKyberwarePersistence</c>, which refuses to register without
+/// one, and any test that accidentally issued a query against it would fail loudly rather than silently
+/// pass. One test uses it on purpose, for the answer of a control plane that lost its database.
 /// </para>
 /// <para>
 /// The background workers are switched off. They are leader-elected against a PostgreSQL advisory
@@ -44,6 +44,12 @@ public sealed class ControlApiFactory : WebApplicationFactory<KyberwareControlOp
             ["ConnectionStrings:Postgres"] =
                 "Host=127.0.0.1;Port=1;Database=kyberware_contract_tests;Username=kyberware;Password=kyberware;Timeout=1;Command Timeout=1",
             ["ConnectionStrings:Valkey"] = " ",
+
+            // The one request that needs the database must not wait for the retries.
+            ["Kyberware:Persistence:MaxRetryCount"] = "0",
+
+            // All tests share one address, and each unreadable report counts.
+            ["Kyberware:Abuse:ReportsPerHourPerIp"] = "1000",
 
             // Deterministic, and only ever used to derive keys whose public halves appear in the
             // published document. Not a secret: this host answers no authenticated request.

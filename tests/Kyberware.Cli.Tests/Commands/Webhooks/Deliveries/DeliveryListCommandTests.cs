@@ -14,8 +14,8 @@ public sealed class DeliveryListCommandTests
 
     private const string ReplayDead = " · given up: kyberware webhooks deliveries replay-dead";
 
-    private const string FullPage =
-        "! Only the newest 100 deliveries were read: the server cannot page further, so older ones are not shown.";
+    private const string OlderNotShown =
+        "! Only the newest 100 deliveries were read, so older ones are not shown. Add a larger --limit, at most 10000, to read more.";
 
     private const string RemovedDeliveryId = "0193a7d0-5e6f-7a71-8c2d-6e8f0a4b5c17";
 
@@ -52,7 +52,7 @@ public sealed class DeliveryListCommandTests
     }
 
     [Fact]
-    public async Task Without_options_the_list_reads_100_and_names_the_query_in_camel_case()
+    public async Task Without_options_the_list_reads_100_deliveries_and_every_webhook()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -65,7 +65,7 @@ public sealed class DeliveryListCommandTests
         Assert.Equal(
             [WebhookFixtures.WebhooksPath, WebhookFixtures.DeliveriesPath],
             cli.Requests.Select(request => request.Uri.AbsolutePath).ToArray());
-        Assert.Equal(string.Empty, cli.Requests[0].Uri.Query);
+        Assert.Equal("?include_deleted=true&limit=200", cli.Requests[0].Uri.Query);
         Assert.Equal("?limit=100", cli.Requests[1].Uri.Query);
     }
 
@@ -141,8 +141,8 @@ public sealed class DeliveryListCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Dictionary<string, string> query = WebhookFixtures.Query(cli.Requests[1]);
         Assert.Equal("100", query["limit"]);
-        Assert.Equal(WebhookFixtures.RemovedId, query["subscriptionId"]);
-        Assert.False(query.ContainsKey("includePayload"));
+        Assert.Equal(WebhookFixtures.RemovedId, query["subscription_id"]);
+        Assert.False(query.ContainsKey("include_payload"));
         Assert.Equal("hooks.example.com/kyberware (removed)", WebhookFixtures.Cells(cli.StdoutLines[1])[3]);
         Assert.Equal("· 1 delivery" + Scripts, cli.StdoutLines[^1]);
     }
@@ -158,7 +158,7 @@ public sealed class DeliveryListCommandTests
         int exit = await cli.RunAsync("webhooks", "deliveries", "list", "--webhook", WebhookFixtures.ActiveShort, "--limit", "5");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("?limit=5&subscriptionId=" + WebhookFixtures.ActiveId, cli.Requests[1].Uri.Query);
+        Assert.Equal("?subscription_id=" + WebhookFixtures.ActiveId + "&limit=5", cli.Requests[1].Uri.Query);
         Assert.Equal("· 1 delivery" + ReplayDead + " --webhook 1c4b7a90" + Scripts, cli.StdoutLines[^1]);
     }
 
@@ -320,15 +320,15 @@ public sealed class DeliveryListCommandTests
 
     [Theory]
     [InlineData("0")]
-    [InlineData("101")]
-    public async Task A_limit_outside_1_to_100_is_refused_before_any_request(string limit)
+    [InlineData("10001")]
+    public async Task A_limit_outside_1_to_10000_is_refused_before_any_request(string limit)
     {
         using CliHarness cli = new();
 
         int exit = await cli.RunAsync("webhooks", "deliveries", "list", "--limit", limit);
 
         Assert.Equal(ExitCodes.Usage, exit);
-        Assert.Equal("✗ --limit must be between 1 and 100.", cli.StderrLines[0]);
+        Assert.Equal("✗ --limit must be between 1 and 10000.", cli.StderrLines[0]);
         Assert.Empty(cli.Requests);
     }
 
@@ -348,64 +348,84 @@ public sealed class DeliveryListCommandTests
     [InlineData("table")]
     [InlineData("json")]
     [InlineData("csv")]
-    public async Task A_full_page_warns_that_older_deliveries_are_not_shown(string format)
+    public async Task Older_deliveries_than_the_newest_100_are_warned_about(string format)
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         WebhookFixtures.AnswerWebhooks(cli, WebhookFixtures.WebhookObject());
-        WebhookFixtures.AnswerDeliveries(cli, Page(100));
+        cli.AnswerPages(WebhookFixtures.DeliveriesPath, Many(101));
 
         int exit = await cli.RunAsync("webhooks", "deliveries", "list", "--output", format);
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(FullPage, cli.StderrLines[^1]);
+        Assert.Equal(OlderNotShown, cli.StderrLines[^1]);
     }
 
     [Fact]
-    public async Task A_full_page_warns_also_when_the_filters_left_fewer_rows()
+    public async Task Older_deliveries_are_warned_about_also_when_the_filters_left_fewer_rows()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         WebhookFixtures.AnswerWebhooks(cli, WebhookFixtures.WebhookObject());
-        WebhookFixtures.AnswerDeliveries(cli, Page(100));
+        cli.AnswerPages(WebhookFixtures.DeliveriesPath, Many(101));
 
         int exit = await cli.RunAsync("webhooks", "deliveries", "list", "--status", "failed");
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(["· No delivery among the newest 100 has the status failed."], cli.StdoutLines);
-        Assert.Equal([FullPage], cli.StderrLines);
+        Assert.Equal([OlderNotShown], cli.StderrLines);
     }
 
     [Fact]
-    public async Task A_page_full_at_a_lower_limit_suggests_a_larger_one()
+    public async Task A_limit_above_a_page_reads_more_than_one_page()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         WebhookFixtures.AnswerWebhooks(cli, WebhookFixtures.WebhookObject());
-        WebhookFixtures.AnswerDeliveries(cli, Page(5));
+        cli.AnswerPages(WebhookFixtures.DeliveriesPath, Many(500));
 
-        int exit = await cli.RunAsync("webhooks", "deliveries", "list", "--limit", "5", "--json");
+        int exit = await cli.RunAsync("webhooks", "deliveries", "list", "--limit", "450", "--json");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(5, JsonNode.Parse(cli.Stdout)!.AsArray().Count);
+        Assert.Equal(450, JsonNode.Parse(cli.Stdout)!.AsArray().Count);
         Assert.Equal(
-            ["! Only the newest 5 deliveries were read, so older ones are not shown. Add a larger --limit, at most 100, to read more."],
+            ["200", "200", "50"],
+            cli.RequestsTo(HttpMethod.Get, WebhookFixtures.DeliveriesPath).Select(request => WebhookFixtures.Query(request)["limit"]).ToArray());
+        Assert.Equal(
+            ["! Only the newest 450 deliveries were read, so older ones are not shown. Add a larger --limit, at most 10000, to read more."],
             cli.StderrLines);
     }
 
     [Fact]
-    public async Task A_page_that_is_not_full_does_not_warn()
+    public async Task At_the_largest_limit_the_warning_offers_no_larger_one()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         WebhookFixtures.AnswerWebhooks(cli, WebhookFixtures.WebhookObject());
-        WebhookFixtures.AnswerDeliveries(cli, Page(99));
+        cli.AnswerPages(WebhookFixtures.DeliveriesPath, Many(10001));
+
+        int exit = await cli.RunAsync("webhooks", "deliveries", "list", "--limit", "10000", "--status", "failed");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(["! Only the newest 10,000 deliveries were read, so older ones are not shown."], cli.StderrLines);
+        Assert.Equal(50, cli.RequestsTo(HttpMethod.Get, WebhookFixtures.DeliveriesPath).Count);
+    }
+
+    [Theory]
+    [InlineData(99)]
+    [InlineData(100)]
+    public async Task Without_older_deliveries_there_is_no_warning(int count)
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        WebhookFixtures.AnswerWebhooks(cli, WebhookFixtures.WebhookObject());
+        cli.AnswerPages(WebhookFixtures.DeliveriesPath, Many(count));
 
         int exit = await cli.RunAsync("webhooks", "deliveries", "list");
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Empty(cli.StderrLines);
-        Assert.Equal("· 99 deliveries" + Scripts, cli.StdoutLines[^1]);
+        Assert.StartsWith("· " + count.ToString(System.Globalization.CultureInfo.InvariantCulture) + " deliveries", cli.StdoutLines[^1], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -419,7 +439,7 @@ public sealed class DeliveryListCommandTests
         int exit = await cli.RunAsync("webhooks", "deliveries", "list", "--payload");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("?limit=100&includePayload=true", cli.Requests[1].Uri.Query);
+        Assert.Equal("?include_payload=true&limit=100", cli.Requests[1].Uri.Query);
         string[] lines = cli.StdoutLines;
         Assert.Equal(
             [
@@ -543,7 +563,7 @@ public sealed class DeliveryListCommandTests
             DeliveryListCommand.Footer([givenUp], 1, webhooks, active));
     }
 
-    private static JsonObject[] Page(int count) =>
+    private static JsonObject[] Many(int count) =>
         Enumerable.Range(1, count)
             .Select(number => WebhookFixtures.Delivered(WebhookFixtures.NumberedDeliveryId(number)))
             .ToArray();

@@ -144,17 +144,17 @@ internal sealed class AuthCommands : ICommandModule
         ArgumentNullException.ThrowIfNull(client);
         ArgumentNullException.ThrowIfNull(prefix);
 
-        PagedResponse<ApiKeyResponse> keys;
+        IReadOnlyList<ApiKeyResponse> keys;
         try
         {
-            keys = await client.GetAsync<PagedResponse<ApiKeyResponse>>(ApiKeysPath, null, cancellationToken);
+            keys = (await client.GetListAsync<ApiKeyResponse>(ApiKeysPath, null, cancellationToken)).Items;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode is 403 or 404)
         {
             return (false, null);
         }
 
-        ApiKeyResponse? key = keys.Items.FirstOrDefault(item => string.Equals(item.Prefix, prefix, StringComparison.Ordinal));
+        ApiKeyResponse? key = keys.FirstOrDefault(item => string.Equals(item.Prefix, prefix, StringComparison.Ordinal));
         return (true, key);
     }
 
@@ -281,7 +281,8 @@ internal sealed class AuthCommands : ICommandModule
     /// Every check that needs no server or file runs first (exit code <see cref="ExitCodes.Usage"/>). An option of
     /// single sign-on chooses it, also over <c>KYBERWARE_API_KEY</c>. Otherwise an interactive sign-in whose steps
     /// reach a terminal asks the server whether it offers single sign-on (<c>GET /api/v1/auth/config</c>, anonymous)
-    /// and, when it does, asks the user; any failure of that probe asks for the key as before, without a word.
+    /// and, when it does, asks the user. A server that is too old ends the sign-in there; any other failure of that probe
+    /// asks for the key as before, without a word.
     /// </para>
     /// <para>
     /// A stored key and the profile in <c>config.json</c> always describe each other: the key is only
@@ -679,8 +680,8 @@ internal sealed class AuthCommands : ICommandModule
     }
 
     /// <summary>
-    /// Asks the server whether it offers single sign-on, for the question of an interactive sign-in. Any failure is
-    /// silent: the sign-in then asks for an API key as it always did.
+    /// Asks the server whether it offers single sign-on, for the question of an interactive sign-in. A failure is silent,
+    /// and the sign-in then asks for an API key as it always did; only a server that is too old ends the sign-in.
     /// </summary>
     /// <param name="context">The context of the invocation, for the <c>--verbose</c> line.</param>
     /// <param name="anonymous">A client without a credential.</param>

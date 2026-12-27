@@ -38,7 +38,7 @@ public sealed class AbuseReleaseCommandTests
         Assert.Equal(
             ["status=new&limit=200", "status=triaged&limit=200", "status=confirmed&limit=200"],
             AbuseFixtures.Queries(cli, AbuseFixtures.QueuePath));
-        Assert.Equal(["includeDeleted=true"], AbuseFixtures.Queries(cli, AbuseFixtures.TenantsPath));
+        Assert.Equal(["include_deleted=true&limit=200"], AbuseFixtures.Queries(cli, AbuseFixtures.TenantsPath));
         CapturedRequest post = Assert.Single(cli.RequestsTo(HttpMethod.Post, AbuseFixtures.ReleasePath));
         AbuseFixtures.AssertBody("""{"reason":"The workspace removed the page; appeal accepted."}""", post);
         AbuseFixtures.AssertFreshKey(post);
@@ -50,7 +50,7 @@ public sealed class AbuseReleaseCommandTests
     }
 
     [Fact]
-    public async Task One_report_and_a_full_status_are_worded_as_for_the_quarantine()
+    public async Task One_report_and_reports_that_were_not_read_are_worded_as_for_the_quarantine()
     {
         using CliHarness cli = new() { Interactive = true };
         await cli.SeedSignedInAsync();
@@ -59,7 +59,7 @@ public sealed class AbuseReleaseCommandTests
             AbuseFixtures.QueuePath,
             new Dictionary<string, JsonObject[]>(StringComparer.Ordinal)
             {
-                ["new"] = AbuseFixtures.FullPage("new", seed: 1),
+                ["new"] = AbuseFixtures.Many("new", seed: 1, count: 10_001),
                 ["confirmed"] = [AbuseFixtures.A()],
             });
         cli.AnswerWith(HttpMethod.Get, AbuseFixtures.TenantsPath, _ => AbuseFixtures.Status(HttpStatusCode.InternalServerError));
@@ -91,14 +91,14 @@ public sealed class AbuseReleaseCommandTests
     }
 
     [Fact]
-    public async Task Without_a_match_while_a_status_is_full_the_question_stays_plain()
+    public async Task Without_a_match_while_reports_were_not_read_the_question_stays_plain()
     {
         using CliHarness cli = new() { Interactive = true };
         await cli.SeedSignedInAsync();
         AbuseFixtures.AnswerReports(
             cli,
             AbuseFixtures.QueuePath,
-            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["triaged"] = AbuseFixtures.FullPage("triaged", seed: 2) });
+            new Dictionary<string, JsonObject[]>(StringComparer.Ordinal) { ["triaged"] = AbuseFixtures.Many("triaged", seed: 2, count: 10_001) });
         cli.Prompt.Confirmations.Enqueue(false);
 
         int exit = await cli.RunAsync("abuse", "release", AbuseFixtures.LinkId, "--reason", Reason);

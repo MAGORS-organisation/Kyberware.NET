@@ -11,7 +11,8 @@
 # it). Six values are REQUIRED and compose refuses to start without them: KYBERWARE_DOMAIN, KYBERWARE_TLS,
 # POSTGRES_PASSWORD, VALKEY_PASSWORD, KYBERWARE_MASTER_SECRET and KYBERWARE_EDGE_SECRET. Every other variable
 # has a default below. KYBERWARE_BOOTSTRAP_INITIAL_API_KEY is not enforced but is needed on the first
-# start: without it the stack runs healthy, provisions nothing and nobody can sign in.
+# start: without it the stack runs healthy, provisions nothing and nobody can sign in. KYBERWARE_CONTROL_DB_USER and
+# KYBERWARE_EDGE_DB_USER need their passwords: with a name only, `migrate` ends with an error.
 #
 # Images: KYBERWARE_VERSION defaults to the exact release this file ships with (1.0.0-a3) and is bumped with
 # every release, so a plain `docker compose pull` never moves to a newer version on its own.
@@ -52,11 +53,21 @@ x-control-build: &control-build
   context: ..
   dockerfile: deploy/docker/Dockerfile.control
 
-# Both services connect with the same role; Npgsql "Application Name" tells pg_stat_activity apart.
+# PostgreSQL has three roles. POSTGRES_USER owns the tables and is a superuser of this server: only `migrate` uses it, and
+# you for a backup. kyberware-control and kyberware-edge have roles of their own, with only the rights that they need;
+# `migrate` creates both roles and gives them their rights on each run. When the variables of a role are empty, as in an
+# .env file from before 1.0.0-b1, the service uses POSTGRES_USER too.
 # For an external PostgreSQL server, leave this as it is. Set ConnectionStrings__Postgres for kyberware-edge,
-# kyberware-control and migrate in docker-compose.override.yml: a shared part (x-…) has no effect in that file.
+# kyberware-control and migrate in docker-compose.override.yml: a shared part (x-…) has no effect in that file. `migrate`
+# takes the roles of the two services from the same variables ("Database Roles" in README.md).
 x-postgres-connection: &postgres-connection
   "Host=postgres;Port=5432;Database=${POSTGRES_DB:-kyberware};Username=${POSTGRES_USER:-kyberware};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required — see .env.example}"
+
+x-postgres-control-connection: &postgres-control-connection
+  "Host=postgres;Port=5432;Database=${POSTGRES_DB:-kyberware};Username=${KYBERWARE_CONTROL_DB_USER:-${POSTGRES_USER:-kyberware}};Password=${KYBERWARE_CONTROL_DB_PASSWORD:-${POSTGRES_PASSWORD}}"
+
+x-postgres-edge-connection: &postgres-edge-connection
+  "Host=postgres;Port=5432;Database=${POSTGRES_DB:-kyberware};Username=${KYBERWARE_EDGE_DB_USER:-${POSTGRES_USER:-kyberware}};Password=${KYBERWARE_EDGE_DB_PASSWORD:-${POSTGRES_PASSWORD}}"
 
 # ---- services ----------------------------------------------------------------------------------
 
@@ -118,7 +129,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "8080"
-      ConnectionStrings__Postgres: *postgres-connection
+      ConnectionStrings__Postgres: *postgres-edge-connection
       ConnectionStrings__Valkey: "valkey:6379,password=${VALKEY_PASSWORD:?VALKEY_PASSWORD is required — see .env.example}"
       # The internet-facing edge never holds KYBERWARE_MASTER_SECRET (from which the control plane derives its
       # slug key and its first signing keys, and which opens the secrets and the later signing keys in the
@@ -173,7 +184,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       ASPNETCORE_HTTP_PORTS: "8081"
-      ConnectionStrings__Postgres: *postgres-connection
+      ConnectionStrings__Postgres: *postgres-control-connection
       ConnectionStrings__Valkey: "valkey:6379,password=${VALKEY_PASSWORD:?VALKEY_PASSWORD is required — see .env.example}"
       Kyberware__Crypto__MasterSecret: ${KYBERWARE_MASTER_SECRET:?KYBERWARE_MASTER_SECRET is required — at least 32 characters, see .env.example}
       # The three keys the edge also holds come from the edge's secret, not from the master secret.
@@ -182,6 +193,10 @@ services:
       Kyberware__Crypto__ClaimCodeSecret: ${KYBERWARE_EDGE_SECRET:?KYBERWARE_EDGE_SECRET is required, see .env.example}
       Kyberware__Crypto__KeyRotationDays: ${KYBERWARE_KEY_ROTATION_DAYS:-90}
       Kyberware__Crypto__KeyOverlapDays: ${KYBERWARE_KEY_OVERLAP_DAYS:-7}
+      # What one caller network can send to the SDK routes in one minute (see .env.example).
+      Kyberware__RateLimits__ResolvePerNetworkPerMinute: ${KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE:-600}
+      Kyberware__RateLimits__LinkResolvePerNetworkPerMinute: ${KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE:-600}
+      Kyberware__RateLimits__EventsPerNetworkPerMinute: ${KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE:-6000}
       # Links are rendered with this scheme; Caddy serves https even when the control plane is
       # reached over plain http on the compose network.
       Kyberware__Control__PublicScheme: https
@@ -238,8 +253,9 @@ services:
   # One-shot: applies the EF Core migrations (src/Kyberware.Persistence, InitialSchema and later) and
   # exits. The control image carries /app/efbundle, a framework-dependent `dotnet ef migrations
   # bundle` built in Dockerfile.control, so no SDK is needed at run time. The bundle uses the
-  # design-time factory in Kyberware.Persistence, which reads ConnectionStrings__Postgres from the
-  # environment. Re-runs are idempotent (already-applied migrations are skipped).
+  # design-time factory in Kyberware.Persistence, which reads the three connection strings below from
+  # the environment. Re-runs are idempotent: already-applied migrations are skipped, and each run sets
+  # the rights of the two services again.
   migrate:
     <<: *dotnet-service
     image: ${KYBERWARE_CONTROL_IMAGE:-ghcr.io/magors-organisation/kyberware-control:${KYBERWARE_VERSION:-1.0.0-a3}}
@@ -249,6 +265,9 @@ services:
     command: ["--verbose"]
     environment:
       ConnectionStrings__Postgres: *postgres-connection
+      # The roles of the two services. Only the user name and the password count here. Both empty: no role of its own.
+      ConnectionStrings__PostgresControl: "Username=${KYBERWARE_CONTROL_DB_USER:-};Password=${KYBERWARE_CONTROL_DB_PASSWORD:-}"
+      ConnectionStrings__PostgresEdge: "Username=${KYBERWARE_EDGE_DB_USER:-};Password=${KYBERWARE_EDGE_DB_PASSWORD:-}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -332,7 +351,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "${KYBERWARE_VALKEY_CPUS:-0.25}"
+          cpus: "${KYBERWARE_VALKEY_CPUS:-0.5}"
           memory: ${KYBERWARE_VALKEY_MEMORY:-320M}
     networks:
       - kyberware

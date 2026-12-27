@@ -120,9 +120,16 @@ if ($entries -notcontains $dir) {
 Download the new release and replace the program; `Expand-Archive -Force` and `install` overwrite it. The
 configuration and the stored credentials stay. The CLI does not check for updates.
 
-Install the Kyberware CLI release that matches the server's version. The API does not report the server's version:
-read it from the image tag (`KYBERWARE_VERSION` in `deploy/.env` with Compose, the image of the pods with Helm), or
-ask the operator.
+Install the CLI client that has the same release as the server. If the releases do not match, a command can stop with
+one of these messages:
+
+| Message | Exit code | What to do |
+|---|---|---|
+| `This CLI client is too old for this server.` | 5 | Install the CLI client that the message names. |
+| `This server is too old for this CLI client.` | 1 | Update the server first, or install the CLI client of its release. |
+
+The API does not report the release of the server: read it from the image tag (`KYBERWARE_VERSION` in `deploy/.env`
+with Compose, the image of the pods with Helm), or ask the operator.
 
 ### Uninstall
 
@@ -568,6 +575,11 @@ kyberware links delete autumn
 ```
 
 - `--app` turns the store addresses of a registered app into app-or-store routing rules.
+- `links list` shows the newest 50 links. `--limit` shows up to 100,000, and `--all` shows every link. When a command
+  that reads a long list comes to the rate limit of the server, it waits for up to one minute and then continues. If it
+  must wait for more than 30 seconds before the first page, it ends with exit code 1.
+- `links versions` shows the newest 50 versions of a link. `--limit` shows up to 500, and `--version <n>` shows one
+  version in full, however old it is.
 - Times without an offset, such as `2026-12-31T23:59`, are local time.
 - `links archive <link>` switches a link off; its slug stays reserved and its history readable.
   `links delete <link>` deletes the link with its history and asks you to type its slug.
@@ -621,6 +633,10 @@ kyberware links import links.csv --dry-run --report import.ndjson
 - `links import`: `--dry-run` checks every row and creates nothing; `--report <path>` writes the result of every row;
   `--resume <report>` skips the rows an earlier run created, for example
   `kyberware links import links.csv --resume import.ndjson --report import2.ndjson`.
+- In an NDJSON file, write each time with `Z` or an offset, for example `2026-12-31T23:59:00Z` or
+  `2027-01-01T00:59:00+01:00`. The server refuses a row with any other time. It also refuses an unknown field, and a value
+  in a routing rule that is not exactly one of its names, for example `Web` in place of `web`. In a CSV file, a time
+  without an offset is local time.
 - A file written by `kyberware links list --output csv` imports unchanged: the import removes the `'` that CSV output
   puts before formula characters ([Output formats](#output-formats-and-scripting)). A cell, or a part after a `;` or
   a line break, that really begins with `'` followed by `=`, `+`, `-`, `@`, a tab or a carriage return (also after
@@ -641,8 +657,8 @@ domain. `kyberware links import <file> --from firebase` makes your links again f
 You need:
 
 - a Google Account that owns the Firebase project;
-- the control plane and the CLI in version `1.0.0-a3` or later. An older control plane refuses a slug of exactly 8
-  letters or digits. For a link with a forced redirect, it gives an installed app no deep link;
+- the control plane and the CLI client of the same release, `1.0.0-a3` or later. An older control plane refuses a slug
+  of exactly 8 letters or digits. For a link with a forced redirect, it gives an installed app no deep link;
 - an API key with the role `admin` or `owner`. If the key has scopes, it needs `links:read`, `links:write`,
   `domains:read`, `domains:write`, `apps:read` and `apps:write`.
 
@@ -795,6 +811,7 @@ kyberware domains history go.example.com
 - `domains verify <domain>` checks the ownership record, HTTPS and the association files
   (`/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json`); a failed check exits with 5. `--wait`
   checks the record every 30 seconds until it is found, for at most `--timeout` (default 10 minutes).
+- `domains history <domain>` reads the newest 200 results, which are about 50 checks. `--limit` reads up to 5,000.
 - A domain's `--consent-mode` can only tighten the workspace's.
 - `domains remove <domain>` removes a domain that has no links and asks you to type its host.
 - When another workspace has the host, `domains add` fails with exit 5. If the server asks for the DNS TXT record and
@@ -846,7 +863,9 @@ kyberware webhooks deliveries replay-dead --limit 100
 - `link.created` and `link.updated` carry `link_id`, `domain_id`, `slug` and `version`, and are sent for single
   creates, bulk imports, edits and archiving.
 - `webhooks remove <webhook>` switches a webhook off for good and asks you to type its host.
-- `webhooks deliveries replay <delivery>` sends one failed delivery again.
+- `webhooks deliveries list` reads the newest 100 deliveries. `--limit` reads up to 10,000.
+- `webhooks deliveries replay <delivery>` sends one failed delivery again. A short id finds only the newest 1,000
+  deliveries: name an older delivery by its whole id.
 
 ### `stats`
 
@@ -897,6 +916,7 @@ kyberware abuse quarantine 7319422148110589953 --reason "Phishing page reported 
 
 - Every workspace reads the reports against its own links with `abuse reports`. `abuse queue`, `abuse decide`,
   `abuse quarantine` and `abuse release` are for the [instance operator](#instance-operator) only.
+- `abuse reports` and `abuse queue` read the oldest 200 reports of each status. `--limit` reads up to 10,000 of each.
 - `abuse quarantine <link-id>` and `abuse release <link-id>` ask first. When Valkey does not answer, they succeed, but
   the short link can keep its old state for up to 10 minutes. The log of the control plane then has a warning that names
   the short link (event 5902). When Valkey works again, run the same command again.
@@ -932,8 +952,7 @@ kyberware workspaces edit acme --suspend
 ```
 
 - `workspace edit` changes the name and the consent mode of your own workspace. It needs the owner role, and an API key
-  with scopes needs `tenants:read` and `tenants:write`. The server must have version `1.0.0-a3` or later: an older
-  server refuses the change with exit 4, also for an owner key.
+  with scopes needs `tenants:read` and `tenants:write`.
 - Every `workspaces` command is for the [instance operator](#instance-operator) only. Only the operator can suspend a
   workspace, make it active again, or delete it.
 - Each owner of a workspace can also make its consent mode wider, and no setting of the server prevents this. If you
@@ -958,6 +977,9 @@ kyberware privacy erase 3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13
 ```
 
 - `privacy erase` erases the installs, attributions and SDK events of one install id, and asks you to type the id.
+- The command refuses an id with white space, a control character or `/`, and the ids `.` and `..`. A server before
+  `1.0.0-b1` can have stored such an id. Then the operator of the server erases it (see
+  [README.md](../README.md#erase-an-old-installation-id)).
 - **Data subject requests:** `kyberware privacy erase <install-id>` and the API erase the installs, the attributions
   and the SDK events stored in PostgreSQL for one `install_id`, and replace `payload->'data'->>'install_id'` with
   `"[erased]"` in stored `webhook_deliveries` payloads (`kyberware webhooks deliveries list --all --payload`). The
@@ -1038,11 +1060,11 @@ if (!$?) { throw "kyberware failed with exit code $LASTEXITCODE" }
 | Code | Meaning |
 |---|---|
 | 0 | Success. Also a declined confirmation, and `status` whenever it prints its report (scripts read `needs_attention`). |
-| 1 | The server or the network failed. Also an answer this CLI cannot read, a broken download, or a closed standard output. |
+| 1 | The server or the network failed. Also a server that is too old for this CLI client or that does not have the operation, an answer this CLI cannot read, a broken download, or a closed standard output. |
 | 2 | Usage: the command line is not valid. Also a question without a terminal and without `--yes`, an existing file without `--force`, binary output to a terminal, and a server other than the profile's. |
 | 3 | Not found. |
 | 4 | Not signed in, or the credential may not do this. |
-| 5 | Invalid data, a conflict or a failed check (`domains verify`, the last owner key). |
+| 5 | Invalid data, a conflict or a failed check (`domains verify`, the last owner key). Also a CLI client that is too old for the server. |
 | 130 | Cancelled with Ctrl+C. |
 
 ## Shell completion
@@ -1093,13 +1115,20 @@ if (!$?) { throw "kyberware failed with exit code $LASTEXITCODE" }
 4. **"… with a response this version of the CLI cannot read"** (any command), **"… that this version of the Kyberware
    CLI cannot read"** (`stats`, `watch`) or **"… which this version of the Kyberware CLI does not know"**
    (`webhooks test`): install the CLI release that matches the server ([Upgrade](#upgrade)).
-5. **Single sign-on fails:** check the redirect address and its port (`--port`), the audience and the claims
+5. **The releases do not match:** `This CLI client is too old for this server.`,
+   `This server is too old for this CLI client.` or `The server does not have this operation.` Install the CLI client of
+   the server's release ([Upgrade](#upgrade)).
+   - If the releases match, a proxy removes the header `Kyberware-Api-Version` from the answers of the control plane.
+     Change the proxy so that it keeps this header. With `--verbose`, the CLI client says that the header is missing.
+   - The CLI client examines this header in each answer that it reads. A command that only makes a change, for example
+     `keys create`, can thus work with an older server.
+6. **Single sign-on fails:** check the redirect address and its port (`--port`), the audience and the claims
    ([What the identity provider needs](#what-the-identity-provider-needs)). Over SSH use `--no-browser` or `--device`.
-6. **Windows PowerShell 5.1:** save binary output with `-o <file>`, never with `>`; sign in with
+7. **Windows PowerShell 5.1:** save binary output with `-o <file>`, never with `>`; sign in with
    `Get-Content key.txt | kyberware login --with-token` instead of `<`; keep the parentheses around
    `ConvertFrom-Json`; generate completion scripts from their own shell.
-7. **`links rules edit <link>` returns at once** with "The editor returned at once…": Windows 11 Notepad hands the
+8. **`links rules edit <link>` returns at once** with "The editor returned at once…": Windows 11 Notepad hands the
    file to a window that is already open. Close Notepad, or set `KYBERWARE_EDITOR` to an editor that waits, for
    example `code --wait`.
-8. **macOS or Windows blocked the program:** see [Verify the download](#verify-the-download).
-9. **Start over:** `kyberware logout --all`, then delete the configuration directory.
+9. **macOS or Windows blocked the program:** see [Verify the download](#verify-the-download).
+10. **Start over:** `kyberware logout --all`, then delete the configuration directory.

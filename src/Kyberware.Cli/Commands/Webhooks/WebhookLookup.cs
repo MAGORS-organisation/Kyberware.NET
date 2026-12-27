@@ -8,8 +8,8 @@ using Kyberware.Domain.Contracts;
 namespace Kyberware.Cli.Commands.Webhooks;
 
 /// <summary>
-/// Finds the webhook a <see cref="WebhookReference"/> names, from one read of the webhook list
-/// (<c>GET /api/v1/webhooks</c>, removed webhooks included), which it keeps for the rest of the command.
+/// Finds the webhook a <see cref="WebhookReference"/> names in the webhook list
+/// (<c>GET /api/v1/webhooks?include_deleted=true</c>), which it reads once and keeps for the rest of the command.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -71,11 +71,11 @@ internal sealed class WebhookLookup
         IReadOnlyList<WebhookResponse> listed;
         try
         {
-            listed = await _api.GetAsync<IReadOnlyList<WebhookResponse>>(
+            listed = (await _api.GetListAsync<WebhookResponse>(
                 WebhookApi.Webhooks,
-                null,
+                new Dictionary<string, string?>(StringComparer.Ordinal) { [WebhookApi.IncludeDeleted] = "true" },
                 cancellationToken,
-                retryOnRateLimit: true);
+                retryOnRateLimit: true)).Items;
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {

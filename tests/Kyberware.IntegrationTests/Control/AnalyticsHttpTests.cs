@@ -8,6 +8,7 @@ using Kyberware.Control.Configuration;
 using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -153,6 +154,90 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
     }
 
     [RequiresDockerFact]
+    public async Task AWrongValue_OrAParameterThatTheReportDoesNotUse_IsRefusedByItsName()
+    {
+        // Before, each of these gave a report with zeros, for a different period or with a part of the rows, or an internal error.
+        Fixture fixture = await SeedAsync("analytics-strict");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach ((string query, string name) in new (string, string)[]
+        {
+            ("/clicks?platform=iphone", "platform"),
+            ("/clicks?country=SVK", "country"),
+            ("/clicks?grain=minute", "grain"),
+            ("/clicks?include_bots=1", "include_bots"),
+            ("/clicks?from=2026-02-01T00:00:00", "from"),
+            ("/clicks?to=0001-01-20T00:00:00Z", "to"),
+            ("/clicks?to=9999-12-31T23:59:59.9999999Z", "to"),
+            ("/clicks?to=9999-12-31T23:59:59.999999999Z", "to"),
+            ("/clicks?limit=5", "limit"),
+            ("/funnels?grain=day", "grain"),
+            ("/attribution-quality?country=SK", "country"),
+            ("/attribution-quality?include_bots=true", "include_bots"),
+            ("/breakdown?dimension=country&limit=0", "limit"),
+            ("/breakdown?dimension=country&limit=5001", "limit"),
+            ("/export?dimension=country", "dimension"),
+            ("/export?report=timeseries&limit=5", "limit"),
+            ("/export?report=breakdown&dimension=country&grain=day", "grain"),
+            ("/export?report=breakdown&dimension=country&limit=100001", "limit"),
+            ("/export?report=attribution_quality&country=SK", "country"),
+            ("/export?report=attribution_quality&include_bots=false", "include_bots"),
+            ("/stream?interval_seconds=1", "interval_seconds"),
+            ("/stream?intervalSeconds=5", "intervalSeconds"),
+        })
+        {
+            using HttpResponseMessage refused = await fixture.Key.GetAsync(client, Analytics + query, Ct);
+            string body = await refused.Content.ReadAsStringAsync(Ct);
+
+            Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, query + ": " + body);
+            using JsonDocument problem = JsonDocument.Parse(body);
+            Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+            Assert.Equal(name, Assert.Single(problem.RootElement.GetProperty("errors").EnumerateObject()).Name);
+        }
+
+        // The names of values ignore case, and an empty text is the same as an absent one.
+        _ = await SeedEventsAsync(fixture);
+        using HttpResponseMessage capital = await fixture.Key.GetAsync(client, Analytics + "/funnels?platform=IOS&country=", Ct);
+        using JsonDocument funnel = JsonDocument.Parse(await capital.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(1, funnel.RootElement.GetProperty("clicks").GetInt64());
+        using HttpResponseMessage empty = await fixture.Key.GetAsync(client, Analytics + "/export?report=attribution_quality&grain=&country=", Ct);
+        Assert.Equal(HttpStatusCode.OK, empty.StatusCode);
+
+        // The check and the framework read each form of a time that other languages write.
+        using HttpResponseMessage precise = await fixture.Key.GetAsync(
+            client, Analytics + "/funnels?from=2026-12-01T00:00:00.123456789Z&to=2026-12-24T18:00%2B01:00", Ct);
+        Assert.Equal(HttpStatusCode.OK, precise.StatusCode);
+    }
+
+    [RequiresDockerFact]
+    public async Task ABreakdownInAFile_HasAllRows_AlsoMoreThanTheReportCanHave()
+    {
+        Fixture fixture = await SeedAsync("analytics-many-rows");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            INSERT INTO click_events (occurred_at, tenant_id, link_id, click_id, decision, consent_mode)
+            SELECT now() - interval '1 hour', $1, 900000 + n, 'many-' || n, 'web', 'full' FROM generate_series(1, 5001) AS n
+            """,
+            [fixture.TenantId],
+            Ct);
+
+        using HttpResponseMessage file = await fixture.Key.GetAsync(client, Analytics + "/export?report=breakdown&dimension=link", Ct);
+        string[] lines = (await file.Content.ReadAsStringAsync(Ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+        // One line is the header. Before, a file without a limit had 500 rows, and no limit gave more than 5,000.
+        Assert.Equal(5002, lines.Length);
+
+        foreach ((string limit, int rows) in new[] { (string.Empty, 500), ("&limit=5000", 5000), ("&limit=1", 1) })
+        {
+            using HttpResponseMessage report = await fixture.Key.GetAsync(client, Analytics + "/breakdown?dimension=link" + limit, Ct);
+            using JsonDocument document = JsonDocument.Parse(await report.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(rows, document.RootElement.GetProperty("rows").GetArrayLength());
+        }
+    }
+
+    [RequiresDockerFact]
     public async Task Figures_AreTheCallersTenantsOnly_AViewerMayRead_AndNobodyElse()
     {
         Fixture fixture = await SeedAsync("analytics-scope");
@@ -227,7 +312,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
-        using HttpRequestMessage request = new(HttpMethod.Get, new Uri(Analytics + "/stream?intervalSeconds=2", UriKind.Relative));
+        using HttpRequestMessage request = new(HttpMethod.Get, new Uri(Analytics + "/stream?interval_seconds=2", UriKind.Relative));
         request.Headers.Add(KyberwareKeyAuthenticationOptions.ApiKeyHeader, fixture.Key.Token);
         using HttpResponseMessage response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
 
@@ -468,10 +553,17 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, expired, now.AddDays(-45), ipPrefix: "198.51.100.0/24", cancellationToken: Ct);
         IRetentionService retention = fixture.Host.Services.GetRequiredService<IRetentionService>();
 
+        // The last of the next days is missing, as after each midnight.
+        string next = string.Create(CultureInfo.InvariantCulture, $"click_events_p{now.AddDays(7):yyyyMMdd}");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "DROP TABLE IF EXISTS " + next, cancellationToken: Ct);
+
         // First run, before any rollup: raw events are the only copy of what the rollups have not
-        // read, so with no watermark nothing is dropped. The run's partition maintenance gives the
-        // stranded days partitions of their own, and prefixes older than a day go.
+        // read, so with no watermark nothing is dropped. The run's partition maintenance makes the
+        // missing day, gives the stranded days partitions of their own, and prefixes older than a day go.
         RetentionRunResult first = await retention.RunAsync(Ct);
+        Assert.True(await Sql.RelationExistsAsync(Database.DataSource, next, Ct));
+        Assert.True(await Sql.RelationExistsAsync(
+            Database.DataSource, string.Create(CultureInfo.InvariantCulture, $"click_events_p{now.AddDays(-45):yyyyMMdd}"), Ct));
         Assert.Equal(RetentionRunResult.StatusOk, first.Status);
         Assert.False(first.DryRun);
         Assert.Equal(30, first.RawDays);
@@ -532,6 +624,68 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(
             1L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events WHERE click_id = $1", [clickId], Ct));
+    }
+
+    /// <summary>The ledger proves what a run deleted. For example, pg_partman can drop a partition of the list first.</summary>
+    [RequiresDockerFact]
+    public async Task Retention_DoesNotRecordAPartitionThatWasGoneAlready()
+    {
+        Fixture fixture = await SeedAsync(
+            "analytics-retention-gone",
+            settings => settings["Kyberware:Privacy:Retention:RawDays"] = "30");
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "gone", "https://example.com/", cancellationToken: Ct);
+        DateTimeOffset expired = DateTimeOffset.UtcNow.AddDays(-45);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, fixture.Tag + "-gone", expired, cancellationToken: Ct);
+        _ = await fixture.Host.Services.GetRequiredService<IRollupService>().RunAsync(Ct);
+
+        // The answer of the function for a partition that does not exist.
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            CREATE TABLE asked (partition_name text);
+            CREATE OR REPLACE FUNCTION kyberware_event_partition_drop(p_parent text, p_partition text) RETURNS boolean LANGUAGE sql
+            SECURITY DEFINER AS 'INSERT INTO asked VALUES (p_partition); SELECT false';
+            """,
+            cancellationToken: Ct);
+
+        RetentionRunResult run = await fixture.Host.Services.GetRequiredService<IRetentionService>().RunAsync(Ct);
+
+        Assert.Equal(RetentionRunResult.StatusOk, run.Status);
+        Assert.Empty(run.PartitionsDropped);
+        Assert.Contains(
+            string.Create(CultureInfo.InvariantCulture, $"click_events_p{expired:yyyyMMdd}"),
+            await Sql.StringsAsync(Database.DataSource, "SELECT partition_name FROM asked", cancellationToken: Ct));
+    }
+
+    /// <summary>A backup reads the event tables for a long time. The run then leaves the partitions to the next one, and does the rest.</summary>
+    [RequiresDockerFact]
+    public async Task Retention_WhileABackupReadsTheEvents_StillForgetsIpPrefixes()
+    {
+        Fixture fixture = await SeedAsync(
+            "analytics-retention-backup",
+            settings => settings["Kyberware:Privacy:Retention:IpPrefixDays"] = "1");
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "backup", "https://example.com/", cancellationToken: Ct);
+        DateTimeOffset clicked = DateTimeOffset.UtcNow.AddDays(-3);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, fixture.Tag + "-backup", clicked, ipPrefix: "203.0.113.0/24", cancellationToken: Ct);
+        string partition = string.Create(CultureInfo.InvariantCulture, $"click_events_p{clicked:yyyyMMdd}");
+        IRetentionService retention = fixture.Host.Services.GetRequiredService<IRetentionService>();
+
+        await using (NpgsqlConnection backup = await Database.OpenAsync(Ct))
+        await using (NpgsqlTransaction snapshot = await backup.BeginTransactionAsync(Ct))
+        {
+            await using NpgsqlCommand read = new("LOCK TABLE click_events IN ACCESS SHARE MODE", backup, snapshot);
+            _ = await read.ExecuteNonQueryAsync(Ct);
+
+            RetentionRunResult during = await retention.RunAsync(Ct);
+
+            Assert.Equal(RetentionRunResult.StatusOk, during.Status);
+            Assert.Equal(1, during.RowsAnonymised);
+            Assert.False(await Sql.RelationExistsAsync(Database.DataSource, partition, Ct));
+        }
+
+        _ = await retention.RunAsync(Ct);
+
+        Assert.True(await Sql.RelationExistsAsync(Database.DataSource, partition, Ct));
     }
 
     [RequiresDockerFact]

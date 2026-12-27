@@ -11,9 +11,9 @@ namespace Kyberware.Cli.Commands.Webhooks.Deliveries;
 
 /// <summary>
 /// <c>kyberware webhooks deliveries replay &lt;delivery&gt;</c>: sends one delivery again
-/// (<c>POST /api/v1/webhooks/deliveries/{id}/replay</c>). A delivery among the newest 100 is checked first: one that
-/// was delivered or waits for its first attempt needs no request, and one of a removed webhook cannot be sent again.
-/// An older delivery, named by its whole id, goes to the server as it is.
+/// (<c>POST /api/v1/webhooks/deliveries/{id}/replay</c>). A delivery among the newest ones (<see cref="DeliveryLookup"/>)
+/// is checked first: one that was delivered or waits for its first attempt needs no request, and one of a removed webhook
+/// cannot be sent again. An older delivery, named by its whole id, goes to the server as it is.
 /// </summary>
 internal static class DeliveryReplayCommand
 {
@@ -108,7 +108,7 @@ internal static class DeliveryReplayCommand
         {
             throw AccessDenied.ChangeWebhooks(ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw new CliException(
                 "There is no delivery with the id " + id.ToString("D", CultureInfo.InvariantCulture) + " in this workspace.",

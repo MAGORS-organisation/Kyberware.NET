@@ -10,14 +10,14 @@ namespace Kyberware.Cli.Webhooks;
 internal static class WebhookApi
 {
     /// <summary>
-    /// <c>GET</c> lists the webhooks as a plain JSON array, newest first (removed ones included unless
-    /// <see cref="OnlyActive"/> is <c>true</c>); <c>POST</c> adds one and answers with its signing secret.
+    /// <c>GET</c> lists the webhooks, newest first (removed ones only with <see cref="IncludeDeleted"/>);
+    /// <c>POST</c> adds one and answers with its signing secret.
     /// </summary>
     public const string Webhooks = "/api/v1/webhooks";
 
     /// <summary>
-    /// <c>GET</c> lists the newest deliveries of every webhook as a plain JSON array, newest first; the
-    /// server clamps <see cref="Limit"/> and has no status filter and no cursor.
+    /// <c>GET</c> lists the deliveries of every webhook, or of one (<see cref="SubscriptionId"/>), newest first. The
+    /// server has no status filter.
     /// </summary>
     public const string Deliveries = Webhooks + "/deliveries";
 
@@ -27,20 +27,20 @@ internal static class WebhookApi
     /// </summary>
     public const string ReplayDead = Deliveries + "/replay-dead";
 
-    /// <summary>The query parameter of the webhook list that hides removed webhooks: <c>onlyActive=true</c>.</summary>
-    public const string OnlyActive = "onlyActive";
+    /// <summary>The query parameter that adds removed webhooks to the list: <c>include_deleted=true</c>.</summary>
+    public const string IncludeDeleted = "include_deleted";
 
     /// <summary>The query parameter that narrows the deliveries (list and replay-dead) to one webhook id.</summary>
-    public const string SubscriptionId = "subscriptionId";
+    public const string SubscriptionId = "subscription_id";
 
-    /// <summary>The query parameter that adds each delivery's body to the list: <c>includePayload=true</c>.</summary>
-    public const string IncludePayload = "includePayload";
+    /// <summary>The query parameter that adds each delivery's body to the list: <c>include_payload=true</c>.</summary>
+    public const string IncludePayload = "include_payload";
 
-    /// <summary>The query parameter that caps the deliveries listed or sent again.</summary>
+    /// <summary>The query parameter that caps the deliveries one request sends again.</summary>
     public const string Limit = "limit";
 
-    /// <summary>The most deliveries the CLI asks for in one request (the server's default page size).</summary>
-    public const int MaxDeliveries = 100;
+    /// <summary>How many of the newest deliveries <c>watch</c> reads, and <c>deliveries list</c> without <c>--limit</c>.</summary>
+    public const int NewestDeliveries = 100;
 
     /// <summary>The path of one webhook: <c>DELETE</c> switches it off for good.</summary>
     /// <param name="id">The webhook id.</param>

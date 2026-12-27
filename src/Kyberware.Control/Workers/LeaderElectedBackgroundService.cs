@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 
+using Kyberware.Control.Infrastructure;
+
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -51,6 +53,11 @@ namespace Kyberware.Control.Workers;
 /// The catch below is deliberate: it is not empty, it names the job, and its
 /// default is to skip the pass rather than to continue in an unknown state.
 /// </para>
+/// <para>
+/// The pass at the start waits until the database is ready. On a new installation the control plane can start before
+/// PostgreSQL and before the migration, and a pass that fails comes again only after the interval: six hours for the
+/// first download of the GeoIP database.
+/// </para>
 /// </remarks>
 public abstract partial class LeaderElectedBackgroundService : BackgroundService
 {
@@ -93,7 +100,7 @@ public abstract partial class LeaderElectedBackgroundService : BackgroundService
     /// <summary>Interval between passes.</summary>
     protected abstract TimeSpan Interval { get; }
 
-    /// <summary>Whether a pass runs immediately rather than after the first interval.</summary>
+    /// <summary>Whether the first pass runs as soon as the database is ready, rather than after the first interval.</summary>
     protected abstract bool RunAtStartup { get; }
 
     /// <summary>Upper bound on taking the leader lock.</summary>
@@ -128,6 +135,11 @@ public abstract partial class LeaderElectedBackgroundService : BackgroundService
 
         if (RunAtStartup)
         {
+            if (!await WaitForDatabaseAsync(stoppingToken))
+            {
+                return;
+            }
+
             await RunOnceAsync(stoppingToken);
         }
 
@@ -199,6 +211,31 @@ public abstract partial class LeaderElectedBackgroundService : BackgroundService
         }
     }
 
+    /// <summary>Waits until the database is ready for the first pass, but never longer than one interval at a time.</summary>
+    /// <returns><see langword="false"/> when the host stops first.</returns>
+    private async Task<bool> WaitForDatabaseAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            for (int waits = 0; !await _leader.DatabaseIsReadyAsync(LockTimeout, cancellationToken); waits++)
+            {
+                if (waits == 0)
+                {
+                    LogWaiting(_logger, JobName);
+                }
+
+                TimeSpan wait = DatabaseWait.After(waits);
+                await Task.Delay(wait < Interval ? wait : Interval, _timeProvider, cancellationToken);
+            }
+
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
     /// <summary>Waits a random fraction of the configured jitter before the first pass.</summary>
     private async Task DelayJitterAsync(CancellationToken cancellationToken)
     {
@@ -250,4 +287,10 @@ public abstract partial class LeaderElectedBackgroundService : BackgroundService
         Level = LogLevel.Information,
         Message = "Worker {JobName} was cancelled during shutdown.")]
     private static partial void LogCancelled(ILogger logger, string jobName);
+
+    [LoggerMessage(
+        EventId = 5615,
+        Level = LogLevel.Information,
+        Message = "Worker {JobName} waits for the database. Its first pass comes when PostgreSQL answers and the migration has ended.")]
+    private static partial void LogWaiting(ILogger logger, string jobName);
 }

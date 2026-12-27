@@ -9,7 +9,7 @@ namespace Kyberware.Analytics.Postgres;
 
 /// <summary>
 /// Default <see cref="IClickAnalyticsStore"/>: Dapper over the partitioned
-/// <c>click_events</c> table and the rollup tables this module ships.
+/// <c>click_events</c> table and the rollup tables this module fills.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -188,7 +188,7 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         DynamicParameters parameters = CommonParameters(query);
         parameters.Add(
             "rowLimit",
-            Math.Clamp(query.Limit, 1, _options.CurrentValue.MaxBreakdownRows));
+            Math.Clamp(query.Limit, 1, AnalyticsLimits.MaxExportRows));
 
         await using NpgsqlConnection connection = await _connections.OpenAsync(ct);
 

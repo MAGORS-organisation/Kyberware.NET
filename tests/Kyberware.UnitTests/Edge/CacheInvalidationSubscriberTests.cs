@@ -164,19 +164,18 @@ public sealed class CacheInvalidationSubscriberTests
     public async Task AConnectionThatFlaps_DropsEveryEntryOnlyOnceInAnInterval()
     {
         await using Node node = await Node.StartAsync();
+        await node.FlapAsync();
+        await node.DroppedAsync("*");
 
-        for (int flap = 1; flap <= 5; flap++)
+        for (int flap = 2; flap <= 5; flap++)
         {
-            int looks = node.Looks;
-            node.Interrupt();
-            node.Restore(ConnectionType.Subscription);
-            await UntilAsync(() => node.Looks > looks, "the node to look at its subscription");
+            await node.FlapAsync();
         }
 
-        await node.DroppedAsync("*");
+        // These interruptions came after that drop, so one more is necessary, but not yet.
+        await node.Clock.WaitedForAsync();
         Assert.Equal(1, node.DropsOf("*"));
 
-        // The last interruption came after that drop, so one more is necessary.
         node.Clock.Advance(CacheInvalidationSubscriber.DropAllInterval);
         await UntilAsync(() => node.DropsOf("*") == 2, "the second drop of every entry");
         await node.ApplyAsync([Link("shop", 1)]);
@@ -537,6 +536,25 @@ public sealed class CacheInvalidationSubscriberTests
             _connected = both;
             _valkey.ConnectionRestored += Raise.EventWith(
                 new ConnectionFailedEventArgs(_valkey, Address, connection, ConnectionFailureType.None, new RedisException(""), "valkey"));
+        }
+
+        /// <summary>
+        /// Interrupts the connection of the messages for a moment, and waits until the node asked for the drop that follows.
+        /// </summary>
+        internal async Task FlapAsync()
+        {
+            Interrupt();
+            await RestoreAndLookAsync(ConnectionType.Subscription);
+
+            // The node asks for the drop after its look. Its next look, which needs no drop, shows that it is done.
+            await RestoreAndLookAsync(ConnectionType.Interactive);
+        }
+
+        private async Task RestoreAndLookAsync(ConnectionType connection)
+        {
+            int looks = Looks;
+            Restore(connection);
+            await UntilAsync(() => Looks > looks, "the node to look at its subscription");
         }
 
         internal static async Task<Node> StartAsync(

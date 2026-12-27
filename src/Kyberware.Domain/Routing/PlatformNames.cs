@@ -22,4 +22,26 @@ public static class PlatformNames
         Platform.Other => "other",
         _ => "unknown",
     };
+
+    /// <summary>Every canonical name.</summary>
+    public static IReadOnlyList<string> All { get; } = [.. Enum.GetValues<Platform>().Select(From).Distinct()];
+
+    /// <summary>Maps a canonical name back to a platform.</summary>
+    /// <param name="name">A name. The case and the white space around it do not matter.</param>
+    /// <param name="platform">The platform, when there is one with this name.</param>
+    /// <returns><see langword="true"/> for a name of <see cref="All"/>.</returns>
+    public static bool TryParse(string? name, out Platform platform)
+    {
+        foreach (Platform candidate in Enum.GetValues<Platform>())
+        {
+            if (string.Equals(name?.Trim(), From(candidate), StringComparison.OrdinalIgnoreCase))
+            {
+                platform = candidate;
+                return true;
+            }
+        }
+
+        platform = Platform.Unknown;
+        return false;
+    }
 }

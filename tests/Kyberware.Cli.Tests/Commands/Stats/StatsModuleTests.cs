@@ -75,7 +75,7 @@ public sealed class StatsModuleTests
             "Bucket size of the timeseries report: hour, day, week or month, in UTC (weeks start on Monday). Default: day.",
             OptionOf(export, "--grain").Description);
         Assert.Equal(
-            "Most rows of the breakdown report, from 1 to 100000. Default: as many as the server allows (5000 unless its operator changed that).",
+            "Most rows of the breakdown report, from 1 to 100000. Default: 100000.",
             OptionOf(export, "--limit").Description);
         Assert.Equal("The file format: csv or parquet. Default: from the file name, else csv.", OptionOf(export, "--format").Description);
         Assert.Equal(

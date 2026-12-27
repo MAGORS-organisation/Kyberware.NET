@@ -209,17 +209,12 @@ public sealed class WebhookReplayTests
 
         var audit = new RecordingAuditWriter();
         DefaultHttpContext http = CreateHttpContext(TenantA);
-        IOptionsMonitor<WebhookOptions> options = new StaticOptionsMonitor<WebhookOptions>(new WebhookOptions
-        {
-            MaxDeliveryPageSize = 10,
-        });
 
         IResult result = await ReplayWebhookDelivery.HandleDeadAsync(
             subActive,
             limit: 1,
             http,
             store,
-            options,
             audit,
             CancellationToken.None);
 
@@ -238,14 +233,12 @@ public sealed class WebhookReplayTests
         var store = new InMemoryWebhookReplayStore(TenantA);
         var audit = new RecordingAuditWriter();
         DefaultHttpContext http = CreateHttpContext(TenantA);
-        IOptionsMonitor<WebhookOptions> options = new StaticOptionsMonitor<WebhookOptions>(new WebhookOptions());
 
         IResult result = await ReplayWebhookDelivery.HandleDeadAsync(
             subscriptionId: null,
             limit: null,
             http,
             store,
-            options,
             audit,
             CancellationToken.None);
 

@@ -48,7 +48,7 @@ public sealed class KeyListTests
         CapturedRequest request = Assert.Single(cli.Requests);
         Assert.Equal(HttpMethod.Get, request.Method);
         Assert.Equal(KeyTestSupport.KeysPath, request.Uri.AbsolutePath);
-        Assert.Equal(string.Empty, request.Uri.Query);
+        Assert.Equal(KeyTestSupport.ListQuery, request.Uri.Query);
         KeyTestSupport.AssertNoIdempotencyKey(request);
         cli.AssertBearerOnEveryRequest();
         cli.AssertNoSecretLeaked();

@@ -115,7 +115,7 @@ internal sealed class DomainRemoveCommand
 
     /// <summary>
     /// Whether the domain has a link, archived or not:
-    /// <c>GET /api/v1/links?domainId=&lt;id&gt;&amp;includeArchived=true&amp;limit=1</c>.
+    /// <c>GET /api/v1/links?domain_id=&lt;id&gt;&amp;include_quarantined=true&amp;limit=1</c>.
     /// </summary>
     /// <param name="context">The context of the invocation, for the <c>--verbose</c> line.</param>
     /// <param name="api">The API client.</param>
@@ -133,8 +133,8 @@ internal sealed class DomainRemoveCommand
     {
         Dictionary<string, string?> query = new(StringComparer.Ordinal)
         {
-            ["domainId"] = domain.Id.ToString("D", CultureInfo.InvariantCulture),
-            ["includeArchived"] = "true",
+            [LinkApi.DomainId] = domain.Id.ToString("D", CultureInfo.InvariantCulture),
+            [LinkApi.IncludeQuarantined] = "true",
             ["limit"] = "1",
         };
 

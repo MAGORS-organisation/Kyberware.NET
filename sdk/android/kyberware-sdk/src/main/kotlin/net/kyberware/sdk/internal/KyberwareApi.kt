@@ -36,8 +36,8 @@ import kotlin.coroutines.resumeWithException
  *
  * Privacy rules enforced here: the `signals` object is attached to a resolve request **only** when
  * the operator opted in ([KyberwareConfig.probabilisticSignals]) **and** the user consented
- * ([KyberwareConsent.allowsDeviceSignals]), and the Install Referrer only with [KyberwareConsent.attribution].
- * Otherwise the member is absent, not empty.
+ * ([KyberwareConsent.allowsDeviceSignals]). The Install Referrer, a claim code and a login key are attached only
+ * with [KyberwareConsent.attribution]. Otherwise the member is absent, not empty.
  *
  * @param config the SDK configuration.
  * @param signalsProvider collects the coarse device signals on demand. Invoked only when both
@@ -70,7 +70,8 @@ internal class KyberwareApi(
      * @param osVersion `Build.VERSION.RELEASE`.
      * @param referrer the raw Install Referrer; `null` when unavailable. Dropped without
      * attribution consent.
-     * @param options explicit evidence from the application; the claim code is already normalised.
+     * @param options explicit evidence from the application; the claim code is already normalised. Dropped
+     * without attribution consent.
      * @param consent the consent state at call time.
      */
     fun resolveRequest(
@@ -88,8 +89,8 @@ internal class KyberwareApi(
             appVersion = appVersion,
             osVersion = osVersion,
             referrer = if (consent.attribution) InstallReferrerParser.clip(referrer) else null,
-            claimCode = options.claimCode?.takeIf { it.isNotBlank() },
-            loginKey = options.loginKey?.takeIf { it.isNotBlank() },
+            claimCode = options.claimCode?.takeIf { consent.attribution && it.isNotBlank() },
+            loginKey = options.loginKey?.takeIf { consent.attribution && it.isNotBlank() },
             signals = signals,
             consent = consent.toWire(),
         )
@@ -115,12 +116,6 @@ internal class KyberwareApi(
     }
 
     /**
-     * `POST /v1/events`. The server answers 202 with the accepted and rejected counters.
-     *
-     * @throws KyberwareException on any failure. [KyberwareException.isRetriable] tells the queue whether to
-     * keep the batch.
-     */
-    /**
      * `POST /v1/resolve-link`. Same response shape as `/v1/resolve`: `matched` with `match_type`
      * `direct_open` and the link's `deeplink_path`, or `matched: false`.
      */
@@ -141,6 +136,12 @@ internal class KyberwareApi(
         log.warn("unknown match_type '$raw' from the engine, treated as none; update the SDK")
     }
 
+    /**
+     * `POST /v1/events`. The server answers 202 with the accepted and rejected counters.
+     *
+     * @throws KyberwareException on any failure. [KyberwareException.isRetriable] tells the queue whether to
+     * keep the batch.
+     */
     suspend fun sendEvents(batch: EventBatch): EventBatchAccepted {
         if (batch.events.isEmpty() || batch.events.size > MAX_EVENTS_PER_BATCH) {
             throw KyberwareException.InvalidArgument("a batch carries 1 to $MAX_EVENTS_PER_BATCH events, not ${batch.events.size}")

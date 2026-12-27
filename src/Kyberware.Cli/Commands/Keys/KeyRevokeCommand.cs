@@ -206,7 +206,7 @@ internal static class KeyRevokeCommand
         {
             throw AccessDenied.RevokeKeys(ex);
         }
-        catch (KyberwareApiException ex) when (ex.StatusCode == 404)
+        catch (KyberwareApiException ex) when (ex.IsNotFound)
         {
             throw new CliException(
                 "API key " + quoted + " is no longer there; it may have been revoked meanwhile.",

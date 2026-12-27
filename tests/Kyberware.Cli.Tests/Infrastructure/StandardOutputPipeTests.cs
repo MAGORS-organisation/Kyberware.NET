@@ -9,6 +9,7 @@ using System.Text;
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Tests.Commands;
 using Kyberware.Cli.Tests.Configuration;
+using Kyberware.Domain.Contracts;
 
 using Microsoft.Win32.SafeHandles;
 
@@ -185,8 +186,9 @@ public sealed class StandardOutputPipeTests
             }
         }
 
-        string head = "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: "
-            + bytes.ToString(CultureInfo.InvariantCulture) + "\r\nConnection: close\r\n\r\n";
+        string head = "HTTP/1.1 200 OK\r\n" + ManagementApiVersion.Header + ": " + ManagementApiVersion.Value
+            + "\r\nContent-Type: application/zip\r\nContent-Length: " + bytes.ToString(CultureInfo.InvariantCulture)
+            + "\r\nConnection: close\r\n\r\n";
         await stream.WriteAsync(Encoding.ASCII.GetBytes(head), cancellationToken);
         byte[] block = new byte[64 * 1024];
         "PK\u0003\u0004"u8.CopyTo(block);

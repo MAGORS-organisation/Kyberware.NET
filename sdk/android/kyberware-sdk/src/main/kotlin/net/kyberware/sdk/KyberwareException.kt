@@ -103,6 +103,9 @@ public data class ProblemDocument(
         /** The request body failed validation. */
         public const val CODE_VALIDATION_FAILED: String = "validation-failed"
 
+        /** The request body is larger than the server accepts. */
+        public const val CODE_PAYLOAD_TOO_LARGE: String = "payload-too-large"
+
         /** A rate limit was exceeded; `Retry-After` says how long to wait. */
         public const val CODE_RATE_LIMITED: String = "rate-limited"
 
@@ -117,6 +120,9 @@ public data class ProblemDocument(
 
         /** A dependency the request needs is unavailable; the caller may retry. */
         public const val CODE_DEPENDENCY_UNAVAILABLE: String = "dependency-unavailable"
+
+        /** The server failed. */
+        public const val CODE_INTERNAL_ERROR: String = "internal-error"
 
         /**
          * The code of a problem type URI: its last path segment, ignoring a query, a fragment and

@@ -172,7 +172,7 @@ public sealed class LinkImportSendTests
         Assert.Equal(UnknownRowSettler.FoundDetail, (string?)results[1]["detail"]);
         List<CapturedRequest> lookups = cli.RequestsTo(HttpMethod.Get, ToolTestSupport.LinksPath);
         Assert.Equal(2, lookups.Count);
-        Assert.Equal("search=winter&domainId=" + LinkFixtures.DomainId + "&limit=200", lookups[0].Uri.Query.TrimStart('?'));
+        Assert.Equal("search=winter&domain_id=" + LinkFixtures.DomainId + "&limit=200", lookups[0].Uri.Query.TrimStart('?'));
         Assert.Contains("✗ The import stopped after row 1: The server's answer broke off before every row had a result.", cli.StderrLines);
         Assert.Contains("0 rows were not sent and 2 have an unknown result;", cli.Stderr, StringComparison.Ordinal);
     }
@@ -339,7 +339,7 @@ public sealed class LinkImportSendTests
                 return CliHarness.NdjsonResponse(
                 [
                     ToolTestSupport.Created(refs[0], "1001", "a"),
-                    ToolTestSupport.Failed(null, "rate-limited", CapDetail),
+                    ToolTestSupport.Failed(null, "payload-too-large", CapDetail),
                 ]);
             }
 
@@ -374,7 +374,7 @@ public sealed class LinkImportSendTests
         cli.AnswerWith(
             HttpMethod.Post,
             ToolTestSupport.BulkPath,
-            _ => CliHarness.NdjsonResponse([ToolTestSupport.Failed(null, "rate-limited", CapDetail)]));
+            _ => CliHarness.NdjsonResponse([ToolTestSupport.Failed(null, "payload-too-large", CapDetail)]));
         string file = WriteRows(cli, 2);
 
         int exit = await cli.RunAsync("links", "import", file, "--report", Path.Combine(cli.ScratchPath, "r.ndjson"), "--json");
@@ -384,6 +384,26 @@ public sealed class LinkImportSendTests
         Assert.Contains(
             cli.StderrLines,
             line => line.StartsWith("✗ The import stopped before row 1: The server accepts no rows in a batch: The batch exceeds", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_batch_that_a_too_old_server_refused_was_not_sent()
+    {
+        using CliHarness cli = new();
+        await SetUpAsync(cli);
+        cli.AnswerWith(HttpMethod.Post, ToolTestSupport.BulkPath, _ =>
+        {
+            cli.ServerNamesItsApi = false;
+            return CliHarness.ProblemResponse(HttpStatusCode.BadRequest, "validation-failed");
+        });
+        string file = WriteRows(cli, 2);
+
+        int exit = await cli.RunAsync("links", "import", file, "--report", Path.Combine(cli.ScratchPath, "r.ndjson"), "--json");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal(["not_sent", "not_sent"], Results(cli).Select(result => (string)result["status"]!));
+        Assert.Contains("✗ The import stopped before row 1: This server is too old for this CLI client.", cli.StderrLines);
+        Assert.Single(cli.RequestsTo(HttpMethod.Post, ToolTestSupport.BulkPath));
     }
 
     [Fact]
@@ -442,7 +462,7 @@ public sealed class LinkImportSendTests
         {
             List<string> refs = ToolTestSupport.Refs(cli.Requests[^1]);
             return calls++ == 0
-                ? Tracked(answers, [ToolTestSupport.Created(refs[0], "1001", "a"), ToolTestSupport.Failed(null, "rate-limited", CapDetail)])
+                ? Tracked(answers, [ToolTestSupport.Created(refs[0], "1001", "a"), ToolTestSupport.Failed(null, "payload-too-large", CapDetail)])
                 : Tracked(answers, [ToolTestSupport.Created(refs[0], "1002", "b")]);
         });
         string file = WriteRows(cli, 2);

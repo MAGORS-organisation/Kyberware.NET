@@ -65,12 +65,6 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
     /// <summary>Why messages were lost, until the next drop of every entry.</summary>
     private string? _lost;
 
-    /// <summary>The connection of the messages was interrupted, and it is not certain yet that the node is subscribed.</summary>
-    private bool _interrupted;
-
-    /// <summary>Completes when a connection to Valkey is back.</summary>
-    private TaskCompletionSource _restored = new(TaskCreationOptions.RunContinuationsAsynchronously);
-
     /// <summary>The messages since the last look of <see cref="RepeatAsync"/>. Only with a read replica.</summary>
     private HashSet<CacheInvalidationMessage> _applied = [];
 
@@ -106,102 +100,17 @@ public sealed class CacheInvalidationSubscriber : BackgroundService
             ? Task.WhenAll(DrainQueueAsync(stoppingToken), RepeatAsync(stoppingToken))
             : DrainQueueAsync(stoppingToken);
 
-        RedisChannel channel = RedisChannel.Literal(LinkCacheInvalidator.InvalidationChannel);
-        _redis.ConnectionRestored += OnConnectionRestored;
-        int attempt = 0;
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            ISubscriber? subscriber = null;
-            bool subscribed = false;
+        await new ValkeySubscription(
+            _redis,
+            LinkCacheInvalidator.InvalidationChannel,
+            "Cache invalidation",
+            Receive,
+            () => RequestDrop(NoSubscription),
+            _timeProvider,
+            _logger).RunAsync(stoppingToken);
 
-            // Before the look at the subscription, so that an interruption after it leads to one more turn.
-            var restored = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            Volatile.Write(ref _restored, restored);
-            bool interrupted = Interlocked.Exchange(ref _interrupted, false);
-
-            try
-            {
-                subscriber = _redis.GetSubscriber();
-
-                // After an attempt that failed, the client keeps the handler, and subscribes by itself when the connection
-                // is back. One more handler for each attempt would get each message as well.
-                if (subscriber.SubscribedEndpoint(channel) is null)
-                {
-                    await subscriber.UnsubscribeAsync(channel);
-                    await subscriber.SubscribeAsync(channel, (_, message) => Receive(message));
-                }
-
-                subscribed = true;
-                attempt = 0;
-
-                // Not before the node is subscribed: a change between the drop and the subscription would be lost.
-                if (interrupted)
-                {
-                    RequestDrop(NoSubscription);
-                }
-
-                await restored.Task.WaitAsync(stoppingToken);
-
-                // The client can subscribe only with both of its connections, and they do not come back together.
-                while (!subscriber.IsConnected(channel))
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(100), _timeProvider, stoppingToken);
-                }
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                if (stoppingToken.IsCancellationRequested)
-                {
-                    // Stopping while a (re)subscription was still in flight: Valkey answering late,
-                    // or not at all, is not a failure of the edge and must not fault the shutdown.
-                    break;
-                }
-
-                Volatile.Write(ref _interrupted, true);
-                attempt++;
-                TimeSpan delay = TimeSpan.FromSeconds(Math.Min(30, 1 << Math.Min(attempt - 1, 5)));
-                _logger.LogWarning(
-                    ex,
-                    "Cache invalidation subscriber connection failed; retrying in {DelaySeconds}s.",
-                    delay.TotalSeconds);
-
-                await Task.WhenAny(Task.Delay(delay, _timeProvider, stoppingToken), restored.Task);
-            }
-            finally
-            {
-                if (subscribed && subscriber is not null && stoppingToken.IsCancellationRequested)
-                {
-                    try
-                    {
-                        await subscriber.UnsubscribeAsync(channel);
-                    }
-                    catch
-                    {
-                        // Best-effort unsubscribe during shutdown.
-                    }
-                }
-            }
-        }
-
-        _redis.ConnectionRestored -= OnConnectionRestored;
         _queue.Writer.TryComplete();
         await consumerTask;
-    }
-
-    private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs connection)
-    {
-        // The messages have a connection of their own. Only with RESP3, the client has one connection for everything.
-        if (connection.ConnectionType == ConnectionType.Subscription
-            || _redis!.GetServer(connection.EndPoint!).Protocol == RedisProtocol.Resp3)
-        {
-            Volatile.Write(ref _interrupted, true);
-        }
-
-        _ = Volatile.Read(ref _restored).TrySetResult();
     }
 
     private void Receive(RedisValue payload)

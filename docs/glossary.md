@@ -44,6 +44,9 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **Login hint** | Prihlasovacia nápoveda | A temporary identifier recorded by the web SDK before user registration that matches a web click to a subsequent app sign-in. | Auth hint, user match key |
 | **Probabilistic match** | Pravdepodobnostné párovanie | A heuristic attribution method that connects a click to an install through shared device signals when deterministic tokens are absent. | Fingerprinting, heuristic match |
 | **Consent mode** | Režim súhlasu | A tenant privacy setting (`off`, `aggregate_only`, or `full`) that controls which data about visitors and app installations Kyberware stores, and whether it matches a click to an installation. | Privacy level, GDPR mode |
+| **Attribution consent** | Súhlas s atribúciou | The decision of a user that Kyberware can connect the installation with an earlier click on a short link. | Tracking consent |
+| **Analytics consent** | Súhlas s analytikou | The decision of a user that an SDK can store and send the events of an app or a page. | Statistics consent |
+| **Installation ID** | Identifikátor inštalácie | A random UUID (`install_id`) that an SDK creates for one installation of an app or for one browser. | Device ID, user ID |
 
 ---
 
@@ -54,6 +57,7 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | **API key** | Kľúč API | A secret credential hashed with Argon2id that authenticates administrative requests from the CLI client or external backend systems. | Auth token, admin secret |
 | **SDK key** | Kľúč SDK | A restricted credential embedded in client apps that grants write access only to public SDK ingestion routes (`/v1/*`). | Public key, client token |
 | **Bootstrap owner key** | Zavádzací kľúč vlastníka | An initial owner API key (`KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`) that provisions the first tenant on an empty database. | Root key, initial secret |
+| **Database role** | Databázová rola | A role of the PostgreSQL server with which a service or the database migration signs in. It is not the role of an API key, for example `owner`. | Database user, DB account |
 | **Master secret** | Hlavný tajný kľúč | A high-entropy cryptographic key (`KYBERWARE_MASTER_SECRET`) that derives deterministic slug permutations and internal signatures. | Root secret, encryption key |
 | **Webhook signing key** | Podpisový kľúč webhookov | A key pair of the instance that signs webhook deliveries, by default with Ed25519. The control plane publishes the public key at `/.well-known/jwks.json` and replaces the pair regularly. | Webhook certificate, JWKS key |
 | **Outbox** | Odosielacia fronta | A transactional database table that stores domain events before background workers deliver them as signed webhooks. | Event queue, webhook buffer |

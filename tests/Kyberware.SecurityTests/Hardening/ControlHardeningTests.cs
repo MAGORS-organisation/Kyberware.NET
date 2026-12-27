@@ -26,8 +26,9 @@ public sealed class ControlHardeningTests
         using HttpResponseMessage openApi = await client.GetAsync("/openapi/v1.json", TestContext.Current.CancellationToken);
         using HttpResponseMessage scalar = await client.GetAsync("/scalar/v1", TestContext.Current.CancellationToken);
 
-        Assert.Equal(HttpStatusCode.Unauthorized, openApi.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, scalar.StatusCode);
+        // The answer is the one for a path that does not exist. It does not say that the server could have the document.
+        Assert.Equal(HttpStatusCode.NotFound, openApi.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, scalar.StatusCode);
         Assert.Equal("nosniff", Assert.Single(openApi.Headers.GetValues("X-Content-Type-Options")));
         Assert.Equal("DENY", Assert.Single(openApi.Headers.GetValues("X-Frame-Options")));
         Assert.Equal("no-referrer", Assert.Single(openApi.Headers.GetValues("Referrer-Policy")));

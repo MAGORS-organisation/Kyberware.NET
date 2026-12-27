@@ -26,6 +26,7 @@ global using Kyberware.Domain.Routing;
 global using Kyberware.Domain.Serialization;
 global using Kyberware.Domain.WellKnown;
 global using Kyberware.Persistence;
+global using Kyberware.Persistence.Paging;
 global using Kyberware.Persistence.Repositories;
 global using Kyberware.Persistence.Tenancy;
 global using AppDomainEntity = Kyberware.Domain.Entities.AppDomain;

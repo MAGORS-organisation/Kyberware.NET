@@ -14,8 +14,8 @@ internal static class ApiKeyApi
     /// </summary>
     public const string ApiKeys = AuthCommands.ApiKeysPath;
 
-    /// <summary>The query parameter that adds revoked keys to the list: <c>includeRevoked=true</c>.</summary>
-    public const string IncludeRevoked = "includeRevoked";
+    /// <summary>The query parameter that adds revoked keys to the list: <c>include_revoked=true</c>.</summary>
+    public const string IncludeRevoked = "include_revoked";
 
     /// <summary>The path of one API key: <c>DELETE</c> revokes it.</summary>
     /// <param name="id">The key id.</param>

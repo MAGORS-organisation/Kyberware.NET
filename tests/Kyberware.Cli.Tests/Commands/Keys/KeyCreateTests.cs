@@ -269,9 +269,43 @@ public sealed class KeyCreateTests
             cli.StdoutLines);
         Assert.Equal([CopyWarning], cli.StderrLines);
         CapturedRequest readBack = Assert.Single(cli.RequestsTo(HttpMethod.Get, KeyTestSupport.KeysPath));
-        Assert.Equal(string.Empty, readBack.Uri.Query);
+        Assert.Equal(KeyTestSupport.ListQuery, readBack.Uri.Query);
         KeyTestSupport.AssertNoIdempotencyKey(readBack);
         cli.AssertSecretShownOnce(WorkspaceFixtures.NewKeySecret);
+    }
+
+    [Fact]
+    public async Task The_secret_of_a_key_that_an_older_server_created_is_shown()
+    {
+        // The key exists, so an error here would lose its secret. Only the scopes cannot be read back.
+        using CliHarness cli = new() { ServerNamesItsApi = false };
+        await cli.SeedSignedInAsync();
+        AnswerCreated(cli);
+        WorkspaceFixtures.AnswerApiKeys(cli, NewKey(), WorkspaceFixtures.InUseKeyObject());
+
+        int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-in", "90d");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        cli.AssertSecretShownOnce(WorkspaceFixtures.NewKeySecret);
+        Assert.DoesNotContain("too old", cli.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_key_that_an_older_server_refused_was_not_created()
+    {
+        using CliHarness cli = new() { ServerNamesItsApi = false };
+        await cli.SeedSignedInAsync();
+        cli.AnswerWith(HttpMethod.Post, KeyTestSupport.KeysPath, _ => CliHarness.ProblemResponse(HttpStatusCode.BadRequest, "validation-failed"));
+
+        int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-in", "90d");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal(
+            [
+                "✗ This server is too old for this CLI client.",
+                "  The server must have version 1.0.0-b1 or later. Update it first, or install the CLI client of the server's release.",
+            ],
+            cli.StderrLines);
     }
 
     [Fact]

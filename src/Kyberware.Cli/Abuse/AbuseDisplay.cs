@@ -97,24 +97,18 @@ internal static class AbuseDisplay
             : ShortId.Of(workspaceId);
 
     /// <summary>
-    /// The warnings after a list, one per status whose answer was full, in the order the statuses were read:
-    /// newer reports of that status may be missing.
+    /// The warnings after a list, one per status that has more reports than were read, in the order the statuses were
+    /// read.
     /// </summary>
     /// <param name="read">What the list read.</param>
-    /// <returns>The warnings; none when no status was full.</returns>
+    /// <returns>The warnings; none when every status was read to its end.</returns>
     public static IReadOnlyList<string> TruncationWarnings(ReportRead read)
     {
         ArgumentNullException.ThrowIfNull(read);
 
         string limit = DisplayFormat.Count(read.Limit);
-        return
-        [
-            .. read.FullStatuses.Select(status => read.Limit >= AbuseApi.MaxLimit
-                ? "Only the oldest " + limit + " " + status
-                    + " reports are shown: the server lists reports oldest first and cannot page further, so newer ones may be missing."
-                : "Only the oldest " + limit + " " + status
-                    + " reports are shown, so newer ones may be missing. Add a larger --limit, at most 200, to see more."),
-        ];
+        string more = read.Limit < AbuseApi.MaxLimit ? " Add a larger --limit, at most 10000, to see more." : string.Empty;
+        return [.. read.FullStatuses.Select(status => "Only the oldest " + limit + " " + status + " reports are shown, so newer ones are missing." + more)];
     }
 
     /// <summary>

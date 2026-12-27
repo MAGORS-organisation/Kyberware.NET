@@ -59,10 +59,11 @@ public sealed class DapperDomainConfigStore : IDomainConfigStore
         ORDER BY a.bundle_id
         """;
 
+    // d.host::text for the same reason as l.slug::text in DapperLinkStore: the pool can be older than the type citext.
     private const string DomainSql = """
         SELECT d.id,
                d.tenant_id,
-               d.host,
+               d.host::text                AS host,
                t.consent_mode              AS tenant_consent_mode,
                d.consent_mode_override     AS domain_consent_mode,
                d.branding::text            AS branding,

@@ -12,8 +12,8 @@ namespace Kyberware.Cli.Workspaces;
 internal static class WorkspaceApi
 {
     /// <summary>
-    /// <c>GET</c> lists the workspaces of the server (at most <see cref="ListLimit"/>, deleted ones only
-    /// with <see cref="IncludeDeleted"/>); <c>POST</c> creates one.
+    /// <c>GET</c> lists the workspaces of the server, oldest first (deleted ones only with
+    /// <see cref="IncludeDeleted"/>); <c>POST</c> creates one.
     /// </summary>
     public const string Tenants = "/api/v1/tenants";
 
@@ -24,11 +24,8 @@ internal static class WorkspaceApi
     /// </summary>
     public const string Own = AuthCommands.TenantPath;
 
-    /// <summary>The query parameter that adds deleted workspaces to the list: <c>includeDeleted=true</c>.</summary>
-    public const string IncludeDeleted = "includeDeleted";
-
-    /// <summary>The most workspaces the server lists in one answer; there is no cursor.</summary>
-    public const int ListLimit = 500;
+    /// <summary>The query parameter that adds deleted workspaces to the list: <c>include_deleted=true</c>.</summary>
+    public const string IncludeDeleted = "include_deleted";
 
     /// <summary>The path of one workspace: <c>GET</c>, <c>PATCH</c>, <c>DELETE</c>.</summary>
     /// <param name="id">The workspace id.</param>
