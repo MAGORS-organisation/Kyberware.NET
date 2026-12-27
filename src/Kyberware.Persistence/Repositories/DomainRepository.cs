@@ -133,9 +133,12 @@ public sealed class DomainRepository
     /// <param name="id">The domain identifier.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when a row was removed.</returns>
+    /// <remarks>The lock lets the second of two deletions wait, so it finds no domain anymore and does not fail.</remarks>
     public async Task<bool> RemoveAsync(Guid id, CancellationToken cancellationToken)
     {
-        LinkDomain? domain = await _db.Domains.FirstOrDefaultAsync(d => d.Id == id, cancellationToken);
+        LinkDomain? domain = await _db.Domains
+            .FromSql($"SELECT * FROM domains WHERE tenant_id = {_db.TenantFilterValue} AND id = {id} FOR UPDATE")
+            .FirstOrDefaultAsync(cancellationToken);
         if (domain is null)
         {
             return false;

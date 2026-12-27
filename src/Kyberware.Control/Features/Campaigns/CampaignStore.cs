@@ -149,20 +149,8 @@ public sealed class CampaignStore
     /// <param name="id">The campaign identifier.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when a row was removed.</returns>
-    public async Task<bool> RemoveAsync(Guid id, CancellationToken cancellationToken)
-    {
-        Campaign? campaign = await _db.Campaigns.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
-
-        if (campaign is null)
-        {
-            return false;
-        }
-
-        _db.Campaigns.Remove(campaign);
-        await _db.SaveChangesAsync(cancellationToken);
-
-        return true;
-    }
+    public async Task<bool> RemoveAsync(Guid id, CancellationToken cancellationToken) =>
+        await _db.Campaigns.Where(c => c.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
 
     /// <summary>Renders the values for the campaign column.</summary>
     /// <param name="document">The values.</param>

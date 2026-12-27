@@ -206,10 +206,7 @@ public sealed class LinkWriteService
 
         if (domain is null)
         {
-            return Refuse(
-                "domain_id",
-                "The domain does not exist.",
-                "There is no such domain. Register the host first, or use one of the tenant's own.");
+            return UnknownDomain();
         }
 
         // A campaign prefills what the request left out, and never overrides what the request stated.
@@ -369,6 +366,12 @@ public sealed class LinkWriteService
             return LinkWriteOutcome.Failure(
                 LinkWriteError.SlugTaken,
                 "That slug is already in use on this domain.");
+        }
+        catch (DbUpdateException exception)
+            when (exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        {
+            // Somebody deleted the domain after the look-up.
+            return UnknownDomain();
         }
         catch (DbUpdateException exception) when (IsIndexRowTooLarge(exception))
         {
@@ -667,6 +670,12 @@ public sealed class LinkWriteService
         LinkWriteError.Validation,
         detail,
         new Dictionary<string, string[]>(StringComparer.Ordinal) { [member] = [message] });
+
+    /// <summary>The refusal of a domain that the tenant does not have. It does not tell that another tenant has it.</summary>
+    private static LinkWriteOutcome UnknownDomain() => Refuse(
+        "domain_id",
+        "The domain does not exist.",
+        "There is no such domain. Register the host first, or use one of the tenant's own.");
 
     /// <summary>The refusal of a campaign that the tenant does not have. It does not tell that another tenant has it.</summary>
     private static LinkWriteOutcome UnknownCampaign() =>

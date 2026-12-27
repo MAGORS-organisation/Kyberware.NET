@@ -95,18 +95,8 @@ public sealed class AppRepository
     /// <param name="id">The application identifier.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when a row was removed.</returns>
-    public async Task<bool> RemoveAsync(Guid id, CancellationToken cancellationToken)
-    {
-        App? app = await _db.Apps.FirstOrDefaultAsync(a => a.Id == id, cancellationToken);
-        if (app is null)
-        {
-            return false;
-        }
-
-        _db.Apps.Remove(app);
-        await _db.SaveChangesAsync(cancellationToken);
-        return true;
-    }
+    public async Task<bool> RemoveAsync(Guid id, CancellationToken cancellationToken) =>
+        await _db.Apps.Where(a => a.Id == id).ExecuteDeleteAsync(cancellationToken) > 0;
 
     /// <summary>Pairs an application with a domain, so the host advertises it.</summary>
     /// <param name="appId">The application.</param>
@@ -127,9 +117,15 @@ public sealed class AppRepository
         CancellationToken cancellationToken)
     {
         bool appIsOurs = await _db.Apps.AnyAsync(a => a.Id == appId, cancellationToken);
-        bool domainIsOurs = await _db.Domains.AnyAsync(d => d.Id == domainId, cancellationToken);
 
-        if (!appIsOurs || !domainIsOurs)
+        // The lock waits for a request that is deleting the domain. Without it, the domain would still be there, and the
+        // foreign key would then refuse the pair.
+        LinkDomain? domain = await _db.Domains
+            .FromSql($"SELECT * FROM domains WHERE tenant_id = {_db.TenantFilterValue} AND id = {domainId} FOR KEY SHARE")
+            .AsNoTracking()
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (!appIsOurs || domain is null)
         {
             throw new InvalidOperationException(
                 "The application and the domain must both belong to the tenant in scope.");
@@ -164,17 +160,10 @@ public sealed class AppRepository
             return false;
         }
 
-        AppDomainEntity? pairing = await _db.AppDomains
-            .FirstOrDefaultAsync(ad => ad.AppId == appId && ad.DomainId == domainId, cancellationToken);
-
-        if (pairing is null)
-        {
-            return false;
-        }
-
-        _db.AppDomains.Remove(pairing);
-        await _db.SaveChangesAsync(cancellationToken);
-        return true;
+        // Somebody can delete the domain at the same moment, and the pair with it. Then there is nothing to remove.
+        return await _db.AppDomains
+            .Where(ad => ad.AppId == appId && ad.DomainId == domainId)
+            .ExecuteDeleteAsync(cancellationToken) > 0;
     }
 
     /// <summary>Lists the applications a host advertises, for one platform.</summary>
