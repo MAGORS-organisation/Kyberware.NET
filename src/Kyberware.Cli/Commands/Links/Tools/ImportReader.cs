@@ -46,6 +46,9 @@ internal static class ImportReader
     /// <summary>The detail of a row that is not a JSON object.</summary>
     public const string NotAnObjectMessage = "The row is not a JSON object.";
 
+    /// <summary>The detail of a row with a surrogate that has no partner, for example <c>\ud83d</c> without <c>\ude00</c>.</summary>
+    private const string HalfCharacterMessage = "A text in the row has only half of a character, for example of an emoji.";
+
     /// <summary>The members of a bulk item.</summary>
     public static IReadOnlyList<string> ItemMembers { get; } = ["ref", "link"];
 
@@ -294,12 +297,21 @@ internal static class ImportReader
                 return null;
             }
 
+            // The parser accepts half of a character and fails only when somebody reads the text. This reads each text now.
+            using Utf8JsonWriter everyText = new(Stream.Null);
+            root.WriteTo(everyText);
+
             problem = null;
             return JsonObject.Create(root.Clone());
         }
         catch (JsonException)
         {
             problem = NotAnObjectMessage;
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            problem = HalfCharacterMessage;
             return null;
         }
     }
