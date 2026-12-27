@@ -674,6 +674,26 @@ class ConsentRulesTest {
         Unit
     }
 
+    /** Without them, [Kyberware.handleIntent] would give the app a link of any host as one of its own. */
+    @Test
+    fun deleteLocalData_theHostsOfTheAppLinksStayInForce() {
+        for (hosts in listOf(setOf("links.example.test"), setOf("go.example.test", "links.example.test"), emptySet())) {
+            Kyberware.initialize(app, config(KyberwareConsent.denied()) { linkHosts(hosts) })
+            Kyberware.deleteLocalData(app)
+
+            assertEquals(hosts, Kyberware.linkHandlerWithoutClient()?.linkHosts)
+        }
+    }
+
+    @Test
+    fun beforeTheFirstConfigurationOfAProcess_noLinkCounts() {
+        // Each test of this process can have been the first one.
+        Kyberware::class.java.getDeclaredField("linkHosts").apply { isAccessible = true }.set(null, null)
+
+        assertNull(Kyberware.linkHandlerWithoutClient())
+        assertNull(Kyberware.handleIntent(Intent()))
+    }
+
     @Test
     fun deleteLocalData_aClientThatTheAppStillHolds_saysThatItLosesTheDecision() {
         val logger = RecordingLogger()

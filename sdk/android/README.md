@@ -135,11 +135,13 @@ and deletes when the user gives or withdraws a consent.
   `Kyberware.deleteLocalData(context)`: it stops the SDK and deletes everything that it keeps on the
   device, also the installation ID.
 - **Calls while the SDK does not run:** before `initialize` and after `deleteLocalData`,
-  `Kyberware.isInitialized` is `false`. `Kyberware.track()` and `Kyberware.flush()` then do nothing, and
-  `Kyberware.handleIntent()` returns the link but does not report it. `resolve()`, `resolveLink()`,
-  `setConsent()`, `installId` and `shared` throw a `KyberwareException.Configuration`. If you pass a
-  callback, it gets this exception. A `KyberwareClient` from before `deleteLocalData` stays closed, so
-  use the one that the next `initialize` returns.
+  `Kyberware.isInitialized` is `false`. `Kyberware.track()` and `Kyberware.flush()` then do nothing.
+  After `deleteLocalData`, `Kyberware.handleIntent()` returns a link of your `linkHosts` but does not
+  report it. Before the first `initialize` of a process, it returns `null`: read `intent.data` yourself,
+  and check it with a `DeepLinkAllowlist`. `resolve()`, `resolveLink()`, `setConsent()`, `installId` and
+  `shared` throw a `KyberwareException.Configuration`. If you pass a callback, it gets this exception. A
+  `KyberwareClient` from before `deleteLocalData` stays closed, so use the one that the next
+  `initialize` returns.
 - **Consent mode of the tenant:** it decides what the server stores, and whether the server matches an
   installation to a click. It does not limit what the app sends. In `off`, the server stores nothing that
   the app sends, except the installation ID in its rate limits, for one hour at most by default. In the

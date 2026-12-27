@@ -19,11 +19,12 @@ import net.kyberware.sdk.KyberwareEvent
  *
  * @param enqueue where the event goes. Returns `false` when the SDK does not run and nothing takes it.
  * @param log the SDK log.
+ * @property linkHosts the hosts whose links are reported and returned. Empty: each host.
  */
 internal class AppLinkHandler(
     private val enqueue: (KyberwareEvent) -> Boolean,
     private val log: SdkLog,
-    private val linkHosts: Set<String> = emptySet(),
+    internal val linkHosts: Set<String>,
 ) {
     /**
      * Reports the intent's link when it is an `http(s)` `ACTION_VIEW`.

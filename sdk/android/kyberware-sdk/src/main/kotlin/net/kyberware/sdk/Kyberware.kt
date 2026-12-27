@@ -74,6 +74,10 @@ public object Kyberware {
     @Volatile
     private var log = SdkLog(KyberwareLogLevel.WARN, AndroidKyberwareLogger)
 
+    /** The hosts of the App Links in the newest configuration. `null` before the first one of this process. */
+    @Volatile
+    private var linkHosts: Set<String>? = null
+
     private val hasWarned = AtomicBoolean()
 
     /** The client, or `null` with one warning: for the calls that must not end an application whose user withdrew. */
@@ -109,6 +113,7 @@ public object Kyberware {
             val created = KyberwareClient.create(context.applicationContext, config)
             client = created
             log = created.log
+            linkHosts = config.linkHosts
             hasWarned.set(false)
             return created
         }
@@ -163,14 +168,22 @@ public object Kyberware {
     }
 
     /**
-     * See [KyberwareClient.handleIntent]. While the SDK does not run, it returns each `http(s)` link without a report, so
-     * that the application can still open the screen.
+     * See [KyberwareClient.handleIntent]. After [deleteLocalData], it returns the link without a report, so that the
+     * application can still open the screen. [KyberwareConfig.linkHosts] of the last configuration stay in force.
+     *
+     * Before the first [initialize] of a process, it returns `null`, because it does not know these hosts. If your app
+     * starts the SDK only after the user agrees, read `intent.data` yourself until then, and check it with a
+     * [DeepLinkAllowlist].
      */
     @JvmStatic
     public fun handleIntent(intent: Intent?): AppLinkOpen? {
-        val running = clientOrWarning() ?: return AppLinkHandler(enqueue = { false }, log = log).handle(intent)
+        val running = clientOrWarning() ?: return linkHandlerWithoutClient()?.handle(intent)
         return running.handleIntent(intent)
     }
+
+    /** For [handleIntent] while the SDK does not run: the application takes each link that it gets for one of its own. */
+    internal fun linkHandlerWithoutClient(): AppLinkHandler? =
+        linkHosts?.let { hosts -> AppLinkHandler(enqueue = { false }, log = log, linkHosts = hosts) }
 
     /** See [KyberwareClient.resolveLink]. */
     public suspend fun resolveLink(open: AppLinkOpen): DeferredLink = shared.resolveLink(open)
@@ -209,8 +222,8 @@ public object Kyberware {
      *
      * After it, the SDK does not run and [isInitialized] is `false`. [initialize] starts it again as a new
      * installation. Until then:
-     * - [track] and [flush] do nothing, and [handleIntent] returns the link without a report. They never throw, so
-     *   your app can go on with these calls.
+     * - [track] and [flush] do nothing, and [handleIntent] returns the link without a report, still only for the hosts
+     *   in [KyberwareConfig.linkHosts]. They never throw, so your app can go on with these calls.
      * - [resolve], [resolveLink], [setConsent], [installId] and [shared] throw a [KyberwareException.Configuration].
      *   A call with a [KyberwareCallback] gives this exception to the callback.
      *
