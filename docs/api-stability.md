@@ -101,8 +101,8 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   from the start. A report of `/api/v1/analytics/*` is not a list: it has no pages, and its `limit` has a range of its own.
 - **Errors:** an error of the control plane is a problem document (RFC 9457). Use its `type`, not its `title` or its
   `detail`. One cause has one type, and `about:blank` is the type of an error that has no type of its own.
-  `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It has
-  each wrong parameter of the query string. For a body, it can have only the first wrong member.
+  `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It can
+  have only some of the wrong parameters or members. Correct them, and send the request again.
   `not-found` with the `reason` `unknown_path` is about the path. Without it, the resource does not exist. `trace_id`
   finds the request in the log of the control plane.
 

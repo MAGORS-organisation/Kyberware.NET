@@ -14,7 +14,7 @@ import type { DevicePlatform, KyberwareEvent, KyberwareEventType, MatchType, Res
  */
 
 // ---------------------------------------------------------------------------------------
-// Problem types (RFC 9457) — the ones that the routes of the SDKs answer with, from ProblemCodes.cs
+// Problem types (RFC 9457) — some of the ones that the routes of the SDKs answer with, from ProblemCodes.cs
 // ---------------------------------------------------------------------------------------
 
 /**

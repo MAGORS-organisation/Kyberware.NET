@@ -100,6 +100,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   the CLI clients `1.0.0-a1`, `1.0.0-a2`, and `1.0.0-a3`, and the new CLI client refuses an older control plane.
   Both messages say what to install. If you have scripts with the CLI client, also read "CLI client" in the
   section Changed.
+- **NDJSON files for `kyberware links import`:** the control plane refuses some rows that `1.0.0-a3` accepted (see
+  "CLI client" in the section Changed). If a script of yours makes such files, check one of them with `--dry-run`
+  before the next import.
 - **Your own clients of the management API:** start the changed clients when all parts of the control plane have the
   new release. A `cursor` that a client stored before is not valid anymore. Read the list from the start.
 - **Alerts:** a request for a path that does not exist gets HTTP `404` now, and not `401` or `403`. Check the
@@ -190,10 +193,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   archived ones. The spelling must be exact.
 - **Management API, strict requests:** `/api/v1/*` refuses a query parameter or a member that the route does not
   have. It also refuses a name that is there two times, and a parameter that has no effect on the requested
-  report. The answer is HTTP `400` with the type `validation-failed`. `errors` has each wrong parameter of the
-  query string, but only the first wrong member of a body, because the control plane stops to read there. Before,
-  a typing error gave a wrong result without a sign. The SDK routes and `POST /abuse-reports` ignore an unknown
-  member as before. `POST /abuse-reports` refuses a member that is there two times.
+  report. The answer is HTTP `400` with the type `validation-failed`. `errors` has each parameter with a wrong name
+  or form. For a body, it can have only the first wrong member. Before, a typing error gave a wrong result without
+  a sign. The SDK routes and `POST /abuse-reports` ignore an unknown member as before. `POST /abuse-reports`
+  refuses a member that is there two times.
 - **Management API, lists:** each list has pages, with `limit` (1 to 200, 50 by default), `cursor`, and
   `next_cursor`. Before, most lists had no pages, and some of them ended at a fixed size and did not say so.
   `GET /api/v1/webhooks` has the removed webhooks only with `include_deleted=true`, and also the ones that were
@@ -250,8 +253,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     `webhooks deliveries list`, `abuse reports`, and `abuse queue` up to 10,000. `links versions --version <n>` finds
     each version. Without `--limit`, `domains history` reads 200 results, not 50.
   - `stats export` of a breakdown has up to 100,000 rows without `--limit`.
-  - `links import --dry-run` finds more rows that the control plane refuses. Examples are an unknown field inside
-    `og` or a rule, and a time without an offset in an NDJSON file.
+  - `links import` with an NDJSON file: the control plane refuses rows that `1.0.0-a3` accepted. Examples are a row
+    with a time without an offset, with an unknown field inside `og` or a rule, with `Web` or a number in place of
+    `web`, or with `null` for a UTM parameter. Such a row is `failed`, the command imports the other rows, and it
+    ends with exit code `5`. `--dry-run` finds these rows before the import. A CSV file needs no change.
   - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
     client, or that does not have the operation, gives exit code `1`.
   - The form of the output with `--json` does not change.

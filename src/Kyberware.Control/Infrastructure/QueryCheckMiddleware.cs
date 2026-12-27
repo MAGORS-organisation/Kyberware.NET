@@ -16,7 +16,8 @@ namespace Kyberware.Control.Infrastructure;
 /// <para>
 /// The rules come from the parameters of the handler: the name from <c>[FromQuery(Name = "…")]</c>, the form from the
 /// type and the limits from <c>[Range]</c>. The OpenAPI document reads the same attributes. A route has no list of
-/// names of its own, so there is none to forget.
+/// names of its own, so there is none to forget. A value that only the handler can check, for example the name of a
+/// dimension, is not in this answer.
 /// </para>
 /// <para>
 /// The framework ignores an unknown parameter, and it does not name a parameter whose value it cannot read. Thus the
