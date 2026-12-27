@@ -33,8 +33,24 @@ func use(url: URL, activity: NSUserActivity) async throws {
     expect(URL?.self, kyberware.handle(activity), kyberware.handle(url: url), kyberware.handle(userActivities: [activity]))
     kyberware.track(.session())
     expect(Bool.self, await kyberware.flush())
-    Kyberware.deleteLocalData()
     Kyberware.deleteLocalData(storageNamespace: "default")
+}
+
+/// The shortest form of each call. An argument that has a default value must not become mandatory.
+func useTheLeast(url: URL) async throws {
+    let kyberware = try Kyberware.configure(KyberwareConfig(endpoint: url, sdkKey: "kybsdk_x"))
+    expect(DeferredLink.self, try await kyberware.resolve())
+    expect(DeferredLink.self, try await kyberware.resolve(claimCode: "ACDEFG"), try await kyberware.resolve(loginKey: "hash"))
+    expect(
+        KyberwareConsent.self, .denied(), .granted(), .analyticsOnly(), KyberwareConsent(analytics: true, attribution: true))
+    expect(
+        KyberwareEvent.self, .linkOpen(url: url), .session(), .conversion(name: "purchase"), .custom(name: "x"),
+        KyberwareEvent(type: .session))
+    // For the tests and the previews of an app.
+    expect(DeferredLink.self, DeferredLink(matched: false, matchType: .none, confidence: 0))
+    expect(DeferredLink.Link.self, DeferredLink.Link(id: "1"))
+    expect(KyberwareProblem.self, KyberwareProblem())
+    Kyberware.deleteLocalData()
 }
 
 #if canImport(UIKit)

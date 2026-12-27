@@ -1,11 +1,11 @@
-// Installs the packed package into an empty project, as a site does, and checks that it works there: as an ES module, as
+// Installs the packed package into an empty project, as README.md says, and checks that it works there: as an ES module, as
 // a CommonJS module, with its types, and as a script tag.
 //
 //   npm run consumer -- <package.tgz>
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
@@ -30,8 +30,11 @@ const expect = (what, actual, expected) => {
 
 try {
   writeFileSync(join(project, 'package.json'), '{"name":"consumer","private":true}\n');
-  // The package has no dependencies, so npm needs no registry for it.
-  run(npm, 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--save-exact', resolve(archive));
+  copyFileSync(archive, join(project, basename(archive)));
+  // The package has no dependencies, so npm needs no registry for it. `npm ci` is what the next computer does.
+  const options = ['--offline', '--ignore-scripts', '--no-audit', '--no-fund'];
+  run(npm, 'install', `./${basename(archive)}`, ...options);
+  run(npm, 'ci', ...options);
   expect('ES module', print('--input-type=module', '-e', "import { VERSION } from '@kyberware/web'; console.log(VERSION)"), version);
   expect('CommonJS module', print('-e', "console.log(require('@kyberware/web').VERSION)"), version);
 

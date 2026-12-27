@@ -42,7 +42,7 @@ suspend fun use(context: Context, intent: Intent?) {
     expect<DeferredLink?>(client.cachedLink)
 
     Kyberware.setConsent(KyberwareConsent.granted())
-    client.setConsent(KyberwareConsent(analytics = true, attribution = false))
+    client.setConsent(KyberwareConsent(analytics = true, attribution = false, timestampMillis = 1L))
 
     try {
         expect<DeferredLink>(Kyberware.resolve(), Kyberware.resolve(ResolveOptions.claimCode("ACDEFG")))
@@ -64,12 +64,27 @@ suspend fun use(context: Context, intent: Intent?) {
     Kyberware.deleteLocalData(context)
 }
 
+/** The shortest form of each call. A parameter that has a default value must not become mandatory. */
+suspend fun useTheLeast(context: Context, callback: KyberwareCallback<DeferredLink>) {
+    val client = Kyberware.initialize(context, kyberwareConfig("https://go.example.com", "kybsdk_x"))
+    expect<DeferredLink>(Kyberware.resolve(), client.resolve())
+    client.resolve(callback = callback)
+    expect<ResolveOptions>(ResolveOptions(), ResolveOptions(claimCode = "ACDEFG"), ResolveOptions(loginKey = "hash"))
+    expect<KyberwareConsent>(
+        KyberwareConsent.denied(), KyberwareConsent.granted(), KyberwareConsent.analyticsOnly(),
+        KyberwareConsent(analytics = true, attribution = false),
+    )
+    expect<KyberwareEvent>(
+        KyberwareEvent.linkOpen("https://go.example.com/x"), KyberwareEvent.conversion("purchase"), KyberwareEvent.custom("x"),
+        KyberwareEvent(KyberwareEventType.SESSION),
+    )
+}
+
 /** The calls with a callback, for code without coroutines. */
 fun use(client: KyberwareClient, open: AppLinkOpen, callback: KyberwareCallback<DeferredLink>) {
     Kyberware.resolve(callback)
     Kyberware.resolve(ResolveOptions.NONE, callback)
     Kyberware.resolveLink(open, callback)
-    client.resolve(callback = callback)
     client.resolve(ResolveOptions.NONE, callback)
     client.resolveLink(open, callback)
 }

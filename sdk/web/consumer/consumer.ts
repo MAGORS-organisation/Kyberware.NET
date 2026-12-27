@@ -1,5 +1,6 @@
 // What a site with a bundler writes. `npm run consumer` compiles this file against the packed package. It uses each public
-// name and member, so one that is gone is an error, and in most cases a different type too. A new name also gets a line here.
+// name and member, so one that is gone or that has a different type is an error. useTheLeast() leaves out all that a page
+// can leave out, so an option that becomes mandatory is an error too. A new name also gets a line here.
 import {
   BANNER_STRINGS,
   CHANNELS,
@@ -36,22 +37,17 @@ import type {
   SmartBannerStrings,
 } from '@kyberware/web';
 
+/** Does not compile when one of the values has a different type. */
+function expect<T>(...values: T[]): void {
+  void values;
+}
+
 const strings: Partial<SmartBannerStrings> = { regionLabel: '', tagline: '', open: '', dismiss: '', inAppHint: '' };
 const banner: SmartBannerOptions = {
   enabled: true, appName: 'Example', openUrl: 'https://go.example.com/aB3xK9pQ', allowInsecureHttp: false,
   iconUrl: 'https://example.com/icon.png', tagline: '', position: 'bottom', showOn: ['ios', 'android'], dismissForDays: 7,
   theme: 'auto', zIndex: 1, strings, onOpen: (url: string) => void url, onDismiss: (reason: DismissReason) => void reason,
 };
-const platforms: DevicePlatform[] = ['ios', 'android', 'desktop', 'other'];
-const levels: LogLevel[] = ['silent', 'error', 'warn', 'info', 'debug'];
-const events: KyberwareEventType[] = ['link_open', 'first_open', 'session', 'conversion', 'custom'];
-const matches: MatchType[] = ['none', 'install_referrer', 'login', 'claim_code', 'probabilistic', 'direct_open'];
-const errors: KyberwareErrorCode[] = ['config', 'network', 'timeout', 'http', 'malformed'];
-const reasons: DismissReason[] = ['button', 'escape', 'api'];
-const problems: string[] = [
-  PROBLEM_CODES.validationFailed, PROBLEM_CODES.payloadTooLarge, PROBLEM_CODES.rateLimited, PROBLEM_CODES.unauthorized,
-  PROBLEM_CODES.forbidden, PROBLEM_CODES.claimCodeInvalid, PROBLEM_CODES.dependencyUnavailable, PROBLEM_CODES.internalError,
-];
 const config: KyberwareConfig = {
   endpoint: 'https://go.example.com', allowInsecureHttp: false, sdkKey: 'kybsdk_x', consent: { analytics: false },
   probabilisticSignals: false, readUrlParams: true, autoResolve: false, smartBanner: banner, appVersion: '1.0.0',
@@ -61,45 +57,99 @@ const config: KyberwareConfig = {
 
 export async function use(): Promise<void> {
   const client: KyberwareClient = createKyberware(config);
-  const version: string = client.version;
+  expect<string>(client.version, VERSION);
+
   const consent: KyberwareConsent = client.setConsent({ analytics: true, attribution: true, ts: '2026-12-26T00:00:00Z' });
-  const current: KyberwareConsent = client.getConsent();
+  expect<KyberwareConsent>(consent, client.getConsent());
+  expect<boolean>(consent.analytics, consent.attribution);
+  expect<string | undefined>(consent.ts);
+
   const options: ResolveOptions = { claimCode: 'ACDEFG', loginKey: 'hash', referrer: 'dl_cid%3Dx', force: false };
   try {
-    const result: ResolveResult = await client.resolve(options);
-    const match: MatchType = result.matchType;
-    const link: ResolveLink | undefined = result.link;
-    void [result.matched, matches.includes(match), result.confidence, result.clickId, result.params, result.expiresIn];
-    void isDeterministic(result);
-    void [link?.id, link?.deeplinkPath, link?.campaign, link?.title];
+    read(await client.resolve(options));
   } catch (error) {
-    if (error instanceof KyberwareError) {
-      const problem: ProblemDocument = error.problem ?? {};
-      const texts: (string | undefined)[] = [problem.type, problem.title, problem.detail, problem.instance, error.problemType];
-      const status: number | undefined = problem.status ?? error.status;
-      void [errors.includes(error.code), texts, status, error.retryAfterMs, error.retriable, error.cause, problem.reason];
-      void problems.includes(error.problemCode ?? '');
-    }
+    if (error instanceof KyberwareError) readError(error);
   }
+
   const hint: LoginHintOptions = { loginKey: 'hash', clickId: 'x', url: 'https://go.example.com/x', deeplinkPath: '/x' };
-  const accepted: LoginHintResult = await client.recordLoginHint(hint);
+  const answer: LoginHintResult = await client.recordLoginHint(hint);
+  expect<boolean>(answer.accepted);
+  expect<string | undefined>(answer.expiresAt);
+
+  const types: KyberwareEventType[] = ['link_open', 'first_open', 'session', 'conversion', 'custom'];
   const event: KyberwareEvent = {
     type: 'conversion', name: 'purchase', url: '', value: 1, currency: 'EUR', ts: '', properties: { a: 'b' },
   };
   client.track(event);
-  client.track(events.map((type) => ({ type })));
-  const empty: boolean = await client.flush();
-  const id: string | null = client.getInstallId();
+  client.track(types.map((type) => ({ type })));
+  expect<boolean>(await client.flush());
+  expect<string | null>(client.getInstallId());
+
   const info: PlatformInfo = client.getPlatform();
-  const channel: Channel = info.channel;
   const hints: PlatformHints = { maxTouchPoints: 0, platform: '' };
-  void [detect('', hints).osVersion, requiresUserTapForAppLink(info), info.isInAppWebView, info.isCrawler];
-  void [platforms.includes(info.platform), CHANNELS.includes(channel), levels];
+  expect<PlatformInfo>(info, detect('', hints));
+  expect<DevicePlatform>(info.platform, 'ios', 'android', 'desktop', 'other');
+  expect<Channel>(info.channel, ...CHANNELS);
+  expect<boolean>(info.isInAppWebView, info.isCrawler, requiresUserTapForAppLink(info));
+  expect<string | undefined>(info.osVersion);
+
   const handle: SmartBannerHandle | null = client.showSmartBanner(banner);
-  for (const reason of reasons) handle?.dismiss(reason);
-  handle?.destroy();
-  void [handle?.host, handle?.shadowRoot];
+  if (handle !== null) {
+    expect<HTMLElement>(handle.host);
+    expect<ShadowRoot>(handle.shadowRoot);
+    for (const reason of ['button', 'escape', 'api'] satisfies DismissReason[]) handle.dismiss(reason);
+    handle.destroy();
+  }
   client.hideSmartBanner();
   client.destroy();
-  void [version, consent, current, accepted.accepted, accepted.expiresAt, empty, id, BANNER_STRINGS.open, VERSION];
+
+  expect<SmartBannerStrings>(BANNER_STRINGS);
+  expect<LogLevel>('silent', 'error', 'warn', 'info', 'debug');
+}
+
+function read(result: ResolveResult): void {
+  expect<boolean>(result.matched, isDeterministic(result));
+  expect<MatchType>(
+    result.matchType, 'none', 'install_referrer', 'login', 'claim_code', 'probabilistic', 'direct_open',
+  );
+  expect<number>(result.confidence, result.expiresIn);
+  expect<string | undefined>(result.clickId);
+  expect<Readonly<Record<string, string>>>(result.params);
+  const link: ResolveLink | undefined = result.link;
+  if (link !== undefined) {
+    expect<string>(link.id);
+    expect<string | undefined>(link.deeplinkPath, link.campaign, link.title);
+  }
+}
+
+function readError(error: KyberwareError): void {
+  expect<KyberwareErrorCode>(error.code, 'config', 'network', 'timeout', 'http', 'malformed');
+  expect<boolean>(error.retriable);
+  expect<number | undefined>(error.status, error.retryAfterMs);
+  expect<string | undefined>(error.problemType, error.problemCode);
+  expect<unknown>(error.cause);
+  const problem: ProblemDocument | undefined = error.problem;
+  if (problem !== undefined) {
+    expect<string | undefined>(problem.type, problem.title, problem.detail, problem.instance);
+    expect<number | undefined>(problem.status);
+    expect<unknown>(problem.reason);
+  }
+  expect<string>(
+    PROBLEM_CODES.validationFailed, PROBLEM_CODES.payloadTooLarge, PROBLEM_CODES.rateLimited, PROBLEM_CODES.unauthorized,
+    PROBLEM_CODES.forbidden, PROBLEM_CODES.claimCodeInvalid, PROBLEM_CODES.dependencyUnavailable, PROBLEM_CODES.internalError,
+  );
+}
+
+/** The shortest form of each call. */
+export async function useTheLeast(): Promise<void> {
+  const client = createKyberware({ endpoint: 'https://go.example.com', sdkKey: 'kybsdk_x' });
+  client.setConsent({});
+  await client.resolve();
+  await client.resolve({});
+  await client.recordLoginHint({ loginKey: 'hash' });
+  client.track({ type: 'session' });
+  client.showSmartBanner({ appName: 'Example', openUrl: 'https://go.example.com/aB3xK9pQ' });
+  client.showSmartBanner()?.dismiss();
+  detect();
+  detect('', {});
 }

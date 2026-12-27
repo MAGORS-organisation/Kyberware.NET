@@ -74,9 +74,9 @@ The build treats warnings as errors, and the integration tests need Docker.
 - **Android and iOS SDKs:** see their READMEs. Their workflows build and test them on GitHub's
   runners.
 - **Public API of the SDKs:** `sdk/web/consumer`, `sdk/android/consumer` and `sdk/ios/Consumer` use each
-  public name, and the workflows compile them against the finished package. If you add a public name, add
-  it there too. If a public name must change, keep the old one as deprecated, and name the change in
-  `CHANGELOG.md`.
+  public name, and also the shortest form of each call. The workflows compile them against the finished
+  package. If you add a public name, add it there too. If a public name must change, keep the old one as
+  deprecated, and name the change in `CHANGELOG.md`.
 - **Consent rules of the SDKs:** `docs/sdk-consent.md` numbers them. Each SDK tests each number in
   `consent-rules.test.ts`, `ConsentRulesTest.kt` or `ConsentRulesTests.swift`. Change a rule in all three.
 
@@ -142,7 +142,8 @@ only the files that say what the source tree builds: `Directory.Build.props`, `A
 Dockerfiles, and the sources of the three SDKs, but not their READMEs. The other files keep the last
 release, because a user can download only a release. The check compares both groups. It refuses a `-dev`
 tag, and a version that does not follow the scheme below. It does not know the stage: when an alpha
-becomes a beta, also correct this word in the READMEs of the SDKs and in the notice of the README.
+becomes a beta, also correct this word in the READMEs of the SDKs, and in the notice and the section
+Known Limitations of the README.
 
 A release has the packages of the SDKs:
 

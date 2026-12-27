@@ -1,7 +1,7 @@
 buildscript {
     dependencies {
         // The oldest Kotlin version that README.md promises.
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.21")
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.4.0")
     }
 }
 
