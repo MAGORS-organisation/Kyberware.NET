@@ -19,8 +19,8 @@ internal static partial class BodyErrors
     /// <summary>The key of an error that is about the body and not about one member.</summary>
     internal const string Body = "body";
 
-    /// <summary>How the sentences of our own converters start. A client gets such a sentence as it is.</summary>
-    private static readonly string[] OwnSentences = [Rfc3339.Expected, EnumNameConverter.Expected];
+    /// <summary>How the sentences of our own readers start. A client gets such a sentence as it is.</summary>
+    private static readonly string[] OwnSentences = [Rfc3339.Expected, EnumNameConverter.Expected, Change.CannotBeNull];
 
     /// <summary>Reads the errors of a document that the framework made.</summary>
     /// <param name="problem">The document, with the status 400.</param>

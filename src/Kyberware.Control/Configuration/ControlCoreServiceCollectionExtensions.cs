@@ -1,6 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Apps;
 using Kyberware.Control.Features.Domains;
@@ -138,7 +135,7 @@ public static class ControlCoreServiceCollectionExtensions
     /// <param name="services">The service collection.</param>
     /// <remarks>
     /// <para>
-    /// The serializer options mirror <see cref="KyberwareJson.Default"/>: snake_case property names,
+    /// The serializer options are the ones of <see cref="KyberwareJson.Default"/>: snake_case property names,
     /// snake_case string enumerations, nulls omitted when writing, dictionary keys left alone. The
     /// last of those matters more than it looks — UTM parameters and attribution evidence are data,
     /// and renaming their keys would corrupt them.
@@ -153,20 +150,10 @@ public static class ControlCoreServiceCollectionExtensions
     /// </remarks>
     private static void AddWireFormat(IServiceCollection services)
     {
-        services.ConfigureHttpJsonOptions(options =>
+        services.ConfigureHttpJsonOptions(static options =>
         {
-            JsonSerializerOptions json = options.SerializerOptions;
-
-            json.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
-            json.DictionaryKeyPolicy = null;
-            json.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
-            json.PropertyNameCaseInsensitive = false;
-            json.AllowTrailingCommas = false;
-            json.ReadCommentHandling = JsonCommentHandling.Disallow;
-            json.NumberHandling = JsonNumberHandling.Strict;
-            json.WriteIndented = false;
-            json.MaxDepth = 32;
-            KyberwareJson.AddRequestRules(json);
+            KyberwareJson.Configure(options.SerializerOptions);
+            KyberwareJson.AddRequestRules(options.SerializerOptions);
         });
 
         // A body that cannot be read is an answer and not an exception, in Development too.

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization.Metadata;
+
 namespace Kyberware.Domain.Serialization;
 
 /// <summary>
@@ -42,7 +44,31 @@ public static class KyberwareJson
     public static JsonSerializerOptions WellKnown { get; } = CreateWellKnown();
 
     /// <summary>
-    /// Adds the rules for the body of a management request to the ones of <see cref="Default"/>: a member that the contract
+    /// Gives options the wire format of <see cref="Default"/>. The control plane does this with the options of its HTTP
+    /// pipeline, so there is only one place that says how a payload looks.
+    /// </summary>
+    /// <param name="options">The options, before their first use.</param>
+    public static void Configure(JsonSerializerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+
+        options.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
+        options.DictionaryKeyPolicy = null;
+        options.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+        options.PropertyNameCaseInsensitive = false;
+        options.AllowTrailingCommas = false;
+        options.ReadCommentHandling = JsonCommentHandling.Disallow;
+        options.NumberHandling = JsonNumberHandling.Strict;
+        options.UnknownTypeHandling = JsonUnknownTypeHandling.JsonElement;
+        options.WriteIndented = false;
+        options.MaxDepth = MaxDocumentDepth;
+        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+        options.TypeInfoResolver = (options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver())
+            .WithAddedModifier(Change.UseValues);
+    }
+
+    /// <summary>
+    /// Adds the rules for the body of a management request to the ones of <see cref="Configure"/>: a member that the contract
     /// does not have, a member that is there two times, and a time without an offset (<see cref="Rfc3339"/>) are refused,
     /// because each of them would change the result without a sign. A value of an enumeration must be exactly one of its
     /// names (<see cref="EnumNameConverter"/>).
@@ -50,35 +76,24 @@ public static class KyberwareJson
     /// <remarks>
     /// The control plane reads the bodies with these rules, and the CLI client checks the rows of an import with them.
     /// </remarks>
-    /// <param name="options">Options with the wire format of <see cref="Default"/> and without its converters.</param>
+    /// <param name="options">Options with the wire format of <see cref="Default"/>.</param>
     public static void AddRequestRules(JsonSerializerOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
         options.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
         options.AllowDuplicateProperties = false;
-        options.Converters.Add(new EnumNameConverter());
-        options.Converters.Add(new Rfc3339Converter());
+
+        // The first converter that knows a type reads it, so these two are in front of the ones of the wire format.
+        options.Converters.Insert(0, new EnumNameConverter());
+        options.Converters.Insert(1, new Rfc3339Converter());
     }
 
     /// <summary>Builds the shared wire format options.</summary>
     private static JsonSerializerOptions CreateDefault()
     {
-        JsonSerializerOptions options = new(JsonSerializerDefaults.General)
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower,
-            DictionaryKeyPolicy = null,
-            DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-            PropertyNameCaseInsensitive = false,
-            AllowTrailingCommas = false,
-            ReadCommentHandling = JsonCommentHandling.Disallow,
-            NumberHandling = JsonNumberHandling.Strict,
-            UnknownTypeHandling = JsonUnknownTypeHandling.JsonElement,
-            WriteIndented = false,
-            MaxDepth = MaxDocumentDepth,
-        };
-
-        options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
+        JsonSerializerOptions options = new(JsonSerializerDefaults.General);
+        Configure(options);
 
         return options;
     }
