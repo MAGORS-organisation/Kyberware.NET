@@ -38,6 +38,20 @@ public sealed class CampaignStoreTests
     }
 
     [Theory]
+    [InlineData("""{"target_url": "https://example.com/", "routing_rules": [], "tags": ["a"]}""")]
+    [InlineData("""{"target_url": "https://example.com/", "tags": ["a"]}""")]
+    [InlineData("""{"target_url": "https://example.com/", "tags": ["a"], "utm": null}""")]
+    public void ADocumentWithoutUtmParameters_IsNotAFlatMap(string stored)
+    {
+        // 1.0.0-a3 stored it when a request had null for utm. A flat map has only texts.
+        CampaignDocument read = CampaignStore.Parse(stored);
+
+        Assert.Empty(read.Utm);
+        Assert.Equal("https://example.com/", read.TargetUrl);
+        Assert.Equal(["a"], read.Tags);
+    }
+
+    [Theory]
     [InlineData("""{"id": "broken"}""")]
     [InlineData("""{"then": {"action": "block"}}""")]
     [InlineData("""{"id": "broken", "then": {"action": "teleport"}}""")]

@@ -51,9 +51,6 @@ public sealed class CampaignStore
     public static readonly PageOrder<Campaign> Order =
         PageOrder.Descending("campaigns", (Campaign c) => c.CreatedAt, c => c.Id);
 
-    /// <summary>The member that each stored document has. A document without it is a bare map of UTM parameters.</summary>
-    private const string DocumentMarker = "utm";
-
     /// <summary>The member with the routing rules.</summary>
     private const string RulesMember = "routing_rules";
 
@@ -178,7 +175,8 @@ public sealed class CampaignStore
     /// <remarks>
     /// A row written by an older version holds a flat string map of UTM parameters and nothing else.
     /// It is read as a campaign with those UTM parameters and no rules, rather than as a parse failure:
-    /// the column changed shape, the data did not become wrong.
+    /// the column changed shape, the data did not become wrong. A document has at least one member that
+    /// is not a text. It can be without <c>utm</c>, because <c>1.0.0-a3</c> accepted <c>null</c> for it.
     /// </remarks>
     public static CampaignDocument Parse(string? json)
     {
@@ -196,8 +194,8 @@ public sealed class CampaignStore
                 return new CampaignDocument();
             }
 
-            if (!document.RootElement.TryGetProperty(DocumentMarker, out JsonElement utm)
-                || utm.ValueKind != JsonValueKind.Object)
+            if (document.RootElement.EnumerateObject().All(
+                static member => member.Value.ValueKind is JsonValueKind.String or JsonValueKind.Null))
             {
                 return new CampaignDocument
                 {
