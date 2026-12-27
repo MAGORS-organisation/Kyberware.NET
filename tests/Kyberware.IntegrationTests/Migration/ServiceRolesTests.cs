@@ -540,6 +540,23 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
             StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A role can sign in before the migration gives it its rights. Each short link that is not in a cache then answers 503, and
+    /// the readiness probe is where an operator looks.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AnEdgeNodeWithoutItsRights_IsDegraded_ButStaysInRotation()
+    {
+        Uri readiness = new("http://localhost/readyz");
+        using HttpClient client = StartEdge().CreateDirectClient();
+        Assert.Contains("database: Healthy", await client.GetStringAsync(readiness, Ct), StringComparison.Ordinal);
+
+        _ = await Sql.ExecuteAsync(Database.DataSource, "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM kyberware_edge", cancellationToken: Ct);
+
+        // The client throws for each status that is not a success.
+        Assert.Contains("database: Degraded", await client.GetStringAsync(readiness, Ct), StringComparison.Ordinal);
+    }
+
     [RequiresDockerTheory]
     [InlineData("SUPERUSER")]
     [InlineData("CREATEROLE")]
