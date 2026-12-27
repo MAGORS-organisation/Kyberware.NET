@@ -136,7 +136,7 @@ internal sealed class InterstitialPageResult : HtmlPageResult
         // is only worth anything if the user has read it before the store opens, and a page that leaves
         // after 1.2 seconds takes the code with it. The store anchor stays either way.
         string? claimCode = options.ShowClaimCode ? _claimCode : null;
-        int delayMs = _isInAppWebView || _consentToken is not null || claimCode is not null ? 0 : options.AutoRedirectMs;
+        int delayMs = _isInAppWebView || _consentToken is not null || claimCode is not null ? 0 : options.AutoRedirectMilliseconds;
         bool autoRedirect = delayMs > 0;
 
         HtmlBuilder html = new();

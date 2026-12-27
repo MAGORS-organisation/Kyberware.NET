@@ -1,5 +1,6 @@
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.Resolution;
+using Kyberware.Persistence.Fast.Configuration;
 
 using Microsoft.Extensions.Options;
 
@@ -8,6 +9,9 @@ using Microsoft.Extensions.Options;
 // middleware, configuration providers and logging sinks that route would otherwise pay for on every
 // request without ever using them.
 WebApplicationBuilder builder = WebApplication.CreateSlimBuilder(args);
+
+// Before a module reads the configuration: the binder ignores a key that it does not know, so an old name would do nothing.
+IReadOnlyList<RenamedSetting> oldNames = RenamedSettings.Apply(builder.Configuration, RenamedEdgeSettings.All);
 
 // Five module registrations, five endpoint maps, nothing wired by hand. Each
 // module owns its own options, its own validation and its own seams, so this file stays a statement
@@ -20,6 +24,8 @@ builder.Services
     .AddKyberwareEdgeRateLimiting(builder.Configuration);
 
 WebApplication app = builder.Build();
+
+RenamedSettings.Log(app.Logger, oldNames);
 
 // Before anything else that reads an address: the rate limit partition key, the click stream's hashed
 // identifier and the geographic lookup all derive from it, so a forwarded header has to be resolved

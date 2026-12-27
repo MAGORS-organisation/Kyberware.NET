@@ -134,6 +134,20 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- api-resources -->
 
+- **New names of three settings:** if an old name has a value that is not the default, the service does not start, and its
+  log has the new name. For the Helm value, `helm upgrade` stops before it changes something. Before you run
+  `docker compose up -d` or `helm upgrade`, look for the old names in `deploy/.env`, in your
+  `docker-compose.override.yml`, and in your Helm values. Add the new name with the same value:
+  - `KYBERWARE_ALLOW_TENANT_SELF_SERVICE` is now `KYBERWARE_SINGLE_TENANT`. The Helm value
+    `control.config.allowTenantSelfService` is now `control.config.singleTenant`, and the variable
+    `Kyberware__Control__AllowTenantSelfService` is now `Kyberware__Control__SingleTenant`.
+  - `Kyberware__Edge__Interstitial__AutoRedirectMs` is now `Kyberware__Edge__Interstitial__AutoRedirectMilliseconds`.
+  - `Kyberware__Edge__BotDetection__VerificationTimeoutMs` is now
+    `Kyberware__Edge__BotDetection__VerificationTimeoutMilliseconds`.
+
+  An old name with the default (`false`, `1200`, or `750`) changes nothing, and so does an old name that has the same value
+  as the new one. You can remove it. If you keep it, you can go back to `1.0.0-a3` without a change of your files.
+
 <!-- api-contract -->
 
 - **Bundled PostgreSQL of the Helm chart:** its pod restarts one time during the upgrade, because the chart
@@ -242,6 +256,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `PATCH` means "no change" again.
 - **Claim codes on your own server:** also go back to the path `POST /v1/claim-codes`. A key with scopes needs
   `links:read` there.
+
+- **Names of settings:** `1.0.0-a3` knows only the old names of the three settings (see "new names of three settings"
+  above), and it ignores the new names without a message. If you removed an old name, write it again. `helm rollback` needs
+  no step. If you install the old chart with your own values file, use `control.config.allowTenantSelfService` in place of
+  `control.config.singleTenant`, because the old chart does not accept the new name.
 
 <!-- api-contract -->
 
@@ -550,6 +569,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Webhooks, JSON schemas:** the schemas permit new members, and new values of `match_type`, because a later release can
   have them. The payloads did not change.
 
+- **Configuration, new names:** `KYBERWARE_SINGLE_TENANT` (`Kyberware:Control:SingleTenant`, Helm
+  `control.config.singleTenant`), `Kyberware:Edge:Interstitial:AutoRedirectMilliseconds`, and
+  `Kyberware:Edge:BotDetection:VerificationTimeoutMilliseconds` replace the old names (see the steps for the upgrade). The
+  meaning and the defaults did not change.
+
 <!-- api-contract -->
 
 - **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
@@ -687,6 +711,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   of `apps add` and `apps edit`. No routing rule and no SDK used the value. To route by the version of an app, use
   `app_version` in a routing rule. The database keeps the column until a later release.
 - **Management API:** `GET /api/v1/links/{id}/simulate`. Use `POST`.
+
+- **Configuration, `appsettings.json`:** the files do not have `QrPathSuffix`, `SlugSequenceName`, `SlugFeistelRounds`,
+  `ApiKeyPrefix`, and `SdkKeyName` anymore. An installation must keep their values, or it loses its short links or its keys,
+  so they are not a stable interface. The services still read them. The file of the edge node also had
+  `ConnectionStrings:ClickHouse`, which the edge node never read.
 
 <!-- api-contract -->
 

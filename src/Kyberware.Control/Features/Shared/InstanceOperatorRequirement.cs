@@ -26,8 +26,8 @@ public sealed record KyberwareInstanceOperatorRequirement : IAuthorizationRequir
 /// <see cref="KyberwareInstanceOperator"/>).
 /// </para>
 /// <para>
-/// When <c>Kyberware:Control:AllowTenantSelfService</c> is switched on without an explicit
-/// <c>InstanceTenantId</c>, the deployment operates in single-tenant self-service mode: only the
+/// When <c>Kyberware:Control:SingleTenant</c> is switched on without an explicit
+/// <c>InstanceTenantId</c>, the deployment operates in single-tenant mode: only the
 /// operator tenant (or the sole active tenant when none was discovered by bootstrap) satisfies the
 /// requirement, and provisioning additional tenants is blocked so another tenant can never acquire
 /// cross-tenant privileges.
@@ -76,7 +76,7 @@ public sealed class KyberwareInstanceOperatorHandler : AuthorizationHandler<Kybe
             return;
         }
 
-        if (_options.CurrentValue.AllowTenantSelfService
+        if (_options.CurrentValue.SingleTenant
             && _operator.TenantId is null
             && _scopeFactory is not null)
         {

@@ -17,7 +17,7 @@
 #   - Caddy still runs, on https://localhost with its own local CA (KYBERWARE_TLS=internal), because the
 #     /.well-known files only count over https — accept the certificate warning or install the CA
 #     from the caddy_data volume (/data/caddy/pki/authorities/local/root.crt).
-#   - Development environment: verbose errors, PublicScheme=http, tenant self-service on, no https
+#   - Development environment: verbose errors, PublicScheme=http, single-tenant mode, no https
 #     requirement on OIDC metadata.
 #
 # PRODUCTION MUST NOT LOAD THIS FILE. Production is `docker compose up -d`, which never reads it.
@@ -47,7 +47,7 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Development
       Kyberware__Control__PublicScheme: http
-      Kyberware__Control__AllowTenantSelfService: "true"
+      Kyberware__Control__SingleTenant: "true"
       Kyberware__Identity__Oidc__RequireHttpsMetadata: "false"
 
   postgres:

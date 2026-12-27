@@ -211,7 +211,9 @@ services:
       # in a log: you generated it, so you already hold it.
       Kyberware__Bootstrap__Enabled: ${KYBERWARE_BOOTSTRAP_ENABLED:-true}
       Kyberware__Bootstrap__InitialApiKey: ${KYBERWARE_BOOTSTRAP_INITIAL_API_KEY:-}
-      Kyberware__Control__AllowTenantSelfService: ${KYBERWARE_ALLOW_TENANT_SELF_SERVICE:-false}
+      Kyberware__Control__SingleTenant: ${KYBERWARE_SINGLE_TENANT:-false}
+      # The old name of KYBERWARE_SINGLE_TENANT. With the value true, the control plane does not start and says so.
+      Kyberware__Control__AllowTenantSelfService: ${KYBERWARE_ALLOW_TENANT_SELF_SERVICE:-}
       Kyberware__Control__RequireDomainOwnershipVerification: ${KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION:-false}
       Kyberware__Identity__Oidc__Authority: ${KYBERWARE_OIDC_AUTHORITY:-}
       Kyberware__Identity__Oidc__ClientId: ${KYBERWARE_OIDC_CLIENT_ID:-}

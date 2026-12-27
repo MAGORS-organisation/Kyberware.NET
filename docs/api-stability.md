@@ -139,17 +139,7 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 
 ## 4. Planned Breaking Changes
 
-Each change in this section is planned for `1.0.0-b1`. The change that corrects an item also removes it from this list.
-The other items and the other parts of this section keep their numbers, so the numbers can have gaps. `1.0.0-b1` is
-possible only when the list is empty.
-
-### 4.3 Configuration
-
-| No. | Now | From `1.0.0-b1` |
-| :--- | :--- | :--- |
-| 17 | The names of `Kyberware:Edge:Interstitial:AutoRedirectMs` and `Kyberware:Edge:BotDetection:VerificationTimeoutMs` end with `Ms`, but a different key ends with `Milliseconds`. | `AutoRedirectMilliseconds` and `VerificationTimeoutMilliseconds`. |
-| 18 | `KYBERWARE_ALLOW_TENANT_SELF_SERVICE` (`Kyberware:Control:AllowTenantSelfService`, Helm: `control.config.allowTenantSelfService`) lets the owner of the only tenant administer the installation. Its name does not say this. | `KYBERWARE_SINGLE_TENANT` (`Kyberware:Control:SingleTenant`, Helm: `control.config.singleTenant`). |
-| 19 | The `appsettings.json` files have keys that must keep their values: `SlugSequenceName`, `SlugFeistelRounds`, `ApiKeyPrefix`, `SdkKeyName`, and `QrPathSuffix`. | These keys are not in the files, so they are not a stable interface. |
+There is none.
 
 ## 5. Decisions to Keep an Interface
 

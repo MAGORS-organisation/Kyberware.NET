@@ -356,7 +356,7 @@ internal static class ProblemTranslator
                     true);
 
             case ProblemCodes.SingleTenantLimit:
-                return Explain("This server runs in self-service mode, which allows only one active workspace.", null, true);
+                return Explain("This server runs in single-workspace mode, which allows only one active workspace.", null, true);
 
             default:
                 return null;

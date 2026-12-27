@@ -63,6 +63,18 @@ OWN_SETTINGS = {
 # "<setting> <variable>", and where the changelog says what the operator must do.
 REMOVED_VARIABLES: dict[str, str] = {}
 
+# The settings with a new name whose old name does not work anymore: the old variable of `deploy/.env`, the old value of the chart,
+# a value that would lose its effect, and the new name that the refusal must have. With the default value, an operator has to do
+# nothing: the .env of each old release has the old variable, and each run shows it.
+OLD_NAMES = [
+    (
+        "KYBERWARE_ALLOW_TENANT_SELF_SERVICE",
+        "control.config.allowTenantSelfService",
+        "true",
+        ("KYBERWARE_SINGLE_TENANT", "control.config.singleTenant"),
+    ),
+]
+
 # As the superuser of the server. One line for each row, with | between the values.
 PSQL = ("psql", "-d", "kyberware", "-v", "ON_ERROR_STOP=1", "-qAtF", "|", "-f", "-", "-U")
 
@@ -311,8 +323,15 @@ class Installation:
             process.wait()
         self._followers.clear()
 
+    def refuse_old_names(self, readme: Readme, check: Callable[..., bool]) -> None:
+        """An operator who does not read the changelog. The old name would lose its effect, so this version says what to do."""
+        for variable, name, value, (new_variable, new_name) in OLD_NAMES:
+            old, new = (name, new_name) if isinstance(self, Helm) else (variable, new_variable)
+            said = self.with_an_old_name(readme, old, value)
+            check(new in said, f"{old}={value} is refused, and the message has the new name {new}", said)
+
     # What a subclass has: install(release), upgrade(readme, release), go_back(readme, release), give_roles(readme, release),
-    # sql(query), inside(service, command, node), restart_control(), set_rotation_days(days),
+    # with_an_old_name(readme, name, value), sql(query), inside(service, command, node), restart_control(), set_rotation_days(days),
     # logs(service, since), pods(), restarts(), host_address(), keep_logs(), removal, remove().
 
 
@@ -656,6 +675,20 @@ class Compose(Installation):
                 ("**Verification:**", verify),
             ],
         )
+
+    def with_an_old_name(self, _: Readme, variable: str, value: str) -> str:
+        """What the control plane says when deploy/.env still has the old variable with this value. This is one more container, so
+        the services continue to run."""
+        file = self.deploy / ".env"
+        before = file.read_text(encoding="utf-8")
+        self.set_value(variable, value)
+        try:
+            self.command("timeout 90 docker compose run --rm --no-deps -T kyberware-control")
+        except CommandFailed as error:
+            return str(error)
+        finally:
+            file.write_text(before, encoding="utf-8", newline="\n")
+        return "the control plane ended without an error"
 
     def _take_compose_file(self, release: str) -> None:
         text = file_of(release, "deploy/docker-compose.yml")
@@ -1015,6 +1048,17 @@ class Helm(Installation):
                 ("**Verification:**", lambda step: self.verify(step, release)),
             ],
         )
+
+    def with_an_old_name(self, readme: Readme, name: str, value: str) -> str:
+        """What `helm upgrade` says when the values of the operator still have the old name with this value. The chart stops before
+        it changes the cluster."""
+        step = next(step for step in readme.steps("Upgrade a Helm Installation") if step.text.startswith("Run `helm upgrade`"))
+        line = self._chart(step.command("helm upgrade kyberware"), self.release)
+        try:
+            self.command(f"{line} --set {name}={value}")
+        except CommandFailed as error:
+            return str(error)
+        return "helm upgraded the installation"
 
     def go_back(self, readme: Readme, release: str) -> None:
         def find(step: Step) -> None:

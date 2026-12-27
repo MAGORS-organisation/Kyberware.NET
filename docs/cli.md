@@ -533,16 +533,16 @@ is in this order:
 1. the owners of the workspace that `KYBERWARE_INSTANCE_TENANT_ID` names (Helm `control.config.instanceTenantId`);
 2. otherwise the owners of the bootstrap workspace `default`, the one the bootstrap key belongs to, while
    `KYBERWARE_BOOTSTRAP_ENABLED` is on (the default);
-3. otherwise, with `KYBERWARE_ALLOW_TENANT_SELF_SERVICE=true` (Helm `control.config.allowTenantSelfService`), the
-   owners of the server's only workspace;
+3. otherwise, with `KYBERWARE_SINGLE_TENANT=true` (Helm `control.config.singleTenant`), the owners of the server's only
+   workspace;
 4. else nobody.
 
 The key must be an owner key with the scope `tenants:write` or with no scopes; with single sign-on, the owner role.
 
-`KYBERWARE_ALLOW_TENANT_SELF_SERVICE=true` is meant for a server with one workspace and makes no owner of another
-workspace an operator. While it is on and `KYBERWARE_INSTANCE_TENANT_ID` is not set, the server keeps to one
-workspace: once one exists, the bootstrap workspace included, `workspaces create` fails with exit 5 and "This server
-runs in self-service mode, which allows only one active workspace." A server with several workspaces names its
+`KYBERWARE_SINGLE_TENANT=true` is meant for a server with one workspace and makes no owner of another workspace an
+operator. While it is on and `KYBERWARE_INSTANCE_TENANT_ID` is not set, the server keeps to one workspace: once one
+exists, the bootstrap workspace included, `workspaces create` fails with exit 5 and "This server runs in
+single-workspace mode, which allows only one workspace (deleted ones aside)." A server with several workspaces names its
 operator with `KYBERWARE_INSTANCE_TENANT_ID`.
 
 ### `status` and `setup`

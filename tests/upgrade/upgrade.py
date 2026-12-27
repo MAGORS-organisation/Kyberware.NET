@@ -166,6 +166,8 @@ def upgrade(options: argparse.Namespace, installation: Installation, checks: Che
         elif not clients:
             print("   --    the CLI clients of both versions: not compared without --cli", flush=True)
         checks.group(data.logs)
+        if number == 0 and new == tree_version():
+            checks.group(functools.partial(installation.refuse_old_names, readme, checks))
         if number == 0 and isinstance(installation, Compose):
             first = data.tables, data.before
             installation.keep_backup()

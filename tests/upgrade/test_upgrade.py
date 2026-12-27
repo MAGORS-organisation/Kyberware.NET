@@ -675,6 +675,7 @@ class MoveTests(unittest.TestCase):
         for name in ("upgrade", "go_back", "give_roles", "restore"):
             setattr(on, name, lambda _, release, name=name: done.append(f"{name} {release}"))
         on.back_up, on.keep_backup = lambda _: done.append("back_up"), lambda: None  # type: ignore[method-assign]
+        on.refuse_old_names = lambda *_: done.append("old names")  # type: ignore[method-assign]
         checks = Checks()
         with (
             mock.patch("upgrade.Data") as data,
@@ -698,6 +699,12 @@ class MoveTests(unittest.TestCase):
             self.moves("1.0.0-a3"),
             ["install 1.0.0-a3", *three, "give_roles 1.0.0-b1", "check", "go_back 1.0.0-a3", "check"],
         )
+
+    def test_this_version_shows_one_time_that_it_refuses_the_old_names(self) -> None:
+        new = installation.tree_version()
+        moves = self.moves("1.0.0-a3", new)
+        self.assertEqual(moves[:5], ["install 1.0.0-a3", f"upgrade {new}", "check", "old names", "go_back 1.0.0-a3"])
+        self.assertEqual(moves.count("old names"), 1)
 
     def test_an_installation_that_has_three_roles_or_cannot_have_them_makes_three_moves(self) -> None:
         for old, new in (("1.0.0-b1", "1.0.0-b2"), ("1.0.0-a2", "1.0.0-a3")):
@@ -981,6 +988,35 @@ class ProcedureTests(unittest.TestCase):
                 self.assertNotIn("docker compose up -d", self.lines)
                 with mock.patch.dict(installation.REMOVED_VARIABLES, {lost: "a reason"}):
                     self.compose().upgrade(Readme(README), "1.0.0")
+
+    def test_an_old_name_is_refused_with_the_new_one(self) -> None:
+        """The installation itself does not change."""
+        refusal = "exit code 134\nUnhandled exception. … Use KYBERWARE_SINGLE_TENANT, or control.config.singleTenant with Helm."
+        for found, ran in (
+            (self.compose(), "timeout 90 docker compose run --rm --no-deps -T kyberware-control"),
+            (self.helm(), "--set control.config.allowTenantSelfService=true"),
+        ):
+            for says, good in ((refusal, True), ("exit code 124", False), (None, False)):
+                found.release = "9.9.9"
+                file, seen = self.work / "deploy/.env", []
+                before = file.read_text(encoding="utf-8")
+
+                def command(line: str, **_: object) -> str:
+                    seen.append((line, file.read_text(encoding="utf-8")))
+                    if says:
+                        raise installation.CommandFailed(says)
+                    return ""
+
+                found.command = command  # type: ignore[method-assign]
+                checks = Checks()
+                with self.subTest(way=type(found).__name__, says=says), mock.patch("data.print", create=True):
+                    found.refuse_old_names(Readme(README), checks)
+                    self.assertEqual([result[1] for result in checks.results], [good])
+                    self.assertEqual(len(seen), 1)
+                    self.assertTrue(seen[0][0].endswith(ran))
+                    if isinstance(found, installation.Compose):
+                        self.assertIn("\nKYBERWARE_ALLOW_TENANT_SELF_SERVICE=true\n", seen[0][1])
+                    self.assertEqual(file.read_text(encoding="utf-8"), before)
 
     def test_the_variables_of_a_compose_file(self) -> None:
         text = """

@@ -217,6 +217,28 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
     }
 
     [RequiresDockerFact]
+    public async Task InSingleTenantMode_TheOnlyTenantAdministersTheInstance_AndASecondOneIsRefused()
+    {
+        Fixture fixture = await SeedAsync(
+            "single-tenant", asOperator: false, settings => settings["Kyberware:Control:SingleTenant"] = "true");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage list = await fixture.Key.GetAsync(client, "/api/v1/tenants", Ct);
+        using HttpResponseMessage second = await fixture.Key.PostRawAsync(
+            client, "/api/v1/tenants", """{"slug": "second-tenant", "name": "Second"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.OK, list.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, second.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await second.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.SingleTenantLimit, problem.RootElement.GetProperty("type").GetString());
+
+        // As soon as there are two tenants, the setting makes nobody the operator.
+        _ = await TestSeed.TenantAsync(Database, "single-tenant-other", cancellationToken: Ct);
+        using HttpResponseMessage refused = await fixture.Key.GetAsync(client, "/api/v1/tenants", Ct);
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+    }
+
+    [RequiresDockerFact]
     public async Task Create_ATenant_Is201_NormalisesTheSlug_AndRefusesADuplicate()
     {
         Fixture fixture = await SeedAsync("tenants-create", asOperator: true);

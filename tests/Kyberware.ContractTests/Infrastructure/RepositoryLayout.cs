@@ -19,21 +19,15 @@ public static class RepositoryLayout
     public static string ContractsDirectory { get; } =
         Path.Combine(Root, "tests", "Kyberware.ContractTests", "Contracts");
 
+    /// <summary>Reads a file of the checkout.</summary>
+    /// <param name="path">The path below <see cref="Root"/>, with <c>/</c> between its parts.</param>
+    /// <returns>The file's text with line endings normalized to <c>\n</c>.</returns>
+    public static string Read(string path) => File.ReadAllText(Path.Combine(Root, path)).ReplaceLineEndings("\n");
+
     /// <summary>Reads a committed contract file.</summary>
     /// <param name="fileName">File name inside <see cref="ContractsDirectory"/>.</param>
     /// <returns>The file's text with line endings normalized to <c>\n</c>.</returns>
-    public static string ReadContract(string fileName) =>
-        File.ReadAllText(Path.Combine(ContractsDirectory, fileName))
-            .Replace("\r\n", "\n", StringComparison.Ordinal);
-
-    /// <summary>Overwrites a committed contract file.</summary>
-    /// <param name="fileName">File name inside <see cref="ContractsDirectory"/>.</param>
-    /// <param name="content">The new content, already normalized.</param>
-    public static void WriteContract(string fileName, string content)
-    {
-        Directory.CreateDirectory(ContractsDirectory);
-        File.WriteAllText(Path.Combine(ContractsDirectory, fileName), content);
-    }
+    public static string ReadContract(string fileName) => Read("tests/Kyberware.ContractTests/Contracts/" + fileName);
 
     private static string FindRoot()
     {

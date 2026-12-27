@@ -514,13 +514,14 @@ control:
     # is reached over plain http inside the cluster.
     publicScheme: https
     # Kyberware:Control:InstanceTenantId — the tenant whose owners operate this instance (multi-tenant
-    # deployments). Leave empty and set allowTenantSelfService=true for a single-organisation
-    # deployment. With neither set, only owners of the bootstrap tenant (Kyberware:Bootstrap:DefaultTenantSlug,
+    # deployments). If the installation has only one tenant, leave this empty and set singleTenant=true
+    # (Kyberware:Control:SingleTenant): the owners of this tenant operate the instance, and a second tenant
+    # is refused. With neither set, only owners of the bootstrap tenant (Kyberware:Bootstrap:DefaultTenantSlug,
     # "default") may manage tenants; nobody may if Kyberware:Bootstrap:Enabled is off or the bootstrap
     # never provisioned that tenant.
     # An owner can always change the name and the consent mode of its own tenant, without either setting.
     instanceTenantId: ""
-    allowTenantSelfService: false
+    singleTenant: false
     # Kyberware:Control:RequireDomainOwnershipVerification — require DNS TXT ownership verification
     # before activating new domains. Set true on multi-tenant deployments.
     requireDomainOwnershipVerification: false

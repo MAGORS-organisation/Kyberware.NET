@@ -140,7 +140,7 @@ public sealed class BotVerifier : IBotVerifier
         CancellationToken ct)
     {
         using var deadline = new CancellationTokenSource(
-            TimeSpan.FromMilliseconds(_options.VerificationTimeoutMs),
+            TimeSpan.FromMilliseconds(_options.VerificationTimeoutMilliseconds),
             _timeProvider);
 
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);

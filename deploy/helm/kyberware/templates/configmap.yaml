@@ -65,7 +65,10 @@ data:
   # ---- Kyberware:Control ----
   {{- include "kyberware.env" (dict "key" "Kyberware:Control:PublicScheme" "value" .Values.control.config.publicScheme) }}
   {{- include "kyberware.env" (dict "key" "Kyberware:Control:InstanceTenantId" "value" .Values.control.config.instanceTenantId) }}
-  {{- include "kyberware.env" (dict "key" "Kyberware:Control:AllowTenantSelfService" "value" .Values.control.config.allowTenantSelfService) }}
+  {{- if and .Values.control.config.allowTenantSelfService (not .Values.control.config.singleTenant) }}
+  {{- fail "control.config.allowTenantSelfService has a new name since 1.0.0-b1: control.config.singleTenant. Set the new name to true and remove the old one." }}
+  {{- end }}
+  {{- include "kyberware.env" (dict "key" "Kyberware:Control:SingleTenant" "value" .Values.control.config.singleTenant) }}
   {{- include "kyberware.env" (dict "key" "Kyberware:Control:RequireDomainOwnershipVerification" "value" .Values.control.config.requireDomainOwnershipVerification) }}
   # ---- Kyberware:Crypto (webhook signing keys) ----
   {{- include "kyberware.env" (dict "key" "Kyberware:Crypto:KeyRotationDays" "value" .Values.control.config.keyRotationDays) }}

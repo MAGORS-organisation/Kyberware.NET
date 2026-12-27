@@ -202,7 +202,7 @@
           "anyOf": [ { "const": "" }, { "minLength": 16 } ]
         },
         "bootstrapOwnerKey": {
-          "description": "The first owner API key (Kyberware:Bootstrap:InitialApiKey), used once on an empty database: the key name ('kyberware' unless Kyberware:Crypto:ApiKeyPrefix says otherwise), '_', 8 characters from A-Z a-z 0-9, '_', 43 more. Empty when existingSecret holds it or provisioning is not wanted.",
+          "description": "The first owner API key (Kyberware:Bootstrap:InitialApiKey), used once on an empty database: 'kyberware', '_', 8 characters from A-Z a-z 0-9, '_', 43 more. Empty when existingSecret holds it or provisioning is not wanted.",
           "type": "string",
           "pattern": "^$|^[A-Za-z0-9]+_[A-Za-z0-9]{8}_[A-Za-z0-9]{43}$"
         },
@@ -390,7 +390,11 @@
           "properties": {
             "publicScheme": { "type": "string", "enum": ["https", "http"] },
             "instanceTenantId": { "type": "string" },
-            "allowTenantSelfService": { "type": "boolean" },
+            "singleTenant": { "type": "boolean" },
+            "allowTenantSelfService": {
+              "description": "The old name of singleTenant. The chart refuses the value true, unless singleTenant is true too.",
+              "type": "boolean"
+            },
             "requireDomainOwnershipVerification": { "type": "boolean" },
             "keyRotationDays": { "type": "integer", "minimum": 1, "maximum": 3650 },
             "keyOverlapDays": { "type": "integer", "minimum": 1, "maximum": 365 },
