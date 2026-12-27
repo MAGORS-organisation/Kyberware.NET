@@ -76,9 +76,10 @@ ingress:
   enabled: false
 
 networkPolicy:
-  # kind's default CNI does not enforce NetworkPolicy, so these objects would be decoration; the
-  # day it does, the edge policy admits only ingress-nginx and a port-forward would be denied.
-  # They are rendered and validated by the job above.
+  # The network of kind enforces these policies, and the edge policy admits only the Ingress
+  # controller, which this cluster does not have. The job above renders and validates them, and
+  # tests/upgrade/upgrade.py installs the chart with them, behind a proxy in the place of the
+  # Ingress controller.
   enabled: false
 
 migrate:
