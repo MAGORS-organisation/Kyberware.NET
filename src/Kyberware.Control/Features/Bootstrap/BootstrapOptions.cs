@@ -38,7 +38,8 @@ public sealed class BootstrapOptions
 
     /// <summary>
     /// Optional local file path where the generated bootstrap API key will be written.
-    /// Useful for local developer automation and Docker startup scripts.
+    /// Useful for local developer automation and Docker startup scripts. The replicas can share the file,
+    /// because only one of them at a time creates the first tenant.
     /// </summary>
     public string? ExportKeyPath { get; set; }
 

@@ -530,7 +530,33 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   edge node needed about 600 MB of memory, and now it needs about 180 MB. The slowest 5 % of the visits took
   more than 4 ms, and now they take about 1 ms.
 
-<!-- bootstrap -->
+- **Helm, new installation with the bundled PostgreSQL (`postgresql.enabled=true`)** (#67): the control plane and the
+  edge nodes start before the migration job. They now work without a restart after the job has ended.
+  - **Control plane (`kyberware-control`):** it creates the first tenant and its bootstrap owner key by itself, within
+    about 30 seconds after the job has ended. Before, it wrote one error and gave up. Nobody could sign in until
+    somebody restarted it.
+  - **Edge node (`kyberware-edge`):** it serves the short links also when it got a request before the job had ended.
+    Before, such an edge node answered `503` for each short link until its next start, also after a restart of the
+    control plane.
+- **Control plane (`kyberware-control`), start while PostgreSQL does not answer:**
+  - The control plane tries again until PostgreSQL answers. Before, it gave up after about 30 seconds. It then did not
+    know the instance operator until the next start, unless `KYBERWARE_INSTANCE_TENANT_ID` names it, and the owners of
+    the tenant `default` could not manage the tenants.
+  - The first run of each background worker waits until PostgreSQL answers and the tables exist. Before, the worker
+    skipped this run, and the next one came only after its interval, for example 6 hours later for the refresh of the
+    GeoIP database.
+  - On a new database, the control plane computes the statistics and deletes old events without a restart. Before, both
+    failed until its next start, and some reports answered `500`.
+  - A server that accepts connections and then does not answer, for example PgBouncer without PostgreSQL, no longer stops
+    the control plane. Before, this was possible when the connection string had a `Timeout` shorter than
+    `Kyberware:Workers:LockTimeoutSeconds` (10 seconds by default).
+  - While the control plane waits, its log gives the reason once, and then every 5 minutes. You do not have to
+    restart it. Only a change of the configuration needs a new start, for example a new value of
+    `secrets.bootstrapOwnerKey` or `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`.
+- **Control plane (`kyberware-control`), generated bootstrap owner key (`Kyberware:Bootstrap:ExportKeyPath`):** when the
+  connection to PostgreSQL breaks while the control plane stores the first tenant, it keeps the file with the key.
+  Before, it could delete the only copy of the key. This was also possible when two replicas had the same file and
+  started at the same time. Now they can share the file.
 
 - **Android SDK:** when the user withdraws the attribution consent, the SDK now deletes the stored match and the install
   referrer. Before, it kept both, and `resolve()` continued to give the match.

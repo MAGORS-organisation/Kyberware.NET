@@ -1,5 +1,7 @@
 using System.Text;
 
+using Kyberware.Control.Infrastructure;
+
 using Microsoft.Extensions.Logging;
 
 using Npgsql;
@@ -77,6 +79,32 @@ public sealed partial class PostgresLeaderLock
         return unchecked((long)hash);
     }
 
+    /// <summary>Whether a pass can work: PostgreSQL answers, and the migration has created the tables.</summary>
+    /// <param name="timeout">Upper bound on opening the connection and getting the answer.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns><see langword="false"/> also when the answer does not come in time.</returns>
+    internal async Task<bool> DatabaseIsReadyAsync(TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        using CancellationTokenSource bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        bounded.CancelAfter(timeout);
+
+        try
+        {
+            await using NpgsqlCommand command = _dataSource.CreateCommand(DatabaseWait.Question);
+            _ = await command.ExecuteNonQueryAsync(bounded.Token);
+
+            return true;
+        }
+        catch (Exception exception) when (IsUnavailable(exception))
+        {
+            return false;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
     /// <summary>
     /// Tries to become the leader for one pass.
     /// </summary>
@@ -123,7 +151,7 @@ public sealed partial class PostgresLeaderLock
 
             return lease;
         }
-        catch (NpgsqlException exception)
+        catch (Exception exception) when (IsUnavailable(exception))
         {
             // Not the leader. A database that cannot be reached is exactly the situation in which
             // running the job anyway would be wrong, so the failure is counted and the pass skipped.
@@ -143,6 +171,13 @@ public sealed partial class PostgresLeaderLock
             }
         }
     }
+
+    /// <summary>Whether PostgreSQL did not answer, or refused.</summary>
+    /// <remarks>
+    /// While the first connection of a pool reads the types of the database, Npgsql lets the other ones wait. When their time
+    /// is over, they end with a plain <see cref="TimeoutException"/>. Out of a worker, it would stop the host.
+    /// </remarks>
+    private static bool IsUnavailable(Exception exception) => exception is NpgsqlException or TimeoutException;
 
     [LoggerMessage(
         EventId = 5601,

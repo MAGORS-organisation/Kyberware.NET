@@ -21,6 +21,10 @@ namespace Kyberware.Control.Features.Health;
 /// It gates readiness, never liveness. A database blip must stop traffic being routed here; it must
 /// not restart the process, which would achieve nothing and would lose the connection pool.
 /// </para>
+/// <para>
+/// It does not look at the tables. With the bundled PostgreSQL of the Helm chart, <c>helm install --wait</c>
+/// starts the migration only when the control plane is ready, so a check of the tables would wait forever.
+/// </para>
 /// </remarks>
 public sealed class DatabaseHealthCheck : IHealthCheck
 {
