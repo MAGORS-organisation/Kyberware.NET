@@ -56,16 +56,38 @@ public sealed class AppRepository
         return app;
     }
 
-    /// <summary>Saves changes made to a tracked application.</summary>
-    /// <param name="app">The application to update.</param>
+    /// <summary>Changes an application of the tenant in scope, as it is stored at this moment.</summary>
+    /// <param name="id">The application identifier.</param>
+    /// <param name="change">Changes the application. It runs again when the transaction is repeated.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The number of rows written.</returns>
-    public async Task<int> UpdateAsync(App app, CancellationToken cancellationToken)
+    /// <returns>The changed application, or <see langword="null"/> when it does not exist.</returns>
+    /// <remarks>
+    /// The row stays locked until the end of the transaction, so two changes of different members are both stored. New
+    /// installations and keys of the application refer to this row and do not wait: a <c>FOR NO KEY UPDATE</c> lock lets
+    /// them pass.
+    /// </remarks>
+    public Task<App?> ChangeAsync(Guid id, Action<App> change, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(app);
+        ArgumentNullException.ThrowIfNull(change);
 
-        _db.Apps.Update(app);
-        return await _db.SaveChangesAsync(cancellationToken);
+        return _db.InTransactionAsync(
+            async token =>
+            {
+                App? app = await _db.Apps
+                    .FromSql($"SELECT * FROM apps WHERE tenant_id = {_db.TenantFilterValue} AND id = {id} FOR NO KEY UPDATE")
+                    .FirstOrDefaultAsync(token);
+
+                if (app is null)
+                {
+                    return null;
+                }
+
+                change(app);
+                await _db.SaveChangesAsync(token);
+
+                return app;
+            },
+            cancellationToken);
     }
 
     /// <summary>Removes an application of the tenant in scope.</summary>

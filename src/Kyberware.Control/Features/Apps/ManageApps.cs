@@ -225,17 +225,8 @@ public static class ManageApps
         }
 
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
-
-        if (request.CertFingerprints.IsGiven)
-        {
-            app.CertFingerprints = NormalizeFingerprints(request.CertFingerprints.Value ?? [], errors);
-        }
-
-        if (request.PlaySigningFingerprints.IsGiven)
-        {
-            app.PlaySigningFingerprints =
-                NormalizeFingerprints(request.PlaySigningFingerprints.Value ?? [], errors);
-        }
+        List<string> fingerprints = NormalizeFingerprints(request.CertFingerprints.Value ?? [], errors);
+        List<string> playSigningFingerprints = NormalizeFingerprints(request.PlaySigningFingerprints.Value ?? [], errors);
 
         if (request.TeamId.IsGiven
             && string.IsNullOrWhiteSpace(request.TeamId.Value)
@@ -256,32 +247,47 @@ public static class ManageApps
             return KyberwareProblem.Validation(errors, "The application cannot be changed as described.");
         }
 
-        app.TeamId = Trim(request.TeamId.Or(app.TeamId));
-        app.StoreId = Trim(request.StoreId.Or(app.StoreId));
-        app.StoreUrl = Trim(request.StoreUrl.Or(app.StoreUrl));
-        app.CustomScheme = Trim(request.CustomScheme.Or(app.CustomScheme))?.ToLowerInvariant();
-        app.AppClipBundleId = Trim(request.AppClipBundleId.Or(app.AppClipBundleId));
+        IReadOnlyList<Guid> previouslyAttached = [];
+        IReadOnlyList<Guid> attached = [];
 
-        (IReadOnlyList<Guid> previouslyAttached, IReadOnlyList<Guid> attached) = await audit.RecordAsync(
+        app = await audit.RecordAsync(
             async token =>
             {
-                await apps.UpdateAsync(app, token);
+                AppEntity? changed = await apps.ChangeAsync(id, Apply, token);
 
                 // Read before the replacement: a host the application is being detached from has to
                 // drop its cached association file too, or it keeps advertising the app until the
                 // entry expires.
-                IReadOnlyList<Guid> before = await pairings.ForAppAsync(app.Id, token);
+                previouslyAttached = await pairings.ForAppAsync(id, token);
+                attached = changed is not null && request.DomainIds.IsGiven
+                    ? await pairings.ReplaceAsync(id, request.DomainIds.Value ?? [], token)
+                    : previouslyAttached;
 
-                return (before, request.DomainIds.IsGiven
-                    ? await pairings.ReplaceAsync(app.Id, request.DomainIds.Value ?? [], token)
-                    : before);
+                return changed;
             },
-            _ => Describe(caller, AuditActions.AppUpdated, app),
+            changed => changed is null ? null : Describe(caller, AuditActions.AppUpdated, changed),
             cancellationToken);
+
+        if (app is null)
+        {
+            return KyberwareProblem.NotFound("There is no application with that identifier.");
+        }
 
         await InvalidatePairedHostsAsync(pairings, cache, [.. attached.Union(previouslyAttached)]);
 
         return TypedResults.Ok(Project(app, attached, PlaySigningWarnings(app)));
+
+        void Apply(AppEntity stored)
+        {
+            stored.TeamId = Trim(request.TeamId.Or(stored.TeamId));
+            stored.CertFingerprints = request.CertFingerprints.IsGiven ? fingerprints : stored.CertFingerprints;
+            stored.PlaySigningFingerprints =
+                request.PlaySigningFingerprints.IsGiven ? playSigningFingerprints : stored.PlaySigningFingerprints;
+            stored.StoreId = Trim(request.StoreId.Or(stored.StoreId));
+            stored.StoreUrl = Trim(request.StoreUrl.Or(stored.StoreUrl));
+            stored.CustomScheme = Trim(request.CustomScheme.Or(stored.CustomScheme))?.ToLowerInvariant();
+            stored.AppClipBundleId = Trim(request.AppClipBundleId.Or(stored.AppClipBundleId));
+        }
     }
 
     /// <summary>Removes an application.</summary>

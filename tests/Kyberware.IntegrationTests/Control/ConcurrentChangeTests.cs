@@ -363,6 +363,29 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task TwoChangesOfAnApplication_AreBothStored()
+    {
+        Fixture fixture = await SeedAsync("race-app");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid app = await TestSeed.AppAsync(Database, fixture.TenantId, domainId: null, "android", "com.example.raced", cancellationToken: Ct);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => ChangeAsync("""{"store_id": "first"}"""),
+            () => ChangeAsync("""{"custom_scheme": "second"}"""));
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.OK], answers);
+        Assert.Equal(
+            "first second",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT concat_ws(' ', store_id, custom_scheme) FROM apps", cancellationToken: Ct));
+
+        Task<HttpResponseMessage> ChangeAsync(string body) =>
+            fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + app.ToString(), body, Ct);
+    }
+
+    [RequiresDockerFact]
     public async Task TwoWebhooksRegisteredAtTheSameMoment_KeepTheLimit()
     {
         Fixture fixture = await SeedAsync(
