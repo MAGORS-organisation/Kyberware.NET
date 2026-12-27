@@ -83,8 +83,11 @@ public static class AttributionEndpointExtensions
                 + "(Kyberware:RateLimits:ResolvePerNetworkPerMinute, 0 = off). The network limit "
                 + "applies only to public caller addresses. A server that relays SDK calls from one "
                 + "address shares that budget across all its users and has to raise or switch off the "
-                + "limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing "
-                + "is read or stored, and the answer is matched=false with a non-zero expires_in.")
+                + "limit. Either refusal is a 429 with Retry-After. Only a request with the attribution "
+                + "consent gets a match, and only under the consent mode full of the tenant and of the domain "
+                + "of the link. Each other request gets matched=false. If a match is stored, it stays "
+                + "stored, and expires_in is not zero. Under the consent mode off, nothing is read or "
+                + "stored, and the answer is matched=false with a non-zero expires_in.")
             .Accepts<ResolveRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)

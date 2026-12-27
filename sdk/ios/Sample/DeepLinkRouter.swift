@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import KyberwareSDK
 
@@ -27,6 +28,10 @@ final class DeepLinkRouter: ObservableObject {
 
     /// Slugs and identifiers: letters, digits, `-` and `_`, 1 to 64 characters.
     private static let token = try! NSRegularExpression(pattern: "^[A-Za-z0-9_-]{1,64}$")
+
+    /// The note that the app acted on the match of this installation. It has no click identifier, so it can stay after the
+    /// user withdraws the consent. An app that uses `UserDefaults` declares it in its privacy manifest.
+    private static let matchHandledKey = "kyberware_match_handled"
 
     /// Hosts the sample application trusts for incoming Universal Links.
     private static let allowedHosts: [String] = ["link.example.com"]
@@ -78,14 +83,16 @@ final class DeepLinkRouter: ObservableObject {
     }
 
     /// The once-per-installation resolve. Safe to call on every launch: after the first one the
-    /// SDK answers from its persisted state without a request. That stored answer comes back on
-    /// every launch, so a match is routed only when it was not already stored.
+    /// SDK answers from its persisted state without a request. A match comes back on every launch,
+    /// and also after the user withdraws the consent and agrees again, so the app keeps a note.
     func resolveDeferredLinkIfNeeded() async {
         guard let kyberware = try? Kyberware.shared else { return }
+        // An earlier start acted on a match that is stored already. With an SDK before 1.0.0-b1, it left no note.
+        let isStored = kyberware.deferredLink?.matched == true
         do {
-            let delivered = kyberware.deferredLink?.matched == true
             let link = try await kyberware.resolve()
-            if delivered {
+            if link.matched, isStored || UserDefaults.standard.bool(forKey: Self.matchHandledKey) {
+                UserDefaults.standard.set(true, forKey: Self.matchHandledKey)
                 resolveSummary = "matched=\(link.matched) type=\(link.matchType.rawValue) (already routed)"
             } else {
                 apply(link)
@@ -114,6 +121,7 @@ final class DeepLinkRouter: ObservableObject {
     private func apply(_ link: DeferredLink) {
         resolveSummary = "matched=\(link.matched) type=\(link.matchType.rawValue) confidence=\(link.confidence)"
         guard link.matched, let path = link.deeplinkPath else { return }
+        UserDefaults.standard.set(true, forKey: Self.matchHandledKey)
         if link.isDeterministic {
             route(path: path)
         } else if link.isProbabilisticHint, let slug = Self.promoSlug(in: path) {
