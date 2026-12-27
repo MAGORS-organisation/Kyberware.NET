@@ -6614,8 +6614,7 @@
       ],
       "required": [
         "consent_mode",
-        "decision",
-        "matched_rule_id"
+        "decision"
       ],
       "properties": {
         "ab_bucket": {
@@ -6649,6 +6648,7 @@
         },
         "matched_rule_id": {
           "type": [
+            "null",
             "string"
           ]
         },
@@ -6663,9 +6663,7 @@
             "array"
           ],
           "items": {
-            "type": [
-              "string"
-            ]
+            "$ref": "#/components/schemas/SimulationStep"
           }
         },
         "url": {
@@ -6673,6 +6671,46 @@
             "null",
             "string"
           ]
+        }
+      }
+    },
+    "SimulationStep": {
+      "type": [
+        "object"
+      ],
+      "required": [
+        "reason",
+        "result",
+        "rule_id",
+        "rule_number"
+      ],
+      "properties": {
+        "detail": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string"
+          ]
+        },
+        "result": {
+          "type": [
+            "string"
+          ]
+        },
+        "rule_id": {
+          "type": [
+            "string"
+          ]
+        },
+        "rule_number": {
+          "type": [
+            "integer"
+          ],
+          "format": "int32"
         }
       }
     },

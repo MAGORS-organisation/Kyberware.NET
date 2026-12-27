@@ -1,5 +1,4 @@
-using System.Globalization;
-using System.Text.RegularExpressions;
+using System.Text.Json;
 using Kyberware.Control.Features.Links;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Contracts;
@@ -15,9 +14,9 @@ namespace Kyberware.UnitTests.Control;
 /// rule's values, did not cut the rule's language at a subtag and cut the client's only at <c>-</c>; for
 /// values such as <c>" SK"</c>, <c>sk-SK</c> or <c>sk_SK</c> its trace said one rule matched while the
 /// engine picked another. Each case below runs the simulator's own steps (instant, client, engine,
-/// trace) and reads the trace with the patterns the CLI parses it with.
+/// trace) and compares the trace with the decision.
 /// </summary>
-public sealed partial class SimulateLinkTraceTests
+public sealed class SimulateLinkTraceTests
 {
     /// <summary>The click identifier the simulator uses when the caller supplies none.</summary>
     private const string DefaultClickId = "simulation";
@@ -117,9 +116,14 @@ public sealed partial class SimulateLinkTraceTests
             TestClients.ClickIdWithBucket(80)),
         new(
             "rule-without-an-action",
-            [new RoutingRule { Id = "broken", When = null, Then = null! }, Fallback()],
+            [Broken(), Fallback()],
             new SimulateRequest(),
             "fallback"),
+        new(
+            "rule-without-an-action-after-the-one-that-matched",
+            [Rule("catch-all", new RuleCondition()), Broken(), Fallback()],
+            new SimulateRequest(),
+            "catch-all"),
         new(
             "empty-condition",
             [Rule("catch-all", new RuleCondition()), Fallback()],
@@ -208,73 +212,89 @@ public sealed partial class SimulateLinkTraceTests
 
         Assert.Equal(expectMatch ? "scoped" : "fallback", simulation.Decision.MatchedRuleId);
         AssertTraceAgreesWithDecision(rules, simulation);
-        Assert.Equal(2, simulation.Trace.Count);
+        Assert.Equal(
+            expectMatch
+                ? [("matched", "conditions_met"), ("not_evaluated", "earlier_rule_matched")]
+                : [("not_matched", field), ("matched", "default_rule")],
+            simulation.Trace.Select(step => (step.Result, step.Reason)));
+        Assert.Equal([!expectMatch, false], simulation.Trace.Select(step => step.Detail is not null));
+    }
 
-        if (expectMatch)
+    /// <summary>A program decides by the reason. The detail is for a person, so it names the client and the rule.</summary>
+    [Fact]
+    public void Trace_ARuleThatLost_NamesTheMemberOfItsCondition_AndSaysWhy()
+    {
+        VersionPredicate atLeast17 = new() { Gte = "17" };
+        (RuleCondition When, SimulateRequest Client, string Reason, string Detail)[] cases =
+        [
+            (new() { Platform = ["ios"] }, new() { Platform = "android" },
+                "platform", "The client is android and the rule requires ios."),
+            (new() { Country = [" SK", "CZ"] }, new() { Country = "de" },
+                "country", "The country of the client is DE and the rule requires SK, CZ."),
+            (new() { Country = ["SK"] }, new(),
+                "country", "The country of the client is unknown and the rule requires SK."),
+            (new() { Region = ["", "  "] }, new() { Region = "BA" },
+                "region", "The region of the client is BA and the rule requires \"\"."),
+            (new() { Language = ["", " de ", "cs"] }, new() { Language = "sk-SK" },
+                "language", "The language of the client is sk-sk and the rule requires de, cs."),
+            (new() { Channel = ["in_app_ig"] }, new() { Channel = "browser" },
+                "channel", "The channel of the client is browser and the rule requires in_app_ig."),
+            (new() { OsVersion = atLeast17 }, new() { OsVersion = "16.4.1" },
+                "os_version", "The operating system version of the client is 16.4.1. The rule requires a different one."),
+            (new() { AppVersion = atLeast17 }, new(),
+                "app_version", "The app version of the client is unknown. The rule requires a different one."),
+            (new() { TimeWindow = new() { From = TestClients.Now.AddDays(1) } }, new(),
+                "time_window", "The time 2026-03-14T12:30:00.0000000+00:00 is outside the time window of the rule."),
+            (new() { Ab = [new() { Variant = "a", Percent = 30 }] }, new(),
+                "ab", "The A/B bucket 80 is outside the share of the rule."),
+
+            // The engine stops at the first member that fails.
+            (new() { Country = ["CZ"], Platform = ["android"] }, new() { Platform = "ios", Country = "SK" },
+                "platform", "The client is ios and the rule requires android."),
+        ];
+
+        foreach ((RuleCondition when, SimulateRequest client, string reason, string detail) in cases)
         {
-            Assert.Equal("Rule 1 \"scoped\" matched: every condition held.", simulation.Trace[0]);
+            Simulation simulation = Simulate([Rule("scoped", when), Fallback()], client, TestClients.ClickIdWithBucket(80));
+
             Assert.Equal(
-                "Rule 2 \"fallback\" was not evaluated because rule 1 had already matched.",
-                simulation.Trace[1]);
-        }
-        else
-        {
-            Assert.StartsWith("Rule 1 \"scoped\" did not match: ", simulation.Trace[0], StringComparison.Ordinal);
-            Assert.Equal("Rule 2 \"fallback\" is the default rule, so it matches every client.", simulation.Trace[1]);
+                new SimulationStep { RuleNumber = 1, RuleId = "scoped", Result = "not_matched", Reason = reason, Detail = detail },
+                simulation.Trace[0]);
         }
     }
 
     [Fact]
-    public void Trace_LanguageMismatch_ListsTheRuleValuesAsTheEngineReadsThem()
+    public void EachMemberOfACondition_IsAReason()
     {
-        Simulation simulation = Simulate(
-            [Rule("scoped", new RuleCondition { Language = ["", " de ", "cs"] }), Fallback()],
-            new SimulateRequest { Language = "sk-SK" });
+        // The engine names its fields in an enumeration of its own. A client looks for the reason in the rule.
+        IEnumerable<string> members =
+            typeof(RuleCondition).GetProperties().Select(property => JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name));
+        IEnumerable<string> reasons =
+            Enum.GetValues<RuleConditionField>().Where(field => field != RuleConditionField.None).Select(SimulationReasons.From);
 
-        Assert.Equal(
-            "Rule 1 \"scoped\" did not match: the client language is sk-sk and the rule requires de, cs.",
-            simulation.Trace[0]);
+        Assert.Equal(members.Order(StringComparer.Ordinal), reasons.Order(StringComparer.Ordinal));
     }
 
     [Fact]
-    public void Trace_OnlyBlankValues_SaysTheRuleRequiresAnEmptyValue()
+    public void Trace_RulesWithoutAnAction_AreNamed()
     {
-        Simulation simulation = Simulate(
-            [Rule("scoped", new RuleCondition { Region = ["", "  "] }), Fallback()],
-            new SimulateRequest { Region = "BA" });
+        // Only somebody who writes into the database can make such a rule.
+        Simulation simulation = Simulate([Broken(), null!, Fallback(), Broken()], new SimulateRequest());
 
         Assert.Equal(
-            "Rule 1 \"scoped\" did not match: the client region is BA and the rule requires \"\".",
-            simulation.Trace[0]);
+            [
+                new SimulationStep { RuleNumber = 1, RuleId = "broken", Result = "not_matched", Reason = "no_action" },
+                new SimulationStep { RuleNumber = 2, RuleId = "", Result = "not_matched", Reason = "no_action" },
+                new SimulationStep { RuleNumber = 3, RuleId = "fallback", Result = "matched", Reason = "default_rule" },
+                new SimulationStep { RuleNumber = 4, RuleId = "broken", Result = "not_evaluated", Reason = "earlier_rule_matched" },
+            ],
+            simulation.Trace);
     }
 
     [Fact]
-    public void Trace_ClientWithoutTheValue_SaysUnknown()
+    public void Trace_AbSplit_HasNoStepOfItsOwn()
     {
-        Simulation simulation = Simulate(
-            [Rule("scoped", new RuleCondition { Country = [" SK"] }), Fallback()],
-            new SimulateRequest());
-
-        Assert.Equal(
-            "Rule 1 \"scoped\" did not match: the client is in unknown and the rule requires SK.",
-            simulation.Trace[0]);
-    }
-
-    [Fact]
-    public void Trace_SeveralFieldsFail_ReportsTheFirstOneTheEngineChecks()
-    {
-        Simulation simulation = Simulate(
-            [Rule("scoped", new RuleCondition { Country = ["CZ"], Platform = ["android"] }), Fallback()],
-            new SimulateRequest { Platform = "ios", Country = "SK" });
-
-        Assert.Equal(
-            "Rule 1 \"scoped\" did not match: the client is ios and the rule requires android.",
-            simulation.Trace[0]);
-    }
-
-    [Fact]
-    public void Trace_AbSplit_NamesTheVariantTheEngineSelected()
-    {
+        // ab_bucket and ab_variant of the answer say it.
         RoutingRule[] rules =
         [
             Rule(
@@ -289,13 +309,6 @@ public sealed partial class SimulateLinkTraceTests
         Simulation simulation = Simulate(rules, new SimulateRequest(), TestClients.ClickIdWithBucket(70));
 
         Assert.Equal("b", simulation.Decision.AbVariant);
-        Assert.Equal(
-            [
-                "Rule 1 \"split\" matched: every condition held.",
-                "A/B variant \"b\" was selected for bucket 70.",
-                "Rule 2 \"fallback\" was not evaluated because rule 1 had already matched.",
-            ],
-            simulation.Trace);
         AssertTraceAgreesWithDecision(rules, simulation);
     }
 
@@ -326,88 +339,51 @@ public sealed partial class SimulateLinkTraceTests
         DateTimeOffset at = SimulateLink.EvaluationInstant(request.At, clock);
         ClientContext client = SimulateLink.BuildClient(request, classifier: null, at);
         RoutingDecision decision = new RoutingEngine(clock).Evaluate(rules, client, TestClients.FullConsent, clickId);
-        List<string> trace = SimulateLink.BuildTrace(rules, client, at, clickId, decision, SimulationVocabulary.English);
 
-        return new Simulation(decision, trace);
+        return new Simulation(decision, SimulateLink.BuildTrace(rules, client, at, clickId, SimulationVocabulary.English));
     }
 
     /// <summary>
-    /// Reads the trace as the CLI does: the rule number on the one "matched" or "default rule" line must be
-    /// the position of <c>matched_rule_id</c> (no such line when it is empty), and the A/B line must name
-    /// the engine's variant.
+    /// The trace has one step for each rule, in their order. The step that matched is the rule of <c>matched_rule_id</c>, and
+    /// only the steps after it were not evaluated.
     /// </summary>
-    private static void AssertTraceAgreesWithDecision(IReadOnlyList<RoutingRule> rules, Simulation simulation)
+    private static void AssertTraceAgreesWithDecision(RoutingRule[] rules, Simulation simulation)
     {
-        List<int> matchedRows = [];
-        List<string> variants = [];
-
-        foreach (string line in simulation.Trace)
-        {
-            Match matched = MatchedLine().Match(line);
-            Match byDefault = DefaultLine().Match(line);
-            Match variant = VariantLine().Match(line);
-
-            if (matched.Success)
-            {
-                matchedRows.Add(int.Parse(matched.Groups[1].Value, CultureInfo.InvariantCulture));
-            }
-            else if (byDefault.Success)
-            {
-                matchedRows.Add(int.Parse(byDefault.Groups[1].Value, CultureInfo.InvariantCulture));
-            }
-            else if (variant.Success)
-            {
-                variants.Add(variant.Groups[1].Value);
-            }
-        }
-
         int decided = PositionOf(rules, simulation.Decision.MatchedRuleId);
 
-        if (decided == 0)
-        {
-            Assert.Empty(matchedRows);
-        }
-        else
-        {
-            Assert.Equal(decided, Assert.Single(matchedRows));
-        }
-
-        if (simulation.Decision.AbVariant is null)
-        {
-            Assert.Empty(variants);
-        }
-        else
-        {
-            Assert.Equal(simulation.Decision.AbVariant, Assert.Single(variants));
-        }
+        Assert.Equal(
+            rules.Select((rule, index) => (index + 1, rule.Id)),
+            simulation.Trace.Select(step => (step.RuleNumber, step.RuleId)));
+        Assert.Equal(
+            decided == 0 ? [] : [decided],
+            simulation.Trace.Where(step => step.Result == SimulationResults.Matched).Select(step => step.RuleNumber));
+        Assert.Equal(
+            decided == 0 ? [] : Enumerable.Range(decided + 1, rules.Length - decided),
+            simulation.Trace.Where(step => step.Result == SimulationResults.NotEvaluated).Select(step => step.RuleNumber));
     }
 
     /// <summary>
     /// The 1-based position of the rule the engine chose, 0 when it chose none, -1 when the identifier is not
     /// in the rule set (which no trace row can agree with).
     /// </summary>
-    private static int PositionOf(IReadOnlyList<RoutingRule> rules, string ruleId)
+    private static int PositionOf(RoutingRule[] rules, string ruleId)
     {
         if (ruleId.Length == 0)
         {
             return 0;
         }
 
-        for (int i = 0; i < rules.Count; i++)
-        {
-            if (string.Equals(rules[i].Id, ruleId, StringComparison.Ordinal))
-            {
-                return i + 1;
-            }
-        }
+        int index = Array.FindIndex(rules, rule => string.Equals(rule.Id, ruleId, StringComparison.Ordinal));
 
-        return -1;
+        return index < 0 ? -1 : index + 1;
     }
 
     private static RoutingRule Rule(string id, RuleCondition when) =>
         TestClients.Rule(id, when, TestClients.Web("https://rules.example.com/" + id));
 
     private static RoutingRule Fallback() => TestClients.DefaultRule("fallback");
+
+    private static RoutingRule Broken() => new() { Id = "broken", When = null, Then = null! };
 
     private static RuleCondition ConditionOn(string field, string[] values) => field switch
     {
@@ -429,15 +405,6 @@ public sealed partial class SimulateLinkTraceTests
         _ => throw new ArgumentOutOfRangeException(nameof(field), field, "No such condition field."),
     };
 
-    [GeneratedRegex("^Rule (\\d+) \"(.*)\" matched: (.*)\\.$", RegexOptions.CultureInvariant)]
-    private static partial Regex MatchedLine();
-
-    [GeneratedRegex("^Rule (\\d+) \"(.*)\" is the default rule, so it matches every client\\.$", RegexOptions.CultureInvariant)]
-    private static partial Regex DefaultLine();
-
-    [GeneratedRegex("^A/B variant \"(.*)\" was selected for bucket (\\d+)\\.$", RegexOptions.CultureInvariant)]
-    private static partial Regex VariantLine();
-
     /// <summary>One rule set and client, with the rule the engine must choose (empty for none).</summary>
     private sealed record Scenario(
         string Name,
@@ -447,5 +414,5 @@ public sealed partial class SimulateLinkTraceTests
         string ClickId = DefaultClickId);
 
     /// <summary>What the simulator answered: the engine's decision and the trace.</summary>
-    private sealed record Simulation(RoutingDecision Decision, IReadOnlyList<string> Trace);
+    private sealed record Simulation(RoutingDecision Decision, IReadOnlyList<SimulationStep> Trace);
 }

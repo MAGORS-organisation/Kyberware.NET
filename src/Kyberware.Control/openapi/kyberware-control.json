@@ -7752,15 +7752,17 @@
       },
       "SimulateResponse": {
         "required": [
-          "matched_rule_id",
           "decision",
           "consent_mode"
         ],
         "type": "object",
         "properties": {
           "matched_rule_id": {
-            "type": "string",
-            "description": "Identifier of the rule that won."
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The identifier of the rule that decides. Absent when no rule matched."
           },
           "decision": {
             "type": "string",
@@ -7809,12 +7811,48 @@
           "trace": {
             "type": "array",
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/SimulationStep"
             },
-            "description": "Per rule explanation in evaluation order, so a marketer can see why rule 2 lost."
+            "description": "One item for each routing rule, in their order, so a marketer can see why rule 2 lost. Empty for a link without rules."
           }
         },
         "description": "Outcome of a rule simulation, including why each rule did or did not match."
+      },
+      "SimulationStep": {
+        "required": [
+          "rule_number",
+          "rule_id",
+          "result",
+          "reason"
+        ],
+        "type": "object",
+        "properties": {
+          "rule_number": {
+            "type": "integer",
+            "description": "The place of the rule in `routing_rules`. The first rule has the number 1.",
+            "format": "int32"
+          },
+          "rule_id": {
+            "type": "string",
+            "description": "The `id` of the rule."
+          },
+          "result": {
+            "type": "string",
+            "description": "`matched`, `not_matched` or `not_evaluated`. Only one rule can match."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the rule has this result. `matched`: `conditions_met` or `default_rule`. `not_matched`: the\r\nfirst member of `when` that does not agree with the client, for example `platform` or `os_version`, or\r\n`no_action` for a rule without an action. `not_evaluated`: `earlier_rule_matched`. A later release\r\ncan have more values."
+          },
+          "detail": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "description": "The reason as an English sentence for a person. The text can change in each release. Absent when it would say\r\nnothing more than `reason`."
+          }
+        },
+        "description": "What a simulation did with one routing rule: an item of `trace`."
       },
       "TenantResponse": {
         "required": [

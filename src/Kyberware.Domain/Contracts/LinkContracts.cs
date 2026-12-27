@@ -271,8 +271,8 @@ public sealed record SimulateRequest
 /// <summary>Outcome of a rule simulation, including why each rule did or did not match.</summary>
 public sealed record SimulateResponse
 {
-    /// <summary>Identifier of the rule that won.</summary>
-    public required string MatchedRuleId { get; init; }
+    /// <summary>The identifier of the rule that decides. Absent when no rule matched.</summary>
+    public string? MatchedRuleId { get; init; }
 
     /// <summary>Resulting decision kind, for example <c>interstitial</c> or <c>store</c>.</summary>
     public required string Decision { get; init; }
@@ -295,8 +295,8 @@ public sealed record SimulateResponse
     /// <summary>Effective consent mode applied during evaluation.</summary>
     public required string ConsentMode { get; init; }
 
-    /// <summary>Per rule explanation in evaluation order, so a marketer can see why rule 2 lost.</summary>
-    public IReadOnlyList<string> Trace { get; init; } = [];
+    /// <summary>One item for each routing rule, in their order, so a marketer can see why rule 2 lost. Empty for a link without rules.</summary>
+    public IReadOnlyList<SimulationStep> Trace { get; init; } = [];
 }
 
 /// <summary>One historical version of a link.</summary>

@@ -249,17 +249,46 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         Assert.Equal("store_ios", ios.GetProperty("decision").GetString());
         Assert.StartsWith("https://example.com/store", ios.GetProperty("store_url").GetString(), StringComparison.Ordinal);
         Assert.Equal("aggregate_only", ios.GetProperty("consent_mode").GetString());
-        Assert.True(ios.GetProperty("trace").GetArrayLength() > 0, "the simulator explains its decision");
+        Assert.Equal(
+            """
+            [{"rule_number":1,"rule_id":"ios-store","result":"matched","reason":"conditions_met"},{"rule_number":2,"rule_id":"default","result":"not_evaluated","reason":"earlier_rule_matched"}]
+            """,
+            ios.GetProperty("trace").GetRawText());
 
         JsonElement android = await SimulateAsync(fixture, client, id, """{"platform": "android"}""");
         Assert.Equal("default", android.GetProperty("matched_rule_id").GetString());
         Assert.Equal("web", android.GetProperty("decision").GetString());
         Assert.StartsWith(SafeTarget, android.GetProperty("url").GetString(), StringComparison.Ordinal);
+        Assert.Equal(
+            """
+            [{"rule_number":1,"rule_id":"ios-store","result":"not_matched","reason":"platform","detail":"The client is android and the rule requires ios."},{"rule_number":2,"rule_id":"default","result":"matched","reason":"default_rule"}]
+            """,
+            android.GetProperty("trace").GetRawText());
 
         // A simulation is a question, not a visit.
         Assert.Equal(
             0L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events WHERE link_id = $1", [id], Ct));
+    }
+
+    /// <summary>The API cannot store such rules, but a script that writes into the database can.</summary>
+    [RequiresDockerTheory]
+    [InlineData("[]", "[]")]
+    [InlineData(
+        """[{"id": "german", "when": {"language": ["de"]}, "then": {"action": "Web", "url": "https://example.com/de"}}]""",
+        """[{"rule_number":1,"rule_id":"german","result":"not_matched","reason":"language","detail":"The language of the client is unknown and the rule requires de."}]""")]
+    public async Task Simulate_WhenNoRuleMatches_NamesNoRule(string rules, string trace)
+    {
+        Fixture fixture = await SeedAsync("simulate-no-match");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        long id = await TestSeed.LinkAsync(
+            Database, fixture.TenantId, fixture.DomainId, "no-match", SafeTarget, rules, cancellationToken: Ct);
+
+        JsonElement answer = await SimulateAsync(fixture, client, id, "{}");
+
+        Assert.Equal("not_found", answer.GetProperty("decision").GetString());
+        Assert.False(answer.TryGetProperty("matched_rule_id", out _));
+        Assert.Equal(trace, answer.GetProperty("trace").GetRawText());
     }
 
     [RequiresDockerFact]
