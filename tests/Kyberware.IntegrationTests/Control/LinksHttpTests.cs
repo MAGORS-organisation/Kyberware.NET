@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Contracts;
@@ -582,6 +583,123 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     }
 
     [RequiresDockerFact]
+    public async Task Versions_HaveTheMembersOfTheLink_AndTheNewestOneIsTheLink()
+    {
+        Fixture fixture = await SeedAsync("links-versions");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, """
+                "title": "First",
+                "tags": ["print"],
+                "utm": {"utm_source": "print"},
+                "og": {"title": "Card"},
+                "expires_at": "2030-01-01T00:00:00Z",
+                "routing_rules": [
+                  {"id": "ios", "when": {"platform": ["ios"]}, "then": {"action": "store_only", "store_url": "https://example.com/store"}},
+                  {"id": "default", "then": {"action": "web", "url": "https://example.com/landing"}}
+                ]
+                """),
+            Ct);
+        JsonNode first = await ReadAsync(created);
+        string path = "/api/v1/links/" + (string?)first["id"];
+        using HttpResponseMessage patched = await fixture.Key.PatchRawAsync(client, path, """{"title": "Second"}""", Ct);
+        Assert.Equal(HttpStatusCode.OK, patched.StatusCode);
+
+        using HttpResponseMessage link = await fixture.Key.GetAsync(client, path, Ct);
+        using HttpResponseMessage history = await fixture.Key.GetAsync(client, path + "/versions", Ct);
+
+        JsonNode now = await ReadAsync(link);
+        JsonArray versions = (await ReadAsync(history))["items"]!.AsArray();
+        Assert.Equal(2, versions.Count);
+        Assert.Equal(now.ToJsonString(), versions[0]?["snapshot"]?.ToJsonString());
+
+        // The first version is the answer to the request that made it. The database stores fewer digits of a time.
+        Assert.Equal((string?)first["created_at"], (string?)first["updated_at"]);
+        first["created_at"] = now["created_at"]!.DeepClone();
+        first["updated_at"] = now["created_at"]!.DeepClone();
+        Assert.Equal(first.ToJsonString(), versions[1]?["snapshot"]?.ToJsonString());
+    }
+
+    [RequiresDockerFact]
+    public async Task Versions_OfAnEarlierRelease_HaveTheFormOfTheApi_SoAClientCanSendTheirValuesBack()
+    {
+        // Until 1.0.0-a3, the answer was the row of the database: texts that hold JSON, and names such as AppOrStore,
+        // which the API refuses.
+        const string storedRules =
+            """[{"id": "ios", "when": {"platform": ["ios"], "time_window": {"from": "2026-01-01T00:00:00+00:00"}}, "then": {"action": "AppOrStore", "store_url": "https://example.com/store", "interstitial": "Never"}}, {"id": "default", "then": {"action": "Web", "url": "https://example.com/before", "interstitial": "Auto"}}]""";
+        const string rules =
+            """[{"id":"ios","when":{"platform":["ios"],"time_window":{"from":"2026-01-01T00:00:00+00:00"}},"then":{"action":"app_or_store","store_url":"https://example.com/store","interstitial":"never"}},{"id":"default","then":{"action":"web","url":"https://example.com/before","interstitial":"auto"}}]""";
+        Fixture fixture = await SeedAsync("links-old-versions");
+        long id = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "restored", SafeTarget, cancellationToken: Ct);
+        JsonObject stored = new()
+        {
+            ["id"] = id,
+            ["tenant_id"] = fixture.TenantId.ToString(),
+            ["domain_id"] = fixture.DomainId.ToString(),
+            ["slug"] = "restored",
+            ["target_url"] = "https://example.com/before",
+            ["routing_rules"] = storedRules,
+            ["og_meta"] = "{}",
+            ["utm"] = """{"utm_source": null, "utm_medium": "email"}""",
+            ["tags"] = new JsonArray((JsonNode?)"before"),
+            ["is_active"] = true,
+            ["created_at"] = "0001-01-01T00:00:00+00:00",
+            ["updated_at"] = "0001-01-01T00:00:00+00:00",
+            ["version"] = 1,
+        };
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "WITH newer AS (UPDATE links SET version = 2 WHERE id = $1) INSERT INTO link_versions (link_id, version, snapshot) VALUES ($1, 1, $2::jsonb)",
+            [id, stored.ToJsonString()],
+            Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage history = await fixture.Key.GetAsync(client, LinkPath(id) + "/versions", Ct);
+        using JsonDocument page = JsonDocument.Parse(await history.Content.ReadAsStringAsync(Ct));
+        JsonElement version = Assert.Single(page.RootElement.GetProperty("items").EnumerateArray());
+        JsonElement snapshot = version.GetProperty("snapshot");
+
+        Assert.Equal(id.ToString(CultureInfo.InvariantCulture), snapshot.GetProperty("id").GetString());
+        Assert.Equal("https://" + fixture.Host_ + "/restored", snapshot.GetProperty("short_url").GetString());
+        Assert.Equal(rules, snapshot.GetProperty("routing_rules").GetRawText());
+        Assert.Equal("""{"utm_medium":"email"}""", snapshot.GetProperty("utm").GetRawText());
+        Assert.Equal(version.GetProperty("changed_at").GetString(), snapshot.GetProperty("updated_at").GetString());
+        Assert.StartsWith("20", snapshot.GetProperty("created_at").GetString(), StringComparison.Ordinal);
+
+        string[] members = ["target_url", "routing_rules", "og", "utm", "tags"];
+        string change = string.Join(", ", members.Select(member => $"\"{member}\": {snapshot.GetProperty(member).GetRawText()}"));
+        using HttpResponseMessage restored = await fixture.Key.PatchRawAsync(client, LinkPath(id), "{" + change + "}", Ct);
+        string answer = await restored.Content.ReadAsStringAsync(Ct);
+
+        Assert.True(restored.StatusCode == HttpStatusCode.OK, answer);
+        using JsonDocument link = JsonDocument.Parse(answer);
+        Assert.All(
+            members,
+            member => Assert.Equal(snapshot.GetProperty(member).GetRawText(), link.RootElement.GetProperty(member).GetRawText()));
+    }
+
+    [RequiresDockerFact]
+    public async Task Versions_ThatNobodyCanRead_StayInTheList_WithoutASnapshot()
+    {
+        Fixture fixture = await SeedAsync("links-broken-version");
+        long id = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "broken", SafeTarget, cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "INSERT INTO link_versions (link_id, version, change_note) VALUES ($1, 1, 'by a script')",
+            [id],
+            Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage history = await fixture.Key.GetAsync(client, LinkPath(id) + "/versions", Ct);
+
+        JsonObject version = Assert.Single((await ReadAsync(history))["items"]!.AsArray())!.AsObject();
+        Assert.Equal("by a script", (string?)version["change_note"]);
+        Assert.False(version.ContainsKey("snapshot"));
+    }
+
+    [RequiresDockerFact]
     public async Task Patch_OfTheTargetAlone_MovesTheRuleThatWasFollowingIt()
     {
         // The edge routes from the rule set alone; target_url is not read at resolve time. A link
@@ -870,6 +988,15 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         return string.Create(
             CultureInfo.InvariantCulture,
             $$"""{"domain_id": "{{domainId}}", "target_url": "{{SafeTarget}}"{{extra}}}""");
+    }
+
+    /// <summary>The body of an answer without an error.</summary>
+    private static async Task<JsonNode> ReadAsync(HttpResponseMessage response)
+    {
+        string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        Assert.True(response.IsSuccessStatusCode, body);
+
+        return JsonNode.Parse(body)!;
     }
 
     private static async Task<string> SlugOf(HttpResponseMessage response)

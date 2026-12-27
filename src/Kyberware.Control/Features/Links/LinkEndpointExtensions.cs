@@ -172,7 +172,7 @@ public static class LinkEndpointExtensions
                 + "an incident — what was this link serving at that moment — is answered without "
                 + "replaying a chain of diffs.")
             .WithPaging(LinkRepository.RevisionOrder)
-            .Produces<PagedResponse<LinkVersionSummary>>()
+            .Produces<PagedResponse<LinkVersionResponse>>()
             .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
@@ -201,7 +201,7 @@ public static class LinkEndpointExtensions
             .WithSummary("Answers what a given client would get, without generating a click.")
             .WithDescription(
                 "Runs the same routing engine the edge runs and returns the decision together with a "
-                + "line per rule saying why it matched or why it lost. Nothing is written: no click "
+                + "step per rule that says why it matched or why it lost. Nothing is written: no click "
                 + "event, no attribution.")
             .Produces<SimulateResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)

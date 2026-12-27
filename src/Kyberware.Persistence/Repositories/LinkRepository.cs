@@ -498,6 +498,12 @@ public sealed class LinkRepository
         return await query.ToPageAsync(RevisionOrder, page, cancellationToken);
     }
 
+    /// <summary>Reads a link as one of its revisions stored it.</summary>
+    /// <param name="revision">The revision.</param>
+    /// <param name="current">The link as it is now.</param>
+    /// <returns>The link at that revision, or <see langword="null"/> when the stored document cannot be read.</returns>
+    public static Link? StateAt(LinkVersion revision, Link current) => LinkRevisions.Read(revision, current);
+
     /// <summary>
     /// Builds the snapshot the edge caches for one short URL.
     /// </summary>

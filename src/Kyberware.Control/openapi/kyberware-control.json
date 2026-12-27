@@ -866,7 +866,7 @@
           "Links"
         ],
         "summary": "Reads the revisions of a link, newest first.",
-        "description": "The stored snapshot is returned as it was written rather than re-projected into the current\r\nresponse shape. A history that silently changes shape when the API does is not a history, and\r\nthe question after an incident is what this link was serving at that moment — including the\r\nfields the current version no longer has.",
+        "description": "Each version has the whole link as it was, so nobody has to replay a chain of changes after an incident. The\r\nsnapshot has the members of `GET /api/v1/links/{id}`, also for a version that an earlier release stored.\r\nThus a client can send a value of it back, for example the routing rules from before a mistake. The host and the\r\ntwo URLs with it are the ones of today. A version whose stored values cannot be read has no snapshot.",
         "operationId": "ListLinkVersions",
         "parameters": [
           {
@@ -905,7 +905,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PagedResponseOfLinkVersionSummary"
+                  "$ref": "#/components/schemas/PagedResponseOfLinkVersionResponse"
                 }
               }
             }
@@ -949,7 +949,7 @@
           "Links"
         ],
         "summary": "Answers what a given client would get, without generating a click.",
-        "description": "Runs the same routing engine the edge runs and returns the decision together with a line per rule saying why it matched or why it lost. Nothing is written: no click event, no attribution.",
+        "description": "Runs the same routing engine the edge runs and returns the decision together with a step per rule that says why it matched or why it lost. Nothing is written: no click event, no attribution.",
         "operationId": "SimulateLink",
         "parameters": [
           {
@@ -6296,7 +6296,6 @@
         "additionalProperties": false,
         "description": "Body of `POST /api/v1/claim-codes`: a server of the tenant asking for the six characters it will\r\nshow the user on a page of its own (S3)."
       },
-      "JsonElement": { },
       "JsonWebKey": {
         "required": [
           "kid",
@@ -6683,17 +6682,16 @@
         },
         "description": "Representation of a link template."
       },
-      "LinkVersionSummary": {
+      "LinkVersionResponse": {
         "required": [
           "version",
-          "changed_at",
-          "snapshot"
+          "changed_at"
         ],
         "type": "object",
         "properties": {
           "version": {
             "type": "integer",
-            "description": "Revision number.",
+            "description": "Version number.",
             "format": "int32"
           },
           "changed_by": {
@@ -6701,7 +6699,7 @@
               "null",
               "string"
             ],
-            "description": "Operator who made the change.",
+            "description": "Who made the change.",
             "format": "uuid"
           },
           "changed_at": {
@@ -6717,11 +6715,18 @@
             "description": "Note supplied with the change."
           },
           "snapshot": {
-            "description": "The stored link document, exactly as it was written.",
-            "$ref": "#/components/schemas/JsonElement"
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "description": "The link as it was at this version, with the members of `GET /api/v1/links/{id}`. Absent when the control\r\nplane cannot read what is stored.",
+                "$ref": "#/components/schemas/LinkResponse"
+              }
+            ]
           }
         },
-        "description": "One historical revision of a link, as stored."
+        "description": "One historical version of a link."
       },
       "LoginHintRequestDto": {
         "required": [
@@ -7023,7 +7028,7 @@
         },
         "description": "A page of results plus the cursor needed to fetch the next one."
       },
-      "PagedResponseOfLinkVersionSummary": {
+      "PagedResponseOfLinkVersionResponse": {
         "required": [
           "items"
         ],
@@ -7032,7 +7037,7 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LinkVersionSummary"
+              "$ref": "#/components/schemas/LinkVersionResponse"
             },
             "description": "The items on this page."
           },

@@ -314,6 +314,9 @@ public sealed record LinkVersionResponse
     /// <summary>Note supplied with the change.</summary>
     public string? ChangeNote { get; init; }
 
-    /// <summary>The link as it looked at this version.</summary>
+    /// <summary>
+    /// The link as it was at this version, with the members of <c>GET /api/v1/links/{id}</c>. Absent when the control
+    /// plane cannot read what is stored.
+    /// </summary>
     public LinkResponse? Snapshot { get; init; }
 }
