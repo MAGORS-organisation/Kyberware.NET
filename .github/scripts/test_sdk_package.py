@@ -413,6 +413,18 @@ class SdkPackageTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "beta\n")
         self.assertRegex(errors.getvalue(), r"\A::error::[^\n]+\n\Z")
 
+    def test_a_file_that_nobody_can_read_is_a_problem_too(self) -> None:
+        web, android = self.web(), self.archive()
+        web.write_bytes(web.read_bytes()[:-1] + b"\xff")  # the end of a gzip file is its checksum and its length
+        data = bytearray(android.read_bytes())
+        data[len(data) // 2] ^= 1
+        android.write_bytes(data)
+        for command, path in (("web", web), ("android", android), ("android", self.folder / "gone.zip")):
+            errors = io.StringIO()
+            with self.subTest(path=path.name), contextlib.redirect_stderr(errors):
+                self.assertEqual(sdk.main([command, str(path), "--version", V]), 1)
+                self.assertRegex(errors.getvalue(), r"\A::error::[^\n]+\n\Z")
+
     def test_the_answer_of_a_registry_cannot_give_a_command_to_the_workflow(self) -> None:
         address, _ = self.serve({"/@kyberware%2fweb": [(400, b"100%\r::stop-commands::x\n::add-mask::y")]})
         errors = io.StringIO()

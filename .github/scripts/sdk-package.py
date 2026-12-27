@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import gzip
 import hashlib
 import http.client
 import io
@@ -47,6 +48,7 @@ import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
+import zlib
 from collections import Counter
 from collections.abc import Callable, Iterable
 from pathlib import Path
@@ -86,6 +88,10 @@ class Unavailable(PackageError):
     """A registry does not answer, or has a problem of its own. The same request can work later."""
 
 
+# What the command line reports in one line: also a file that is missing or that nobody can unpack.
+PROBLEMS = (PackageError, OSError, EOFError, tarfile.TarError, zipfile.BadZipFile, zlib.error)
+
+
 def require(condition: object, message: str) -> None:
     if not condition:
         raise PackageError(message)
@@ -121,7 +127,8 @@ def check_web(archive: Path, version: str) -> None:
     require(archive.name == f"kyberware-web-{version}.tgz", f"the file must be kyberware-web-{version}.tgz, not {archive.name}")
     size = archive.stat().st_size
     require(size <= NPM_MAX_BYTES, f"{archive.name} has {size} bytes, more than {NPM_MAX_BYTES}")
-    with tarfile.open(archive, "r:gz") as tar:
+    # Unpacked completely first, because the checksum of a gzip file is at its end, where tarfile does not look.
+    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(archive.read_bytes()))) as tar:
         members = tar.getmembers()
         require_names((m.name for m in members), (f"package/{name}" for name in NPM_FILES))
         require(all(m.isfile() for m in members), "the package has something that is not a file")
@@ -462,7 +469,7 @@ def main(arguments: list[str] | None = None) -> int:
     options = parser.parse_args(arguments)
     try:
         options.handler(options)
-    except PackageError as error:
+    except PROBLEMS as error:
         # A command for the workflow is one line, so the line breaks are encoded as the runner expects them.
         message = str(error).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::error::{message}", file=sys.stderr)
