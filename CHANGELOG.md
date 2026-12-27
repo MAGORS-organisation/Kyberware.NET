@@ -675,7 +675,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     already.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
-<!-- sdk-packages -->
+- **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own
+  dependency on OkHttp.
 
 <!-- load-gate -->
 

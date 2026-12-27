@@ -1,7 +1,7 @@
 # @kyberware/web
 
-The web SDK for [Kyberware](../../README.md), the self-hosted deep-linking and attribution service.
-It runs in the browser and does five things:
+The web SDK for [Kyberware](https://github.com/MAGORS-organisation/Kyberware.NET#readme), the
+self-hosted deep-linking and attribution service. It runs in the browser and does five things:
 - asks which link brought a visitor;
 - records a login hint, so that an app installed later can be matched to the visit;
 - batches events, and drops any event tracked while analytics consent is missing;
@@ -77,8 +77,9 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
 
 ## Privacy
 
-The [consent rules](../../docs/sdk-consent.md) are the same in each SDK. They say what the SDK stores, sends,
-and deletes when the visitor gives or withdraws a consent.
+The [consent rules](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/sdk-consent.md)
+are the same in each SDK. They say what the SDK stores, sends, and deletes when the visitor gives or
+withdraws a consent.
 
 - **Consent:** analytics and attribution consent are separate and default to `false`. A stored
   decision wins over the `consent` passed to `createKyberware`. The SDK reads the stored decision before
@@ -127,3 +128,6 @@ and deletes when the visitor gives or withdraws a consent.
 npm ci
 npm run lint && npm run typecheck && npm test && npm run build && npm run size
 ```
+
+`npm pack` makes the package. `npm run consumer -- <package.tgz>` installs it in an empty project and
+checks that each public name is there.

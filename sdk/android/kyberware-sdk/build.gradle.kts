@@ -61,7 +61,9 @@ android {
 
     publishing {
         singleVariant("release") {
+            // Maven Central wants both. The plugin makes the second one from the KDoc.
             withSourcesJar()
+            withJavadocJar()
         }
     }
 
@@ -87,7 +89,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.okhttp)
+    // api: KyberwareConfig.Builder.okHttpClient has a type of OkHttp, so an app needs it to compile that call.
+    api(libs.okhttp)
     implementation(libs.installreferrer)
 
     // Optional at runtime, see InstallIdStore / KeyValueStore.
@@ -100,6 +103,15 @@ dependencies {
 }
 
 publishing {
+    repositories {
+        // A folder in the layout of a Maven repository. .github/scripts/sdk-package.py checks it and makes the
+        // archive of a release from it. No build publishes anywhere else.
+        maven {
+            name = "folder"
+            url = uri(layout.buildDirectory.dir("maven"))
+        }
+    }
+
     publications {
         register<MavenPublication>("release") {
             groupId = sdkGroup
@@ -117,15 +129,35 @@ publishing {
                         "and batched event delivery against the Kyberware SDK plane.",
                 )
                 url.set("https://github.com/MAGORS-organisation/Kyberware.NET")
+                inceptionYear.set("2026")
                 licenses {
                     license {
-                        name.set("MIT")
+                        name.set("MIT License")
                         url.set("https://opensource.org/licenses/MIT")
+                        distribution.set("repo")
+                    }
+                }
+                organization {
+                    name.set("MAG\u00D8RS, organisation.")
+                    url.set("https://github.com/MAGORS-organisation")
+                }
+                developers {
+                    developer {
+                        name.set("Kyberware")
+                        email.set("dev@kyberware.net")
+                        organization.set("MAG\u00D8RS, organisation.")
+                        organizationUrl.set("https://github.com/MAGORS-organisation")
                     }
                 }
                 scm {
-                    url.set("https://github.com/MAGORS-organisation/Kyberware.NET")
+                    url.set("https://github.com/MAGORS-organisation/Kyberware.NET/tree/v$sdkVersion/sdk/android")
                     connection.set("scm:git:https://github.com/MAGORS-organisation/Kyberware.NET.git")
+                    developerConnection.set("scm:git:https://github.com/MAGORS-organisation/Kyberware.NET.git")
+                    tag.set("v$sdkVersion")
+                }
+                issueManagement {
+                    system.set("GitHub")
+                    url.set("https://github.com/MAGORS-organisation/Kyberware.NET/issues")
                 }
             }
         }
