@@ -41,7 +41,7 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
                 c.Unique("prefix")))),
 
         ["an application is registered"] = new(AuditActions.AppCreated, static c =>
-            Post("/api/v1/apps", $$"""{"platform": "android", "bundle_id": "{{c.Unique("com.example")}}", "domain_ids": ["{{c.DomainId}}"]}""")),
+            Post("/api/v1/apps", $$"""{"platform": "android", "bundle_id": "com.example.{{c.Unique("app").Replace('-', '_')}}", "domain_ids": ["{{c.DomainId}}"]}""")),
         ["an application is changed"] = new(AuditActions.AppUpdated, static async c =>
         {
             (Guid paired, _) = await DomainAsync(c);

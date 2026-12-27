@@ -175,12 +175,12 @@ An answer must have each member that a request can set. Now, `play_signing_finge
 - `POST /api/v1/claim-codes` is different, because the click is the resource that this route exchanges:
   - A `click_id` that is not from this installation is a value that is not valid (`400`).
   - A click of a different tenant gives `404`, and so does a `link_id` that the tenant does not have.
-  - A click that is not stored yet gets a code, because the edge node stores a click shortly after the redirect. Without a
-    `link_id`, this code has no short link.
+  - A click that is not stored yet gets a code, because the edge node stores a click shortly after the redirect. When an app
+    redeems the code, the stored click gives the short link.
 - A campaign can have values that a short link cannot have, for example an unsafe target URL or routing rules without a
-  default rule. The control plane checks them when a new short link gets them. The answer to this request then has the error,
-  with the name of the member of the short link. Thus you can store a campaign that is not complete. Only its `name`,
-  `og.image_url`, and a `null` in a list or in a map are checked when you store it.
+  default rule. Thus you can store a campaign that is not complete. The control plane checks these values when a new short
+  link gets them. The answer to this request then has the error, with the name of the member of the short link. When you
+  store a campaign, the control plane checks the form of the request, `name`, and `og.image_url`.
 - The archive of `GET /api/v1/exports/tenant` has a layout with a version of its own, which is in `manifest.json`. A member
   that the API has too has the same name and the same value in the archive. These differences stay:
   - A member without a value is `null`, so each line of a file has the same members.
