@@ -2,6 +2,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Ports;
@@ -349,6 +350,80 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
                 .HashGetAsync("kyberware:" + LinkCacheKeys.Link(host, "routed"), "data");
             Assert.Contains("\"weather\":[\"rain\"]", (string?)shared, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>
+    /// A node of this release cannot read a rule set with an action of a later release, and it answers <c>404</c>. The nodes of both
+    /// releases use the same shared level. This node must not put its empty rule set there, because the nodes that know the action
+    /// would then answer <c>404</c> too.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task RulesThatThisReleaseCannotRead_StayOutOfTheSharedLevel()
+    {
+        string host = TestSeed.UniqueHost("cache-unread");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "cache-unread", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+        const string later = """[{"id": "default", "then": {"action": "Teleport", "url": "https://example.test/later"}}]""";
+        _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "later", "https://example.test/", later, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "known", "https://example.test/", cancellationToken: Ct);
+        KyberwareTestHost<EdgeOptions> edge = StartEdge();
+        using HttpClient client = edge.CreateDirectClient();
+
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(client, host, "later"));
+        Assert.Equal(HttpStatusCode.Found, await StatusAsync(client, host, "known"));
+
+        IDatabase shared = edge.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        Assert.False(await shared.KeyExistsAsync("kyberware:" + LinkCacheKeys.Link(host, "later")));
+        Assert.True(await shared.KeyExistsAsync("kyberware:" + LinkCacheKeys.Link(host, "known")));
+
+        // The node keeps the answer in its own level, so a visit does not cost a query each time.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET routing_rules = $1::jsonb", [TestRules.WebDefault()], Ct);
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(client, host, "later"));
+    }
+
+    /// <summary>
+    /// The other direction: a node of the later release put the entry into the shared level. This node cannot read the entry, and it
+    /// must answer from the database and not with an error.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AnEntryThatThisReleaseCannotRead_IsReplacedByTheDatabase_ButOnlyInTheOwnLevel()
+    {
+        string host = TestSeed.UniqueHost("cache-foreign");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "cache-foreign", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+        string key = "kyberware:" + LinkCacheKeys.Link(host, "later");
+        _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "later", "https://example.test/", cancellationToken: Ct);
+        KyberwareTestHost<EdgeOptions> first = StartEdge();
+        using (HttpClient client = first.CreateDirectClient())
+        {
+            Assert.Equal(HttpStatusCode.Found, await StatusAsync(client, host, "later"));
+        }
+
+        // The new name has the same length, because the entry says how long it is.
+        IDatabase shared = first.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+        string entry = Encoding.Latin1.GetString((byte[])(await shared.HashGetAsync(key, "data"))!);
+        string later = entry.Replace("\"action\":\"Web\"", "\"action\":\"Zap\"", StringComparison.Ordinal);
+        Assert.NotEqual(entry, later);
+        _ = await shared.HashSetAsync(key, "data", Encoding.Latin1.GetBytes(later));
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, """UPDATE links SET routing_rules = '[{"id": "default", "then": {"action": "Zap"}}]'""", cancellationToken: Ct);
+
+        KyberwareTestHost<EdgeOptions> second = StartEdge();
+        using HttpClient visitor = second.CreateDirectClient();
+
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(visitor, host, "later"));
+
+        // The second visit does not ask the database again, and the nodes of the later release still find their entry.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET routing_rules = $1::jsonb", [TestRules.WebDefault()], Ct);
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(visitor, host, "later"));
+        Assert.Equal(later, Encoding.Latin1.GetString((byte[])(await shared.HashGetAsync(key, "data"))!));
+    }
+
+    private static async Task<HttpStatusCode> StatusAsync(HttpClient client, string host, string slug)
+    {
+        using HttpResponseMessage response = await GetAsync(client, host, slug);
+
+        return response.StatusCode;
     }
 
     /// <summary>Waits for the subscription, which the node makes in the background after its start.</summary>

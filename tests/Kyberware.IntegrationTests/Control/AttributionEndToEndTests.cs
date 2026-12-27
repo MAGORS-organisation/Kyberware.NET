@@ -411,6 +411,35 @@ public sealed class AttributionEndToEndTests(KyberwareInfrastructureFixture infr
         Assert.Equal("/product/42", document.RootElement.GetProperty("link").GetProperty("deeplink_path").GetString());
     }
 
+    [RequiresDockerFact]
+    public async Task ResolveLink_WithAnActionOfALaterRelease_OpensNothing()
+    {
+        // This release can read none of these rules, so the edge node answers 404 to everybody. The app must not open the link either:
+        // the first rule blocks this device.
+        Fixture fixture = await SeedAsync();
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            UPDATE links SET deeplink_path = '/product/42', routing_rules = '[
+              {"id": "blocked", "when": {"platform": ["android"]}, "then": {"action": "Block"}},
+              {"id": "later", "when": {"platform": ["ios"]}, "then": {"action": "Teleport"}},
+              {"id": "default", "then": {"action": "AppOnly", "deeplink_path": "/product/42"}}
+            ]'
+            """,
+            cancellationToken: Ct);
+        using HttpClient client = fixture.TestHost.CreateDirectClient();
+
+        foreach (string platform in new[] { "android", "ios" })
+        {
+            using HttpResponseMessage opened = await ResolveLinkAsync(client, fixture, platform);
+
+            Assert.Equal(HttpStatusCode.OK, opened.StatusCode);
+            using JsonDocument document = JsonDocument.Parse(await opened.Content.ReadAsStringAsync(Ct));
+            Assert.False(document.RootElement.GetProperty("matched").GetBoolean());
+            Assert.False(document.RootElement.TryGetProperty("link", out _));
+        }
+    }
+
     /// <summary>
     /// Mints a click identifier with the host's own codec and writes the click it names.
     /// </summary>

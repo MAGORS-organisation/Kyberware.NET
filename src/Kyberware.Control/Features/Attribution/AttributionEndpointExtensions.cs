@@ -802,7 +802,9 @@ public static class AttributionEndpointExtensions
 
         string? deeplinkPath = link.DeeplinkPath;
 
-        if (link.RoutingRules is { Count: > 0 } rules)
+        // A stored link always has a default rule, so an empty rule set is one that this release cannot read. The engine then
+        // says that nothing matches, and the app opens nothing: the edge node answers 404 for such a link.
+        if (link.RoutingRules is { } rules)
         {
             Platform platform = ParsePlatform(request.Platform);
             ClientContext client = ClientContext.Empty with

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using System.Text.Json;
 
 using Kyberware.Crypto;
 using Kyberware.Domain.Contracts;
@@ -565,6 +566,13 @@ public sealed class LinkResolver
     /// each one turns the scan into a denial of service, but a cached miss must not outlive the
     /// creation of the link somebody is about to publish, and the ten-minute positive default would.
     /// </para>
+    /// <para>
+    /// The edge nodes of two releases can use the same shared level: during a rolling upgrade, and after a way back. A later
+    /// release can have a routing action that this one does not know, and then this one can read no rule of the link. So it does
+    /// not write such a link into the shared level: the nodes that know the action would answer <c>404</c> too. And it does not
+    /// fail for an entry that it cannot read, but asks the database, whose reader gives a link without rules. In both cases, the
+    /// level of this process keeps the link, so a visit does not cost a query each time.
+    /// </para>
     /// </remarks>
     [SuppressMessage(
         "Design",
@@ -580,17 +588,18 @@ public sealed class LinkResolver
         {
             _metrics.RecordLookup();
 
-            LinkSnapshot? link = await _cache.GetOrCreateAsync(
-                key,
-                state,
-                static (s, token) =>
-                {
-                    s.FactoryRan = true;
-                    return s.Store.FindAsync(s.Host, s.Slug, token);
-                },
-                _cacheOptions.DefaultEntryOptions,
-                tags: [LinkCacheKeys.HostTag(host)],
-                cancellationToken: cancellationToken);
+            LinkSnapshot? link;
+            bool canShare = true;
+
+            try
+            {
+                link = await ReadThroughAsync(key, state, _cacheOptions.LocalEntryOptions, cancellationToken);
+            }
+            catch (JsonException) when (!state.FactoryRan)
+            {
+                canShare = false;
+                link = await ReadThroughAsync(key, state, _cacheOptions.ReloadEntryOptions, cancellationToken);
+            }
 
             if (state.FactoryRan)
             {
@@ -610,11 +619,12 @@ public sealed class LinkResolver
                 else
                 {
                     // Attach the tenant tag once the owning tenant is known so
-                    // ILinkCacheInvalidator.InvalidateTenantAsync evicts this link immediately.
+                    // ILinkCacheInvalidator.InvalidateTenantAsync evicts this link immediately. A stored link always has a
+                    // default rule, so one without rules is one whose rules this release cannot read.
                     await _cache.SetAsync<LinkSnapshot?>(
                         key,
                         link,
-                        _cacheOptions.DefaultEntryOptions,
+                        canShare && link.RoutingRules.Count > 0 ? _cacheOptions.DefaultEntryOptions : _cacheOptions.LocalEntryOptions,
                         tags: [LinkCacheKeys.HostTag(host), LinkCacheKeys.TenantTag(link.TenantId)],
                         cancellationToken: cancellationToken);
                 }
@@ -632,6 +642,23 @@ public sealed class LinkResolver
             return new LookupResult(null, state.FactoryRan, Failed: true);
         }
     }
+
+    /// <summary>Reads a link from the cache, or from the database when the levels that the options permit do not have it.</summary>
+    private ValueTask<LinkSnapshot?> ReadThroughAsync(
+        string key,
+        LookupState state,
+        HybridCacheEntryOptions options,
+        CancellationToken cancellationToken) => _cache.GetOrCreateAsync(
+            key,
+            state,
+            static (s, token) =>
+            {
+                s.FactoryRan = true;
+                return s.Store.FindAsync(s.Host, s.Slug, token);
+            },
+            options,
+            tags: [LinkCacheKeys.HostTag(state.Host)],
+            cancellationToken: cancellationToken);
 
     /// <summary>
     /// Classifies the client and, when the user agent claims to be a crawler, confirms the claim.
