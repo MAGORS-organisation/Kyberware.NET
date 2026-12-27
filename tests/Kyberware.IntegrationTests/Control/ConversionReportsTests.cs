@@ -302,6 +302,45 @@ public sealed class ConversionReportsTests(KyberwareInfrastructureFixture infras
         }
     }
 
+    /// <summary>
+    /// An SDK gives each event the time of the device, waits some seconds, and sends the events together. While the device is offline, it
+    /// keeps them. So the control plane gets a direct open later than the conversion that came after it.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AConversionAfterADirectOpen_Counts_AlsoWhenOneRequestHasBoth()
+    {
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        using HttpClient client = control.CreateDirectClient();
+        Shop shop = await SeedShopAsync(control, "conversions-batch");
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        await SendAsync(
+            client, shop, "batched", Conversion(100m, "EUR", now.AddSeconds(-6)), Open(now.AddSeconds(-5)), Conversion(1m, "EUR", now.AddSeconds(-3)));
+        await SendAsync(
+            client,
+            shop,
+            "offline",
+            Open(now.AddHours(-1)),
+            Conversion(2m, "EUR", now.AddMinutes(-50)),
+            Conversion(3m, "EUR", now.AddMinutes(-10)));
+
+        // Here, the app asked for a deferred match before the open arrived. The open replaces the answer that there is none.
+        Assert.False(await ResolveAsync(client, shop, "asked", new Click("unknown", now)));
+        Assert.Equal(
+            1L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM attributions WHERE match_type = 'none'", cancellationToken: Ct));
+        await SendAsync(client, shop, "asked", Open(now.AddSeconds(-5)), Conversion(4m, "EUR", now.AddSeconds(-4)));
+
+        // Without a time, an event happens when it arrives.
+        await SendAsync(client, shop, "timeless", $$"""{"type": "link_open", "url": "https://{{shop.Host}}/sale"}""", Conversion(5m, "EUR"));
+
+        Assert.Equal(
+            "clicks 0, installs 4, conversions 5",
+            await NumbersAsync(client, shop, "link_id=" + shop.LinkId.ToString(CultureInfo.InvariantCulture)));
+
+        string Open(DateTimeOffset at) =>
+            JsonSerializer.Serialize(new { Type = "link_open", Url = $"https://{shop.Host}/sale", Ts = at }, WireJson.Options);
+    }
+
     [RequiresDockerFact]
     public async Task TheConversionsOfALink_AreTheSame_WhenTheClicksComeFromTheRollup()
     {

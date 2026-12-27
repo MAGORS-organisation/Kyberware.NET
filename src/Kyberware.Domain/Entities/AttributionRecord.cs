@@ -41,7 +41,7 @@ public class AttributionRecord
     /// strategy.</summary>
     public decimal Confidence { get; set; }
 
-    /// <summary>Instant of the decision, in UTC.</summary>
+    /// <summary>Instant of the decision, in UTC. For a <c>direct_open</c>, the time at which the device opened the link.</summary>
     public DateTimeOffset MatchedAt { get; set; }
 
     /// <summary>Width of the attribution window that was in force, in seconds. Stored with the
