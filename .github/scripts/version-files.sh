@@ -176,6 +176,14 @@ if present CHANGELOG.md; then
     fail CHANGELOG.md "no dated section '## [$release] - YYYY-MM-DD'"
   fi
 fi
+# "Go Back to the Previous Release" says for these two releases whether the old one works with the new database.
+# The upgrade test (tests/upgrade) proves the sentence, and nothing else keeps it at the newest release.
+if present CHANGELOG.md && present README.md; then
+  previous=$(sed -nE 's/^## \[([0-9][^]]*)\] - .*/\1/p' CHANGELOG.md | sed -n 2p)
+  if [ -n "$previous" ] && ! grep -qE "\`${previous//./[.]}\` (works|does not work) with the database of \`${release//./[.]}\`" README.md; then
+    fail README.md "no sentence '\`$previous\` works with the database of \`$release\`' (or 'does not work')"
+  fi
+fi
 line CHANGELOG.md "[Unreleased]: https://github.com/$repo/compare/v$release...HEAD"
 line CHANGELOG.md "[$release]: https://github.com/$repo/releases/tag/v$release"
 

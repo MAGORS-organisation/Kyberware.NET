@@ -56,12 +56,13 @@ RELEASE_FILES = {
     "README.md": (
         "> **NOTICE \u2014 Alpha Release (`{version}`):** An early preview.\n"
         "helm install oci://ghcr.io/example-owner/charts/kyberware --version {version}\n"
+        "`0.9.0` works with the database of `{version}`.\n"
     ),
     "SECURITY.md": "Kyberware is in its pre-release phase (`{version}`).\n",
     "docs/cli.md": "version={version}\n$version = '{version}'\n",
     "docs/clickhouse-sync.md": "- A running Kyberware deployment (`{version}`) with PostgreSQL 16 or newer.\n",
     "CHANGELOG.md": (
-        "## [Unreleased]\n\n## [{version}] - 2026-12-19\n\n"
+        "## [Unreleased]\n\n## [{version}] - 2026-12-19\n\n## [0.9.0] - 2026-12-01\n\n"
         "[Unreleased]: https://github.com/Example-Owner/Kyberware/compare/v{version}...HEAD\n"
         "[{version}]: https://github.com/Example-Owner/Kyberware/releases/tag/v{version}\n"
     ),
@@ -163,6 +164,12 @@ class VersionFilesTests(unittest.TestCase):
                 with self.subTest(path=path, line=line, replacement=replacement):
                     self.assert_exit(1, result)
                     self.assertIn(f"::error file={path}::", result.stdout)
+
+    def test_the_sentence_about_the_way_back_names_the_two_newest_releases(self) -> None:
+        for sentence, expected in (("`0.9.0` does not work", 0), ("`0.8.0` works", 1)):
+            with self.subTest(sentence=sentence):
+                edit = ("README.md", "`0.9.0` works", sentence)
+                self.assert_exit(expected, run_script((RELEASE, OWNER, REPO), RELEASE, RELEASE, edit=edit))
 
     def test_every_stage_of_the_versioning_rule_is_accepted(self) -> None:
         stages = [

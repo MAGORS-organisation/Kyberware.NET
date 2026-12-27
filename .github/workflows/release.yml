@@ -13,12 +13,14 @@
 #            │                        promote and release need both. The release of the iOS SDK is the tag
 #            ├─ images  [edge, control]  buildx linux/amd64+arm64 → ghcr.io as :VERSION only,
 #            │                           provenance + SBOM attestations, cosign keyless signature
-#            ├─ helm    after gates + loadtest + compare + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
+#            ├─ helm    after gates + loadtest + compare + upgrade + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
 #            ├─ gates   compose stack from the pushed images: Trivy (hard) → smoke (/healthz,
 #            │          /readyz, edge stays up with postgres stopped) → ZAP baseline (hard)
 #            ├─ compare  a visit at the released edge node and one at the previous release, side by side
 #            │          (tests/load/compare.sh): a slower or more expensive redirect fails the release
 #            ├─ loadtest k6 resolve profile on its own machine (KYBERWARE_LOADTEST_RUNNER, see below)
+#            ├─ upgrade (reusable: upgrade.yml) the last releases go to the pushed images and back, with test data
+#            │          (hard, also for a pre-release tag: a published version cannot be corrected)
 #            ├─ promote plain tags that passed all gates, and whose CLI built and started:
 #            │          :MAJOR.MINOR and :latest → the gated digest
 #            ├─ release CLI archives checked (collect) → checksum list → SDK packages checked → cosign sign-blob
@@ -411,7 +413,7 @@ jobs:
     name: Helm chart
     # After all gates: when one of them fails, or a CLI did not build or start, or an SDK has no package,
     # there is no chart. Like the GitHub release, the chart is stable only for a plain tag.
-    needs: [version, ci, sdk-web, sdk-android, gates, loadtest, compare, cli, cli-smoke]
+    needs: [version, ci, sdk-web, sdk-android, gates, loadtest, compare, upgrade, cli, cli-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -782,12 +784,22 @@ jobs:
         run: docker compose $COMPOSE_FILES down --volumes --remove-orphans
 
   # ---------------------------------------------------------------------------------------------
+  upgrade:
+    name: Upgrade
+    needs: [version, images, cli]
+    uses: ./.github/workflows/upgrade.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+
+  # ---------------------------------------------------------------------------------------------
   promote:
     name: Promote kyberware-${{ matrix.image }} to MAJOR.MINOR and latest
     # Only a plain tag that passed all gates, and whose CLI and SDKs are complete, moves the tags that
     # follow a release line (see the header). The index is re-tagged by digest, so the signature and
     # attestations made in `images` still apply.
-    needs: [version, images, sdk-web, sdk-android, gates, loadtest, compare, cli, cli-smoke]
+    needs: [version, images, sdk-web, sdk-android, gates, loadtest, compare, upgrade, cli, cli-smoke]
     if: ${{ needs.version.outputs.prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -828,7 +840,7 @@ jobs:
   # ---------------------------------------------------------------------------------------------
   release:
     name: GitHub release
-    needs: [version, ci, sbom, sdk-web, sdk-android, cli, cli-smoke, images, helm, gates, loadtest, compare, promote]
+    needs: [version, ci, sbom, sdk-web, sdk-android, cli, cli-smoke, images, helm, gates, loadtest, compare, upgrade, promote]
     # Every need must succeed, except promote: it is skipped for a pre-release tag, and that must not
     # skip the release. Looking for 'failure' or 'cancelled' in needs.*.result is not enough: a matrix
     # job whose legs never got a runner put neither into the list, while helm after it was skipped.
@@ -840,6 +852,7 @@ jobs:
       && needs.cli-smoke.result == 'success' && needs.images.result == 'success'
       && needs.helm.result == 'success' && needs.gates.result == 'success'
       && needs.loadtest.result == 'success' && needs.compare.result == 'success'
+      && needs.upgrade.result == 'success'
       && (needs.promote.result == 'success' || needs.promote.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -1009,7 +1022,7 @@ jobs:
             echo "Attached: the Kyberware CLI for six platforms with a SHA-256 checksum list, the Web SDK, the Android SDK, CycloneDX SBOMs (.NET, web SDK), the CBOM, the chart, and a \`.sigstore.json\` bundle for each."
             if [ "$PRERELEASE" = "true" ]; then
               echo
-              echo "Pre-release: \`deploy/docker-compose.yml\` and \`deploy/.env.example\` pin this pre-release (\`KYBERWARE_VERSION=${VERSION%%+*}\`), so a new installation gets these images. To upgrade, first make a backup, and move your own changes of \`deploy/docker-compose.yml\` to \`deploy/docker-compose.override.yml\`. Then replace \`deploy/docker-compose.yml\` with the file of this release, and set \`KYBERWARE_VERSION=${VERSION%%+*}\` in your \`deploy/.env\`: both files still have the old version. The complete procedure: [README.md](https://github.com/$REPO/blob/$GITHUB_REF_NAME/README.md#upgrade)."
+              echo "Pre-release: \`deploy/docker-compose.yml\` and \`deploy/.env.example\` pin this pre-release (\`KYBERWARE_VERSION=${VERSION%%+*}\`), so a new installation gets these images. To upgrade, first move your own changes of \`deploy/docker-compose.yml\` to \`deploy/docker-compose.override.yml\`, and then make a backup, which must have this file. Then replace \`deploy/docker-compose.yml\` with the file of this release, and set \`KYBERWARE_VERSION=${VERSION%%+*}\` in your \`deploy/.env\`: both files still have the old version. The complete procedure: [README.md](https://github.com/$REPO/blob/$GITHUB_REF_NAME/README.md#upgrade)."
             fi
             echo
           } > notes.md
@@ -1082,6 +1095,7 @@ jobs:
             echo "- Web SDK and Android SDK (tests, content of the package, an app compiled against it): passed"
             echo "- Trivy (CRITICAL/HIGH with a fix available) against the released images (linux/amd64): passed; SLSA provenance and per-image SBOM attached to each index"
             echo "- Compose smoke and OWASP ZAP baseline against the released images: passed"
+            echo "- Upgrade to the released images, back, and again: passed from the last three releases with Docker Compose, and from the last release with Helm in Kubernetes (kind). Each database migration on 1 million short links: passed"
             echo "$GATES"
             if [ "$LOADTEST_TARGET" = "staging" ]; then where="against the staging target"; else where="on the release machine, against the compose stack from the released images"; fi
             echo "- k6 resolve load profile: passed $where (thresholds in tests/load/resolve.js)"

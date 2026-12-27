@@ -60,7 +60,8 @@ spec:
             - containerPort: 5432
           readinessProbe:
             exec:
-              command: ["pg_isready", "-U", "kyberware", "-d", "kyberware"]
+              # Over TCP: at the first start, a temporary server answers on the Unix socket and stops again.
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "kyberware", "-d", "kyberware"]
             periodSeconds: 2
             failureThreshold: 30
           resources:

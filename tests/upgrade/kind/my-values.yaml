@@ -1,0 +1,42 @@
+# The values file of the operator in the upgrade test: what README.md, "Option B", asks for, with the stores of
+# .github/helm/stores.yaml, two pods of each service, and requests that fit on one small node.
+
+ingress:
+  # The proxy of front.yaml serves this host. No controller reads the Ingress objects.
+  host: localhost
+externalPostgres:
+  connectionString: "Host=kyberware-postgres;Database=kyberware;Username=kyberware;Password=kind-ci-postgres"
+@ROLES@
+externalValkey:
+  connectionString: "kyberware-valkey:6379"
+networkPolicy:
+  postgres:
+    podSelector: {matchLabels: {app.kubernetes.io/name: postgres}}
+  valkey:
+    podSelector: {matchLabels: {app.kubernetes.io/name: valkey}}
+
+image:
+  # The operator pins the release, as values-production.yaml does. Step 2 of the upgrade changes these two lines.
+  edge: {tag: "@TAG@"}
+  control: {tag: "@TAG@"}
+
+config:
+  privacy:
+    consentMode: full
+
+edge:
+  replicaCount: 2
+  autoscaling: {enabled: false}
+  pdb: {minAvailable: 1}
+  resources: {requests: {cpu: 50m, memory: 128Mi}}
+  config:
+    # The variables of the operator (OWN_SETTINGS of the test).
+    extra:
+@EDGE@
+control:
+  replicaCount: 2
+  resources: {requests: {cpu: 50m, memory: 192Mi}}
+  config:
+    keyRotationDays: @DAYS@
+    extra:
+@CONTROL@
