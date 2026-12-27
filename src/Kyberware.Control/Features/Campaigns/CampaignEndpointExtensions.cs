@@ -16,6 +16,12 @@ namespace Microsoft.AspNetCore.Builder;
 /// </remarks>
 public static class CampaignEndpointExtensions
 {
+    /// <summary>What a campaign accepts although a link does not.</summary>
+    private const string CheckedInALink =
+        "A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target "
+        + "URL, routing rules that are not valid, a wrong deep link path and too many tags are thus stored here, and each new "
+        + "link that gets them is refused. The error then names the member of the link.";
+
     /// <summary>Maps <c>/api/v1/campaigns</c>.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same builder, for chaining.</returns>
@@ -53,7 +59,7 @@ public static class CampaignEndpointExtensions
             .WithDescription(
                 "A campaign is a named set of values. When a new link names the campaign in "
                 + "campaign_id, it gets the UTM parameters, the routing rules, the tags and the "
-                + "defaults that it does not state for itself.")
+                + "defaults that it does not state for itself. " + CheckedInALink)
             .Produces<CampaignResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)
@@ -68,7 +74,7 @@ public static class CampaignEndpointExtensions
             .WithDescription(
                 "An absent member does not change, null clears the member, and another value replaces "
                 + "it. Links already created from the campaign keep the values they were given. A "
-                + "campaign is a starting point, not a live inheritance.")
+                + "campaign is a starting point, not a live inheritance. " + CheckedInALink)
             .Produces<CampaignResponse>()
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

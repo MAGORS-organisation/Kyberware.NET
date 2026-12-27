@@ -336,7 +336,7 @@ public sealed record LinkVersionResponse
 
     /// <summary>
     /// The link as it was at this version, with the members of <c>GET /api/v1/links/{id}</c>. Absent when the control
-    /// plane cannot read one of the stored values, for example a routing rule that a later release stored.
+    /// plane cannot read one of the stored values, for example a routing rule with an action that only a later release knows.
     /// </summary>
     public LinkResponse? Snapshot { get; init; }
 }

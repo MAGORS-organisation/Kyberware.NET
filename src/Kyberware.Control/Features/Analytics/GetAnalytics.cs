@@ -83,7 +83,9 @@ public static class GetAnalytics
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> BreakdownAsync(
         [AsParameters] ReportQuery report,
-        [FromQuery(Name = "dimension")] string? dimension,
+
+        // Its type permits null: otherwise the framework refuses a request without it, and nothing lists the names.
+        [FromQuery(Name = "dimension"), Required] string? dimension,
         [FromQuery(Name = "limit"), Range(1, AnalyticsLimits.MaxBreakdownRows), DefaultValue(AnalyticsLimits.DefaultBreakdownRows)] int? limit,
         HttpContext context,
         IClickAnalyticsStore store,
