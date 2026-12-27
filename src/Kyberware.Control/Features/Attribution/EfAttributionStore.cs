@@ -418,7 +418,7 @@ public sealed partial class EfAttributionStore : IAttributionStore
             snapshot.DeeplinkPath,
             campaign,
             snapshot.Title,
-            ControlJson.WithoutNulls(snapshot.Utm),
+            snapshot.Utm,
             snapshot.RoutingRules,
             snapshot.IsServable(DateTimeOffset.UtcNow),
             snapshot.DomainConsentMode);

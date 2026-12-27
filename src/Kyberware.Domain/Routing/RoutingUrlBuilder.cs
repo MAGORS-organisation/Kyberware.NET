@@ -218,8 +218,8 @@ public static class RoutingUrlBuilder
             locked.Add(pair.Key);
         }
 
-        // 1. UTM defaults configured on the link. Parameters already on the target URL win. A parameter without a value,
-        //    which the control plane stored until 1.0.0-a3, is in no answer of the API and not in the URL either.
+        // 1. UTM defaults configured on the link. Parameters already on the target URL win. The control plane stored a
+        //    parameter without a value until 1.0.0-a3. No answer of the API has it, so the URL does not have it either.
         foreach (KeyValuePair<string, string> utm in link.Utm)
         {
             if (string.IsNullOrEmpty(utm.Key) || utm.Value is null || locked.Contains(utm.Key))
