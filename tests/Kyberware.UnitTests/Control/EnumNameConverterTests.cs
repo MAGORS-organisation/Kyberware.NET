@@ -28,6 +28,8 @@ public sealed class EnumNameConverterTests
     [Theory]
     [InlineData("1")]
     [InlineData("\"1\"")]
+    [InlineData("\"Web\"")] // 1.0.0-a3 read a name in each of these spellings.
+    [InlineData("\"WEB\"")]
     [InlineData("\"AppOrStore\"")]
     [InlineData("\"app_or_store, store_only\"")] // The converter of .NET reads this as app_only.
     [InlineData("\" web\"")]

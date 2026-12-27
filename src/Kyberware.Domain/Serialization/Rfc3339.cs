@@ -19,12 +19,9 @@ namespace Kyberware.Domain.Serialization;
 /// </remarks>
 public static partial class Rfc3339
 {
-    /// <summary>What a time must be, as the end of a sentence about it.</summary>
-    public const string Rule =
-        "must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.";
-
     /// <summary>What a client is told that sends something else.</summary>
-    public const string Expected = "The value " + Rule;
+    public const string Expected =
+        "The value must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.";
 
     private static readonly string[] Formats =
         ["yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mmK"];

@@ -19,8 +19,8 @@ internal static partial class BodyErrors
     /// <summary>The key of an error that is about the body and not about one member.</summary>
     internal const string Body = "body";
 
-    /// <summary>The sentences of the converters of the control plane. A client gets them as they are.</summary>
-    private static readonly string[] OwnSentences = [Rfc3339.Expected];
+    /// <summary>How the sentences of our own converters start. A client gets such a sentence as it is.</summary>
+    private static readonly string[] OwnSentences = [Rfc3339.Expected, EnumNameConverter.Expected];
 
     /// <summary>Reads the errors of a document that the framework made.</summary>
     /// <param name="problem">The document, with the status 400.</param>
@@ -94,7 +94,7 @@ internal static partial class BodyErrors
 
     /// <summary>What to tell the client. The fixed start of a text decides, because its rest can have a name of the client.</summary>
     private static string Sentence(string text) =>
-        OwnSentences.Contains(text, StringComparer.Ordinal) ? text
+        OwnSentences.Any(start => text.StartsWith(start, StringComparison.Ordinal)) ? text
         : text.StartsWith("The JSON property '", StringComparison.Ordinal)
             ? "This member does not exist. The names of all members are in snake_case."
         : text.StartsWith("The JSON value could not be converted to ", StringComparison.Ordinal)

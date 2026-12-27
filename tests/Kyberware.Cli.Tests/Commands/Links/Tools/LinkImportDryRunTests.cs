@@ -425,7 +425,10 @@ public sealed class LinkImportDryRunTests
         "the field \"routing_rules[0].then.link\" is unknown or appears twice.")]
     [InlineData(
         "\"routing_rules\":[{\"id\":\"default\",\"then\":{\"action\":0,\"url\":\"https://a.example/\"}}]",
-        "the value of \"routing_rules[0].then.action\" is not complete or does not have the correct type.")]
+        "the value of \"routing_rules[0].then.action\" must be one of: web, app_or_store, store_only, app_only, block.")]
+    [InlineData(
+        "\"routing_rules\":[{\"id\":\"default\",\"then\":{\"action\":\"web\",\"url\":\"https://a.example/\",\"interstitial\":\"Auto\"}}]",
+        "the value of \"routing_rules[0].then.interstitial\" must be one of: auto, always, never.")]
     [InlineData("\"routing_rules\":[{\"id\":\"default\"}]", "the value of \"routing_rules[0]\" is not complete or does not have the correct type.")]
     [InlineData("\"tags\":\"q4\"", "the value of \"tags\" is not complete or does not have the correct type.")]
     [InlineData(

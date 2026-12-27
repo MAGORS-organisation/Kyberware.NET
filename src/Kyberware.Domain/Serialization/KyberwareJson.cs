@@ -43,9 +43,9 @@ public static class KyberwareJson
 
     /// <summary>
     /// Adds the rules for the body of a management request to the ones of <see cref="Default"/>: a member that the contract
-    /// does not have, a member that is there two times, a number in place of the name of an enumeration value
-    /// (<see cref="EnumNameConverter"/>), and a time without an offset (<see cref="Rfc3339"/>) are refused, because each of
-    /// them would change the result without a sign.
+    /// does not have, a member that is there two times, and a time without an offset (<see cref="Rfc3339"/>) are refused,
+    /// because each of them would change the result without a sign. A value of an enumeration must be exactly one of its
+    /// names (<see cref="EnumNameConverter"/>).
     /// </summary>
     /// <remarks>
     /// The control plane reads the bodies with these rules, and the CLI client checks the rows of an import with them.

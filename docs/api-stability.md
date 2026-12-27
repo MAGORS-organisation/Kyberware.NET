@@ -71,8 +71,8 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 
 - **Names:** query and path parameters, members, and the values that Kyberware defines are in snake_case. Some values have
   more than one part, for example the event type `link.created` and the scope `links:read`. Problem types are in
-  kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. For a value that has a name, send the name and
-  not a number.
+  kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. The same is true for a value that has a name:
+  send `web`, not `Web` and not a number.
 - **Unknown names:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and one that is in
   the request more than once. The answer is `400` with the type `validation-failed`, and `errors` has the name. `/v1/*`
   ignores an unknown member, because an app can be newer than the server. `POST /abuse-reports` ignores it too, because

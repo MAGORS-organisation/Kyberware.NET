@@ -10,8 +10,8 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 
 /// <summary>
 /// Reads the link of a row for a dry run with the rules of the server (<see cref="KyberwareJson.AddRequestRules"/>): at each
-/// level, a member that the API does not have or that appears twice, an enumeration value that is a number, and a time
-/// without <c>Z</c> and without an offset are refused.
+/// level, a member that the API does not have or that appears twice, a value of an enumeration that is not exactly one of
+/// its names, and a time without <c>Z</c> and without an offset are refused.
 /// </summary>
 internal static class StrictLinkReader
 {
@@ -33,7 +33,10 @@ internal static class StrictLinkReader
         request = null;
         if (Failure(link, Values, out _) is { } value)
         {
-            string text = value.Message == Rfc3339.Expected ? Rfc3339.Rule : "is not complete or does not have the correct type.";
+            // The sentences of our own converters start with "The value" and then say what it must be.
+            bool saysWhatIsRight = value.Message == Rfc3339.Expected
+                || value.Message.StartsWith(EnumNameConverter.Expected, StringComparison.Ordinal);
+            string text = saysWhatIsRight ? value.Message["The value ".Length..] : "is not complete or does not have the correct type.";
             problem = "The row is not a valid link: the value of \"" + Field(value) + "\" " + text;
             return false;
         }

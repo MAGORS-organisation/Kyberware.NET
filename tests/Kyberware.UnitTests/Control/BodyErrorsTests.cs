@@ -22,6 +22,7 @@ public sealed class BodyErrorsTests
     private const string UnknownMember = "This member does not exist. The names of all members are in snake_case.";
     private const string Twice = "This member is in the body more than once.";
     private const string WrongValue = "The value does not have the correct type or form.";
+    private const string NoAction = "The value must be one of: web, app_or_store, store_only, app_only, block.";
     private const string NoJson = "The body is not valid JSON.";
 
     [Theory]
@@ -33,8 +34,8 @@ public sealed class BodyErrorsTests
     [InlineData("{" + Required + """, "tags": "a"}""", "tags", WrongValue)]
     [InlineData("{" + Required + """, "is_active": null}""", "is_active", WrongValue)]
     [InlineData("{" + Required + """, "title": "\ud800"}""", "title", WrongValue)]
-    [InlineData("{" + Required + """, "routing_rules": [{"id": "a", "then": {"action": 1}}]}""", "routing_rules[0].then.action", WrongValue)]
-    [InlineData("{" + Required + """, "routing_rules": [{"id": "a", "then": {"action": "fly"}}]}""", "routing_rules[0].then.action", WrongValue)]
+    [InlineData("{" + Required + """, "routing_rules": [{"id": "a", "then": {"action": 1}}]}""", "routing_rules[0].then.action", NoAction)]
+    [InlineData("{" + Required + """, "routing_rules": [{"id": "a", "then": {"action": "Web"}}]}""", "routing_rules[0].then.action", NoAction)]
     [InlineData("{" + Required + """, "starts_at": "2026-12-24T18:00:00"}""", "starts_at", Rfc3339.Expected)]
     [InlineData("{" + Required + """, "starts_at": 5}""", "starts_at", Rfc3339.Expected)]
     [InlineData("[]", "body", WrongValue)]

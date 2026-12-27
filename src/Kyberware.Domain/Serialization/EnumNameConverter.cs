@@ -7,10 +7,14 @@ namespace Kyberware.Domain.Serialization;
 /// <remarks>
 /// <see cref="JsonStringEnumConverter"/> can refuse a number too, but then it also refuses to write one. The control plane
 /// accepted a number until <c>1.0.0-a3</c> and stored it in a template. One such template would then make the answer with
-/// the list of all templates impossible. The converter of .NET also reads two names with a comma between them as one value.
+/// the list of all templates impossible. The converter of .NET also reads two names with a comma between them as one value,
+/// and spellings that the contract does not have, for example <c>WEB</c> and <c>AppOrStore</c>.
 /// </remarks>
-internal sealed class EnumNameConverter : JsonConverterFactory
+public sealed class EnumNameConverter : JsonConverterFactory
 {
+    /// <summary>The start of what a client is told that sends something else. The permitted names follow.</summary>
+    public const string Expected = "The value must be one of: ";
+
     /// <inheritdoc />
     public override bool CanConvert(Type typeToConvert)
     {
@@ -32,7 +36,7 @@ internal sealed class EnumNameConverter : JsonConverterFactory
         public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
             reader.TokenType == JsonTokenType.String && _values.TryGetValue(reader.GetString()!, out T value)
                 ? value
-                : throw new JsonException();
+                : throw new JsonException(Expected + string.Join(", ", _values.Keys) + ".");
 
         /// <inheritdoc />
         public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options)

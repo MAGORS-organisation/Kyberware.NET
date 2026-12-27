@@ -212,7 +212,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     empty;
   - a time of a report outside the years 1970 to 9998;
   - an unknown `platform` or `channel` of a simulation. Before, it was the same as `unknown`;
-  - a number in place of the name of a value, for example `"action": 0` in a routing rule. Send the name (`web`);
+  - a value in a routing rule that is not exactly one of its names, for example `"action": 0`, `"action": "Web"`,
+    or `"action": "AppOrStore"`. Send `web` or `app_or_store`. The rules of the short links in the archive of a
+    tenant, and in a `snapshot` from `1.0.0-a3`, have the old spelling. Correct it before you send such a rule;
   - an empty `Idempotency-Key`. Before, the control plane ignored it, so a repetition was not safe. A bulk import
     also refuses a key with more than 255 characters now, as each other route does. Send a shorter key;
   - `null` for `scopes` of a new API key, because a key without scopes can do all that its role permits;
