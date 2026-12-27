@@ -709,7 +709,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     the direct open.
   - The attribution of a direct open now has the time at which the device opened the link: `matched_at` in the archive of a
     tenant, and `occurred_at` in the webhook `attribution.created`. Before, it had the time at which the control plane got
-    the event. An SDK sends an open together with the next events, so these conversions looked older than the open.
+    the event. An SDK sends an open together with the next events, so these conversions looked older than the open. After an
+    offline period of the device, this time can be up to 30 days old. If your receiver refuses old deliveries, let it use the
+    time in `Kyberware-Signature` and not `occurred_at`.
   - With `link_id` or `campaign_id`, the time series and the funnel do not have the conversions that are older than
     `Kyberware:Privacy:Retention:RawDays` (30 days by default).
 - **Management API, filter `platform` of the time series and the funnel:** it now also applies to the conversions, with
