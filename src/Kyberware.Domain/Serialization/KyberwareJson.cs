@@ -43,6 +43,9 @@ public static class KyberwareJson
     /// </remarks>
     public static JsonSerializerOptions WellKnown { get; } = CreateWellKnown();
 
+    /// <summary>What a client is told that sends a member that the contract does not have.</summary>
+    public const string UnknownMember = "This member does not exist. The names of all members are in snake_case.";
+
     /// <summary>
     /// Gives options the wire format of <see cref="Default"/>. The control plane does this with the options of its HTTP
     /// pipeline, so there is only one place that says how a payload looks.
@@ -83,10 +86,27 @@ public static class KyberwareJson
 
         options.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow;
         options.AllowDuplicateProperties = false;
+        options.TypeInfoResolver = options.TypeInfoResolver!.WithAddedModifier(RefuseExtensionData);
 
         // The first converter that knows a type reads it, so these two are in front of the ones of the wire format.
         options.Converters.Insert(0, new EnumNameConverter());
         options.Converters.Insert(1, new Rfc3339Converter());
+    }
+
+    /// <summary>
+    /// Refuses an unknown member also for a type that has a place for it, for example <see cref="RuleCondition.Unknown"/>. The
+    /// serializer does not apply <see cref="JsonSerializerOptions.UnmappedMemberHandling"/> to such a type. An answer still has
+    /// these members.
+    /// </summary>
+    private static void RefuseExtensionData(JsonTypeInfo type)
+    {
+        foreach (JsonPropertyInfo member in type.Properties)
+        {
+            if (member.IsExtensionData && type.Options.UnmappedMemberHandling == JsonUnmappedMemberHandling.Disallow)
+            {
+                member.Set = static (_, _) => throw new JsonException(UnknownMember);
+            }
+        }
     }
 
     /// <summary>Builds the shared wire format options.</summary>

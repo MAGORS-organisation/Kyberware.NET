@@ -39,8 +39,9 @@ internal static class ControlJson
     private const string NotNull = "The value cannot be null. Leave it out.";
 
     /// <summary>
-    /// Reads the stored documents, and refuses a member that this release does not know. The other readers ignore such a member,
-    /// because the edge node does it too.
+    /// Reads the stored documents, and refuses a member that an answer would leave out. The other readers ignore such a member,
+    /// because the edge node does it too. A condition that this release does not know is in each answer
+    /// (<see cref="RuleCondition.Unknown"/>), so it is not refused here.
     /// </summary>
     private static readonly KyberwareDomainJsonContext KnownMembers = new(
         new JsonSerializerOptions(KyberwareDomainJsonContext.Default.Options)
@@ -76,7 +77,7 @@ internal static class ControlJson
 
     /// <summary>Whether this release can read each value in the stored rule set of a link.</summary>
     /// <param name="link">The link.</param>
-    /// <returns><see langword="false"/> for example when a rule has an action or a condition that only a later release knows.</returns>
+    /// <returns><see langword="false"/> for example when a rule has an action that only a later release knows.</returns>
     internal static bool CanReadRoutingRules(Link link) => TryRead(link.RoutingRules, KnownMembers.RoutingRuleArray, out _);
 
     /// <summary>Whether this release can read each value in the documents of a stored link.</summary>

@@ -20,7 +20,8 @@ internal static partial class BodyErrors
     internal const string Body = "body";
 
     /// <summary>How the sentences of our own readers start. A client gets such a sentence as it is.</summary>
-    private static readonly string[] OwnSentences = [Rfc3339.Expected, EnumNameConverter.Expected, Change.CannotBeNull];
+    private static readonly string[] OwnSentences =
+        [Rfc3339.Expected, EnumNameConverter.Expected, Change.CannotBeNull, KyberwareJson.UnknownMember];
 
     /// <summary>Reads the errors of a document that the framework made.</summary>
     /// <param name="problem">The document, with the status 400.</param>
@@ -104,7 +105,7 @@ internal static partial class BodyErrors
     private static string Sentence(string text) =>
         OwnSentences.Any(start => text.StartsWith(start, StringComparison.Ordinal)) ? text
         : text.StartsWith("The JSON property '", StringComparison.Ordinal)
-            ? "This member does not exist. The names of all members are in snake_case."
+            ? KyberwareJson.UnknownMember
         : text.StartsWith("The JSON value could not be converted to ", StringComparison.Ordinal)
             ? "The value does not have the correct type or form."
         : text.StartsWith("Duplicate propert", StringComparison.Ordinal)

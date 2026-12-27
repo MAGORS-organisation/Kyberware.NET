@@ -53,8 +53,8 @@ public sealed class CampaignStore
         PageOrder.Descending("campaigns", (Campaign c) => c.CreatedAt, c => c.Id);
 
     /// <summary>
-    /// The format of a rule. A member that this release does not know is an error: without this condition, the rule would match
-    /// more clients.
+    /// The format of a rule. A member that an answer would leave out is an error. A condition that this release does not know is
+    /// not left out (<see cref="RuleCondition.Unknown"/>).
     /// </summary>
     private static readonly JsonSerializerOptions RuleFormat = new(KyberwareJson.Default)
     {
@@ -199,10 +199,14 @@ public sealed class CampaignStore
         };
     }
 
-    /// <summary>Whether this release can read each routing rule of a stored campaign column.</summary>
+    /// <summary>Whether this release can check each routing rule of a stored campaign column for a new short link.</summary>
     /// <param name="json">The stored document.</param>
-    /// <returns><see langword="false"/> when a rule is not in <see cref="CampaignDocument.RoutingRules"/>.</returns>
-    public static bool CanReadRules(string? json) => RulesOf(Document(json)).All(static rule => Rule(rule) is not null);
+    /// <returns>
+    /// <see langword="false"/> when a rule is not in <see cref="CampaignDocument.RoutingRules"/>, or has a condition that only a
+    /// later release knows.
+    /// </returns>
+    public static bool CanCheckRules(string? json) =>
+        RulesOf(Document(json)).Select(Rule).All(static rule => rule is { When: null or { Unknown: null } });
 
     /// <summary>Replaces members of a stored campaign column.</summary>
     /// <param name="json">The stored document.</param>

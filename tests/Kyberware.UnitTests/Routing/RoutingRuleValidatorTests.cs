@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Routing;
 using Xunit;
@@ -544,6 +545,9 @@ public sealed class RoutingRuleValidatorTests
             [nameof(RuleCondition.Channel)] = new() { Channel = [ChannelNames.Browser] },
             [nameof(RuleCondition.TimeWindow)] = new() { TimeWindow = new TimeWindowPredicate { HoursUtc = [9] } },
             [nameof(RuleCondition.Ab)] = new() { Ab = [new AbVariant { Variant = "a", Percent = 50 }] },
+
+            // The CLI client checks the rules of a newer server too. "The condition is empty" would be wrong for them.
+            [nameof(RuleCondition.Unknown)] = new() { Unknown = new(StringComparer.Ordinal) { ["weather"] = JsonElement.Parse("[]") } },
         };
 
         Assert.Equal(

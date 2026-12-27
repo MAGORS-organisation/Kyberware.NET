@@ -298,6 +298,59 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
         Assert.Equal("https://example.test/shared", fromL2.Headers.Location?.ToString());
     }
 
+    /// <summary>
+    /// During a rolling upgrade, the edge nodes of two releases read the same rules from the same second cache level. This release
+    /// does not know a condition of the later one: it must not send visitors to a target that is meant for others, it must block
+    /// whoever the rule can block, and it must leave the condition in the shared level for the nodes of the later release.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AConditionOfALaterRelease_StaysInTheSharedLevel_AndOnlyARuleThatBlocksApplies()
+    {
+        const string fallback = "https://example.test/everybody";
+        string host = TestSeed.UniqueHost("cache-later");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "cache-later", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+
+        foreach ((string slug, string action) in ((string, string)[])[("routed", "Web"), ("blocked", "Block")])
+        {
+            _ = await TestSeed.LinkAsync(
+                Database,
+                tenantId,
+                domainId,
+                slug,
+                fallback,
+                $$$"""
+                   [{"id": "later", "when": {"platform": ["desktop"], "weather": ["rain"]}, "then": {"action": "{{{action}}}", "url": "https://example.test/others"}},
+                    {"id": "default", "then": {"action": "Web"}}]
+                   """,
+                cancellationToken: Ct);
+        }
+
+        // The first visit of the first node reads the database. Its next one reads the first level, and the second node the shared one.
+        for (int node = 0; node < 2; node++)
+        {
+            KyberwareTestHost<EdgeOptions> edge = StartEdge();
+            using HttpClient client = edge.CreateDirectClient();
+
+            for (int visit = 0; visit < 2; visit++)
+            {
+                using HttpResponseMessage routed = await GetAsync(client, host, "routed");
+                using HttpResponseMessage blocked = await GetAsync(client, host, "blocked");
+
+                Assert.Equal(fallback, routed.Headers.Location?.ToString());
+                Assert.Equal(HttpStatusCode.Gone, blocked.StatusCode);
+            }
+
+            // From now on, the database would give a different answer.
+            _ = await Sql.ExecuteAsync(
+                Database.DataSource, "UPDATE links SET routing_rules = '[]' WHERE domain_id = $1", [domainId], Ct);
+
+            RedisValue shared = await edge.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase()
+                .HashGetAsync("kyberware:" + LinkCacheKeys.Link(host, "routed"), "data");
+            Assert.Contains("\"weather\":[\"rain\"]", (string?)shared, StringComparison.Ordinal);
+        }
+    }
+
     /// <summary>Waits for the subscription, which the node makes in the background after its start.</summary>
     private static Task ListensForChangesAsync(KyberwareTestHost<EdgeOptions> edge)
     {

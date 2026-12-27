@@ -227,11 +227,11 @@ public sealed class LinkWriteService
             }
 
             // Without this rule, the link would serve clients that the campaign blocks or sends to a different place.
-            if (request.RoutingRules is not { Count: > 0 } && !CampaignStore.CanReadRules(campaign.Utm))
+            if (request.RoutingRules is not { Count: > 0 } && !CampaignStore.CanCheckRules(campaign.Utm))
             {
                 return Refuse(
                     "campaign_id",
-                    "A routing rule of the campaign cannot be read. Send routing_rules, or replace the rules of the campaign.",
+                    "The control plane cannot check the routing rules of the campaign. Send routing_rules, or replace the rules of the campaign.",
                     "The routing rules of the campaign cannot be copied to the link.");
             }
 
@@ -535,8 +535,8 @@ public sealed class LinkWriteService
         link.TargetUrl = targetUrl;
         link.DeeplinkPath = Trim(request.DeeplinkPath.Or(link.DeeplinkPath));
 
-        // Without a change, the rules stay as they are stored. A later release can store a condition that
-        // this one does not know, and nobody asked to remove it.
+        // Without a change, the rules stay as they are stored. A later release can store a value that
+        // this one cannot read, and nobody asked to remove it.
         link.RoutingRules = rulesChange ? ControlJson.WriteRoutingRules(rules) : link.RoutingRules;
         link.OgMeta = request.Og.IsGiven ? ControlJson.WriteOgMeta(request.Og.Value) : link.OgMeta;
         link.Utm = request.Utm.IsGiven ? ControlJson.WriteStringMap(request.Utm.Value) : link.Utm;

@@ -387,6 +387,30 @@ public sealed class AttributionEndToEndTests(KyberwareInfrastructureFixture infr
         Assert.False(unmatched.RootElement.GetProperty("matched").GetBoolean());
     }
 
+    [RequiresDockerFact]
+    public async Task ResolveLink_DoesNotGiveTheDeepLinkOfOthers_ForAConditionOfALaterRelease()
+    {
+        // This release cannot check the condition of the first rule. The app gets the deep link of the next one.
+        Fixture fixture = await SeedAsync();
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            UPDATE links SET routing_rules = '[
+              {"id": "later", "when": {"platform": ["android"], "weather": ["rain"]}, "then": {"action": "AppOnly", "deeplink_path": "/others"}},
+              {"id": "app", "when": {"platform": ["android"]}, "then": {"action": "AppOnly", "deeplink_path": "/product/42"}},
+              {"id": "default", "then": {"action": "Web"}}
+            ]'
+            """,
+            cancellationToken: Ct);
+        using HttpClient client = fixture.TestHost.CreateDirectClient();
+
+        using HttpResponseMessage opened = await ResolveLinkAsync(client, fixture, "android");
+
+        using JsonDocument document = JsonDocument.Parse(await opened.Content.ReadAsStringAsync(Ct));
+        Assert.True(document.RootElement.GetProperty("matched").GetBoolean());
+        Assert.Equal("/product/42", document.RootElement.GetProperty("link").GetProperty("deeplink_path").GetString());
+    }
+
     /// <summary>
     /// Mints a click identifier with the host's own codec and writes the click it names.
     /// </summary>

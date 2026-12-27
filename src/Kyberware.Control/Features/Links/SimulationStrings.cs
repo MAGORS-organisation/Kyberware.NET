@@ -31,6 +31,8 @@ internal sealed class SimulationVocabulary
         ReasonAppVersion = "The app version of the client is {0}. The rule requires a different one.",
         ReasonTimeWindow = "The time {0} is outside the time window of the rule.",
         ReasonAbBucket = "The A/B bucket {0} is outside the share of the rule.",
+        ReasonUnknown = "The rule does not match, because this release does not know these conditions: {0}.",
+        BlocksWithoutUnknown = "The rule blocks, although this release does not know these conditions: {0}.",
         Unknown = "unknown",
     };
 
@@ -60,6 +62,12 @@ internal sealed class SimulationVocabulary
 
     /// <summary>Template for an A/B bucket outside the rule's share.</summary>
     public required string ReasonAbBucket { get; init; }
+
+    /// <summary>Template for conditions that only a later release knows, in a rule that does not block.</summary>
+    public required string ReasonUnknown { get; init; }
+
+    /// <summary>Template for conditions that only a later release knows, in a rule that blocks.</summary>
+    public required string BlocksWithoutUnknown { get; init; }
 
     /// <summary>Word used where the client supplied no value for a dimension.</summary>
     public required string Unknown { get; init; }

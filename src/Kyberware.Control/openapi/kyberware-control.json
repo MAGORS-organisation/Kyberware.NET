@@ -7503,7 +7503,7 @@
             "description": "Deterministic A/B split. The variants are laid out as consecutive percentage ranges over the\r\nbucket space produced by short ConsistentBucket.Of(string clickId); if the bucket falls beyond the\r\naccumulated total, the rule does not match and evaluation continues with the next rule."
           }
         },
-        "description": "The `when` half of a routing rule."
+        "description": "The `when` half of a routing rule. An answer can have a member that is not in this list: a condition that only a\r\nlater release knows. A request with such a member is refused."
       },
       "SdkKeyCreatedResponse": {
         "required": [
@@ -7746,7 +7746,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why the rule has this result. `matched`: `conditions_met` or `default_rule`. `not_matched`: the\r\nfirst member of `when` that does not agree with the client, for example `platform` or `os_version`, or\r\n`no_action` for a rule without an action. `not_evaluated`: `earlier_rule_matched`. A later release\r\ncan have more values."
+            "description": "Why the rule has this result. `matched`: `conditions_met` or `default_rule`. `not_matched`: the\r\nfirst member of `when` that does not agree with the client, for example `platform` or `os_version`. It\r\ncan also be a condition that only a later release knows. Or `no_action`, for a rule without an action.\r\n`not_evaluated`: `earlier_rule_matched`. A later release can have more values."
           },
           "detail": {
             "type": [

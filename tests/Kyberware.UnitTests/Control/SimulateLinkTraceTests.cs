@@ -3,6 +3,7 @@ using Kyberware.Control.Features.Links;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Routing;
+using Kyberware.Domain.Serialization;
 using Kyberware.UnitTests.Routing;
 using Xunit;
 
@@ -144,6 +145,21 @@ public sealed class SimulateLinkTraceTests
             [Fallback()],
             new SimulateRequest { Platform = "android" },
             "fallback"),
+        new(
+            "condition-of-a-later-release",
+            [Later("""{"platform":["ios"],"weather":["rain"]}""", RoutingActionKind.Web), Fallback()],
+            new SimulateRequest { Platform = "ios" },
+            "fallback"),
+        new(
+            "condition-of-a-later-release-in-a-rule-that-blocks",
+            [Later("""{"platform":["ios"],"weather":["rain"]}""", RoutingActionKind.Block), Fallback()],
+            new SimulateRequest { Platform = "ios" },
+            "later"),
+        new(
+            "condition-of-a-later-release-in-a-rule-that-blocks-others",
+            [Later("""{"platform":["ios"],"weather":["rain"]}""", RoutingActionKind.Block), Fallback()],
+            new SimulateRequest { Platform = "android" },
+            "fallback"),
     ];
 
     public static TheoryData<string> ScenarioNames()
@@ -263,14 +279,38 @@ public sealed class SimulateLinkTraceTests
         }
     }
 
+    /// <summary>The edge node of this release does not apply such a rule, or it blocks without the condition. A person must see why.</summary>
+    [Theory]
+    [InlineData("ios", RoutingActionKind.Web, "not_matched", "weather",
+        "The rule does not match, because this release does not know these conditions: weather, tide.")]
+    [InlineData("android", RoutingActionKind.Web, "not_matched", "platform",
+        "The client is android and the rule requires ios.")]
+    [InlineData("ios", RoutingActionKind.Block, "matched", "conditions_met",
+        "The rule blocks, although this release does not know these conditions: weather, tide.")]
+    [InlineData("android", RoutingActionKind.Block, "not_matched", "platform",
+        "The client is android and the rule requires ios.")]
+    public void Trace_AConditionOfALaterRelease_IsNamed(
+        string platform, RoutingActionKind action, string result, string reason, string detail)
+    {
+        Simulation simulation = Simulate(
+            [Later("""{"weather":["rain"],"platform":["ios"],"tide":2}""", action), Fallback()], new SimulateRequest { Platform = platform });
+
+        Assert.Equal(
+            new SimulationStep { RuleNumber = 1, RuleId = "later", Result = result, Reason = reason, Detail = detail },
+            simulation.Trace[0]);
+    }
+
     [Fact]
     public void EachMemberOfACondition_IsAReason()
     {
-        // The engine names its fields in an enumeration of its own. A client looks for the reason in the rule.
-        IEnumerable<string> members =
-            typeof(RuleCondition).GetProperties().Select(property => JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name));
-        IEnumerable<string> reasons =
-            Enum.GetValues<RuleConditionField>().Where(field => field != RuleConditionField.None).Select(SimulationReasons.From);
+        // The engine names its fields in an enumeration of its own. A client looks for the reason in the rule. The unknown conditions
+        // are not a member: each of them has a name of its own.
+        IEnumerable<string> members = typeof(RuleCondition).GetProperties()
+            .Where(property => property.Name != nameof(RuleCondition.Unknown))
+            .Select(property => JsonNamingPolicy.SnakeCaseLower.ConvertName(property.Name));
+        IEnumerable<string> reasons = Enum.GetValues<RuleConditionField>()
+            .Where(field => field is not (RuleConditionField.None or RuleConditionField.Unknown))
+            .Select(SimulationReasons.From);
 
         Assert.Equal(members.Order(StringComparer.Ordinal), reasons.Order(StringComparer.Ordinal));
     }
@@ -380,6 +420,12 @@ public sealed class SimulateLinkTraceTests
 
     private static RoutingRule Rule(string id, RuleCondition when) =>
         TestClients.Rule(id, when, TestClients.Web("https://rules.example.com/" + id));
+
+    /// <summary>A rule with a condition as a later release can store it.</summary>
+    private static RoutingRule Later(string when, RoutingActionKind action) => TestClients.Rule(
+        "later",
+        JsonSerializer.Deserialize<RuleCondition>(when, KyberwareJson.Default),
+        new RuleAction { Action = action, Url = "https://others.example.com/" });
 
     private static RoutingRule Fallback() => TestClients.DefaultRule("fallback");
 

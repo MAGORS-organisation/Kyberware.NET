@@ -105,6 +105,16 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   replaces it. A list or an object is replaced as a whole. A member that must have a value, for example `target_url`,
   refuses `null` (`400`). The OpenAPI document says which members permit `null`. For a text that you can clear, an empty
   text is the same as `null`.
+- **Routing rules of a later release:** a later release can add an action or a condition. During a rolling upgrade, and
+  after you go back to the previous release, an older release then finds it in a stored rule.
+  - A rule with a condition that the release does not know does not match, so no visitor gets a target that is meant for
+    others. Only a rule with the action `block` applies without this condition, as soon as its other conditions match. An
+    action that the release does not know makes all rules of the short link unreadable: the edge node answers `404`.
+  - An answer of the management API has the unknown condition in `when`. A request with this condition gets `400`, as for
+    each other unknown name. Thus you cannot remove a condition without a sign when you send the rules back.
+  - A later release adds a condition only as a new member of `when`. It never adds one beside `when`, or a new member to a
+    condition that exists, for example to `time_window`: an older release would ignore it there, and the rule would match
+    too many visitors.
 - **Lists:** a list has the query parameters `limit` (1 to 200, 50 by default) and `cursor`. It answers with an object
   that has `items`. If this object has `next_cursor`, there can be more items: send this value as `cursor`, with the same
   filters. The last page can be empty. An item that somebody adds or removes in the meantime does not move the other

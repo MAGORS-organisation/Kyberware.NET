@@ -605,6 +605,8 @@ kyberware links rules move autumn android-sk-cz --position 1
 - `--file` applies a YAML or JSON file without an editor, for example one that
   `kyberware links rules show <link> --output yaml` wrote; `-` reads standard input.
 - `links rules remove <link> <rule-id>` asks first.
+- `unknown condition` in the table names a condition that this CLI client does not know. The rule does not match on a
+  server that does not know it either, except when it blocks. `links test` shows this.
 
 ### `links templates`
 

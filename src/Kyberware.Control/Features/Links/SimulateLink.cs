@@ -334,11 +334,19 @@ public static class SimulateLink
             return (SimulationResults.Matched, SimulationReasons.DefaultRule, null);
         }
 
-        RuleConditionField failed = RoutingEngine.FirstFailingField(rule.When, client, at, bucket, out _);
+        RuleConditionField failed = RoutingEngine.FirstFailingField(rule, client, at, bucket, out _);
+        string[] unknown = rule.When.Unknown?.Keys.ToArray() ?? [];
 
-        return failed == RuleConditionField.None
-            ? (SimulationResults.Matched, SimulationReasons.ConditionsMet, null)
-            : (SimulationResults.NotMatched, SimulationReasons.From(failed), Explain(failed, rule.When, client, at, bucket, words));
+        return failed switch
+        {
+            RuleConditionField.None => (
+                SimulationResults.Matched,
+                SimulationReasons.ConditionsMet,
+                unknown.Length == 0 ? null : SimulationVocabulary.Format(words.BlocksWithoutUnknown, Join(unknown))),
+            RuleConditionField.Unknown => (
+                SimulationResults.NotMatched, unknown[0], SimulationVocabulary.Format(words.ReasonUnknown, Join(unknown))),
+            _ => (SimulationResults.NotMatched, SimulationReasons.From(failed), Explain(failed, rule.When, client, at, bucket, words)),
+        };
     }
 
     /// <summary>Says in a sentence why a condition did not hold.</summary>

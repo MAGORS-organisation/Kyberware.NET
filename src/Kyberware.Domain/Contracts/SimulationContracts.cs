@@ -14,9 +14,9 @@ public sealed record SimulationStep
 
     /// <summary>
     /// Why the rule has this result. <c>matched</c>: <c>conditions_met</c> or <c>default_rule</c>. <c>not_matched</c>: the
-    /// first member of <c>when</c> that does not agree with the client, for example <c>platform</c> or <c>os_version</c>, or
-    /// <c>no_action</c> for a rule without an action. <c>not_evaluated</c>: <c>earlier_rule_matched</c>. A later release
-    /// can have more values.
+    /// first member of <c>when</c> that does not agree with the client, for example <c>platform</c> or <c>os_version</c>. It
+    /// can also be a condition that only a later release knows. Or <c>no_action</c>, for a rule without an action.
+    /// <c>not_evaluated</c>: <c>earlier_rule_matched</c>. A later release can have more values.
     /// </summary>
     public required string Reason { get; init; }
 
@@ -46,7 +46,7 @@ public static class SimulationResults
 /// </remarks>
 public static class SimulationReasons
 {
-    /// <summary>Each condition of the rule agrees with the client.</summary>
+    /// <summary>Each condition that this release knows agrees with the client.</summary>
     public const string ConditionsMet = "conditions_met";
 
     /// <summary>The rule has no condition, so it matches each client.</summary>
@@ -61,7 +61,10 @@ public static class SimulationReasons
     /// <summary>The reason for a condition that does not agree with the client: the name of the member in <c>when</c>.</summary>
     /// <param name="failed">The field on which the engine stopped.</param>
     /// <returns>The name of the member, for example <c>os_version</c>.</returns>
-    /// <exception cref="ArgumentOutOfRangeException">No field failed, or the field has no name yet.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// No field failed, the field has no name yet, or it is <see cref="RuleConditionField.Unknown"/>: then
+    /// <see cref="RuleCondition.Unknown"/> has the name.
+    /// </exception>
     public static string From(RuleConditionField failed) => failed switch
     {
         RuleConditionField.Platform => "platform",

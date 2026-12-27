@@ -39,4 +39,10 @@ public enum RuleConditionField
 
     /// <summary>The A/B bucket fell outside the share <see cref="RuleCondition.Ab"/> declares.</summary>
     Ab = 9,
+
+    /// <summary>
+    /// Each other field held, but <see cref="RuleCondition.Unknown"/> has a condition that this release cannot check, and the
+    /// rule does not block.
+    /// </summary>
+    Unknown = 10,
 }

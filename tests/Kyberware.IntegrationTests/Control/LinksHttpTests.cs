@@ -785,7 +785,7 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     /// </summary>
     [RequiresDockerTheory]
     [InlineData("routing_rules", """[{"id": "blocked", "when": {"country": ["US"]}, "then": {"action": "Teleport"}}, {"id": "default", "then": {"action": "Block"}}]""")]
-    [InlineData("routing_rules", """[{"id": "blocked", "when": {"country": ["US"], "weather": ["rain"]}, "then": {"action": "Block"}}, {"id": "default", "then": {"action": "Block"}}]""")]
+    [InlineData("routing_rules", """[{"id": "blocked", "when": {"country": ["US"], "time_window": {"time_zone": "Europe/Bratislava"}}, "then": {"action": "Block"}}, {"id": "default", "then": {"action": "Block"}}]""")]
     [InlineData("utm", """{"utm_source": 7}""")]
     [InlineData("og_meta", "[]")]
     [InlineData("og_meta", """{"title": "Sale", "video_url": "https://example.com/video"}""")]
@@ -820,7 +820,7 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
     /// </summary>
     [RequiresDockerTheory]
     [InlineData("""{"country": ["US"]}""", "Teleport")]
-    [InlineData("""{"country": ["US"], "weather": ["rain"]}""", "Block")]
+    [InlineData("""{"country": ["US"], "time_window": {"time_zone": "Europe/Bratislava"}}""", "Block")]
     public async Task ANewTarget_WithStoredRulesThatNobodyCanRead_NeedsRulesToo(string when, string action)
     {
         Fixture fixture = await SeedAsync("links-unreadable-target");
@@ -847,6 +847,53 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         JsonNode answer = await ReadAsync(moved);
         Assert.Equal("https://example.com/moved", (string?)answer["target_url"]);
         Assert.Equal("https://example.com/moved", (string?)Assert.Single(answer["routing_rules"]!.AsArray())!["then"]!["url"]);
+    }
+
+    /// <summary>
+    /// A later release can store a condition that this one does not know. Each answer has it. A client that sends the rules back
+    /// learns from the error that this release cannot store it, so nobody removes a condition without a sign.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AConditionOfALaterRelease_IsInEachAnswer_AndCannotBeSentBack()
+    {
+        const string rule = """{"id":"later","when":{"country":["US"],"weather":["rain"]},"then":{"action":"block","interstitial":"auto"}}""";
+        const string rules = $$$"""[{{{rule}}},{"id":"default","then":{"action":"web","url":"{{{SafeTarget}}}","interstitial":"auto"}}]""";
+        Fixture fixture = await SeedAsync("links-later-condition");
+        string stored = rules.Replace("\"block\"", "\"Block\"", StringComparison.Ordinal)
+            .Replace("\"web\"", "\"Web\"", StringComparison.Ordinal)
+            .Replace("\"auto\"", "\"Auto\"", StringComparison.Ordinal);
+        long id = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "later", SafeTarget, stored, cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(client, LinkPath(id), """{"title": "Changed"}""", Ct);
+        using HttpResponseMessage found = await fixture.Key.GetAsync(client, LinkPath(id), Ct);
+        using HttpResponseMessage history = await fixture.Key.GetAsync(client, LinkPath(id) + "/versions", Ct);
+
+        AssertRules(rules, await ReadAsync(changed));
+        AssertRules(rules, await ReadAsync(found));
+        AssertRules(rules, (await ReadAsync(history))["items"]?[0]?["snapshot"]);
+
+        using HttpResponseMessage back = await fixture.Key.PatchRawAsync(client, LinkPath(id), $$"""{"routing_rules": {{rules}}}""", Ct);
+        JsonNode problem = JsonNode.Parse(await back.Content.ReadAsStringAsync(Ct))!;
+        Assert.Equal(HttpStatusCode.BadRequest, back.StatusCode);
+        Assert.Equal(ProblemCodes.ValidationFailed, (string?)problem["type"]);
+        Assert.Equal(["routing_rules[0].when.weather"], problem["errors"]!.AsObject().Select(error => error.Key));
+        string? kept = await Sql.ScalarAsync<string>(Database.DataSource, "SELECT routing_rules::text FROM links", cancellationToken: Ct);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(stored), JsonNode.Parse(kept!)), kept);
+
+        // The default rule follows a new target, and the other rule keeps its condition.
+        using HttpResponseMessage moved = await fixture.Key.PatchRawAsync(
+            client, LinkPath(id), """{"target_url": "https://example.com/moved"}""", Ct);
+        AssertRules(rules.Replace(SafeTarget, "https://example.com/moved", StringComparison.Ordinal), await ReadAsync(moved));
+
+        // The control plane says what the edge node of this release does with the rule.
+        using HttpResponseMessage simulated = await fixture.Key.PostRawAsync(client, LinkPath(id) + "/simulate", """{"country": "US"}""", Ct);
+        JsonNode simulation = await ReadAsync(simulated);
+        Assert.Equal("blocked", (string?)simulation["decision"]);
+        Assert.Contains("weather", (string?)simulation["trace"]?[0]?["detail"], StringComparison.Ordinal);
+
+        static void AssertRules(string expected, JsonNode? link) =>
+            Assert.True(JsonNode.DeepEquals(JsonNode.Parse(expected), link?["routing_rules"]), link?.ToJsonString());
     }
 
     [RequiresDockerFact]

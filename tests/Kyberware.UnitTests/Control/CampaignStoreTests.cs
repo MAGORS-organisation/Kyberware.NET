@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Kyberware.Control.Features.Campaigns;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Routing;
+using Kyberware.Domain.Serialization;
 
 using Xunit;
 
@@ -74,7 +75,8 @@ public sealed class CampaignStoreTests
     [InlineData("""{"then": {"action": "block"}}""")]
     [InlineData("""{"id": "broken", "then": {"action": "teleport"}}""")]
     [InlineData("""{"id": "broken", "when": {"platform": "ios"}, "then": {"action": "block"}}""")]
-    [InlineData("""{"id": "broken", "when": {"weather": ["rain"]}, "then": {"action": "block"}}""")]
+    [InlineData("""{"id": "broken", "when": {"time_window": {"time_zone": "Europe/Bratislava"}}, "then": {"action": "block"}}""")]
+    [InlineData("""{"id": "broken", "then": {"action": "block", "delay_seconds": 5}}""")]
     [InlineData("""{"id": "broken", "when": {"country": [null]}, "then": {"action": "block"}}""")]
     [InlineData("""{"id": "broken", "when": {"platform": ["ios"], "ab": [null, null]}, "then": {"action": "block"}}""")]
     [InlineData("7")]
@@ -90,6 +92,25 @@ public sealed class CampaignStoreTests
         Assert.Equal("https://example.com/", read.TargetUrl);
         Assert.Equal(["a"], read.Tags);
         Assert.Equal("default", Assert.Single(read.RoutingRules).Id);
+    }
+
+    /// <summary>
+    /// The answer has a condition that only a later release knows. Without it, a client that sends the rules back would remove it, and
+    /// nobody would notice. A new short link cannot get the rule, because this release cannot check it.
+    /// </summary>
+    [Fact]
+    public void AConditionOfALaterRelease_IsInTheRules_ButNoShortLinkGetsThem()
+    {
+        const string rule = """{"id": "later", "when": {"platform": ["ios"], "weather": ["rain"]}, "then": {"action": "block", "interstitial": "auto"}}""";
+        const string stored = $$"""{"routing_rules": [{{rule}}, {{Rule}}]}""";
+
+        string shown = JsonSerializer.Serialize(CampaignStore.Parse(stored).RoutingRules[0], KyberwareJson.Default);
+
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(rule), JsonNode.Parse(shown)), shown);
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(rule), JsonNode.Parse(CampaignStore.RulesForExport(stored))![0]));
+        Assert.False(CampaignStore.CanCheckRules(stored));
+        Assert.True(CampaignStore.CanCheckRules($$"""{"routing_rules": [{{Rule}}]}"""));
+        Assert.False(CampaignStore.CanCheckRules("""{"routing_rules": [{"id": "broken"}]}"""));
     }
 
     [Fact]
@@ -191,7 +212,7 @@ public sealed class CampaignStoreTests
 
     [Theory]
     [InlineData("""{"when": {"platform": ["ios"]}, "then": {"action": "block"}}""")]
-    [InlineData("""{"id": "later", "when": {"platform": ["ios"], "weather": ["rain"]}, "then": {"action": "block"}}""")]
+    [InlineData("""{"id": "later", "when": {"time_window": {"time_zone": "Europe/Bratislava"}}, "then": {"action": "block"}}""")]
     public void TheRulesOfAnExport_AreTheOnesOfTheApi_OrAsTheyAreStored(string broken)
     {
         const string withNull = """{"id": "a", "when": {"platform": ["ios", null]}, "then": {"action": "block"}}""";

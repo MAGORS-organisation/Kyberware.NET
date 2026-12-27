@@ -696,13 +696,21 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   breakdown could then have the clicks and the installs of one short link in two different rows.
 - **Management API, versions of a short link:** `created_at` and `updated_at` in `snapshot` were wrong. Version 1 had
   the year 1, and each later version had the time of the change before it.
+- **Routing rules with a condition of a later release:** you can have such a rule after you go back from a later release,
+  and while the pods of two releases run during an upgrade. The edge nodes and the control plane ignored a condition that
+  they do not know, so a visitor could get a target that is meant for others. Now such a rule does not match. Only a rule
+  with the action `block` applies without the condition, as soon as its other conditions match.
+  - Each answer of the management API has the condition in `when`, and so have a `snapshot` and the archive of a tenant.
+    The simulation of a short link names it. The CLI client shows it as `unknown condition`.
+  - A request with the condition gets HTTP `400`. Before, a client that sent the rules back removed it, and nothing said so.
 - **Management API, routing rules that the control plane cannot read:** a `PATCH` of a different member removed all rules
-  of such a short link, or a condition that the control plane does not know. Now it leaves the rules as they are stored. A
-  later release can store such rules, for example with a new action. Two requests need `routing_rules` in this case. The
-  answer is HTTP `400` if the member is absent:
-  - a `PATCH` with a new `target_url`, because the default rule cannot follow the new target;
-  - a new short link with a campaign that has such a rule. Before, the short link got no rule of this campaign, and nothing
-    said so.
+  of such a short link. Now it leaves the rules as they are stored. A later release can store such rules, for example with a
+  new action. A `PATCH` with a new `target_url` needs `routing_rules` in this case, because the default rule cannot follow the
+  new target. Without them, the answer is HTTP `400`.
+- **Management API, new short link with a campaign:** if the control plane does not know all values in the rules of the
+  campaign, for example a condition or an action of a later release, the request needs `routing_rules`. Without them, the
+  answer is HTTP `400`. Before, the short link got the rules without this condition, or no rule of the campaign, and nothing
+  said so.
 - **Management API, applications:** when two requests changed different members of one application at the same time,
   the later one could undo the earlier one. Now both changes are stored. Two lists of `domain_ids` are stored one after
   the other.

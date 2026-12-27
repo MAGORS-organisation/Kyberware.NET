@@ -154,7 +154,7 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         Fixture fixture = await SeedAsync("archive-broken");
         _ = await Sql.ExecuteAsync(
             Database.DataSource,
-            """UPDATE links SET routing_rules = '[{"id": "a", "when": {"weather": ["rain"]}, "then": {"action": "Block"}}]'""",
+            """UPDATE links SET routing_rules = '[{"id": "a", "when": {"time_window": {"time_zone": "Europe/Bratislava"}}, "then": {"action": "Block"}}]'""",
             cancellationToken: Ct);
         _ = await Sql.ExecuteAsync(
             Database.DataSource,
@@ -167,13 +167,35 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
 
         Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
 
-        Assert.Contains("weather", (string?)Assert.Single(archive["links.ndjson"])["routing_rules"], StringComparison.Ordinal);
+        Assert.Contains("time_zone", (string?)Assert.Single(archive["links.ndjson"])["routing_rules"], StringComparison.Ordinal);
 
         // The first rule of the campaign has no identifier. The API does not show it, so the archive must.
         JsonObject campaign = archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Winter sale");
         Assert.True(JsonNode.DeepEquals(
             JsonNode.Parse("""[{"when": {"platform": ["ios"]}, "then": {"action": "block"}}, {"id": "b", "then": {"action": "block"}}]"""),
             JsonNode.Parse((string)campaign["routing_rules"]!)));
+    }
+
+    [RequiresDockerFact]
+    public async Task AConditionOfALaterRelease_IsInTheArchive_WithTheNamesOfTheApi()
+    {
+        Fixture fixture = await SeedAsync("archive-later");
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """UPDATE links SET routing_rules = '[{"id": "a", "when": {"weather": ["rain"]}, "then": {"action": "Block"}}]'""",
+            cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """UPDATE campaigns SET utm = '{"routing_rules": [{"id": "a", "when": {"weather": ["rain"]}, "then": {"action": "block"}}]}'""",
+            cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
+
+        Assert.All(
+            [.. archive["links.ndjson"], .. archive["campaigns.ndjson"]],
+            row => Assert.Equal(
+                """[{"id":"a","when":{"weather":["rain"]},"then":{"action":"block","interstitial":"auto"}}]""", (string?)row["routing_rules"]));
     }
 
     /// <summary>The rows of each file.</summary>
