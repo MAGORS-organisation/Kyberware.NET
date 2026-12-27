@@ -227,19 +227,19 @@ public static class ManageApps
 
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
-        if (request.CertFingerprints is not null)
+        if (request.CertFingerprints.IsGiven)
         {
-            app.CertFingerprints = NormalizeFingerprints(request.CertFingerprints, errors);
+            app.CertFingerprints = NormalizeFingerprints(request.CertFingerprints.Value ?? [], errors);
         }
 
-        if (request.PlaySigningFingerprints is not null)
+        if (request.PlaySigningFingerprints.IsGiven)
         {
             app.PlaySigningFingerprints =
-                NormalizeFingerprints(request.PlaySigningFingerprints, errors);
+                NormalizeFingerprints(request.PlaySigningFingerprints.Value ?? [], errors);
         }
 
-        if (request.TeamId is not null
-            && string.IsNullOrWhiteSpace(request.TeamId)
+        if (request.TeamId.IsGiven
+            && string.IsNullOrWhiteSpace(request.TeamId.Value)
             && string.Equals(app.Platform, IosPlatform, StringComparison.OrdinalIgnoreCase))
         {
             // The same rule as on creation. An iOS app without a team identifier is left out of the
@@ -250,23 +250,19 @@ public static class ManageApps
             ];
         }
 
-        ValidateStoreUrl(request.StoreUrl, errors);
+        ValidateStoreUrl(request.StoreUrl.Value, errors);
 
         if (errors.Count > 0)
         {
             return KyberwareProblem.Validation(errors, "The application cannot be changed as described.");
         }
 
-        app.TeamId = request.TeamId is null ? app.TeamId : Trim(request.TeamId);
-        app.StoreId = request.StoreId is null ? app.StoreId : Trim(request.StoreId);
-        app.StoreUrl = request.StoreUrl is null ? app.StoreUrl : Trim(request.StoreUrl);
-        app.CustomScheme = request.CustomScheme is null
-            ? app.CustomScheme
-            : Trim(request.CustomScheme)?.ToLowerInvariant();
-        app.MinAppVersion = request.MinAppVersion is null ? app.MinAppVersion : Trim(request.MinAppVersion);
-        app.AppClipBundleId = request.AppClipBundleId is null
-            ? app.AppClipBundleId
-            : Trim(request.AppClipBundleId);
+        app.TeamId = Trim(request.TeamId.Or(app.TeamId));
+        app.StoreId = Trim(request.StoreId.Or(app.StoreId));
+        app.StoreUrl = Trim(request.StoreUrl.Or(app.StoreUrl));
+        app.CustomScheme = Trim(request.CustomScheme.Or(app.CustomScheme))?.ToLowerInvariant();
+        app.MinAppVersion = Trim(request.MinAppVersion.Or(app.MinAppVersion));
+        app.AppClipBundleId = Trim(request.AppClipBundleId.Or(app.AppClipBundleId));
 
         (IReadOnlyList<Guid> previouslyAttached, IReadOnlyList<Guid> attached) = await audit.RecordAsync(
             async token =>
@@ -278,9 +274,9 @@ public static class ManageApps
                 // entry expires.
                 IReadOnlyList<Guid> before = await pairings.ForAppAsync(app.Id, token);
 
-                return (before, request.DomainIds is null
-                    ? before
-                    : await pairings.ReplaceAsync(app.Id, request.DomainIds, token));
+                return (before, request.DomainIds.IsGiven
+                    ? await pairings.ReplaceAsync(app.Id, request.DomainIds.Value ?? [], token)
+                    : before);
             },
             _ => Describe(caller, AuditActions.AppUpdated, app),
             cancellationToken);

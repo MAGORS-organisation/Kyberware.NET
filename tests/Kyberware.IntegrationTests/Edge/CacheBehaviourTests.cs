@@ -166,13 +166,16 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
     [RequiresDockerTheory]
     [InlineData("a tenant")]
     [InlineData("a domain")]
+    [InlineData("a domain that gives up its own")]
     public async Task ConsentMode_ChangedByAnOwner_AppliesToTheNextClicks(string of)
     {
         // The consent mode is part of every cached snapshot. An edge node that is not told about a new one keeps
         // collecting under the old one for as long as its entries live.
         string host = TestSeed.UniqueHost("cache-consent");
+        bool givesUp = of == "a domain that gives up its own";
+        (string before, string after) = givesUp ? ("off", "aggregate_only") : ("aggregate_only", "off");
         Guid tenantId = await TestSeed.TenantAsync(Database, "cache-consent", cancellationToken: Ct);
-        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, givesUp ? "off" : null, cancellationToken: Ct);
         long linkId = await TestSeed.LinkAsync(Database, tenantId, domainId, "quiet", "https://example.test/", cancellationToken: Ct);
 
         KyberwareTestHost<EdgeOptions> edge = StartEdge();
@@ -183,11 +186,11 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
 
         await ListensForChangesAsync(edge);
 
-        await ClickUntilRecordedAsync("aggregate_only");
+        await ClickUntilRecordedAsync(before);
 
         (string path, string json) = of == "a tenant"
             ? ("/api/v1/tenants/me", """{"consent_mode": "off"}""")
-            : ("/api/v1/domains/" + domainId, """{"consent_mode_override": "off"}""");
+            : ("/api/v1/domains/" + domainId, givesUp ? """{"consent_mode_override": null}""" : """{"consent_mode_override": "off"}""");
 
         using (HttpResponseMessage changed = await owner.PatchRawAsync(client, path, json, Ct))
         {
@@ -195,7 +198,7 @@ public sealed class CacheBehaviourTests(KyberwareInfrastructureFixture infrastru
         }
 
         // The deadline is a third of the 30 s for which the node would serve the old snapshot without the message.
-        await ClickUntilRecordedAsync("off");
+        await ClickUntilRecordedAsync(after);
 
         Task ClickUntilRecordedAsync(string mode) => Eventually.TrueAsync(
             async () =>

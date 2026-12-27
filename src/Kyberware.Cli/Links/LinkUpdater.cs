@@ -37,7 +37,9 @@ internal static class LinkUpdater
     /// <param name="reference">The reference hints repeat (<see cref="LinkDisplay.HintReference(ResolvedLink)"/>).</param>
     /// <param name="cancellationToken">Cancels the requests.</param>
     /// <returns>The link the body was built from and the link the server returned.</returns>
-    /// <exception cref="CliException">The link is quarantined.</exception>
+    /// <exception cref="CliException">
+    /// The link is quarantined, or the server kept a value that the body removes (exit code <see cref="ExitCodes.ServerError"/>).
+    /// </exception>
     /// <exception cref="KyberwareApiException">The server refused the write.</exception>
     public static async Task<LinkUpdate> PatchAsync(
         CliContext context,
@@ -158,12 +160,34 @@ internal static class LinkUpdater
     /// <param name="body">The request body.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The link as the server returned it.</returns>
-    private static Task<LinkResponse> SendPatchAsync(
+    /// <exception cref="CliException">The server kept a value that the body removes.</exception>
+    private static async Task<LinkResponse> SendPatchAsync(
         KyberwareApiClient api,
         LinkResponse link,
         UpdateLinkRequest body,
-        CancellationToken cancellationToken) =>
-        api.SendAsync<UpdateLinkRequest, LinkResponse>(HttpMethod.Patch, LinkApi.Link(link.Id), body, IdempotencyKeys.New(), cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        LinkResponse after = await api.SendAsync<UpdateLinkRequest, LinkResponse>(
+            HttpMethod.Patch,
+            LinkApi.Link(link.Id),
+            body,
+            IdempotencyKeys.New(),
+            cancellationToken);
+
+        // For a server from before 1.0.0-b1, null means "no change". Such a server can answer this request also when a new one
+        // answered the request before it: during an update both of them work.
+        string? kept = body.StartsAt is { IsGiven: true, Value: null } && after.StartsAt is not null ? "start time"
+            : body.ExpiresAt is { IsGiven: true, Value: null } && after.ExpiresAt is not null ? "expiry"
+            : body.CampaignId is { IsGiven: true, Value: null } && after.CampaignId is not null ? "template"
+            : null;
+
+        return kept is null
+            ? after
+            : throw new CliException(
+                "The server did not remove the " + kept + " of this link.",
+                ExitCodes.ServerError,
+                KyberwareApiClient.OldServerHint);
+    }
 
     /// <summary>Sends one archive request, without a body, with a fresh idempotency key.</summary>
     /// <param name="api">The API client.</param>

@@ -48,11 +48,11 @@ public sealed class AppChangesTests
         Assert.True(changes.ChangesFingerprints);
         Assert.Equal([OtherDomainId], changes.DomainIds!.ToArray());
         UpdateAppRequest request = changes.ToRequest();
-        Assert.Equal("FGHIJ67890", request.TeamId);
-        Assert.Equal("2.0", request.MinAppVersion);
-        Assert.Null(request.StoreId);
-        Assert.Equal([WorkspaceFixtures.OtherFingerprint], request.CertFingerprints!.ToArray());
-        Assert.Empty(request.PlaySigningFingerprints!);
+        Assert.Equal("FGHIJ67890", request.TeamId.Value);
+        Assert.Equal("2.0", request.MinAppVersion.Value);
+        Assert.False(request.StoreId.IsGiven);
+        Assert.Equal([WorkspaceFixtures.OtherFingerprint], request.CertFingerprints.Value!.ToArray());
+        Assert.Empty(request.PlaySigningFingerprints.Value!);
     }
 
     [Fact]
@@ -63,7 +63,7 @@ public sealed class AppChangesTests
         changes.SetStoreId("");
 
         Assert.Equal(["store id"], changes.Names.ToArray());
-        Assert.Equal(string.Empty, changes.ToRequest().StoreId);
+        Assert.Equal(Change.To<string?>(string.Empty), changes.ToRequest().StoreId);
     }
 
     [Fact]

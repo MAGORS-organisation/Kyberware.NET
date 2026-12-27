@@ -188,15 +188,15 @@ internal sealed class AppChanges
     public UpdateAppRequest ToRequest() =>
         new()
         {
-            TeamId = _teamId,
-            CertFingerprints = _fingerprints,
-            PlaySigningFingerprints = _playSigningFingerprints,
-            StoreId = _storeId,
-            StoreUrl = _storeUrl,
-            CustomScheme = _customScheme,
-            MinAppVersion = _minVersion,
-            AppClipBundleId = _appClip,
-            DomainIds = _domainIds,
+            TeamId = Change.IfNotNull(_teamId),
+            CertFingerprints = Change.IfNotNull(_fingerprints),
+            PlaySigningFingerprints = Change.IfNotNull(_playSigningFingerprints),
+            StoreId = Change.IfNotNull(_storeId),
+            StoreUrl = Change.IfNotNull(_storeUrl),
+            CustomScheme = Change.IfNotNull(_customScheme),
+            MinAppVersion = Change.IfNotNull(_minVersion),
+            AppClipBundleId = Change.IfNotNull(_appClip),
+            DomainIds = Change.IfNotNull(_domainIds),
         };
 
     /// <summary>

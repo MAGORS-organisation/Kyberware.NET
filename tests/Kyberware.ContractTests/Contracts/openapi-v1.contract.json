@@ -7124,14 +7124,12 @@
         },
         "is_active": {
           "type": [
-            "boolean",
-            "null"
+            "boolean"
           ]
         },
         "is_default": {
           "type": [
-            "boolean",
-            "null"
+            "boolean"
           ]
         }
       }
@@ -7182,8 +7180,7 @@
         },
         "is_active": {
           "type": [
-            "boolean",
-            "null"
+            "boolean"
           ]
         },
         "og": {
@@ -7227,7 +7224,6 @@
         },
         "target_url": {
           "type": [
-            "null",
             "string"
           ]
         },
@@ -7258,13 +7254,11 @@
       "properties": {
         "consent_mode": {
           "type": [
-            "null",
             "string"
           ]
         },
         "name": {
           "type": [
-            "null",
             "string"
           ]
         }
@@ -7278,19 +7272,16 @@
       "properties": {
         "consent_mode": {
           "type": [
-            "null",
             "string"
           ]
         },
         "name": {
           "type": [
-            "null",
             "string"
           ]
         },
         "status": {
           "type": [
-            "null",
             "string"
           ]
         }

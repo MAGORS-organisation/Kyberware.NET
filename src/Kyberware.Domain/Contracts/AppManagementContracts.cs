@@ -1,7 +1,8 @@
 namespace Kyberware.Domain.Contracts;
 
 /// <summary>
-/// Body of <c>PATCH /api/v1/apps/{id}</c>. Every member is optional; only the supplied ones change.
+/// Body of <c>PATCH /api/v1/apps/{id}</c>. An absent member does not change, <c>null</c> clears the member, and another
+/// value replaces it. A list is replaced as a whole.
 /// </summary>
 /// <remarks>
 /// Neither the platform nor the bundle identifier can be edited. Both are part of the identity an
@@ -10,43 +11,43 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record UpdateAppRequest
 {
-    /// <summary>Apple team identifier, for example <c>ABCDE12345</c>.</summary>
-    public string? TeamId { get; init; }
+    /// <summary>Apple team identifier, for example <c>ABCDE12345</c>. An iOS application cannot be without it.</summary>
+    public Change<string?> TeamId { get; init; }
 
     /// <summary>
     /// Replacement SHA-256 signing certificate fingerprints. On Android these must be the Play
     /// Console App signing fingerprints, not the local upload keystore.
     /// </summary>
-    public IReadOnlyList<string>? CertFingerprints { get; init; }
+    public Change<IReadOnlyList<string>?> CertFingerprints { get; init; }
 
     /// <summary>
     /// Fingerprints known to come from Play App Signing. Supplying them here is what silences the
     /// upload-certificate warning, because it states which of the two the operator believes them
     /// to be.
     /// </summary>
-    public IReadOnlyList<string>? PlaySigningFingerprints { get; init; }
+    public Change<IReadOnlyList<string>?> PlaySigningFingerprints { get; init; }
 
     /// <summary>Store identifier, for example <c>id123456789</c> or the package name.</summary>
-    public string? StoreId { get; init; }
+    public Change<string?> StoreId { get; init; }
 
     /// <summary>Full store URL used as the redirect target.</summary>
-    public string? StoreUrl { get; init; }
+    public Change<string?> StoreUrl { get; init; }
 
     /// <summary>Custom URI scheme, used only as a last-resort fallback.</summary>
-    public string? CustomScheme { get; init; }
+    public Change<string?> CustomScheme { get; init; }
 
     /// <summary>
     /// Minimum application version that understands the deep link format. It is stored and exported
     /// for reference only: no routing decision and no SDK answer reads it. To route by application
     /// version, use an <c>app_version</c> condition in the link's routing rules.
     /// </summary>
-    public string? MinAppVersion { get; init; }
+    public Change<string?> MinAppVersion { get; init; }
 
     /// <summary>App Clip bundle identifier published in the association file.</summary>
-    public string? AppClipBundleId { get; init; }
+    public Change<string?> AppClipBundleId { get; init; }
 
     /// <summary>Replacement set of domains this application is associated with.</summary>
-    public IReadOnlyList<Guid>? DomainIds { get; init; }
+    public Change<IReadOnlyList<Guid>?> DomainIds { get; init; }
 }
 
 /// <summary>

@@ -393,7 +393,7 @@ internal sealed class RulesEditSession
                 _context,
                 _api,
                 fresh,
-                _ => new UpdateLinkRequest { RoutingRules = rules, ChangeNote = _note },
+                _ => new UpdateLinkRequest { RoutingRules = Change.IfNotNull(rules), ChangeNote = _note },
                 readModifyWrite: false,
                 retryOnConflict: false,
                 _reference,

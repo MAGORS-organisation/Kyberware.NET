@@ -120,7 +120,7 @@ internal static class RuleRemoveCommand
             link,
             current => new UpdateLinkRequest
             {
-                RoutingRules = Remove(current.RoutingRules, id, hintReference),
+                RoutingRules = Change.To<IReadOnlyList<RoutingRule>?>(Remove(current.RoutingRules, id, hintReference)),
                 ChangeNote = string.IsNullOrWhiteSpace(note) ? "Rule \"" + id + "\" removed through the CLI." : note.Trim(),
             },
             hintReference,

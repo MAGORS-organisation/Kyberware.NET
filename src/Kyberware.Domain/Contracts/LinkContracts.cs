@@ -58,50 +58,54 @@ public sealed record CreateLinkRequest
 }
 
 /// <summary>
-/// Body of <c>PATCH /api/v1/links/{id}</c>. Every member is optional; only the supplied ones change.
+/// Body of <c>PATCH /api/v1/links/{id}</c>. An absent member does not change, <c>null</c> clears the member, and another
+/// value replaces it. A list or an object is replaced as a whole.
 /// </summary>
 public sealed record UpdateLinkRequest
 {
     /// <summary>New title.</summary>
-    public string? Title { get; init; }
+    public Change<string?> Title { get; init; }
 
     /// <summary>New description.</summary>
-    public string? Description { get; init; }
+    public Change<string?> Description { get; init; }
 
-    /// <summary>New web fallback target. Re-validated against the safety policy.</summary>
-    public string? TargetUrl { get; init; }
+    /// <summary>New web fallback target. Re-validated against the safety policy. It cannot be cleared.</summary>
+    public Change<string> TargetUrl { get; init; }
 
     /// <summary>New deep link path.</summary>
-    public string? DeeplinkPath { get; init; }
+    public Change<string?> DeeplinkPath { get; init; }
 
-    /// <summary>Replacement routing rule set. Validated as a whole, not merged.</summary>
-    public IReadOnlyList<RoutingRule>? RoutingRules { get; init; }
+    /// <summary>
+    /// Replacement routing rule set. Validated as a whole, not merged. Without rules, each client gets
+    /// the web fallback target.
+    /// </summary>
+    public Change<IReadOnlyList<RoutingRule>?> RoutingRules { get; init; }
 
     /// <summary>Replacement Open Graph metadata.</summary>
-    public OgMeta? Og { get; init; }
+    public Change<OgMeta?> Og { get; init; }
 
     /// <summary>Replacement UTM parameters.</summary>
-    public IReadOnlyDictionary<string, string>? Utm { get; init; }
+    public Change<IReadOnlyDictionary<string, string>?> Utm { get; init; }
 
-    /// <summary>New campaign assignment.</summary>
-    public Guid? CampaignId { get; init; }
+    /// <summary>New campaign assignment. The values of the campaign are not copied into the link.</summary>
+    public Change<Guid?> CampaignId { get; init; }
 
     /// <summary>Replacement tag list.</summary>
-    public IReadOnlyList<string>? Tags { get; init; }
+    public Change<IReadOnlyList<string>?> Tags { get; init; }
 
     /// <summary>New activation instant.</summary>
-    public DateTimeOffset? StartsAt { get; init; }
+    public Change<DateTimeOffset?> StartsAt { get; init; }
 
     /// <summary>New expiry instant.</summary>
-    public DateTimeOffset? ExpiresAt { get; init; }
+    public Change<DateTimeOffset?> ExpiresAt { get; init; }
 
     /// <summary>New expiry redirect target.</summary>
-    public string? ExpiredUrl { get; init; }
+    public Change<string?> ExpiredUrl { get; init; }
 
     /// <summary>Activate or deactivate the link.</summary>
-    public bool? IsActive { get; init; }
+    public Change<bool> IsActive { get; init; }
 
-    /// <summary>Note recorded in the link version history.</summary>
+    /// <summary>Note recorded in the link version history. It is about this change and not a member of the link.</summary>
     public string? ChangeNote { get; init; }
 }
 

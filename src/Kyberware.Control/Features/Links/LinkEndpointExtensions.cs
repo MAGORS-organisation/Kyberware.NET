@@ -122,8 +122,9 @@ public static class LinkEndpointExtensions
             .WithName("UpdateLink")
             .WithSummary("Changes a link and records the revision.")
             .WithDescription(
-                "Only the supplied fields change. A replacement rule set is validated as a whole, "
-                + "never merged, and a changed target is re-checked against the safety policy. Every "
+                "An absent member does not change, null clears the member, and another value replaces "
+                + "it. A replacement rule set is validated as a whole, never merged, and a changed "
+                + "target is re-checked against the safety policy. Every "
                 + "change appends a revision. A quarantined link cannot be changed: the answer is 409 "
                 + "with the type link-quarantined.")
             .Produces<LinkResponse>()

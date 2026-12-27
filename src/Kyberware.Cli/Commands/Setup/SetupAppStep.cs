@@ -324,7 +324,7 @@ internal static class SetupAppStep
             return await wizard.Api.SendAsync<UpdateAppRequest, AppResponse>(
                 HttpMethod.Patch,
                 AppApi.App(app.Id),
-                new UpdateAppRequest { DomainIds = domainIds },
+                new UpdateAppRequest { DomainIds = Change.IfNotNull(domainIds) },
                 IdempotencyKeys.New(),
                 cancellationToken);
         }

@@ -431,28 +431,20 @@ public sealed class LinkWriteService
 
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
-        if (request.Tags is not null)
-        {
-            ValidateTags(request.Tags, fieldErrors);
-        }
-
-        ControlJson.ValidateUtm(request.Utm, fieldErrors);
+        ValidateTags(request.Tags.Value ?? [], fieldErrors);
+        ControlJson.ValidateUtm(request.Utm.Value, fieldErrors);
         ValidateWindow(
-            request.StartsAt ?? link.StartsAt,
-            request.ExpiresAt ?? link.ExpiresAt,
+            request.StartsAt.Or(link.StartsAt),
+            request.ExpiresAt.Or(link.ExpiresAt),
             fieldErrors);
+        ValidateDeeplinkPath(request.DeeplinkPath.Value, "deeplink_path", fieldErrors);
 
-        if (request.DeeplinkPath is not null)
-        {
-            ValidateDeeplinkPath(request.DeeplinkPath, "deeplink_path", fieldErrors);
-        }
-
-        if (request.Og is not null && !ControlJson.TryValidateOgMeta(request.Og, out string? ogError))
+        if (!ControlJson.TryValidateOgMeta(request.Og.Value, out string? ogError))
         {
             fieldErrors["og.image_url"] = [ogError];
         }
 
-        if (request.TargetUrl is not null && string.IsNullOrWhiteSpace(request.TargetUrl))
+        if (request.TargetUrl.IsGiven && string.IsNullOrWhiteSpace(request.TargetUrl.Value))
         {
             // An empty target is not "no change" and cannot be stored either: the rules would keep
             // serving the old URL while the link itself showed none.
@@ -467,9 +459,9 @@ public sealed class LinkWriteService
                 fieldErrors);
         }
 
-        string targetUrl = request.TargetUrl?.Trim() ?? link.TargetUrl;
+        string targetUrl = request.TargetUrl.IsGiven ? request.TargetUrl.Value!.Trim() : link.TargetUrl;
 
-        if (request.TargetUrl is not null)
+        if (request.TargetUrl.IsGiven)
         {
             LinkWriteOutcome? syntaxFailure = ValidateTargetSyntax(targetUrl);
 
@@ -479,13 +471,13 @@ public sealed class LinkWriteService
             }
         }
 
-        IReadOnlyList<RoutingRule> rules = request.RoutingRules is null
-            ? Retarget(ControlJson.ReadRoutingRules(link.RoutingRules), link.TargetUrl, request.TargetUrl)
-            : ResolveRules(request.RoutingRules, targetUrl);
+        IReadOnlyList<RoutingRule> rules = request.RoutingRules.IsGiven
+            ? ResolveRules(request.RoutingRules.Value, targetUrl)
+            : Retarget(ControlJson.ReadRoutingRules(link.RoutingRules), link.TargetUrl, request.TargetUrl.Value);
 
-        if (request.RoutingRules is not null)
+        if (request.RoutingRules.IsGiven)
         {
-            LinkWriteOutcome? ruleFailure = ValidateRules(request.RoutingRules, rules);
+            LinkWriteOutcome? ruleFailure = ValidateRules(request.RoutingRules.Value, rules);
 
             if (ruleFailure is not null)
             {
@@ -496,14 +488,11 @@ public sealed class LinkWriteService
         // The target is re-validated on every change, not only on creation. A link whose target was
         // safe in March and is a phishing page in June is the ordinary case, and an edit is the one
         // moment the engine gets to look again.
-        bool targetChanged = request.TargetUrl is not null;
-        bool expiredChanged = request.ExpiredUrl is not null;
-
-        if (targetChanged || expiredChanged || request.RoutingRules is not null)
+        if (request.TargetUrl.IsGiven || request.ExpiredUrl.IsGiven || request.RoutingRules.IsGiven)
         {
             LinkWriteOutcome? targetFailure = await ValidateTargetsAsync(
                 targetUrl,
-                request.ExpiredUrl ?? link.ExpiredUrl,
+                request.ExpiredUrl.Or(link.ExpiredUrl),
                 rules,
                 cancellationToken);
 
@@ -513,7 +502,7 @@ public sealed class LinkWriteService
             }
         }
 
-        if (request.CampaignId is Guid campaignId && campaignId != link.CampaignId)
+        if (request.CampaignId.Value is Guid campaignId && campaignId != link.CampaignId)
         {
             Campaign? campaign = await _templates.GetAsync(campaignId, cancellationToken);
 
@@ -529,19 +518,19 @@ public sealed class LinkWriteService
             }
         }
 
-        link.Title = request.Title is null ? link.Title : Trim(request.Title);
-        link.Description = request.Description is null ? link.Description : Trim(request.Description);
+        link.Title = Trim(request.Title.Or(link.Title));
+        link.Description = Trim(request.Description.Or(link.Description));
         link.TargetUrl = targetUrl;
-        link.DeeplinkPath = request.DeeplinkPath is null ? link.DeeplinkPath : Trim(request.DeeplinkPath);
+        link.DeeplinkPath = Trim(request.DeeplinkPath.Or(link.DeeplinkPath));
         link.RoutingRules = ControlJson.WriteRoutingRules(rules);
-        link.OgMeta = request.Og is null ? link.OgMeta : ControlJson.WriteOgMeta(request.Og);
-        link.Utm = request.Utm is null ? link.Utm : ControlJson.WriteStringMap(request.Utm);
-        link.CampaignId = request.CampaignId ?? link.CampaignId;
-        link.Tags = request.Tags is null ? link.Tags : NormalizeTags(request.Tags);
-        link.IsActive = request.IsActive ?? link.IsActive;
-        link.StartsAt = request.StartsAt?.ToUniversalTime() ?? link.StartsAt;
-        link.ExpiresAt = request.ExpiresAt?.ToUniversalTime() ?? link.ExpiresAt;
-        link.ExpiredUrl = request.ExpiredUrl is null ? link.ExpiredUrl : Trim(request.ExpiredUrl);
+        link.OgMeta = request.Og.IsGiven ? ControlJson.WriteOgMeta(request.Og.Value) : link.OgMeta;
+        link.Utm = request.Utm.IsGiven ? ControlJson.WriteStringMap(request.Utm.Value) : link.Utm;
+        link.CampaignId = request.CampaignId.Or(link.CampaignId);
+        link.Tags = request.Tags.IsGiven ? NormalizeTags(request.Tags.Value ?? []) : link.Tags;
+        link.IsActive = request.IsActive.Or(link.IsActive);
+        link.StartsAt = request.StartsAt.Or(link.StartsAt)?.ToUniversalTime();
+        link.ExpiresAt = request.ExpiresAt.Or(link.ExpiresAt)?.ToUniversalTime();
+        link.ExpiredUrl = Trim(request.ExpiredUrl.Or(link.ExpiredUrl));
         int readVersion = link.Version;
 
         try

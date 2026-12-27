@@ -24,7 +24,7 @@ public sealed class LinkUpdaterTests
         LinkResponse current = LinkTestSupport.Link();
 
         LinkUpdate update = await LinkUpdater.PatchAsync(
-            context, api, current, link => new UpdateLinkRequest { Title = "New title", ChangeNote = "v" + link.Version.ToString(CultureInfo.InvariantCulture) },
+            context, api, current, link => new UpdateLinkRequest { Title = Change.To<string?>("New title"), ChangeNote = "v" + link.Version.ToString(CultureInfo.InvariantCulture) },
             readModifyWrite: false, retryOnConflict: true, "autumn", TestContext.Current.CancellationToken);
 
         Assert.Same(current, update.Before);
@@ -82,7 +82,7 @@ public sealed class LinkUpdaterTests
         (CliContext context, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
 
         KyberwareApiException failure = await Assert.ThrowsAsync<KyberwareApiException>(() => LinkUpdater.PatchAsync(
-            context, api, LinkTestSupport.Link(), _ => new UpdateLinkRequest { Title = "x" },
+            context, api, LinkTestSupport.Link(), _ => new UpdateLinkRequest { Title = Change.To<string?>("x") },
             readModifyWrite: false, retryOnConflict: false, "autumn", TestContext.Current.CancellationToken));
 
         Assert.True(LinkUpdater.IsWriteConflict(failure));
@@ -98,7 +98,7 @@ public sealed class LinkUpdaterTests
         (CliContext context, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
 
         await LinkUpdater.PatchAsync(
-            context, api, LinkTestSupport.Link(), _ => new UpdateLinkRequest { Tags = ["q4"] },
+            context, api, LinkTestSupport.Link(), _ => new UpdateLinkRequest { Tags = Change.To<IReadOnlyList<string>?>(["q4"]) },
             readModifyWrite: true, retryOnConflict: true, "autumn", TestContext.Current.CancellationToken);
 
         Assert.Equal(
@@ -116,7 +116,7 @@ public sealed class LinkUpdaterTests
         (CliContext context, KyberwareApiClient api) = await LinkTestSupport.SignedInAsync(cli);
 
         await LinkUpdater.PatchAsync(
-            context, api, LinkTestSupport.Link(), _ => new UpdateLinkRequest { Title = "x" },
+            context, api, LinkTestSupport.Link(), _ => new UpdateLinkRequest { Title = Change.To<string?>("x") },
             readModifyWrite, retryOnConflict: true, "autumn", TestContext.Current.CancellationToken);
 
         Assert.Empty(cli.StderrLines);
@@ -130,7 +130,7 @@ public sealed class LinkUpdaterTests
         LinkResponse quarantined = LinkTestSupport.Link(json => json["quarantined_at"] = "2026-11-30T08:00:00+00:00");
 
         CliException patch = await Assert.ThrowsAsync<CliException>(() => LinkUpdater.PatchAsync(
-            context, api, quarantined, _ => new UpdateLinkRequest { Title = "x" },
+            context, api, quarantined, _ => new UpdateLinkRequest { Title = Change.To<string?>("x") },
             readModifyWrite: false, retryOnConflict: true, "autumn", TestContext.Current.CancellationToken));
         CliException archive = await Assert.ThrowsAsync<CliException>(
             () => LinkUpdater.ArchiveAsync(context, api, quarantined, TestContext.Current.CancellationToken));

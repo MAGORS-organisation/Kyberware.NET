@@ -27,6 +27,10 @@ namespace Kyberware.Cli.Commands.Links;
 /// rules are sent, so the server does not move the default rule to the new target itself; the CLI
 /// does, as the server would.
 /// </para>
+/// <para>
+/// An empty value removes what the option names. For a text the request has the empty text. A time and the id of a
+/// template cannot be empty, so the request has <c>null</c> for them.
+/// </para>
 /// </remarks>
 internal sealed class LinkEditCommand
 {
@@ -132,7 +136,8 @@ internal sealed class LinkEditCommand
     /// <summary>Creates the options; the shared ones get the wording of this command.</summary>
     private LinkEditCommand()
     {
-        _template.Description = "Record this template (campaign) on the link, by name or id. Its values are not applied to the link.";
+        _template.Description = "Record this template (campaign) on the link, by name or id. Its values are not applied to the link. "
+            + "\"\" removes the template from the link.";
         _app.Description = "An app that opens the link: its bundle id (com.example.shop), ios:<bundle id>, android:<bundle id> or its id. "
             + "Its rule replaces the rule of the same app or goes on top. Repeat the option for more.";
     }
@@ -198,13 +203,8 @@ internal sealed class LinkEditCommand
             throw new CliException("The target URL cannot be cleared.", ExitCodes.Usage);
         }
 
-        DateTimeOffset? startsAt = ParseKeptTime(parse.GetValue(_startsAt), "start time", context.LocalTimeZone);
-        DateTimeOffset? expiresAt = ParseKeptTime(parse.GetValue(_expiresAt), "expiry", context.LocalTimeZone);
-        if (templateText is not null && string.IsNullOrWhiteSpace(templateText))
-        {
-            throw new CliException("The server cannot remove the template from a link.", ExitCodes.Usage);
-        }
-
+        Change<DateTimeOffset?> startsAt = ParseTime(parse.GetValue(_startsAt), context.LocalTimeZone);
+        Change<DateTimeOffset?> expiresAt = ParseTime(parse.GetValue(_expiresAt), context.LocalTimeZone);
         if (tagsText is not null && addTagValues is { Length: > 0 })
         {
             throw new CliException("Use either --tags or --add-tag, not both.", ExitCodes.Usage);
@@ -243,7 +243,7 @@ internal sealed class LinkEditCommand
         bool ogGiven = og.Any || clearOg;
         bool appsGiven = appValues.Count > 0;
         bool anyChange = title is not null || description is not null || targetUrl is not null || deeplinkPath is not null
-            || expiredUrl is not null || startsAt is not null || expiresAt is not null || templateText is not null
+            || expiredUrl is not null || startsAt.IsGiven || expiresAt.IsGiven || templateText is not null
             || tagsGiven || utmGiven || ogGiven || activate || deactivate || appsGiven;
         if (!anyChange)
         {
@@ -259,9 +259,9 @@ internal sealed class LinkEditCommand
         LinkResponse current = resolved.Link;
         LinkGuards.EnsureWritable(current);
 
-        Guid? campaignId = templateText is null
-            ? null
-            : (await new TemplateResolver(api).ResolveAsync(templateText, cancellationToken)).Id;
+        Change<Guid?> campaignId = templateText is null ? default
+            : string.IsNullOrWhiteSpace(templateText) ? Change.To<Guid?>(null)
+            : Change.To<Guid?>((await new TemplateResolver(api).ResolveAsync(templateText, cancellationToken)).Id);
         IReadOnlyList<RoutingRule>? appRules = null;
         if (appsGiven)
         {
@@ -290,19 +290,19 @@ internal sealed class LinkEditCommand
 
             return new UpdateLinkRequest
             {
-                Title = title,
-                Description = description,
-                TargetUrl = targetUrl,
-                DeeplinkPath = deeplinkPath,
-                RoutingRules = rules,
-                Og = ogGiven ? LinkOptionParsers.ApplyOg(link.Og, og, clearOg) : null,
-                Utm = utmGiven ? LinkOptionParsers.ApplyUtm(link.Utm, utmSet, removeUtm, clearUtm) : null,
+                Title = Change.IfNotNull(title),
+                Description = Change.IfNotNull(description),
+                TargetUrl = targetUrl is null ? default : Change.To(targetUrl),
+                DeeplinkPath = Change.IfNotNull(deeplinkPath),
+                RoutingRules = Change.IfNotNull(rules),
+                Og = Change.IfNotNull(ogGiven ? LinkOptionParsers.ApplyOg(link.Og, og, clearOg) : null),
+                Utm = Change.IfNotNull(utmGiven ? LinkOptionParsers.ApplyUtm(link.Utm, utmSet, removeUtm, clearUtm) : null),
                 CampaignId = campaignId,
-                Tags = tagsGiven ? LinkOptionParsers.ApplyTags(link.Tags, replaceTags, addTags, removeTags) : null,
+                Tags = Change.IfNotNull(tagsGiven ? LinkOptionParsers.ApplyTags(link.Tags, replaceTags, addTags, removeTags) : null),
                 StartsAt = startsAt,
                 ExpiresAt = expiresAt,
-                ExpiredUrl = expiredUrl,
-                IsActive = activate ? true : deactivate ? false : (bool?)null,
+                ExpiredUrl = Change.IfNotNull(expiredUrl),
+                IsActive = activate ? Change.To(true) : deactivate ? Change.To(false) : default,
                 ChangeNote = string.IsNullOrWhiteSpace(note) ? null : note,
             };
         }
@@ -341,7 +341,7 @@ internal sealed class LinkEditCommand
             context.Output.Info("Changed: " + string.Join(", ", changes) + ".");
         }
 
-        if (campaignId is not null)
+        if (campaignId.Value is not null)
         {
             context.Output.Info("The template's values are not applied to an existing link; only its id is recorded.");
         }
@@ -354,26 +354,13 @@ internal sealed class LinkEditCommand
         return ExitCodes.Success;
     }
 
-    /// <summary>Reads <c>--starts-at</c> or <c>--expires-at</c>, which the server cannot remove once set.</summary>
+    /// <summary>Reads <c>--starts-at</c> or <c>--expires-at</c>.</summary>
     /// <param name="text">The value, or <see langword="null"/> when not given.</param>
-    /// <param name="what">The member as the message names it: <c>start time</c> or <c>expiry</c>.</param>
     /// <param name="zone">The zone of a time without an offset.</param>
-    /// <returns>The instant, or <see langword="null"/> when not given.</returns>
-    /// <exception cref="CliException">The value is empty or not a time (exit code <see cref="ExitCodes.Usage"/>).</exception>
-    private static DateTimeOffset? ParseKeptTime(string? text, string what, TimeZoneInfo zone)
-    {
-        if (text is null)
-        {
-            return null;
-        }
-
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            throw new CliException(
-                "The server cannot remove the " + what + " once it is set. Set another time instead.",
-                ExitCodes.Usage);
-        }
-
-        return TimeArgument.Parse(text, zone);
-    }
+    /// <returns>The instant, or <see langword="null"/> to remove it when the value is empty. Absent when not given.</returns>
+    /// <exception cref="CliException">The value is not a time (exit code <see cref="ExitCodes.Usage"/>).</exception>
+    private static Change<DateTimeOffset?> ParseTime(string? text, TimeZoneInfo zone) =>
+        text is null ? default
+        : string.IsNullOrWhiteSpace(text) ? Change.To<DateTimeOffset?>(null)
+        : Change.To<DateTimeOffset?>(TimeArgument.Parse(text, zone));
 }

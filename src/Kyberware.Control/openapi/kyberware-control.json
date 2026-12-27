@@ -655,7 +655,7 @@
           "Links"
         ],
         "summary": "Applies a partial change.",
-        "description": "Only the supplied fields change. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision. A quarantined link cannot be changed: the answer is 409 with the type link-quarantined.",
+        "description": "An absent member does not change, null clears the member, and another value replaces it. A replacement rule set is validated as a whole, never merged, and a changed target is re-checked against the safety policy. Every change appends a revision. A quarantined link cannot be changed: the answer is 409 with the type link-quarantined.",
         "operationId": "UpdateLink",
         "parameters": [
           {
@@ -8142,7 +8142,7 @@
               "null",
               "string"
             ],
-            "description": "Apple team identifier, for example `ABCDE12345`."
+            "description": "Apple team identifier, for example `ABCDE12345`. An iOS application cannot be without it."
           },
           "cert_fingerprints": {
             "type": [
@@ -8212,23 +8212,17 @@
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/apps/{id}`. Every member is optional; only the supplied ones change."
+        "description": "Body of `PATCH /api/v1/apps/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. A list is replaced as a whole."
       },
       "UpdateDomainRequest": {
         "type": "object",
         "properties": {
           "is_default": {
-            "type": [
-              "null",
-              "boolean"
-            ],
+            "type": "boolean",
             "description": "Make this the default domain for new links in the tenant."
           },
           "is_active": {
-            "type": [
-              "null",
-              "boolean"
-            ],
+            "type": "boolean",
             "description": "Switch serving on or off for this domain."
           },
           "consent_mode_override": {
@@ -8236,7 +8230,7 @@
               "null",
               "string"
             ],
-            "description": "Consent mode override: `off`, `aggregate_only` or `full`. It may only tighten\r\nthe tenant setting; an empty string clears the override."
+            "description": "Consent mode override: `off`, `aggregate_only` or `full`. It may only tighten\r\nthe tenant setting. Without an override, the consent mode of the tenant applies."
           },
           "default_og": {
             "oneOf": [
@@ -8251,7 +8245,7 @@
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/domains/{id}`. Every member is optional; only the supplied ones\r\nchange."
+        "description": "Body of `PATCH /api/v1/domains/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. An object is replaced as a whole."
       },
       "UpdateLinkRequest": {
         "type": "object",
@@ -8271,11 +8265,8 @@
             "description": "New description."
           },
           "target_url": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "description": "New web fallback target. Re-validated against the safety policy."
+            "type": "string",
+            "description": "New web fallback target. Re-validated against the safety policy. It cannot be cleared."
           },
           "deeplink_path": {
             "type": [
@@ -8292,7 +8283,7 @@
             "items": {
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Replacement routing rule set. Validated as a whole, not merged."
+            "description": "Replacement routing rule set. Validated as a whole, not merged. Without rules, each client gets\r\nthe web fallback target."
           },
           "og": {
             "oneOf": [
@@ -8320,7 +8311,7 @@
               "null",
               "string"
             ],
-            "description": "New campaign assignment.",
+            "description": "New campaign assignment. The values of the campaign are not copied into the link.",
             "format": "uuid"
           },
           "tags": {
@@ -8357,10 +8348,7 @@
             "description": "New expiry redirect target."
           },
           "is_active": {
-            "type": [
-              "null",
-              "boolean"
-            ],
+            "type": "boolean",
             "description": "Activate or deactivate the link."
           },
           "change_note": {
@@ -8368,60 +8356,45 @@
               "null",
               "string"
             ],
-            "description": "Note recorded in the link version history."
+            "description": "Note recorded in the link version history. It is about this change and not a member of the link."
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/links/{id}`. Every member is optional; only the supplied ones change."
+        "description": "Body of `PATCH /api/v1/links/{id}`. An absent member does not change, `null` clears the member, and another\r\nvalue replaces it. A list or an object is replaced as a whole."
       },
       "UpdateOwnTenantRequest": {
         "type": "object",
         "properties": {
           "name": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New display name: 1 to 200 characters, without control characters."
           },
           "consent_mode": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New consent mode: `off`, `aggregate_only` or `full`."
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/tenants/me`. Every member is optional; only the supplied ones change.\r\nA member that is not here, such as `status`, is refused with 400."
+        "description": "Body of `PATCH /api/v1/tenants/me`. An absent member does not change. A tenant always has a value for both members,\r\nso `null` is refused. A member that is not here, such as `status`, is refused with 400."
       },
       "UpdateTenantRequest": {
         "type": "object",
         "properties": {
           "name": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New display name: 1 to 200 characters, without control characters."
           },
           "consent_mode": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New consent mode: `off`, `aggregate_only` or `full`."
           },
           "status": {
-            "type": [
-              "null",
-              "string"
-            ],
+            "type": "string",
             "description": "New lifecycle status: `active` or `suspended`."
           }
         },
         "additionalProperties": false,
-        "description": "Body of `PATCH /api/v1/tenants/{id}`. Every member is optional; only the supplied ones\r\nchange."
+        "description": "Body of `PATCH /api/v1/tenants/{id}`. An absent member does not change. A tenant always has a value for each of\r\nthese members, so `null` is refused."
       },
       "VerificationCheckResult": {
         "required": [

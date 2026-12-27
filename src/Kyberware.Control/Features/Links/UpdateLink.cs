@@ -108,7 +108,7 @@ public static class UpdateLink
 
         UpdateLinkRequest request = new()
         {
-            IsActive = false,
+            IsActive = Change.To(false),
             ChangeNote = "Archived through the control plane.",
         };
 
@@ -223,7 +223,7 @@ public static class UpdateLink
             new Dictionary<string, string>(StringComparer.Ordinal) { ["slug"] = link.Slug });
 
     /// <summary>
-    /// Lists which fields the change touched, for the audit entry.
+    /// Lists which fields the change touched, for the audit entry. A field that was cleared is one of them.
     /// </summary>
     /// <param name="request">The change.</param>
     /// <returns>A comma separated list of field names, never a value.</returns>
@@ -234,74 +234,24 @@ public static class UpdateLink
     /// </remarks>
     private static string ChangedFields(UpdateLinkRequest request)
     {
-        List<string> fields = [];
+        (string Name, bool IsGiven)[] fields =
+        [
+            ("title", request.Title.IsGiven),
+            ("description", request.Description.IsGiven),
+            ("target_url", request.TargetUrl.IsGiven),
+            ("deeplink_path", request.DeeplinkPath.IsGiven),
+            ("routing_rules", request.RoutingRules.IsGiven),
+            ("og", request.Og.IsGiven),
+            ("utm", request.Utm.IsGiven),
+            ("campaign_id", request.CampaignId.IsGiven),
+            ("tags", request.Tags.IsGiven),
+            ("starts_at", request.StartsAt.IsGiven),
+            ("expires_at", request.ExpiresAt.IsGiven),
+            ("expired_url", request.ExpiredUrl.IsGiven),
+            ("is_active", request.IsActive.IsGiven),
+        ];
 
-        if (request.Title is not null)
-        {
-            fields.Add("title");
-        }
-
-        if (request.Description is not null)
-        {
-            fields.Add("description");
-        }
-
-        if (request.TargetUrl is not null)
-        {
-            fields.Add("target_url");
-        }
-
-        if (request.DeeplinkPath is not null)
-        {
-            fields.Add("deeplink_path");
-        }
-
-        if (request.RoutingRules is not null)
-        {
-            fields.Add("routing_rules");
-        }
-
-        if (request.Og is not null)
-        {
-            fields.Add("og");
-        }
-
-        if (request.Utm is not null)
-        {
-            fields.Add("utm");
-        }
-
-        if (request.CampaignId is not null)
-        {
-            fields.Add("campaign_id");
-        }
-
-        if (request.Tags is not null)
-        {
-            fields.Add("tags");
-        }
-
-        if (request.StartsAt is not null)
-        {
-            fields.Add("starts_at");
-        }
-
-        if (request.ExpiresAt is not null)
-        {
-            fields.Add("expires_at");
-        }
-
-        if (request.ExpiredUrl is not null)
-        {
-            fields.Add("expired_url");
-        }
-
-        if (request.IsActive is not null)
-        {
-            fields.Add("is_active");
-        }
-
-        return string.Join(',', fields);
+        return string.Join(',', fields.Where(static field => field.IsGiven).Select(static field => field.Name));
     }
 }
 
