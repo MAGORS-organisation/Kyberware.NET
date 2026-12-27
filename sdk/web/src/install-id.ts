@@ -40,8 +40,10 @@ export interface InstallIdManager {
   peek(): string | null;
   /** Make the stored id agree with the consent: at the start and with each decision. */
   reconcile(): void;
-  /** Forget the temporary id of this page. */
+  /** Forget the temporary id of this page, after a withdrawal of the analytics consent. */
   forget(): void;
+  /** Forget the stored id in the memory of this page. The one in the storage stays. */
+  forgetStored(): void;
 }
 
 export interface InstallIdOptions {
@@ -57,11 +59,13 @@ export interface InstallIdOptions {
 export function createInstallId(options: InstallIdOptions): InstallIdManager {
   const { store, mayPersist, logger } = options;
 
-  /**
-   * The id of a page without the attribution consent. With this consent, the id is only in the store,
-   * so an id that a different page deleted does not come back from the memory of this one.
-   */
+  /** The id of this page without the attribution consent. */
   let temporary: string | null = null;
+  /**
+   * The id of this page with that consent. The one in the store wins, because a different tab can have stored it.
+   * When the site clears the store, the page goes on with its id: the engine knows its match by this id.
+   */
+  let lasting: string | null = null;
 
   const readStored = (): string | null => {
     const raw = store.get(INSTALL_ID_KEY);
@@ -70,14 +74,17 @@ export function createInstallId(options: InstallIdOptions): InstallIdManager {
 
   const write = (id: string): string => {
     store.set(INSTALL_ID_KEY, id);
-    logger?.debug('install id created', redact(id, 8));
+    logger?.debug('install id stored', redact(id, 8));
     return id;
   };
 
   return {
-    peek: () => (mayPersist() ? readStored() : temporary),
+    peek: () => (mayPersist() ? (readStored() ?? lasting) : temporary),
 
-    get: () => (mayPersist() ? (readStored() ?? write(generateInstallId())) : (temporary ??= generateInstallId())),
+    get: () =>
+      mayPersist()
+        ? (lasting = readStored() ?? write(lasting ?? generateInstallId()))
+        : (temporary ??= generateInstallId()),
 
     reconcile(): void {
       if (!mayPersist()) {
@@ -91,6 +98,10 @@ export function createInstallId(options: InstallIdOptions): InstallIdManager {
 
     forget(): void {
       temporary = null;
+    },
+
+    forgetStored(): void {
+      lasting = null;
     },
   };
 }

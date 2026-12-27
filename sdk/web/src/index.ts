@@ -106,7 +106,10 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
 
   const queue = createQueue({
     store,
-    mayFlush: () => consent.canSendEvents(),
+    mayFlush: () => {
+      sync();
+      return consent.canSendEvents();
+    },
     maxSize: config.maxQueueSize,
     flushIntervalMs: config.flushIntervalMs,
     logger: logger.child('queue'),
@@ -121,27 +124,45 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   let banner: SmartBannerHandle | null = null;
   let destroyed = false;
 
+  /** The changes of the decision that this page applied last. */
+  let applied = consent.changes();
+
   /**
    * Delete what the consent in force does not permit. A different page can have stored it, so this runs
-   * also when the decision is not new for this page.
+   * also when the decision is not new for this page. After a change, what this page has in memory goes too:
+   * it can be from before a withdrawal, also when the visitor agreed again.
    */
   const applyConsent = (): void => {
-    if (!consent.canSendEvents()) {
-      queue.clear();
+    const changes = consent.changes();
+    if (!consent.canSendEvents() || changes[0] !== applied[0]) {
+      queue.forget();
       installId.forget();
     }
-    if (!consent.canPersistInstallId()) session.remove(RESOLVE_CACHE_KEY);
+    if (!consent.canPersistInstallId() || changes[1] !== applied[1]) {
+      session.remove(RESOLVE_CACHE_KEY);
+      installId.forgetStored();
+    }
+    applied = changes;
+    if (!consent.canSendEvents()) queue.clear();
     installId.reconcile();
   };
   applyConsent();
 
-  // The browser can show this page again from its back/forward cache, without a page load. When the
-  // visitor made a new decision on a different page, this page must not go on with what it has in memory.
+  /**
+   * Apply a decision that a different page recorded. This runs before each use of the consent. No event of the
+   * browser is early enough for that: a page from the back/forward cache can use the SDK before `pageshow`.
+   */
+  const sync = (isRestored = false): void => {
+    if (consent.reload(isRestored)) applyConsent();
+  };
+
+  // The browser shows this page again from its back/forward cache, without a page load. The page in between can have
+  // sent the events that still wait in the memory of this one, or deleted the id.
   const onPageShow = (event: Event): void => {
-    if (!(event as PageTransitionEvent).persisted || !consent.reload()) return;
-    queue.reload();
-    installId.forget();
-    applyConsent();
+    if (!(event as PageTransitionEvent).persisted) return;
+    installId.forgetStored();
+    sync(true);
+    if (consent.canSendEvents()) queue.reload();
   };
   const page = globalThis as Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>;
   page.addEventListener?.('pageshow', onPageShow);
@@ -162,10 +183,12 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
 
   async function resolve(options: ResolveOptions = {}): Promise<ResolveResult> {
     if (isDestroyed()) throw new KyberwareError('config', 'client has been destroyed');
+    sync();
     // Without attribution consent the engine matches nothing, and it does not know the temporary id
     // of this page view. So the answer is known here, and nothing leaves the browser.
     if (!consent.canPersistInstallId()) return noMatch();
     const id = installId.get();
+    const [, changes] = consent.changes();
     if (options.force !== true) {
       const cached = readCache(id);
       // New evidence (a claim code, a login key, an explicit referrer) is worth a request
@@ -198,9 +221,12 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     const result = parseResolveResponse(await api.resolve(body), (raw) =>
       logger.warn(`unknown match_type '${raw}' from the engine, treated as none; update the SDK`),
     );
-    // The visitor can withdraw the consent while the request runs. That deletes the id. The answer for a
-    // deleted id is neither kept nor given out, also when the visitor agrees again in the meantime.
-    if (installId.peek() !== id) return noMatch();
+    // The visitor can withdraw the consent while the request runs. The answer is then neither kept nor given out,
+    // also when the visitor agrees again in the meantime. A new id in the storage is no withdrawal: a different tab
+    // can store its own one, and the site can clear the storage. The engine credits a click only one time, so an
+    // answer that is dropped without a withdrawal is lost.
+    sync();
+    if (!consent.canPersistInstallId() || consent.changes()[1] !== changes) return noMatch();
     if (!isDestroyed()) {
       const entry: ResolveCacheEntry = { install_id: id, stored_at: Date.now(), result };
       writeJson(session, RESOLVE_CACHE_KEY, entry);
@@ -221,6 +247,7 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   }
 
   async function recordLoginHint(options: LoginHintOptions): Promise<LoginHintResult> {
+    sync();
     if (destroyed || !consent.canReadLinkParams()) return { accepted: false };
     const loginKey = typeof options.loginKey === 'string' ? options.loginKey.trim() : '';
     if (loginKey === '' || loginKey.length > 256) return { accepted: false };
@@ -245,6 +272,7 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   function track(input: KyberwareEvent | readonly KyberwareEvent[]): void {
     if (destroyed) return;
     const events = Array.isArray(input) ? (input as readonly KyberwareEvent[]) : [input as KyberwareEvent];
+    sync();
     if (!consent.canSendEvents()) {
       logger.debug(`dropped ${events.length} event(s): no analytics consent`);
       return;
@@ -282,12 +310,22 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     flush: () => queue.flush(),
     // Works also after destroy(): a withdrawal must still delete the data.
     setConsent(patch) {
+      // A different tab can have a newer decision about the consent that the patch does not name.
+      sync();
       consent.set(patch);
+      // The deletion comes first, because it makes room for the decision in a full storage.
       applyConsent();
+      consent.save();
       return consent.get();
     },
-    getConsent: () => consent.get(),
-    getInstallId: () => installId.peek(),
+    getConsent() {
+      sync();
+      return consent.get();
+    },
+    getInstallId() {
+      sync();
+      return installId.peek();
+    },
     getPlatform: () => platformInfo,
     showSmartBanner,
     hideSmartBanner,

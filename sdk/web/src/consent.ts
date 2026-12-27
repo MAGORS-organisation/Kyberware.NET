@@ -17,13 +17,27 @@ export interface ConsentWire {
   readonly ts?: string;
 }
 
+/** What the storage holds: the decision, and how many times each of the two consents changed. */
+type ConsentRecord = Partial<KyberwareConsent> & { readonly changes?: Changes };
+
+type Changes = readonly [analytics: number, attribution: number];
+
 export interface ConsentManager {
   /** Current consent state. */
   get(): KyberwareConsent;
-  /** Merge a partial update, stamp it and persist it. */
+  /** Merge a partial update and stamp it. {@link save} persists it. */
   set(patch: Partial<KyberwareConsent>): void;
-  /** Read the recorded decision again. Returns `true` when a different page recorded a new one. */
-  reload(): boolean;
+  /** Persist the decision. */
+  save(): void;
+  /**
+   * Read the recorded decision again. Returns `true` when a different page recorded a new one.
+   *
+   * @param isRestored `true` for a page from the back/forward cache. When nothing is recorded, it uses the config,
+   * as a new page does. An open page keeps its decision, because a site can clear the storage, for example at a logout.
+   */
+  reload(isRestored: boolean): boolean;
+  /** How many times each consent changed. A page that repeats the same decision changes nothing. */
+  changes(): Changes;
   /** `true` when behavioural events may be reported. */
   canSendEvents(): boolean;
   /** `true` when a persistent identifier may be stored. */
@@ -61,34 +75,51 @@ export function createConsent(options: ConsentOptions): ConsentManager {
 
   // A previously recorded decision wins over the config default: the user's last explicit
   // answer must survive a page reload, otherwise every navigation silently re-denies (or
-  // worse, re-grants) consent. The stored record holds no identifier — only two booleans
-  // and a timestamp — so keeping it is itself consistent with the "no persistent id
-  // without consent" rule.
-  const load = (): KyberwareConsent =>
-    normalise(readJson<Partial<KyberwareConsent>>(store, CONSENT_KEY) ?? options.initial);
-  let state = load();
+  // worse, re-grants) consent. The stored record holds no identifier — only two booleans, a
+  // timestamp and two small counters — so keeping it is itself consistent with the "no
+  // persistent id without consent" rule.
+  const read = (): ConsentRecord | null => readJson<ConsentRecord>(store, CONSENT_KEY);
+  let state = DENIED;
+  let changes: Changes = [0, 0];
+  const use = (recorded: ConsentRecord | null): void => {
+    state = normalise(recorded ?? options.initial);
+    // 1.0.0-a1 to 1.0.0-a3 did not count.
+    changes = [Number(recorded?.changes?.[0]) || 0, Number(recorded?.changes?.[1]) || 0];
+  };
+  use(read());
 
   return {
     get: () => state,
+    changes: () => changes,
 
-    reload(): boolean {
-      const { ts } = state;
-      state = load();
-      return state.ts !== ts;
+    reload(isRestored: boolean): boolean {
+      const recorded = read();
+      if (recorded === null && !isRestored) return false;
+      // Not the time: a page can repeat a decision, and two decisions can have the same time.
+      const key = (): string => JSON.stringify([state.analytics, state.attribution, changes]);
+      const before = key();
+      use(recorded);
+      return key() !== before;
     },
 
     set(patch: Partial<KyberwareConsent>): void {
+      const before = state;
       state = normalise(
         {
-          analytics: patch.analytics ?? state.analytics,
-          attribution: patch.attribution ?? state.attribution,
+          analytics: patch.analytics ?? before.analytics,
+          attribution: patch.attribution ?? before.attribution,
           ts: patch.ts,
         },
         now().toISOString(),
       );
-      writeJson(store, CONSENT_KEY, state);
+      changes = [
+        changes[0] + Number(state.analytics !== before.analytics),
+        changes[1] + Number(state.attribution !== before.attribution),
+      ];
       logger?.debug('consent set', { analytics: state.analytics, attribution: state.attribution });
     },
+
+    save: () => writeJson(store, CONSENT_KEY, { ...state, changes }),
 
     canSendEvents: () => state.analytics,
     canPersistInstallId: () => state.attribution,

@@ -7,7 +7,9 @@
  *    surface the operator did not ask for.
  *  - **Never throws.** Safari in private mode, storage-partitioned third-party frames and
  *    "block all cookies" settings all make `localStorage` access throw. Every accessor is
- *    wrapped and degrades to an in-memory map that lives only for this page view.
+ *    wrapped and degrades to an in-memory map that lives only for this page view. The same
+ *    happens when Safari ignores each write of a script without an error (script tracking
+ *    protection).
  *  - **A full storage is still read.** It can have an old consent decision and the data that this
  *    decision permitted, and a withdrawal must delete both.
  *  - **No fallback identifiers.** When persistence is unavailable the SDK loses continuity.
@@ -61,15 +63,19 @@ function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
     set: (key, value) => {
       try {
         backing.setItem(fullKey(key), value);
-        fallback.remove(key);
-      } catch {
-        // The storage is full, or it was revoked. The old value must not stay in it.
-        fallback.set(key, value);
-        try {
-          backing.removeItem(fullKey(key));
-        } catch {
-          /* nothing to do: backing is unavailable */
+        if (backing.getItem(fullKey(key)) === value) {
+          fallback.remove(key);
+          return;
         }
+      } catch {
+        /* the storage is full, or it was revoked */
+      }
+      // The old value must not stay in the storage.
+      fallback.set(key, value);
+      try {
+        backing.removeItem(fullKey(key));
+      } catch {
+        /* nothing to do: backing is unavailable */
       }
     },
     remove: (key) => {

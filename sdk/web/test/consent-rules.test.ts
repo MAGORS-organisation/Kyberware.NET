@@ -19,7 +19,7 @@ describe('consent rules', () => {
   /** A page load. The server has a match and gives it to each request. */
   function start(
     options: Partial<Parameters<typeof createKyberware>[0]> = {},
-    answer: () => Response | Promise<Response> = () => jsonResponse(200, MATCH),
+    answer: Parameters<typeof createFetchMock>[0] = () => jsonResponse(200, MATCH),
   ) {
     const mock = createFetchMock(answer);
     const kyberware = createKyberware({
@@ -131,16 +131,22 @@ describe('consent rules', () => {
     expect(sessionStorage).toHaveLength(0);
   });
 
-  it('6: after the consent is given again, resolve() asks the server and stores the match', async () => {
-    const { kyberware, calls } = start();
+  it('6: after the consent is given again, resolve() asks the server and stores the answer', async () => {
+    // As the control plane does it: a click counts for the first installation that names it.
+    let owner: unknown;
+    const { kyberware, calls } = start({}, (call) => {
+      owner ??= call.body?.install_id;
+      return jsonResponse(200, call.body?.install_id === owner ? MATCH : FINAL_NO_MATCH);
+    });
     kyberware.setConsent({ attribution: true });
-    await kyberware.resolve();
+    expect((await kyberware.resolve()).matched).toBe(true);
     kyberware.setConsent({ attribution: false });
     await kyberware.resolve();
     kyberware.setConsent({ attribution: true });
 
-    expect((await kyberware.resolve()).matched).toBe(true);
+    const answer = await kyberware.resolve();
 
+    expect(answer, 'an app gets its match again, but a page has a new installation ID').toMatchObject({ matched: false, expiresIn: 0 });
     expect(calls).toHaveLength(2);
     expect(sessionStorage).toHaveLength(1);
   });

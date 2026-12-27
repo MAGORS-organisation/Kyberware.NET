@@ -61,7 +61,7 @@ export interface QueueOptions {
   readonly store: KeyValueStore;
   /** Transport. Throws {@link KyberwareError}; `retriable` decides whether the batch is kept. */
   readonly send: (events: readonly KyberwareEvent[], keepalive: boolean) => Promise<void>;
-  /** Consent gate. When it returns `false` the queue is discarded instead of flushed. */
+  /** Consent gate, asked before each batch. When it returns `false` the queue is discarded instead of flushed. */
   readonly mayFlush: () => boolean;
   readonly maxSize?: number | undefined;
   readonly flushIntervalMs?: number | undefined;
@@ -83,7 +83,12 @@ export interface EventQueue {
   size(): number;
   /** Discard everything, in memory and in storage. */
   clear(): void;
-  /** Discard what is in memory and read the storage again. */
+  /**
+   * Discard what is in memory, after a withdrawal on a different page. The storage stays as it is: that page deleted
+   * the old events there, and an open tab sends its new ones itself.
+   */
+  forget(): void;
+  /** Read the storage again, for a page from the back/forward cache: a different page can have sent the events. */
   reload(): void;
   /** Stop timers and listeners. */
   destroy(): void;
@@ -123,7 +128,7 @@ export function createQueue(options: QueueOptions): EventQueue {
   let batchLimit = MAX_EVENTS_PER_BATCH;
   let nextAttemptAt = 0;
   let destroyed = false;
-  /** Grows when the visitor withdrew the consent, so that a batch from before it does not come back. */
+  /** Grows with each withdrawal of the consent, so that a batch from before it does not come back. */
   let clears = 0;
 
   const persist = (): void => {
@@ -172,7 +177,7 @@ export function createQueue(options: QueueOptions): EventQueue {
   };
 
   async function run(keepalive: boolean): Promise<boolean> {
-    while (items.length > 0) {
+    while (mayFlush() && items.length > 0) {
       if (keepalive) {
         // The page is going away: one keepalive batch, removed up front (see the module comment).
         const batch = keepaliveBatch();
@@ -182,7 +187,8 @@ export function createQueue(options: QueueOptions): EventQueue {
           logger?.debug('keepalive flush failed', error instanceof Error ? error.message : error);
           // Still running, so the page survived (a hidden tab): put a retriable batch back and
           // honour the same 429 halving and Retry-After / backoff bounds as a normal flush.
-          if (destroyed || clears !== clearsBefore || (error instanceof KyberwareError && !error.retriable)) return;
+          if (destroyed || (error instanceof KyberwareError && !error.retriable)) return;
+          if (!mayFlush() || clears !== clearsBefore) return;
           if (error instanceof KyberwareError && error.status === 429 && batch.length > 1) {
             batchLimit = Math.ceil(batch.length / 2);
           }
@@ -289,10 +295,16 @@ export function createQueue(options: QueueOptions): EventQueue {
       items = [];
       persist();
     },
-    reload() {
+    forget() {
       clears += 1;
       items = [];
+    },
+    reload() {
+      // The events of a running request stay in memory until it ends.
+      if (inflight !== null) return;
+      items = [];
       load();
+      if (items.length > 0) schedule(flushIntervalMs);
     },
     destroy() {
       destroyed = true;
