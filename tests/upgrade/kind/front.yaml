@@ -1,0 +1,70 @@
+# The proxy in front of the chart, in place of an Ingress controller. It has the routes of deploy/Caddyfile and of
+# templates/ingress.yaml, so the upgrade test sends the same requests as to the Compose stack. It has the namespace and the
+# label of the Ingress controller that the network policies of the chart admit by default.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ingress-nginx
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: front
+  namespace: ingress-nginx
+data:
+  Caddyfile: |
+    {
+      auto_https disable_redirects
+    }
+    localhost {
+      tls internal
+      @control path /.well-known/jwks.json /api/* /v1/* /abuse-reports /abuse-reports/*
+      handle @control {
+        reverse_proxy kyberware-control.default.svc.cluster.local:80
+      }
+      handle {
+        reverse_proxy kyberware-edge.default.svc.cluster.local:80
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: front
+  namespace: ingress-nginx
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: ingress-nginx
+  ports:
+    - port: 443
+      targetPort: 443
+      nodePort: 30443
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: front
+  namespace: ingress-nginx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ingress-nginx
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ingress-nginx
+    spec:
+      containers:
+        - name: caddy
+          image: caddy:2
+          ports:
+            - containerPort: 443
+          volumeMounts:
+            - name: caddyfile
+              mountPath: /etc/caddy
+      volumes:
+        - name: caddyfile
+          configMap:
+            name: front

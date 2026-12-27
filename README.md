@@ -191,7 +191,8 @@ Kyberware.sln
 │   ├── Kyberware.IntegrationTests       End-to-end tests against PostgreSQL 19 and Valkey 8 (Testcontainers)
 │   ├── Kyberware.Cli.Tests              CLI commands, credential stores, completion scripts, and exit codes
 │   ├── Kyberware.FuzzDriver             SharpFuzz driver for security fuzz targets
-│   └── load/                            Load test of the redirect (k6), and its comparison with the previous release
+│   ├── load/                            Load test of the redirect (k6), and its comparison with the previous release
+│   └── upgrade/                         Upgrade from the last releases and back, in Compose and in Kubernetes
 ├── deploy/
 │   ├── docker/                          Dockerfiles for edge, control, and PostgreSQL 19 with pg_partman
 │   ├── docker-compose.yml               Single-server stack behind Caddy
@@ -454,7 +455,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 - `kyberware.dump` and `.env` from the same backup, and `docker-compose.override.yml` if the backup has it.
 
 1. Copy `.env` from the backup to `deploy/.env`. If the backup has a `docker-compose.override.yml`, copy it to `deploy` too.
-2. Start only PostgreSQL: `docker compose up -d postgres`.
+2. Start only PostgreSQL: `docker compose up -d --wait postgres`. The command waits for PostgreSQL. On a slow server, it can end before the first start of PostgreSQL is complete. If step 3 then ends with a connection error, wait some seconds and do step 3 again.
 
    > **WARNING — Data Loss Risk:** With `--clean`, `pg_restore` deletes the current objects of the target database. Restore only into a new installation.
 3. Restore the dump: `docker compose exec -T postgres pg_restore -U kyberware -d kyberware --clean --if-exists --no-owner --no-privileges < kyberware.dump`. `migrate` gives the rights to the services again in step 5. If you made PostgreSQL roles of your own, for example for [ClickHouse](docs/clickhouse-sync.md), create them on the new server too, and give them their rights again.
@@ -464,13 +465,13 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Upgrade
 
-> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release.
+> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
 
-1. Back up the database and the secrets ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)).
-2. If you changed `deploy/docker-compose.yml`, move your changes to `deploy/docker-compose.override.yml`. A change that you do not move is lost.
+1. If you changed `deploy/docker-compose.yml`, move your changes to `deploy/docker-compose.override.yml`. A change that you do not move is lost.
    - Put each change below the name of its service. A shared part of the file, for example `x-postgres-connection`, has no effect in `docker-compose.override.yml`.
    - If you use an external PostgreSQL server, set `ConnectionStrings__Postgres` in the `environment` of `kyberware-edge`, `kyberware-control`, and `migrate`.
    - If you have more Compose files of your own, for example `docker-compose.clickhouse.yml`, move their content too. A command without `-f` reads only `docker-compose.yml` and `docker-compose.override.yml`.
+2. Back up the database and the secrets ([Back Up the Database and the Secrets](#back-up-the-database-and-the-secrets)). If you have a `docker-compose.override.yml`, the backup must have it too. Without it, a restored installation uses the default values and, for example, deletes the click events that are older than 30 days.
 3. Replace `deploy/docker-compose.yml` with the file from the Git tag of the new release (`v<release>`). An old file does not give new variables of `.env` to the services.
 4. In `deploy/.env`, set `KYBERWARE_VERSION` to the new release. If you have a `docker-compose.override.yml`, run `docker compose config` and make sure that the output has your changes. The output also has your secrets, so do not share it.
 5. Run `docker compose pull`.
@@ -480,7 +481,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Upgrade a Helm Installation
 
-> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release.
+> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
 
 1. Back up your external PostgreSQL server with your own tools.
 
@@ -506,7 +507,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 **Docker Compose:**
 
-1. Wait until no backup (`pg_dump`) runs. The `migrate` service of `1.0.0-a2` waits only 30 seconds for a backup. Then it ends with an error, and the short links do not answer until you run `docker compose up -d` again after the backup.
+1. Wait until no backup (`pg_dump`) runs. The `migrate` service of `1.0.0-a1` and `1.0.0-a2` waits only 30 seconds for a backup. Then it ends with an error, and the short links do not answer until you run `docker compose up -d` again after the backup.
 2. Replace `deploy/docker-compose.yml` with the file from the Git tag of the previous release (`v<release>`). Keep your `docker-compose.override.yml`. If this file gives the services [database roles](#database-roles) of their own and the previous release is `1.0.0-a3` or older, set the role that owns the tables for all three services first.
 3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release.
 4. Run `docker compose pull`, and then `docker compose up -d`.
@@ -774,7 +775,7 @@ Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent
 
 **Target audience:** Contributors and Developers
 
-**Prerequisites:** .NET SDK 11 (`global.json` uses `Microsoft.Testing.Platform`), Node.js 22+ (for `sdk/web`), Python 3.12 (for the scripts in `.github/scripts/`), and Docker (only for `Kyberware.IntegrationTests`).
+**Prerequisites:** .NET SDK 11 (`global.json` uses `Microsoft.Testing.Platform`), Node.js 22+ (for `sdk/web`), Python 3.12 (for the scripts in `.github/scripts/` and `tests/upgrade/`), and Docker (only for `Kyberware.IntegrationTests` and `tests/upgrade/`).
 
 ```sh
 dotnet restore Kyberware.sln --locked-mode
@@ -790,6 +791,7 @@ dotnet run --project tests/Kyberware.IntegrationTests -c Release
 
 - **Run the CLI client from source:** `dotnet run --project src/Kyberware.Cli -- --help`
 - **Package the single-file CLI archive:** `python .github/scripts/cli-package.py package --rid win-x64 --out artifacts/cli --smoke always`
+- **Upgrade an installation of the last release to your source, and go back (Linux):** `python3 tests/upgrade/upgrade.py compose --build --restore`. See [Database migrations and upgrades](CONTRIBUTING.md#database-migrations-and-upgrades).
 
 ---
 

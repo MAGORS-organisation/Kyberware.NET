@@ -22,8 +22,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- Each part of 1.0.0-b1 replaces its own comment, so that parallel pull requests do not conflict. -->
 
+Do these steps when you upgrade from `1.0.0-a3`. If you upgrade from `1.0.0-a2`, also do the steps of `1.0.0-a3`.
+If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a step names its own version, use
+`1.0.0-b1`.
+
 **Before the upgrade:**
 
+- **Backup:** with Docker Compose, first move your own changes of `deploy/docker-compose.yml` to
+  `deploy/docker-compose.override.yml`. Then back up the database, `deploy/.env`, and this file. A backup
+  without this file does not have your changes. With Helm, back up your external PostgreSQL server. If you
+  also read the steps of `1.0.0-a3`, use the order of this step.
 - **Your own clients of the management API (`/api/v1/*`):** prepare these changes now, and use the changed clients
   only with the new control plane. `1.0.0-a3` ignores the new names without an error, and this release refuses
   the old names. These steps are not about the SDK routes (`/v1/*`).
@@ -114,8 +122,6 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- sdk-packages -->
 
 <!-- load-gate -->
-
-<!-- upgrade-tests -->
 
 <!-- manuals -->
 
@@ -257,7 +263,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- load-gate -->
 
-<!-- upgrade-tests -->
+- **Database:** `1.0.0-a3`, `1.0.0-a2`, and `1.0.0-a1` work with the database of this version, also after you
+  gave each service a database role of its own. A test upgrades an installation of each of these releases,
+  goes back, and upgrades it again. Then it gives the services their roles, and goes back one more time. Use
+  the procedure [Go Back to the Previous Release](README.md#go-back-to-the-previous-release).
 
 <!-- manuals -->
 
@@ -321,7 +330,12 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
     said "FAILED": a computer of GitHub cannot generate the 12,000 requests per second of the last part of this
     test. A pre-release is now tested without this part, and its page says so.
 
-<!-- upgrade-tests -->
+- **Upgrade tests:** before a release is published, an installation of each of the last three releases goes
+  to the new release, back, and to the new release again, with Docker Compose. The last release does the
+  same with Helm in a Kubernetes cluster. The tests also give each service a database role of its own, and
+  then go back from there. The installations have test data, and the tests use the procedures of `README.md`
+  word by word. You do not have to do anything. `CONTRIBUTING.md` says how to run the tests, and it has the
+  rules for a database migration.
 
 <!-- manuals -->
 
@@ -895,7 +909,18 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   control plane signed each webhook with one key and published another one, so no receiver could check the `v2`
   signature. Now the control plane and the edge node do not start with such a key, and the log names it.
 
-<!-- upgrade-tests -->
+- **Documentation (`README.md`), upgrade with Docker Compose:** the procedure now moves your changes from
+  `docker-compose.yml` to `docker-compose.override.yml` first, and then makes the backup. Before, the
+  backup was the first step, and it did not have these changes. An installation that you restored from it
+  used the default values. For example, it deleted the click events that are older than 30 days. If you have
+  such a backup, write your changes into `docker-compose.override.yml` before you start the stack from it.
+- **Documentation (`README.md`), restore of the database:** the step that starts PostgreSQL now waits for
+  PostgreSQL (`docker compose up -d --wait postgres`). Before, the next command could fail when you ran it
+  immediately, because a new database needs some seconds for its first start. If you have a script with these
+  commands, add `--wait`. On a slow server, this wait can be too short. `README.md` says what to do then.
+- **Documentation (`README.md`), releases that you skip:** the procedures for an upgrade now say that you must also
+  do the steps of the releases between. The way back to `1.0.0-a1` now has the same warning as the one to
+  `1.0.0-a2`: the `migrate` service waits only 30 seconds for a running backup.
 
 <!-- manuals -->
 
