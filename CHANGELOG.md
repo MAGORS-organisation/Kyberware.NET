@@ -346,6 +346,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - an unknown `platform` or `channel` of a simulation. Before, it was the same as `unknown`;
   - a `link_id` of a claim code that is not only digits, for example with a sign or with white space. A path with such an
     identifier of a short link gets HTTP `404`;
+  - a domain that your tenant does not have, in `domain_id` of a new short link or in `domain_ids` of an application (see
+    below);
   - a value in a routing rule that is not exactly one of its names, for example `"action": 0`, `"action": "Web"`,
     or `"action": "AppOrStore"`. Send `web` or `app_or_store`. The archive of a tenant and a `snapshot` have these names
     now, also for older data. If you saved one of them from `1.0.0-a3` or an earlier release, correct the spelling
