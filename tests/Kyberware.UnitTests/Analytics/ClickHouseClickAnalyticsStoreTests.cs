@@ -1,0 +1,176 @@
+using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
+
+using ClickHouse.Client.ADO;
+
+using Kyberware.Analytics.ClickHouse;
+using Kyberware.Analytics.Postgres;
+using Kyberware.Domain.Analytics;
+
+using Microsoft.Extensions.Logging.Abstractions;
+
+using Xunit;
+
+namespace Kyberware.UnitTests.Analytics;
+
+/// <summary>
+/// The statements that the reports send to ClickHouse, and how they read the answer. The driver is the real one, and the
+/// server is a stub, so these tests do not prove that a server accepts a statement.
+/// </summary>
+public sealed class ClickHouseClickAnalyticsStoreTests
+{
+    private static readonly AnalyticsQuery Query = new()
+    {
+        TenantId = Guid.Parse("0193a7c2-0000-7000-8000-00000000a001"),
+        From = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+        To = new DateTimeOffset(2026, 12, 8, 0, 0, 0, TimeSpan.Zero),
+        LinkId = 7319422148110589953,
+        CampaignId = Guid.Parse("0193a7c2-0000-7000-8000-00000000c001"),
+        Country = "SK",
+        Platform = "ios",
+    };
+
+    [Fact]
+    public async Task Breakdown_MakesOneRowOfTheAmountsOfAKey()
+    {
+        using ClickHouseStub server = new(ClickHouseStub.Rows(
+            ("SK", 20, 3, "EUR", 1_205_000),
+            ("SK", 20, 3, "", 30_000),
+            ("DE", 7, 1, "", null)));
+
+        IReadOnlyList<BreakdownRow> rows = await Store(server).GetBreakdownAsync(Query, "country", TestContext.Current.CancellationToken);
+
+        Assert.Equal(
+            ["SK 20 3 [EUR=120.5;unknown=3]", "DE 7 1 []"],
+            rows.Select(row => $"{row.Key} {row.Clicks} {row.Installs} [{Amounts(row)}]"));
+
+        // The driver can drop the zeros at the end of a decimal.
+        static string Amounts(BreakdownRow row) =>
+            string.Join(';', row.Values.Select(amount => FormattableString.Invariant($"{amount.Currency ?? "unknown"}={amount.Value:0.####}")));
+    }
+
+    [Fact]
+    public async Task Breakdown_FindsTheClickOfAConversion_ThroughItsInstallation_InOneTenant()
+    {
+        using ClickHouseStub server = new([]);
+
+        _ = await Store(server).GetBreakdownAsync(Query, "campaign", TestContext.Current.CancellationToken);
+
+        string amounts = Regex.Match(Assert.Single(server.Statements), @"amounts AS\s+\((.+?)\n\)\n", RegexOptions.Singleline).Groups[1].Value;
+        Assert.Contains("INNER JOIN click_events AS ce ON ce.click_id = a.click_id", amounts, StringComparison.Ordinal);
+        Assert.Contains("INNER JOIN installs AS ins FINAL ON ins.id = a.install_id", amounts, StringComparison.Ordinal);
+        Assert.Contains(
+            "INNER JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id", amounts, StringComparison.Ordinal);
+        Assert.Contains("s.occurred_at >= ce.occurred_at", amounts, StringComparison.Ordinal);
+        Assert.DoesNotContain("s.click_id", amounts, StringComparison.Ordinal);
+
+        foreach (string alias in new[] { "a", "ce", "ins", "s" })
+        {
+            Assert.Contains($" {alias}.tenant_id = toUUID({{tenantId:String}})", amounts, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task TheTwoProviders_HaveTheSameDimensions()
+    {
+        using ClickHouseStub server = new([]);
+        ClickHouseClickAnalyticsStore store = Store(server);
+
+        foreach (string dimension in AnalyticsDimensions.Names)
+        {
+            _ = await store.GetBreakdownAsync(Query, dimension, TestContext.Current.CancellationToken);
+        }
+
+        Assert.Equal(AnalyticsDimensions.Names.Count, server.Statements.Count);
+        _ = await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => store.GetBreakdownAsync(Query, "ab_variant", TestContext.Current.CancellationToken));
+    }
+
+    private static ClickHouseClickAnalyticsStore Store(ClickHouseStub server) =>
+        new(server, NullLogger<ClickHouseClickAnalyticsStore>.Instance);
+
+    /// <summary>A server that keeps each statement and gives the same rows for all of them.</summary>
+    private sealed class ClickHouseStub : IClickHouseConnectionFactory, IDisposable
+    {
+        private readonly Handler _server;
+        private readonly HttpClient _http;
+
+        public ClickHouseStub(byte[] rows)
+        {
+            _server = new Handler(rows);
+            _http = new HttpClient(_server);
+        }
+
+        public List<string> Statements => _server.Statements;
+
+        public int CommandTimeoutSeconds => 5;
+
+        /// <summary>The answer to a breakdown in the format <c>RowBinaryWithNamesAndTypes</c>.</summary>
+        /// <param name="rows">Key, clicks, installs, currency, and the amount in ten thousandths.</param>
+        public static byte[] Rows(params (string Key, long Clicks, long Installs, string Currency, Int128? Amount)[] rows)
+        {
+            using MemoryStream bytes = new();
+            using BinaryWriter writer = new(bytes, Encoding.UTF8);
+            string[] columns =
+            [
+                "key", "clicks", "installs", "amount_currency", "amount",
+                "String", "Int64", "Int64", "LowCardinality(String)", "Nullable(Decimal(38, 4))",
+            ];
+            writer.Write7BitEncodedInt(columns.Length / 2);
+            Array.ForEach(columns, writer.Write);
+
+            foreach ((string key, long clicks, long installs, string currency, Int128? amount) in rows)
+            {
+                writer.Write(key);
+                writer.Write(clicks);
+                writer.Write(installs);
+                writer.Write(currency);
+                writer.Write(amount is null);
+
+                if (amount is { } value)
+                {
+                    writer.Write((ulong)value);
+                    writer.Write((ulong)(value >> 64));
+                }
+            }
+
+            writer.Flush();
+
+            return bytes.ToArray();
+        }
+
+        public async Task<ClickHouseConnection> OpenAsync(CancellationToken ct)
+        {
+            ClickHouseConnection connection = new("Host=clickhouse.test;Compression=false", _http);
+            await connection.OpenAsync(ct);
+
+            return connection;
+        }
+
+        public void Dispose()
+        {
+            _http.Dispose();
+            _server.Dispose();
+        }
+
+        private sealed class Handler(byte[] rows) : HttpMessageHandler
+        {
+            public List<string> Statements { get; } = [];
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                string statement = await request.Content!.ReadAsStringAsync(cancellationToken);
+
+                if (statement.Contains("version()", StringComparison.Ordinal))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("24.3.1.1\tUTC\n") };
+                }
+
+                Statements.Add(statement.ReplaceLineEndings("\n"));
+
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(rows) };
+            }
+        }
+    }
+}

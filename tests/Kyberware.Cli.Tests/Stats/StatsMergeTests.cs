@@ -66,27 +66,20 @@ public sealed class StatsMergeTests
     }
 
     [Fact]
-    public void Breakdown_rows_are_merged_by_key_and_values_are_absent_only_when_both_are()
+    public void Breakdown_rows_are_merged_by_key_and_values_are_empty_only_when_both_are()
     {
-        IReadOnlyList<BreakdownRow> first = [new("SK", 10, 2, null), new("CZ", 8, 1, null), new("DE", 3, 0, 5.5000m)];
-        IReadOnlyList<BreakdownRow> second = [new("SK", 5, 1, 2.2500m), new("CZ", 1, 0, null), new("AT", 9, 0, null)];
+        IReadOnlyList<BreakdownRow> first = [Row("SK", 10, 2), Row("CZ", 8, 1), Row("DE", 3, 0, ("EUR", 5.5000m))];
+        IReadOnlyList<BreakdownRow> second = [Row("SK", 5, 1, ("EUR", 2.2500m)), Row("CZ", 1, 0), Row("AT", 9, 0)];
 
         IReadOnlyList<BreakdownRow> merged = StatsMerge.Breakdown([first, second]);
 
-        Assert.Equal(
-            [
-                new BreakdownRow("SK", 15, 3, 2.2500m),
-                new BreakdownRow("AT", 9, 0, null),
-                new BreakdownRow("CZ", 9, 1, null),
-                new BreakdownRow("DE", 3, 0, 5.5000m),
-            ],
-            merged);
+        Assert.Equal(["SK 15 3 [EUR=2.2500]", "AT 9 0 []", "CZ 9 1 []", "DE 3 0 [EUR=5.5000]"], StatsFixtures.Texts(merged));
     }
 
     [Fact]
     public void Rows_with_the_same_clicks_are_ordered_by_key_ordinally()
     {
-        IReadOnlyList<BreakdownRow> part = [new("b", 5, 0, null), new("B", 5, 0, null), new("a", 5, 0, null), new("z", 6, 0, null)];
+        IReadOnlyList<BreakdownRow> part = [Row("b", 5, 0), Row("B", 5, 0), Row("a", 5, 0), Row("z", 6, 0)];
 
         IReadOnlyList<BreakdownRow> merged = StatsMerge.Breakdown([part]);
 
@@ -94,10 +87,17 @@ public sealed class StatsMergeTests
     }
 
     [Fact]
-    public void Two_values_are_added()
+    public void Two_values_are_added_only_when_they_have_the_same_currency()
     {
-        IReadOnlyList<BreakdownRow> merged = StatsMerge.Breakdown([[new("SK", 1, 0, 1.5000m)], [new("SK", 1, 0, 2.2500m)]]);
+        IReadOnlyList<BreakdownRow> merged = StatsMerge.Breakdown(
+        [
+            [Row("SK", 1, 0, ("EUR", 1.5000m), ("USD", 4.0000m), (null, 1.0000m))],
+            [Row("SK", 1, 0, ("CZK", 9.0000m), ("EUR", 2.2500m), (null, 0.5000m))],
+        ]);
 
-        Assert.Equal(3.7500m, Assert.Single(merged).Value);
+        Assert.Equal(["SK 2 0 [CZK=9.0000;EUR=3.7500;USD=4.0000;unknown=1.5000]"], StatsFixtures.Texts(merged));
     }
+
+    private static BreakdownRow Row(string key, long clicks, long installs, params (string? Currency, decimal Value)[] amounts) =>
+        new(key, clicks, installs) { Values = StatsFixtures.Amounts(amounts) };
 }

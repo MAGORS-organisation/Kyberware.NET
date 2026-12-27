@@ -9,7 +9,8 @@ namespace Kyberware.Analytics.Postgres;
 /// <remarks>
 /// <para>
 /// Column names, order and meaning are identical to <see cref="CsvAnalyticsExporter"/>, so the two
-/// formats are the same report in two encodings rather than two subtly different reports. Parquet
+/// formats are the same report in two encodings rather than two subtly different reports. Only the
+/// amounts of a breakdown differ: CSV has no lists, so they are one text there. Parquet
 /// exists here for the case CSV handles badly: a year of hourly buckets loaded into a warehouse or
 /// a notebook, where typed columns and column pruning are worth more than being readable in a text
 /// editor.
@@ -78,7 +79,12 @@ public sealed class ParquetAnalyticsExporter : IAnalyticsExporter
             new DataField<string>("key"),
             new DataField<long>("clicks"),
             new DataField<long>("installs"),
-            new DataField<decimal?>("value"));
+            new ListField(
+                "values",
+                new StructField(
+                    "element",
+                    new DataField<string>("currency", nullable: true),
+                    new DataField<decimal>("value"))));
 
         List<IDictionary<string, object?>> data = new(rows.Count);
 
@@ -91,9 +97,9 @@ public sealed class ParquetAnalyticsExporter : IAnalyticsExporter
                 ["clicks"] = row.Clicks,
                 ["installs"] = row.Installs,
 
-                // A group that produced no conversion carrying a value is written as null, not as
-                // zero: BreakdownRow draws that distinction and the export must not erase it.
-                ["value"] = row.Value,
+                // A group without a conversion that has a value gets an empty list, not a zero:
+                // BreakdownRow draws that distinction and the export must not erase it.
+                ["values"] = row.Values.Select(Amount).ToList(),
             });
         }
 
@@ -128,6 +134,12 @@ public sealed class ParquetAnalyticsExporter : IAnalyticsExporter
 
         await WriteBufferedAsync(destination, data, schema, ct);
     }
+
+    private static Dictionary<string, object?> Amount(CurrencyAmount amount) => new(StringComparer.Ordinal)
+    {
+        ["currency"] = amount.Currency,
+        ["value"] = amount.Value,
+    };
 
     /// <summary>
     /// Assembles the Parquet file in memory and copies it to the destination asynchronously.

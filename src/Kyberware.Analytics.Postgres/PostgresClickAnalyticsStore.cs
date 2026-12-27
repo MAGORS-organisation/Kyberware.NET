@@ -205,19 +205,15 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
             ? $"""
                 SELECT {Bind(resolved.RollupExpression!, "r")} AS key,
                        sum(r.clicks)::bigint AS clicks,
-                       0::bigint             AS installs,
-                       0::bigint             AS conversions,
-                       0::numeric(18, 4)     AS conversion_value
+                       0::bigint             AS installs
                 FROM {ClickRollupHourly} AS r
                 WHERE {RollupClickFilter(query, "r", parameters)}
                 GROUP BY 1
                 """
             : $"""
                 SELECT {Bind(resolved.RawExpression, "e")} AS key,
-                       count(*)::bigint  AS clicks,
-                       0::bigint         AS installs,
-                       0::bigint         AS conversions,
-                       0::numeric(18, 4) AS conversion_value
+                       count(*)::bigint AS clicks,
+                       0::bigint        AS installs
                 FROM click_events AS e
                 {RawClickJoin(query, "e", resolved.NeedsLinkJoin)}
                 WHERE {RawClickFilter(query, "e", parameters)}
@@ -225,18 +221,21 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                 """;
 
         // Installs and conversions are counted through the click that produced them, so that all
-        // three columns group by the same expression. An install whose click falls outside the
+        // columns group by the same expression. An install whose click falls outside the
         // reported range is therefore not counted here; the funnel, which counts installs by their
         // own timestamp, is the report that answers that question.
+        //
+        // An app does not know the click, so an SDK event names none. The way from a conversion to its
+        // click is the installation and its attribution. An installation can be older than the click,
+        // and what it reported before the click is no result of it. The start of the report is no
+        // further rule for the events, because each click is newer: it limits the partitions.
         string sql = $"""
             WITH facts AS (
             {clickFacts}
                 UNION ALL
                 SELECT {Bind(resolved.RawExpression, "ce")} AS key,
-                       0::bigint         AS clicks,
-                       count(*)::bigint  AS installs,
-                       0::bigint         AS conversions,
-                       0::numeric(18, 4) AS conversion_value
+                       0::bigint        AS clicks,
+                       count(*)::bigint AS installs
                 FROM attributions AS a
                 JOIN click_events AS ce ON ce.click_id = a.click_id
                 {RawClickJoin(query, "ce", resolved.NeedsLinkJoin)}
@@ -245,47 +244,51 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                   AND a.match_type <> 'none'
                   AND a.click_id IS NOT NULL
                 GROUP BY 1
-                UNION ALL
+            ),
+            ranked AS (
+                SELECT key,
+                       sum(clicks)::bigint   AS clicks,
+                       sum(installs)::bigint AS installs
+                FROM facts
+                GROUP BY key
+                ORDER BY sum(clicks) DESC, key ASC
+                LIMIT @rowLimit
+            ),
+            amounts AS (
                 SELECT {Bind(resolved.RawExpression, "ce")} AS key,
-                       0::bigint        AS clicks,
-                       0::bigint        AS installs,
-                       count(*)::bigint AS conversions,
-                       coalesce(sum(s.event_value), 0)::numeric(18, 4) AS conversion_value
-                FROM sdk_events AS s
-                JOIN click_events AS ce ON ce.click_id = s.click_id
+                       nullif(btrim(s.currency), '') AS currency,
+                       sum(s.event_value)            AS value
+                FROM attributions AS a
+                JOIN click_events AS ce ON ce.click_id = a.click_id
+                JOIN installs AS ins ON ins.id = a.install_id
+                JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id
                 {RawClickJoin(query, "ce", resolved.NeedsLinkJoin)}
                 WHERE {RawClickFilter(query, "ce", parameters)}
+                  AND a.tenant_id = @tenantId
+                  AND a.match_type <> 'none'
+                  AND a.click_id IS NOT NULL
+                  AND ins.tenant_id = @tenantId
                   AND s.tenant_id = @tenantId
                   AND s.event_type = 'conversion'
-                  AND s.click_id IS NOT NULL
-                GROUP BY 1
+                  AND s.event_value IS NOT NULL
+                  AND s.occurred_at >= @from
+                  AND s.occurred_at >= ce.occurred_at
+                GROUP BY 1, 2
             )
-            SELECT key                                     AS "Key",
-                   sum(clicks)::bigint                     AS "Clicks",
-                   sum(installs)::bigint                   AS "Installs",
-                   sum(conversions)::bigint                AS "Conversions",
-                   sum(conversion_value)::numeric(18, 4)   AS "ConversionValue"
-            FROM facts
-            GROUP BY key
-            ORDER BY sum(clicks) DESC, key ASC
-            LIMIT @rowLimit
+            SELECT r.key      AS "Key",
+                   r.clicks   AS "Clicks",
+                   r.installs AS "Installs",
+                   v.currency AS "Currency",
+                   v.value    AS "Value"
+            FROM ranked AS r
+            LEFT JOIN amounts AS v ON v.key = r.key
+            ORDER BY r.clicks DESC, r.key ASC
             """;
 
         IEnumerable<BreakdownRawRow> rows = await connection.QueryAsync<BreakdownRawRow>(
             Command(sql, parameters, ct));
 
-        List<BreakdownRow> result = [];
-
-        foreach (BreakdownRawRow row in rows)
-        {
-            result.Add(new BreakdownRow(
-                row.Key,
-                row.Clicks,
-                row.Installs,
-                row.Conversions > 0 ? row.ConversionValue : null));
-        }
-
-        return result;
+        return BreakdownRow.Group(rows.Select(row => (row.Key, row.Clicks, row.Installs, row.Currency, row.Value)));
     }
 
     /// <inheritdoc />

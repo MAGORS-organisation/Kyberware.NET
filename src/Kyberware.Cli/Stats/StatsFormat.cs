@@ -2,6 +2,7 @@ using System.Globalization;
 
 using Kyberware.Cli.Infrastructure;
 using Kyberware.Cli.Output;
+using Kyberware.Domain.Analytics;
 
 namespace Kyberware.Cli.Stats;
 
@@ -48,10 +49,22 @@ internal static class StatsFormat
         return rate is decimal fraction ? bar + "  " + DisplayFormat.Percent(fraction).PadLeft(RateWidth) + " " + basis : bar;
     }
 
-    /// <summary>A conversion value with two decimals and a comma between the thousands.</summary>
-    /// <param name="value">The value.</param>
-    /// <returns>For example <c>1,204.50</c>.</returns>
-    public static string Value(decimal value) => value.ToString("N2", CultureInfo.InvariantCulture);
+    /// <summary>
+    /// The conversion values of a row, each with two decimals, a comma between the thousands and its currency; an amount
+    /// without a currency is the number alone.
+    /// </summary>
+    /// <param name="amounts">The amounts, in the order of the server.</param>
+    /// <returns>For example <c>1,204.50 EUR, 3.00</c>, or <see langword="null"/> without an amount.</returns>
+    public static string? Values(IReadOnlyList<CurrencyAmount> amounts)
+    {
+        ArgumentNullException.ThrowIfNull(amounts);
+
+        return amounts.Count == 0
+            ? null
+            : string.Join(", ", amounts.Select(amount =>
+                amount.Value.ToString("N2", CultureInfo.InvariantCulture)
+                    + (amount.Currency is null ? string.Empty : " " + TerminalText.Reveal(amount.Currency))));
+    }
 
     /// <summary>A confidence with two decimals.</summary>
     /// <param name="value">The confidence, from 0 to 1.</param>

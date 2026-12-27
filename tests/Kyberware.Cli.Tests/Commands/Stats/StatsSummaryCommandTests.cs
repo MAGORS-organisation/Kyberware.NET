@@ -187,10 +187,10 @@ public sealed class StatsSummaryCommandTests
         JsonArray channels = document["channels"]!.AsArray();
         Assert.Equal(7, channels.Count);
         Assert.Equal("in_app_ig", (string?)channels[0]!["key"]);
-        Assert.Null(channels[1]!["value"]);
+        Assert.Empty(channels[1]!["values"]!.AsArray());
         Assert.Equal("\"share\": 0.3400", StatsTestSupport.Member(cli.Stdout, "share"));
         Assert.Equal("\"conversion_rate\": 0.0155", StatsTestSupport.Member(cli.Stdout, "conversion_rate"));
-        Assert.Equal("\"value\": 1204.5000", StatsTestSupport.Member(cli.Stdout, "value"));
+        Assert.Equal("""[{"currency":"EUR","value":1204.5000},{"value":3.0000}]""", channels[0]!["values"]!.ToJsonString());
         Assert.Equal(string.Empty, cli.Stderr);
         Assert.DoesNotContain(cli.Requests, request => request.Uri.AbsolutePath == StatsFixtures.TenantPath);
         Assert.Equal(4, cli.Requests.Count);

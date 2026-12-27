@@ -41,8 +41,8 @@ public sealed class StatsBreakdownCommandTests
             StatsFixtures.BreakdownPath,
             AnalyticsFixtures.Breakdown(
                 "link",
-                AnalyticsFixtures.RowObject(LinkFixtures.LinkId, 8412, 903, 1204.50m),
-                AnalyticsFixtures.RowObject(LinkFixtures.OtherLinkId, 3120, 310, 310.00m),
+                AnalyticsFixtures.RowObject(LinkFixtures.LinkId, 8412, 903, ("EUR", 1204.50m), (null, 3.00m)),
+                AnalyticsFixtures.RowObject(LinkFixtures.OtherLinkId, 3120, 310, ("USD", 310.00m)),
                 AnalyticsFixtures.RowObject(ThirdLinkId, 2210, 118)));
         cli.Answer(LinkFixtures.LinkPath, HttpStatusCode.OK, LinkFixtures.Link());
         cli.Answer("/api/v1/links/" + LinkFixtures.OtherLinkId, HttpStatusCode.OK, LinkFixtures.Link("black-fri", LinkFixtures.OtherLinkId));
@@ -52,9 +52,9 @@ public sealed class StatsBreakdownCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         string[] table = StatsTestSupport.Table(
             [false, true, false, true, true],
-            ["Link", "Clicks", "Share", "Installs", "Value"],
-            ["go.example.com/autumn", "8,412", StatsTestSupport.Share(8412, 8412, 13742), "903", "1,204.50"],
-            ["go.example.com/black-fri", "3,120", StatsTestSupport.Share(3120, 8412, 13742), "310", "310.00"],
+            ["Link", "Clicks", "Share", "Installs", "Values"],
+            ["go.example.com/autumn", "8,412", StatsTestSupport.Share(8412, 8412, 13742), "903", "1,204.50 EUR, 3.00"],
+            ["go.example.com/black-fri", "3,120", StatsTestSupport.Share(3120, 8412, 13742), "310", "310.00 USD"],
             [ThirdLinkId, "2,210", StatsTestSupport.Share(2210, 8412, 13742), "118", "-"]);
         string[] expected =
         [
@@ -162,6 +162,30 @@ public sealed class StatsBreakdownCommandTests
     }
 
     [Fact]
+    public async Task The_json_and_yaml_rows_carry_one_amount_for_each_currency()
+    {
+        using CliHarness cli = StatsFixtures.Harness();
+        await cli.SeedSignedInAsync();
+        StatsFixtures.AnswerJson(
+            cli,
+            StatsFixtures.BreakdownPath,
+            AnalyticsFixtures.Breakdown(
+                "country",
+                AnalyticsFixtures.RowObject("SK", 20, 2, ("EUR", 120.5000m), (null, 3.0000m)),
+                AnalyticsFixtures.RowObject("CZ", 10, 1)));
+
+        Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country", "--json"));
+        JsonArray rows = JsonNode.Parse(cli.Stdout)!["rows"]!.AsArray();
+        Assert.Equal("""[{"currency":"EUR","value":120.5000},{"value":3.0000}]""", rows[0]!["values"]!.ToJsonString());
+        Assert.Equal("[]", rows[1]!["values"]!.ToJsonString());
+
+        cli.ClearOutput();
+        Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country", "--output", "yaml"));
+        Assert.Contains("- currency: EUR\n        value: 120.5000\n      - value: 3.0000\n", cli.Stdout.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("values: []", cli.Stdout, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_csv_rows_start_with_the_counted_period()
     {
         using CliHarness cli = StatsFixtures.Harness();
@@ -169,7 +193,10 @@ public sealed class StatsBreakdownCommandTests
         StatsFixtures.AnswerJson(
             cli,
             StatsFixtures.BreakdownPath,
-            AnalyticsFixtures.Breakdown("country", AnalyticsFixtures.RowObject("SK", 20, 2, 2.5000m), AnalyticsFixtures.RowObject("CZ", 10, 1)));
+            AnalyticsFixtures.Breakdown(
+                "country",
+                AnalyticsFixtures.RowObject("SK", 20, 2, ("EUR", 2.5000m), (null, 1.0000m)),
+                AnalyticsFixtures.RowObject("CZ", 10, 1)));
 
         int exit = await cli.RunAsync("stats", "breakdown", "country", "--output", "csv");
 
@@ -177,8 +204,8 @@ public sealed class StatsBreakdownCommandTests
         const string Period = "2026-11-05T17:42:13.0000000+00:00,2026-12-05T17:42:13.0000000+00:00,";
         Assert.Equal(
             [
-                "from,to,dimension,key,clicks,installs,value,share",
-                Period + "country,SK,20,2,2.5000,0.6667",
+                "from,to,dimension,key,clicks,installs,values,share",
+                Period + "country,SK,20,2,EUR=2.5000;unknown=1.0000,0.6667",
                 Period + "country,CZ,10,1,,0.3333",
             ],
             cli.StdoutLines);
@@ -449,7 +476,7 @@ public sealed class StatsBreakdownCommandTests
 
         cli.ClearOutput();
         Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country", "--output", "csv"));
-        Assert.Equal(["from,to,dimension,key,clicks,installs,value,share"], cli.StdoutLines);
+        Assert.Equal(["from,to,dimension,key,clicks,installs,values,share"], cli.StdoutLines);
     }
 
     [Fact]

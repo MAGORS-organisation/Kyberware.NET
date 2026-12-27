@@ -231,15 +231,33 @@ public sealed class StatsReaderTests
             new Dictionary<string, string>(StringComparer.Ordinal)
             {
                 ["2026-09-07T00:00:00Z"] = AnalyticsFixtures.Breakdown("country", AnalyticsFixtures.RowObject("SK", 10, 1), AnalyticsFixtures.RowObject("CZ", 9, 1)),
-                ["2026-12-05T00:00:00Z"] = AnalyticsFixtures.Breakdown("country", AnalyticsFixtures.RowObject("CZ", 5, 0, 2.5000m)),
+                ["2026-12-05T00:00:00Z"] = AnalyticsFixtures.Breakdown("country", AnalyticsFixtures.RowObject("CZ", 5, 0, ("EUR", 2.5000m))),
             });
         StatsReader reader = new(await ApiAsync(cli));
 
         StatsBreakdown breakdown = await reader.BreakdownAsync(Plan90Days(), AnalyticsFilter.None, "country", null, TestContext.Current.CancellationToken);
 
-        Assert.Equal([new BreakdownRow("CZ", 14, 1, 2.5000m), new BreakdownRow("SK", 10, 1, null)], breakdown.Rows);
+        Assert.Equal(["CZ 14 1 [EUR=2.5000]", "SK 10 1 []"], StatsFixtures.Texts(breakdown.Rows));
         Assert.True(breakdown.Complete);
         Assert.Equal(2, cli.RequestsTo(HttpMethod.Get, StatsFixtures.BreakdownPath).Count);
+    }
+
+    /// <summary>
+    /// A server before <c>1.0.0-b1</c> adds the amounts of all currencies in <c>value</c>. Without <c>values</c>, the table
+    /// would show no amounts and no error.
+    /// </summary>
+    [Fact]
+    public async Task A_breakdown_without_the_amounts_by_currency_is_an_answer_this_version_cannot_read()
+    {
+        using CliHarness cli = StatsFixtures.Harness();
+        StatsFixtures.AnswerJson(cli, StatsFixtures.BreakdownPath, """{"dimension":"country","rows":[{"key":"SK","clicks":2,"installs":2,"value":125.5}]}""");
+        StatsReader reader = new(await ApiAsync(cli));
+
+        CliException error = await Assert.ThrowsAsync<CliException>(
+            () => reader.BreakdownAsync(PlanLastWeek(), AnalyticsFilter.None, "country", null, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ExitCodes.ServerError, error.ExitCode);
+        Assert.EndsWith("answered GET /api/v1/analytics/breakdown with a response this version of the CLI cannot read.", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

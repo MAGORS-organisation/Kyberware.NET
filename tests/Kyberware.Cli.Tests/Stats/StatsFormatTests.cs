@@ -40,7 +40,10 @@ public sealed class StatsFormatTests
         {
             CultureInfo.CurrentCulture = german;
 
-            Assert.Equal("1,204.50", StatsFormat.Value(1204.5000m));
+            Assert.Equal(
+                "1,204.50 EUR, -5.00 USD, 3.00",
+                StatsFormat.Values(StatsFixtures.Amounts(("EUR", 1204.5000m), ("USD", -5.0000m), (null, 3.0000m))));
+            Assert.Null(StatsFormat.Values([]));
             Assert.Equal("0.71", StatsFormat.Confidence(0.71m));
             Assert.Equal("1.00", StatsFormat.Confidence(1m));
             Assert.Equal("0.2 points", StatsFormat.Points(-0.0024m));

@@ -181,7 +181,7 @@ public sealed class BreakdownLabelsTests
         Assert.Equal("no A/B test", BreakdownLabels.Static(StatsDimension.AbBucket).Of("unknown"));
     }
 
-    private static BreakdownRow Row(string key) => new(key, 10, 1, null);
+    private static BreakdownRow Row(string key) => new(key, 10, 1) { Values = [] };
 
     private static async Task<KyberwareApiClient> ApiAsync(CliHarness cli) => (await LinkTestSupport.SignedInAsync(cli, "stats", "breakdown", "link")).Api;
 }

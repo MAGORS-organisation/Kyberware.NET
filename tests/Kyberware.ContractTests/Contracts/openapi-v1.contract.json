@@ -4170,7 +4170,7 @@
         "clicks",
         "installs",
         "key",
-        "value"
+        "values"
       ],
       "properties": {
         "clicks": {
@@ -4190,12 +4190,13 @@
             "string"
           ]
         },
-        "value": {
+        "values": {
           "type": [
-            "null",
-            "number"
+            "array"
           ],
-          "format": "double"
+          "items": {
+            "$ref": "#/components/schemas/CurrencyAmount"
+          }
         }
       }
     },
@@ -4700,6 +4701,28 @@
           "type": [
             "string"
           ]
+        }
+      }
+    },
+    "CurrencyAmount": {
+      "type": [
+        "object"
+      ],
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "currency": {
+          "type": [
+            "null",
+            "string"
+          ]
+        },
+        "value": {
+          "type": [
+            "number"
+          ],
+          "format": "double"
         }
       }
     },

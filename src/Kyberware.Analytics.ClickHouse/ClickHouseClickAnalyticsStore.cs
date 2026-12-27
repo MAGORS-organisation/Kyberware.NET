@@ -155,74 +155,87 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         string attributedJoin = needsLinkJoin ? LinkJoin("ce") : string.Empty;
 
         // Installs and conversions are counted through the click that produced them, so that every
-        // dimension groups by exactly the same expression and the three fact sources line up. An
+        // dimension groups by exactly the same expression and the fact sources line up. An
         // install whose click falls outside the reported range is therefore not counted here; the
         // funnel, which counts installs by their own timestamp, is the report that answers that.
+        //
+        // The amounts go the same way as in the PostgreSQL provider: an SDK event names no click, so it
+        // belongs to the click of the attribution of its installation. Their aliases are no names of
+        // columns, because ClickHouse can read such an alias in place of the column. And a LEFT JOIN
+        // fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
         string sql = $$"""
-            SELECT key,
-                   sum(clicks) AS clicks,
-                   sum(installs) AS installs,
-                   sum(conversions) AS conversions,
-                   sum(conversion_value) AS conversion_value
-            FROM
+            WITH
+            ranked AS
             (
-                SELECT {{Keyed(keyExpression, "e")}} AS key,
-                       toInt64(count()) AS clicks,
-                       toInt64(0) AS installs,
-                       toInt64(0) AS conversions,
-                       toDecimal128(0, 4) AS conversion_value
-                FROM click_events AS e
-                {{clickJoin}}
-                WHERE {{clickWhere}}
+                SELECT key,
+                       sum(clicks) AS clicks,
+                       sum(installs) AS installs
+                FROM
+                (
+                    SELECT {{Keyed(keyExpression, "e")}} AS key,
+                           toInt64(count()) AS clicks,
+                           toInt64(0) AS installs
+                    FROM click_events AS e
+                    {{clickJoin}}
+                    WHERE {{clickWhere}}
+                    GROUP BY key
+                    UNION ALL
+                    SELECT {{Keyed(keyExpression, "ce")}} AS key,
+                           toInt64(0) AS clicks,
+                           toInt64(count()) AS installs
+                    FROM attributions AS a FINAL
+                    INNER JOIN click_events AS ce ON ce.click_id = a.click_id
+                    {{attributedJoin}}
+                    WHERE {{attributedWhere}}
+                      AND a.tenant_id = toUUID({tenantId:String})
+                      AND a.match_type != 'none'
+                      AND a.click_id != ''
+                    GROUP BY key
+                )
                 GROUP BY key
-                UNION ALL
-                SELECT {{Keyed(keyExpression, "ce")}} AS key,
-                       toInt64(0) AS clicks,
-                       toInt64(count()) AS installs,
-                       toInt64(0) AS conversions,
-                       toDecimal128(0, 4) AS conversion_value
-                FROM attributions FINAL AS a
+                ORDER BY clicks DESC, key ASC
+                LIMIT {rowLimit:UInt32}
+            ),
+            amounts AS
+            (
+                SELECT {{Keyed(keyExpression, "ce")}} AS amount_key,
+                       s.currency AS amount_currency,
+                       toNullable(sum(s.value)) AS amount
+                FROM attributions AS a FINAL
                 INNER JOIN click_events AS ce ON ce.click_id = a.click_id
+                INNER JOIN installs AS ins FINAL ON ins.id = a.install_id
+                INNER JOIN sdk_events AS s ON s.app_id = ins.app_id AND s.install_id = ins.install_id
                 {{attributedJoin}}
                 WHERE {{attributedWhere}}
                   AND a.tenant_id = toUUID({tenantId:String})
                   AND a.match_type != 'none'
                   AND a.click_id != ''
-                GROUP BY key
-                UNION ALL
-                SELECT {{Keyed(keyExpression, "ce")}} AS key,
-                       toInt64(0) AS clicks,
-                       toInt64(0) AS installs,
-                       toInt64(count()) AS conversions,
-                       toDecimal128(sum(ifNull(s.value, toDecimal64(0, 4))), 4) AS conversion_value
-                FROM sdk_events AS s
-                INNER JOIN click_events AS ce ON ce.click_id = s.click_id
-                {{attributedJoin}}
-                WHERE {{attributedWhere}}
+                  AND ins.tenant_id = toUUID({tenantId:String})
                   AND s.tenant_id = toUUID({tenantId:String})
                   AND s.type = 'conversion'
-                  AND s.click_id != ''
-                GROUP BY key
+                  AND isNotNull(s.value)
+                  AND s.occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64}, 'UTC')
+                  AND s.occurred_at >= ce.occurred_at
+                GROUP BY amount_key, amount_currency
             )
-            GROUP BY key
-            ORDER BY clicks DESC, key ASC
-            LIMIT {rowLimit:UInt32}
+            SELECT r.key, r.clicks, r.installs, v.amount_currency, v.amount
+            FROM ranked AS r
+            LEFT JOIN amounts AS v ON v.amount_key = r.key
+            ORDER BY r.clicks DESC, r.key ASC
             """;
 
-        return await QueryAsync(
+        IReadOnlyList<(string Key, long Clicks, long Installs, string? Currency, decimal? Value)> rows = await QueryAsync(
             sql,
             parameters,
-            static reader =>
-            {
-                long conversions = reader.GetInt64(3);
-
-                return new BreakdownRow(
-                    reader.GetString(0),
-                    reader.GetInt64(1),
-                    reader.GetInt64(2),
-                    conversions > 0 ? reader.GetDecimal(4) : null);
-            },
+            static reader => (
+                reader.GetString(0),
+                reader.GetInt64(1),
+                reader.GetInt64(2),
+                reader.GetValue(3) is string { Length: > 0 } currency ? currency : null,
+                reader.IsDBNull(4) ? (decimal?)null : reader.GetDecimal(4)),
             ct);
+
+        return BreakdownRow.Group(rows);
     }
 
     /// <inheritdoc />

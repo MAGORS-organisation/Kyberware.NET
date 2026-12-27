@@ -124,29 +124,24 @@ internal static class AnalyticsFixtures
     }
 
     /// <summary>
-    /// One row of a breakdown: <c>{"key":…,"clicks":…,"installs":…,"value":…}</c>, <c>value</c> left out
-    /// when <see langword="null"/>.
+    /// One row of a breakdown: <c>{"key":…,"clicks":…,"installs":…,"values":[{"currency":…,"value":…}]}</c>,
+    /// <c>currency</c> left out when <see langword="null"/>.
     /// </summary>
     /// <param name="key">The value of the dimension, for example a country code or a link id.</param>
     /// <param name="clicks">The clicks.</param>
     /// <param name="installs">The installs.</param>
-    /// <param name="value">The conversion value, written with its scale, or <see langword="null"/>.</param>
+    /// <param name="values">The conversion values for each currency, written with their scale, in the order of the server.</param>
     /// <returns>The object.</returns>
-    public static JsonObject RowObject(string key, long clicks, long installs, decimal? value = null)
-    {
-        JsonObject row = new()
+    public static JsonObject RowObject(string key, long clicks, long installs, params (string? Currency, decimal Value)[] values) =>
+        new()
         {
             ["key"] = key,
             ["clicks"] = clicks,
             ["installs"] = installs,
+            ["values"] = CopiesOf(values.Select(amount => amount.Currency is null
+                ? new JsonObject { ["value"] = amount.Value }
+                : new JsonObject { ["currency"] = amount.Currency, ["value"] = amount.Value })),
         };
-        if (value is decimal amount)
-        {
-            row["value"] = amount;
-        }
-
-        return row;
-    }
 
     /// <summary>The answer of <c>GET /api/v1/analytics/breakdown</c>: <c>{"dimension":…,"rows":[…]}</c>.</summary>
     /// <param name="dimension">The dimension the server grouped by, for example <c>country</c>.</param>
