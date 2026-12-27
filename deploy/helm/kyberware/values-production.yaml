@@ -32,8 +32,9 @@ image:
 #   geoip-license-key                the MaxMind licence key, only with geoIpUpdate.accountId
 secrets:
   existingSecret: kyberware-secrets   # CHANGE ME
-  # Roles of their own for the two services (recommended). First create both roles in PostgreSQL (see externalPostgres in
-  # values.yaml) and add the two keys to the Secret. Then remove the comment signs.
+  # CHANGE ME: roles of their own for the two services (recommended). First create both roles in PostgreSQL (see
+  # externalPostgres in values.yaml) and add the two keys to the Secret. Then remove the comment signs of the three lines.
+  # Without them, both services use the role that owns the tables. The chart uses no value of externalPostgres here.
   # keys:
   #   postgresControlConnectionString: postgres-control-connection-string
   #   postgresEdgeConnectionString: postgres-edge-connection-string

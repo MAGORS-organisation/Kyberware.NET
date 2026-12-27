@@ -141,9 +141,11 @@ secrets:
 # Npgsql connection strings, exactly as docker-compose.yml builds them:
 #   Host=<primary>;Port=5432;Database=kyberware;Username=kyberware;Password=<pw>;SSL Mode=Require
 # PostgreSQL 16 is the minimum, 19 is recommended; extensions citext and — for the daily
-# click_events and sdk_events partitions with 180-day retention — pg_partman. Without
-# pg_partman the InitialSchema migration installs plain-SQL fallbacks, kyberware_click_events_maintain()
-# and kyberware_sdk_events_maintain(), that have to be called daily (pg_cron or a CronJob). deploy/docker/Dockerfile.postgres shows the package.
+# click_events and sdk_events partitions with 180-day retention — pg_partman (deploy/docker/Dockerfile.postgres
+# shows the package). pg_partman is optional: the control plane creates and drops the partitions itself while its
+# rollup and retention workers run. Only if they do not run, or with control.config.analytics.provider=clickhouse,
+# call kyberware_click_events_maintain() and kyberware_sdk_events_maintain() daily (pg_cron or a CronJob) with the
+# role that owns the tables.
 # Ignored when secrets.existingSecret is set (the Secret carries the strings) or when
 # postgresql.enabled is true (the subchart's service is used).
 
@@ -155,6 +157,8 @@ externalPostgres:
   #   CREATE ROLE kyberware_edge LOGIN PASSWORD '...';
   # They need no other right: the migration job gives them their rights, at each upgrade again. Empty = the service uses
   # connectionString, as before 1.0.0-b1. A compromised edge pod can then read and change everything in the database.
+  # With secrets.existingSecret, put both strings into the Secret and name their keys in secrets.keys instead. The chart
+  # stops when a string is set here, but its key has no name there.
   controlConnectionString: ""
   edgeConnectionString: ""
   # ConnectionStrings:PostgresRead — the edge moves link lookups and well-known reads to this
@@ -191,11 +195,12 @@ postgresql:
     # refuse to render without it.
     # Set controlPassword and edgePassword too, and the control plane and the edge node get the roles
     # kyberware_control and kyberware_edge, with only the rights that they need. The first start of the
-    # PostgreSQL pod with these passwords creates the roles. A later change of a password needs ALTER ROLE.
-    # Letters and digits only.
+    # PostgreSQL pod with these passwords creates the roles. It does not change them later: before you set another
+    # password here, change it in PostgreSQL ("Database Roles" in README.md). Letters and digits only.
     # When you set them for an existing release, both services have no rights until the migration job has ended,
-    # because with the bundled PostgreSQL this job runs after the new pods start. For some minutes, the API and
-    # the short links that are not in a cache then do not answer.
+    # because with the bundled PostgreSQL this job runs after the new pods start. For some minutes, the API does not
+    # answer. Without Valkey, no short link answers either. With Valkey, only the short links that are not in its
+    # cache do not answer.
     controlPassword: ""
     edgePassword: ""
   primary:

@@ -171,6 +171,20 @@ jobs:
             --set secrets.keys.postgresControlConnectionString=postgres-control-connection-string \
             --set secrets.keys.postgresEdgeConnectionString=postgres-edge-connection-string \
             > rendered/production-roles.yaml
+          # With an existing Secret, the chart does not use the connection strings of the values. Without the name of the key, a
+          # service would silently get the role that owns the tables.
+          for value in externalPostgres.controlConnectionString externalPostgres.edgeConnectionString; do
+            if message="$(helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+              -f "$CHART_DIR/values-production.yaml" \
+              --set ingress.host="$RENDER_HOST" \
+              --set "$value=Host=pg-primary.db;Username=kyberware_service;Password=render-only" 2>&1 > /dev/null)"; then
+              echo "::error::$value rendered with an existing Secret that has no key for it"; exit 1
+            fi
+            case "$message" in
+              *"does not use $value"*) ;;
+              *) echo "::error::$value: the chart stops for another reason: $message"; exit 1 ;;
+            esac
+          done
           for f in rendered/*.yaml; do
             printf '%s: %s documents, kinds: %s\n' "$f" "$(grep -c '^kind:' "$f")" \
               "$(grep '^kind:' "$f" | sort | uniq -c | awk '{printf "%s×%s ", $3, $1}')"

@@ -231,13 +231,18 @@ with null in a values file. Without a default, `include` then returns the text "
 
 {{/*
 kyberware.postgres.controlKey, kyberware.postgres.edgeKey — the key of the Secret from which a service gets its
-connection string. The chart cannot look into an existing Secret, so there the values name the keys.
+connection string. The chart cannot look into an existing Secret, so there the values name the keys. Without a name, a
+service gets the role that owns the tables. This must not happen silently when the values also have its own role.
 */}}
 {{- define "kyberware.postgres.controlKey" -}}
 {{- $keys := .Values.secrets.keys -}}
+{{- $own := include "kyberware.postgres.controlConnectionString" . -}}
 {{- if .Values.secrets.existingSecret -}}
+{{- if and $own (not $keys.postgresControlConnectionString) -}}
+{{- fail "secrets.existingSecret is set, so the chart does not use externalPostgres.controlConnectionString or postgresql.auth.controlPassword: put this connection string into the Secret, and set secrets.keys.postgresControlConnectionString to the name of its key" -}}
+{{- end -}}
 {{- default $keys.postgresConnectionString $keys.postgresControlConnectionString -}}
-{{- else if include "kyberware.postgres.controlConnectionString" . -}}
+{{- else if $own -}}
 {{- default "postgres-control-connection-string" $keys.postgresControlConnectionString -}}
 {{- else -}}
 {{- $keys.postgresConnectionString -}}
@@ -246,9 +251,13 @@ connection string. The chart cannot look into an existing Secret, so there the v
 
 {{- define "kyberware.postgres.edgeKey" -}}
 {{- $keys := .Values.secrets.keys -}}
+{{- $own := include "kyberware.postgres.edgeConnectionString" . -}}
 {{- if .Values.secrets.existingSecret -}}
+{{- if and $own (not $keys.postgresEdgeConnectionString) -}}
+{{- fail "secrets.existingSecret is set, so the chart does not use externalPostgres.edgeConnectionString or postgresql.auth.edgePassword: put this connection string into the Secret, and set secrets.keys.postgresEdgeConnectionString to the name of its key" -}}
+{{- end -}}
 {{- default $keys.postgresConnectionString $keys.postgresEdgeConnectionString -}}
-{{- else if include "kyberware.postgres.edgeConnectionString" . -}}
+{{- else if $own -}}
 {{- default "postgres-edge-connection-string" $keys.postgresEdgeConnectionString -}}
 {{- else -}}
 {{- $keys.postgresConnectionString -}}
