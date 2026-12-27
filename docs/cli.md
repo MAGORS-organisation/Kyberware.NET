@@ -886,7 +886,10 @@ kyberware stats quality --last 90d
 
 - The period: `--from` and `--to` (a date includes the whole day) or `--last`; the default is the last 30 days, the
   longest 731 days.
-- `--country` and `--platform` narrow the clicks; what else they narrow depends on the report.
+- `--country` narrows the clicks; what else it narrows depends on the report. `--platform` narrows all numbers: the
+  clicks by the browser, and the installs and conversions by the app.
+- `--link` and `--template` narrow all numbers too. Only the installs that are attributed to these links count, and only
+  the conversions that these installs sent after the click.
 - `stats breakdown <dimension>` ranks by `country`, `region`, `platform`, `os-family`, `device-class`, `channel`,
   `language`, `referrer-host`, `decision`, `link`, `template` or `ab-bucket`, for example
   `kyberware stats breakdown link --template "Winter sale"`.

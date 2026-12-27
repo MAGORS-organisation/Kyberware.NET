@@ -400,6 +400,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   `snapshot` have the new forms of the API. `links test --output csv` has the new column `detail`. `result` is
   `matched`, `not_matched`, or `not_evaluated` (before: `no_match` and `skipped`), and `reason` has the value of the
   API. The A/B variant is only in the table and in the output with `--json` and `--output yaml`.
+- **CLI client (`kyberware`), conversions in `stats` and `watch`:** with `--link`, `--template`, and `--platform`, the
+  conversions are the ones of this selection (see "conversions in the reports" in the section Fixed). Thus the note "not
+  conversions" and the warning for `--platform` are gone. If a period with `--link` or `--template` starts more than 30
+  days ago, a warning says that old conversions can be missing.
 - **CLI client (`kyberware`), `stats`:** `stats breakdown` shows the conversion values for each currency. With `--json`
   and `--output yaml`, each row of `stats breakdown` and each channel of `stats summary` has the list `values` in place
   of `value`. The CSV output of `stats breakdown` has the column `values`, as the export of the control plane. The
@@ -586,11 +590,22 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 
-- **Control plane (`kyberware-control`), conversion values:** a breakdown had no conversion values for the events of
-  the SDKs. The control plane looked for a click identifier in these events, but an app does not know it. Now it finds
-  the click through the installation and its attribution. A conversion before this click does not count. An
-  installation without an attributed click has no values in a breakdown, for example in the consent mode
-  `aggregate_only` or after a direct open. ([#68](https://github.com/MAGORS-organisation/Kyberware.NET/issues/68))
+- **Control plane (`kyberware-control`), conversions in the reports:** a breakdown had no conversion values for the
+  events of the SDKs, and the time series and the funnel had `0` conversions with `link_id` or `campaign_id`. The control
+  plane looked for a click identifier or a short link in these events, but an app does not know them. Now it finds both
+  through the installation and its attribution. A conversion before the click does not count.
+  ([#68](https://github.com/MAGORS-organisation/Kyberware.NET/issues/68))
+  - An installation without an attributed click has no values in a breakdown, for example in the consent mode
+    `aggregate_only` or after a direct open. The time series and the funnel count its conversions for the short link of
+    the direct open.
+  - With `link_id` or `campaign_id`, the time series and the funnel do not have the conversions that are older than
+    `Kyberware:Privacy:Retention:RawDays` (30 days by default).
+- **Management API, filter `platform` of the time series and the funnel:** it now also applies to the conversions, with
+  the platform of the installation. Before, the control plane applied it only when the numbers came from its daily or
+  hourly totals. Thus the same report could have two different numbers.
+- **Management API, campaign of a report:** each report counts with the campaign that a short link has now. Before, a
+  report from the hourly or daily totals had the campaign from the time of the click. After a change of `campaign_id`, a
+  breakdown could then have the clicks and the installs of one short link in two different rows.
 - **Management API, versions of a short link:** `created_at` and `updated_at` in `snapshot` were wrong. Version 1 had
   the year 1, and each later version had the time of the change before it.
 - **Management API, applications:** when two requests changed different members of one application at the same time,

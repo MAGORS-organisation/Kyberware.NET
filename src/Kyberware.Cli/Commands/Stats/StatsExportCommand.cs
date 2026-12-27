@@ -250,7 +250,7 @@ internal static class StatsExportCommand
 
     /// <summary>
     /// The notes before the request: counted in whole UTC days, an old period too short for days, an export that
-    /// ends at the start of today, and for the time series the reach of <c>--country</c> and <c>--platform</c>, for
+    /// ends at the start of today, and for the time series what <c>--country</c>, <c>--link</c> and <c>--template</c> can miss, for
     /// the breakdown what the raw retention leaves out. The CLI does not read the file, so nothing is said about
     /// its rows.
     /// </summary>
@@ -288,9 +288,9 @@ internal static class StatsExportCommand
                 notices.Warning(StatsNotices.CountryOldClicks);
             }
 
-            if (filter.Platform is not null && filter.Country is null)
+            if (filter.LinkId is not null || filter.CampaignId is not null)
             {
-                notices.Warning(StatsNotices.PlatformConversions);
+                notices.Warning(StatsNotices.LinkOldConversions);
             }
         }
         else if (request.Dimension is { } dimension)

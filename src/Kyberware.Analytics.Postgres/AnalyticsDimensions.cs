@@ -60,7 +60,7 @@ public static class AnalyticsDimensions
             new("decision", "coalesce(nullif({0}.decision, ''), 'unknown')", null, false),
             new("link", "{0}.link_id::text", "{0}.link_id::text", false),
             new("campaign", "coalesce(l.campaign_id::text, 'unknown')",
-                "coalesce({0}.campaign_id::text, 'unknown')", true),
+                "coalesce(l.campaign_id::text, 'unknown')", true),
             new("ab_bucket", "coalesce({0}.ab_bucket::text, 'unknown')", null, false),
         ];
 

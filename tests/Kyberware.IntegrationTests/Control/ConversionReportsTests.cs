@@ -14,20 +14,21 @@ using Parquet.Serialization;
 namespace Kyberware.IntegrationTests.Control;
 
 /// <summary>
-/// The conversion values of a breakdown on their full way: an SDK sends them with <c>POST /v1/events</c>,
-/// <c>POST /v1/resolve</c> attributes the installation to a click, and the report adds them for the group of this click.
+/// The conversions in the reports on their full way: an SDK sends them with <c>POST /v1/events</c>, <c>POST /v1/resolve</c>
+/// attributes the installation to a click, a breakdown adds the values for the group of this click, and the time series and
+/// the funnel count the conversions for its short link.
 /// </summary>
 /// <remarks>
 /// Only the clicks are written with SQL, because the edge node writes them, and it is not a part of this test. Each event
-/// and each attribution is a row that the control plane stored itself: up to <c>1.0.0-a3</c>, this report looked for a click
-/// identifier in the events, and no stored event has one.
+/// and each attribution is a row that the control plane stored itself: up to <c>1.0.0-a3</c>, the reports looked for a click
+/// identifier or a short link in the events, and no stored conversion has one.
 /// </remarks>
 [SuppressMessage(
     "Reliability",
     "CA2000:Dispose objects before losing scope",
     Justification = "The host is handed to KyberwareIntegrationTest.DisposeWithTest, which disposes it at "
                     + "the end of the test.")]
-public sealed class BreakdownAmountsTests(KyberwareInfrastructureFixture infrastructure)
+public sealed class ConversionReportsTests(KyberwareInfrastructureFixture infrastructure)
     : KyberwareIntegrationTest(infrastructure)
 {
     [RequiresDockerFact]
@@ -244,6 +245,140 @@ public sealed class BreakdownAmountsTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task TheSeriesAndTheFunnel_CountTheConversionsOfALink_AsABreakdownDoes()
+    {
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        using HttpClient client = control.CreateDirectClient();
+        Shop shop = await SeedShopAsync(control, "conversions-link");
+        Shop theirs = await SeedShopAsync(control, "conversions-theirs");
+        Shop iosApp = shop with { App = await SeedAppAsync(control, shop.TenantId, shop.DomainId, "sk.example.ios"), Platform = "ios" };
+        long otherLink = await TestSeed.LinkAsync(Database, shop.TenantId, shop.DomainId, "other", "https://shop.example.test/", cancellationToken: Ct);
+        Guid winter = await CampaignAsync(shop, "Winter");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET campaign_id = $1 WHERE id = $2", [winter, shop.LinkId], Ct);
+        Click click = await ClickAsync(control, shop, hoursAgo: 5, "Android");
+        Click iosClick = await ClickAsync(control, shop, hoursAgo: 5, "iOS");
+        Assert.True(await ResolveAsync(client, shop, "buyer-1", click));
+        Assert.True(await ResolveAsync(client, iosApp, "buyer-2", iosClick));
+        Assert.True(await ResolveAsync(client, shop, "buyer-3", await ClickAsync(control, shop, hoursAgo: 4, "Android", otherLink)));
+        Assert.True(await ResolveAsync(client, theirs, "buyer-1", await ClickAsync(control, theirs, hoursAgo: 4, "Android")));
+
+        // The first event is older than the click, and the last one is no conversion.
+        await SendAsync(
+            client,
+            shop,
+            "buyer-1",
+            Conversion(1000m, "EUR", click.OccurredAt.AddMilliseconds(-1)),
+            Conversion(1m, "EUR", click.OccurredAt),
+            Conversion(2m, "EUR", click.OccurredAt.AddHours(2)),
+            Conversion(value: null),
+            """{"type": "custom", "name": "wishlist", "value": 1000}""");
+        await SendAsync(client, iosApp, "buyer-2", Conversion(4m, "EUR"));
+        await SendAsync(client, shop, "buyer-3", Conversion(20m, "EUR"));
+        await SendAsync(client, shop, "organic", Conversion(300m, "EUR"));
+        await SendAsync(client, theirs, "buyer-1", Conversion(5000m, "EUR"));
+
+        // A direct open has no click. Its conversions count from the time of its attribution.
+        string directOpen = $$"""{"type": "link_open", "url": "https://{{shop.Host}}/other"}""";
+        await SendAsync(client, shop, "direct", Conversion(6000m, "EUR", DateTimeOffset.UtcNow.AddHours(-1)));
+        await SendAsync(client, shop, "direct", directOpen);
+        await SendAsync(client, shop, "direct", Conversion(7m, "EUR"));
+
+        string link = "link_id=" + shop.LinkId.ToString(CultureInfo.InvariantCulture);
+        Assert.Equal([$"{shop.LinkId} 2 2 [EUR=7.0000]"], await BreakdownAsync(client, shop, "dimension=link&" + link));
+
+        foreach ((string filter, string numbers) in new[]
+        {
+            (string.Empty, "clicks 3, installs 5, conversions 9"),
+            (link, "clicks 2, installs 2, conversions 4"),
+            ("campaign_id=" + winter, "clicks 2, installs 2, conversions 4"),
+            (link + "&campaign_id=" + winter, "clicks 2, installs 2, conversions 4"),
+            ("link_id=" + otherLink.ToString(CultureInfo.InvariantCulture), "clicks 1, installs 2, conversions 2"),
+            ("link_id=" + theirs.LinkId.ToString(CultureInfo.InvariantCulture), "clicks 0, installs 0, conversions 0"),
+            ("platform=ios", "clicks 1, installs 1, conversions 1"),
+            (link + "&platform=android", "clicks 1, installs 1, conversions 3"),
+        })
+        {
+            Assert.Equal(filter + ": " + numbers, filter + ": " + await NumbersAsync(client, shop, filter));
+        }
+    }
+
+    [RequiresDockerFact]
+    public async Task TheConversionsOfALink_AreTheSame_WhenTheClicksComeFromTheRollup()
+    {
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        using HttpClient client = control.CreateDirectClient();
+        Shop shop = await SeedShopAsync(control, "conversions-rollup");
+        Yesterday day = await SellYesterdayAsync(control, client, shop);
+        string link = "link_id=" + shop.LinkId.ToString(CultureInfo.InvariantCulture);
+        Assert.Equal("clicks 1, installs 1, conversions 2", await NumbersAsync(client, shop, day.Period));
+        Assert.Equal("clicks 1, installs 1, conversions 2", await NumbersAsync(client, shop, day.Period + "&" + link));
+
+        await RunRollupAndMarkItAsync(control);
+
+        // Only the rollup has 11 clicks and 102 conversions. It does not know the link of a conversion, so with a filter the
+        // conversions come from the events.
+        Assert.Equal("clicks 11, installs 1, conversions 102", await NumbersAsync(client, shop, day.Period));
+        Assert.Equal("clicks 11, installs 1, conversions 102", await NumbersAsync(client, shop, day.Period + "&platform=android"));
+        Assert.Equal("clicks 11, installs 1, conversions 2", await NumbersAsync(client, shop, day.Period + "&" + link));
+        Assert.Equal("clicks 11, installs 1, conversions 2", await NumbersAsync(client, shop, day.Period + "&platform=android&" + link));
+        Assert.Equal("clicks 0, installs 0, conversions 0", await NumbersAsync(client, shop, day.Period + "&platform=ios&" + link));
+    }
+
+    /// <summary>
+    /// A rollup keeps the campaign that the link had when it ran, and it repeats only the last hours. An installation and its
+    /// conversions have the campaign that the link has now, so a report must take the present one for the clicks too.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ACampaign_HasTheLinksThatItHasNow_AlsoWhenTheClicksComeFromTheRollup()
+    {
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        using HttpClient client = control.CreateDirectClient();
+        Shop shop = await SeedShopAsync(control, "conversions-campaign");
+        ControlCredentials editor = await ControlCredentials.IssueApiKeyAsync(control, Database, shop.TenantId, "editor", Ct);
+        Guid winter = await CampaignAsync(shop, "Winter");
+        Guid spring = await CampaignAsync(shop, "Spring");
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET campaign_id = $1 WHERE id = $2", [winter, shop.LinkId], Ct);
+        Yesterday day = await SellYesterdayAsync(control, client, shop);
+        await RunRollupAndMarkItAsync(control);
+        Assert.Equal(
+            [$"{winter}"],
+            await Sql.StringsAsync(Database.DataSource, "SELECT campaign_id::text FROM click_rollup_hourly", cancellationToken: Ct));
+
+        foreach ((string campaign, string body) in new[]
+        {
+            (winter.ToString(), "{}"),
+            (spring.ToString(), $$"""{"campaign_id": "{{spring}}"}"""),
+            ("unknown", """{"campaign_id": null}"""),
+        })
+        {
+            using HttpResponseMessage changed = await editor.PatchRawAsync(
+                client, "/api/v1/links/" + shop.LinkId.ToString(CultureInfo.InvariantCulture), body, Ct);
+            Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+
+            // The first period has full hours, so the clicks come from the rollup. The second one has not.
+            Assert.Equal(
+                [$"{campaign} 11 1 [EUR=3.0000]"], await BreakdownAsync(client, shop, "dimension=campaign&" + day.Period));
+            Assert.Equal(
+                [$"{campaign} 1 1 [EUR=3.0000]"], await BreakdownAsync(client, shop, "dimension=campaign&" + day.PeriodInMinutes));
+
+            foreach (Guid filter in new[] { winter, spring })
+            {
+                bool isNow = campaign == filter.ToString();
+                string query = "&campaign_id=" + filter;
+                Assert.Equal(
+                    isNow ? [$"{shop.LinkId} 11 1 [EUR=3.0000]"] : [],
+                    await BreakdownAsync(client, shop, "dimension=link&" + day.Period + query));
+                Assert.Equal(
+                    isNow ? "clicks 11, installs 1, conversions 2" : "clicks 0, installs 0, conversions 0",
+                    await NumbersAsync(client, shop, day.Period + query));
+                Assert.Equal(
+                    isNow ? "clicks 1, installs 1, conversions 2" : "clicks 0, installs 0, conversions 0",
+                    await NumbersAsync(client, shop, day.PeriodInMinutes + query));
+            }
+        }
+    }
+
+    [RequiresDockerFact]
     public async Task TheFiles_HaveTheAmountsOfTheReport()
     {
         KyberwareTestHost<KyberwareControlOptions> control = StartControl();
@@ -307,11 +442,83 @@ public sealed class BreakdownAmountsTests(KyberwareInfrastructureFixture infrast
         ];
     }
 
+    /// <summary>The numbers of the funnel. The totals and the buckets of the time series must have the same ones.</summary>
+    private static async Task<string> NumbersAsync(HttpClient client, Shop shop, string query)
+    {
+        using JsonDocument funnel = await ReadAsync("funnels?" + query);
+        string numbers = Numbers(funnel.RootElement);
+
+        foreach (string grain in new[] { "hour", "day" })
+        {
+            using JsonDocument series = await ReadAsync($"timeseries?grain={grain}&{query}");
+            JsonElement points = series.RootElement.GetProperty("points");
+            Assert.Equal(numbers, Numbers(series.RootElement.GetProperty("totals")));
+            Assert.Equal(numbers, $"clicks {Sum(points, "clicks")}, installs {Sum(points, "installs")}, conversions {Sum(points, "conversions")}");
+        }
+
+        return numbers;
+
+        async Task<JsonDocument> ReadAsync(string report)
+        {
+            using HttpResponseMessage response = await shop.Key.GetAsync(client, "/api/v1/analytics/" + report, Ct);
+            string body = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.StatusCode == HttpStatusCode.OK, body);
+
+            return JsonDocument.Parse(body);
+        }
+
+        static string Numbers(JsonElement totals) =>
+            $"clicks {totals.GetProperty("clicks")}, installs {totals.GetProperty("installs")}, conversions {totals.GetProperty("conversions")}";
+
+        static long Sum(JsonElement points, string member) => points.EnumerateArray().Sum(point => point.GetProperty(member).GetInt64());
+    }
+
+    /// <summary>Lets the rollup count all events until now, and gives its rows numbers that no other source has.</summary>
+    private async Task RunRollupAndMarkItAsync(KyberwareTestHost<KyberwareControlOptions> control)
+    {
+        _ = await control.Services.GetRequiredService<IRollupService>().RunAsync(Ct);
+
+        foreach (string size in new[] { "hourly", "daily" })
+        {
+            Assert.Equal(
+                1, await Sql.ExecuteAsync(Database.DataSource, $"UPDATE click_rollup_{size} SET clicks = clicks + 10", cancellationToken: Ct));
+            Assert.Equal(
+                1,
+                await Sql.ExecuteAsync(
+                    Database.DataSource,
+                    $"""
+                    UPDATE install_rollup_{size} SET conversions = conversions + 100
+                    WHERE (bucket, link_id) = (SELECT bucket, link_id FROM install_rollup_{size} WHERE conversions > 0 ORDER BY bucket LIMIT 1)
+                    """,
+                    cancellationToken: Ct));
+        }
+    }
+
+    /// <summary>One click, one installation and two conversions, all of them yesterday, so that also a daily rollup has them.</summary>
+    private async Task<Yesterday> SellYesterdayAsync(KyberwareTestHost<KyberwareControlOptions> control, HttpClient client, Shop shop)
+    {
+        DateTimeOffset today = new(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+        Click click = await ClickAsync(control, shop, (DateTimeOffset.UtcNow - today.AddHours(-12)).TotalHours, "Android");
+        Assert.True(await ResolveAsync(client, shop, "buyer", click));
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE installs SET first_open_at = $1", [click.OccurredAt.UtcDateTime.AddMinutes(1)], Ct);
+        await SendAsync(
+            client, shop, "buyer", Conversion(1m, "EUR", click.OccurredAt.AddHours(1)), Conversion(2m, "EUR", click.OccurredAt.AddHours(3)));
+
+        return new Yesterday(Period(today.AddDays(-1), today), Period(today.AddDays(-1).AddMinutes(1), today.AddMinutes(-1)));
+    }
+
+    private async Task<Guid> CampaignAsync(Shop shop, string name) =>
+        await Sql.ScalarAsync<Guid>(
+            Database.DataSource, "INSERT INTO campaigns (tenant_id, name) VALUES ($1, $2) RETURNING id", [shop.TenantId, name], Ct);
+
     /// <summary>Sends events as an SDK does, and expects that the control plane stores each of them.</summary>
     private static async Task SendAsync(HttpClient client, Shop shop, string installId, params string[] events)
     {
         using HttpResponseMessage response = await shop.App.PostRawAsync(
-            client, "/v1/events", $$"""{"install_id": "{{installId}}", "platform": "android", "events": [{{string.Join(',', events)}}]}""", Ct);
+            client,
+            "/v1/events",
+            $$"""{"install_id": "{{installId}}", "platform": "{{shop.Platform}}", "events": [{{string.Join(',', events)}}]}""",
+            Ct);
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
         using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
@@ -328,7 +535,7 @@ public sealed class BreakdownAmountsTests(KyberwareInfrastructureFixture infrast
             "/v1/resolve",
             $$"""
               {"consent": {"analytics": true, "attribution": true, "ts": "2026-09-01T10:00:00Z"},
-               "install_id": "{{installId}}", "platform": "android", "referrer": "dl_cid={{click.Id}}"}
+               "install_id": "{{installId}}", "platform": "{{shop.Platform}}", "referrer": "dl_cid={{click.Id}}"}
               """,
             Ct);
 
@@ -378,5 +585,10 @@ public sealed class BreakdownAmountsTests(KyberwareInfrastructureFixture infrast
 
     private sealed record Click(string Id, DateTimeOffset OccurredAt);
 
-    private sealed record Shop(Guid TenantId, Guid DomainId, string Host, long LinkId, ControlCredentials Key, ControlCredentials App);
+    /// <param name="Period">The query for the whole day.</param>
+    /// <param name="PeriodInMinutes">The same day without its first and its last minute. No rollup can answer for it.</param>
+    private sealed record Yesterday(string Period, string PeriodInMinutes);
+
+    private sealed record Shop(
+        Guid TenantId, Guid DomainId, string Host, long LinkId, ControlCredentials Key, ControlCredentials App, string Platform = "android");
 }

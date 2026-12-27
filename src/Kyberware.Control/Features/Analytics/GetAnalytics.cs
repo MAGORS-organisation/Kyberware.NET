@@ -157,7 +157,7 @@ public static class GetAnalytics
     /// <param name="from">Start of the period. Default: 30 days before the end.</param>
     /// <param name="to">End of the period. The period does not include this instant. Default: now.</param>
     /// <param name="linkId">Only this short link.</param>
-    /// <param name="campaignId">Only the short links of this campaign.</param>
+    /// <param name="campaignId">Only the short links that this campaign has now.</param>
     /// <param name="platform">Only this platform: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c>, <c>bot</c> or <c>unknown</c>.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>

@@ -12,9 +12,6 @@ public sealed class StatsFunnelCommandTests
     private const string FunnelInstalls =
         "· Installs are first opens of your app in the period, with or without a click; attributed installs were matched to a click.";
 
-    private const string PlatformWarning =
-        "! With --platform, the server filters conversions only where it counts from daily totals, and there by the platform of the install that sent them; conversions it counts one by one are not filtered by platform.";
-
     [Fact]
     public async Task The_funnel_is_the_example_of_the_spec()
     {
@@ -37,7 +34,7 @@ public sealed class StatsFunnelCommandTests
         [
             StatsFixtures.HeadingLine,
             string.Empty,
-            "2026-11-05 18:42 to 2026-12-05 18:42 · platform ios (not conversions) · bots excluded",
+            "2026-11-05 18:42 to 2026-12-05 18:42 · platform ios · bots excluded",
             .. table,
             FunnelInstalls,
         ];
@@ -103,7 +100,7 @@ public sealed class StatsFunnelCommandTests
     }
 
     [Fact]
-    public async Task A_link_and_a_template_say_what_they_do_to_installs()
+    public async Task A_link_and_a_template_say_what_they_do_to_installs_and_conversions()
     {
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
@@ -118,8 +115,8 @@ public sealed class StatsFunnelCommandTests
         Assert.Equal(
             [
                 FunnelInstalls,
-                "· With --link, installs count only the installs attributed to that link.",
-                "· With --template, installs count only the installs attributed to links of that template.",
+                "· With --link, only the installs attributed to that link count, and only the conversions they sent after the click.",
+                "· With --template, only the installs attributed to links of that template count, and only the conversions they sent after the click.",
             ],
             cli.StdoutLines[^3..]);
         Assert.Equal(
@@ -157,14 +154,33 @@ public sealed class StatsFunnelCommandTests
             StatsFixtures.RequestLines(cli));
         string[] lines = cli.StdoutLines;
         Assert.Equal(
-            "2026-09-07 00:00 UTC to 2026-12-05 18:42 · platform ios (conversions: only before 2026-12-05 UTC) · bots excluded",
+            "2026-09-07 00:00 UTC to 2026-12-05 18:42 · platform ios · bots excluded",
             lines[2]);
         Assert.Equal(["Clicks", "10,000", new string('█', 20)], StatsTestSupport.Cells(lines[4]));
         Assert.Equal(["Conversions", "100", Bar(100, 10000), "1.0% of clicks"], StatsTestSupport.Cells(lines[7]));
         Assert.Equal(
             "· Counted in whole UTC days: by default Kyberware keeps single clicks for 30 days, and older clicks count only where the server keeps daily totals for them.",
             lines[8]);
-        Assert.Equal([PlatformWarning], cli.StderrLines);
+        Assert.Equal(string.Empty, cli.Stderr);
+    }
+
+    [Theory]
+    [InlineData("--link", LinkFixtures.LinkId)]
+    [InlineData("--template", "Autumn")]
+    public async Task A_link_or_a_template_over_an_old_period_warns_about_old_conversions(string option, string value)
+    {
+        using CliHarness cli = StatsFixtures.Harness();
+        await cli.SeedSignedInAsync();
+        StatsFixtures.AnswerJson(cli, StatsFixtures.FunnelsPath, AnalyticsFixtures.Funnel(100, 10, 10, 1, 0.0100m));
+        cli.Answer(LinkFixtures.LinkPath, HttpStatusCode.OK, LinkFixtures.Link());
+        cli.Answer(StatsFixtures.TemplatesPath, HttpStatusCode.OK, LinkFixtures.Templates(LinkFixtures.TemplateObject()));
+
+        int exit = await cli.RunAsync("stats", "funnel", "--from", "2026-09-01", "--to", "2026-09-30", option, value, "--json");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Contains(
+            "! With --link and --template, conversions older than 30 days may be missing: the server finds the link of a conversion only on single events, which Kyberware keeps for 30 days by default.",
+            cli.StderrLines);
     }
 
     [Fact]
@@ -182,7 +198,7 @@ public sealed class StatsFunnelCommandTests
             ["! With --country, clicks older than 30 days may be missing: the server finds a country only on single clicks, which Kyberware keeps for 30 days by default."],
             cli.StderrLines);
         Assert.Equal(
-            "2026-09-01 to 2026-09-30 UTC · country SK (clicks only) · platform ios (not conversions) · bots excluded",
+            "2026-09-01 to 2026-09-30 UTC · country SK (clicks only) · platform ios · bots excluded",
             cli.StdoutLines[2]);
     }
 

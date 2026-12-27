@@ -34,13 +34,13 @@ internal static class StatsNotices
     public const string EmptyComparison =
         "The comparison period counted no clicks: it started more than 30 days ago, and this server may keep no daily totals that far back.";
 
-    /// <summary>N-platform: how far <c>--platform</c> reaches for conversions in a period counted in whole UTC days.</summary>
-    public const string PlatformConversions =
-        "With --platform, the server filters conversions only where it counts from daily totals, and there by the platform of the install that sent them; conversions it counts one by one are not filtered by platform.";
-
     /// <summary>N-country: <c>--country</c> in a period counted in whole UTC days.</summary>
     public const string CountryOldClicks =
         "With --country, clicks older than 30 days may be missing: the server finds a country only on single clicks, which Kyberware keeps for 30 days by default.";
+
+    /// <summary>N-conversions: <c>--link</c> or <c>--template</c> in a period counted in whole UTC days.</summary>
+    public const string LinkOldConversions =
+        "With --link and --template, conversions older than 30 days may be missing: the server finds the link of a conversion only on single events, which Kyberware keeps for 30 days by default.";
 
     /// <summary>N-installs: the installs and values of a breakdown in a period counted in whole UTC days.</summary>
     public const string BreakdownInstalls =
@@ -56,11 +56,13 @@ internal static class StatsNotices
     /// <summary>Nothing was counted in the period.</summary>
     public const string NothingCounted = "Nothing was counted in this period. Try a longer one, for example --last 90d.";
 
-    /// <summary>What <c>--link</c> does to the installs of the summary and the funnel.</summary>
-    public const string LinkInstalls = "With --link, installs count only the installs attributed to that link.";
+    /// <summary>What <c>--link</c> does to the installs and the conversions of the summary and the funnel.</summary>
+    public const string LinkAttribution =
+        "With --link, only the installs attributed to that link count, and only the conversions they sent after the click.";
 
-    /// <summary>What <c>--template</c> does to the installs of the summary and the funnel.</summary>
-    public const string TemplateInstalls = "With --template, installs count only the installs attributed to links of that template.";
+    /// <summary>What <c>--template</c> does to the installs and the conversions of the summary and the funnel.</summary>
+    public const string TemplateAttribution =
+        "With --template, only the installs attributed to links of that template count, and only the conversions they sent after the click.";
 
     /// <summary>A breakdown without rows.</summary>
     public const string NothingToRank = "No clicks in this period, so there is nothing to rank.";

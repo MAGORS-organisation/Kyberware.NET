@@ -86,7 +86,7 @@ public sealed class WatchTextsTests
     public void The_subtitle_of_a_filter_with_bots_counted_names_them()
     {
         Assert.Equal(
-            "Last hour · platform bot (not conversions) · bots included",
+            "Last hour · platform bot · bots included",
             WatchTexts.Subtitle(TimeSpan.FromHours(1), AnalyticsFilter.None with { Platform = "bot", IncludeBots = true }));
     }
 

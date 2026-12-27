@@ -180,8 +180,8 @@ internal static class StatsSummaryCommand
 
     /// <summary>
     /// The notes on how the numbers were counted, in every format: counted in whole UTC days, an old period too short
-    /// for days, an empty comparison period, the reach of <c>--country</c> and <c>--platform</c>, and a filter that
-    /// matched no click.
+    /// for days, an empty comparison period, what <c>--country</c>, <c>--link</c> and <c>--template</c> can miss in an
+    /// old period, and a filter that matched no click.
     /// </summary>
     /// <param name="output">The output writer.</param>
     /// <param name="plan">The plan of the period.</param>
@@ -223,9 +223,9 @@ internal static class StatsSummaryCommand
             output.Warning(StatsNotices.CountryOldClicks);
         }
 
-        if (filter.Platform is not null && filter.Country is null && inDays)
+        if ((filter.LinkId is not null || filter.CampaignId is not null) && inDays)
         {
-            output.Warning(StatsNotices.PlatformConversions);
+            output.Warning(StatsNotices.LinkOldConversions);
         }
 
         if (StatsNotices.ConsentFilter(filter, totals.Clicks) is { } consent)
@@ -237,7 +237,7 @@ internal static class StatsSummaryCommand
     /// <summary>
     /// The lines of the table that explain the numbers: what the changes compare with, an unfinished period, an
     /// empty period, the attribution quality in one sentence, and what <c>--link</c> and <c>--template</c> do to
-    /// installs.
+    /// installs and conversions.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="parse">The parsed command line.</param>
@@ -284,12 +284,12 @@ internal static class StatsSummaryCommand
 
         if (filter.LinkId is not null)
         {
-            output.Info(StatsNotices.LinkInstalls);
+            output.Info(StatsNotices.LinkAttribution);
         }
 
         if (filter.CampaignId is not null)
         {
-            output.Info(StatsNotices.TemplateInstalls);
+            output.Info(StatsNotices.TemplateAttribution);
         }
     }
 

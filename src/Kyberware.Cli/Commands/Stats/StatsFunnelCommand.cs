@@ -92,12 +92,12 @@ internal static class StatsFunnelCommand
             output.Info(StatsNotices.FunnelInstalls);
             if (filter.LinkId is not null)
             {
-                output.Info(StatsNotices.LinkInstalls);
+                output.Info(StatsNotices.LinkAttribution);
             }
 
             if (filter.CampaignId is not null)
             {
-                output.Info(StatsNotices.TemplateInstalls);
+                output.Info(StatsNotices.TemplateAttribution);
             }
 
             if (funnel is { Clicks: 0, Installs: 0, Attributed: 0, Conversions: 0 })
@@ -110,8 +110,8 @@ internal static class StatsFunnelCommand
     }
 
     /// <summary>
-    /// The notes in every format: counted in whole UTC days, an old period too short for days, the reach of
-    /// <c>--country</c> and <c>--platform</c>, and a filter that matched no click.
+    /// The notes in every format: counted in whole UTC days, an old period too short for days, what
+    /// <c>--country</c>, <c>--link</c> and <c>--template</c> can miss in an old period, and a filter that matched no click.
     /// </summary>
     /// <param name="output">The output writer.</param>
     /// <param name="plan">The counting plan.</param>
@@ -134,9 +134,9 @@ internal static class StatsFunnelCommand
             output.Warning(StatsNotices.CountryOldClicks);
         }
 
-        if (filter.Platform is not null && filter.Country is null && plan.UtcDays)
+        if ((filter.LinkId is not null || filter.CampaignId is not null) && plan.UtcDays)
         {
-            output.Warning(StatsNotices.PlatformConversions);
+            output.Warning(StatsNotices.LinkOldConversions);
         }
 
         if (StatsNotices.ConsentFilter(filter, funnel.Clicks) is { } consent)

@@ -24,8 +24,8 @@ public sealed class StatsSummaryCommandTests
     private const string CountryWarning =
         "! With --country, clicks older than 30 days may be missing: the server finds a country only on single clicks, which Kyberware keeps for 30 days by default.";
 
-    private const string PlatformWarning =
-        "! With --platform, the server filters conversions only where it counts from daily totals, and there by the platform of the install that sent them; conversions it counts one by one are not filtered by platform.";
+    private const string OldConversionsWarning =
+        "! With --link and --template, conversions older than 30 days may be missing: the server finds the link of a conversion only on single events, which Kyberware keeps for 30 days by default.";
 
     private const string EmptyComparisonWarning =
         "! The comparison period counted no clicks: it started more than 30 days ago, and this server may keep no daily totals that far back.";
@@ -344,7 +344,7 @@ public sealed class StatsSummaryCommandTests
     }
 
     [Fact]
-    public async Task A_platform_with_a_comparison_period_in_whole_days_warns_about_conversions()
+    public async Task A_platform_narrows_all_numbers_also_in_a_comparison_period_in_whole_days()
     {
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
@@ -353,25 +353,9 @@ public sealed class StatsSummaryCommandTests
         int exit = await cli.RunAsync("stats", "summary", "--platform", "iOS");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal("2026-11-05 18:42 to 2026-12-05 18:42 · platform ios (not conversions) · bots excluded", cli.StdoutLines[2]);
-        Assert.Equal([PlatformWarning], cli.StderrLines);
+        Assert.Equal("2026-11-05 18:42 to 2026-12-05 18:42 · platform ios · bots excluded", cli.StdoutLines[2]);
+        Assert.Equal(string.Empty, cli.Stderr);
         Assert.Contains(QualityLine + " with the same options.", cli.StdoutLines);
-    }
-
-    [Fact]
-    public async Task A_platform_over_90_days_says_until_when_the_daily_totals_filter_conversions()
-    {
-        using CliHarness cli = StatsFixtures.Harness();
-        await cli.SeedSignedInAsync();
-        StatsFixtures.AnswerExampleSummary(cli);
-
-        int exit = await cli.RunAsync("stats", "summary", "--last", "90d", "--platform", "ios");
-
-        Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(
-            "2026-09-07 00:00 UTC to 2026-12-05 18:42 · platform ios (conversions: only before 2026-12-05 UTC) · bots excluded",
-            cli.StdoutLines[2]);
-        Assert.Equal([PlatformWarning], cli.StderrLines);
     }
 
     [Fact]
@@ -596,7 +580,7 @@ public sealed class StatsSummaryCommandTests
     }
 
     [Fact]
-    public async Task A_link_narrows_every_read_and_says_what_it_does_to_installs()
+    public async Task A_link_narrows_every_read_and_says_what_it_does_to_installs_and_conversions()
     {
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
@@ -611,11 +595,16 @@ public sealed class StatsSummaryCommandTests
         Assert.Equal("GET /api/v1/tenants/me", requests[1]);
         Assert.All(requests.Skip(2), line => Assert.Contains("&link_id=" + LinkFixtures.LinkId, line, StringComparison.Ordinal));
         Assert.Equal(StatsFixtures.DefaultHeading.Replace(" · bots", " · link go.example.com/autumn · bots", StringComparison.Ordinal), cli.StdoutLines[2]);
-        Assert.Contains("· With --link, installs count only the installs attributed to that link.", cli.StdoutLines);
+        Assert.Contains(
+            "· With --link, only the installs attributed to that link count, and only the conversions they sent after the click.",
+            cli.StdoutLines);
+
+        // The period is new enough, but the one before it is not.
+        Assert.Equal([OldConversionsWarning], cli.StderrLines);
     }
 
     [Fact]
-    public async Task A_template_narrows_every_read_and_says_what_it_does_to_installs()
+    public async Task A_template_narrows_every_read_and_says_what_it_does_to_installs_and_conversions()
     {
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
@@ -626,7 +615,10 @@ public sealed class StatsSummaryCommandTests
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Contains(cli.Requests, request => request.Uri.Query.Contains("campaign_id=" + LinkFixtures.TemplateId, StringComparison.Ordinal));
-        Assert.Contains("· With --template, installs count only the installs attributed to links of that template.", cli.StdoutLines);
+        Assert.Contains(
+            "· With --template, only the installs attributed to links of that template count, and only the conversions they sent after the click.",
+            cli.StdoutLines);
+        Assert.Equal([OldConversionsWarning], cli.StderrLines);
         Assert.Equal(StatsFixtures.DefaultHeading.Replace(" · bots", " · template Autumn · bots", StringComparison.Ordinal), cli.StdoutLines[2]);
     }
 
@@ -679,7 +671,7 @@ public sealed class StatsSummaryCommandTests
         int exit = await cli.RunAsync("stats", "summary", "--country", "SK", "--link", LinkFixtures.LinkId, "--json");
 
         Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal([CountryWarning], cli.StderrLines);
+        Assert.Equal([CountryWarning, OldConversionsWarning], cli.StderrLines);
         Assert.Equal("SK", (string?)JsonNode.Parse(cli.Stdout)!["filters"]!["country"]);
         Assert.Equal(LinkFixtures.LinkId, (string?)JsonNode.Parse(cli.Stdout)!["filters"]!["link_id"]);
         Assert.DoesNotContain("·", cli.Stdout, StringComparison.Ordinal);

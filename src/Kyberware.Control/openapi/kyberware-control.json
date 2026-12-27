@@ -2758,7 +2758,7 @@
           "Analytics"
         ],
         "summary": "Clicks, installs and conversions over time.",
-        "description": "Bucketed by hour, day, week or month, filtered by link, campaign, country or platform. Bot traffic is excluded unless include_bots=true is passed explicitly, because a crawler's click is a real event that must not inflate a campaign.",
+        "description": "Bucketed by hour, day, week or month, filtered by link, campaign, country or platform. Bot traffic is excluded unless include_bots=true is passed explicitly, because a crawler's click is a real event that must not inflate a campaign. A click has the platform of the browser, and an installation and its conversions have the platform of the app. With link_id or campaign_id, a conversion counts when its installation is attributed to one of these short links, and when it is not older than the click. Only the single events can tell this, and the control plane keeps them for 30 days by default (Kyberware:Privacy:Retention:RawDays), so older conversions are missing then.",
         "operationId": "GetAnalyticsTimeSeries",
         "parameters": [
           {
@@ -2790,7 +2790,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -2891,7 +2891,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -2972,7 +2972,7 @@
           "Analytics"
         ],
         "summary": "Handles the funnel report: clicks to installs to attributed installs to conversions.",
-        "description": "The totals for the window, and the conversion rate they imply.",
+        "description": "The totals for the window, and the conversion rate they imply. A click has the platform of the browser, and an installation and its conversions have the platform of the app. With link_id or campaign_id, a conversion counts when its installation is attributed to one of these short links, and when it is not older than the click. Only the single events can tell this, and the control plane keeps them for 30 days by default (Kyberware:Privacy:Retention:RawDays), so older conversions are missing then.",
         "operationId": "GetAnalyticsFunnel",
         "parameters": [
           {
@@ -3004,7 +3004,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3097,7 +3097,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3190,7 +3190,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -3304,7 +3304,7 @@
           {
             "name": "campaign_id",
             "in": "query",
-            "description": "Only the short links of this campaign.",
+            "description": "Only the short links that this campaign has now.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -6282,7 +6282,7 @@
           },
           "conversions": {
             "type": "integer",
-            "description": "Conversion events reported by the SDK in the interval.",
+            "description": "Conversion events reported by the SDK in the interval. With `link_id` or\r\n            `campaign_id`, only the ones of the installations that are attributed to these short links, and only from the click\r\n            on.",
             "format": "int64"
           },
           "conversion_rate": {
@@ -7890,7 +7890,7 @@
           },
           "conversions": {
             "type": "integer",
-            "description": "Number of conversion events reported by the SDK in the bucket.",
+            "description": "Number of conversion events reported by the SDK in the bucket. With `link_id` or\r\n            `campaign_id`, only the ones of the installations that are attributed to these short links, and only from the click\r\n            on.",
             "format": "int64"
           }
         },

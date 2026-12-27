@@ -36,6 +36,13 @@ namespace Microsoft.AspNetCore.Builder;
 /// </remarks>
 public static class AnalyticsEndpointExtensions
 {
+    /// <summary>What the filters do to the numbers that are not clicks.</summary>
+    private const string FiltersOfTheTotals =
+        "A click has the platform of the browser, and an installation and its conversions have the platform of the app. "
+        + "With link_id or campaign_id, a conversion counts when its installation is attributed to one of these short "
+        + "links, and when it is not older than the click. Only the single events can tell this, and the control plane "
+        + "keeps them for 30 days by default (Kyberware:Privacy:Retention:RawDays), so older conversions are missing then.";
+
     /// <summary>
     /// Maps the reporting routes under <c>/api/v1/analytics</c> and the tenant export under
     /// <c>/api/v1/exports</c>.
@@ -57,7 +64,8 @@ public static class AnalyticsEndpointExtensions
             .WithDescription(
                 "Bucketed by hour, day, week or month, filtered by link, campaign, country or "
                 + "platform. Bot traffic is excluded unless include_bots=true is passed explicitly, "
-                + "because a crawler's click is a real event that must not inflate a campaign.")
+                + "because a crawler's click is a real event that must not inflate a campaign. "
+                + FiltersOfTheTotals)
             .Produces<TimeSeriesResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 
@@ -74,7 +82,7 @@ public static class AnalyticsEndpointExtensions
         analytics.MapGet("/funnels", GetAnalytics.FunnelAsync)
             .WithName("GetAnalyticsFunnel")
             .WithSummary("Clicks to installs to attributed installs to conversions.")
-            .WithDescription("The totals for the window, and the conversion rate they imply.")
+            .WithDescription("The totals for the window, and the conversion rate they imply. " + FiltersOfTheTotals)
             .Produces<FunnelSummary>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest);
 

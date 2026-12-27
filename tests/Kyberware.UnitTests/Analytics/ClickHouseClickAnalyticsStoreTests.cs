@@ -77,6 +77,53 @@ public sealed class ClickHouseClickAnalyticsStoreTests
     }
 
     [Fact]
+    public async Task TheSeriesAndTheFunnel_FindTheLinkOfAConversion_ThroughItsInstallation_InOneTenant()
+    {
+        using ClickHouseStub server = new([]);
+        ClickHouseClickAnalyticsStore store = Store(server);
+
+        _ = await store.GetTimeSeriesAsync(Query, TestContext.Current.CancellationToken);
+        _ = await store.GetFunnelAsync(Query, TestContext.Current.CancellationToken);
+
+        Assert.Equal(2, server.Statements.Count);
+
+        foreach (string statement in server.Statements)
+        {
+            string conversions = Regex.Match(statement, @"FROM sdk_events AS s\n.+?s\.occurred_at >= t\.attributed_at", RegexOptions.Singleline).Value;
+            Assert.Contains("ON t.attributed_app = s.app_id AND t.attributed_install = s.install_id", conversions, StringComparison.Ordinal);
+            Assert.Contains("INNER JOIN installs AS ins FINAL ON ins.id = a.install_id", conversions, StringComparison.Ordinal);
+            Assert.Contains("a.link_id = {linkId:Int64}", conversions, StringComparison.Ordinal);
+            Assert.Contains("a.link_id IN (SELECT id FROM links FINAL", conversions, StringComparison.Ordinal);
+            Assert.Contains("lower(ins.platform) = {platform:String}", conversions, StringComparison.Ordinal);
+            Assert.DoesNotContain("s.link_id", statement, StringComparison.Ordinal);
+
+            foreach (string alias in new[] { "a", "ins", "s" })
+            {
+                Assert.Contains($" {alias}.tenant_id = toUUID({{tenantId:String}})", conversions, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task TheConversionsOfAPlatform_AreTheOnesOfItsInstallations()
+    {
+        using ClickHouseStub server = new([]);
+        AnalyticsQuery ofPlatform = Query with { LinkId = null, CampaignId = null };
+        ClickHouseClickAnalyticsStore store = Store(server);
+
+        _ = await store.GetFunnelAsync(ofPlatform, TestContext.Current.CancellationToken);
+        _ = await store.GetFunnelAsync(ofPlatform with { Platform = null }, TestContext.Current.CancellationToken);
+
+        Assert.Contains(
+            "(s.app_id, s.install_id) IN (SELECT ins.app_id, ins.install_id FROM installs AS ins FINAL "
+            + "WHERE ins.tenant_id = toUUID({tenantId:String}) AND lower(ins.platform) = {platform:String})",
+            server.Statements[0],
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("attributed_at", server.Statements[0], StringComparison.Ordinal);
+        Assert.DoesNotContain("installs AS ins", server.Statements[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task EachStatement_HasTheAliasOfATable_BeforeFinal()
     {
         // ClickHouse reads "installs FINAL AS i" as a syntax error, so a report with it never gives an answer.

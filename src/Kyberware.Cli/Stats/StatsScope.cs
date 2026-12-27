@@ -55,7 +55,7 @@ internal static class StatsScope
             heading = prefix + Separator + heading;
         }
 
-        string filters = FilterText(filter, reach, plan);
+        string filters = filter.Describe(reach);
         return filters.Length == 0 ? heading : heading + Separator + filters;
     }
 
@@ -94,46 +94,6 @@ internal static class StatsScope
         }
 
         return DisplayFormat.Timestamp(counted.From, zone) + " to " + DisplayFormat.Timestamp(counted.To, zone);
-    }
-
-    /// <summary>
-    /// The filters in words (<see cref="AnalyticsFilter.Describe"/>), with the note on conversions that depends on
-    /// the plan for the four totals (<see cref="PlatformNote"/>).
-    /// </summary>
-    /// <param name="filter">The filters.</param>
-    /// <param name="reach">How far the filters reach for the numbers shown.</param>
-    /// <param name="plan">The counting plan of the numbers shown.</param>
-    /// <returns>The text; empty when nothing is to be said.</returns>
-    public static string FilterText(AnalyticsFilter filter, FilterReach reach, StatsPlan plan)
-    {
-        ArgumentNullException.ThrowIfNull(filter);
-        ArgumentNullException.ThrowIfNull(plan);
-
-        return filter.Describe(reach, reach == FilterReach.Totals ? PlatformNote(plan, filter) : null);
-    }
-
-    /// <summary>
-    /// The note after a platform filter on the four totals, where the plan decides it: in whole UTC days and
-    /// without <c>--country</c> the server may answer the older part from its daily totals, which filter conversions
-    /// by the platform of the install that sent them. Two parts: <c>(conversions: only before &lt;D&gt; UTC)</c>; one
-    /// part: <c>(conversions: by install)</c>. Otherwise <see langword="null"/>, which reads <c>(not conversions)</c>.
-    /// </summary>
-    /// <param name="plan">The counting plan.</param>
-    /// <param name="filter">The filters.</param>
-    /// <returns>The note, or <see langword="null"/>.</returns>
-    public static string? PlatformNote(StatsPlan plan, AnalyticsFilter filter)
-    {
-        ArgumentNullException.ThrowIfNull(plan);
-        ArgumentNullException.ThrowIfNull(filter);
-
-        if (filter.Platform is null || filter.Country is not null || !plan.UtcDays)
-        {
-            return null;
-        }
-
-        return plan.Parts.Count > 1
-            ? "(conversions: only before " + Date(plan.Parts[1].From.UtcDateTime.Date) + " UTC)"
-            : "(conversions: by install)";
     }
 
     /// <summary>A first and a last day: <c>&lt;first&gt; to &lt;last&gt;</c>, or the day alone when they are the same.</summary>
