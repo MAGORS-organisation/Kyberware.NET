@@ -450,15 +450,23 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   The CSV export has the column `values` with one text, for example `EUR=120.5000;unknown=3.0000`. The Parquet export
   has a list of amounts.
 - **Management API, archive of a tenant (`GET /api/v1/exports/tenant`, `kyberware export`):** the layout is `2.0`, and
-  `schema_version` in `manifest.json` has this number.
-  - `campaigns.ndjson` has a member for each value of a campaign: `target_url`, `deeplink_path`, `routing_rules`,
-    `og_meta`, `utm`, and `tags`. Before, `utm` had all of them.
+  `schema_version` in `manifest.json` has this number. A member that the API has too now has the same name and the same
+  value in the archive.
+  - New names: `og` in `links.ndjson` (before: `og_meta`), `app_clip_bundle_id` in `apps.ndjson` (before:
+    `appclip_bundle_id`), and `referrer` in `installs.ndjson` (before: `raw_referrer`).
+  - New members: `domain_ids` in `apps.ndjson`, `ownership_verified_at` in `domains.ndjson`, and `has_reporter_contact` in
+    `abuse_reports.ndjson`.
+  - `routing_rules`, `og`, `utm`, `default_og`, `branding`, `settings`, `verification_log`, `evidence`, and `metadata` are
+    JSON objects or lists, for example `"utm":{"utm_source":"mail"}`. Before, each of them was a text that held JSON.
+  - `campaigns.ndjson` has a member for each value of a campaign: `target_url`, `deeplink_path`, `routing_rules`, `og`,
+    `utm`, and `tags`. Before, `utm` had all of them.
   - The routing rules have the names of the API, for example `app_or_store`. You can send them back to the API without
     a change. If the control plane cannot read one of the rules of a short link or of a campaign, all of them are there
     as they are stored.
   - The identifier of a short link is a text, as in the API: `id` in `links.ndjson`, and `link_id` in
     `attributions.ndjson` and `abuse_reports.ndjson`. Before, it was a number, and not each JSON reader can hold it.
   - `target_url` in `links.ndjson` is `null` when only the routing rules have a target. Before, it was an empty text.
+    `link_id` and `window_seconds` in `attributions.ndjson` are `null` without a value. Before, they were absent.
   - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
 - **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
   Before, it had the current time. The SDKs need no change.

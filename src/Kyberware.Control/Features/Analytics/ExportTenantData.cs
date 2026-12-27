@@ -51,16 +51,18 @@ namespace Kyberware.Control.Features.Analytics;
 /// row by row with no tracking and nothing is buffered but one entry's worth of JSON.
 /// </para>
 /// <para>
-/// Each value has the spelling that the API has, also when the database has a different one. Thus a client
-/// can send, for example, the routing rules of a link back without a change.
+/// A member that the API has too has the same name and the same value here, also when the database has a different one. Thus
+/// a client can send, for example, the routing rules of a link back without a change. Section 5 of <c>docs/api-stability.md</c>
+/// has the differences.
 /// </para>
 /// </remarks>
 public static class ExportTenantData
 {
     /// <summary>Version of the export layout, published in the manifest.</summary>
     /// <remarks>
-    /// <c>1.0</c> had all values of a campaign in the member <c>utm</c>, the routing rules of a link with
-    /// the names of .NET, for example <c>AppOrStore</c>, and the identifier of a link as a number.
+    /// <c>1.0</c> had the names of the database, for example <c>og_meta</c>, and texts that held JSON. All values of a campaign
+    /// were in the member <c>utm</c>. The routing rules of a link had the names of .NET, for example <c>AppOrStore</c>, and the
+    /// identifier of a link was a number.
     /// </remarks>
     public const string SchemaVersion = "2.0";
 
@@ -150,7 +152,16 @@ public static class ExportTenantData
         counts["apps.ndjson"] = await WriteEntryAsync(
             archive,
             "apps.ndjson",
-            db.Apps.AsNoTracking().OrderBy(a => a.CreatedAt).AsAsyncEnumerable(),
+            db.Apps
+                .AsNoTracking()
+                .OrderBy(a => a.CreatedAt)
+                .Select(a => new PairedApp(
+                    a,
+                    db.Domains
+                        .Where(d => db.AppDomains.Any(pairing => pairing.AppId == a.Id && pairing.DomainId == d.Id))
+                        .Select(d => d.Id)
+                        .ToList()))
+                .AsAsyncEnumerable(),
             WriteApp,
             cancellationToken);
 
@@ -319,7 +330,7 @@ public static class ExportTenantData
         writer.WriteString("name", tenant.Name);
         writer.WriteString("status", tenant.Status);
         writer.WriteString("consent_mode", tenant.ConsentMode);
-        writer.WriteString("settings", tenant.Settings);
+        WriteJson(writer, "settings", tenant.Settings);
         writer.WriteString("created_at", tenant.CreatedAt);
         writer.WriteEndObject();
     }
@@ -334,17 +345,23 @@ public static class ExportTenantData
         writer.WriteString("aasa_status", domain.AasaStatus);
         writer.WriteString("assetlinks_status", domain.AssetlinksStatus);
         WriteNullableInstant(writer, "last_verified_at", domain.LastVerifiedAt);
-        writer.WriteString("verification_log", domain.VerificationLog);
+        WriteNullableInstant(writer, "ownership_verified_at", domain.OwnershipVerifiedAt);
+        WriteJson(writer, "verification_log", domain.VerificationLog);
         WriteNullableString(writer, "consent_mode_override", domain.ConsentModeOverride);
-        writer.WriteString("branding", domain.Branding);
-        writer.WriteString("default_og", domain.DefaultOg);
+        WriteJson(writer, "branding", domain.Branding);
+        WriteJson(writer, "default_og", domain.DefaultOg);
         writer.WriteBoolean("is_active", domain.IsActive);
         writer.WriteString("created_at", domain.CreatedAt);
         writer.WriteEndObject();
     }
 
-    private static void WriteApp(Utf8JsonWriter writer, AppEntity app)
+    /// <summary>An application and the domains that advertise it.</summary>
+    private sealed record PairedApp(AppEntity App, List<Guid> DomainIds);
+
+    private static void WriteApp(Utf8JsonWriter writer, PairedApp row)
     {
+        AppEntity app = row.App;
+
         writer.WriteStartObject();
         writer.WriteString("id", app.Id);
         writer.WriteString("platform", app.Platform);
@@ -354,8 +371,9 @@ public static class ExportTenantData
         WriteStringArray(writer, "play_signing_fingerprints", app.PlaySigningFingerprints);
         WriteNullableString(writer, "store_id", app.StoreId);
         WriteNullableString(writer, "custom_scheme", app.CustomScheme);
-        WriteNullableString(writer, "appclip_bundle_id", app.AppClipBundleId);
+        WriteNullableString(writer, "app_clip_bundle_id", app.AppClipBundleId);
         WriteNullableString(writer, "store_url", app.StoreUrl);
+        WriteStringArray(writer, "domain_ids", row.DomainIds.Select(static id => id.ToString()));
         writer.WriteString("created_at", app.CreatedAt);
         writer.WriteEndObject();
     }
@@ -369,9 +387,9 @@ public static class ExportTenantData
         writer.WriteString("name", campaign.Name);
         WriteNullableString(writer, "target_url", values.TargetUrl);
         WriteNullableString(writer, "deeplink_path", values.DeeplinkPath);
-        writer.WriteString("routing_rules", CampaignStore.RulesForExport(campaign.Utm));
-        writer.WriteString("og_meta", ControlJson.WriteOgMeta(values.Og));
-        writer.WriteString("utm", ControlJson.WriteStringMap(values.Utm));
+        WriteJson(writer, "routing_rules", CampaignStore.RulesForExport(campaign.Utm));
+        WriteJson(writer, "og", ControlJson.WriteOgMeta(values.Og));
+        WriteJson(writer, "utm", ControlJson.WriteStringMap(values.Utm));
         WriteStringArray(writer, "tags", values.Tags);
         writer.WriteString("created_at", campaign.CreatedAt);
         writer.WriteEndObject();
@@ -387,9 +405,9 @@ public static class ExportTenantData
         WriteNullableString(writer, "description", link.Description);
         WriteNullableString(writer, "target_url", string.IsNullOrWhiteSpace(link.TargetUrl) ? null : link.TargetUrl);
         WriteNullableString(writer, "deeplink_path", link.DeeplinkPath);
-        writer.WriteString("routing_rules", RulesOf(link));
-        writer.WriteString("og_meta", link.OgMeta);
-        writer.WriteString("utm", ControlJson.WriteStringMap(ControlJson.ReadStringMap(link.Utm)));
+        WriteJson(writer, "routing_rules", RulesOf(link));
+        WriteJson(writer, "og", link.OgMeta);
+        WriteJson(writer, "utm", ControlJson.WriteStringMap(ControlJson.ReadStringMap(link.Utm)));
         WriteNullableGuid(writer, "campaign_id", link.CampaignId);
         WriteStringArray(writer, "tags", link.Tags);
         writer.WriteBoolean("is_active", link.IsActive);
@@ -440,7 +458,7 @@ public static class ExportTenantData
         writer.WriteString("app_id", install.AppId);
         writer.WriteString("install_id", install.InstallId);
         writer.WriteString("first_open_at", install.FirstOpenAt);
-        WriteNullableString(writer, "raw_referrer", install.RawReferrer);
+        WriteNullableString(writer, "referrer", install.RawReferrer);
         writer.WriteString("platform", install.Platform);
         WriteNullableString(writer, "app_version", install.AppVersion);
         writer.WriteString("created_at", install.CreatedAt);
@@ -453,14 +471,11 @@ public static class ExportTenantData
     {
         writer.WriteStartObject();
         writer.WriteString("id", record.Id);
+
+        // The "id" in installs.ndjson. "install_id" is the identifier that the SDK made, there and in the API.
         writer.WriteString("install_row_id", record.InstallId);
         WriteNullableString(writer, "click_id", record.ClickId);
-
-        if (record.LinkId is { } linkId)
-        {
-            WriteLinkId(writer, "link_id", linkId);
-        }
-
+        WriteLinkId(writer, "link_id", record.LinkId);
         writer.WriteString("match_type", record.MatchType);
         writer.WriteNumber("confidence", record.Confidence);
         writer.WriteString("matched_at", record.MatchedAt);
@@ -469,8 +484,12 @@ public static class ExportTenantData
         {
             writer.WriteNumber("window_seconds", window);
         }
+        else
+        {
+            writer.WriteNull("window_seconds");
+        }
 
-        writer.WriteString("evidence", record.Evidence);
+        WriteJson(writer, "evidence", record.Evidence);
         writer.WriteEndObject();
     }
 
@@ -482,6 +501,7 @@ public static class ExportTenantData
         writer.WriteString("reason", report.Reason);
         WriteNullableString(writer, "details", report.Details);
         writer.WriteString("status", report.Status);
+        writer.WriteBoolean("has_reporter_contact", report.ReporterEmailHash is { Length: > 0 });
         writer.WriteString("created_at", report.CreatedAt);
         WriteNullableInstant(writer, "resolved_at", report.ResolvedAt);
         WriteNullableString(writer, "resolution_note", report.ResolutionNote);
@@ -499,7 +519,7 @@ public static class ExportTenantData
         writer.WriteString("action", entry.Action);
         writer.WriteString("subject_type", entry.SubjectType);
         writer.WriteString("subject_id", entry.SubjectId);
-        writer.WriteString("metadata", entry.Metadata);
+        WriteJson(writer, "metadata", entry.Metadata);
         writer.WriteString("occurred_at", entry.OccurredAt);
         writer.WriteEndObject();
     }
@@ -515,8 +535,16 @@ public static class ExportTenantData
             : link.RoutingRules;
 
     /// <summary>Writes the identifier of a link as the API does: as a text, because not each JSON reader can hold a number of 64 bits.</summary>
-    private static void WriteLinkId(Utf8JsonWriter writer, string name, long id) =>
-        writer.WriteString(name, id.ToString(CultureInfo.InvariantCulture));
+    private static void WriteLinkId(Utf8JsonWriter writer, string name, long? id) =>
+        WriteNullableString(writer, name, id?.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary>Writes a JSON document as a value, and not as a text that a reader must read a second time.</summary>
+    /// <remarks>PostgreSQL and the serializer give only complete documents, and none of them has a line break outside of a text.</remarks>
+    private static void WriteJson(Utf8JsonWriter writer, string name, string document)
+    {
+        writer.WritePropertyName(name);
+        writer.WriteRawValue(document, skipInputValidation: true);
+    }
 
     private static void WriteNullableString(Utf8JsonWriter writer, string name, string? value)
     {

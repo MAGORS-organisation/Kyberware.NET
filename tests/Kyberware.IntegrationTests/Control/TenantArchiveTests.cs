@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Clients;
+using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Privacy;
 using Kyberware.Domain.Routing;
 
@@ -55,7 +56,7 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         Assert.False(Assert.Single(archive["apps.ndjson"]).ContainsKey("min_app_version"));
 
         JsonObject link = Assert.Single(archive["links.ndjson"]);
-        Assert.Equal("""{"utm_medium":"email"}""", (string?)link["utm"]);
+        Assert.Equal("""{"utm_medium":"email"}""", link["utm"]?.ToJsonString());
 
         // A reader in JavaScript changes a number of 64 bits without an error.
         Assert.Equal("6000", (string?)link["id"]);
@@ -66,7 +67,7 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         Assert.All(
             archive["campaigns.ndjson"],
             campaign => Assert.Equal(
-                ["id", "name", "target_url", "deeplink_path", "routing_rules", "og_meta", "utm", "tags", "created_at"],
+                ["id", "name", "target_url", "deeplink_path", "routing_rules", "og", "utm", "tags", "created_at"],
                 campaign.Select(member => member.Key)));
         Assert.Equal(
             [
@@ -78,12 +79,13 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
                 (string?)campaign["name"],
                 (string?)campaign["target_url"] ?? "-",
                 (string?)campaign["deeplink_path"] ?? "-",
-                (string?)JsonNode.Parse((string)campaign["routing_rules"]!)!.AsArray().FirstOrDefault()?["then"]?["action"] ?? "[]",
-                (string?)campaign["og_meta"],
-                (string?)campaign["utm"],
+                (string?)campaign["routing_rules"]!.AsArray().FirstOrDefault()?["then"]?["action"] ?? "[]",
+                campaign["og"]!.ToJsonString(),
+                campaign["utm"]!.ToJsonString(),
                 campaign["tags"]!.ToJsonString())));
 
-        // The API has one spelling for each value of an enumeration. No file has the one of .NET, also not inside of a text.
+        // The API has one spelling for each value of an enumeration. No file has the one of .NET. And no text holds JSON, as in the
+        // database: a reader would have to read such a text a second time.
         HashSet<string> dotnetNames =
         [
             .. from type in (Type[])
@@ -99,8 +101,89 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
             from file in archive
             from row in file.Value
             from text in TextsIn(row)
-            where dotnetNames.Contains(text)
+            where dotnetNames.Contains(text) || text.StartsWith('{') || text.StartsWith('[')
             select file.Key + ": " + text);
+    }
+
+    /// <summary>
+    /// A program that knows the API can read the archive: a member that both have has one name and one value. The differences that
+    /// stay are in section 5 of <c>docs/api-stability.md</c>. The members come from the contract types, so a new member of an
+    /// answer is in this test without a change.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task EachFile_HasTheMembersAndTheValuesOfTheApi()
+    {
+        Fixture fixture = await SeedAsync("archive-api");
+        Guid second = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("archive-api-second"), cancellationToken: Ct);
+        _ = await TestSeed.AppAsync(Database, fixture.TenantId, second, "android", "com.example.second", cancellationToken: Ct);
+        _ = await TestSeed.AppAsync(Database, fixture.TenantId, null, "android", "com.example.alone", cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "INSERT INTO app_domains (app_id, domain_id) SELECT id, $1 FROM apps WHERE bundle_id = 'com.example.app'",
+            [second],
+            Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            WITH d AS (UPDATE domains SET ownership_verified_at = now(), last_verified_at = now()),
+                 a AS (UPDATE apps SET appclip_bundle_id = 'com.example.clip', cert_fingerprints = ARRAY['A'], store_id = 'id1'),
+                 r AS (UPDATE abuse_reports SET reporter_email_hash = '\x01', details = 'It asks for a password')
+            INSERT INTO webhook_subscriptions (tenant_id, url, secret_encrypted, event_types)
+            SELECT id, 'https://example.com/hook', '\x00', ARRAY['link.created'] FROM tenants
+            """,
+            cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        // The archive is about one tenant, and the control plane calculates the other values of the first list.
+        (string File, string Route, Type Answer, string[] OnlyInTheApi, string[] OnlyInTheArchive)[] files =
+        [
+            ("tenant.ndjson", "tenants/me", typeof(TenantResponse), [], ["settings"]),
+            ("domains.ndjson", "domains", typeof(DomainResponse),
+                ["tenant_id", "ownership_txt_host", "ownership_txt_value"], ["branding", "default_og", "verification_log"]),
+            ("apps.ndjson", "apps", typeof(AppResponse), ["tenant_id", "warnings"], ["play_signing_fingerprints"]),
+            ("campaigns.ndjson", "campaigns", typeof(CampaignResponse), [], []),
+            ("links.ndjson", "links", typeof(LinkResponse), ["tenant_id", "host", "short_url", "qr_url"], []),
+            ("webhooks.ndjson", "webhooks", typeof(WebhookResponse), [], []),
+            ("api_keys.ndjson", "api-keys", typeof(ApiKeyResponse), [], []),
+            ("abuse_reports.ndjson", "abuse-reports", typeof(AbuseReportDetailResponse), ["tenant_id"], []),
+        ];
+        Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
+        List<string> differences = [];
+
+        foreach ((string file, string route, Type answer, string[] onlyInTheApi, string[] onlyInTheArchive) in files)
+        {
+            string[] members = [.. answer.GetProperties().Select(member => JsonNamingPolicy.SnakeCaseLower.ConvertName(member.Name))];
+            string[] shared = [.. members.Except(onlyInTheApi)];
+            using HttpResponseMessage response = await fixture.Key.GetAsync(client, "/api/v1/" + route, Ct);
+            JsonObject body = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!.AsObject();
+            JsonObject[] items = body["items"] is JsonArray list ? [.. list.Select(item => item!.AsObject())] : [body];
+            Assert.NotEmpty(items);
+            Assert.Equal(items.Length, archive[file].Length);
+
+            foreach (JsonObject item in items)
+            {
+                JsonObject row = archive[file].Single(row => (string?)row["id"] == (string?)item["id"]);
+                Assert.Equal(
+                    shared.Concat(onlyInTheArchive).Order(StringComparer.Ordinal),
+                    row.Select(member => member.Key).Order(StringComparer.Ordinal));
+
+                // This request used the key too, and the domains of an application have no order.
+                differences.AddRange(
+                    from member in shared
+                    where member != "last_used_at" && Text(item, member) != Text(row, member)
+                    select $"{file} {member}: {Text(item, member)} | {Text(row, member)}");
+            }
+        }
+
+        Assert.Empty(differences);
+        Assert.Equal([0, 1, 2], archive["apps.ndjson"].Select(app => app["domain_ids"]!.AsArray().Count).Order());
+        Assert.Equal(
+            ["id", "app_id", "install_id", "first_open_at", "referrer", "platform", "app_version", "created_at"],
+            Assert.Single(archive["installs.ndjson"]).Select(member => member.Key));
+
+        static string? Text(JsonObject resource, string member) => member == "domain_ids"
+            ? string.Join(' ', resource[member]!.AsArray().Select(id => (string?)id).Order(StringComparer.Ordinal))
+            : resource[member]?.ToJsonString();
     }
 
     [RequiresDockerFact]
@@ -109,8 +192,8 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         Fixture fixture = await SeedAsync("archive-back");
         using HttpClient client = fixture.Host.CreateDirectClient();
         Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
-        string linkRules = (string)Assert.Single(archive["links.ndjson"])["routing_rules"]!;
-        string campaignRules = (string)archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Winter sale")["routing_rules"]!;
+        string linkRules = Assert.Single(archive["links.ndjson"])["routing_rules"]!.ToJsonString();
+        string campaignRules = archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Winter sale")["routing_rules"]!.ToJsonString();
         using HttpResponseMessage before = await fixture.Key.GetAsync(client, "/api/v1/links/6000", Ct);
 
         using HttpResponseMessage link = await fixture.Key.PatchRawAsync(
@@ -124,27 +207,36 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         // The answer has the same rules as before, and so has the next archive.
         Assert.Equal(await RulesOf(before), await RulesOf(link));
         archive = await ReadAsync(fixture, client);
-        Assert.Equal(linkRules, (string?)Assert.Single(archive["links.ndjson"])["routing_rules"]);
-        Assert.Equal(campaignRules, (string?)archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Back")["routing_rules"]);
+        Assert.Equal(linkRules, Assert.Single(archive["links.ndjson"])["routing_rules"]?.ToJsonString());
+        Assert.Equal(
+            campaignRules, archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Back")["routing_rules"]?.ToJsonString());
 
         static async Task<string?> RulesOf(HttpResponseMessage response) =>
             JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["routing_rules"]?.ToJsonString();
     }
 
     [RequiresDockerFact]
-    public async Task AValueThatALinkDoesNotHave_IsNull()
+    public async Task AnAbsentValue_IsNull()
     {
+        // Each line of a file has the same members, so a program can make a table from it.
         Fixture fixture = await SeedAsync("archive-absent");
         _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE links SET target_url = ''", cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE attributions SET click_id = NULL, link_id = NULL, window_seconds = NULL", cancellationToken: Ct);
         using HttpClient client = fixture.Host.CreateDirectClient();
 
-        JsonObject link = Assert.Single((await ReadAsync(fixture, client))["links.ndjson"]);
+        Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
 
-        foreach (string member in new[] { "title", "target_url", "deeplink_path", "campaign_id", "starts_at" })
-        {
-            Assert.True(link.TryGetPropertyValue(member, out JsonNode? value), member);
-            Assert.Null(value);
-        }
+        AssertNull(Assert.Single(archive["links.ndjson"]), "title", "target_url", "deeplink_path", "campaign_id", "starts_at");
+        AssertNull(Assert.Single(archive["attributions.ndjson"]), "click_id", "link_id", "window_seconds");
+
+        static void AssertNull(JsonObject row, params string[] members) => Assert.All(
+            members,
+            member =>
+            {
+                Assert.True(row.TryGetPropertyValue(member, out JsonNode? value), member);
+                Assert.Null(value);
+            });
     }
 
     [RequiresDockerFact]
@@ -167,13 +259,15 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
 
         Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
 
-        Assert.Contains("time_zone", (string?)Assert.Single(archive["links.ndjson"])["routing_rules"], StringComparison.Ordinal);
+        Assert.Equal(
+            "Europe/Bratislava",
+            (string?)Assert.Single(archive["links.ndjson"])["routing_rules"]?[0]?["when"]?["time_window"]?["time_zone"]);
 
         // The first rule of the campaign has no identifier. The API does not show it, so the archive must.
         JsonObject campaign = archive["campaigns.ndjson"].Single(row => (string?)row["name"] == "Winter sale");
         Assert.True(JsonNode.DeepEquals(
             JsonNode.Parse("""[{"when": {"platform": ["ios"]}, "then": {"action": "block"}}, {"id": "b", "then": {"action": "block"}}]"""),
-            JsonNode.Parse((string)campaign["routing_rules"]!)));
+            campaign["routing_rules"]));
     }
 
     [RequiresDockerFact]
@@ -195,7 +289,8 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         Assert.All(
             [.. archive["links.ndjson"], .. archive["campaigns.ndjson"]],
             row => Assert.Equal(
-                """[{"id":"a","when":{"weather":["rain"]},"then":{"action":"block","interstitial":"auto"}}]""", (string?)row["routing_rules"]));
+                """[{"id":"a","when":{"weather":["rain"]},"then":{"action":"block","interstitial":"auto"}}]""",
+                row["routing_rules"]?.ToJsonString()));
     }
 
     /// <summary>The rows of each file.</summary>
@@ -220,22 +315,14 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         return files;
     }
 
-    /// <summary>All texts of a document. A text that is a JSON document itself is read too.</summary>
-    private static IEnumerable<string> TextsIn(JsonNode? node)
+    /// <summary>All texts of a document.</summary>
+    private static IEnumerable<string> TextsIn(JsonNode? node) => node switch
     {
-        switch (node)
-        {
-            case JsonObject members:
-                return members.SelectMany(member => TextsIn(member.Value));
-            case JsonArray items:
-                return items.SelectMany(TextsIn);
-            case JsonValue value when value.GetValueKind() == JsonValueKind.String:
-                string text = value.GetValue<string>();
-                return text.StartsWith('{') || text.StartsWith('[') ? TextsIn(JsonNode.Parse(text)) : [text];
-            default:
-                return [];
-        }
-    }
+        JsonObject members => members.SelectMany(member => TextsIn(member.Value)),
+        JsonArray items => items.SelectMany(TextsIn),
+        JsonValue value when value.GetValueKind() == JsonValueKind.String => [value.GetValue<string>()],
+        _ => [],
+    };
 
     /// <summary>A tenant that has a row in each file.</summary>
     private async Task<Fixture> SeedAsync(string name)
@@ -284,8 +371,8 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         KyberwareTestHost<KyberwareControlOptions> host = StartControl();
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
 
-        return new Fixture(host, key);
+        return new Fixture(host, key, tenantId);
     }
 
-    private sealed record Fixture(KyberwareTestHost<KyberwareControlOptions> Host, ControlCredentials Key);
+    private sealed record Fixture(KyberwareTestHost<KyberwareControlOptions> Host, ControlCredentials Key, Guid TenantId);
 }

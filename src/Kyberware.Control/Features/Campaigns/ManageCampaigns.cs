@@ -227,7 +227,9 @@ public static class ManageCampaigns
             RoutingRules = document.RoutingRules,
             TargetUrl = document.TargetUrl,
             DeeplinkPath = document.DeeplinkPath,
-            Og = document.Og ?? OgMeta.Empty,
+
+            // Not OgMeta.Empty, which has two default values. A client that sends the answer back would store them.
+            Og = document.Og ?? new OgMeta(),
             Tags = document.Tags,
             CreatedAt = campaign.CreatedAt,
         };

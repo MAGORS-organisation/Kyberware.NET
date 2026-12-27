@@ -44,7 +44,6 @@ internal static class ExportWords
         ["sdk_events"] = SdkEvents,
         ["webhook_deliveries"] = WebhookDeliveries,
         ["link_versions"] = LinkVersions,
-        ["app_domains"] = AppDomains,
     };
 
     /// <summary>
@@ -57,7 +56,6 @@ internal static class ExportWords
         SdkEvents,
         WebhookDeliveries,
         LinkVersions,
-        AppDomains,
     ];
 
     /// <summary>The phrase of the SDK events.</summary>
@@ -68,9 +66,6 @@ internal static class ExportWords
 
     /// <summary>The phrase of the link versions.</summary>
     private const string LinkVersions = "link version history";
-
-    /// <summary>The phrase of the pairings of apps and domains.</summary>
-    private const string AppDomains = "the pairings of apps with domains";
 
     /// <summary>The label of a file of the archive in the <c>Rows in the archive</c> section.</summary>
     /// <param name="entry">The name of the entry, for example <c>campaigns.ndjson</c>.</param>

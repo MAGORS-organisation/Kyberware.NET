@@ -50,6 +50,7 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal("https://example.com/winter", (string?)answer["target_url"]);
         Assert.False(answer.ContainsKey("deeplink_path"));
         Assert.Equal("[]", answer["routing_rules"]?.ToJsonString());
+        Assert.Equal("{}", answer["og"]?.ToJsonString());
 
         using HttpResponseMessage found = await fixture.Key.GetAsync(client, path, Ct);
         using HttpResponseMessage listed = await fixture.Key.GetAsync(client, Campaigns, Ct);

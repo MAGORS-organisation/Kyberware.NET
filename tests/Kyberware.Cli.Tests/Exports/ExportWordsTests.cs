@@ -23,7 +23,6 @@ public sealed class ExportWordsTests
         "SDK events (conversions and other app events)",
         "webhook delivery history",
         "link version history",
-        "the pairings of apps with domains",
     ];
 
     [Theory]
@@ -90,7 +89,6 @@ public sealed class ExportWordsTests
 
     [Theory]
     [InlineData("sdk_events: the app events are not exported.", "SDK events (conversions and other app events)")]
-    [InlineData("app_domains: the pairings are not exported.", "the pairings of apps with domains")]
     [InlineData("webhook_deliveries: the history is not exported.", "webhook delivery history")]
     [InlineData("link_versions: the history is not exported.", "link version history")]
     public void A_gap_the_manifest_names_one_day_is_named_once_in_the_manifest_s_place(string omission, string phrase)

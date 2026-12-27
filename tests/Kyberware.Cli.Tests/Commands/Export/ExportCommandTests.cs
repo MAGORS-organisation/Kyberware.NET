@@ -20,8 +20,8 @@ public sealed class ExportCommandTests
 
     private const string NotInTheArchive =
         "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users, signing keys,"
-        + " quarantined links, revoked API keys, SDK events (conversions and other app events), webhook delivery history, link"
-        + " version history and the pairings of apps with domains.";
+        + " quarantined links, revoked API keys, SDK events (conversions and other app events), webhook delivery history and"
+        + " link version history.";
 
     private const string RawClicks =
         "· The raw clicks are not in it either; `kyberware stats export` saves reports of them as CSV.";
@@ -385,8 +385,8 @@ public sealed class ExportCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Contains(
             "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users, signing keys,"
-                + " SDK events (conversions and other app events), quarantined links, revoked API keys, webhook delivery history, link"
-                + " version history and the pairings of apps with domains.",
+                + " SDK events (conversions and other app events), quarantined links, revoked API keys, webhook delivery history and"
+                + " link version history.",
             cli.StdoutLines);
     }
 

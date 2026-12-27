@@ -93,14 +93,12 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
 - **Durations:** a duration has its unit in its name, for example `elapsed_ms`. Only `expires_in` has no unit: it is in
   seconds.
 - **Absent values:** an answer omits a member that has no value. An empty list or object stays in the answer as `[]` or
-  `{}`. Only the files in the archive of `GET /api/v1/exports/tenant` have `null`. They have a layout of their own, and
-  `manifest.json` has its version. For example, their routing rules and UTM parameters are texts that hold JSON. In a
-  `POST` of the management API, `null` is the same as an absent member, if the OpenAPI document permits `null` for this
-  member. Each other member refuses `null` (`400`). The same is true for a parameter in `utm` and for an item of a list.
-  For example, `scopes` of a new API key cannot be `null`, because a key without scopes can do all that its role
-  permits. In a query string of the management API, an empty text is the same as an absent parameter, for example
-  `search=`. A parameter of another type (a number, a time, a UUID, or `true` and `false`) and `cursor` cannot be empty
-  (`400`).
+  `{}`. Only the files in the archive of `GET /api/v1/exports/tenant` have `null` (see section 5). In a `POST` of the
+  management API, `null` is the same as an absent member, if the OpenAPI document permits `null` for this member. Each
+  other member refuses `null` (`400`). The same is true for a parameter in `utm` and for an item of a list. For example,
+  `scopes` of a new API key cannot be `null`, because a key without scopes can do all that its role permits. In a query
+  string of the management API, an empty text is the same as an absent parameter, for example `search=`. A parameter of
+  another type (a number, a time, a UUID, or `true` and `false`) and `cursor` cannot be empty (`400`).
 - **Changes:** in the body of a `PATCH`, an absent member does not change. `null` clears the member, and another value
   replaces it. A list or an object is replaced as a whole. A member that must have a value, for example `target_url`,
   refuses `null` (`400`). The OpenAPI document says which members permit `null`. For a text that you can clear, an empty
@@ -171,6 +169,19 @@ An answer must have each member that a request can set. Now, `play_signing_finge
   `campaign_id` of a short link, or an item of `domain_ids` of an application. The answer is the same for an object of a
   different tenant. Only `POST /api/v1/claim-codes` gives `404`, because the click is the resource that this route
   exchanges.
+- The archive of `GET /api/v1/exports/tenant` has a layout with a version of its own, which is in `manifest.json`. A member
+  that the API has too has the same name and the same value in the archive. These differences stay:
+  - A member without a value is `null`, so each line of a file has the same members.
+  - The lines have no `tenant_id`, because `manifest.json` has it for all files.
+  - The archive does not have what the control plane calculates for an answer: `host`, `short_url`, and `qr_url` of a short
+    link, `warnings` of an application, and `ownership_txt_host` and `ownership_txt_value` of a domain. The hosts are in
+    `domains.ndjson`, and a different installation calculates the other values again.
+  - A value that the control plane cannot read is in the archive as it is stored, for example a routing rule with an unknown
+    action. An answer leaves it out.
+  - The archive has stored values that no answer of the management API has: `settings` of the tenant, `branding` and
+    `verification_log` of a domain, and the files with the installations, the attributions, and the audit log.
+  - `install_row_id` in `attributions.ndjson` is the `id` of a line in `installs.ndjson`. In the API, `install_id` is the
+    identifier that the SDK made, and `installs.ndjson` has it with this name.
 - No setting changes the limits of a list or of a report, because each client must know them.
 - The edge node reads `KYBERWARE_EDGE_SECRET` from the key `Kyberware:Crypto:MasterSecret`. Docker Compose and Helm set
   this key.
