@@ -178,6 +178,8 @@ An answer must have each member that a request can set. Now, `play_signing_finge
     `domains.ndjson`, and a different installation calculates the other values again.
   - A value that the control plane cannot read is in the archive as it is stored, for example a routing rule with an unknown
     action. An answer leaves it out.
+  - The archive has the short links and the API keys that a list has without a parameter: no quarantined short link, and no
+    revoked key. It has the removed webhooks too, with `is_active` set to `false`.
   - The archive has stored values that no answer of the management API has: `settings` of the tenant, `branding` and
     `verification_log` of a domain, and the files with the installations, the attributions, and the audit log.
   - `install_row_id` in `attributions.ndjson` is the `id` of a line in `installs.ndjson`. In the API, `install_id` is the
