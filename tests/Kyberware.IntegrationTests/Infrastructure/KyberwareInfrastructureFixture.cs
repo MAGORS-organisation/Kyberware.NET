@@ -96,6 +96,10 @@ public sealed class KyberwareInfrastructureFixture : IAsyncLifetime
         try
         {
             _postgres = new PostgreSqlBuilder(PostgresImage)
+
+                // As in deploy/postgres/postgresql.tuning.conf. Some tests send 100 requests at once, and a role of a
+                // service cannot use the connections that PostgreSQL keeps for a superuser.
+                .WithCommand("-c", "max_connections=200")
                 .WithCleanUp(true)
                 .Build();
 
