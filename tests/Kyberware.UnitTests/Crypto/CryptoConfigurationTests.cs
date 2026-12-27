@@ -202,6 +202,23 @@ public sealed class CryptoConfigurationTests
         Assert.True(Validator.Validate(null, options).Failed);
     }
 
+    [Theory]
+    [InlineData(SigningKeyPurposes.Token)]
+    [InlineData(SigningKeyPurposes.Webhook)]
+    public void Validate_PublicKeyThatDoesNotBelongToThePrivateKey_IsRefusedAndNamesTheKey(string purpose)
+    {
+        CryptoOptions options = Valid();
+        SigningKeyOptions key = KeyOptions("own-1", SignatureAlgorithms.Ed25519);
+        key.Purpose = purpose;
+        key.PublicKey = Convert.ToBase64String([1, 2, 3]);
+        options.Keys.Add(key);
+
+        string failure = Assert.Single(Validator.Validate(null, options).Failures ?? []);
+
+        Assert.Contains("'own-1'", failure, StringComparison.Ordinal);
+        Assert.Contains("PublicKey", failure, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Validate_ValidConfiguredKey_IsAccepted()
     {

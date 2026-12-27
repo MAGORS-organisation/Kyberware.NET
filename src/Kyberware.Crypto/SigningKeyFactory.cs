@@ -179,13 +179,13 @@ public static class SigningKeyFactory
     }
 
     /// <summary>
-    /// Reads key material out of configuration, deriving the public key when it was not supplied.
+    /// Reads key material out of configuration. The public key comes from the private one, and a supplied one must equal it.
     /// </summary>
     /// <param name="options">The configured key.</param>
     /// <returns>The parsed material.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
-    /// <exception cref="InvalidOperationException">A key field is not valid base64, or the key
-    /// material does not match the algorithm.</exception>
+    /// <exception cref="InvalidOperationException">A key field is not valid base64, the key material does
+    /// not match the algorithm, or the public key belongs to another private key.</exception>
     /// <exception cref="NotSupportedException">The algorithm is not implemented here. Consistent
     /// with <see cref="Generate"/> and <see cref="CreateSigner"/>, which answer the same condition
     /// the same way.</exception>
@@ -194,9 +194,18 @@ public static class SigningKeyFactory
         ArgumentNullException.ThrowIfNull(options);
 
         byte[] privateKey = DecodeBase64(options.PrivateKey, options.Kid, nameof(SigningKeyOptions.PrivateKey));
-        byte[] publicKey = string.IsNullOrEmpty(options.PublicKey)
-            ? DerivePublicKey(options.Algorithm, privateKey, options.Kid)
-            : DecodeBase64(options.PublicKey, options.Kid, nameof(SigningKeyOptions.PublicKey));
+        byte[] publicKey = DerivePublicKey(options.Algorithm, privateKey, options.Kid);
+
+        // With the public key of another private key, the service would sign and nobody could check the signature.
+        if (!string.IsNullOrEmpty(options.PublicKey)
+            && !publicKey.AsSpan().SequenceEqual(
+                DecodeBase64(options.PublicKey, options.Kid, nameof(SigningKeyOptions.PublicKey))))
+        {
+            throw new InvalidOperationException(
+                "Signing key " + options.Kid + " has a " + nameof(SigningKeyOptions.PublicKey) +
+                " value that does not belong to its " + nameof(SigningKeyOptions.PrivateKey) +
+                ". Correct it, or leave it out.");
+        }
 
         return new SigningKeyMaterial
         {

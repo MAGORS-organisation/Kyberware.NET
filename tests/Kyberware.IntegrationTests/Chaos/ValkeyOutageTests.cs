@@ -111,7 +111,7 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
     public async Task ValkeyStops_NoVisitorWaits_AndTheNodeHearsOfChangesAfterItsRestart()
     {
         using HttpClient visitor = StartNode();
-        await VisitAsync(visitor, "known", HttpStatusCode.Found);
+        await WarmUpAsync(visitor);
 
         await Valkey.StopAsync(Ct);
         await VisitEverythingAsync(visitor);
@@ -124,7 +124,7 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
     public async Task ValkeyHangs_NoVisitorWaitsForLongOrGetsAnError_AndTheNodeHearsOfChangesAfterwards()
     {
         using HttpClient visitor = StartNode();
-        await VisitAsync(visitor, "known", HttpStatusCode.Found);
+        await WarmUpAsync(visitor);
 
         // The connections stay open and nothing answers, as with a host that swaps or a network that drops packets.
         await Valkey.PauseAsync(Ct);
@@ -151,7 +151,7 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
                 services => services.AddSingleton<ILoggerProvider>(log)));
         DisposeWithTest(node);
         using HttpClient visitor = node.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
-        await VisitAsync(visitor, "known", HttpStatusCode.Found);
+        await WarmUpAsync(visitor);
 
         await Valkey.StopAsync(Ct);
         await Valkey.StartAsync(Ct);
@@ -233,6 +233,11 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
     [InlineData(true)]
     public async Task ANodeThatStartsWithoutValkey_LetsNoVisitorWait_AndHearsOfChangesWhenValkeyComes(bool hangs)
     {
+        using (HttpClient other = StartNode())
+        {
+            await WarmUpAsync(other);
+        }
+
         await (hangs ? Valkey.PauseAsync(Ct) : Valkey.StopAsync(Ct));
 
         using HttpClient visitor = StartNode();
@@ -243,6 +248,14 @@ public sealed class ValkeyOutageTests(KyberwareInfrastructureFixture infrastruct
     }
 
     private HttpClient StartNode() => StartEdge(valkey: _connectionString).CreateDirectClient();
+
+    /// <summary>The first visit of the process. The runtime compiles the code, so its time says nothing about Valkey.</summary>
+    private async Task WarmUpAsync(HttpClient visitor)
+    {
+        using HttpResponseMessage response = await GetAsync(visitor, "known");
+
+        Assert.Equal(HttpStatusCode.Found, response.StatusCode);
+    }
 
     /// <summary>One visit of each kind. No cache has the links, except perhaps the first one.</summary>
     private async Task VisitEverythingAsync(HttpClient visitor)

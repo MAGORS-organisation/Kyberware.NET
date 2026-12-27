@@ -341,6 +341,27 @@ public sealed class SigningKeyFactoryTests
         Assert.Equal(generated.PublicKey, material.PublicKey);
     }
 
+    /// <summary>The service would sign with one key and publish another one, so nobody could check its signatures.</summary>
+    [Theory]
+    [MemberData(nameof(DerivableAlgorithms))]
+    public void FromOptions_PublicKeyOfAnotherKey_IsRefused(string algorithm)
+    {
+        SigningKeyMaterial own = SigningKeyFactory.Generate(algorithm, SigningKeyPurposes.Webhook, Now, null);
+        SigningKeyMaterial other = SigningKeyFactory.Generate(algorithm, SigningKeyPurposes.Webhook, Now, null);
+
+        InvalidOperationException refusal = Assert.Throws<InvalidOperationException>(() => SigningKeyFactory.FromOptions(new SigningKeyOptions
+        {
+            Kid = "configured",
+            Algorithm = algorithm,
+            PrivateKey = Convert.ToBase64String(own.PrivateKey),
+            PublicKey = Convert.ToBase64String(other.PublicKey),
+            Purpose = SigningKeyPurposes.Webhook,
+        }));
+
+        Assert.Contains("configured", refusal.Message, StringComparison.Ordinal);
+        Assert.Contains("PublicKey", refusal.Message, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void FromOptions_PublicKeySupplied_IsUsedVerbatim()
     {

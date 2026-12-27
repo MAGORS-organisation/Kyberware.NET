@@ -65,6 +65,9 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Your own client of the SDK routes:** send an `install_id` without white space, control characters and slashes.
   The values `.` and `..` are not permitted either. The SDKs of Kyberware send a UUID, so they need no change.
 
+- **Your own signing key (`Kyberware:Crypto:Keys`):** if you set `PublicKey`, remove it. The control plane and the edge
+  node calculate the public key from `PrivateKey`, and they do not start anymore when the two do not belong together.
+
 <!-- bootstrap -->
 
 - **Your own client of `POST /v1/resolve`:** if a server or an app of yours calls this route without an SDK of
@@ -604,6 +607,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 <!-- sdk-packages -->
 
 <!-- load-gate -->
+
+- **Your own signing key (`Kyberware:Crypto:Keys`):** with a `PublicKey` that does not belong to its `PrivateKey`, the
+  control plane signed each webhook with one key and published another one, so no receiver could check the `v2`
+  signature. Now the control plane and the edge node do not start with such a key, and the log names it.
 
 <!-- upgrade-tests -->
 
