@@ -2,7 +2,8 @@
 # Web SDK (sdk/web, @kyberware/web) — lint, typecheck, build, test, bundle-size budget, package.
 #
 # Path-filtered. release.yml calls this file too, so a release has what is checked here: the artifact sdk-package-web
-# becomes a file of the GitHub release, and publish-sdks.yml gives the same file to npm.
+# becomes a file of the GitHub release, and publish-sdks.yml gives the same file to npm. The output sha256 belongs to the
+# package that passed the check, and the release accepts no other one.
 #
 # `npm run size` (scripts/size-check.mjs) is the bundle-size budget: an SDK's bytes are every customer's bytes.
 # .github/scripts/sdk-package.py checks the content of the package, and `npm run consumer` (scripts/consumer-check.mjs)
@@ -31,6 +32,10 @@ on:
         type: boolean
         required: false
         default: false
+    outputs:
+      sha256:
+        description: SHA-256 of the package that passed the check.
+        value: ${{ jobs.verify.outputs.sha256 }}
 
 permissions:
   contents: read
@@ -44,6 +49,8 @@ jobs:
     name: Lint, typecheck, build, test, size, package
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
     defaults:
       run:
         working-directory: sdk/web
@@ -82,12 +89,15 @@ jobs:
         run: python3 ../../.github/scripts/test_sdk_package.py
 
       - name: Pack and check the package
+        id: package
         run: |
           mkdir package
           npm pack --ignore-scripts --pack-destination package
           version="$(node -p "require('./package.json').version")"
-          python3 ../../.github/scripts/sdk-package.py web "package/kyberware-web-$version.tgz" --version "$version"
-          npm run consumer -- "package/kyberware-web-$version.tgz"
+          archive="package/kyberware-web-$version.tgz"
+          python3 ../../.github/scripts/sdk-package.py web "$archive" --version "$version"
+          sha256="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          { echo "archive=$archive"; echo "sha256=$sha256"; } >> "$GITHUB_OUTPUT"
 
       - name: Upload the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -96,3 +106,8 @@ jobs:
           path: sdk/web/package/*.tgz
           if-no-files-found: error
           retention-days: ${{ inputs.release && 90 || 7 }}
+
+      - name: Install the package in an empty project
+        env:
+          ARCHIVE: ${{ steps.package.outputs.archive }}
+        run: npm run consumer -- "$ARCHIVE"

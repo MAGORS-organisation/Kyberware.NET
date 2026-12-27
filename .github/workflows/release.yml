@@ -946,12 +946,19 @@ jobs:
             exit 1
           fi
 
-      # Stops the release when a package is missing, is not complete, or has another version than the tag.
+      # Stops the release when a package is missing, is not complete, or has another version than the tag. The checksums
+      # come from the jobs sdk-web and sdk-android: nothing may change a package between their check and the signature.
       - name: Check the SDK packages
+        env:
+          WEB_SHA256: ${{ needs.sdk-web.outputs.sha256 }}
+          ANDROID_SHA256: ${{ needs.sdk-android.outputs.sha256 }}
         run: |
           release="${VERSION%%+*}"
-          python .github/scripts/sdk-package.py web "assets/sdk/kyberware-web-$release.tgz" --version "$release"
-          python .github/scripts/sdk-package.py android "assets/sdk/kyberware-sdk-android-$release-maven.zip" --version "$release"
+          web="assets/sdk/kyberware-web-$release.tgz"
+          android="assets/sdk/kyberware-sdk-android-$release-maven.zip"
+          printf '%s  %s\n' "$WEB_SHA256" "$web" "$ANDROID_SHA256" "$android" | sha256sum --check --strict
+          python .github/scripts/sdk-package.py web "$web" --version "$release"
+          python .github/scripts/sdk-package.py android "$android" --version "$release"
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -1052,7 +1059,7 @@ jobs:
 
           | Platform | What to install |
           |---|---|
-          | Web | `npm install https://github.com/@REPO@/releases/download/@TAG@/kyberware-web-@V@.tgz`: [sdk/web/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/web/README.md#install) |
+          | Web | `kyberware-web-@V@.tgz`, a package for npm: [sdk/web/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/web/README.md#install) |
           | Android | `kyberware-sdk-android-@V@-maven.zip`, a Maven repository in a folder: [sdk/android/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/android/README.md#install) |
           | iOS | `.package(url: "https://github.com/@REPO@", exact: "@V@")`: [sdk/ios/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/ios/README.md#install) |
 

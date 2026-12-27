@@ -13,9 +13,13 @@
 # Nothing is published until the repository variable KYBERWARE_SDK_REGISTRIES names a registry: "npm", "maven-central"
 # or "npm maven-central". From then on, release.yml starts this workflow at the end of each release. To publish an
 # older release, or to try again after an error:  gh workflow run publish-sdks.yml --ref v<version>
-#   - A version that a registry has already is skipped.
-#   - Publish older releases in their order. A dist-tag of npm names one version, so the check job refuses 1.0.0-b1
-#     when beta already names 1.0.0-b2.
+#   - A version that a registry has already is only checked again. So a run without an error means that each registry in
+#     the variable has the complete version.
+#   - Publish older releases in their order. A dist-tag of npm names the newest version of its stage, so the check job
+#     refuses 1.0.0-b1 when npm already has 1.0.0-b2. Only one npm job runs at a time. When the jobs of two releases wait,
+#     first approve or reject the one of the older release.
+#   - An error in the check job stops the run for both registries. To go on with one of them, name only this one in the
+#     variable.
 #   - Without the variable, only the check job runs. It is a test of the release that publishes nothing.
 #
 # Set-up, once for each registry, and the variable last:
@@ -148,6 +152,10 @@ jobs:
     if: ${{ needs.check.outputs.npm == 'absent' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # One release after the other, because the one that is published last gets the dist-tag.
+    concurrency:
+      group: publish-sdks-npm
+      cancel-in-progress: false
     environment:
       name: npm
       url: https://www.npmjs.com/package/@kyberware/web/v/${{ needs.check.outputs.version }}
@@ -191,7 +199,8 @@ jobs:
   maven-central:
     name: Maven Central
     needs: [check]
-    if: ${{ needs.check.outputs.maven-central == 'absent' }}
+    # Also when Maven Central has only some of the files. The job then waits for the other ones, and fails without them.
+    if: ${{ needs.check.outputs.maven-central == 'absent' || needs.check.outputs.maven-central == 'incomplete' }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     environment:
