@@ -55,6 +55,9 @@ public static class WebhookSignature
     /// <summary>Name of the header naming the algorithms in the slots.</summary>
     public const string AlgorithmHeader = "Kyberware-Alg";
 
+    /// <summary>Name of the header with the event type.</summary>
+    public const string EventHeader = "Kyberware-Event";
+
     /// <summary>Longest header that is read, in characters.</summary>
     /// <remarks>
     /// A composite Ed25519 and ML-DSA-65 signature makes a header of about 4,600 characters. Above
@@ -69,8 +72,11 @@ public static class WebhookSignature
     /// Builds the value of <see cref="AlgorithmHeader"/>: the algorithm of each slot, joined by a plus sign.
     /// </summary>
     /// <param name="signer">Signer of the asymmetric slot, or <see langword="null"/> when there is none.</param>
-    /// <returns><c>HS256+Ed25519</c> for the keys the engine makes. A key of the operator can have another
-    /// algorithm: what follows the first plus sign is always the <c>alg</c> of the published key.</returns>
+    /// <returns><c>HS256+Ed25519</c> for the keys the engine makes. A key of the operator can have another algorithm.</returns>
+    /// <remarks>
+    /// The header is for a person. A receiver takes the algorithm from the <c>alg</c> of the published key: one algorithm
+    /// can have a plus sign in its name, and a later release can add the name of a further slot.
+    /// </remarks>
     public static string AlgorithmsOf(ISigner? signer) =>
         signer is null ? SignatureAlgorithms.Hs256 : SignatureAlgorithms.Hs256 + "+" + signer.AlgorithmId;
 

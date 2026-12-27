@@ -51,6 +51,12 @@ public sealed class JsonSchemaValidator
 
     private readonly JsonNode _root;
 
+    /// <summary>Whether a member and a value that the schema does not name are violations, also where the schema is open.</summary>
+    /// <remarks>
+    /// A client must accept them, so the schema permits them. But Kyberware itself must name all that it sends.
+    /// </remarks>
+    public bool KnowsEverything { get; init; }
+
     /// <summary>Creates a validator over one schema document.</summary>
     /// <param name="schema">The schema, parsed.</param>
     /// <exception cref="ArgumentNullException"><paramref name="schema"/> is <see langword="null"/>.</exception>
@@ -76,6 +82,19 @@ public sealed class JsonSchemaValidator
         List<SchemaViolation> violations = [];
 
         Validate(instance, _root, string.Empty, violations);
+
+        return violations;
+    }
+
+    /// <summary>Validates an instance against a part of the document, for example against the schema of one answer.</summary>
+    /// <param name="instance">The document to check.</param>
+    /// <param name="schema">The part. Its references are in the whole document.</param>
+    /// <returns>Every violation found; empty when the instance is valid.</returns>
+    public IReadOnlyList<SchemaViolation> ValidatePart(JsonNode? instance, JsonNode schema)
+    {
+        List<SchemaViolation> violations = [];
+
+        Validate(instance, schema, string.Empty, violations);
 
         return violations;
     }
@@ -120,6 +139,12 @@ public sealed class JsonSchemaValidator
         {
             Validate(instance, Resolve(reference), path, violations);
             return;
+        }
+
+        if (KnowsEverything && rules["examples"] is JsonArray known && instance is not null
+            && !known.Any(value => JsonNode.DeepEquals(value, instance)))
+        {
+            violations.Add(new SchemaViolation(path, "examples", "the document does not list " + instance.ToJsonString() + "."));
         }
 
         ValidateType(instance, rules, path, violations);
@@ -276,6 +301,11 @@ public sealed class JsonSchemaValidator
             if (rules["propertyNames"] is { } nameSchema)
             {
                 Validate(JsonValue.Create(name), nameSchema, path + "/" + name, violations);
+            }
+
+            if (KnowsEverything && !matched && properties is not null)
+            {
+                violations.Add(new SchemaViolation(path, "properties", "'" + name + "' is not in the document."));
             }
 
             if (matched || rules["additionalProperties"] is not { } additional)

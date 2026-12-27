@@ -53,7 +53,14 @@ These changes do not break a client, and each release can have them. A client mu
 
 - a new route, a new optional member of a request, or a new member of an answer;
 - a new value in an answer, for example a new event type, status, or problem type;
-- a new configuration key, if its default keeps the behavior.
+- a new configuration key, if its default keeps the behavior;
+- a further version of the signature of a webhook, and a further kind of key (see below).
+
+**Signature of a webhook:** a later release can add a further version to the header `Kyberware-Signature`, next to `v1` and
+`v2`, a further name to the header `Kyberware-Alg`, and a key with another `kty`, `alg`, or `crv` to
+`/.well-known/jwks.json`. A receiver ignores each version and each key that it does not know, and it checks the signature
+with the ones that it knows. `v1` and `v2` keep their meaning. To find the algorithm of `v2`, use the `alg` of the key that
+`kid` names, and not `Kyberware-Alg`. The header `Kyberware-Signature` can have up to 8,192 characters.
 
 These changes break a client. Only a new major version can have them:
 

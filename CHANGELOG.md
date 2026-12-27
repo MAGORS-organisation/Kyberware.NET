@@ -183,6 +183,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Generated clients of the API:** if you generate a client from the OpenAPI document, generate it again and compile
   your program. The document has more facts now, so the types of the client can be different.
 
+- **Webhooks:** if your endpoint checks the payload with our JSON schemas, load the new schemas. The old ones refuse a new
+  member, and a later release can add one.
+
 <!-- api-contract -->
 
 - **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
@@ -544,6 +547,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **CLI client (`kyberware`), `domains edit`:** an `--og-*` option changes only its own value. Before, it also removed the
   other default Open Graph values.
 
+- **Webhooks, JSON schemas:** the schemas permit new members, and new values of `match_type`, because a later release can
+  have them. The payloads did not change.
+
 <!-- api-contract -->
 
 - **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
@@ -812,6 +818,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **Control plane (`kyberware-control`), `Retry-After`:** each `429` and each `503` with a problem document has this header.
   Before, it was missing when an analytics stream was refused, and in some answers with `503`.
+
+- **Webhooks, `id` of the payload:** the schemas and the OpenAPI document said that it identifies the delivery. It
+  identifies the event, so it is the same for each attempt and for each webhook that gets this event.
+- **Webhooks, schema of `domain.verification_failed`:** it did not have the members `dns_codes`, `tls_codes`, `aasa_codes`,
+  and `assetlinks_codes`, although a payload can have them.
 
 <!-- api-contract -->
 

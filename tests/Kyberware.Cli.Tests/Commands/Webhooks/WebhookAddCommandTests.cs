@@ -23,7 +23,7 @@ public sealed class WebhookAddCommandTests
 
     private const string HeadersLine =
         "· Each delivery is a POST with the headers Kyberware-Event (the event) and Kyberware-Signature: t=<unix time>,"
-        + " v1=<HMAC-SHA256>, v2=<Ed25519>, kid=<key id>.";
+        + " v1=<HMAC-SHA256>, v2=<Ed25519>, kid=<key id>. Ignore a part that you do not know: a later release can add one.";
 
     private const string SymmetricLine =
         "· To check v1, decode the signing secret from base64 and compute HMAC-SHA256 over t, a dot and the raw body;"

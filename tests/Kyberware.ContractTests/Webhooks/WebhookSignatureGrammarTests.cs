@@ -16,7 +16,7 @@ namespace Kyberware.ContractTests.Webhooks;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The header has four members — <c>t=</c>, <c>v1=</c>, <c>v2=</c> and <c>kid=</c> — with
+/// The header has four members today — <c>t=</c>, <c>v1=</c>, <c>v2=</c> and <c>kid=</c> — with
 /// <c>Kyberware-Alg: HS256+Ed25519</c> alongside. Every receiver in every language parses that by splitting
 /// on commas and on the first equals sign, so the member names, their separators and the encoding of
 /// their values are as much a wire contract as any JSON property.
@@ -30,19 +30,14 @@ namespace Kyberware.ContractTests.Webhooks;
 /// </remarks>
 public sealed class WebhookSignatureGrammarTests
 {
-    /// <summary>
-    /// The header grammar, as a receiver would implement it.
-    /// </summary>
+    /// <summary>One member of the header. A receiver reads the ones that it knows, and ignores each other one.</summary>
     /// <remarks>
     /// Written independently of <see cref="WebhookSignature"/> on purpose. Parsing the product's
     /// output with the product's own parser would pass for any header the product can emit, including
     /// one no third-party receiver could read.
     /// </remarks>
-    private static readonly Regex Grammar = new(
-        @"^t=(?<t>[0-9]{1,19})"
-        + @"(?:,\s*v1=(?<v1>[A-Za-z0-9+/]+={0,2}))?"
-        + @"(?:,\s*v2=(?<v2>[A-Za-z0-9+/]+={0,2}))?"
-        + @"(?:,\s*kid=(?<kid>[A-Za-z0-9_.:-]{1,64}))?$",
+    private static readonly Regex Member = new(
+        "^(?<name>[a-z][a-z0-9]*)=(?<value>[A-Za-z0-9+/_.:-]+={0,2})$",
         RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture,
         TimeSpan.FromSeconds(1));
 
@@ -56,13 +51,11 @@ public sealed class WebhookSignatureGrammarTests
     [Fact]
     public void SignatureHeader_MatchesThePublishedGrammar()
     {
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Moment);
+        Dictionary<string, string> members = Read(WebhookSignature.Create(Body, Secret, signer: null, Moment));
 
-        Match match = Grammar.Match(header);
-
-        Assert.True(match.Success, "The produced header does not match the published grammar: " + header);
-        Assert.Equal(Moment.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), match.Groups["t"].Value);
-        Assert.True(match.Groups["v1"].Success, "The v1 slot is mandatory: it is the one every receiver starts with.");
+        // The v1 slot is mandatory: it is the one every receiver starts with.
+        Assert.Equal(["t", "v1"], members.Keys);
+        Assert.Equal(Moment.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture), members["t"]);
     }
 
     [Fact]
@@ -72,7 +65,7 @@ public sealed class WebhookSignatureGrammarTests
         // clock would reject every delivery as stale by fifty thousand years.
         string header = WebhookSignature.Create(Body, Secret, signer: null, Moment);
 
-        long stamp = long.Parse(Grammar.Match(header).Groups["t"].Value, CultureInfo.InvariantCulture);
+        long stamp = long.Parse(Read(header)["t"], CultureInfo.InvariantCulture);
 
         Assert.Equal(Moment.ToUnixTimeSeconds(), stamp);
     }
@@ -94,7 +87,7 @@ public sealed class WebhookSignatureGrammarTests
 
         string expected = Convert.ToBase64String(HMACSHA256.HashData(Secret, signingInput));
 
-        Assert.Equal(expected, Grammar.Match(header).Groups["v1"].Value);
+        Assert.Equal(expected, Read(header)["v1"]);
     }
 
     [Fact]
@@ -110,8 +103,26 @@ public sealed class WebhookSignatureGrammarTests
 
         // What a receiver of a default installation sees. It must not change when a key is replaced.
         Assert.Equal("HS256+Ed25519", WebhookSignature.AlgorithmsOf(signer));
+        Assert.Equal(["t", "v1", "v2", "kid"], Read(WebhookSignature.Create(Body, Secret, signer, Moment)).Keys);
+    }
+
+    [Fact]
+    public void TheHeadersOfAWebhook_KeepTheirNames()
+    {
         Assert.Equal("Kyberware-Signature", WebhookSignature.SignatureHeader);
         Assert.Equal("Kyberware-Alg", WebhookSignature.AlgorithmHeader);
+        Assert.Equal("Kyberware-Event", WebhookSignature.EventHeader);
+    }
+
+    [Fact]
+    public void AReceiverOfToday_AcceptsAHeaderWithAFurtherVersion()
+    {
+        // The size of an ML-DSA-65 signature: a receiver must also be able to read such a long header.
+        string further = ", v3=" + Convert.ToBase64String(new byte[3309]) + ", kid3=whk-further";
+        string header = WebhookSignature.Create(Body, Secret, signer: null, Moment) + further;
+
+        Assert.Equal(["t", "v1", "v3", "kid3"], Read(header).Keys);
+        Assert.True(WebhookSignature.VerifySymmetric(header, Body, Secret, Moment, TimeSpan.FromMinutes(5)));
     }
 
     [Theory]
@@ -141,6 +152,12 @@ public sealed class WebhookSignatureGrammarTests
         Assert.NotNull(parsed.V1);
         Assert.Null(parsed.V2);
     }
+
+    /// <summary>The members of a header, in their order.</summary>
+    private static Dictionary<string, string> Read(string header) => header.Split(',', StringSplitOptions.TrimEntries)
+        .Select(member => Member.Match(member))
+        .Select(match => match.Success ? match : throw new InvalidOperationException("The header does not match the published grammar: " + header))
+        .ToDictionary(match => match.Groups["name"].Value, match => match.Groups["value"].Value, StringComparer.Ordinal);
 
     [Fact]
     public void Parser_IsIndifferentToWhitespaceAndMemberOrder()

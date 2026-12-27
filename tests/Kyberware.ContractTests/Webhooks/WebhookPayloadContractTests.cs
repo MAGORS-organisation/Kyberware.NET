@@ -1,6 +1,10 @@
 using System.Collections.ObjectModel;
 
 using Kyberware.Control.Features.Webhooks;
+using Kyberware.Control.Infrastructure.OpenApi;
+using Kyberware.Control.Workers;
+using Kyberware.Domain.Entities;
+using Kyberware.Persistence.Repositories;
 
 namespace Kyberware.ContractTests.Webhooks;
 
@@ -20,8 +24,8 @@ namespace Kyberware.ContractTests.Webhooks;
 /// makes — rather than hand written, so the envelope's member names, its casing, the timestamp format
 /// and the identifier format are the product's own output and not a transcription of it. The
 /// <c>data</c> maps are transcribed from the emitters (LinkWriteService, LinkQuarantineService,
-/// ResolveInstall, RecordEvents, DomainVerificationWorker, SendTestWebhook) and are the part a
-/// reviewer should check when an emitter changes.
+/// ResolveInstall, RecordEvents, SendTestWebhook) and are the part a reviewer should check when an
+/// emitter changes. The integration tests compare each stored payload with its schema.
 /// </para>
 /// </remarks>
 public sealed class WebhookPayloadContractTests
@@ -30,7 +34,7 @@ public sealed class WebhookPayloadContractTests
 
     private static readonly Guid DeliveryId = new("0192f4f0-1c1a-7c3d-9b2e-4d5a6f7b8c9d");
 
-    /// <summary>Every declared event type paired with the payload its emitter builds.</summary>
+    /// <summary>The event types with the payload that their emitter builds. The event of a failed check has a test of its own.</summary>
     public static TheoryData<string, Dictionary<string, string>> Samples()
     {
         TheoryData<string, Dictionary<string, string>> data = new();
@@ -78,16 +82,6 @@ public sealed class WebhookPayloadContractTests
             ["decided_at"] = Moment.ToString("O", CultureInfo.InvariantCulture),
         });
 
-        // DomainVerificationWorker.AnnounceAsync.
-        data.Add(WebhookEventTypes.DomainVerificationFailed, new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["domain_id"] = "5d7c9e2b-4f16-4a8e-9c2d-8f4c1f0a77b1",
-            ["host"] = "link.example.com",
-            ["takeover_risk"] = "false",
-            ["aasa"] = "failed",
-            ["aasa_codes"] = "redirected,not_json",
-        });
-
         // SendTestWebhook.
         data.Add(WebhookEventTypes.Test, new Dictionary<string, string>(StringComparer.Ordinal)
         {
@@ -125,6 +119,30 @@ public sealed class WebhookPayloadContractTests
 
                  {JsonSchemaValidator.Describe(violations)}
                  """));
+    }
+
+    [Fact]
+    public void TheEventOfAFailedCheck_SatisfiesItsSchema()
+    {
+        // The worker itself makes the event here, because its members depend on the checks.
+        DomainVerificationResponse response = new()
+        {
+            DomainId = DeliveryId,
+            Host = "link.example.com",
+            Ok = false,
+            CheckedAt = Moment,
+            Checks =
+            [
+                .. from kind in KnownValues.Members.Single(known => (known.Schema, known.Member) == (typeof(DomainVerificationRecord), "Kind")).Values
+                   select new VerificationCheckResult { Kind = kind, Status = "failed", Codes = [kind + ".first", kind + ".second"] },
+            ],
+        };
+
+        OutboxEvent failure = DomainVerificationWorker.FailureEvent(new LinkDomain { Host = response.Host }, response, takeoverRisk: true, Moment);
+
+        IReadOnlyList<SchemaViolation> violations = SchemaFor(failure.EventType).ValidateJson(failure.PayloadJson);
+        Assert.True(violations.Count == 0, failure.PayloadJson + Environment.NewLine + JsonSchemaValidator.Describe(violations));
+        Assert.Contains("\"tls_codes\":\"tls.first,tls.second\"", failure.PayloadJson, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -207,5 +225,5 @@ public sealed class WebhookPayloadContractTests
         Path.Combine(RepositoryLayout.ContractsDirectory, "webhook." + eventType + ".schema.json");
 
     private static JsonSchemaValidator SchemaFor(string eventType) =>
-        JsonSchemaValidator.Parse(RepositoryLayout.ReadContract("webhook." + eventType + ".schema.json"));
+        new(JsonNode.Parse(RepositoryLayout.ReadContract("webhook." + eventType + ".schema.json"))!) { KnowsEverything = true };
 }

@@ -9210,7 +9210,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "The identifier of the delivery. The payload has it as `id`.",
+            "description": "The identifier of the delivery. The `id` in the payload is a different one: it identifies the event.",
             "format": "uuid"
           },
           "subscription_id": {
@@ -9261,7 +9261,7 @@
           },
           "created_at": {
             "type": "string",
-            "description": "When the event happened.",
+            "description": "When the control plane stored the delivery.",
             "format": "date-time"
           },
           "delivered_at": {

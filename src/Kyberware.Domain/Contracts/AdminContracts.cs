@@ -205,7 +205,10 @@ public sealed record WebhookPayload
     /// <summary>Event type, for example <c>attribution.created</c>.</summary>
     public required string Event { get; init; }
 
-    /// <summary>Unique delivery identifier, used by the receiver for replay protection.</summary>
+    /// <summary>
+    /// Identifier of the event. It is the same for each attempt and for each webhook, so a receiver uses it to recognize an
+    /// event that it already has.
+    /// </summary>
     public required string Id { get; init; }
 
     /// <summary>When the underlying event happened.</summary>

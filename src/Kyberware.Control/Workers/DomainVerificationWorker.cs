@@ -247,7 +247,7 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
     /// <param name="takeoverRisk">Whether the failure looks like a subdomain takeover.</param>
     /// <param name="now">The current instant, from the injected clock.</param>
     /// <returns>The event, for the outbox.</returns>
-    private static OutboxEvent FailureEvent(
+    internal static OutboxEvent FailureEvent(
         LinkDomain domain,
         DomainVerificationResponse response,
         bool takeoverRisk,

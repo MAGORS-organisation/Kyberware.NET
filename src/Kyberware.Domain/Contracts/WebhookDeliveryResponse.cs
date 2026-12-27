@@ -8,7 +8,7 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record WebhookDeliveryResponse
 {
-    /// <summary>The identifier of the delivery. The payload has it as <c>id</c>.</summary>
+    /// <summary>The identifier of the delivery. The <c>id</c> in the payload is a different one: it identifies the event.</summary>
     public required Guid Id { get; init; }
 
     /// <summary>The webhook of the delivery.</summary>
@@ -35,7 +35,7 @@ public sealed record WebhookDeliveryResponse
     /// <summary>When the control plane sends the delivery again.</summary>
     public DateTimeOffset? NextAttemptAt { get; init; }
 
-    /// <summary>When the event happened.</summary>
+    /// <summary>When the control plane stored the delivery.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
     /// <summary>When the receiver accepted the delivery.</summary>

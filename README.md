@@ -591,6 +591,8 @@ The control plane signs each webhook delivery with an Ed25519 key (`v2` in the `
 
 - **Rotation:** The control plane replaces the key every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
 - **Receivers:** Select the key by the `kid` of the header. If your copy of the document does not have this `kid`, read the document again. Do not store one public key permanently.
+- **Other versions and keys:** A later release can add a further version to the header, and keys with another `kty`, `alg`, or `crv` to the document. Ignore each version and each key that you do not know, and check the signature with the ones that you know.
+- **Repeated events:** The `id` in the payload identifies the event. It is the same for each attempt and for each webhook that gets this event. Ignore an event if your endpoint already has its `id`.
 - **No rotation:** Set `Kyberware__Workers__KeyRotation__Enabled` to `false` for `kyberware-control`: in its `environment` (`docker-compose.override.yml`), or in `control.config.extra` of the Helm values. A new key that is already in the document still replaces the old one. Thus set the variable before that.
 
 **To use your own key:** Your key signs instead of the keys of Kyberware, and the rotation stops. The old key stays in the document for 7 days. If the rotation never ran, the old key leaves the document when your key starts to sign.

@@ -215,7 +215,7 @@ public sealed class WebhookDispatcher
             WebhookSignature.SignatureHeader,
             WebhookSignature.Create(body, secret, signer, now));
         request.Headers.TryAddWithoutValidation(WebhookSignature.AlgorithmHeader, WebhookSignature.AlgorithmsOf(signer));
-        request.Headers.TryAddWithoutValidation("Kyberware-Event", eventType);
+        request.Headers.TryAddWithoutValidation(WebhookSignature.EventHeader, eventType);
 
         HttpClient client = _clients.CreateClient(HttpClientName);
         client.Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds);
