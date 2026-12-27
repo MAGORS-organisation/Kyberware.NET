@@ -1,0 +1,46 @@
+# =============================================================================
+# Overlay for compare.sh, on top of deploy/docker-compose.yml. NEVER IN PRODUCTION.
+#
+# The edge node keeps its request limits, because their cost is a part of the cost of a visit. compare.mjs sends each
+# visit from a different client network (X-Forwarded-For, which the edge node trusts from its own Compose network).
+# The host ports are free ones, because two of these stacks stand side by side.
+# =============================================================================
+
+services:
+  kyberware-edge:
+    ports:
+      - "127.0.0.1::8080"
+    deploy:
+      replicas: 1
+      resources:
+        limits:
+          cpus: "2"
+          memory: 1G
+    environment:
+      # The visits come from no crawler, and a runner has no reverse DNS.
+      Kyberware__Edge__BotDetection__ReverseDnsVerify: "false"
+      # compare.mjs reads the allocated memory.
+      Kyberware__Telemetry__ExposePrometheusMetrics: "true"
+
+  # The processor limits of the Compose file would stop these two for up to 75 ms again and again. The visits would then
+  # measure the limits, which can differ between two releases, and not the edge node.
+  valkey:
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+
+  postgres:
+    deploy:
+      resources:
+        limits:
+          cpus: "2"
+
+  # Only for the seeder. compare.sh stops it before the visits.
+  kyberware-control:
+    ports:
+      - "127.0.0.1::8081"
+    deploy:
+      resources:
+        limits:
+          cpus: "2"

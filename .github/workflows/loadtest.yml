@@ -1,21 +1,39 @@
-# Load test — the k6 resolve profile against a compose stack built from this commit.
+# Load test — the redirect of this commit, before a tag. release.yml runs both jobs against the released images.
 #
-# release.yml runs the same profile as its k6 gate (the loadtest job), against the released images.
-# This workflow is the rehearsal before a tag, run by hand on the machine the release will use: both
-# images are built here from the checked-out commit, the stack starts from deploy/docker-compose.yml,
-# docker-compose.dev.yml and tests/load/compose.loadtest.yml, and tests/load/run-on-compose.sh seeds it and
-# runs tests/load/resolve.js straight against the edge. The thresholds inside resolve.js decide,
-# exactly as in the release.
+#   compare  a visit at the edge node of this commit and one at the previous release, side by side on one standard
+#            runner (tests/load/compare.sh). It finds a regression of the redirect. It runs on each pull request that
+#            changes what a visit goes through, and by hand. Do not make it a required check: GitHub waits for a
+#            required check also when the path filter below skips it.
+#   k6       the k6 resolve profile against a compose stack from the images of this commit. The stack starts from
+#            deploy/docker-compose.yml, docker-compose.dev.yml and tests/load/compose.loadtest.yml, and
+#            tests/load/run-on-compose.sh seeds it and runs tests/load/resolve.js straight against the edge. The
+#            thresholds inside resolve.js decide, exactly as in the release. By hand only, on the machine that the
+#            release will use: the runner input, else the repository variable KYBERWARE_LOADTEST_RUNNER, else a
+#            standard runner (4 vCPU). That one holds the steady scenario but cannot generate the 12 000/s spike next
+#            to the stack, so the spike is left out there.
 #
-# The machine is the runner input, else the repository variable KYBERWARE_LOADTEST_RUNNER, else a standard
-# runner (4 vCPU), which holds the steady scenario but cannot generate the 12 000/s spike next to the
-# stack. There is no pull-request trigger for that reason.
-#
-# Read-only: no registry login, no push.
+# Read-only: no registry login, no push, no secret but the token of the run, which can only read.
 
 name: Load test
 
 on:
+  pull_request:
+    paths:
+      # What the edge image is built from. tests/load/compare.test.mjs checks the projects.
+      - "src/Kyberware.Edge/**"
+      - "src/Kyberware.Persistence.Fast/**"
+      - "src/Kyberware.Domain/**"
+      - "src/Kyberware.Crypto/**"
+      - "Directory.Build.props"
+      - "Directory.Packages.props"
+      - "global.json"
+      - "deploy/docker/Dockerfile.edge"
+      # The database and the cache behind it.
+      - "src/Kyberware.Persistence/Migrations/**"
+      - "deploy/docker-compose.yml"
+      - "deploy/postgres/**"
+      - "tests/load/**"
+      - ".github/workflows/loadtest.yml"
   workflow_dispatch:
     inputs:
       runner:
@@ -28,11 +46,73 @@ permissions:
 
 concurrency:
   group: loadtest-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  compare:
+    name: Compare with the previous release
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The cache scopes are the ones the other workflows write; this one only reads them.
+      - name: Build kyberware-edge
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.edge
+          load: true
+          push: false
+          platforms: linux/amd64
+          tags: kyberware-edge:loadtest
+          cache-from: type=gha,scope=kyberware-edge
+
+      - name: Build kyberware-control
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/docker/Dockerfile.control
+          load: true
+          push: false
+          platforms: linux/amd64
+          tags: kyberware-control:loadtest
+          cache-from: type=gha,scope=kyberware-control
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Compare
+        env:
+          KYBERWARE_EDGE_IMAGE: kyberware-edge:loadtest
+          KYBERWARE_CONTROL_IMAGE: kyberware-control:loadtest
+          GH_TOKEN: ${{ github.token }} # to ask which version has a release page
+        run: |
+          status=0
+          bash tests/load/compare.sh compare-out || status=$?
+          { echo "### Comparison with the previous release"; echo; cat compare-out/compare.md 2>/dev/null || echo "No result: the comparison was not possible. The log of this job says why."; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Upload the comparison
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: compare
+          path: compare-out/
+          if-no-files-found: ignore
+          retention-days: 30
+
   k6:
     name: k6 resolve profile (compose stack on the runner)
+    if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ${{ inputs.runner || vars.KYBERWARE_LOADTEST_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 60
     env:
@@ -122,6 +202,8 @@ jobs:
           node-version: 22
 
       - name: k6 — resolve load profile
+        env:
+          KYBERWARE_LOADTEST_SPIKE: ${{ (inputs.runner || vars.KYBERWARE_LOADTEST_RUNNER) && 'on' || 'off' }}
         run: |
           rm -rf k6-out
           status=0
