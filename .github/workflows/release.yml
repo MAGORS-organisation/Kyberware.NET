@@ -961,6 +961,8 @@ jobs:
 
       # Stops the release when a package is missing, is not complete, or has another version than the tag. The checksums
       # come from the jobs sdk-web and sdk-android: nothing may change a package between their check and the signature.
+      # A further file stops it too, because the next step signs each archive of this folder. A signature is public at once
+      # and does not contain the name of the file, so it would be valid for a file of any other name.
       - name: Check the SDK packages
         env:
           WEB_SHA256: ${{ needs.sdk-web.outputs.sha256 }}
@@ -969,6 +971,9 @@ jobs:
           release="${VERSION%%+*}"
           web="assets/sdk/kyberware-web-$release.tgz"
           android="assets/sdk/kyberware-sdk-android-$release-maven.zip"
+          if [ "$(find assets/sdk -mindepth 1 | wc -l)" -ne 2 ]; then
+            echo "::error::assets/sdk must have the two packages and nothing else"; ls -lA assets/sdk; exit 1
+          fi
           printf '%s  %s\n' "$WEB_SHA256" "$web" "$ANDROID_SHA256" "$android" | sha256sum --check --strict
           python .github/scripts/sdk-package.py web "$web" --version "$release"
           python .github/scripts/sdk-package.py android "$android" --version "$release"
