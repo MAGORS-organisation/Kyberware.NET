@@ -1,0 +1,8 @@
+{
+  "base": "1.0.0-a3",
+  "reason": "Issue 59: each visit is counted in Valkey, so that all replicas together have one limit. This needs five more commands for each visit: the call of a script, and the four commands that the script runs. The call goes to Valkey together with the question for the shadow ban, so a visit needs no further round trip. It takes about 0.04 ms more.",
+  "hot": { "valkey": 5 },
+  "first": { "valkey": 5 },
+  "unknown": { "valkey": 5 },
+  "time": 0.05
+}

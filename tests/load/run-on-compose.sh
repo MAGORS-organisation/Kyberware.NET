@@ -17,7 +17,8 @@
 #   KYBERWARE_API_KEY=<owner key> bash tests/load/run-on-compose.sh [output-dir]
 #
 # Optional: KYBERWARE_CONTROL_URL (default http://127.0.0.1:8081), KYBERWARE_EDGE_PORT (8080),
-# KYBERWARE_LINK_HOST (link.kyberware.test), KYBERWARE_LOADTEST_TOTAL (10000), KYBERWARE_LOADTEST_HOT (100).
+# KYBERWARE_LINK_HOST (link.kyberware.test), KYBERWARE_LOADTEST_TOTAL (10000), KYBERWARE_LOADTEST_HOT (100),
+# KYBERWARE_LOADTEST_SPIKE (on; "off" leaves the spike out, for a machine that cannot generate it).
 # The output directory (default k6-out) receives k6-summary.json, summary.json and report.md.
 # =============================================================================
 set -euo pipefail
@@ -81,7 +82,7 @@ echo "edge serves all ${#hot[@]} hot links on $base"
 
 # 4. The profile. handleSummary writes summary.json to the working directory, hence the cd.
 k6_status=0
-(cd "$out" && k6 run -e BASE_URL="$base" --summary-export k6-summary.json "$here/resolve.js") || k6_status=$?
+(cd "$out" && k6 run -e BASE_URL="$base" -e SPIKE="${KYBERWARE_LOADTEST_SPIKE:-on}" --summary-export k6-summary.json "$here/resolve.js") || k6_status=$?
 
 # 5. What k6 cannot see, read once after the run so the scrape is not part of the measurement.
 metrics=$(curl -fsS "http://127.0.0.1:$edge_port/metrics" || true)
@@ -117,6 +118,7 @@ fi
   echo
   echo "- Target: compose stack and k6 on one machine, $(nproc) vCPU${cpu:+ ($cpu)}, one edge replica, straight to the edge without the reverse proxy"
   echo "- Edge overrides (tests/load/compose.loadtest.yml): resolve limiter off, 404 budget 100 000/s, reverse-DNS crawler verification off, Production environment, CPU limit ${KYBERWARE_LOADTEST_EDGE_CPUS:-2}, /metrics exposed"
+  [ "${KYBERWARE_LOADTEST_SPIKE:-on}" != off ] || echo "- Without the spike to 12 000 requests a second, which needs a larger machine (KYBERWARE_LOADTEST_SPIKE=off)"
   echo "- Requests sent: $requests; arrivals k6 could not start on time (generator, not the edge): $skipped"
   echo "- Cache hit rate over existing links (L1 + L2, target ≥ 95 %): $hit_rate"
   echo "- Dropped click events (target 0): $dropped"

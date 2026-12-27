@@ -273,7 +273,16 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 
 <!-- sdk-packages -->
 
-<!-- load-gate -->
+- **Comparison with the previous release:** before a release is published, the release workflow compares a
+  visit of a short link with the previous release, on one computer and at the same time. The workflow stops
+  when a visit asks Valkey or PostgreSQL more often, allocates more than 10 % more memory, or takes clearly
+  more time. It finds a visit that takes 20 % more time, and a smaller difference can pass. When the workflow
+  stops, there is no release page, no Helm chart, and no new `latest` tag of the images. A change that is
+  worth its cost is an exception: `tests/load/accepted.json` names it with its reason. The page of each
+  release has the numbers, in the section "Gates".
+  - A failed load test (k6) now also stops a pre-release. Before, the pre-release was published, and its page
+    said "FAILED": a computer of GitHub cannot generate the 12,000 requests per second of the last part of this
+    test. A pre-release is now tested without this part, and its page says so.
 
 <!-- upgrade-tests -->
 
