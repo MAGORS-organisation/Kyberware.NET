@@ -532,7 +532,8 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
     /// them come from the installation and its attribution. A conversion before the click does not count. Without a stored
     /// click, for example after a direct open, the time of the attribution replaces its time. ClickHouse has no subquery that
     /// reads a column of the outer query, so the installations are a joined table. It has one row for each installation, also
-    /// when a click is stored two times.
+    /// when a click is stored two times. A direct open has an empty click identifier here, and so has each click in the
+    /// consent mode <c>off</c>, so the join must leave out these clicks: it would have a row for each pair of them.
     /// </remarks>
     private static string BuildConversions(AnalyticsQuery query, ClickHouseParameterSet parameters)
     {
@@ -591,7 +592,7 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                        min(if(ce.click_id = '', a.matched_at, ce.occurred_at)) AS attributed_at
                 FROM attributions AS a FINAL
                 INNER JOIN installs AS ins FINAL ON ins.id = a.install_id
-                LEFT JOIN click_events AS ce ON ce.click_id = a.click_id AND ce.tenant_id = a.tenant_id
+                LEFT JOIN click_events AS ce ON ce.click_id = a.click_id AND ce.tenant_id = a.tenant_id AND ce.click_id != ''
                 WHERE {string.Join("\n  AND ", installation)}
                 GROUP BY attributed_app, attributed_install
             ) AS t ON t.attributed_app = s.app_id AND t.attributed_install = s.install_id

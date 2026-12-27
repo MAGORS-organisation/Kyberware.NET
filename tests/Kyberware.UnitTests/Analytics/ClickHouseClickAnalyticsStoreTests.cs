@@ -97,6 +97,11 @@ public sealed class ClickHouseClickAnalyticsStoreTests
             Assert.Contains("lower(ins.platform) = {platform:String}", conversions, StringComparison.Ordinal);
             Assert.DoesNotContain("s.link_id", statement, StringComparison.Ordinal);
 
+            // A direct open has an empty click identifier here, and so has each click in the consent mode "off". Without this
+            // condition, the join has a row for each pair of them.
+            Assert.Contains("LEFT JOIN click_events AS ce ON ce.click_id = a.click_id", conversions, StringComparison.Ordinal);
+            Assert.Contains(" AND ce.click_id != ''\n", conversions, StringComparison.Ordinal);
+
             foreach (string alias in new[] { "a", "ins", "s" })
             {
                 Assert.Contains($" {alias}.tenant_id = toUUID({{tenantId:String}})", conversions, StringComparison.Ordinal);
