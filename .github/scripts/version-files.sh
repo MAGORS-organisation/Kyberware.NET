@@ -14,10 +14,9 @@
 # refused, because nobody can rename a published version.
 #
 # The files are of two kinds. The ones that say what this tree builds (Directory.Build.props, the image
-# labels, the SDK sources, the READMEs of the SDKs built from the tree) carry the in-progress version. The ones
-# that say what to download (compose, Helm, the install snippets, the documents that name the release) carry the
-# release, because nothing is ever published under a -dev version. For the same reason a -dev version is refused as
-# <release>.
+# labels, the SDK sources) carry the in-progress version. The ones that say what to download (compose, Helm, the
+# install snippets, the READMEs of the SDKs, the documents that name the release) carry the release, because nothing is
+# ever published under a -dev version. For the same reason a -dev version is refused as <release>.
 #
 # release.yml runs it on a tag ("Version files pin this release"), ci.yml on every pull request and push
 # ("Version files agree", with the version of Directory.Build.props). It prints one
@@ -144,14 +143,30 @@ line deploy/helm/kyberware/Chart.yaml "appVersion: \"$release\""
 
 pins deploy/helm/kyberware/values-production.yaml 'tag: "…"' 'tag:[[:space:]]*"' '[^"]*' '"'
 
-# ---- the iOS SDK, which Swift Package Manager fetches by its tag ---------------------------------------------------
-pins sdk/ios/README.md 'Version `…`' 'Version[[:space:]]+`' '[^`]*' '`'
+# ---- the SDKs: files of the GitHub release, and the tag that Swift Package Manager fetches -------------------------
+# The stage in words, for the guides and for the notice of README.md. A stable release has none.
+stage='' notice=''
+case $release in
+  *-a*) stage=', an alpha' notice=Alpha ;;
+  *-b*) stage=', a beta' notice=Beta ;;
+  *-RC*) stage=', an RC' notice=RC ;;
+esac
+for file in sdk/web/README.md sdk/android/README.md sdk/ios/README.md; do
+  pins "$file" "Version \`…\`$stage." 'Version[[:space:]]+`' '[^`]*' "\`$stage[.]"
+done
+for file in sdk/web/README.md sdk/android/README.md; do
+  pins "$file" '/releases/download/v<version>/' '/releases/download/v' '[0-9A-Za-z.+-]*' '/'
+done
+pins sdk/web/README.md 'kyberware-web-….tgz' 'kyberware-web-' '[0-9A-Za-z.+-]*' '[.]tgz'
+pins sdk/web/README.md '@kyberware/web@<version>' '@kyberware/web@' '[0-9][0-9A-Za-z.+-]*' '' optional
+pins sdk/android/README.md 'kyberware-sdk-android-…-maven.zip' 'kyberware-sdk-android-' '[0-9A-Za-z.+-]*' '-maven[.]zip'
+pins sdk/android/README.md 'net.kyberware:kyberware-sdk:…' 'net[.]kyberware:kyberware-sdk:' '[0-9A-Za-z.+-]*' ''
 pins sdk/ios/README.md 'exact: "…"' 'exact:[[:space:]]*"' '[^"]*' '"'
 
 # ---- documentation -------------------------------------------------------------------------------------------------
 if [[ $release == *-* ]]; then
   # A stable release has neither text. The notice is at the top: "> **NOTICE — Alpha Release (`1.0.0-a1`):**".
-  pins README.md 'NOTICE — … Release (`…`)' '^> [*][*]NOTICE [^:`]*Release[^:`]*[(]`' '[^`]*' '`[)]'
+  pins README.md "NOTICE — $notice Release (\`…\`)" "^> [*][*]NOTICE [^:\`]*$notice Release[^:\`]*[(]\`" '[^`]*' '`[)]'
   pins SECURITY.md 'pre-release phase (`…`)' 'pre-release phase [(]`' '[^`]*' '`[)]'
 fi
 pins README.md 'charts/kyberware --version …' 'charts/kyberware[[:space:]]+--version[[:space:]]+' '[0-9A-Za-z.+-]*' ''
@@ -215,12 +230,6 @@ line sdk/web/src/index.ts "export const VERSION = '$source';"
 line sdk/android/gradle.properties "kyberware.sdk.version=$source"
 pins sdk/ios/Sources/KyberwareSDK/Kyberware.swift 'public static let version = "…"' \
   'public[[:space:]]+static[[:space:]]+let[[:space:]]+version[[:space:]]*=[[:space:]]*"' '[^"]*' '"'
-for file in sdk/web/README.md sdk/android/README.md; do
-  pins "$file" 'Version `…`' 'Version[[:space:]]+`' '[^`]*' '`'
-done
-pins sdk/web/README.md 'kyberware-web-….tgz' 'kyberware-web-' '[0-9A-Za-z.+-]*' '[.]tgz'
-pins sdk/android/README.md '-Pkyberware.sdk.version=…' '-Pkyberware[.]sdk[.]version=' '[0-9A-Za-z.+-]*' ''
-pins sdk/android/README.md 'net.kyberware:kyberware-sdk:…' 'net[.]kyberware:kyberware-sdk:' '[0-9A-Za-z.+-]*' ''
 
 if [ "$failed" -eq 0 ]; then
   if [ "$source" = "$release" ]; then
