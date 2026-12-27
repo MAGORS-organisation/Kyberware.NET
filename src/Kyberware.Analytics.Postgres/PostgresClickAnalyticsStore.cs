@@ -645,10 +645,17 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
 
     /// <summary>The conversions of a query, as events.</summary>
     /// <remarks>
+    /// <para>
     /// An app knows neither the short link nor the click, so an SDK event names none of them. Both come from the
     /// installation and its attribution, as in a breakdown. An installation can be older than the click, and what it reported
     /// before the click is no result of it. A direct open has no click, and retention can have dropped the click: the time of
     /// the attribution then replaces its time. The platform is the one of the installation, as in the rollups.
+    /// </para>
+    /// <para>
+    /// A click is older than its attribution, so a conversion after the attribution counts without a look at the click. Only
+    /// for the few other ones, the statement looks for the click, in the partitions up to the day of the conversion. A join
+    /// with <c>click_events</c> would read the clicks of all days for each report, also for the report of one day.
+    /// </para>
     /// </remarks>
     private static string RawConversionFilter(
         AnalyticsQuery query,
@@ -673,10 +680,10 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
 
         if (query.LinkId is not null || query.CampaignId is not null)
         {
-            attribution =
-                "JOIN attributions AS att ON att.install_id = ins.id AND att.tenant_id = @tenantId "
-                + "LEFT JOIN click_events AS ce ON ce.click_id = att.click_id AND ce.tenant_id = @tenantId ";
-            installation.Add($"{alias}.occurred_at >= coalesce(ce.occurred_at, att.matched_at)");
+            attribution = "JOIN attributions AS att ON att.install_id = ins.id AND att.tenant_id = @tenantId ";
+            installation.Add(
+                $"({alias}.occurred_at >= att.matched_at OR EXISTS (SELECT 1 FROM click_events AS ce "
+                + $"WHERE ce.tenant_id = @tenantId AND ce.click_id = att.click_id AND ce.occurred_at <= {alias}.occurred_at))");
         }
 
         if (query.LinkId is { } linkId)
