@@ -42,7 +42,7 @@ public sealed record TenantResponse
 /// <summary>Body of <c>POST /api/v1/api-keys</c>.</summary>
 public sealed record CreateApiKeyRequest
 {
-    /// <summary>Human readable name, so a key can be identified without revealing it.</summary>
+    /// <summary>Display name: 1 to 200 characters, without control characters. It identifies the key without its secret.</summary>
     public required string Name { get; init; }
 
     /// <summary>Role: <c>owner</c>, <c>admin</c>, <c>editor</c> or <c>viewer</c>.</summary>

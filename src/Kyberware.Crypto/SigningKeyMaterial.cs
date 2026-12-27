@@ -1,8 +1,8 @@
 namespace Kyberware.Crypto;
 
 /// <summary>
-/// One key in the ring, with everything needed to sign with it, verify against it and publish it.
-/// Mirrors the <c>signing_keys</c> row shape.
+/// One signing key, with everything needed to sign with it, verify against it and publish it: a token key of the
+/// <see cref="KeyRing"/>, or a webhook key. Mirrors the <c>signing_keys</c> row shape.
 /// </summary>
 /// <remarks>
 /// A class rather than a record: the key material is held in arrays, and record value equality
@@ -25,10 +25,7 @@ public sealed class SigningKeyMaterial
     /// </summary>
     public required byte[] PublicKey { get; init; }
 
-    /// <summary>
-    /// Private key material, or empty on an instance that only verifies. The edge resolver
-    /// verifies and never signs, so it never needs this.
-    /// </summary>
+    /// <summary>Private key material, or empty for a key that only verifies.</summary>
     public byte[] PrivateKey { get; init; } = [];
 
     /// <summary>Purpose, one of the constants on <see cref="SigningKeyPurposes"/>.</summary>

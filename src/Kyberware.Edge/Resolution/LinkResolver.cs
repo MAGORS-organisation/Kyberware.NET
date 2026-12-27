@@ -213,7 +213,7 @@ public sealed class LinkResolver
 
         // The only short circuit in the pipeline, and a deliberate one: a shadow banned prefix is
         // answered without a cache read or a query, and sees the same document as every other miss.
-        if (await _guard.IsShadowBannedAsync(networkKey, cancellationToken))
+        if (await _guard.IsShadowBannedAsync(context, networkKey, cancellationToken))
         {
             EdgeLog.NotServed(_logger, host, NotFoundReasons.ShadowBanned);
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
@@ -352,7 +352,7 @@ public sealed class LinkResolver
             return InterstitialResults.NotFound();
         }
 
-        if (await _guard.IsShadowBannedAsync(networkKey, cancellationToken))
+        if (await _guard.IsShadowBannedAsync(context, networkKey, cancellationToken))
         {
             EdgeLog.NotServed(_logger, host, NotFoundReasons.ShadowBanned);
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);

@@ -19,7 +19,7 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record LinkTemplateRequest
 {
-    /// <summary>Template name, unique within the tenant by convention rather than by constraint.</summary>
+    /// <summary>Display name: 1 to 200 characters, without control characters. Two templates can have the same name.</summary>
     public required string Name { get; init; }
 
     /// <summary>UTM parameters copied into links created from this template.</summary>

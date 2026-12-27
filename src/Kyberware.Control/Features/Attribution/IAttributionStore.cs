@@ -12,7 +12,8 @@ namespace Kyberware.Control.Features.Attribution;
 /// <param name="TenantId">Owning tenant. Compared before anything is returned, so a click that
 /// belongs to another tenant becomes "no match" rather than a leak.</param>
 /// <param name="DeeplinkPath">Path the application should open.</param>
-/// <param name="Campaign">Campaign name, when the link belongs to one.</param>
+/// <param name="Campaign">Campaign name, when the link belongs to one and <see cref="IAttributionStore.FindLinkAsync"/>
+/// read it.</param>
 /// <param name="Title">Human readable link title.</param>
 /// <param name="Parameters">Parameters handed to the application, typically the UTM set.</param>
 /// <param name="RoutingRules">The link's rule set, evaluated for device targeting.</param>
@@ -21,6 +22,8 @@ namespace Kyberware.Control.Features.Attribution;
 /// not hand an installed application a destination either.</param>
 /// <param name="DomainConsentMode">Optional per-domain consent mode override, which can only
 /// tighten the tenant mode.</param>
+/// <param name="CampaignId">The campaign, when the link belongs to one and
+/// <see cref="IAttributionStore.FindLinkByHostAndSlugAsync"/> read it.</param>
 public sealed record AttributedLink(
     long Id,
     Guid TenantId,
@@ -30,7 +33,13 @@ public sealed record AttributedLink(
     IReadOnlyDictionary<string, string> Parameters,
     IReadOnlyList<RoutingRule>? RoutingRules = null,
     bool IsServable = true,
-    ConsentMode? DomainConsentMode = null);
+    ConsentMode? DomainConsentMode = null,
+    Guid? CampaignId = null);
+
+/// <summary>A custom domain of the tenant, reduced to what decides about an SDK call.</summary>
+/// <param name="ConsentMode">The consent mode override of the domain, if it has one.</param>
+/// <param name="IsActive">Whether the domain serves its links.</param>
+public sealed record OwnDomain(ConsentMode? ConsentMode, bool IsActive);
 
 /// <summary>
 /// Outcome of one attribution decision: what was stored, and what became of the claim code it was
@@ -219,11 +228,28 @@ public interface IAttributionStore
     /// tenant has one. An unreadable override counts as <see cref="ConsentMode.Off"/>.</returns>
     Task<ConsentMode?> GetStrictestDomainConsentModeAsync(Guid tenantId, CancellationToken cancellationToken);
 
+    /// <summary>Finds a domain of the tenant by the host of a reported URL, also when it is switched off.</summary>
+    /// <param name="tenantId">The tenant of the SDK key.</param>
+    /// <param name="host">Normalized host.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The domain, or <see langword="null"/> when the tenant has no domain with this host.</returns>
+    Task<OwnDomain?> FindDomainAsync(Guid tenantId, string host, CancellationToken cancellationToken);
+
     /// <summary>Resolves the URL reported by a <c>link_open</c> event to one of this tenant's links.</summary>
     /// <param name="host">Normalized host.</param>
     /// <param name="slug">Normalized slug.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The link, or <see langword="null"/> when the URL is not ours or belongs to another
     /// tenant.</returns>
+    /// <remarks>
+    /// The link has no name of its campaign. The name is one more query for some slugs, and the time of an answer must not
+    /// tell which slugs exist.
+    /// </remarks>
     Task<AttributedLink?> FindLinkByHostAndSlugAsync(string host, string slug, CancellationToken cancellationToken);
+
+    /// <summary>Reads the name of a campaign, for an answer that has it.</summary>
+    /// <param name="campaignId">The campaign of the link.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The name, or <see langword="null"/> when the campaign does not exist in this tenant.</returns>
+    Task<string?> FindCampaignNameAsync(Guid campaignId, CancellationToken cancellationToken);
 }

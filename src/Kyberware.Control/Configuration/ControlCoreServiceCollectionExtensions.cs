@@ -175,6 +175,7 @@ public static class ControlCoreServiceCollectionExtensions
         // A lost PostgreSQL is a 503 with Retry-After, never a 500. Registered ahead of the
         // problem-details fallback, which handles everything this one declines.
         services.AddExceptionHandler<DependencyUnavailableExceptionHandler>();
+        services.AddExceptionHandler<UnstorableTextExceptionHandler>();
 
         services.AddProblemDetails(options => options.CustomizeProblemDetails = static context =>
         {

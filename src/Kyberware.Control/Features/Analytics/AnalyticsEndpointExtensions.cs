@@ -183,7 +183,9 @@ public static class AnalyticsEndpointExtensions
             .WithDescription(
                 "Removes attributions, installation records and SDK event rows belonging to the "
                 + "given install_id within the authenticated caller's tenant. The administrative audit "
-                + "entry records only aggregate counts and never writes the install_id.")
+                + "entry records only aggregate counts and never writes the install_id. An identifier with white space, "
+                + "a control character or a slash (%2F), and one with more than 512 characters, is refused: the SDK "
+                + "routes do not store such an installation.")
             .Produces<InstallErasureResponse>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .ProducesProblem(StatusCodes.Status401Unauthorized)

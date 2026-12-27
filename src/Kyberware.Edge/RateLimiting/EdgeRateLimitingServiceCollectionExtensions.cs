@@ -77,69 +77,12 @@ public static class EdgeRateLimitingServiceCollectionExtensions
             return services;
         }
 
-        services.AddRateLimiter(limiter =>
-        {
-            limiter.GlobalLimiter = BuildGlobalLimiter(options);
-            limiter.OnRejected = RejectAsync;
-        });
+        services.AddRateLimiter(static limiter => limiter.OnRejected = RejectAsync);
+        services.AddOptions<RateLimiterOptions>()
+            .Configure<IIpHasher, NotFoundEnumerationGuard, ValkeyRateLimitStore>((limiter, hasher, guard, valkey) =>
+                limiter.GlobalLimiter = new EdgeRequestLimiter(options, hasher, guard, valkey));
 
         return services;
-    }
-
-    /// <summary>
-    /// Builds the partitioned limiter covering the two request-shaped limits.
-    /// </summary>
-    private static PartitionedRateLimiter<HttpContext> BuildGlobalLimiter(EdgeRateLimitOptions options)
-    {
-        ResolveRateLimitOptions resolve = options.Resolve;
-        QrRateLimitOptions qr = options.Qr;
-
-        return PartitionedRateLimiter.Create<HttpContext, EdgeRateLimitPartition>(context =>
-        {
-            EdgeRateLimitKind kind = EdgeRateLimitPartitions.Classify(context.Request.Method, context.Request.Path);
-
-            switch (kind)
-            {
-                case EdgeRateLimitKind.Resolve:
-                {
-                    IIpHasher hasher = context.RequestServices.GetRequiredService<IIpHasher>();
-                    string key = EdgeRateLimitPartitions.NetworkKey(hasher, context.Connection.RemoteIpAddress);
-                    ValkeyRateLimitStore? store = context.RequestServices.GetService<ValkeyRateLimitStore>();
-
-                    return RateLimitPartition.Get(
-                        new EdgeRateLimitPartition(EdgeRateLimitKind.Resolve, key),
-                        partition => new EdgeValkeyRateLimiter(
-                            "edge:resolve:" + partition.Key,
-                            resolve.PermitsPerWindow,
-                            TimeSpan.FromSeconds(resolve.WindowSeconds),
-                            resolve.SegmentsPerWindow,
-                            store));
-                }
-
-                case EdgeRateLimitKind.Qr:
-                {
-                    string key = EdgeRateLimitPartitions.AddressKey(context.Connection.RemoteIpAddress);
-                    ValkeyRateLimitStore? store = context.RequestServices.GetService<ValkeyRateLimitStore>();
-
-                    return RateLimitPartition.Get(
-                        new EdgeRateLimitPartition(EdgeRateLimitKind.Qr, key),
-                        partition => new EdgeValkeyRateLimiter(
-                            "edge:qr:" + partition.Key,
-                            qr.PermitsPerWindow,
-                            TimeSpan.FromSeconds(qr.WindowSeconds),
-                            qr.SegmentsPerWindow,
-                            store));
-                }
-
-                case EdgeRateLimitKind.Unlimited:
-                default:
-                    // Health probes, association files and static assets. A probe a rate limiter can
-                    // answer with 429 is a probe that pulls an instance out of rotation during exactly
-                    // the traffic spike it exists to survive.
-                    return RateLimitPartition.GetNoLimiter(
-                        new EdgeRateLimitPartition(EdgeRateLimitKind.Unlimited, EdgeRateLimitPartitions.UnlimitedKey));
-            }
-        });
     }
 
     /// <summary>

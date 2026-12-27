@@ -27,6 +27,12 @@ public sealed partial class ValkeyRateLimitStore
     internal const string KeyPrefix = "kyberware:rl:";
     internal const string BanKeyPrefix = "kyberware:rl:ban:";
 
+    /// <summary>
+    /// Longest wait for one answer. The client of the control plane itself waits 5 s, so that a message to the edge nodes
+    /// arrives, and a request must not wait for that long only to be counted.
+    /// </summary>
+    private static readonly TimeSpan LongestWait = TimeSpan.FromMilliseconds(500);
+
     private static readonly TimeSpan FailureBackoff = TimeSpan.FromSeconds(5);
 
     private const string FixedWindowScript = """
@@ -48,6 +54,19 @@ public sealed partial class ValkeyRateLimitStore
         end
         local pttl = redis.call('PTTL', KEYS[1])
         return { 1, math.max(0, limit - updated), math.max(0, pttl) }
+        """;
+
+    private const string DistinctWindowScript = """
+        local limit = tonumber(ARGV[1])
+        local current = redis.call('SCARD', KEYS[1])
+        if current >= limit then
+          return { 0, 0, math.max(1000, redis.call('PTTL', KEYS[1])) }
+        end
+        if ARGV[3] ~= '' then
+          current = current + redis.call('SADD', KEYS[1], ARGV[3])
+          if redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
+        end
+        return { 1, limit - current, 0 }
         """;
 
     private const string SlidingWindowScript = """
@@ -178,6 +197,30 @@ public sealed partial class ValkeyRateLimitStore
             cancellationToken);
     }
 
+    /// <summary>
+    /// Attempts to count a value in a distributed fixed window that counts each value once. Without a value, it only asks
+    /// whether the window has room.
+    /// </summary>
+    public ValueTask<ValkeyRateLimitDecision?> TryAcquireDistinctAsync(
+        string partitionKey,
+        int permitLimit,
+        TimeSpan window,
+        string? value,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(partitionKey);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(permitLimit);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(window, TimeSpan.Zero);
+
+        long windowMs = Math.Max(1, (long)Math.Ceiling(window.TotalMilliseconds));
+
+        return EvaluateScriptAsync(
+            DistinctWindowScript,
+            KeyPrefix + partitionKey,
+            [permitLimit, windowMs, value ?? string.Empty],
+            cancellationToken);
+    }
+
     /// <summary>Reads the current integer counter of a fixed-window key without consuming a permit.</summary>
     public async ValueTask<long?> GetCounterAsync(
         string partitionKey,
@@ -198,7 +241,7 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            RedisValue value = await db.StringGetAsync(KeyPrefix + partitionKey).ConfigureAwait(false);
+            RedisValue value = await db.StringGetAsync(KeyPrefix + partitionKey).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
 
             if (value.IsNullOrEmpty)
             {
@@ -279,7 +322,7 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            RedisValue value = await db.StringGetAsync(BanKeyPrefix + partitionKey).ConfigureAwait(false);
+            RedisValue value = await db.StringGetAsync(BanKeyPrefix + partitionKey).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
             return !value.IsNull;
         }
         catch (Exception ex)
@@ -305,7 +348,7 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            _ = await db.StringSetAsync(BanKeyPrefix + partitionKey, "1", duration).ConfigureAwait(false);
+            _ = await db.StringSetAsync(BanKeyPrefix + partitionKey, "1", duration).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -327,7 +370,7 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            RedisResult raw = await db.ScriptEvaluateAsync(script, [fullKey], arguments).ConfigureAwait(false);
+            RedisResult raw = await db.ScriptEvaluateAsync(script, [fullKey], arguments).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
             return ParseDecision(raw);
         }
         catch (Exception ex)
@@ -371,9 +414,15 @@ public sealed partial class ValkeyRateLimitStore
     /// </remarks>
     private void TripBackoff(Exception ex)
     {
-        long nextAttempt = _timeProvider.GetUtcNow().Add(FailureBackoff).UtcTicks;
-        Interlocked.Exchange(ref _backoffUntilTicks, nextAttempt);
-        ValkeyFallbackActive(_logger, ex);
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        long before = Interlocked.Exchange(ref _backoffUntilTicks, now.Add(FailureBackoff).UtcTicks);
+
+        // When Valkey hangs, all requests of half a second fail together, and a visit asks two questions. One line is
+        // enough for them.
+        if (before <= now.UtcTicks)
+        {
+            ValkeyFallbackActive(_logger, ex);
+        }
     }
 
     [LoggerMessage(

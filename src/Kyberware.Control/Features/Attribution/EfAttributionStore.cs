@@ -391,6 +391,20 @@ public sealed partial class EfAttributionStore : IAttributionStore
     }
 
     /// <inheritdoc />
+    public async Task<OwnDomain?> FindDomainAsync(Guid tenantId, string host, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+
+        var row = await _db.Domains
+            .AsNoTracking()
+            .Where(d => d.TenantId == tenantId && d.Host == host)
+            .Select(d => new { d.ConsentModeOverride, d.IsActive })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        return row is null ? null : new OwnDomain(ParseNullableConsentMode(row.ConsentModeOverride), row.IsActive);
+    }
+
+    /// <inheritdoc />
     public async Task<AttributedLink?> FindLinkByHostAndSlugAsync(string host, string slug, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
@@ -398,30 +412,28 @@ public sealed partial class EfAttributionStore : IAttributionStore
 
         LinkSnapshot? snapshot = await _links.FindAsync(host, slug, cancellationToken);
 
-        if (snapshot is null)
-        {
-            return null;
-        }
-
-        string? campaign = snapshot.CampaignId is { } campaignId
-            ? await _db.Campaigns
-                .AsNoTracking()
-                .Where(c => c.Id == campaignId)
-                .Select(c => c.Name)
-                .FirstOrDefaultAsync(cancellationToken)
-            : null;
-
-        return new AttributedLink(
-            snapshot.Id,
-            snapshot.TenantId,
-            snapshot.DeeplinkPath,
-            campaign,
-            snapshot.Title,
-            snapshot.Utm,
-            snapshot.RoutingRules,
-            snapshot.IsServable(DateTimeOffset.UtcNow),
-            snapshot.DomainConsentMode);
+        return snapshot is null
+            ? null
+            : new AttributedLink(
+                snapshot.Id,
+                snapshot.TenantId,
+                snapshot.DeeplinkPath,
+                Campaign: null,
+                snapshot.Title,
+                snapshot.Utm,
+                snapshot.RoutingRules,
+                snapshot.IsServable(DateTimeOffset.UtcNow),
+                snapshot.DomainConsentMode,
+                snapshot.CampaignId);
     }
+
+    /// <inheritdoc />
+    public Task<string?> FindCampaignNameAsync(Guid campaignId, CancellationToken cancellationToken) =>
+        _db.Campaigns
+            .AsNoTracking()
+            .Where(c => c.Id == campaignId)
+            .Select(c => c.Name)
+            .FirstOrDefaultAsync(cancellationToken);
 
     private static Kyberware.Domain.Routing.RoutingRule[] ReadRoutingRules(string? json)
     {

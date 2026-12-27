@@ -15,13 +15,6 @@ namespace Kyberware.Control.Features.Tenants;
 /// </summary>
 public static class ManageTenants
 {
-    /// <summary>Longest tenant name accepted.</summary>
-    private const int MaxNameLength = 200;
-
-    /// <summary>The message for a display name that cannot be stored (<see cref="IsUsableName"/>).</summary>
-    private static readonly string NameRule = string.Create(
-        CultureInfo.InvariantCulture, $"A display name has 1 to {MaxNameLength} characters and no control characters.");
-
     /// <summary>Whether a tenant is the one whose owners administer the instance.</summary>
     private static bool IsOperatorTenant(HttpContext http, Guid id) =>
         http.RequestServices.GetRequiredService<KyberwareInstanceOperator>().IsOperator(id);
@@ -237,11 +230,9 @@ public static class ManageTenants
             ];
         }
 
-        string name = request.Name?.Trim() ?? string.Empty;
-
-        if (!IsUsableName(name))
+        if (!DisplayName.TryRead(request.Name, out string name))
         {
-            errors["name"] = [NameRule];
+            errors["name"] = [DisplayName.Rule];
         }
 
         string configuredDefault = privacyOptions.Value.ConsentMode;
@@ -372,7 +363,7 @@ public static class ManageTenants
         // tenant must not work in the meantime.
         if (change.Status is not null)
         {
-            await credentialCache.InvalidateTenantAsync(tenant.Id, CancellationToken.None);
+            await credentialCache.InvalidateTenantAsync(tenant.Id);
         }
 
         await DropCachesAsync(tenant.Id, change, tenants, cache);
@@ -431,7 +422,7 @@ public static class ManageTenants
         TenantChange deletion = new(Name: null, ConsentMode: null, TenantStatuses.Deleted);
 
         // As for a suspension. A repeated call does not find the tenant anymore, so it could not do this later.
-        await credentialCache.InvalidateTenantAsync(id, CancellationToken.None);
+        await credentialCache.InvalidateTenantAsync(id);
         await DropCachesAsync(id, deletion, tenants, cache);
 
         return TypedResults.NoContent();
@@ -453,11 +444,9 @@ public static class ManageTenants
     {
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
-        name = name?.Trim();
-
-        if (name is not null && !IsUsableName(name))
+        if (name is not null && !DisplayName.TryRead(name, out name))
         {
-            errors["name"] = [NameRule];
+            errors["name"] = [DisplayName.Rule];
         }
 
         if (consentMode is not null)
@@ -493,13 +482,6 @@ public static class ManageTenants
 
         return failure is null;
     }
-
-    /// <summary>Whether a display name can be stored.</summary>
-    /// <param name="name">The trimmed name.</param>
-    /// <returns><see langword="true"/> for 1 to <see cref="MaxNameLength"/> characters without a control character.</returns>
-    /// <remarks>PostgreSQL cannot store U+0000, and no other control character belongs in a name either.</remarks>
-    private static bool IsUsableName(string name) =>
-        name.Length is > 0 and <= MaxNameLength && !name.Any(char.IsControl);
 
     /// <summary>Stores a change of a tenant together with its audit entry.</summary>
     /// <param name="change">The values to store.</param>

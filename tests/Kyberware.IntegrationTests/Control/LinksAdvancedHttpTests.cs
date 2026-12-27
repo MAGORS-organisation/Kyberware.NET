@@ -72,6 +72,43 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         }
     }
 
+    /// <summary>
+    /// PostgreSQL cannot store U+0000, in a text or in a JSON document. It refuses these rows, and not the batch.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Bulk_ARowWithTheCharacterZero_FailsAlone()
+    {
+        Fixture fixture = await SeedAsync("bulk-zero");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string batch = string.Join(
+            "\n",
+            Row("first", fixture.DomainId, null),
+            Row("text", fixture.DomainId, "\"title\": \"a\\u0000b\""),
+            Row("json", fixture.DomainId, "\"utm\": {\"source\": \"a\\u0000b\"}"),
+            Row("last", fixture.DomainId, null));
+
+        using HttpResponseMessage response = await PostBatchAsync(fixture.Key, client, batch, idempotencyKey: null);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        IReadOnlyList<JsonDocument> lines = await LinesOf(response);
+        Assert.Equal([true, false, false, true], lines.Select(static line => line.RootElement.GetProperty("ok").GetBoolean()));
+
+        foreach (JsonDocument refused in lines.Skip(1).Take(2))
+        {
+            Assert.Equal(ProblemCodes.ValidationFailed, refused.RootElement.GetProperty("error").GetString());
+            Assert.Contains("U+0000", refused.RootElement.GetProperty("detail").GetString(), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(
+            2L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE tenant_id = $1", [fixture.TenantId], Ct));
+
+        foreach (JsonDocument line in lines)
+        {
+            line.Dispose();
+        }
+    }
+
     [RequiresDockerFact]
     public async Task Bulk_WithAnIdempotencyKey_ReplaysTheSummaryInsteadOfImportingTwice()
     {

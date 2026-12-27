@@ -232,6 +232,62 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
         Assert.Contains("Too many requests.", problemText, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Routing ignores a slash at the end of the path. A limit that does not know this path would permit any number of
+    /// consent forms.
+    /// </summary>
+    [Theory]
+    [InlineData("/_dl/consent")]
+    [InlineData("/_dl/consent/")]
+    public async Task ConsentForm_HasTheRequestLimit_AlsoWithASlashAtTheEnd(string path)
+    {
+        _edge.Overrides["Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow"] = "3";
+        _edge.Overrides["Kyberware:RateLimits:Edge:Resolve:SegmentsPerWindow"] = "1";
+
+        using HttpClient client = _edge.CreateClientFrom("203.0.113.79");
+        List<HttpStatusCode> answers = [];
+
+        for (int i = 0; i < 5; i++)
+        {
+            using FormUrlEncodedContent form = new([]);
+            using HttpResponseMessage response = await client.PostAsync(
+                new Uri(path, UriKind.Relative), form, TestContext.Current.CancellationToken);
+            answers.Add(response.StatusCode);
+        }
+
+        Assert.Equal(
+            [
+                HttpStatusCode.NotFound, HttpStatusCode.NotFound, HttpStatusCode.NotFound,
+                HttpStatusCode.TooManyRequests, HttpStatusCode.TooManyRequests,
+            ],
+            answers);
+    }
+
+    /// <summary>
+    /// The handler removes white space around the slug, so each of these paths names the same code. The request limiter
+    /// knows no slug with more than 64 characters, so such a path must not reach the handler.
+    /// </summary>
+    [Theory]
+    [InlineData(0, 3)]
+    [InlineData(20, 3)]
+    [InlineData(60, 0)]
+    public async Task QrCode_HasTheRequestLimit_AlsoWithWhiteSpaceBeforeTheSlug(int spaces, int codes)
+    {
+        _edge.Overrides["Kyberware:RateLimits:Edge:Qr:PermitsPerWindow"] = "3";
+        _edge.Overrides["Kyberware:RateLimits:Edge:Qr:SegmentsPerWindow"] = "1";
+
+        using HttpClient client = _edge.CreateClientFrom("203.0.113.80");
+        string path = string.Concat("/", string.Concat(Enumerable.Repeat("%20", spaces)), Slug, "/qr");
+        List<HttpStatusCode> answers = [];
+
+        for (int i = 0; i < 5; i++)
+        {
+            answers.Add(await StatusOfAsync(client, path));
+        }
+
+        Assert.Equal(codes, answers.Count(static answer => answer == HttpStatusCode.OK));
+    }
+
     private static async Task<(string Page, string Language)> PageOfAsync(HttpClient client, string path)
     {
         using HttpResponseMessage response = await client.GetAsync(
