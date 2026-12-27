@@ -95,7 +95,7 @@ public sealed partial class PostgresLeaderLock
 
             return true;
         }
-        catch (NpgsqlException)
+        catch (Exception exception) when (IsUnavailable(exception))
         {
             return false;
         }
@@ -151,7 +151,7 @@ public sealed partial class PostgresLeaderLock
 
             return lease;
         }
-        catch (NpgsqlException exception)
+        catch (Exception exception) when (IsUnavailable(exception))
         {
             // Not the leader. A database that cannot be reached is exactly the situation in which
             // running the job anyway would be wrong, so the failure is counted and the pass skipped.
@@ -171,6 +171,13 @@ public sealed partial class PostgresLeaderLock
             }
         }
     }
+
+    /// <summary>Whether PostgreSQL did not answer, or refused.</summary>
+    /// <remarks>
+    /// While the first connection of a pool reads the types of the database, Npgsql lets the other ones wait. When their time
+    /// is over, they end with a plain <see cref="TimeoutException"/>. Out of a worker, it would stop the host.
+    /// </remarks>
+    private static bool IsUnavailable(Exception exception) => exception is NpgsqlException or TimeoutException;
 
     [LoggerMessage(
         EventId = 5601,
