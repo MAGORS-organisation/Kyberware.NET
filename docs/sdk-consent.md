@@ -14,7 +14,8 @@ are the same for the Web SDK, the Android SDK, and the iOS SDK. Section 4 gives 
 
 Both are `false` until you give the decision of the user to the SDK, with `setConsent()` or in the configuration. The
 SDK never asks the user. It stores the decision from `setConsent()`. After a restart, this decision is in force again,
-and it wins over the configuration.
+and it wins over the configuration. iOS can start an app before the first unlock of the device, when nobody can read
+this decision. The iOS SDK then permits nothing until the unlock.
 
 If the SDK cannot store a withdrawal, for example because the storage of the device is full, it deletes the decision
 that it stored before. The next start then uses the configuration. Thus set a consent in the configuration only when
@@ -37,8 +38,9 @@ After a withdrawal, the SDK works as for a user that never agreed.
    you give the decision only in the configuration.
 6. **Consent given later, or again:** an answer from a time without the consent does not count anymore. Thus the next
    `resolve()` asks the server, and the SDK stores the new answer. The server keeps a match until you erase it, so an
-   app gets the same match one more time after a withdrawal and a new consent. If your app must not act two times on
-   one match, keep a note of your own. It needs no click identifier, so it can stay after a withdrawal.
+   app gets the same match one more time after a withdrawal and a new consent. A page does not (section 4). If your app
+   must not act two times on one match, keep a note of your own. It needs no click identifier, so it can stay after a
+   withdrawal.
 
 `resolveLink()` in the Android SDK and the iOS SDK is not part of these rules. It asks the server which screen a short
 link opens, and sends the installation ID. The SDK and the server do not store the answer.
@@ -51,8 +53,9 @@ link opens, and sends the installation ID. The SDK and the server do not store t
 8. **Independence:** the withdrawal of one consent does not delete the data of the other one.
 
 - The SDK of an app sends the event `first_open` one time for each installation. If a withdrawal deletes this event,
-  the SDK does not send it later. The SDK can send it a second time only after a withdrawal that it could not store
-  (section 1).
+  the SDK does not send it later. The SDK can send it a second time when it could not store that it did this. This is
+  possible when the storage of the device is full, or when the process ends at this moment. The iOS SDK can also send it
+  two times when your app calls `configure(_:)` again while the first request runs.
 - An app can switch rule 7 off: `requireAnalyticsConsentForEvents(false)` in the Android SDK, and
   `gateEventsOnAnalyticsConsent: false` in the iOS SDK. Do this only if you do not need the consent for your events.
 
@@ -61,10 +64,11 @@ link opens, and sends the installation ID. The SDK and the server do not store t
 | Subject | Web SDK | Android SDK and iOS SDK |
 | :--- | :--- | :--- |
 | Installation ID | It exists only with the attribution consent. A withdrawal deletes it, and the next consent makes a new one. With the analytics consent alone, the events have a temporary ID that the SDK does not store. If the visitor gives the attribution consent on the same page, this ID becomes the installation ID. | The SDK creates it at its first start, whatever the consent is. A withdrawal does not change it. |
+| Match after a withdrawal and a new consent | A click counts for one installation only, and the page has a new installation ID. Thus `resolve()` does not give the match of this click again. | `resolve()` gives the same match one more time. |
 | `resolve()` without the attribution consent | It sends no request. | It sends the installation ID, the platform, the versions of the app and of the system, and the decision, usually once in 30 days. |
 | `link_open` | Rule 7 applies to it. | Rule 7 does not apply to it, because it measures your own short link and not the user. The SDK also sends it without the analytics consent. |
-| Several pages | A tab that is already open uses the decision of a different tab only from its next page load. A page that the browser shows again from its back/forward cache uses the stored decision at once. | Not applicable. |
-| Deletion of everything | Withdraw both consents. Only the decision and the note that the user closed the smart banner stay, without an identifier. | Call `Kyberware.deleteLocalData()`. It stops the SDK, and deletes the installation ID, the decision, and all other data of the SDK on the device. |
+| Several pages or processes | The SDK reads the stored decision before each use. Thus an open tab, and a page that the browser shows again from its back/forward cache, use the decision of a different page from their next call on. They then also delete their own copy of the answer of `resolve()`. This is true only for a decision from `setConsent()`. If you give the decision only in the configuration, load the page again when the event `pageshow` has `persisted: true`. | Each process has its own copy of the decision, and does not see a withdrawal in a different process. If your Android app has more than one process, start the SDK only in the main process. If an app extension of your iOS app uses the SDK, give it its own `storageNamespace`, and pass each decision to both. |
+| Deletion of everything | Withdraw both consents. Only the decision and the note that the user closed the smart banner stay, without an identifier. | Call `Kyberware.deleteLocalData()`. It stops the SDK, and deletes the installation ID, the decision, and all other data of the SDK on the device. After it, the SDK drops each event. The guides say what the other calls do. |
 
 If you need a consent for the installation ID, start the Android SDK or the iOS SDK only after the user agrees. When
 the user withdraws this consent, call `deleteLocalData()`, and do not start the SDK again.
