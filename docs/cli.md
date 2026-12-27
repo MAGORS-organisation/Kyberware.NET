@@ -579,8 +579,8 @@ kyberware links delete autumn
   that reads a long list comes to the rate limit of the server, it waits for up to one minute and then continues. If it
   must wait for more than 30 seconds before the first page, it ends with exit code 1.
 - `links versions` shows the newest 50 versions of a link. `--limit` shows up to 500, and `--version <n>` shows one
-  version in full, however old it is. When the server cannot read a stored version, the command warns you and shows only
-  who changed it and when.
+  version in full, however old it is. When the server cannot read one of the values of a stored version, the command warns
+  you and shows only who changed it and when.
 - `links edit` with an empty value removes it, for example `--expires-at ""`, `--starts-at ""`, or `--template ""`.
 - Times without an offset, such as `2026-12-31T23:59`, are local time.
 - `links archive <link>` switches a link off; its slug stays reserved and its history readable.
