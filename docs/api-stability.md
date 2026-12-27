@@ -158,10 +158,9 @@ An answer must have each member that a request can set. Now, `play_signing_finge
 - When the control plane refuses a value that is not valid, the status is `400`. Only a target URL that is not safe and a
   short link that is too large give `422`. In a bulk import, the row has the error.
 - An identifier in a body that names no object of the tenant is a value that is not valid, for example `domain_id` or
-  `campaign_id` of a short link. The answer is the same for an object of a different tenant. Only
-  `POST /api/v1/claim-codes` gives `404`, because the click is the resource that this route exchanges.
+  `campaign_id` of a short link, or an item of `domain_ids` of an application. The answer is the same for an object of a
+  different tenant. Only `POST /api/v1/claim-codes` gives `404`, because the click is the resource that this route
+  exchanges.
 - No setting changes the limits of a list or of a report, because each client must know them.
-- `domain_ids` of an application ignores a domain that is not in the tenant. The answer has only the stored domains, so
-  compare it with your request. A list with only such domains removes all domains of the application.
 - The edge node reads `KYBERWARE_EDGE_SECRET` from the key `Kyberware:Crypto:MasterSecret`. Docker Compose and Helm set
   this key.

@@ -264,12 +264,10 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
     }
 
     [RequiresDockerFact]
-    public async Task Patch_ReplacesThePairingsAndTheOptionalFields_IgnoringAnotherTenantsDomain()
+    public async Task Patch_ReplacesThePairingsAndTheOptionalFields()
     {
         Fixture fixture = await SeedAsync("apps-patch");
         Guid second = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("apps-patch-second"), cancellationToken: Ct);
-        Guid otherTenant = await TestSeed.TenantAsync(Database, "apps-patch-other", cancellationToken: Ct);
-        Guid foreignDomain = await TestSeed.DomainAsync(Database, otherTenant, TestSeed.UniqueHost("apps-patch-other"), cancellationToken: Ct);
         Guid id = await TestSeed.AppAsync(Database, fixture.TenantId, fixture.DomainId, "android", "sk.example.patch", cancellationToken: Ct);
         using HttpClient client = fixture.Host.CreateDirectClient();
 
@@ -282,7 +280,7 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
                   {
                     "custom_scheme": "PatchedApp",
                     "store_url": "https://play.google.com/store/apps/details?id=sk.example.patch",
-                    "domain_ids": ["{{second}}", "{{foreignDomain}}"]
+                    "domain_ids": ["{{second}}"]
                   }
                   """),
             Ct);
@@ -294,20 +292,61 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
         Assert.Equal(1, domains.GetArrayLength());
         Assert.Equal(second, domains[0].GetGuid());
 
-        // The original pairing was replaced, the foreign domain never attached.
+        // The original pairing was replaced.
         Assert.Equal(
             1L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM app_domains WHERE app_id = $1", [id], Ct));
-        Assert.Equal(
-            0L,
-            await Sql.ScalarAsync<long>(
-                Database.DataSource,
-                "SELECT count(*) FROM app_domains WHERE app_id = $1 AND domain_id = $2",
-                [id, foreignDomain],
-                Ct));
 
         using HttpResponseMessage unknown = await fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + Guid.NewGuid().ToString(), """{"team_id": "X"}""", Ct);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    /// <summary>
+    /// <c>1.0.0-a3</c> left such an identifier out. So a <c>PATCH</c> with only one wrong identifier removed each domain, and the
+    /// app did not open anymore. The answer is the same for a domain of another tenant, so it does not tell that this one exists.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADomainThatTheTenantDoesNotHave_IsRefusedWithItsPlace_AndNothingChanges(bool ofAnotherTenant)
+    {
+        Fixture fixture = await SeedAsync("apps-wrong-domain");
+        Guid otherTenant = await TestSeed.TenantAsync(Database, "apps-wrong-domain-other", cancellationToken: Ct);
+        Guid foreign = await TestSeed.DomainAsync(Database, otherTenant, TestSeed.UniqueHost("apps-wrong-domain-other"), cancellationToken: Ct);
+        Guid wrong = ofAnotherTenant ? foreign : Guid.NewGuid();
+        Guid id = await TestSeed.AppAsync(Database, fixture.TenantId, fixture.DomainId, "android", "sk.example.known", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach ((string ids, string errors) in ((string, string)[])
+                 [
+                     ($"\"{wrong}\"", """{"domain_ids[0]":["The domain does not exist."]}"""),
+                     ($"\"{fixture.DomainId}\", \"{wrong}\", \"{wrong}\"",
+                         """{"domain_ids[1]":["The domain does not exist."],"domain_ids[2]":["The domain does not exist."]}"""),
+                 ])
+        {
+            using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+                client, "/api/v1/apps", $$"""{"platform": "android", "bundle_id": "sk.example.new", "domain_ids": [{{ids}}]}""", Ct);
+            using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+                client, "/api/v1/apps/" + id.ToString(), $$"""{"store_id": "id1", "domain_ids": [{{ids}}]}""", Ct);
+
+            foreach (HttpResponseMessage response in (HttpResponseMessage[])[created, changed])
+            {
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+                using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+                Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+                Assert.Equal(errors, problem.RootElement.GetProperty("errors").GetRawText());
+            }
+        }
+
+        Assert.Equal(
+            ["sk.example.known " + fixture.DomainId],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                "SELECT concat_ws(' ', bundle_id, store_id, (SELECT string_agg(domain_id::text, ' ') FROM app_domains WHERE app_id = apps.id)) FROM apps",
+                cancellationToken: Ct));
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM audit_log WHERE action LIKE 'app.%'", cancellationToken: Ct));
     }
 
     [RequiresDockerFact]

@@ -5607,7 +5607,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Domains this application is associated with. An identifier that is not a domain of the tenant is ignored, and the\r\nanswer has the domains that are stored."
+            "description": "Domains this application is associated with. Each identifier must be a domain of the tenant. Otherwise the error has\r\nthe place of the identifier, for example `domain_ids[1]`."
           }
         },
         "additionalProperties": false,
@@ -8044,7 +8044,7 @@
               "type": "string",
               "format": "uuid"
             },
-            "description": "Replacement set of domains this application is associated with. An identifier that is not a domain of the tenant is\r\nignored, and the answer has the domains that are stored. Thus a list with only such identifiers removes all domains."
+            "description": "Replacement set of domains this application is associated with. Each identifier must be a domain of the tenant.\r\nOtherwise nothing changes, and the error has the place of the identifier, for example `domain_ids[1]`."
           }
         },
         "additionalProperties": false,

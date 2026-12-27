@@ -224,10 +224,10 @@ internal sealed class AppAddCommand
             DomainIds = domainIds,
         };
 
-        AppRegistration registration;
+        AppResponse app;
         try
         {
-            registration = await AppOperations.RegisterAsync(api, request, cancellationToken);
+            app = await AppOperations.RegisterAsync(api, request, cancellationToken);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 409
             && string.Equals(ex.Problem?.Type, ProblemCodes.AppTaken, StringComparison.Ordinal))
@@ -235,7 +235,6 @@ internal sealed class AppAddCommand
             throw ProblemTranslator.WithHint(ex, TakenHint(platform, bundleId));
         }
 
-        AppResponse app = registration.App;
         switch (context.Output.Format)
         {
             case OutputFormat.Csv:
@@ -249,7 +248,7 @@ internal sealed class AppAddCommand
         context.Output.Success("App registered: " + AppDisplay.Title(app) + ".");
         pairingNote?.Invoke(context.Output, AppDisplay.Reference(app, null));
         AppOperations.WritePairing(context.Output, app, hosts);
-        AppOperations.WriteProblems(context.Output, app, registration.DroppedDomainIds, null);
+        AppOperations.WriteProblems(context.Output, app, null);
         AppOperations.WriteFingerprintNote(context.Output, app);
         AppOperations.WriteNext(context.Output, app, hosts);
         return ExitCodes.Success;

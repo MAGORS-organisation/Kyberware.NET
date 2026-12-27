@@ -37,7 +37,7 @@ internal static class SetupAppStep
             changed = domain is not null && await PairAsync(wizard, domain, cancellationToken);
             foreach (AppResponse app in wizard.Apps)
             {
-                AppOperations.WriteProblems(wizard.Output, app, [], wizard.Apps);
+                AppOperations.WriteProblems(wizard.Output, app, wizard.Apps);
             }
         }
         else
@@ -175,10 +175,10 @@ internal static class SetupAppStep
         while (true)
         {
             CreateAppRequest request = await AskAppAsync(wizard, domain, cancellationToken);
-            AppRegistration registration;
+            AppResponse app;
             try
             {
-                registration = await AppOperations.RegisterAsync(wizard.Api, request, cancellationToken);
+                app = await AppOperations.RegisterAsync(wizard.Api, request, cancellationToken);
             }
             catch (KyberwareApiException ex) when (SetupWizard.IsProblem(ex, ProblemCodes.AppTaken))
             {
@@ -194,11 +194,10 @@ internal static class SetupAppStep
                 continue;
             }
 
-            AppResponse app = registration.App;
             wizard.SetApp(app);
             string pairing = domain is not null && SetupWizard.IsPaired(app, domain) ? ", paired with " + domain.Host : string.Empty;
             wizard.Output.Success("App registered: " + AppDisplay.Title(app) + pairing + ".");
-            AppOperations.WriteProblems(wizard.Output, app, registration.DroppedDomainIds, wizard.Apps);
+            AppOperations.WriteProblems(wizard.Output, app, wizard.Apps);
             AppOperations.WriteFingerprintNote(wizard.Output, app);
             return;
         }

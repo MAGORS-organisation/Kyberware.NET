@@ -2,6 +2,7 @@ using System.Globalization;
 
 using Kyberware.Cli.Http;
 using Kyberware.Cli.Infrastructure;
+using Kyberware.Cli.Links;
 using Kyberware.Cli.Output;
 using Kyberware.Domain.Contracts;
 
@@ -26,12 +27,15 @@ internal static class AppOperations
     /// <param name="api">The API client.</param>
     /// <param name="request">The app to register.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
-    /// <returns>The registered app and the domain ids the server did not pair.</returns>
-    /// <exception cref="CliException">The key may not change apps (<c>AccessDenied.ChangeApps</c>, exit code 4).</exception>
+    /// <returns>The registered app.</returns>
+    /// <exception cref="CliException">
+    /// The key may not change apps (<c>AccessDenied.ChangeApps</c>, exit code 4), or the workspace does not have one of the
+    /// domains (<see cref="NoDomain"/>).
+    /// </exception>
     /// <exception cref="KyberwareApiException">
     /// Any other refusal, for example 409 <c>app-taken</c>, which the caller turns into its concrete hint.
     /// </exception>
-    public static async Task<AppRegistration> RegisterAsync(
+    public static async Task<AppResponse> RegisterAsync(
         KyberwareApiClient api,
         CreateAppRequest request,
         CancellationToken cancellationToken)
@@ -39,10 +43,9 @@ internal static class AppOperations
         ArgumentNullException.ThrowIfNull(api);
         ArgumentNullException.ThrowIfNull(request);
 
-        AppResponse app;
         try
         {
-            app = await api.SendAsync<CreateAppRequest, AppResponse>(
+            return await api.SendAsync<CreateAppRequest, AppResponse>(
                 HttpMethod.Post,
                 AppApi.Apps,
                 request,
@@ -53,48 +56,46 @@ internal static class AppOperations
         {
             throw AccessDenied.ChangeApps(ex);
         }
-
-        return new AppRegistration(app, DroppedDomainIds(request.DomainIds ?? [], app));
+        catch (KyberwareApiException ex) when (NoDomain(ex, request.DomainIds) is { } unknown)
+        {
+            throw unknown;
+        }
     }
 
-    /// <summary>The sent domain ids the server did not pair: it silently drops unknown and foreign ids.</summary>
+    /// <summary>The failure for a domain id that the workspace does not have.</summary>
+    /// <param name="refusal">The refusal of the server. It names the place of the id, for example <c>domain_ids[1]</c>.</param>
     /// <param name="sent">The domain ids sent in <c>domain_ids</c>.</param>
-    /// <param name="app">The app as the server answered.</param>
-    /// <returns>The ids missing from the app's <c>domain_ids</c>, each once, in the order sent.</returns>
-    public static IReadOnlyList<Guid> DroppedDomainIds(IReadOnlyList<Guid> sent, AppResponse app)
+    /// <returns>
+    /// The failure for the first such id (<see cref="DomainResolver.NoDomainWithId"/>), or <see langword="null"/> when the
+    /// server refused the request for another reason.
+    /// </returns>
+    public static CliException? NoDomain(KyberwareApiException refusal, IReadOnlyList<Guid> sent)
     {
+        ArgumentNullException.ThrowIfNull(refusal);
         ArgumentNullException.ThrowIfNull(sent);
-        ArgumentNullException.ThrowIfNull(app);
 
-        IReadOnlyList<Guid> paired = app.DomainIds ?? [];
-        return [.. sent.Distinct().Where(id => !paired.Contains(id))];
+        for (int i = 0; i < sent.Count; i++)
+        {
+            if (refusal.Problem?.Errors.ContainsKey(string.Create(CultureInfo.InvariantCulture, $"domain_ids[{i}]")) == true)
+            {
+                return DomainResolver.NoDomainWithId(sent[i], refusal);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
-    /// Writes the problems of an app, each as a Warning: the domain ids the server did not pair, every
-    /// warning the server sent, and for an iOS app the missing store page
-    /// (<see cref="AppDisplay.StoreText"/> is <see cref="AppDisplay.Missing"/>).
+    /// Writes the problems of an app, each as a Warning: every warning the server sent, and for an iOS
+    /// app the missing store page (<see cref="AppDisplay.StoreText"/> is <see cref="AppDisplay.Missing"/>).
     /// </summary>
     /// <param name="output">The output.</param>
     /// <param name="app">The app.</param>
-    /// <param name="dropped">The domain ids the server did not pair, or an empty list.</param>
     /// <param name="all">Every app of the workspace, for <see cref="AppDisplay.Reference"/>, or <see langword="null"/>.</param>
-    public static void WriteProblems(
-        IOutputWriter output,
-        AppResponse app,
-        IReadOnlyList<Guid> dropped,
-        IReadOnlyList<AppResponse>? all)
+    public static void WriteProblems(IOutputWriter output, AppResponse app, IReadOnlyList<AppResponse>? all)
     {
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(app);
-        ArgumentNullException.ThrowIfNull(dropped);
-
-        if (dropped.Count > 0)
-        {
-            output.Warning(
-                "The server did not pair the app with " + string.Join(", ", dropped.Select(FormatId))
-                    + ": they are not domains of this workspace.");
-        }
 
         foreach (string warning in app.Warnings ?? [])
         {

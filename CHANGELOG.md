@@ -414,6 +414,10 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
 - **Management API, new short link with an unknown `domain_id`:** the answer is HTTP `400` with the type
   `validation-failed` and the name of the member, as for an unknown `campaign_id`. Before, it was `404`. A row of a bulk
   import has this type too.
+- **Management API, unknown domain in `domain_ids` of an application:** the answer is HTTP `400` with the type
+  `validation-failed` and the place of the domain, for example `domain_ids[1]`. Nothing changes then. The answer is the
+  same for a domain of a different tenant. Before, the control plane ignored such an identifier. So a `PATCH` with only
+  one wrong identifier removed all domains of the application, and its short links did not open the app anymore.
 - **Management API, short links without `target_url`:** a short link can have its target only in its routing rules. Then
   its answers have no `target_url`. Before, the member was an empty text, and a `PATCH` refused this text. A `PATCH` now
   accepts an empty `target_url` together with routing rules that have a target, as a `POST` does.
@@ -458,6 +462,8 @@ Kyberware uses `MAJOR.MINOR.PATCH` with phpBB-style pre-releases:
   - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
 - **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
   Before, it had the current time. The SDKs need no change.
+- **CLI client (`kyberware`), `apps add` and `apps edit`:** with a domain ID that the workspace does not have, the
+  command ends with exit code `3` and changes nothing. Before, it showed only a warning.
 - **CLI client (`kyberware`), `links templates edit`:** the command sends only the values that you name. Before, it
   sent the full template and could undo a change that somebody else made at the same time. The names of the commands do
   not change.

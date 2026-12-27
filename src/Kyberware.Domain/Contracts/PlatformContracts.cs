@@ -145,8 +145,8 @@ public sealed record CreateAppRequest
     public string? AppClipBundleId { get; init; }
 
     /// <summary>
-    /// Domains this application is associated with. An identifier that is not a domain of the tenant is ignored, and the
-    /// answer has the domains that are stored.
+    /// Domains this application is associated with. Each identifier must be a domain of the tenant. Otherwise the error has
+    /// the place of the identifier, for example <c>domain_ids[1]</c>.
     /// </summary>
     [AllowNull]
     public IReadOnlyList<Guid> DomainIds { get; init => field = value ?? []; } = [];

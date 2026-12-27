@@ -40,8 +40,8 @@ public sealed record UpdateAppRequest
     public Change<string?> AppClipBundleId { get; init; }
 
     /// <summary>
-    /// Replacement set of domains this application is associated with. An identifier that is not a domain of the tenant is
-    /// ignored, and the answer has the domains that are stored. Thus a list with only such identifiers removes all domains.
+    /// Replacement set of domains this application is associated with. Each identifier must be a domain of the tenant.
+    /// Otherwise nothing changes, and the error has the place of the identifier, for example <c>domain_ids[1]</c>.
     /// </summary>
     public Change<IReadOnlyList<Guid>?> DomainIds { get; init; }
 }

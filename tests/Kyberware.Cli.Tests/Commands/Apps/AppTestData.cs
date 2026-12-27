@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 
@@ -63,6 +64,17 @@ internal static class AppTestData
                 line => line.StartsWith("  The server answered " + verboseRequest + " with HTTP 403", StringComparison.Ordinal));
         }
     }
+
+    /// <summary>The answer to a request with a domain that the workspace does not have.</summary>
+    /// <param name="place">The place of the domain in <c>domain_ids</c>.</param>
+    public static HttpResponseMessage UnknownDomain(int place) =>
+        CliHarness.ProblemResponse(
+            HttpStatusCode.BadRequest,
+            "validation-failed",
+            errors: new Dictionary<string, string[]>(StringComparer.Ordinal)
+            {
+                [string.Create(CultureInfo.InvariantCulture, $"domain_ids[{place}]")] = ["The domain does not exist."],
+            });
 
     /// <summary>An answer of 200 with a fixture, for <see cref="CliHarness.AnswerWith"/>.</summary>
     public static Func<HttpRequestMessage, HttpResponseMessage> Returning(JsonObject app) =>

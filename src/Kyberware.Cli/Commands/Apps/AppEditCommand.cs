@@ -240,12 +240,15 @@ internal sealed class AppEditCommand
         {
             throw AccessDenied.ChangeApps(ex);
         }
+        catch (KyberwareApiException ex) when (AppOperations.NoDomain(ex, changes.DomainIds ?? []) is { } unknown)
+        {
+            throw unknown;
+        }
 
         WriteDocument(context, updated, hosts);
         context.Output.Success("App " + AppDisplay.Reference(updated, all) + " updated.");
         context.Output.Info("Changed: " + string.Join(", ", changes.Names) + ".");
-        IReadOnlyList<Guid> dropped = changes.DomainIds is { } sent ? AppOperations.DroppedDomainIds(sent, updated) : [];
-        AppOperations.WriteProblems(context.Output, updated, dropped, all);
+        AppOperations.WriteProblems(context.Output, updated, all);
         if (changes.ChangesFingerprints)
         {
             AppOperations.WriteFingerprintNote(context.Output, updated);

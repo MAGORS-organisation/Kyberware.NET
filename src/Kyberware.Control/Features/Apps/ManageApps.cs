@@ -77,7 +77,7 @@ public static class ManageApps
     /// <param name="request">The application to register.</param>
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="apps">Application storage.</param>
-    /// <param name="pairings">Writes the domain pairings.</param>
+    /// <param name="pairings">Checks and writes the domain pairings.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached association files of the paired hosts.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -135,6 +135,7 @@ public static class ManageApps
             NormalizeFingerprints("play_signing_fingerprints", request.PlaySigningFingerprints ?? [], errors);
 
         ValidateStoreUrl(request.StoreUrl, errors);
+        await pairings.ValidateAsync(request.DomainIds, errors, cancellationToken);
 
         if (errors.Count > 0)
         {
@@ -192,7 +193,7 @@ public static class ManageApps
     /// <param name="request">The fields to change.</param>
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="apps">Application storage.</param>
-    /// <param name="pairings">Writes the domain pairings.</param>
+    /// <param name="pairings">Checks and writes the domain pairings.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached association files of the paired hosts.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -241,6 +242,7 @@ public static class ManageApps
         }
 
         ValidateStoreUrl(request.StoreUrl.Value, errors);
+        await pairings.ValidateAsync(request.DomainIds.Value ?? [], errors, cancellationToken);
 
         if (errors.Count > 0)
         {

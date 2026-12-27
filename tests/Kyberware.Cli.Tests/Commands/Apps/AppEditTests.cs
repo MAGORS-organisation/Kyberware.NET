@@ -415,22 +415,23 @@ public sealed class AppEditTests
     }
 
     [Fact]
-    public async Task A_domain_the_server_did_not_pair_is_reported()
+    public async Task A_domain_id_that_the_server_does_not_know_is_not_found_as_an_unknown_host_is()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         WorkspaceFixtures.AnswerApps(cli, WorkspaceFixtures.IosAppObject());
-        cli.AnswerWith(HttpMethod.Patch, IosPath, AppTestData.Returning(WorkspaceFixtures.IosAppObject()));
+        cli.AnswerWith(HttpMethod.Patch, IosPath, _ => AppTestData.UnknownDomain(1));
 
         int exit = await cli.RunAsync("apps", "edit", "com.example.shop", "--add-domain", UnknownDomainId);
 
-        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(ExitCodes.NotFound, exit);
         AppTestData.AssertBody(
             "{\"domain_ids\":[\"" + WorkspaceFixtures.DomainId + "\",\"" + UnknownDomainId + "\"]}",
             Assert.Single(cli.RequestsTo(HttpMethod.Patch, IosPath)));
         Assert.Equal(
-            ["! The server did not pair the app with " + UnknownDomainId + ": they are not domains of this workspace."],
+            ["✗ There is no domain with the id " + UnknownDomainId + ".", "  `kyberware domains list` shows the domains."],
             cli.StderrLines);
+        Assert.Empty(cli.Stdout);
     }
 
     [Fact]
