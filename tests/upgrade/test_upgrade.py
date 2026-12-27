@@ -373,6 +373,30 @@ class DataTests(unittest.TestCase):
         )
         self.assertEqual(done[:3], ["look at Valkey", "stored_values", "same_answers"])
 
+    def test_a_restored_installation_also_writes_and_shows_its_logs(self) -> None:
+        """For example, the edge nodes can have no right to store a click on a new server, and all short links work."""
+        done: list[str] = []
+        found = Data(mock.Mock(), mock.Mock(), Checks())
+        for name in """settings_of_the_operator database_roles stored_values same_answers _new_data _consent_modes
+                _write_each_table logs""".split():
+            setattr(found, name, lambda name=name: done.append(name))
+        found.run, found.made = 3, ["an app of the third move"]
+        found.after_restore(1.0, {"links": {}}, {"answer": 1})
+        self.assertEqual(done[:2], ["settings_of_the_operator", "database_roles"])
+        self.assertEqual(done[-4:], ["_new_data", "_consent_modes", "_write_each_table", "logs"])
+        self.assertEqual((found.run, found.made, found.tables, found.before), (4, [], {"links": {}}, {"answer": 1}))
+
+    def test_the_consent_mode_of_a_tenant_counts_without_an_override(self) -> None:
+        for mode, wrong in (("aggregate_only|f|f", ["silent"]), ("full|f|f", ["silent", "counted", "other tenant"])):
+            checks, clicks = Checks(), iter(range(100))
+            sql = lambda query, mode=mode: str(next(clicks)) if query.startswith("select count") else mode
+            found = Data(mock.Mock(sql=sql), mock.Mock(), checks)
+            found.links = {name: {"id": 1, "slug": "x", "host": name} for name in ("silent", "counted", "other tenant")}
+            with self.subTest(mode=mode), mock.patch("data.print", create=True):
+                found._consent_modes()
+                self.assertEqual(len(checks.results), 3)
+                self.assertEqual([text.split("domain ")[1].split(" counts")[0] for _, text in checks.failed], wrong)
+
     def test_the_log_says_when_the_entries_of_valkey_are_gone(self) -> None:
         """A changed service `valkey` in the Compose file gets a new container, and then nobody reads the old entries."""
         answers = {"INFO server": "# Server\r\nvalkey_version:8.1.4\r\nrun_id:a1\r\n"}
