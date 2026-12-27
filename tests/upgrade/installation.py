@@ -951,10 +951,10 @@ class Helm(Installation):
         ):
             if container["restartCount"]:
                 end = container.get("lastState", {}).get("terminated", {})
-                said = self.command(f"kubectl logs {name} --previous --tail 10", check=False).strip()
+                said = " ".join(self.command(f"kubectl logs {name} --previous --tail 10", check=False).split())
                 found.append(
                     f"{name} (restarts: {container['restartCount']}), exit code {end.get('exitCode', 'unknown')} "
-                    f"({end.get('reason')}), and its last words are: {said[-300:]}"
+                    f"({end.get('reason')}), its last words: {said[-200:]}"
                 )
         return found
 

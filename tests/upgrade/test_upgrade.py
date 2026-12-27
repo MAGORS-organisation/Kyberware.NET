@@ -678,13 +678,14 @@ class ProcedureTests(unittest.TestCase):
         waiting = {"metadata": {"name": "new"}, "status": {}}
         answers = {
             "kubectl get pods": json.dumps({"items": [pod("edge-a", 0), pod("control-b", 2, lastState=end), waiting]}),
-            "kubectl logs control-b --previous": "Unhandled exception. System.Exception: x\n",
+            "kubectl logs control-b --previous": "Unhandled exception. System.Exception: x\n   at C()\n",
         }
         found = self.helm()
         found.command = lambda line, **_: next(  # type: ignore[method-assign]
             answer for start, answer in answers.items() if line.startswith(start)
         )
-        said = "exit code 139 (Error), and its last words are: Unhandled exception. System.Exception: x"
+        # In one line: the summary of the job has only the first line of a failure.
+        said = "exit code 139 (Error), its last words: Unhandled exception. System.Exception: x at C()"
         self.assertEqual(found.restarts(), [f"control-b (restarts: 2), {said}"])
 
     def test_upgrade_with_helm(self) -> None:
