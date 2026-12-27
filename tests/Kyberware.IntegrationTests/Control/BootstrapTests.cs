@@ -6,6 +6,7 @@ using System.Net;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Bootstrap;
 using Kyberware.Control.Identity;
+using Kyberware.Control.Workers;
 using Kyberware.Persistence;
 
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -136,31 +137,45 @@ public sealed class BootstrapTests(KyberwareInfrastructureFixture infrastructure
     }
 
     /// <summary>
-    /// Without the wait, the first pass fails and the next one comes after the interval: one hour here, and six hours for the
-    /// first download of the GeoIP database.
+    /// Without the wait, the first pass fails and the next one comes after the interval: six hours for the retention, and for
+    /// the first download of the GeoIP database.
     /// </summary>
     [RequiresDockerFact]
-    public async Task TheFirstPassOfAWorker_ComesSoonAfterTheMigration_AndNoErrorBeforeIt()
+    public async Task TheFirstPassOfEachWorker_ComesSoonAfterTheMigration_AndNoErrorBeforeIt()
     {
+        string[] jobs = [RollupWorker.Job, RetentionWorker.Job, WebhookDispatchWorker.Job, KeyRotationWorker.Job];
         TestDatabase database = await NewDatabaseAsync(exists: false);
         BootstrapLog log = new();
         using HttpClient client = StartControl(
-            database, log, settings => KyberwareTestSettings.RunOnly(settings, "KeyRotation")).CreateDirectClient();
-        await Eventually.TrueAsync(
-            () => Task.FromResult(log.Everything.Any(line => line.Contains("waits for the database. Its first pass", StringComparison.Ordinal))),
-            "the worker waits",
-            Ct);
+            database,
+            log,
+            static settings =>
+            {
+                settings["Kyberware:Workers:Enabled"] = "true";
+                settings["Kyberware:Workers:StartupJitterSeconds"] = "0";
+            }).CreateDirectClient();
+        await Eventually.TrueAsync(() => EachWorker("waits for the database"), "each worker waits", Ct);
 
-        await MigrateAsync(database);
+        // The copy has the tables of all migrations at once. Otherwise a pass can come between two of them.
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "CREATE DATABASE " + database.Name + " TEMPLATE " + KyberwareInfrastructureFixture.TemplateDatabase,
+            cancellationToken: Ct);
 
-        // The pass writes the row of the first webhook signing key.
-        await Eventually.TrueAsync(
-            async () => await Sql.ScalarAsync<long>(database.DataSource, "SELECT count(*) FROM signing_keys", cancellationToken: Ct) == 1,
-            "the first pass",
-            Ct,
-            NextTry);
+        await Eventually.TrueAsync(() => EachWorker("completed a pass"), "the first pass of each worker", Ct, NextTry);
         Assert.DoesNotContain(log.Everything, line => line.Contains("failed a pass", StringComparison.Ordinal));
         Assert.DoesNotContain(log.Everything, line => line.Contains("this pass is skipped", StringComparison.Ordinal));
+
+        // The first report reads the state of the roll-up, and the second one needs a function of the same script.
+        await Eventually.TrueAsync(
+            async () => await SignInAsync(client) == HttpStatusCode.OK, "the first key signs in", Ct, NextTry);
+        Assert.Equal(
+            (HttpStatusCode.OK, HttpStatusCode.OK),
+            (await StatusAsync(client, "/api/v1/analytics/clicks?from=2026-12-01T00:00:00Z&to=2026-12-20T00:00:00Z"),
+                await StatusAsync(client, "/api/v1/analytics/breakdown?dimension=platform")));
+
+        Task<bool> EachWorker(string text) => Task.FromResult(
+            jobs.All(job => log.Everything.Any(line => line.Contains("Worker " + job + " " + text, StringComparison.Ordinal))));
     }
 
     [RequiresDockerFact]
