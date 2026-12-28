@@ -974,6 +974,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   referrer. Before, it kept both, and `resolve()` continued to give the match.
 - **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on
   the device again.
+- **iOS SDK:** as long as your app gave no decision to `setConsent(_:)`, `resolve()` sent the default, as if the user had
+  refused at this moment. Now it sends no decision then, as the Android SDK does. The answer of the control plane is the
+  same. The SDK also does not send a refusal that is only in the configuration, because it looks like the default. It
+  still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
 - **Android SDK and iOS SDK:**
   - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
     stayed for 30 days, and the install was not matched.

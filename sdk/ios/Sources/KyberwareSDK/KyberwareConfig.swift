@@ -70,7 +70,8 @@ public struct KyberwareConfig: Sendable {
     public var linkHosts: [String]
 
     /// Consent to start with. Defaults to ``KyberwareConsent/denied(at:)``; a later
-    /// ``Kyberware/setConsent(_:)`` replaces it.
+    /// ``Kyberware/setConsent(_:)`` replaces it. The SDK does not send a refusal from here to the server, because it
+    /// cannot tell it from the default. Give the refusal of a user to ``Kyberware/setConsent(_:)``.
     public var consent: KyberwareConsent
 
     /// Which deferred strategies the SDK takes part in. Defaults to
