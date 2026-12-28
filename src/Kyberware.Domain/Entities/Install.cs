@@ -35,10 +35,6 @@ public class Install
     /// <summary>Application version at first open.</summary>
     public string? AppVersion { get; set; }
 
-    /// <summary>Hash of the account identifier used for login reconciliation (S2). A hash, never
-    /// the account identifier itself.</summary>
-    public byte[]? LoginKeyHash { get; set; }
-
     /// <summary>Creation instant, in UTC.</summary>
     public DateTimeOffset CreatedAt { get; set; }
 }

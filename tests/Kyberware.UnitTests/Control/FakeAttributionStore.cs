@@ -43,9 +43,6 @@ internal sealed class FakeAttributionStore : IAttributionStore
     /// <summary>Claim codes that were marked as spent.</summary>
     internal List<Guid> ConsumedClaimCodes { get; } = [];
 
-    /// <summary>Login key hashes that were recorded against an installation.</summary>
-    internal List<(Guid InstallRowId, byte[] Hash)> LoginKeys { get; } = [];
-
     /// <summary>
     /// Outbox events written in the same unit of work as the attribution, as the real store writes
     /// <c>webhook_deliveries</c> inside the attribution transaction.
@@ -123,12 +120,6 @@ internal sealed class FakeAttributionStore : IAttributionStore
         _installs[key] = candidate;
 
         return Task.FromResult(candidate);
-    }
-
-    public Task RecordLoginKeyAsync(Guid installRowId, byte[] loginKeyHash, CancellationToken cancellationToken)
-    {
-        LoginKeys.Add((installRowId, loginKeyHash));
-        return Task.CompletedTask;
     }
 
     /// <summary>Fills only missing values, as <c>EfAttributionStore.BackfillInstallAsync</c> does.</summary>

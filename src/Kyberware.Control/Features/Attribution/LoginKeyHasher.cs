@@ -75,7 +75,7 @@ public sealed class LoginKeyHasher
     /// <summary>Hashes a login key.</summary>
     /// <param name="loginKey">The value reported by the SDK. Untrusted; trimmed but not otherwise
     /// interpreted.</param>
-    /// <returns>The 32 byte keyed hash stored in <c>installs.login_key_hash</c>.</returns>
+    /// <returns>The 32 byte keyed hash. Only a login hint keeps it, in <c>click_login_hints.login_key_hash</c>.</returns>
     /// <exception cref="ArgumentException"><paramref name="loginKey"/> is empty.</exception>
     public byte[] Hash(string loginKey)
     {

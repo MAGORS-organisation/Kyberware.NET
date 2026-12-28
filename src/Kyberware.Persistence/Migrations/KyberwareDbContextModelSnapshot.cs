@@ -17,7 +17,7 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261227081302_ForgetAppMinAppVersion";
+    public override string LastMigrationId => "20261228172357_ForgetInstallLoginKeyHash";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -662,10 +662,6 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("text")
                     .HasColumnName("install_id");
 
-                b.Property<byte[]>("LoginKeyHash")
-                    .HasColumnType("bytea")
-                    .HasColumnName("login_key_hash");
-
                 b.Property<string>("Platform")
                     .IsRequired()
                     .HasColumnType("text")
@@ -685,10 +681,6 @@ partial class KyberwareDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("AppId", "InstallId")
                     .IsUnique()
                     .HasDatabaseName("uq_installs_app_install");
-
-                b.HasIndex("TenantId", "LoginKeyHash")
-                    .HasDatabaseName("ix_installs_login_key")
-                    .HasFilter("login_key_hash IS NOT NULL");
 
                 b.ToTable("installs");
             });

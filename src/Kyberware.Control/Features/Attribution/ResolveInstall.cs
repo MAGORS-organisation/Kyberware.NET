@@ -204,10 +204,6 @@ public sealed partial class ResolveInstall
         // can store it.
         ProbabilisticConsent? grant = ProbabilisticConsent.TryGrant(_options, order, decision);
 
-        byte[]? loginKeyHash = decision.AllowClickIdLinking && !string.IsNullOrWhiteSpace(request.LoginKey)
-            ? _loginKeys.Hash(request.LoginKey)
-            : null;
-
         string normalizedPlatform = PlatformName(platform);
         string? clippedAppVersion = ClippedText.Of(request.AppVersion, ClippedText.AppVersionLength);
         string? consentedReferrer = decision.AllowClickIdLinking
@@ -230,7 +226,6 @@ public sealed partial class ResolveInstall
                 // domain of the clicked link can still forbid that linkage, and it is known only
                 // after matching, so the referrer is written once the final decision is made.
                 RawReferrer = null,
-                LoginKeyHash = loginKeyHash,
                 CreatedAt = now,
             },
             cancellationToken);
@@ -241,11 +236,6 @@ public sealed partial class ResolveInstall
             clippedAppVersion,
             rawReferrer: null,
             cancellationToken);
-
-        if (loginKeyHash is not null && install.LoginKeyHash is null)
-        {
-            await _store.RecordLoginKeyAsync(install.Id, loginKeyHash, cancellationToken);
-        }
 
         AttributionRecord? stored = await _store.FindAttributionByInstallAsync(install.Id, cancellationToken);
 

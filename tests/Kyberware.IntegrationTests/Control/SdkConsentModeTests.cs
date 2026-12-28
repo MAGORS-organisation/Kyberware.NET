@@ -207,6 +207,43 @@ public sealed class SdkConsentModeTests(KyberwareInfrastructureFixture infrastru
     }
 
     /// <summary>
+    /// The control plane compares the login key with the login hints and does not store it. The column of <c>installs</c> is
+    /// only there for <c>1.0.0-a3</c>, which writes it.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Resolve_WithALoginKey_FindsTheClickOfTheHint_AndKeepsNoHashOfTheKey(bool installationExists)
+    {
+        Fixture fixture = await SeedAsync("full", domainMode: null);
+        string clickId = await ClickAsync(fixture, fixture.TenantId, fixture.LinkId);
+
+        if (installationExists)
+        {
+            _ = await PostAsync(
+                fixture,
+                "/v1/resolve",
+                """{"install_id": "install-1", "platform": "ios", "consent": {"analytics": true, "attribution": true}}""",
+                HttpStatusCode.OK);
+        }
+
+        _ = await PostAsync(
+            fixture,
+            "/v1/login-hints",
+            $$$"""{"login_key": "buyer", "click_id": "{{{clickId}}}", "consent": {"analytics": true, "attribution": true}}""",
+            HttpStatusCode.Accepted);
+        JsonElement resolved = await PostAsync(fixture, "/v1/resolve", Resolve, HttpStatusCode.OK);
+
+        Assert.Equal("login", resolved.GetProperty("match_type").GetString());
+        Assert.Equal(clickId, resolved.GetProperty("click_id").GetString());
+        Assert.Equal("1 1 0 1", await RowsAsync());
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM installs WHERE login_key_hash IS NOT NULL", cancellationToken: Ct));
+    }
+
+    /// <summary>
     /// The look-up of a click works across tenants, so only the comparison after it keeps a click of another tenant out.
     /// </summary>
     [RequiresDockerTheory]

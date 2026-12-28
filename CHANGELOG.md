@@ -678,6 +678,17 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - The SDKs of `1.0.0-a1` to `1.0.0-a3` continue to work, because they know this answer. After a withdrawal, they get
     no match from the control plane anymore. But the Android SDKs of these versions keep the match on the device. The
     iOS SDKs keep it too when the app gives the decision only in the configuration. So update the SDK in your apps.
+- **Control plane (`kyberware-control`), login key of `POST /v1/resolve`:** the control plane does not store a hash of this
+  key with the installation anymore. It compares the key with the login hints, as before, and the match does not change.
+  Only a login hint still has a hash, for about two days. Before, the control plane stored the hash in the consent mode
+  `full` when the user gave the attribution consent. It did this also when the domain of the short link had a stricter
+  consent mode. Nothing used this hash.
+  - A hash that an older version stored stays in the database until you erase the installation, or until a later release
+    removes the column. The migration does not delete it, because an update of a large table would hold back the requests.
+  - If you want to delete these hashes now, wait until all containers or pods have the new version. Then open the database
+    as in [Erase an Old Installation ID](README.md#erase-an-old-installation-id), and run
+    `UPDATE installs SET login_key_hash = NULL WHERE login_key_hash IS NOT NULL;`. If you go back to `1.0.0-a3`, it stores
+    such hashes again.
 - **Android SDK and iOS SDK:** without the attribution consent, `resolve()` gives no match and stores none. It also
   sends no claim code and no login key. The log has a warning when your app gives one of them without the consent.
 - **All SDKs:** when the user withdraws the attribution consent while `resolve()` runs, it answers without a match, and

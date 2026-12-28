@@ -41,9 +41,6 @@ public sealed class InstallConfiguration : IEntityTypeConfiguration<Install>
         builder.Property(i => i.AppVersion)
             .HasColumnName("app_version");
 
-        builder.Property(i => i.LoginKeyHash)
-            .HasColumnName("login_key_hash");
-
         builder.Property(i => i.CreatedAt)
             .HasColumnName("created_at")
             .HasDefaultValueSql(PostgresConventions.NowDefault)
@@ -60,10 +57,5 @@ public sealed class InstallConfiguration : IEntityTypeConfiguration<Install>
         builder.HasIndex(i => new { i.AppId, i.InstallId })
             .IsUnique()
             .HasDatabaseName("uq_installs_app_install");
-
-        // Login reconciliation (strategy S2) looks an installation up by the hashed account key.
-        builder.HasIndex(i => new { i.TenantId, i.LoginKeyHash })
-            .HasDatabaseName("ix_installs_login_key")
-            .HasFilter("login_key_hash IS NOT NULL");
     }
 }

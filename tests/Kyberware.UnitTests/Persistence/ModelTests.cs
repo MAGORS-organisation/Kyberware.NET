@@ -24,17 +24,25 @@ public sealed class ModelTests
     }
 
     /// <summary>
-    /// The migration job of the Helm chart runs while the pods of <c>1.0.0-a3</c> still answer, and <c>1.0.0-a3</c> reads
-    /// <c>apps.min_app_version</c>. A later release drops the column, and it then removes this test.
+    /// The migration job of the Helm chart runs while the pods of <c>1.0.0-a3</c> still answer. <c>1.0.0-a3</c> reads
+    /// <c>apps.min_app_version</c>, and it reads and writes <c>installs.login_key_hash</c>. A later release drops the columns,
+    /// and it then removes this test.
     /// </summary>
-    [Fact]
-    public void AColumnThatTheReleaseBeforeReads_Stays_AlthoughTheModelDoesNotHaveIt()
+    [Theory]
+    [InlineData(typeof(App), "MinAppVersion", "apps", "min_app_version")]
+    [InlineData(typeof(Install), "LoginKeyHash", "installs", "login_key_hash")]
+    public void AColumnThatTheReleaseBeforeReads_Stays_AlthoughTheModelDoesNotHaveIt(
+        Type entity,
+        string property,
+        string table,
+        string column)
     {
         using KyberwareDbContext db = new KyberwareDesignTimeDbContextFactory().CreateDbContext([]);
         string script = db.GetService<IMigrator>().GenerateScript();
 
-        Assert.Null(db.Model.FindEntityType(typeof(App))?.FindProperty("MinAppVersion"));
-        Assert.Contains("min_app_version", script, StringComparison.Ordinal);
-        Assert.DoesNotContain("DROP COLUMN min_app_version", script, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(db.Model.FindEntityType(entity)!.FindProperty(property));
+        Assert.Matches($@"CREATE TABLE {table} \([^;]*\b{column}\b", script);
+        Assert.DoesNotContain("DROP COLUMN " + column, script, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("DROP INDEX ix_installs_login_key", script, StringComparison.OrdinalIgnoreCase);
     }
 }
