@@ -306,6 +306,8 @@ Windows has no Authenticode signature. Thus the system can block the first start
 - **Windows:** run `Unblock-File .\kyberware.exe`. If you see "Windows protected your PC", you can also select More info
   › Run anyway. If Smart App Control is on, Windows can block the program, and it permits no exception for one program.
 
+**Verification:** Run the program again with `--version`. It must show its release.
+
 ## Sign In
 
 You sign in with an API key or, if your server offers it, with [single sign-on](#single-sign-on). The CLI client checks
@@ -490,7 +492,7 @@ This procedure starts with an empty server and ends with a short link.
    kyberware keys revoke root-bootstrap
    ```
 7. Run `kyberware setup`. It asks you for the domain, the app, and the target URL of a short link. It also checks the
-   domain and creates an SDK key.
+   domain, and can create an SDK key.
 8. **Verification:** Run `kyberware status`. The steps `Domain`, `DNS check`, and `First link` must have the sign `✓`.
    Open the short link in a browser. It must show the page of the target URL.
 
@@ -779,10 +781,13 @@ Each command accepts these options:
 | `--json` | The same as `--output json`. It has priority over `--output`. |
 | `--no-color` | No colors. |
 | `--verbose` | Writes each request and its status to standard error. It never shows a credential. |
-| `--yes` | Answers each question of a command with yes. |
+| `--yes` | Answers each confirmation question with yes. |
 
 > **WARNING — Irreversible Data Loss:** You cannot undo a command that deletes, removes, revokes, or erases an object.
 > With `--yes`, such a command does not ask you first. Use `--yes` only in a script that you tested.
+
+**Times:** an option accepts a date or an ISO 8601 time, for example `2026-12-31T23:59`. A time without `Z` and without
+an offset is in the time zone of your computer. Only `--from` and `--to` of `links rules add` need `Z` or an offset.
 
 ### Names of Objects
 
@@ -805,7 +810,7 @@ A short ID is the last 8 characters of an ID. In `links create` and `links edit`
 ### Roles and Scopes
 
 An API key has a role. If it has scopes too, it can do only what the role and the scopes permit together. A person who
-uses single sign-on has only a role.
+uses single sign-on has only a role. The scopes of a row are sufficient for each of its commands.
 
 | Action | Lowest role | Scopes |
 |---|---|---|
@@ -825,7 +830,8 @@ uses single sign-on has only a role.
 | Change the workspace | `owner` | `tenants:read`, `tenants:write` |
 | Commands of the [instance operator](#instance-operator) | `owner` | `tenants:write` |
 
-A command that finds a domain, an app, or a template by its name also needs the scope that shows this object.
+A command that finds a domain, an app, a template, or a short link by its name also needs the scope that shows this
+object.
 
 ### Instance Operator
 
@@ -866,7 +872,7 @@ several workspaces, set `KYBERWARE_INSTANCE_TENANT_ID`.
 | `kyberware links edit <link>` | Changes only the values that you name. |
 | `kyberware links versions <link>` | Shows the newest 50 versions of a short link. `--limit <n>` shows up to 500, and `--version <n>` shows one version with all its values. |
 | `kyberware links archive <link>` | Switches a short link off. It then answers HTTP `404`. Its slug stays reserved, and its history stays. |
-| `kyberware links delete <link>` | Deletes a short link and its history. It asks you to type the slug. |
+| `kyberware links delete <link>` | Deletes a short link and its history. A new short link can then have its slug. It asks you to type the slug. |
 
 ```sh
 kyberware links list --tag q4 --status active --limit 20
@@ -879,7 +885,6 @@ kyberware links versions autumn
 - **Status:** `active`, `scheduled`, `expired`, `archived`, or `quarantined`.
 - **Apps:** `--app` adds a routing rule with the store address of a registered app. An iOS app needs a store ID or a
   store address for this.
-- **Times:** a time without an offset, for example `2026-12-31T23:59`, is in the time zone of your computer.
 - **Empty value:** in `links edit`, an empty value removes the old one, for example `--expires-at ""` or
   `--template ""`. You cannot remove the target URL. In Windows PowerShell 5.1, write `'""'` in place of `""`. This
   shell does not pass an empty value, and the command then takes the next option as the value.
@@ -908,7 +913,8 @@ kyberware links rules move autumn android-sk-cz --position 1
 
 - The server uses the first rule that matches. The last rule is the default rule, and you cannot remove it.
 - If the rules in the editor are not valid, the command shows the problems and this question:
-  `Open the editor again to fix them?` Answer no to stop. You can also close the editor without a change.
+  `Open the editor again to fix them?` Answer no to stop, or close the editor without a change. The command then ends
+  with exit code 5, and its message names the file that has your text.
 - The output of `kyberware links rules show <link> --output yaml` is a correct file for `--file`. `--file -` reads
   standard input.
 - `unknown condition` in the output is a condition that this CLI client does not know. A server that does not know it
@@ -997,7 +1003,7 @@ kyberware links import links.csv --resume import.ndjson --report import2.ndjson
   refuses an unknown column. For routing rules, use an NDJSON file. The columns are:
   - `target_url`, `slug`, `title`, `description`, `domain`, `deeplink_path`, `template`, `expired_url`, and `ref`;
   - `tags`, with `;` between two tags, and `is_active`, with `true` or `false`;
-  - `starts_at` and `expires_at`. A time without an offset is in the time zone of your computer;
+  - `starts_at` and `expires_at`;
   - `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, and `utm_content`;
   - `og_title`, `og_description`, `og_image_url`, `og_site_name`, `og_type`, and `og_twitter_card`.
 - **CSV file of `kyberware links list --all --output csv`:** you can import it without a change. A new short link then
@@ -1007,9 +1013,11 @@ kyberware links import links.csv --resume import.ndjson --report import2.ndjson
   character also loses its `'`.
 - **NDJSON file:** one JSON object on each line, with the members of `POST /api/v1/links`
   ([OpenAPI document](../src/Kyberware.Control/openapi/kyberware-control.json)). For a reference of your own, write
-  `{"ref": "…", "link": { … }}`. Write each time with `Z` or an offset, for example `2026-12-31T23:59:00Z` or
-  `2027-01-01T00:59:00+01:00`. The import refuses an unknown member. It also refuses a name that is not exact, for
+  `{"ref": "…", "link": { … }}`. The import refuses an unknown member. It also refuses a name that is not exact, for
   example `Web` in place of `web`.
+- **Times in a file:** write each time with `Z` or an offset, for example `2026-12-31T23:59:00Z` or
+  `2027-01-01T00:59:00+01:00`. Without them, a time is in UTC in an NDJSON file, and in the time zone of your computer
+  in a CSV file.
 - **Values for each row:** `--tag` adds a tag to each row. `--domain` and `--template` apply to the rows that name none.
 
 ### `domains`
@@ -1095,7 +1103,7 @@ A webhook sends the events of your workspace to your own HTTPS endpoint.
 | `kyberware webhooks add <url> --event <event>` | Adds a webhook for one or more events. It shows the signing secret only one time. |
 | `kyberware webhooks test <webhook>` | Sends a signed test event now, and shows the answer of the endpoint. If the endpoint does not accept it, the exit code is 5. |
 | `kyberware webhooks remove <webhook>` | Switches a webhook off. You cannot switch it on again. It asks you to type the host. |
-| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000. `--status` shows only those of them that have this status, and `--payload` shows the body of each one. |
+| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000. `--status <status>` selects from these deliveries, and `--payload` shows their bodies. |
 | `kyberware webhooks deliveries replay <delivery>` | Sends a failed delivery again. A short ID finds only the newest 1,000 deliveries. |
 | `kyberware webhooks deliveries replay-dead` | Sends the deliveries with the status `given-up` again, at most 10,000. `--limit <n>` sets a smaller number. |
 
@@ -1110,6 +1118,8 @@ kyberware webhooks deliveries replay-dead --limit 100
   `domain.verification_failed`, and `webhook.test`. Only `kyberware webhooks test` sends `webhook.test`.
 - **`link.created` and `link.updated`:** they have `link_id`, `domain_id`, `slug`, and `version`. The server sends them
   when you create, import, change, or archive a short link.
+- **Status of a delivery:** `waiting`, `retrying`, `given-up`, or `delivered`. The value `failed` selects `retrying` and
+  `given-up`.
 - **Signature:** `webhooks add` also names the key that signs `v2` now. The server replaces this key regularly. Thus
   your endpoint must find the key by the `kid` of each delivery
   ([Webhook Signing Keys](../README.md#webhook-signing-keys)).
@@ -1138,12 +1148,14 @@ kyberware stats export --format parquet -o clicks.parquet
 - **Period:** `--last`, or `--from` and `--to`. A date includes the complete day. The default is the last 30 days, and
   the maximum is 731 days.
 - **Older data:** if the period starts more than 30 days ago, the command counts whole days in UTC. Some numbers can
-  then be too low, and a warning names them.
+  then be too low, and a warning names them. An export of such a period ends at 00:00 UTC of the current day at the
+  latest.
 - **Dimensions:** `country`, `region`, `platform`, `os-family`, `device-class`, `channel`, `language`, `referrer-host`,
   `decision`, `link`, `template`, and `ab-bucket`.
 - **`--link` and `--template`:** all numbers are only for these short links. Installs count only if the server
   attributed them to these short links, and conversions only if they came after the click.
-- **`--country`:** in a breakdown, it applies to all numbers. In the other reports, it applies only to the clicks.
+- **`--country`:** in a breakdown, it applies to all numbers. In the other reports, it applies only to the clicks, and
+  `stats quality` refuses it.
 - **`--platform`:** it applies to all numbers. In a breakdown, the browser of the click decides for all of them. In the
   other numbers, the browser decides for the clicks, and the app decides for the installs and conversions. The channels
   of `stats summary` are a breakdown too.
@@ -1164,6 +1176,7 @@ kyberware watch --json --stop-after 5m
 - **Without a terminal:** use `--json` (one JSON object on each line), `--output yaml`, or `--output csv`.
 - **Period:** `--last` is the period that the numbers count, from 1 minute (the default) to 24 hours. `--interval` is
   the time between two counts, from 2 to 60 seconds (default 5).
+- **End:** `--stop-after` ends the command after a time, from 10 seconds to 30 days. The exit code is then 0.
 
 ### `abuse`
 
@@ -1272,26 +1285,29 @@ owner, for example API keys, webhooks, and the export.
 ### `privacy`
 
 `kyberware privacy erase <install-id>` erases the data of one installation, for example after the request of a person.
-It asks you to type the installation ID.
 
-> **WARNING — Irreversible Data Loss:** You cannot recover the erased data. Compare the installation ID with the request
-> before you run the command.
+1. Let the app or the web page delete the data of its SDK ([docs/sdk-consent.md](sdk-consent.md)). If it does not, the
+   SDK sends the installation ID again, and the server stores it again.
 
-```sh
-kyberware privacy erase 3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13
-```
+   > **WARNING — Irreversible Data Loss:** You cannot recover the erased data. Compare the installation ID with the
+   > request before you do step 2.
+2. Erase the data. The command asks you to type the installation ID:
+
+   ```sh
+   kyberware privacy erase 3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13
+   ```
+3. **Verification:** Run the command again. It must show that the server has no data for this installation ID.
 
 - **The command erases** the installs, the attributions, and the SDK events with this `install_id` in PostgreSQL. In the
   stored webhook deliveries, it replaces the `install_id` with `[erased]`.
-- **The command does not erase** the `click_id` of a stored delivery, a delivery that your endpoint received, and a copy
-  in ClickHouse. It also leaves claim codes, login hints, and click events, because they have no `install_id`.
+- **The command does not erase** the `click_id` of a stored delivery, the deliveries that your endpoint received, your
+  earlier exports, and a copy in ClickHouse. It also leaves claim codes, login hints, and click events, because they
+  have no `install_id`.
 - **The server deletes** a claim code and a login hint within three days, and a click event after 30 days. These are the
   defaults.
 - **Refused IDs:** the command refuses an ID with white space, a control character, or `/`, and the IDs `.` and `..`. A
   server before `1.0.0-b1` accepted such IDs. The administrator of the server can erase them
   ([README.md](../README.md#erase-an-old-installation-id)).
-
-**Verification:** Run the command again. It must show that the server has no data for this installation ID.
 
 For a copy of the data, use [`export`](#export).
 
@@ -1303,8 +1319,8 @@ For a copy of the data, use [`export`](#export).
 kyberware export -o kyberware-export.zip
 ```
 
-- **The file has** the workspace, domains, apps, templates (as campaigns), short links, webhooks, active API keys,
-  installs, attributions, abuse reports, and the audit log.
+- **The file has** the workspace, domains, apps, templates (as campaigns), short links, webhooks, API keys, installs,
+  attributions, abuse reports, and the audit log.
 - **The file does not have** click events, SDK events, webhook deliveries, domain checks, or secrets. It also does not
   have old versions of short links, short links in quarantine, revoked API keys, or SDK keys. `kyberware stats export`
   saves the statistics.
@@ -1328,7 +1344,8 @@ kyberware export -o kyberware-export.zip
 - **Times:** a table uses your time zone. CSV uses UTC, and JSON and YAML use the times of the API.
 - **Numbers:** a table shows them for persons and not for programs, for example `1,204`, `12.4%`, or `12.4 MB`.
 - **Questions:** if you cannot undo an action, the command asks you to type the slug, the host, or a different name of
-  the object. For some other changes, it asks for yes or no. If you decline, nothing changes, and the exit code is 0.
+  the object. For some other changes, it asks for yes or no. If you decline, nothing changes, and the exit code is 0 (5
+  in `links rules edit`).
 - **Questions in a script:** `--yes` answers both kinds of questions. Without a terminal and without `--yes`, a question
   ends the command with exit code 2. The only exception is the [last owner key](#keys).
 - **Secrets:** `keys create`, `apps sdk-keys create`, `webhooks add`, and `setup` show a new secret only one time. Save
