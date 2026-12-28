@@ -331,9 +331,10 @@ because it measures your own short link and not the user. The SDK sends it only 
 `linkHosts`.
 
 The package has a privacy manifest for the App Store (`PrivacyInfo.xcprivacy`), and Xcode puts it into the privacy report
-of your app. **Device ID** (the installation ID) and **Product Interaction** (the events) are linked to the user there,
-because the installation ID identifies one installation for a long time, and each event has it. Compare the privacy
-details of your app in App Store Connect with this report.
+of your app. **Device ID** (the installation ID) and **Product Interaction** (the events) are linked to the user there.
+The installation ID identifies one installation for a long time, and each event has it. Thus both are personal data, and
+Apple counts personal data as linked to the user. Compare the privacy details of your app in App Store Connect with this
+report.
 
 The manifest does not name the login key, because the control plane compares this key with the login hints and does not
 store it. A control plane before `1.0.0-b1` stores a hash of the key with the installation. Thus update the control plane

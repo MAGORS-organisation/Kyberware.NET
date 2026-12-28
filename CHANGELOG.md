@@ -1062,7 +1062,7 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** Device ID and Product Interaction are linked to the user now. The
   installation ID identifies one installation for a long time, and each event has it. Thus both are personal data, and
   Apple counts personal data as linked to the user. The manifest does not name the login key of `resolve(loginKey:)`,
-  because the control plane does not store it anymore (see "login key of `POST /v1/resolve`" in the section Changed).
+  because the control plane does not store it anymore. See "login key of `POST /v1/resolve`" in the section Changed.
 - **Android SDK and iOS SDK:**
   - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
     stayed for 30 days, and the install was not matched.
