@@ -57,18 +57,19 @@ class AppLinkHandlerTest {
         val handler = handler("*.example.test")
 
         for (host in listOf("go.example.test", "my_app-1.example.test", "xn--lnky-1na.example.test", "línky.example.test")) {
-            assertEquals("https://$host/aB3xK9pQ", handler.reportedUrl("https", host.uppercase() + ".", -1, "/aB3xK9pQ"))
+            assertEquals("https://$host/a", handler.reportedUrl("https", host.uppercase() + ".", -1, "/a"))
         }
         for (host in listOf("example.test", "a.go.example.test", "goexample.test", "go.example.test.evil.test", ".example.test")) {
-            assertNull(handler.reportedUrl("https", host, -1, "/aB3xK9pQ"), host)
+            assertNull(handler.reportedUrl("https", host, -1, "/a"), host)
         }
     }
 
     /** `Uri` decodes the host, so `https://localhost%2f.example.test/` would give a report with a different host. */
     @Test
     fun aLinkHostWithAWildcard_coversOnlyHostNames() {
-        for (label in listOf("localhost/", "localhost?", "localhost#", "localhost\\", "user@localhost", "localhost:1", "a\nb", "a b", "%")) {
-            assertNull(handler("*.example.test").reportedUrl("https", "$label.example.test", -1, "/aB3xK9pQ"), label)
+        val handler = handler("*.example.test")
+        for (label in listOf("localhost/", "localhost?", "localhost#", "localhost\\", "a@localhost", "localhost:1", "a\nb", "a b", "%")) {
+            assertNull(handler.reportedUrl("https", "$label.example.test", -1, "/a"), label)
         }
     }
 
@@ -84,8 +85,9 @@ class AppLinkHandlerTest {
     @ParameterizedTest
     @ValueSource(
         strings = [
-            "https://links.example.sk", "links.example.sk/", "links.example.sk/path", "links.example.sk:443", "links.example.sk?a=1",
-            "links example.sk", "links..example.sk", ".example.sk", "-links.example.sk", "*", "*.", "**.example.sk", "links.*.sk", "", " ",
+            "https://links.example.sk", "links.example.sk/", "links.example.sk/path", "links.example.sk:443", "links.example.sk?a",
+            "links example.sk", "links..example.sk", ".example.sk", "-links.example.sk", "links.*.sk", "**.example.sk", "*", "*.",
+            "", " ",
         ],
     )
     fun linkHosts_withAnEntryThatIsNoHostName_stopTheStart(entry: String) {
@@ -96,7 +98,7 @@ class AppLinkHandlerTest {
     @Test
     fun aLinkThatLinkHostsDoNotCover_isInTheLogOfADeveloper() {
         val handler = handler("go.exmaple.test", level = KyberwareLogLevel.DEBUG)
-        for (link in listOf("https://go.example.test/aB3xK9pQ?token=1", "http://go.exmaple.test/aB3xK9pQ")) {
+        for (link in listOf("https://go.example.test/a?token=1", "http://go.exmaple.test/a")) {
             assertNull(handler.reportedUrl(link), link)
         }
 
