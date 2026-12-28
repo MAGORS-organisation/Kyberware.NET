@@ -321,7 +321,7 @@ the credential with the server, and then stores it ([Profiles and Credentials](#
 | Docker Compose | The custom domain, for example `https://go.example.com`. |
 | Helm with `ingress.exposeControlOnHost: true` (the default) | The custom domain. |
 | Helm with `ingress.controlHost`, for example with `values-production.yaml` | This host. |
-| Local stack for development | `http://localhost:8081`. The port 8080 belongs to the edge node. |
+| Quick Start (local development) | `http://localhost:8081`. The port 8080 belongs to the edge node. |
 
 The examples in this manual use `https://kyberware.example.com`. Write the exact address of your server, because the CLI
 client does not follow a redirect.
@@ -955,7 +955,7 @@ kyberware links qr autumn -o autumn.png --size 512
 
 Without `-o`, the file is `<slug>.svg` in the current directory. `--format` is `svg` or `png`, and `--size` is 64 to
 2048 pixels (default 512). A PNG file can be smaller, because each square of the code has the same whole number of
-pixels. `--force` replaces a file. For a local stack, add `--edge-url http://localhost:8080`.
+pixels. `--force` replaces a file. With the Quick Start, add `--edge-url http://localhost:8080`.
 
 ### `links import`
 

@@ -303,7 +303,7 @@ With a Secret of your own, the chart reads all secrets and connection strings fr
 
 ### Replace the Bootstrap Owner Key
 
-On an empty database, the control plane creates the tenant `default`. It gives this tenant the bootstrap owner key, with the name `root-bootstrap`.
+On an empty database, the control plane creates the tenant `default`. It gives this tenant the bootstrap owner key, with the name `root-bootstrap`. The CLI client calls a tenant a workspace.
 
 > **WARNING — Full Control:** A person who has the bootstrap owner key has full control of the tenant. Replace it immediately after your first sign-in. Never commit `deploy/.env` to version control.
 
@@ -1019,7 +1019,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
 | SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server. | See the last points of [Rate Limits](#rate-limits). |
 | `kyberware domains verify localhost` fails. | `localhost` is an internal name. | No action is necessary on your own computer. |
-| `kyberware links qr <link>` fails with the Quick Start. | The local stack serves the edge node over HTTP on port `8080`. | Add `--edge-url http://localhost:8080`. |
+| `kyberware links qr <link>` fails with the Quick Start. | This stack serves the edge node over HTTP on port `8080`. | Add `--edge-url http://localhost:8080`. |
 
 ### Messages in a Log
 
