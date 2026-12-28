@@ -1,20 +1,13 @@
 -- Kyberware — ClickHouse analytics schema.
 --
--- This script is idempotent and is applied by ClickHouseSchemaScript.Build(rawRetentionDays),
--- which substitutes the {{RAW_RETENTION_DAYS}} placeholder with the configured raw retention
--- window so that the TTL clauses below always match Kyberware:Privacy:Retention:RawDays.
+-- This script is idempotent. Kyberware does not apply it: the operator does, as docs/clickhouse-sync.md
+-- describes, and first replaces the {{RAW_RETENTION_DAYS}} placeholder with the days of
+-- Kyberware:Privacy:Retention:RawDays, so that the TTL clauses below match them.
 --
--- Two supported ways to fill these tables:
---   1. ClickHouseEventSink — the engine writes the click stream here directly, either instead of
---      or in addition to PostgreSQL (dual write).
---   2. Logical replication from PostgreSQL — the click stream keeps landing in the partitioned
---      PostgreSQL table and a CDC pipeline mirrors it here. The mirror tables below use
---      ReplacingMergeTree with an explicit version column precisely so that a replication stream
---      can re-deliver a row without duplicating it.
---
--- click_events is the only table the engine writes on the hot path. installs, attributions,
--- sdk_events and links are needed by the funnel and attribution-quality reports; in a replication
--- deployment they arrive from the control plane rather than from the engine.
+-- Kyberware only reads these tables. The edge node and the control plane write each click event, SDK
+-- event, installation, attribution and link to PostgreSQL, and a replication that the operator runs
+-- copies them here. The mirror tables below use ReplacingMergeTree with an explicit version column
+-- precisely so that the replication can re-deliver a row without duplicating it.
 
 CREATE TABLE IF NOT EXISTS click_events
 (

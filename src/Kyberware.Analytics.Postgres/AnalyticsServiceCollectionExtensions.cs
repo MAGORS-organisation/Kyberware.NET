@@ -136,8 +136,8 @@ public static class AnalyticsServiceCollectionExtensions
         // ClickHouseEventSink is deliberately NOT registered as IClickEventWriter or
         // ISdkEventWriter here: AddKyberwareAnalytics runs before AddKyberwareFastPersistence in
         // Kyberware.Control, so an additive AddSingleton would hijack single-service resolution
-        // and send SDK events to ClickHouse instead of PostgreSQL. A host that wants direct or
-        // dual ClickHouse ingestion must register ClickHouseEventSink explicitly as a writer.
+        // and send SDK events to ClickHouse instead of PostgreSQL. ClickHouse is read-only for
+        // Kyberware (SECURITY.md, section 3), so no host may register it as a writer.
 
         // ClickHouse aggregates on read and expires raw events through the table TTL, so the two
         // maintenance ports are still registered but report that there is nothing to schedule.
