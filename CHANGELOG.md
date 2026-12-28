@@ -228,6 +228,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
+- **Apps with deferred deep links:** call `resolve()` again when the user gives the attribution consent. Without this call, a
+  deferred deep link opens only at the next start. Do not open a screen for a match with the type `direct_open`: your app
+  opened this screen already, when the user opened the short link. The sample apps now do both.
 - **Apps that act on a match:** when the user withdraws the attribution consent and agrees again, `resolve()` gives the
   same match one more time, now also in the Android SDK. If your app must not act two times on one match, keep a note of
   your own. Also keep the check of `cachedLink` (Android) or `deferredLink` (iOS) before `resolve()`. A match from an
@@ -1037,9 +1040,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - The SDK could send an event two times when the visitor went back to a page, and the next page had sent this event
     already.
 - **Sample apps of the Android SDK and the iOS SDK:** they now call `resolve()` again when the user gives the attribution
-  consent. Before, a deferred deep link opened only at the next start. They also ignore a match with the type
-  `direct_open`, because the app opened the screen of this link already. If you copied this code into your app, make the
-  same two changes.
+  consent. Before, a deferred deep link opened only at the next start. They also open no screen for a match with the type
+  `direct_open`, because the app opened the screen of this link already. The answer to a claim code can have this type
+  too. If you copied this code into your app, make the same two changes.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 - **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own

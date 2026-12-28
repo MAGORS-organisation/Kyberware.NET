@@ -92,9 +92,7 @@ final class DeepLinkRouter: ObservableObject {
         let isStored = kyberware.deferredLink?.matched == true
         do {
             let link = try await kyberware.resolve()
-            // With a direct open, the app has opened the screen of this link already.
-            let isHandled = isStored || link.matchType == .directOpen || UserDefaults.standard.bool(forKey: Self.matchHandledKey)
-            if link.matched, isHandled {
+            if link.matched, isStored || UserDefaults.standard.bool(forKey: Self.matchHandledKey) {
                 UserDefaults.standard.set(true, forKey: Self.matchHandledKey)
                 resolveSummary = "matched=\(link.matched) type=\(link.matchType.rawValue) (already routed)"
             } else {
@@ -125,6 +123,9 @@ final class DeepLinkRouter: ObservableObject {
         resolveSummary = "matched=\(link.matched) type=\(link.matchType.rawValue) confidence=\(link.confidence)"
         guard link.matched, let path = link.deeplinkPath else { return }
         UserDefaults.standard.set(true, forKey: Self.matchHandledKey)
+        // With a direct open, the app has opened the screen of this link already. An installation keeps its first match, so
+        // a claim code can get this answer too.
+        guard link.matchType != .directOpen else { return }
         if link.isDeterministic {
             route(path: path)
         } else if link.isProbabilisticHint, let slug = Self.promoSlug(in: path) {
