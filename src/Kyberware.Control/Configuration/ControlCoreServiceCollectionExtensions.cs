@@ -119,6 +119,9 @@ public static class ControlCoreServiceCollectionExtensions
                 .AllowAnyOrigin()
                 .WithHeaders("Authorization", "Content-Type", "X-Kyberware-Sdk-Key", "traceparent", "tracestate")
                 .WithMethods("GET", "POST")
+
+                // Without this, a browser hides the header from the page, and the Web SDK does not know how long it waits.
+                .WithExposedHeaders("Retry-After")
                 .SetPreflightMaxAge(TimeSpan.FromHours(1)));
         });
 

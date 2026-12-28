@@ -156,10 +156,10 @@ public sealed class AbuseRepository
         return await query.ToPageAsync(TriageOrder, page, cancellationToken);
     }
 
-    /// <summary>Closes a report with an outcome.</summary>
+    /// <summary>Records the decision about a report.</summary>
     /// <param name="reportId">The report.</param>
-    /// <param name="status">The closing status: <c>triaged</c>, <c>confirmed</c>, <c>rejected</c>
-    /// or <c>resolved</c>.</param>
+    /// <param name="status">The new status: <c>triaged</c>, <c>confirmed</c>, <c>rejected</c> or <c>resolved</c>. The last
+    /// two close the report.</param>
     /// <param name="resolutionNote">What was decided and why.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when a row was updated.</returns>
@@ -185,7 +185,7 @@ public sealed class AbuseRepository
 
         report.Status = status;
         report.ResolutionNote = resolutionNote;
-        report.ResolvedAt = _timeProvider.GetUtcNow();
+        report.ResolvedAt = AbuseReport.IsClosed(status) ? _timeProvider.GetUtcNow() : null;
 
         try
         {
