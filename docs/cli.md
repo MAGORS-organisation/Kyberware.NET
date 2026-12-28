@@ -172,7 +172,7 @@ Use the CLI client that has the same release as your server. The CLI client does
    - If you cannot read these places, ask the administrator of the server.
 2. Do the steps of [Install](#install) with this release. The new program replaces the old one. Your configuration and
    your credentials stay.
-3. **Verification:** Run `kyberware status`. The first line must show the release of your server and your workspace.
+3. **Verification:** Run `kyberware status`. The first line must have the release from step 1, and your workspace.
 
 If the releases are different, a command can stop with one of these messages:
 
@@ -194,7 +194,8 @@ Some commands do not notice the difference, for example `keys create`. Thus alwa
 3. Delete the program: `/usr/local/bin/kyberware`, `~/.local/bin/kyberware`, or the directory
    `%LOCALAPPDATA%\Programs\Kyberware`.
 4. Delete the configuration directory ([Profiles and Credentials](#profiles-and-credentials)).
-5. Remove the directory of the program from the `Path` of your account. Do this step only on Windows:
+5. Remove the [completion script](#shell-completion) from your shell, if you added it.
+6. Remove the directory of the program from the `Path` of your account. Do this step only on Windows:
 
    ```powershell
    $dir = "$env:LOCALAPPDATA\Programs\Kyberware"
@@ -207,8 +208,8 @@ Some commands do not notice the difference, for example `keys create`. Thus alwa
        [Environment]::SetEnvironmentVariable('KyberwarePathChanged', $null, 'User')
    }
    ```
-6. Open a new terminal.
-7. **Verification:** Run `kyberware --version`. The shell must not find the command.
+7. Open a new terminal.
+8. **Verification:** Run `kyberware --version`. The shell must not find the command.
 
 ### From Source
 
@@ -325,7 +326,7 @@ client does not follow a redirect.
 > **WARNING — Readable Credential:** With an `http://` address, other persons in the network can read your API key. Use
 > `https://` for each server that is not on your own computer.
 
-1. Start the command. Without `--server`, it asks you for the address:
+1. Start the command. Without `--server`, it uses the address of the profile, or asks you for it:
 
    ```sh
    kyberware login --server https://kyberware.example.com
@@ -420,8 +421,8 @@ A sign-in makes these connections. Your computer must reach the identity provide
 - **Audience:** `aud` must have the `Audience` of the server. The CLI client sends this value in the parameter
   `audience`. If the identity provider ignores it, add an audience mapper, or add an API scope to `Scopes`.
 - **Claims:** the access token has `kyberware_tenant`, the slug or the ID of the workspace. It also has
-  `kyberware_role`: `owner`, `admin`, `editor`, or `viewer`. If `sub` or `oid` is a GUID, the audit log shows it as the
-  actor.
+  `kyberware_role`: `owner`, `admin`, `editor`, or `viewer`. If `sub` is a GUID, the audit log shows it as the actor.
+  The claim `oid` counts only in a token without `sub`.
 - **Discovery:** the computers of your users must reach `<authority>/.well-known/openid-configuration`. Thus the host
   name of a container is not sufficient. The document needs an `issuer` that is equal to the authority, an
   `authorization_endpoint`, and a `token_endpoint`. If it has `code_challenge_methods_supported`, this list must have
@@ -498,7 +499,7 @@ These commands do the work of step 7 without questions:
 ```sh
 kyberware domains add go.example.com --default
 kyberware domains verify go.example.com --wait
-kyberware apps add ios com.example.shop --team-id ABCDE12345
+kyberware apps add ios com.example.shop --team-id ABCDE12345 --store-id 123456789
 kyberware links create https://shop.example.com/autumn --slug autumn
 kyberware links test autumn
 ```
@@ -633,9 +634,9 @@ Do these procedures in this order, and complete them before January 11, 2027:
 
 ### Prepare Your Workspace
 
-> **WARNING — Links Offline:** Step 1 tells you to point the domain to Kyberware. Before the import, Kyberware answers
-> HTTP `404` for each of your links. If the domain serves your Dynamic Links now, do not change its DNS record before
-> you [change the addresses](#change-the-addresses).
+> **WARNING — Links Offline:** The command of step 1 can tell you to point the domain to Kyberware. Before the import,
+> Kyberware answers HTTP `404` for each of your links. If the domain serves your Dynamic Links now, do not change its
+> DNS record before you [change the addresses](#change-the-addresses).
 
 1. Add the domain that will serve the short links:
 
@@ -803,20 +804,22 @@ A short ID is the last 8 characters of an ID. In `links create` and `links edit`
 
 ### Roles and Scopes
 
-An API key has a role. If it has scopes too, it can do only what the role and the scopes permit together.
+An API key has a role. If it has scopes too, it can do only what the role and the scopes permit together. A person who
+uses single sign-on has only a role.
 
 | Action | Lowest role | Scopes |
 |---|---|---|
 | Show and test short links, show templates and abuse reports | `viewer` | `links:read` |
-| Create and import short links | `editor` | `links:write` |
+| Create templates | `editor` | `links:write` |
+| Create and import short links | `editor` | `links:write`, `domains:read` |
 | Change and delete short links and templates | `editor` | `links:read`, `links:write` |
 | Show domains | `viewer` | `domains:read` |
 | Add, change, verify, and remove domains | `admin` | `domains:read`, `domains:write` |
 | Show apps and SDK keys | `viewer` | `apps:read` |
 | Change apps and SDK keys | `admin` | `apps:read`, `apps:write` |
 | Show API keys, webhooks, and deliveries | `admin` | `keys:read` |
-| Create API keys, export the workspace, erase an installation | `owner` | `keys:write` |
-| Revoke API keys, change and test webhooks, send deliveries again | `owner` | `keys:read`, `keys:write` |
+| Create API keys, export the workspace, erase the data of an installation | `owner` | `keys:write` |
+| Revoke API keys; add, test, and remove webhooks; send deliveries again | `owner` | `keys:read`, `keys:write` |
 | Show statistics | `viewer` | `analytics:read` |
 | Show the workspace | `viewer` | `tenants:read` |
 | Change the workspace | `owner` | `tenants:read`, `tenants:write` |
@@ -874,10 +877,12 @@ kyberware links versions autumn
 
 - **Slug:** 3 to 64 characters: letters from `a` to `z`, digits, `-`, and `_`.
 - **Status:** `active`, `scheduled`, `expired`, `archived`, or `quarantined`.
-- **Apps:** `--app` adds a routing rule with the store address of a registered app.
+- **Apps:** `--app` adds a routing rule with the store address of a registered app. An iOS app needs a store ID or a
+  store address for this.
 - **Times:** a time without an offset, for example `2026-12-31T23:59`, is in the time zone of your computer.
 - **Empty value:** in `links edit`, an empty value removes the old one, for example `--expires-at ""` or
-  `--template ""`. You cannot remove the target URL.
+  `--template ""`. You cannot remove the target URL. In Windows PowerShell 5.1, write `'""'` in place of `""`. This
+  shell does not pass an empty value, and the command then takes the next option as the value.
 - **Quarantine:** you cannot change or delete a short link in quarantine. You also cannot delete one with an open abuse
   report.
 - **Old versions:** if the server cannot read a value of a version, the command shows a warning. It then shows only who
@@ -889,7 +894,7 @@ kyberware links versions autumn
 |---|---|
 | `kyberware links rules show <link>` | Shows the routing rules of a short link. |
 | `kyberware links rules edit <link>` | Opens the rules as YAML in your [editor](#environment-variables). With `--file <path>`, it applies a YAML or JSON file without an editor. |
-| `kyberware links rules add <link> --then <action>` | Adds a rule before the default rule. The action is `web`, `app-or-store`, `store-only`, `app-only`, or `block`. `--position`, `--before`, and `--after` select a different place. |
+| `kyberware links rules add <link> --then <action>` | Adds a rule before the default rule. The rule needs a condition, for example `--platform`. The action is `web`, `app-or-store`, `store-only`, `app-only`, or `block`. `--position`, `--before`, and `--after` select a different place. |
 | `kyberware links rules move <link> <rule-id> --position <n>` | Moves a rule. You can also use `--before` or `--after`. |
 | `kyberware links rules remove <link> <rule-id>` | Removes a rule. It asks first. |
 
@@ -955,7 +960,8 @@ kyberware links qr autumn -o autumn.png --size 512
 ```
 
 Without `-o`, the file is `<slug>.svg` in the current directory. `--format` is `svg` or `png`, and `--size` is 64 to
-2048 pixels. `--force` replaces a file. For a local stack, add `--edge-url http://localhost:8080`.
+2048 pixels (default 512). A PNG file can be smaller, because each square of the code has the same whole number of
+pixels. `--force` replaces a file. For a local stack, add `--edge-url http://localhost:8080`.
 
 ### `links import`
 
@@ -987,14 +993,16 @@ kyberware links import links.csv --resume import.ndjson --report import2.ndjson
   again.
 - **Report:** one JSON object for each row, with `row`, `ref`, `status`, `id`, `short_url`, `error`, and `detail`.
   `status` is `created`, `skipped`, `failed`, `invalid`, `unknown`, `not_sent`, or `valid` (only with `--dry-run`).
-- **CSV file:** the first row has the names of the columns. You need only the columns that you use:
+- **CSV file:** the first row has the names of the columns. You need only the columns that you use, and the command
+  refuses an unknown column. For routing rules, use an NDJSON file. The columns are:
   - `target_url`, `slug`, `title`, `description`, `domain`, `deeplink_path`, `template`, `expired_url`, and `ref`;
   - `tags`, with `;` between two tags, and `is_active`, with `true` or `false`;
   - `starts_at` and `expires_at`. A time without an offset is in the time zone of your computer;
   - `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, and `utm_content`;
   - `og_title`, `og_description`, `og_image_url`, `og_site_name`, `og_type`, and `og_twitter_card`.
-- **CSV file of `kyberware links list --all --output csv`:** you can import it without a change. The import ignores the
-  columns that the server fills in, and removes the `'` that the CSV output adds
+- **CSV file of `kyberware links list --all --output csv`:** you can import it without a change. A new short link then
+  has only the domain, the slug, the title, the target URL, and the tags. It has no routing rules, and it is active,
+  also if the old one is archived. The import removes the `'` that the CSV output adds
   ([Output Formats and Scripting](#output-formats-and-scripting)). A text of your own that starts with `'` and a formula
   character also loses its `'`.
 - **NDJSON file:** one JSON object on each line, with the members of `POST /api/v1/links`
@@ -1037,7 +1045,8 @@ the DNS TXT record, you can prove that the host is yours:
 1. Run `kyberware domains add <host>` with a key of your own workspace. The output shows a TXT record. With `--json`,
    this record is in the hint on standard error.
 2. Publish this record. It belongs to your workspace only: the key of the instance operator gives a different record.
-3. Run `kyberware domains add <host>` again.
+3. Run `kyberware domains add <host>` again. If it still fails, try again after one hour. A DNS server can remember that
+   the record did not exist.
 4. **Verification:** Run `kyberware domains verify <host>`. Each check must pass.
 
 > **CAUTION — Loss of a Host:** On a server that needs the DNS TXT record, a domain can lose its host to a different
@@ -1062,7 +1071,7 @@ the DNS TXT record, you can prove that the host is yours:
 | `kyberware apps add ios <bundle-id> --team-id <id>` | Registers an iOS app with the ID of your Apple team. |
 | `kyberware apps add android <package-name> --fingerprint <sha256>` | Registers an Android app with the fingerprint of its certificate. |
 | `kyberware apps edit <app>` | Changes only the values that you name. |
-| `kyberware apps remove <app>` | Removes an app with its SDK keys and its recorded installs. It asks you to type the bundle ID. |
+| `kyberware apps remove <app>` | Removes an app with its SDK keys, its installs, and their attributions. It asks you to type the bundle ID. |
 | `kyberware apps sdk-keys list <app>` | Shows the SDK keys of an app. |
 | `kyberware apps sdk-keys create <app>` | Creates an SDK key. It shows the secret only one time. |
 | `kyberware apps sdk-keys revoke <app> <key>` | Revokes an SDK key. It asks you to type the prefix. |
@@ -1086,7 +1095,7 @@ A webhook sends the events of your workspace to your own HTTPS endpoint.
 | `kyberware webhooks add <url> --event <event>` | Adds a webhook for one or more events. It shows the signing secret only one time. |
 | `kyberware webhooks test <webhook>` | Sends a signed test event now, and shows the answer of the endpoint. If the endpoint does not accept it, the exit code is 5. |
 | `kyberware webhooks remove <webhook>` | Switches a webhook off. You cannot switch it on again. It asks you to type the host. |
-| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000, `--status` selects a status, and `--payload` shows the body of each one. |
+| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000. `--status` shows only those of them that have this status, and `--payload` shows the body of each one. |
 | `kyberware webhooks deliveries replay <delivery>` | Sends a failed delivery again. A short ID finds only the newest 1,000 deliveries. |
 | `kyberware webhooks deliveries replay-dead` | Sends the deliveries with the status `given-up` again, at most 10,000. `--limit <n>` sets a smaller number. |
 
@@ -1098,7 +1107,7 @@ kyberware webhooks deliveries replay-dead --limit 100
 ```
 
 - **Events:** `attribution.created`, `link.created`, `link.updated`, `link.quarantined`, `link.released`,
-  `domain.verification_failed`, and `webhook.test`.
+  `domain.verification_failed`, and `webhook.test`. Only `kyberware webhooks test` sends `webhook.test`.
 - **`link.created` and `link.updated`:** they have `link_id`, `domain_id`, `slug`, and `version`. The server sends them
   when you create, import, change, or archive a short link.
 - **Signature:** `webhooks add` also names the key that signs `v2` now. The server replaces this key regularly. Thus
@@ -1128,6 +1137,8 @@ kyberware stats export --format parquet -o clicks.parquet
 
 - **Period:** `--last`, or `--from` and `--to`. A date includes the complete day. The default is the last 30 days, and
   the maximum is 731 days.
+- **Older data:** if the period starts more than 30 days ago, the command counts whole days in UTC. Some numbers can
+  then be too low, and a warning names them.
 - **Dimensions:** `country`, `region`, `platform`, `os-family`, `device-class`, `channel`, `language`, `referrer-host`,
   `decision`, `link`, `template`, and `ab-bucket`.
 - **`--link` and `--template`:** all numbers are only for these short links. Installs count only if the server
@@ -1237,7 +1248,8 @@ kyberware workspaces edit acme --suspend
   `off` does not delete the older data.
 
 **Consent mode for other organisations:** each owner of a workspace can make its consent mode wider, and no setting of
-the server prevents this. If this decision must stay with you, do these steps in each workspace:
+the server prevents this. If this decision must stay with you, sign in to each workspace as an owner, and do these
+steps:
 
 1. Create two owner keys with each scope except `tenants:write`. Do not omit a different scope, because a key can create
    only keys with its own scopes:
@@ -1245,9 +1257,14 @@ the server prevents this. If this decision must stay with you, do these steps in
    ```sh
    kyberware keys create --name <name> --role owner --scope links:read,links:write,domains:read,domains:write,apps:read,apps:write,tenants:read,keys:read,keys:write,analytics:read
    ```
-2. Revoke each other owner key.
-3. Give the people of the workspace the role `admin` at the identity provider.
-4. **Verification:** Run `kyberware keys list`. Each owner key must have scopes, but not the scope `tenants:write`.
+2. Save the secrets of the two keys in a safe place. The command shows each secret only one time.
+3. Sign in with one of these keys: `kyberware login`.
+
+   > **WARNING — Loss of Access:** A revoked key does not work anymore. Do step 4 only if `kyberware whoami` shows one
+   > of the new keys and you saved both secrets.
+4. Revoke each other owner key.
+5. Give the people of the workspace the role `admin` at the identity provider.
+6. **Verification:** Run `kyberware keys list`. Each owner key must have scopes, but not the scope `tenants:write`.
 
 These two keys replace the two owner keys without scopes from [`keys`](#keys). Use them only for the work that needs an
 owner, for example API keys, webhooks, and the export.
@@ -1307,11 +1324,11 @@ kyberware export -o kyberware-export.zip
 - **Streams:** the data goes to standard output, and warnings and errors go to standard error. With `json`, `yaml`, and
   `csv`, all other messages also go to standard error. Thus standard output has only the data.
 - **Colors:** they are off with `--no-color`, `NO_COLOR`, or `TERM=dumb`, and when the output does not go to a terminal.
-  A long line then also stays in one piece.
+  Without a terminal, a long line also stays in one piece.
 - **Times:** a table uses your time zone. CSV uses UTC, and JSON and YAML use the times of the API.
 - **Numbers:** a table shows them for persons and not for programs, for example `1,204`, `12.4%`, or `12.4 MB`.
 - **Questions:** if you cannot undo an action, the command asks you to type the slug, the host, or a different name of
-  the object. For other changes, it asks for yes or no. If you decline, nothing changes, and the exit code is 0.
+  the object. For some other changes, it asks for yes or no. If you decline, nothing changes, and the exit code is 0.
 - **Questions in a script:** `--yes` answers both kinds of questions. Without a terminal and without `--yes`, a question
   ends the command with exit code 2. The only exception is the [last owner key](#keys).
 - **Secrets:** `keys create`, `apps sdk-keys create`, `webhooks add`, and `setup` show a new secret only one time. Save
@@ -1448,6 +1465,7 @@ it. WSL is Linux, so install the program for Linux there.
 | A command ends with exit code 4, although you signed in. | This session does not reach the keyring, or your role is not sufficient. | Read the message. See [Credential Stores](#credential-stores) and [Roles and Scopes](#roles-and-scopes). |
 | Single sign-on fails. | The redirect address, its port, the audience, or a claim is not correct. | Compare the settings with [What the Identity Provider Needs](#what-the-identity-provider-needs). In an SSH session, use `--no-browser` or `--device`. |
 | `kyberware links rules edit <link>` shows `The editor returned at once.` | The editor opens the file in a window that is already open, for example Notepad of Windows 11. | Close this window, or set `KYBERWARE_EDITOR` to an editor that waits, for example `code --wait`. |
+| Windows PowerShell 5.1 shows `Required argument missing for option:`. | This shell does not pass the empty value `""`. | Write `'""'` in place of `""`. |
 | Windows PowerShell 5.1 shows one empty row, or a file is damaged. | `ConvertFrom-Json` gives the list as one object. `>` changes the content of a file. | Use the parentheses of the [example](#output-formats-and-scripting), and `-o <file>` in place of `>`. |
 | Windows shows boxes or question marks in place of `✓` and `✗`, or simple charts. | The font of the old console window does not have these characters. | Use Windows Terminal. Each sign also has a text, so you lose no information. |
 | macOS or Windows blocks the program. | The program has no signature of Apple or Microsoft. | See [If Your System Blocks the Program](#if-your-system-blocks-the-program). |
