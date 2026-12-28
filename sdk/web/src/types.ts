@@ -112,7 +112,10 @@ export interface ResolveResult {
   readonly link?: ResolveLink;
   /** Link parameters (utm_*, custom payload). Always a plain string map. */
   readonly params: Readonly<Record<string, string>>;
-  /** Seconds until this result stops being valid. `0` means "final, do not re-request". */
+  /**
+   * For how many seconds this result is valid. `0` means that it stays valid: only new evidence causes a
+   * new request, see {@link KyberwareClient.resolve}.
+   */
   readonly expiresIn: number;
 }
 
@@ -270,7 +273,7 @@ export interface KyberwareClient {
    *
    * The SDK keeps the answer for the tab. New evidence causes a new request, unless this answer has a
    * deterministic match. New evidence is a claim code, a login key, a referrer, or a click identifier
-   * (`dl_cid`) that is new in the page URL. After an error, the next call asks again. Two calls at the
+   * (`dl_cid`) that is new in the page URL. After an error, the same call asks again. Two calls at the
    * same time with the same evidence share one request.
    */
   resolve(options?: ResolveOptions): Promise<ResolveResult>;

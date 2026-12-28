@@ -1023,6 +1023,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - The smart banner also marked your own texts as English, so a screen reader spoke them with English sounds. Now your
     own texts have the language of the page (`lang` of `<html>`). Set this attribute if your page does not have it. The
     built-in texts stay English.
+- **Control plane (`kyberware-control`), `POST /v1/resolve`:** the OpenAPI document (`expires_in`) and the `detail` of
+  HTTP `429` said that an SDK asks only one time. Now they say that it asks again with new evidence, for example a claim
+  code.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 - **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own

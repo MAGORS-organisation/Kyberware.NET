@@ -273,7 +273,7 @@ public static class AttributionEndpointExtensions
                 AttributionRateLimiters.RetryAfter(lease),
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"An installation may resolve {configured.ResolvePermitLimit} times per {configured.ResolveWindowMinutes} minutes; a correct SDK calls this endpoint once in the lifetime of an installation."));
+                    $"An installation can send {configured.ResolvePermitLimit} requests to this route in {configured.ResolveWindowMinutes} minutes. Keep the answer, and ask again only with new evidence, for example a claim code."));
         }
 
         // The limit above is keyed on install_id, which the caller chooses: it bounds a correct SDK,
