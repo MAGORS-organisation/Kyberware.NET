@@ -1,6 +1,6 @@
 namespace Kyberware.Domain.Contracts;
 
-/// <summary>Result of <c>POST /api/v1/webhooks/{id}/test</c>.</summary>
+/// <summary>The result of a test delivery.</summary>
 /// <remarks>
 /// Synchronous on purpose. The whole value of the test button is that the integrator presses it and
 /// immediately learns whether their endpoint answered, what it answered, and how long it took —
@@ -8,24 +8,27 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record TestWebhookResponse
 {
-    /// <summary>Whether the endpoint accepted the delivery.</summary>
+    /// <summary>Whether the receiver accepted the delivery.</summary>
     public required bool Delivered { get; init; }
 
-    /// <summary>Outcome: <c>delivered</c>, <c>failed</c> or <c>unsendable</c>.</summary>
+    /// <summary>
+    /// What happened: <c>delivered</c>, <c>failed</c> or <c>unsendable</c>. <c>unsendable</c> says that the control
+    /// plane could not send the request.
+    /// </summary>
     public required string Outcome { get; init; }
 
-    /// <summary>HTTP status the endpoint returned, when it answered.</summary>
+    /// <summary>The HTTP status of the receiver, when it answered.</summary>
     public int? ResponseCode { get; init; }
 
-    /// <summary>Short description of the failure, when there was one.</summary>
+    /// <summary>What went wrong, as a short English text.</summary>
     public string? Error { get; init; }
 
     /// <summary>How long the attempt took, in milliseconds.</summary>
     public required int ElapsedMs { get; init; }
 
-    /// <summary>The exact body that was signed and sent, so the integrator can replay the check.</summary>
+    /// <summary>The exact body of the delivery, for a test of your own check of the signature.</summary>
     public required string Payload { get; init; }
 
-    /// <summary>Key identifier named in the <c>v2</c> slot of the signature.</summary>
+    /// <summary>The <c>kid</c> of the key that made the <c>v2</c> signature.</summary>
     public string? SigningKeyId { get; init; }
 }

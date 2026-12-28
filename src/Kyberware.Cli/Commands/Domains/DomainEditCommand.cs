@@ -21,10 +21,8 @@ namespace Kyberware.Cli.Commands.Domains;
 /// </para>
 /// <para>
 /// <c>--default</c> also clears every other default domain, after the new default is written; on a
-/// domain that is already the default only the clearing runs. The default Open Graph values cannot be
-/// read back, so <c>--og-*</c> and <c>--clear-og</c> always replace all six. Only <c>--og-*</c> without
-/// <c>--clear-og</c> is warned about, since it could be taken for a merge; <c>--clear-og</c> asks for
-/// the values it does not name to be empty.
+/// domain that is already the default only the clearing runs. The request replaces the default Open Graph
+/// values as a whole, so it also has the values that no <c>--og-*</c> option names.
 /// </para>
 /// </remarks>
 internal sealed class DomainEditCommand
@@ -165,7 +163,8 @@ internal sealed class DomainEditCommand
         string? consent = consentMode is not null && !string.Equals(consentMode, currentConsent, StringComparison.Ordinal)
             ? consentMode
             : null;
-        OgMeta? defaultOg = ogGiven ? LinkOptionParsers.ApplyOg(null, og, clearOg) : null;
+        OgMeta currentOg = domain.DefaultOg ?? new OgMeta();
+        OgMeta? defaultOg = LinkOptionParsers.ApplyOg(currentOg, og, clearOg) is { } wanted && wanted != currentOg ? wanted : null;
         bool clearOthers = makeDefault && otherDefaults;
         UpdateDomainRequest request = new()
         {
@@ -212,11 +211,6 @@ internal sealed class DomainEditCommand
         }
 
         DomainAddCommand.WriteClearing(context.Output, clearing);
-        if (og.Any && !clearOg)
-        {
-            context.Output.Warning("The default Open Graph values were replaced; values you did not name are now empty.");
-        }
-
         if (switchesOff)
         {
             context.Output.Warning(pending

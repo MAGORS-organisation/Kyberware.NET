@@ -79,97 +79,89 @@ public static class AttributionEndpointExtensions
         sdk.MapPost("/resolve", ResolveAsync)
             .RequireAuthorization(KyberwarePolicies.SdkIngest)
             .WithName("ResolveInstall")
-            .WithSummary("Recovers the click context of a fresh installation.")
+            .WithSummary("Finds the click that led to an installation.")
             .WithDescription(
-                "Called once on the first launch after an install. Answers with the strategy that "
-                + "produced the match and how much to trust it; an unmatched install is a 200 with "
-                + "matched=false, not an error. Limited to five calls an hour per install_id, and to "
-                + "600 calls a minute per tenant and caller network (/24 or /48) by default "
-                + "(Kyberware:RateLimits:ResolvePerNetworkPerMinute, 0 = off). The network limit "
-                + "applies only to public caller addresses. A server that relays SDK calls from one "
-                + "address shares that budget across all its users and has to raise or switch off the "
-                + "limit. Either refusal is a 429 with Retry-After. Only a request with the attribution "
-                + "consent gets a match, and only under the consent mode full of the tenant and of the domain "
-                + "of the link. Each other request gets matched=false. If a match is stored, it stays "
-                + "stored, and expires_in is not zero. Under the consent mode off, nothing is read or "
-                + "stored, and the answer is matched=false with a non-zero expires_in.")
+                "An SDK calls it at the first start of an app. The answer says which method made the match, and how certain "
+                + "it is. An installation without a match gets `200` with `matched: false`. Only a request with the "
+                + "attribution consent gets a match, and only when the consent mode of the tenant and of the domain of the "
+                + "short link is `full`. Each other request gets `matched: false`. If a match is stored, it stays stored, and "
+                + "`expires_in` is not zero. In the consent mode `off`, the control plane reads and stores nothing.\n\n"
+                + "An installation can make 5 calls in one hour. A caller network (`/24` or `/48`) can make 600 calls in one "
+                + "minute for each tenant (`Kyberware:RateLimits:ResolvePerNetworkPerMinute`, `0` switches this limit off). "
+                + "The limit of the network is only for public addresses. The users of a server that relays the calls from "
+                + "one address share this limit, so raise it or switch it off.")
             .Accepts<ResolveRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         sdk.MapPost("/resolve-link", ResolveLinkAsync)
             .RequireAuthorization(KyberwarePolicies.SdkIngest)
             .WithName("ResolveLinkContext")
-            .WithSummary("Resolves the destination context of a short link opened directly by an installed app.")
+            .WithSummary("Says what an app must open for a short link.")
             .WithDescription(
-                "Called when an installed application is opened via a Universal Link or App Link. "
-                + "Accepts the short URL delivered by the operating system, looks up the link, "
-                + "evaluates routing rules for the platform, and answers with the target deeplink_path "
-                + "and link parameters. It records nothing: the SDK reports the open as a link_open "
-                + "event through /v1/events. Two limits apply: a bucket per install_id (60 calls, refilled at 30 a "
-                + "minute; without an install_id, 30 calls a minute per caller network), and 600 calls a minute per "
-                + "tenant and caller network (/24 or /48) by default "
-                + "(Kyberware:RateLimits:LinkResolvePerNetworkPerMinute, 0 = off). For each 30 calls of this limit, a "
-                + "network can name one slug that does not exist (20 for 600). The same slug counts once, and the link_open "
-                + "events of /v1/events count too. After these, each call of the network is refused until the minute is "
-                + "over. The network limit applies only to public caller addresses. A server that relays SDK calls from one "
-                + "address shares it across all its users and has to raise it. With 0, each person who has an SDK key can "
-                + "test any number of slugs. Each refusal is a 429 with Retry-After.")
+                "An SDK calls it when the operating system opens the app with a short link (Universal Link or App Link). "
+                + "The answer has the deep link path for the platform, and the parameters of the short link. This route "
+                + "stores nothing: the SDK reports the opening as the event `link_open` to `/v1/events`.\n\n"
+                + "An installation can make 60 calls at once and 30 calls in one minute. Without `install_id`, this is the "
+                + "limit of the caller network: 30 calls in one minute. A caller network (`/24` or `/48`) can also make 600 "
+                + "calls in one minute for each tenant (`Kyberware:RateLimits:LinkResolvePerNetworkPerMinute`, `0` switches "
+                + "this limit off). For each 30 calls of this limit, a network can name one slug that does not exist: 20 for "
+                + "600. The same slug counts once, and the events `link_open` count too. After these, each call of the "
+                + "network is refused until the minute is over. The limit of the network is only for public addresses. The "
+                + "users of a server that relays the calls from one address share it, so raise it. With `0`, each person who "
+                + "has an SDK key can test any number of slugs.")
             .Accepts<ResolveLinkRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         sdk.MapPost("/events", RecordAsync)
             .RequireAuthorization(KyberwarePolicies.SdkIngest)
             .WithName("RecordSdkEvents")
-            .WithSummary("Records a batch of client events, link opens included.")
+            .WithSummary("Stores a batch of events of an app or a web page.")
             .WithDescription(
-                "Batched, at most 100 events per request. The link_open event is what makes a "
-                + "direct open through a verified Universal or App Link measurable at all: the "
-                + "operating system opens the application without any request reaching the engine, "
-                + "so without this report the most successful campaigns are the most under-counted. "
-                + "A link_open whose URL resolves to one of the caller's links "
-                + "creates a direct_open attribution with confidence 1.00. Each event counts against "
-                + "two limits: a bucket per install_id (120 events, refilled at 60 a minute), and "
-                + "6,000 events a minute per tenant and caller network (/24 or /48) by default "
-                + "(Kyberware:RateLimits:EventsPerNetworkPerMinute, 0 = off). The network limit "
-                + "applies only to public caller addresses. A server that relays SDK calls from one "
-                + "address shares that budget across all its users and has to raise or switch off the "
-                + "limit. Either refusal is a 429 with Retry-After. Under the consent mode off, nothing "
-                + "is stored, and each event counts as rejected. A link_open with a URL on a domain of the tenant whose "
-                + "own consent mode is off is rejected too, whatever the path is. An event with the character U+0000 in "
-                + "its name or its properties is rejected, and so is an event with half of a character (one UTF-16 "
-                + "surrogate) in a text. A link_open whose slug does not exist counts for the limit of /v1/resolve-link. "
-                + "When a network has named too many of them, a link_open of this network makes no attribution until the "
-                + "minute is over, so the reports do not count this open. The event is stored as usual, and the answer does "
-                + "not change.")
+                string.Create(CultureInfo.InvariantCulture, $"A batch has at most {EventBatchDto.MaxEventsPerBatch} events. ")
+                + "The event `link_open` reports that the operating system opened the app "
+                + "with a short link (Universal Link or App Link). No other request tells Kyberware about it. If the URL is a "
+                + "short link of the tenant, the control plane makes an attribution `direct_open` with the confidence "
+                + "1.00.\n\n"
+                + "`rejected` counts the events that the control plane did not store:\n\n"
+                + "- each event in the consent mode `off`, and a `link_open` with a URL on a domain whose own consent mode is "
+                + "`off`;\n"
+                + "- an event with a `type` that the control plane does not know;\n"
+                + string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"- an event with a `ts` that is older than {RecordEvents.PastTolerance.TotalDays} days, or more than {RecordEvents.FutureTolerance.TotalMinutes} minutes in the future;\n")
+                + string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"- an event with a `value` of {RecordEvents.MaxEventValue:N0} or more, or of -{RecordEvents.MaxEventValue:N0} or less;\n")
+                + "- an event with the character U+0000 in its name or its properties, or with half of a character (one UTF-16 "
+                + "surrogate) in a text.\n\n"
+                + "Each event counts for the limits. An installation can send 120 events at once and 60 events in one minute. "
+                + "A caller network (`/24` or `/48`) can send 6,000 events in one minute for each tenant "
+                + "(`Kyberware:RateLimits:EventsPerNetworkPerMinute`, `0` switches this limit off). The limit of the network "
+                + "is only for public addresses. The users of a server that relays the events from one address share it, so "
+                + "raise it or switch it off. A `link_open` with a slug that does not exist counts for the limit of "
+                + "`/v1/resolve-link`. When a network has named too many of them, its `link_open` events make no attribution "
+                + "until the minute is over. The control plane stores these events as usual, and the answer does not change.")
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         sdk.MapPost("/login-hints", RecordLoginHintAsync)
             .RequireAuthorization(KyberwarePolicies.SdkIngest)
             .WithName("RecordLoginHint")
-            .WithSummary("Registers an indexed O(1) S2 login reconciliation hint.")
+            .WithSummary("Stores a login hint: the connection of a click with an account.")
             .WithDescription(
-                "Binds a keyed account identifier from a signed-in web visit to a click identifier "
-                + "or short link URL when attribution consent is active, allowing S2 login attribution "
-                + "to resolve in O(1) without scanning click partitions.")
+                "Call it when a visitor of your website signs in after a click on a short link. When the same account signs "
+                + "in to your app, `POST /v1/resolve` with the same `login_key` finds the click, and `match_type` is `login`. "
+                + "Send a hash of the account in `login_key`, and send `click_id` or `url` for the click. Without the "
+                + "attribution consent, or when a consent mode does not permit the connection, the control plane stores "
+                + "nothing, and `accepted` is `false`. A login hint is valid for 24 hours "
+                + "(`Kyberware:Attribution:LoginWindowHours`). A caller network can make 60 calls in one minute for each "
+                + "tenant.")
             .Accepts<LoginHintRequestDto>("application/json")
             .Produces<LoginHintResponseDto>(StatusCodes.Status202Accepted, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         // The handler has a limit of its own for each tenant (Kyberware:RateLimits:ClaimCodeIssuePermitLimit). A policy of
@@ -180,30 +172,25 @@ public static class AttributionEndpointExtensions
             .DisableRateLimiting()
             .WithMetadata(new RequestSizeLimitAttribute(MaxClaimCodeRequestBytes))
             .WithName("IssueClaimCode")
-            .WithSummary("Exchanges a click identifier for a claim code, for a page of your own server.")
+            .WithSummary("Makes a claim code for a click, for a page of your own server.")
             .WithDescription(
-                "For a server that shows the code on a page of its own; the edge issues the codes of its "
-                + "interstitial itself. The click identifier is the dl_cid parameter of a visitor who gave "
-                + "the attribution consent. It is exchanged for a short lived, single use code the user "
-                + "can read off the screen and type into the application. Only the keyed hash of the code "
-                + "is stored; the plaintext exists in this response and nowhere else. Thus the route has no "
-                + "Idempotency-Key: a repeated request gives a new code. The code belongs to "
-                + "the link of the stored click; link_id counts only while the click is not stored. "
-                + "A text that is no click identifier of this installation is refused with 400. A click of another "
-                + "tenant gives 404, and so does a link_id that your tenant does not have, also when the click is stored. "
-                + "Without the consent mode full, of the tenant and of the domain of the link, the answer "
-                + "is a 400 with the reason consent_mode. When no link is found, the strictest consent mode "
-                + "among the domains of the tenant decides. The edge stores a click shortly after the redirect, "
-                + "normally in less than a second, and a click that is not stored yet gets a code. If your domains have "
-                + "different consent modes, send link_id, or call the route again after a second.")
+                "The edge node makes the claim codes of its interstitials itself. Use this route when a page of your own "
+                + "shows the code. Send the value of the parameter `dl_cid` of a visitor who gave the attribution consent. "
+                + "The visitor types the code into the app, and the code works one time. Only this answer has the code, "
+                + "because the control plane stores its hash. Thus the route has no `Idempotency-Key`: a repeated request "
+                + "gives a new code.\n\n"
+                + "The code belongs to the short link of the stored click. `link_id` counts only while the click is not "
+                + "stored. The edge node stores a click shortly after the redirect, normally in less than a second, and a "
+                + "click that is not stored yet gets a code too. A text that is no click identifier of this installation gets "
+                + "`400`. A click of another tenant gets `404`, and so does a `link_id` that your tenant does not have, also "
+                + "when the click is stored.\n\n"
+                + "Without the consent mode `full` of the tenant and of the domain of the short link, the answer is `400` "
+                + "with the reason `consent_mode`. When the short link is not known, the strictest consent mode of all "
+                + "domains of the tenant decides. If your domains have different consent modes, send `link_id`, or call the "
+                + "route again after a second.")
             .Produces<ClaimCodeResponse>(StatusCodes.Status201Created, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status413PayloadTooLarge)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests)
-            .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
+            .ProducesProblem(StatusCodes.Status429TooManyRequests);
 
         return app;
     }
@@ -479,14 +466,16 @@ public static class AttributionEndpointExtensions
         if (!claimCodes.Enabled)
         {
             return AttributionProblem.ClaimCodeInvalid(
-                "disabled",
+                ProblemReasons.Disabled,
                 "Claim codes are switched off for this deployment (Kyberware:Attribution:ClaimCode:Enabled).",
                 canReissue: false);
         }
 
-        if (string.IsNullOrWhiteSpace(request.ClickId) || request.ClickId.Length > 128)
+        if (string.IsNullOrWhiteSpace(request.ClickId) || request.ClickId.Length > IssueClaimCode.MaxClickIdLength)
         {
-            return KyberwareProblem.Validation("click_id", "A click identifier of at most 128 characters is required.");
+            return KyberwareProblem.Validation(
+                "click_id",
+                string.Create(CultureInfo.InvariantCulture, $"A click identifier of at most {IssueClaimCode.MaxClickIdLength} characters is required."));
         }
 
         long? linkId = null;
@@ -535,7 +524,7 @@ public static class AttributionEndpointExtensions
                 KyberwareProblem.Validation("click_id", "This is no click identifier. Send the value of dl_cid without a change."),
 
             _ => AttributionProblem.ClaimCodeInvalid(
-                "consent_mode",
+                ProblemReasons.ConsentMode,
                 "A claim code needs the consent mode full, for the tenant and for the domain of the link. If the link "
                     + "is not known, each domain of the tenant counts.",
                 canReissue: false),
@@ -642,34 +631,34 @@ public static class AttributionEndpointExtensions
     private static IResult ClaimCodeProblem(ClaimCodeStatus status) => status switch
     {
         ClaimCodeStatus.Expired => AttributionProblem.ClaimCodeInvalid(
-            "expired",
+            ProblemReasons.Expired,
             "The claim code has passed its time to live. Request a new one from the link page.",
             canReissue: true),
 
         ClaimCodeStatus.Consumed => AttributionProblem.ClaimCodeInvalid(
-            "consumed",
+            ProblemReasons.Consumed,
             "The claim code has already been redeemed once and cannot be used again.",
             canReissue: false),
 
         ClaimCodeStatus.Malformed => AttributionProblem.ClaimCodeInvalid(
-            "malformed",
+            ProblemReasons.Malformed,
             string.Create(
                 CultureInfo.InvariantCulture,
                 $"A claim code is {ClaimCode.Length} characters of the alphabet {ClaimCode.Alphabet}."),
             canReissue: true),
 
         ClaimCodeStatus.Disabled => AttributionProblem.ClaimCodeInvalid(
-            "disabled",
+            ProblemReasons.Disabled,
             "Claim codes are switched off for this deployment.",
             canReissue: false),
 
         ClaimCodeStatus.Valid => AttributionProblem.ClaimCodeInvalid(
-            "unknown",
+            ProblemReasons.Unknown,
             "The claim code could not be redeemed.",
             canReissue: true),
 
         _ => AttributionProblem.ClaimCodeInvalid(
-            "unknown",
+            ProblemReasons.Unknown,
             "No such claim code was issued for this tenant, or it has expired.",
             canReissue: true),
     };
@@ -926,9 +915,11 @@ public static class AttributionEndpointExtensions
 
         LoginHintRequestDto request = body.Value!;
 
-        if (string.IsNullOrWhiteSpace(request.LoginKey) || request.LoginKey.Length > 256)
+        if (string.IsNullOrWhiteSpace(request.LoginKey) || request.LoginKey.Length > LoginKeyHasher.MaxLoginKeyLength)
         {
-            return AttributionProblem.Validation("login_key is required and must be at most 256 characters.");
+            return AttributionProblem.Validation(string.Create(
+                CultureInfo.InvariantCulture,
+                $"login_key is required and must be at most {LoginKeyHasher.MaxLoginKeyLength} characters."));
         }
 
         bool hasClickId = !string.IsNullOrWhiteSpace(request.ClickId);
@@ -939,9 +930,10 @@ public static class AttributionEndpointExtensions
             return AttributionProblem.Validation("Either click_id or url is required.");
         }
 
-        if (hasClickId && request.ClickId!.Trim().Length > 128)
+        if (hasClickId && request.ClickId!.Trim().Length > IssueClaimCode.MaxClickIdLength)
         {
-            return AttributionProblem.Validation("click_id must be at most 128 characters.");
+            return AttributionProblem.Validation(
+                string.Create(CultureInfo.InvariantCulture, $"click_id must be at most {IssueClaimCode.MaxClickIdLength} characters."));
         }
 
         if (hasUrl && request.Url!.Length > TargetUrlPolicy.MaxUrlLength)

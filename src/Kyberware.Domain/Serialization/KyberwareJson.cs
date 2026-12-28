@@ -67,14 +67,33 @@ public static class KyberwareJson
         options.MaxDepth = MaxDocumentDepth;
         options.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower));
         options.TypeInfoResolver = (options.TypeInfoResolver ?? new DefaultJsonTypeInfoResolver())
-            .WithAddedModifier(Change.UseValues);
+            .WithAddedModifier(Change.UseValues)
+            .WithAddedModifier(WriteKnownNames);
+    }
+
+    /// <summary>
+    /// Writes the platforms and the channels of a routing rule as the OpenAPI document has them. In a request, upper and lower
+    /// case make no difference, and a rule is stored as it came.
+    /// </summary>
+    private static void WriteKnownNames(JsonTypeInfo type)
+    {
+        if (type.Type != typeof(RuleCondition))
+        {
+            return;
+        }
+
+        foreach (JsonPropertyInfo member in type.Properties.Where(member => member.Name is "platform" or "channel"))
+        {
+            Func<object, object?> get = member.Get!;
+            member.Get = condition => get(condition) is string?[] names ? Array.ConvertAll(names, name => name?.ToLowerInvariant()) : null;
+        }
     }
 
     /// <summary>
     /// Adds the rules for the body of a management request to the ones of <see cref="Configure"/>: a member that the contract
-    /// does not have, a member that is there two times, and a time without an offset (<see cref="Rfc3339"/>) are refused,
-    /// because each of them would change the result without a sign. A value of an enumeration must be exactly one of its
-    /// names (<see cref="EnumNameConverter"/>).
+    /// does not have and a member that is there two times are refused, because each of them would change the result without a
+    /// sign. A value of an enumeration must be exactly one of its names (<see cref="EnumNameConverter"/>), and a time without
+    /// an offset is UTC (<see cref="Rfc3339"/>).
     /// </summary>
     /// <remarks>
     /// The control plane reads the bodies with these rules, and the CLI client checks the rows of an import with them.

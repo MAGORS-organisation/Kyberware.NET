@@ -30,30 +30,6 @@
     -->
     <RuntimeIdentifiers>linux-x64;linux-arm64</RuntimeIdentifiers>
     <EnableRuntimePackDownload>false</EnableRuntimePackDownload>
-
-    <!--
-      The OpenAPI document is written to openapi/kyberware-control.json as a convenience copy for
-      anyone who wants to read the surface without running the host. It is NOT what guards the
-      contract: the contract tests render the document from the running application and diff it
-      against tests/Kyberware.ContractTests/Contracts/openapi-v1.contract.json, which is the reviewed
-      baseline and the file to regenerate when the surface changes deliberately.
-
-      It is opt-in rather than automatic because the generator starts the application host in
-      order to enumerate the endpoints: it therefore needs a configuration the host will accept,
-      including Kyberware:Crypto:MasterSecret, and an ordinary developer build must not be made to
-      depend on secrets. Regenerate with:
-
-        dotnet build src/Kyberware.Control -p:KyberwareGenerateOpenApi=true
-
-      with ASPNETCORE_ENVIRONMENT=Development, or with the deployment's own configuration. The
-      same document is always available from a running instance at /openapi/v1.json, which is
-      what an integration-test-based contract check reads. The generator does not take the version
-      of the document from the host, so its options name the version that AddOpenApi sets.
-    -->
-    <OpenApiGenerateDocuments>$([System.String]::Equals('$(KyberwareGenerateOpenApi)', 'true'))</OpenApiGenerateDocuments>
-    <OpenApiGenerateDocumentsOnBuild>$(OpenApiGenerateDocuments)</OpenApiGenerateDocumentsOnBuild>
-    <OpenApiDocumentsDirectory>$(MSBuildProjectDirectory)/openapi</OpenApiDocumentsDirectory>
-    <OpenApiGenerateDocumentsOptions>--file-name kyberware-control --openapi-version OpenApi3_1</OpenApiGenerateDocumentsOptions>
   </PropertyGroup>
 
   <ItemGroup>
@@ -68,10 +44,6 @@
   <ItemGroup Label="API surface">
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" />
     <PackageReference Include="Scalar.AspNetCore" />
-    <PackageReference Include="Microsoft.Extensions.ApiDescription.Server">
-      <PrivateAssets>all</PrivateAssets>
-      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-    </PackageReference>
   </ItemGroup>
 
   <ItemGroup Label="Identity">

@@ -79,7 +79,7 @@ public static class TestSeed
             """
             INSERT INTO domains (tenant_id, host, is_default, tls_status, aasa_status,
                                  assetlinks_status, consent_mode_override, is_active)
-            VALUES ($1, $2, true, 'verified', 'verified', 'verified', $3, $4)
+            VALUES ($1, $2, true, 'ok', 'ok', 'ok', $3, $4)
             RETURNING id
             """,
             [tenantId, host, consentOverride, isActive],

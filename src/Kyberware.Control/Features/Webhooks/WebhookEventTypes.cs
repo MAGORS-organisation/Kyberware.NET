@@ -73,7 +73,7 @@ public static class WebhookEventTypes
     /// Renders the envelope that is stored in the outbox and later signed and sent verbatim.
     /// </summary>
     /// <param name="eventType">One of the constants on this class.</param>
-    /// <param name="id">Delivery identifier, which the receiver uses for replay protection.</param>
+    /// <param name="id">Identifier of the event, the same for each delivery of it.</param>
     /// <param name="occurredAt">When the underlying event happened.</param>
     /// <param name="data">Event payload.</param>
     /// <returns>The JSON document, as the exact string that will be transmitted.</returns>

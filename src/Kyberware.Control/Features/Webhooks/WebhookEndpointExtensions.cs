@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Features.Webhooks;
@@ -50,31 +52,26 @@ public static class WebhookEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.KeysRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListWebhooks")
-            .WithSummary("Lists the tenant's webhook subscriptions.")
-            .WithDescription("The shared secret is never returned; it is shown once, at creation.")
+            .WithSummary("Lists the webhooks of the tenant, newest first.")
+            .WithDescription("The answer does not have the secret of a webhook. Only the answer to its registration has it.")
             .WithPaging(WebhookRepository.Order)
-            .Produces<PagedResponse<WebhookResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden);
+            .Produces<PagedResponse<WebhookResponse>>();
 
         group.MapPost("", CreateWebhook.HandleAsync)
             .RequireAuthorization(KyberwarePolicies.KeysWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("CreateWebhook")
-            .WithSummary("Registers a postback endpoint.")
+            .WithSummary("Registers a webhook.")
             .WithDescription(
-                "The destination is resolved and checked against the same target policy a link is "
-                + "checked against, so a webhook cannot be aimed at a private, loopback or cloud "
-                + "metadata address. The response carries the shared secret exactly once.")
+                "The host of `url` must have a public address. Only this answer has `secret`, the key for the `v1` "
+                + "signature of each delivery. When the tenant has the maximum number of active webhooks, the answer is `409` "
+                + "with the type `quota-exceeded`.")
             .WithMetadata(new RequestSizeLimitAttribute(MaxRequestBytes))
             .Produces<WebhookCreatedResponse>(StatusCodes.Status201Created, "application/json")
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         group.MapDelete("/{id:guid}", static (
-                Guid id,
+                [Description("The identifier of the webhook.")] Guid id,
                 HttpContext context,
                 Kyberware.Persistence.Repositories.WebhookRepository webhooks,
                 Kyberware.Persistence.Repositories.AuditLogWriter audit,
@@ -83,17 +80,15 @@ public static class WebhookEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.KeysWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("DeleteWebhook")
-            .WithSummary("Stops delivering to a subscription.")
+            .WithSummary("Removes a webhook.")
             .WithDescription(
-                "Deactivation rather than deletion: the delivery history stays, because it is the "
-                + "only answer to a later question about what was and was not sent.")
+                "The webhook gets nothing anymore. The list has it only with `include_deleted=true`. Its deliveries stay in "
+                + "the list of the deliveries.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         group.MapPost("/{id:guid}/test", static (
-                Guid id,
+                [Description("The identifier of the webhook.")] Guid id,
                 WebhookDeliveryStore store,
                 WebhookDispatcher dispatcher,
                 WebhookSigningKeys keys,
@@ -105,31 +100,26 @@ public static class WebhookEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.KeysWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("TestWebhook")
-            .WithSummary("Sends one signed test delivery and reports the result.")
+            .WithSummary("Sends a test delivery to a webhook, and waits for the result.")
             .WithDescription(
-                "A real, fully signed delivery of type webhook.test through the same dispatcher the "
-                + "worker uses. Synchronous, so the integrator learns immediately whether the "
-                + "endpoint answered and what it answered.")
+                "The delivery has the event type `webhook.test` and the same signatures as each other delivery. A failed "
+                + "test gives `200` too: read `outcome`.")
             .Produces<TestWebhookResponse>(StatusCodes.Status200OK, "application/json")
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         group.MapGet("/deliveries", ListWebhooks.HandleDeliveriesAsync)
             .RequireAuthorization(KyberwarePolicies.KeysRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListWebhookDeliveries")
-            .WithSummary("Lists recent delivery attempts.")
+            .WithSummary("Lists the deliveries of the webhooks, newest first.")
             .WithDescription(
-                "The integrator's debugger: status, attempt count, response code and error for the "
-                + "recent deliveries, optionally with the exact body that was signed and sent.")
+                "A delivery has its state, the number of its attempts, and the result of the last one. With "
+                + "`include_payload=true`, it also has the body.")
             .WithPaging(WebhookRepository.DeliveryOrder)
-            .Produces<PagedResponse<WebhookDeliveryResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden);
+            .Produces<PagedResponse<WebhookDeliveryResponse>>();
 
         group.MapPost("/deliveries/{id:guid}/replay", static (
-                Guid id,
+                [Description("The identifier of the delivery.")] Guid id,
                 HttpContext context,
                 IWebhookReplayStore store,
                 IAuditLogWriter audit,
@@ -138,14 +128,12 @@ public static class WebhookEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.KeysWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("ReplayWebhookDelivery")
-            .WithSummary("Re-queues one failed or dead webhook delivery.")
+            .WithSummary("Sends one delivery again.")
             .WithDescription(
-                "Moves a failed or dead delivery back to pending with the payload as it was stored, so "
-                + "transient downstream outages can recover without re-emitting events. The delivery gets a new "
-                + "signature: with the time of the new attempt, and with the key that signs then.")
+                "The payload is the stored one, so its `id` does not change. The delivery gets new signatures, with the "
+                + "time of the new attempt and with the key that signs then. When the receiver already accepted the delivery, "
+                + "or when the webhook is not active, the answer is `409` with the type `write-conflict`.")
             .Produces<WebhookDeliveryReplayResponse>(StatusCodes.Status200OK, "application/json")
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -153,13 +141,9 @@ public static class WebhookEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.KeysWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("ReplayDeadWebhookDeliveries")
-            .WithSummary("Re-queues dead-letter webhook deliveries for active subscriptions.")
-            .WithDescription(
-                "Transitions exhausted ('dead') deliveries for active tenant subscriptions back to "
-                + "pending in bounded batches.")
-            .Produces<WebhookDeliveryReplayResponse>(StatusCodes.Status200OK, "application/json")
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden);
+            .WithSummary("Sends the dead deliveries of the active webhooks again.")
+            .WithDescription("A delivery is `dead` after its last attempt. The newest ones go first.")
+            .Produces<WebhookDeliveryReplayResponse>(StatusCodes.Status200OK, "application/json");
 
         return app;
     }

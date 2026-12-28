@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
 using Kyberware.Control.Features.Shared;
@@ -130,7 +132,7 @@ public static class ManageTenants
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The tenants, oldest first.</returns>
     public static async Task<IResult> ListAsync(
-        [FromQuery(Name = "include_deleted")] bool? includeDeleted,
+        [FromQuery(Name = "include_deleted"), DefaultValue(false)] bool? includeDeleted,
         [AsParameters] PageQuery page,
         TenantRepository tenants,
         CancellationToken cancellationToken)
@@ -169,7 +171,7 @@ public static class ManageTenants
     /// <param name="administration">Cross-tenant tenant storage, for the slug uniqueness check.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="privacyOptions">The privacy options, for default consent mode configuration.</param>
-    /// <param name="controlOptions">Control-plane options, for single-tenant self-service limits.</param>
+    /// <param name="controlOptions">Control-plane options, for the limit of the single-tenant mode.</param>
     /// <param name="operatorRegistry">Knows whether an explicit operator tenant is configured.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>201 with the tenant, or a problem document.</returns>
@@ -200,7 +202,7 @@ public static class ManageTenants
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
-        if (!operatorRegistry.IsConfigured && controlOptions.Value.AllowTenantSelfService)
+        if (!operatorRegistry.IsConfigured && controlOptions.Value.SingleTenant)
         {
             int existingCount = await tenants.CountAsync(includeDeleted: false, cancellationToken);
 
@@ -209,7 +211,7 @@ public static class ManageTenants
                 return KyberwareProblem.Conflict(
                     ProblemCodes.SingleTenantLimit,
                     "This instance is restricted to a single tenant.",
-                    "Single-tenant self-service mode allows only one active tenant. Configure "
+                    "The single-tenant mode (Kyberware:Control:SingleTenant) allows only one active tenant. Configure "
                     + "Kyberware:Control:InstanceTenantId to operate a multi-tenant instance.");
             }
         }

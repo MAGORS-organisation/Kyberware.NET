@@ -1,9 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Kyberware webhook payload: attribution.created",
-  "description": "An install was attributed to a click.",
+  "description": "An installation was attributed to a short link, because of a click or of a direct open. There is no event for an installation without a match.",
   "type": "object",
-  "additionalProperties": false,
   "required": [
     "event",
     "id",
@@ -18,7 +17,7 @@
     "id": {
       "type": "string",
       "format": "uuid",
-      "description": "Delivery identifier the receiver uses for replay protection."
+      "description": "Identifier of the event. It is the same for each attempt and for each webhook, so a receiver uses it to recognize an event that it already has."
     },
     "occurred_at": {
       "type": "string",
@@ -46,14 +45,13 @@
         },
         "match_type": {
           "type": "string",
-          "description": "Strategy that produced the match.",
-          "enum": [
+          "description": "Strategy that produced the match. A later release can have other values.",
+          "examples": [
             "install_referrer",
             "login",
             "claim_code",
             "probabilistic",
-            "direct_open",
-            "none"
+            "direct_open"
           ]
         },
         "confidence": {
@@ -63,11 +61,11 @@
         },
         "click_id": {
           "type": "string",
-          "description": "Identifier of the matched click; absent when nothing matched."
+          "description": "Identifier of the matched click. Absent for `direct_open`, because the operating system opened the application without a click."
         },
         "link_id": {
           "type": "string",
-          "description": "Identifier of the matched link, as a decimal string because it is a 64 bit Snowflake.",
+          "description": "Identifier of the matched link, as a decimal string, because the number has 64 bits.",
           "pattern": "^-?[0-9]+$"
         }
       },

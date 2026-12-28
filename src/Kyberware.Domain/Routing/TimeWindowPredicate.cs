@@ -1,21 +1,20 @@
 namespace Kyberware.Domain.Routing;
 
-/// <summary>
-/// Time constraint on a routing rule. Every component is evaluated in UTC so that a
-/// rule behaves identically on every node, regardless of server locale.
-/// </summary>
+/// <summary>The time in which a routing rule matches, in UTC.</summary>
 public sealed record TimeWindowPredicate
 {
-    /// <summary>Inclusive lower bound of the campaign window.</summary>
+    /// <summary>The first moment.</summary>
     public DateTimeOffset? From { get; init; }
 
-    /// <summary>Exclusive upper bound of the campaign window.</summary>
+    /// <summary>The end. The rule does not match at this moment anymore.</summary>
     public DateTimeOffset? To { get; init; }
 
-    /// <summary>Hours of the day in UTC during which the rule is live, 0..23. An empty or absent array means "any hour".</summary>
+    /// <summary>The hours of the day in UTC, 0 to 23. Without a value, the rule matches at each hour.</summary>
     public int[]? HoursUtc { get; init; }
 
-    /// <summary>Days of the week in UTC during which the rule is live, 0 = Sunday … 6 = Saturday. An empty or absent array means "any day".</summary>
+    /// <summary>
+    /// The days of the week in UTC, from 0 (Sunday) to 6 (Saturday). Without a value, the rule matches on each day.
+    /// </summary>
     public int[]? DaysOfWeekUtc { get; init; }
 
     /// <summary>

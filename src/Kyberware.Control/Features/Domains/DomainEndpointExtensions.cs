@@ -26,18 +26,16 @@ public static class DomainEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.DomainsRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListDomains")
-            .WithSummary("Lists the hosts this tenant serves links from.")
+            .WithSummary("Lists the domains of the tenant, sorted by host.")
             .WithPaging(DomainRepository.Order)
-            .Produces<PagedResponse<DomainResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized);
+            .Produces<PagedResponse<DomainResponse>>();
 
         domains.MapGet("/{id:guid}", ManageDomains.GetAsync)
             .RequireAuthorization(KyberwarePolicies.DomainsRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("GetDomain")
-            .WithSummary("Reads one domain and its verification state.")
+            .WithSummary("Reads one domain and the state of its checks.")
             .Produces<DomainResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         domains.MapPost("/", ManageDomains.CreateAsync)
@@ -45,17 +43,15 @@ public static class DomainEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("CreateDomain")
-            .WithSummary("Registers a host.")
+            .WithSummary("Registers a domain.")
             .WithDescription(
-                "Each subdomain needs its own association file and its own entitlement; nothing is "
-                + "inherited from the parent domain. A consent mode override may only tighten the "
-                + "tenant setting, never widen it. When another tenant has the host and a DNS TXT record "
-                + "can prove that it is yours, the 409 domain-taken answer names the record in "
-                + "ownership_txt_host and ownership_txt_value.")
+                "Each subdomain is a domain of its own, and it inherits nothing. `consent_mode_override` can only be "
+                + "stricter than the consent mode of the tenant. If the installation asks for a proof of ownership, the new "
+                + "domain is not active until `POST /api/v1/domains/{id}/verify-ownership` is successful. If a different "
+                + "tenant has the host, the answer is `409` with the type `domain-taken`. When a DNS TXT record can prove "
+                + "that the host is yours, this answer names the record in `ownership_txt_host` and `ownership_txt_value`.")
             .Produces<DomainResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         domains.MapPatch("/{id:guid}", ManageDomains.UpdateAsync)
@@ -65,11 +61,11 @@ public static class DomainEndpointExtensions
             .WithName("UpdateDomain")
             .WithSummary("Changes a domain.")
             .WithDescription(
-                "The host itself cannot be changed: every short URL in circulation names it. Moving "
-                + "to a new host is register-and-retire.")
+                "An absent member does not change, `null` clears the member, and another value replaces it. The host cannot "
+                + "change, because each short URL in use has it. For a new host, register a new domain. If the installation "
+                + "asks for a proof of ownership, a domain without it cannot be switched on: the answer is `409` with the "
+                + "type `domain-not-verified`.")
             .Produces<DomainResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -78,9 +74,9 @@ public static class DomainEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("DeleteDomain")
-            .WithSummary("Removes a host that serves no links.")
+            .WithSummary("Deletes a domain that has no short links.")
+            .WithDescription("If the domain has short links, the answer is `409` with the type `domain-in-use`.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -88,39 +84,34 @@ public static class DomainEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.DomainsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("VerifyDomainOwnership")
-            .WithSummary("Verifies DNS TXT ownership (_kyberware-verify.<host>) and activates the domain.")
+            .WithSummary("Looks for the DNS TXT record that proves the ownership of a domain.")
+            .WithDescription(
+                "`ownership_txt_host` and `ownership_txt_value` of the domain have the name and the value of the record. "
+                + "When the record is correct, the domain becomes active. If not, `ok` is `false`, and `detail` says which "
+                + "record the control plane expects.")
             .Produces<DomainVerificationResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         domains.MapPost("/{id:guid}/verify", VerifyDomain.HandleAsync)
             .RequireAuthorization(KyberwarePolicies.DomainsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithName("VerifyDomain")
-            .WithSummary("Fetches and checks the association files of a host.")
+            .WithSummary("Checks the DNS name, the certificate, and the association files of a domain.")
             .WithDescription(
-                "Checks name resolution, the certificate, the Apple App Site Association file and the "
-                + "Digital Asset Links file. A redirect on either association file is a failure, "
-                + "because both platforms refuse a redirected file. The response always carries the "
-                + "seven-day propagation notice: a device that already holds the old file keeps it "
-                + "until its cached copy expires.")
+                "A redirect of an association file is an error, because iOS and Android do not follow it. A device can keep "
+                + "an old association file for up to seven days, so a correction can need this time: `propagation_notice` "
+                + "says it too.")
             .Produces<DomainVerificationResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         domains.MapGet("/{id:guid}/verifications", VerifyDomain.HistoryAsync)
             .RequireAuthorization(KyberwarePolicies.DomainsRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListDomainVerifications")
-            .WithSummary("Reads the verification history of a host.")
-            .WithDescription(
-                "Association file problems are usually intermittent, so the useful question is since "
-                + "when rather than right now.")
+            .WithSummary("Lists the results of the checks of a domain, newest first.")
+            .WithDescription("The list shows since when a check fails, also when it fails only sometimes.")
             .WithPaging(DomainRepository.VerificationOrder)
             .Produces<PagedResponse<DomainVerificationRecord>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;

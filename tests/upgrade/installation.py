@@ -63,6 +63,18 @@ OWN_SETTINGS = {
 # "<setting> <variable>", and where the changelog says what the operator must do.
 REMOVED_VARIABLES: dict[str, str] = {}
 
+# The settings with a new name whose old name does not work anymore: the old variable of `deploy/.env`, the old value of the chart,
+# a value that would lose its effect, and the new name that the refusal must have. With the default value, an operator has to do
+# nothing: the .env of each old release has the old variable, and each run shows it.
+OLD_NAMES = [
+    (
+        "KYBERWARE_ALLOW_TENANT_SELF_SERVICE",
+        "control.config.allowTenantSelfService",
+        "true",
+        ("KYBERWARE_SINGLE_TENANT", "control.config.singleTenant"),
+    ),
+]
+
 # As the superuser of the server. One line for each row, with | between the values.
 PSQL = ("psql", "-d", "kyberware", "-v", "ON_ERROR_STOP=1", "-qAtF", "|", "-f", "-", "-U")
 
@@ -269,6 +281,17 @@ class Installation:
         except (OSError, http.client.HTTPException):
             return 0
 
+    def _wait_for_control(self, seconds: float) -> None:
+        """The proxy reaches the control plane later than the health check says. With Docker Compose, Caddy asks every 10 seconds
+        whether it is healthy, and answers 503 until then. In a cluster, the network gets the address of a pod only after the pod is
+        ready, and the proxy answers 502 until then. /healthz says nothing about this, because the edge node answers it."""
+        wait_for(
+            lambda: self.status("/api/v1/auth/config"),
+            lambda status: status == 200,
+            seconds,
+            "the control plane does not answer",
+        )
+
     def on_edge(self, host: str, path: str, headers: dict[str, str] | None = None, node: int = 1) -> Answer:
         """A request to one edge node, without the proxy: for a host without a site, or to ask each node by itself."""
         options = [
@@ -311,8 +334,15 @@ class Installation:
             process.wait()
         self._followers.clear()
 
+    def refuse_old_names(self, readme: Readme, check: Callable[..., bool]) -> None:
+        """An operator who does not read the changelog. The old name would lose its effect, so this version says what to do."""
+        for variable, name, value, (new_variable, new_name) in OLD_NAMES:
+            old, new = (name, new_name) if isinstance(self, Helm) else (variable, new_variable)
+            said = self.with_an_old_name(readme, old, value)
+            check(new in said, f"{old}={value} is refused, and the message has the new name {new}", said)
+
     # What a subclass has: install(release), upgrade(readme, release), go_back(readme, release), give_roles(readme, release),
-    # sql(query), inside(service, command, node), restart_control(), set_rotation_days(days),
+    # with_an_old_name(readme, name, value), sql(query), inside(service, command, node), restart_control(), set_rotation_days(days),
     # logs(service, since), pods(), restarts(), host_address(), keep_logs(), removal, remove().
 
 
@@ -456,6 +486,7 @@ class Compose(Installation):
                 60,
                 "/healthz does not answer 200",
             )
+            self._wait_for_control(60)
 
         steps = Readme(self.work / "README.md").steps("Option A: Single Server (Docker Compose)")
         # This list is for the README.md of each release that the test installs, and for the one of this version. An old README.md
@@ -657,6 +688,20 @@ class Compose(Installation):
             ],
         )
 
+    def with_an_old_name(self, _: Readme, variable: str, value: str) -> str:
+        """What the control plane says when deploy/.env still has the old variable with this value. This is one more container, so
+        the services continue to run."""
+        file = self.deploy / ".env"
+        before = file.read_text(encoding="utf-8")
+        self.set_value(variable, value)
+        try:
+            self.command("timeout 90 docker compose run --rm --no-deps -T kyberware-control")
+        except CommandFailed as error:
+            return str(error)
+        finally:
+            file.write_text(before, encoding="utf-8", newline="\n")
+        return "the control plane ended without an error"
+
     def _take_compose_file(self, release: str) -> None:
         text = file_of(release, "deploy/docker-compose.yml")
         (self.deploy / "docker-compose.yml").write_text(text, encoding="utf-8", newline="\n")
@@ -716,15 +761,6 @@ class Compose(Installation):
             "/healthz does not answer 200",
         )
         return rows
-
-    def _wait_for_control(self, seconds: float) -> None:
-        """Caddy asks every 10 seconds whether the control plane is healthy. After a restart, it answers 503 until then."""
-        wait_for(
-            lambda: self.status("/api/v1/auth/config"),
-            lambda status: status == 200,
-            seconds,
-            "the control plane does not answer",
-        )
 
     def trust(self) -> None:
         """The certificate authority that Caddy made at its first start (KYBERWARE_TLS=internal)."""
@@ -935,6 +971,7 @@ class Helm(Installation):
                 60,
                 "/healthz does not answer 200",
             )
+            self._wait_for_control(60)
             if self.own_roles:
                 self._verify_job_and_roles(readme)
 
@@ -1016,6 +1053,17 @@ class Helm(Installation):
             ],
         )
 
+    def with_an_old_name(self, readme: Readme, name: str, value: str) -> str:
+        """What `helm upgrade` says when the values of the operator still have the old name with this value. The chart stops before
+        it changes the cluster."""
+        step = next(step for step in readme.steps("Upgrade a Helm Installation") if step.text.startswith("Run `helm upgrade`"))
+        line = self._chart(step.command("helm upgrade kyberware"), self.release)
+        try:
+            self.command(f"{line} --set {name}={value}")
+        except CommandFailed as error:
+            return str(error)
+        return "helm upgraded the installation"
+
     def go_back(self, readme: Readme, release: str) -> None:
         def find(step: Step) -> None:
             history = self.command(step.command("helm history")).splitlines()
@@ -1084,6 +1132,7 @@ class Helm(Installation):
             40,
             "/healthz does not answer 200",
         )
+        self._wait_for_control(40)
 
     def trust(self) -> None:
         path = "/data/caddy/pki/authorities/local/root.crt"
@@ -1146,6 +1195,7 @@ class Helm(Installation):
             "kubectl rollout restart deploy/kyberware-control && kubectl rollout status deploy/kyberware-control --timeout=180s"
         )
         self._wait_for_pods(120)
+        self._wait_for_control(40)
 
     def _restart_edge(self) -> None:
         self._follow_logs("edge")

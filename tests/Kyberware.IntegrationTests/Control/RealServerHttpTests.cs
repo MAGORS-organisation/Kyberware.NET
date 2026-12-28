@@ -107,7 +107,7 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     /// large, the server answers and closes the connection, and a client that sends in that moment gets no answer.
     /// </summary>
     private static HttpClient ClientOf(KyberwareTestHost<KyberwareControlOptions> host) =>
-        new(new SocketsHttpHandler { Expect100ContinueTimeout = TimeSpan.FromMinutes(1) })
+        new(new DocumentedAnswers { InnerHandler = new SocketsHttpHandler { Expect100ContinueTimeout = TimeSpan.FromMinutes(1) } })
         {
             BaseAddress = host.ClientOptions.BaseAddress,
         };

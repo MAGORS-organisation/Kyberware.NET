@@ -509,7 +509,7 @@ public static class ExportTenantData
         writer.WriteString("status", report.Status);
         writer.WriteBoolean("has_reporter_contact", report.ReporterEmailHash is { Length: > 0 });
         writer.WriteString("created_at", report.CreatedAt);
-        WriteNullableInstant(writer, "resolved_at", report.ResolvedAt);
+        WriteNullableInstant(writer, "resolved_at", report.ClosedAt());
         WriteNullableString(writer, "resolution_note", report.ResolutionNote);
 
         // reporter_email_hash is omitted: it identifies a reporter, who is not this tenant.

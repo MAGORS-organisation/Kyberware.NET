@@ -2,25 +2,22 @@ using Kyberware.Domain.Primitives;
 
 namespace Kyberware.Domain.Routing;
 
-/// <summary>
-/// Version constraint on an OS or application version.
-/// All bounds that are present must hold at the same time.
-/// </summary>
+/// <summary>Limits for a version. A version must agree with each limit that is there.</summary>
 public sealed record VersionPredicate
 {
-    /// <summary>Exact version. <c>"18"</c> equals <c>"18.0"</c> and <c>"18.0.0"</c>.</summary>
+    /// <summary>Equal to this version. A zero at the end does not count, so <c>18</c> is equal to <c>18.0</c>.</summary>
     public string? Eq { get; init; }
 
-    /// <summary>Strictly greater than this version.</summary>
+    /// <summary>Higher than this version.</summary>
     public string? Gt { get; init; }
 
-    /// <summary>Greater than or equal to this version.</summary>
+    /// <summary>This version or a higher one.</summary>
     public string? Gte { get; init; }
 
-    /// <summary>Strictly lower than this version.</summary>
+    /// <summary>Lower than this version.</summary>
     public string? Lt { get; init; }
 
-    /// <summary>Lower than or equal to this version.</summary>
+    /// <summary>This version or a lower one.</summary>
     public string? Lte { get; init; }
 
     /// <summary>

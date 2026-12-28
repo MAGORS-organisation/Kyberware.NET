@@ -21,4 +21,9 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" />
   </ItemGroup>
 
+  <!-- DocumentedAnswers.cs compares each answer with the OpenAPI document. -->
+  <ItemGroup>
+    <Compile Include="..\Kyberware.ContractTests\Infrastructure\JsonSchemaValidator.cs" Link="Infrastructure\JsonSchemaValidator.cs" />
+  </ItemGroup>
+
 </Project>

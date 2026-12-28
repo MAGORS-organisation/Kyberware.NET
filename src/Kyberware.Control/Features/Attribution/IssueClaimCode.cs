@@ -53,6 +53,9 @@ public readonly record struct ClaimCodeIssueOutcome(ClaimCodeIssueStatus Status,
 /// </remarks>
 public sealed class IssueClaimCode
 {
+    /// <summary>Longest click identifier that a request can have.</summary>
+    internal const int MaxClickIdLength = 128;
+
     /// <summary>The consent of the visitor that the click identifier implies.</summary>
     private static readonly ConsentSignal ConsentOfTheClick = new()
     {

@@ -139,8 +139,8 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         [
             ("tenant.ndjson", "tenants/me", typeof(TenantResponse), [], ["settings"]),
             ("domains.ndjson", "domains", typeof(DomainResponse),
-                ["tenant_id", "ownership_txt_host", "ownership_txt_value"], ["branding", "default_og", "verification_log"]),
-            ("apps.ndjson", "apps", typeof(AppResponse), ["tenant_id", "warnings"], ["play_signing_fingerprints"]),
+                ["tenant_id", "ownership_txt_host", "ownership_txt_value"], ["branding", "verification_log"]),
+            ("apps.ndjson", "apps", typeof(AppResponse), ["tenant_id", "warnings"], []),
             ("campaigns.ndjson", "campaigns", typeof(CampaignResponse), [], []),
             ("links.ndjson", "links", typeof(LinkResponse), ["tenant_id", "host", "short_url", "qr_url"], []),
             ("webhooks.ndjson", "webhooks", typeof(WebhookResponse), [], []),

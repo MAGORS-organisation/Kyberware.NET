@@ -59,7 +59,7 @@ internal sealed class RouteRefusalMiddleware
                     ProblemCodes.NotFound,
                     "This server has no such path.",
                     "Look at the path, and at the form of each identifier in it.",
-                    new Dictionary<string, object?>(StringComparer.Ordinal) { ["reason"] = "unknown_path" })
+                    new Dictionary<string, object?>(StringComparer.Ordinal) { [ProblemMembers.Reason] = ProblemReasons.UnknownPath })
                     .ExecuteAsync(context);
         }
     }

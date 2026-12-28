@@ -31,9 +31,9 @@ public static class TenantEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.TenantsRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("GetOwnTenant")
-            .WithSummary("Reads the tenant the presented credential belongs to.")
+            .WithSummary("Reads your own tenant.")
+            .WithDescription("This is the tenant of the credential.")
             .Produces<TenantResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         tenants.MapPatch("/me", ManageTenants.UpdateOwnAsync)
@@ -41,22 +41,22 @@ public static class TenantEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("UpdateOwnTenant")
-            .WithSummary("Changes the display name or the consent mode of the caller's own tenant.")
+            .WithSummary("Changes the display name or the consent mode of your own tenant.")
+            .WithDescription(
+                "An absent member does not change. The new consent mode can be stricter or wider. It does not change the "
+                + "data that is already stored, and a domain with a stricter consent mode of its own keeps it. The audit log "
+                + "of the tenant has the old and the new value. Only the instance operator can change the status, and nobody "
+                + "can change the slug.")
             .Produces<TenantResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         tenants.MapGet("/", ManageTenants.ListAsync)
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListTenants")
-            .WithSummary("Lists every tenant on the instance.")
+            .WithSummary("Lists the tenants of the installation.")
             .WithPaging(TenantRepository.Order)
-            .Produces<PagedResponse<TenantResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden);
+            .Produces<PagedResponse<TenantResponse>>();
 
         tenants.MapGet("/{id:guid}", ManageTenants.GetAsync)
             .RequireAuthorization(KyberwarePolicies.TenantsWrite)
@@ -64,8 +64,6 @@ public static class TenantEndpointExtensions
             .WithName("GetTenant")
             .WithSummary("Reads one tenant.")
             .Produces<TenantResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         tenants.MapPost("/", ManageTenants.CreateAsync)
@@ -73,11 +71,13 @@ public static class TenantEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("CreateTenant")
-            .WithSummary("Provisions a tenant.")
+            .WithSummary("Creates a tenant.")
+            .WithDescription(
+                "Without `consent_mode`, the tenant gets the default of the installation (`Kyberware:Privacy:ConsentMode`). "
+                + "This is `aggregate_only` if the operator does not set another one. Nobody can change the slug later, and "
+                + "no other tenant can get it, also after a deletion. An installation that permits only one tenant answers "
+                + "`409` with the type `single-tenant-limit`.")
             .Produces<TenantResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         tenants.MapPatch("/{id:guid}", ManageTenants.UpdateAsync)
@@ -85,15 +85,12 @@ public static class TenantEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("UpdateTenant")
-            .WithSummary("Changes a tenant's name, consent mode or status.")
+            .WithSummary("Changes the display name, the consent mode, or the status of a tenant.")
             .WithDescription(
-                "The slug is immutable: it appears in the audit trail, and a trail whose subject can "
-                + "be renamed underneath it stops being evidence. A consent mode change is recorded "
-                + "with both the old and the new value and drops every cached snapshot of the tenant.")
+                "An absent member does not change. The keys of a suspended tenant do not work, and its short links answer "
+                + "`404`. A new consent mode does not change the data that is already stored. Nobody can change the slug. The "
+                + "tenant of the instance operator cannot be suspended: the answer is `409` with the type `write-conflict`.")
             .Produces<TenantResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         tenants.MapDelete("/{id:guid}", ManageTenants.DeleteAsync)
@@ -101,10 +98,12 @@ public static class TenantEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("DeleteTenant")
-            .WithSummary("Deactivates a tenant without removing its rows.")
+            .WithSummary("Deletes a tenant.")
+            .WithDescription(
+                "The keys of the tenant do not work anymore, and its short links answer `404`. The data of the tenant stay "
+                + "in the database, and no other tenant can get its slug. The tenant of the instance operator cannot be "
+                + "deleted: the answer is `409` with the type `write-conflict`.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         return app;

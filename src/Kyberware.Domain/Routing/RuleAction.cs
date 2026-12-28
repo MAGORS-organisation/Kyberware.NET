@@ -1,8 +1,8 @@
+using System.ComponentModel;
+
 namespace Kyberware.Domain.Routing;
 
-/// <summary>
-/// The <c>then</c> half of a routing rule — what happens once the rule has matched.
-/// </summary>
+/// <summary>What happens when a routing rule matches.</summary>
 /// <remarks>
 /// The action describes intent, not the HTTP response. Turning intent into a concrete
 /// <see cref="DecisionKind"/> is the job of <see cref="IRoutingEngine"/>, because the same
@@ -11,36 +11,37 @@ namespace Kyberware.Domain.Routing;
 /// </remarks>
 public sealed record RuleAction
 {
-    /// <summary>What the rule does. Determines which of the URL properties below are mandatory.</summary>
+    /// <summary>What the rule does. It decides which of the URLs are necessary.</summary>
     public required RoutingActionKind Action { get; init; }
 
     /// <summary>
-    /// Absolute web URL, mandatory for the <c>web</c> action. Must use <c>http</c> or <c>https</c>.
-    /// When absent for any other action, the link's own target URL is used as the web fallback.
+    /// The absolute web URL, with <c>http://</c> or <c>https://</c> and at most 2,048 characters. The action <c>web</c>
+    /// needs it. Without it, each other action uses the target URL of the short link.
     /// </summary>
     public string? Url { get; init; }
 
     /// <summary>
-    /// In-app path handed to the application, for example <c>"/product/123"</c>. It is a path, never a full URL,
-    /// and never comes from the incoming request.
+    /// The deep link path for the application, for example <c>/product/123</c>. It is a path and not a full URL, and it
+    /// has at most 2,048 characters.
     /// </summary>
     public string? DeeplinkPath { get; init; }
 
     /// <summary>
-    /// Absolute store URL, mandatory for the <c>app_or_store</c> and <c>store_only</c> actions.
-    /// Existing campaign parameters on this URL are preserved.
+    /// The absolute URL in the store, with <c>http://</c> or <c>https://</c> and at most 2,048 characters. The action
+    /// <c>app_or_store</c> needs it, and so does <c>store_only</c>. Its own parameters stay.
     /// </summary>
     public string? StoreUrl { get; init; }
 
     /// <summary>
-    /// Android only. Template for the Play Install Referrer string, written as a URL query string
-    /// whose pairs are joined by ampersands, for example <c>dl_cid={click_id}</c> and
-    /// <c>utm_source={utm_source}</c>. Supported placeholders are
-    /// <c>{click_id}</c>, <c>{utm_source}</c>, <c>{utm_medium}</c>, <c>{utm_campaign}</c>,
-    /// <c>{utm_term}</c>, <c>{utm_content}</c> and <c>{link_id}</c>.
+    /// Only for Android: the template of the text for the Play Install Referrer. It has the form of a URL query, with
+    /// an ampersand between two pairs, for example <c>dl_cid={click_id}</c> and <c>utm_source={utm_source}</c>. The
+    /// placeholders are <c>{click_id}</c>, <c>{utm_source}</c>, <c>{utm_medium}</c>, <c>{utm_campaign}</c>,
+    /// <c>{utm_term}</c>, <c>{utm_content}</c> and <c>{link_id}</c>. When the encoded text has more than 500 characters, the
+    /// edge node leaves out the last pairs, but never the one with the click identifier.
     /// </summary>
     public string? ReferrerTemplate { get; init; }
 
-    /// <summary>Per-rule override of the interstitial page.</summary>
+    /// <summary>When the action <c>app_or_store</c> shows the interstitial.</summary>
+    [DefaultValue(InterstitialMode.Auto)]
     public InterstitialMode Interstitial { get; init; } = InterstitialMode.Auto;
 }

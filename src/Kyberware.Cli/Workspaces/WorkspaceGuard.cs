@@ -10,7 +10,7 @@ namespace Kyberware.Cli.Workspaces;
 /// <remarks>
 /// <para>
 /// A caller that passes the operator rule of the server is either the workspace that operates it, which the
-/// server protects itself (409), or, in self-service mode with no operator known, the only workspace that is
+/// server protects itself (409), or, in single-workspace mode with no operator known, the only workspace that is
 /// not deleted, which the server would let suspend or delete itself. Afterwards no key or sign-in would
 /// authenticate, so nobody could make it active again: a lockout of the whole server.
 /// </para>

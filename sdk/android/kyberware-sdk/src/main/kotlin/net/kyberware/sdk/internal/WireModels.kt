@@ -129,8 +129,8 @@ internal data class EventBatchAccepted(
 )
 
 /**
- * An RFC 9457 problem document with the two extension members the attribution endpoints add
- * (`AttributionProblem.ReasonExtension`, `CanReissueExtension`). Everything else is ignored.
+ * An RFC 9457 problem document with the members `reason` and `can_reissue` that the errors of the SDK routes
+ * can have. Everything else is ignored.
  */
 @Serializable
 internal data class ProblemWire(

@@ -2,6 +2,7 @@ using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
 using Kyberware.Domain.Primitives;
 using Kyberware.Edge.Rendering;
+using Kyberware.Edge.Telemetry;
 using Kyberware.Persistence.Fast.Caching;
 
 using Microsoft.Extensions.Caching.Hybrid;
@@ -92,6 +93,8 @@ public static class QrEndpointExtensions
             .Produces(StatusCodes.Status304NotModified)
             .ProducesProblem(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status429TooManyRequests, contentType: "text/html", additionalContentTypes: "application/problem+json")
+            .ProducesProblem(StatusCodes.Status503ServiceUnavailable)
             .AllowAnonymous();
 
         if (!string.IsNullOrWhiteSpace(rateLimitPolicyName))
@@ -108,20 +111,25 @@ public static class QrEndpointExtensions
     /// <param name="store">Source of the link domain's runtime configuration.</param>
     /// <param name="cache">The two-level cache the configuration is read through.</param>
     /// <param name="options">The page configuration, which decides whether tenant branding is used.</param>
+    /// <param name="loggers">Creates the logger of this route.</param>
     /// <param name="format">Requested image format.</param>
     /// <param name="size">Requested size in pixels.</param>
     /// <param name="ecc">Requested error correction level.</param>
     /// <param name="logo">Whether the centre mark is drawn.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The image, a 304, a 400 problem document, or 404 for a host this instance does not serve.</returns>
+    /// <returns>
+    /// The image, a 304, a 400 problem document, 404 for a host this instance does not serve, or a 503 problem document
+    /// when it cannot know whether it serves the host.
+    /// </returns>
     private static async Task<IResult> GetQrAsync(
         string slug,
         HttpContext context,
         IDomainConfigStore store,
         HybridCache cache,
         IOptions<InterstitialOptions> options,
+        ILoggerFactory loggers,
         string? format,
-        int? size,
+        string? size,
         string? ecc,
         string? logo,
         CancellationToken cancellationToken)
@@ -133,21 +141,77 @@ public static class QrEndpointExtensions
             return Results.NotFound();
         }
 
-        if (!QrCodeRenderer.TryParseFormat(format, out QrFormat imageFormat))
+        if (!QrCodeRenderer.TryParse(format, QrCodeRenderer.Formats, QrCodeRenderer.DefaultFormat, out QrFormat imageFormat))
         {
-            return Invalid("format", "Supported values are svg and png.");
+            return Invalid("format", QrCodeRenderer.Formats.Keys);
         }
 
-        if (!QrCodeRenderer.TryParseEcc(ecc, out QRCodeGenerator.ECCLevel eccLevel))
+        // As a text: a parameter of the type int refuses another value before this handler, with an answer that has no body.
+        if (!QrCodeRenderer.TryParseSize(size, out int pixels))
         {
-            return Invalid("ecc", "Supported values are L, M, Q and H.");
+            return Invalid("size", "It must be a number of pixels.");
         }
 
-        if (!TryParseFlag(logo, out bool includeLogo))
+        if (!QrCodeRenderer.TryParse(ecc, QrCodeRenderer.EccLevels, QrCodeRenderer.DefaultEcc, out QRCodeGenerator.ECCLevel eccLevel))
         {
-            return Invalid("logo", "Supported values are 1, 0, true and false.");
+            return Invalid("ecc", QrCodeRenderer.EccLevels.Keys);
         }
 
+        if (!QrCodeRenderer.TryParse(logo, QrCodeRenderer.Flags, QrCodeRenderer.DefaultFlag, out bool includeLogo))
+        {
+            return Invalid("logo", QrCodeRenderer.Flags.Keys);
+        }
+
+        DomainRuntimeConfig? domain;
+
+        try
+        {
+            domain = await GetDomainAsync(host, store, cache, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            // 503 for the reason of the other two routes: a 500 says that this instance is broken, and a 404 that the host is
+            // unknown.
+            EdgeLog.QrDomainUnavailable(loggers.CreateLogger("Kyberware.Edge.Qr"), host, exception);
+
+            return Results.Problem(
+                title: "The link domain is temporarily unavailable.",
+                statusCode: StatusCodes.Status503ServiceUnavailable,
+                type: ProblemCodes.DependencyUnavailable);
+        }
+
+        if (domain is null || !domain.IsActive)
+        {
+            // An unknown or disabled host serves nothing at all, exactly as it does for a slug.
+            return Results.NotFound();
+        }
+
+        string payload = ShortLinkUrl.Build(host, normalizedSlug)!;
+
+        InterstitialOptions pageOptions = options.Value;
+        PageBranding branding = PageBranding.Resolve(pageOptions.Branding, domain, pageOptions);
+
+        byte[] image = QrCodeRenderer.Render(
+            payload,
+            imageFormat,
+            pixels,
+            eccLevel,
+            includeLogo ? branding.QrLogoDataUri : null,
+            string.Concat(PageStrings.QrAccessibleNamePrefix, payload));
+
+        return new QrImageResult(
+            image,
+            imageFormat is QrFormat.Png ? QrCodeRenderer.PngContentType : QrCodeRenderer.SvgContentType);
+    }
+
+    /// <summary>Reads the runtime configuration of a host through the cache.</summary>
+    private static async Task<DomainRuntimeConfig?> GetDomainAsync(
+        string host, IDomainConfigStore store, HybridCache cache, CancellationToken cancellationToken)
+    {
         var domainState = new DomainLookupState(store, host);
         DomainRuntimeConfig? domain = await cache.GetOrCreateAsync(
             LinkCacheKeys.Domain(host),
@@ -171,29 +235,12 @@ public static class QrEndpointExtensions
                 cancellationToken: cancellationToken);
         }
 
-        if (domain is null || !domain.IsActive)
-        {
-            // An unknown or disabled host serves nothing at all, exactly as it does for a slug.
-            return Results.NotFound();
-        }
-
-        string payload = ShortLinkUrl.Build(host, normalizedSlug)!;
-
-        InterstitialOptions pageOptions = options.Value;
-        PageBranding branding = PageBranding.Resolve(pageOptions.Branding, domain, pageOptions);
-
-        byte[] image = QrCodeRenderer.Render(
-            payload,
-            imageFormat,
-            QrCodeRenderer.ClampSize(size),
-            eccLevel,
-            includeLogo ? branding.QrLogoDataUri : null,
-            string.Concat(PageStrings.QrAccessibleNamePrefix, payload));
-
-        return new QrImageResult(
-            image,
-            imageFormat is QrFormat.Png ? QrCodeRenderer.PngContentType : QrCodeRenderer.SvgContentType);
+        return domain;
     }
+
+    /// <summary>Builds the RFC 9457 document for a parameter whose value is not in its list.</summary>
+    private static IResult Invalid(string parameter, IEnumerable<string> values) =>
+        Invalid(parameter, $"Supported values: {string.Join(", ", values)}.");
 
     /// <summary>Builds the RFC 9457 document for a parameter the endpoint will not accept.</summary>
     private static IResult Invalid(string parameter, string detail) =>
@@ -202,39 +249,6 @@ public static class QrEndpointExtensions
             statusCode: StatusCodes.Status400BadRequest,
             title: "Invalid QR code request",
             type: ProblemCodes.ValidationFailed);
-
-    /// <summary>
-    /// Parses a boolean query flag. An absent value means "use the mark if there is one".
-    /// </summary>
-    /// <param name="value">The raw parameter.</param>
-    /// <param name="flag">The parsed value.</param>
-    /// <returns><see langword="false"/> for a value that is present and not recognised.</returns>
-    private static bool TryParseFlag(string? value, out bool flag)
-    {
-        flag = true;
-
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return true;
-        }
-
-        string trimmed = value.Trim();
-
-        if (trimmed is "1" || trimmed.Equals("true", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (trimmed is "0" || trimmed.Equals("false", StringComparison.OrdinalIgnoreCase))
-        {
-            flag = false;
-            return true;
-        }
-
-        // Anything else is a typo, and a typo that silently means "yes" is how a tenant ships a
-        // thousand printed codes with a mark they asked not to have.
-        return false;
-    }
 
     private sealed class DomainLookupState(IDomainConfigStore store, string host)
     {

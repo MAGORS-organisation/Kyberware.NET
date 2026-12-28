@@ -4,6 +4,7 @@ using Kyberware.Control.Features.Bootstrap;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
+using Kyberware.Persistence.Fast.Configuration;
 
 using Microsoft.Extensions.Options;
 
@@ -14,6 +15,9 @@ using Scalar.AspNetCore;
 // deployment unit is made of rather than a place where configuration accumulates.
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+
+// Before a module reads the configuration: the binder ignores a key that it does not know, so an old name would do nothing.
+IReadOnlyList<RenamedSetting> oldNames = RenamedSettings.Apply(builder.Configuration, RenamedControlSettings.All);
 
 builder.Services
     .AddKyberwareControlCore(builder.Configuration)
@@ -30,6 +34,8 @@ builder.Services
     .AddKyberwareControlRateLimiting(builder.Configuration);
 
 WebApplication app = builder.Build();
+
+RenamedSettings.Log(app.Logger, oldNames);
 
 KyberwareControlOptions control = app.Services.GetRequiredService<IOptions<KyberwareControlOptions>>().Value;
 
@@ -76,6 +82,7 @@ app.Use(static (context, next) =>
 });
 
 app.UseRouting();
+app.UseMiddleware<DeprecatedRouteMiddleware>();
 app.UseMiddleware<RouteRefusalMiddleware>();
 app.UseCors();
 

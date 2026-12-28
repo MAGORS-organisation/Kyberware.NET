@@ -184,6 +184,22 @@ public sealed class DomainGetTests
     }
 
     [Fact]
+    public async Task Only_the_default_open_graph_values_that_are_set_are_shown()
+    {
+        JsonObject domain = WorkspaceFixtures.VerifiedDomainObject();
+        domain["default_og"] = new JsonObject { ["title"] = "Example Shop", ["image_url"] = "https://example.com/card.png" };
+        using CliHarness cli = await SignedInAsync(false, domain);
+        WorkspaceFixtures.AnswerApps(cli);
+
+        int exit = await cli.RunAsync("domains", "get", "go.example.com");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal("Example Shop", cli.DetailValue("OG title"));
+        Assert.Equal("https://example.com/card.png", cli.DetailValue("OG image"));
+        Assert.Null(cli.DetailValue("OG description"));
+    }
+
+    [Fact]
     public async Task A_consent_override_is_shown()
     {
         using CliHarness cli = await SignedInAsync(false, WorkspaceFixtures.DomainObject(consentMode: "aggregate_only"));

@@ -26,27 +26,22 @@ public static class ApiKeyEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.KeysRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListApiKeys")
-            .WithSummary("Lists the tenant's keys, without their secrets.")
-            .WithDescription(
-                "The last-used instant is here so that keys nobody uses can be found and retired.")
+            .WithSummary("Lists the API keys, newest first, without their secrets.")
+            .WithDescription("`last_used_at` shows the keys that nobody uses anymore.")
             .WithPaging(ApiKeyRepository.Order)
-            .Produces<PagedResponse<ApiKeyResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden);
+            .Produces<PagedResponse<ApiKeyResponse>>();
 
         keys.MapPost("/", ManageApiKeys.CreateAsync)
             .RequireAuthorization(KyberwarePolicies.KeysWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency(IdempotentReplay.NeverReplayOneTimeSecret)
             .WithName("CreateApiKey")
-            .WithSummary("Issues a key. The secret is shown exactly once.")
+            .WithSummary("Creates an API key.")
             .WithDescription(
-                "Only an Argon2id hash is stored, so a lost key is replaced, never recovered. A key "
-                + "may not be issued with a role or a scope stronger than the credential issuing it.")
+                "Only this answer has the secret. The control plane stores only its hash, so nobody can read it again. The "
+                + "new key cannot have a stronger role than the credential that creates it, or a scope that this credential "
+                + "does not have.")
             .Produces<ApiKeyCreatedResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
         keys.MapDelete("/{id:guid}", ManageApiKeys.RevokeAsync)
@@ -54,14 +49,11 @@ public static class ApiKeyEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("RevokeApiKey")
-            .WithSummary("Revokes a key.")
+            .WithSummary("Revokes an API key.")
             .WithDescription(
-                "The row is kept so that audit entries referring to it keep referring to something "
-                + "that exists; it simply stops authenticating. A key cannot revoke itself while no other "
-                + "active key can manage API keys.")
+                "The key does not work anymore. The list has it only with `include_revoked=true`. A key cannot revoke "
+                + "itself when no other active key can manage API keys: the answer is `409` with the type `write-conflict`.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 

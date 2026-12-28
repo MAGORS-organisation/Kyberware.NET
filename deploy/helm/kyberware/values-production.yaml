@@ -111,10 +111,10 @@ control:
       memory: 768Mi
   config:
     publicScheme: https
-    # CHANGE ME — one of the two (values.yaml explains): the operating tenant's id, or self-service
-    # for a single-organisation deployment.
+    # CHANGE ME — one of the two (values.yaml explains): the operating tenant's id, or singleTenant
+    # for an installation with one tenant.
     instanceTenantId: ""
-    allowTenantSelfService: false
+    singleTenant: false
     # Set true on multi-tenant deployments so new domains remain inactive until TXT verified.
     requireDomainOwnershipVerification: false
     oidc:

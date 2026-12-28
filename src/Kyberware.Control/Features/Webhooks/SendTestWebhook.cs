@@ -65,20 +65,7 @@ public static class SendTestWebhook
             return KyberwareProblemResults.NotFound("No such webhook subscription.");
         }
 
-        DateTimeOffset now = timeProvider.GetUtcNow();
-        Guid deliveryId = Guid.CreateVersion7(now);
-
-        Dictionary<string, string> data = new(StringComparer.Ordinal)
-        {
-            ["subscription_id"] = subscription.Id.ToString(),
-            ["message"] = "This is a test delivery produced by the /test endpoint. No event occurred.",
-        };
-
-        string payload = WebhookEventTypes.Render(
-            WebhookEventTypes.Test,
-            deliveryId,
-            now,
-            new ReadOnlyDictionary<string, string>(data));
+        string payload = Render(subscription.Id, timeProvider.GetUtcNow());
 
         WebhookAttempt attempt = await dispatcher.SendAsync(
             subscription.Url,
@@ -99,5 +86,20 @@ public static class SendTestWebhook
         };
 
         return TypedResults.Json(response, WebhookJsonContext.Default.TestWebhookResponse);
+    }
+
+    /// <summary>Renders the payload of a test delivery.</summary>
+    /// <param name="subscriptionId">The subscription.</param>
+    /// <param name="now">The time of the test.</param>
+    /// <returns>The payload as the receiver gets it.</returns>
+    internal static string Render(Guid subscriptionId, DateTimeOffset now)
+    {
+        Dictionary<string, string> data = new(StringComparer.Ordinal)
+        {
+            ["subscription_id"] = subscriptionId.ToString(),
+            ["message"] = "This is a test delivery produced by the /test endpoint. No event occurred.",
+        };
+
+        return WebhookEventTypes.Render(WebhookEventTypes.Test, Guid.CreateVersion7(now), now, new ReadOnlyDictionary<string, string>(data));
     }
 }

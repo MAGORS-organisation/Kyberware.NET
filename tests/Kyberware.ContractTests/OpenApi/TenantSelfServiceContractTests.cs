@@ -33,11 +33,11 @@ public sealed class TenantSelfServiceContractTests(OpenApiDocumentFixture fixtur
     {
         // The status stays with the operator, and nobody can change the slug. A client that sends another member
         // learns from the schema, and not from a change without an effect, that the server refuses it.
-        JsonNode? body = fixture.Contract["operations"]?["PATCH /api/v1/tenants/me"]?["requestBody"]?["content"]?["application/json"];
+        JsonNode? body = fixture.Document["paths"]?["/api/v1/tenants/me"]?["patch"]?["requestBody"]?["content"]?["application/json"]?["schema"];
         Assert.Equal("#/components/schemas/UpdateOwnTenantRequest", body?["$ref"]?.GetValue<string>());
 
-        JsonNode? schema = fixture.Contract["schemas"]?["UpdateOwnTenantRequest"];
-        Assert.Equal(["consent_mode", "name"], (schema?["properties"] as JsonObject ?? []).Select(property => property.Key));
+        JsonNode? schema = fixture.Schemas["UpdateOwnTenantRequest"];
+        Assert.Equal(["name", "consent_mode"], (schema?["properties"] as JsonObject ?? []).Select(property => property.Key));
         Assert.False(schema?["additionalProperties"]?.GetValue<bool>());
         Assert.Null(schema?["required"]);
     }

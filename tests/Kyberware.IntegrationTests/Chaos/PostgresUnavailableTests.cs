@@ -125,6 +125,12 @@ public sealed class PostgresUnavailableTests(KyberwareInfrastructureFixture infr
             string body = await uncached.Content.ReadAsStringAsync(Ct);
 
             AssertNoInternals(body);
+
+            // The route reads the domain, and no request before the outage did.
+            using HttpResponseMessage code = await GetAsync(client, host, "warm/qr");
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, code.StatusCode);
+            AssertNoInternals(await code.Content.ReadAsStringAsync(Ct));
         }
         finally
         {

@@ -120,7 +120,7 @@ internal static class WorkspaceProblems
             cause);
     }
 
-    /// <summary>The server runs in self-service mode, which allows only one workspace (M13).</summary>
+    /// <summary>The server runs in single-workspace mode, which allows only one workspace (M13).</summary>
     /// <param name="cause">The 409 answer.</param>
     /// <returns>The failure, with exit code <see cref="ExitCodes.InvalidData"/>.</returns>
     public static CliException SingleWorkspace(KyberwareApiException cause)
@@ -128,7 +128,7 @@ internal static class WorkspaceProblems
         ArgumentNullException.ThrowIfNull(cause);
 
         return new CliException(
-            "This server runs in self-service mode, which allows only one workspace (deleted ones aside).",
+            "This server runs in single-workspace mode, which allows only one workspace (deleted ones aside).",
             ExitCodes.InvalidData,
             "To run several workspaces, set KYBERWARE_INSTANCE_TENANT_ID (Helm: control.config.instanceTenantId) on the server"
                 + " to the id that `kyberware workspace show` prints, and restart the server.",

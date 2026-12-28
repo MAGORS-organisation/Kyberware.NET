@@ -16,6 +16,9 @@ public static class AnalyticsProviderNames
     /// <summary>ClickHouse. Opt-in, for installations that outgrew PostgreSQL.</summary>
     public const string ClickHouse = "clickhouse";
 
+    /// <summary>Each provider that a configuration can name.</summary>
+    public static readonly string[] All = [Postgres, ClickHouse];
+
     /// <summary>
     /// Normalises a configured provider name.
     /// </summary>
@@ -41,7 +44,5 @@ public static class AnalyticsProviderNames
     /// <param name="value">The raw configuration value.</param>
     /// <returns><see langword="true"/> when the value is absent or names a known provider.</returns>
     public static bool IsKnown(string? value) =>
-        string.IsNullOrWhiteSpace(value)
-        || string.Equals(value.Trim(), Postgres, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(value.Trim(), ClickHouse, StringComparison.OrdinalIgnoreCase);
+        string.IsNullOrWhiteSpace(value) || All.Contains(value.Trim(), StringComparer.OrdinalIgnoreCase);
 }

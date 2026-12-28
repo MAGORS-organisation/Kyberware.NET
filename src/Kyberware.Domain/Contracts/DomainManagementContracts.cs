@@ -11,23 +11,29 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record UpdateDomainRequest
 {
-    /// <summary>Make this the default domain for new links in the tenant.</summary>
+    /// <summary>
+    /// Whether this is a default domain. The CLI client takes it when you do not name a domain. The control plane does
+    /// not change a different default domain.
+    /// </summary>
     public Change<bool> IsDefault { get; init; }
 
-    /// <summary>Switch serving on or off for this domain.</summary>
+    /// <summary>Whether the short links of the domain work.</summary>
     public Change<bool> IsActive { get; init; }
 
     /// <summary>
-    /// Consent mode override: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. It may only tighten
-    /// the tenant setting. Without an override, the consent mode of the tenant applies.
+    /// The consent mode of this domain: <c>off</c>, <c>aggregate_only</c> or <c>full</c>. It can only be stricter than
+    /// the consent mode of the tenant. With <c>null</c>, the consent mode of the tenant applies.
     /// </summary>
     public Change<string?> ConsentModeOverride { get; init; }
 
-    /// <summary>Replacement default Open Graph metadata for links on this domain.</summary>
+    /// <summary>
+    /// The Open Graph metadata for the previews of the domain. A preview takes each member that the short link does not have
+    /// from here.
+    /// </summary>
     public Change<OgMeta?> DefaultOg { get; init; }
 }
 
-/// <summary>One recorded verification run.</summary>
+/// <summary>The result of one check of a domain.</summary>
 public sealed record DomainVerificationRecord
 {
     /// <summary>What was checked: <c>dns</c>, <c>tls</c>, <c>aasa</c> or <c>assetlinks</c>.</summary>
@@ -36,12 +42,12 @@ public sealed record DomainVerificationRecord
     /// <summary>Outcome: <c>ok</c>, <c>warning</c> or <c>failed</c>.</summary>
     public required string Status { get; init; }
 
-    /// <summary>HTTP status the association file answered with, when a request was made.</summary>
+    /// <summary>The HTTP status of the association file. Absent when the control plane sent no request.</summary>
     public int? HttpStatus { get; init; }
 
-    /// <summary>How many redirects were seen. Any value above zero fails the check.</summary>
+    /// <summary>The number of the redirects. With more than zero, the check fails.</summary>
     public required int RedirectCount { get; init; }
 
-    /// <summary>When the run happened.</summary>
+    /// <summary>When the check ran.</summary>
     public required DateTimeOffset CheckedAt { get; init; }
 }

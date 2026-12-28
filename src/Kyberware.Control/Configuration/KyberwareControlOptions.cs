@@ -60,18 +60,18 @@ public sealed class KyberwareControlOptions
     /// <remarks>
     /// Tenant management crosses tenants, so holding the owner role inside some tenant cannot be
     /// enough on its own. Naming the operator tenant here is the multi-tenant answer;
-    /// <see cref="AllowTenantSelfService"/> is the single-organisation one. With neither set, the
+    /// <see cref="SingleTenant"/> is the one for an installation with one tenant. With neither set, the
     /// tenant found under <c>Kyberware:Bootstrap:DefaultTenantSlug</c> is the operator while
     /// <c>Kyberware:Bootstrap:Enabled</c> is on; otherwise the routes for other tenants deny every caller.
     /// </remarks>
     public Guid? InstanceTenantId { get; set; }
 
     /// <summary>
-    /// Whether any owner may manage tenants. Off by default; only sensible on a deployment that
-    /// serves one organisation. An owner does not need it to change the name and the consent mode of its own
-    /// tenant.
+    /// Whether the installation has only one tenant, and the owners of this tenant administer the installation. The control
+    /// plane then refuses a second tenant. Off by default. <see cref="InstanceTenantId"/> has priority. An owner does not need
+    /// this setting to change the name and the consent mode of its own tenant.
     /// </summary>
-    public bool AllowTenantSelfService { get; set; }
+    public bool SingleTenant { get; set; }
 
     /// <summary>
     /// Identifier of this process within the deployment, 0 to 1023, used by the link identifier

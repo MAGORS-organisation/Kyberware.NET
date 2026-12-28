@@ -2,71 +2,75 @@ using System.Collections.ObjectModel;
 
 namespace Kyberware.Domain.Contracts;
 
-/// <summary>
-/// Body of <c>POST /v1/resolve</c>, the call an SDK makes once on the first launch after install
-/// to recover the context of the click that led to it.
-/// </summary>
+/// <summary>Body of <c>POST /v1/resolve</c>.</summary>
 public sealed record ResolveRequestDto
 {
-    /// <summary>Identifier the SDK generated and persisted for this installation. Deduplication and
-    /// replay protection key off it. By default 1 to 128 characters, without white space, control characters and
-    /// slashes, and not <c>.</c> or <c>..</c>.</summary>
+    /// <summary>
+    /// The installation ID that the SDK made and stored. By default, it has 1 to 128 characters
+    /// (<c>Kyberware:Attribution:MaxInstallIdLength</c>), without white space, control characters, and slashes. The text
+    /// <c>.</c> is not permitted, and neither is <c>..</c>.
+    /// </summary>
     public required string InstallId { get; init; }
 
-    /// <summary>Client platform: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
+    /// <summary>The platform of the app: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
     public required string Platform { get; init; }
 
-    /// <summary>Host application version, for version scoped routing rules.</summary>
+    /// <summary>The version of the app. Only the first 64 characters are stored.</summary>
     public string? AppVersion { get; init; }
 
-    /// <summary>Operating system version reported by the device.</summary>
+    /// <summary>The version of the operating system.</summary>
     public string? OsVersion { get; init; }
 
-    /// <summary>Raw Google Play Install Referrer string. The deterministic Android path (S1).</summary>
+    /// <summary>
+    /// The text of the Google Play Install Referrer, without a change. It permits a deterministic match on Android. Only the
+    /// first 1,024 characters count.
+    /// </summary>
     public string? Referrer { get; init; }
 
-    /// <summary>Code the user typed from the interstitial page. A deterministic iOS path (S3).</summary>
+    /// <summary>
+    /// The claim code that the user typed from the interstitial. It permits a deterministic match on iOS. It has 6
+    /// characters. Small letters, spaces, and hyphens make no difference.
+    /// </summary>
     public string? ClaimCode { get; init; }
 
-    /// <summary>Opaque, already hashed account identifier used to reconcile a web session with a
-    /// signed in user. A deterministic path on both platforms (S2).</summary>
+    /// <summary>
+    /// The hash of the account, equal to <c>login_key</c> of <c>/v1/login-hints</c>. It permits a deterministic match
+    /// on each platform. One with more than 256 characters is ignored.
+    /// </summary>
     public string? LoginKey { get; init; }
 
-    /// <summary>Device signals for probabilistic matching. Sent only when the module is enabled and
-    /// attribution consent was given; otherwise the SDK omits the object entirely.</summary>
+    /// <summary>Signals of the device for a probabilistic match. Send them only with the attribution consent.</summary>
     public DeviceSignalsDto? Signals { get; init; }
 
-    /// <summary>Recorded consent. Under a tenant in <c>full</c> mode, click-id linking of any kind -
-    /// the deterministic install referrer included - happens only when <c>attribution</c> is true;
-    /// absent or negative consent answers <c>match_type=none</c> with reason <c>consent_missing</c>
-    /// and a non-zero <c>expires_in</c>, so the SDK asks again once consent is recorded
-    /// (ePrivacy art. 5(3)). Device signals are stored only with it too.</summary>
+    /// <summary>
+    /// The decisions of the user about consent. In the consent mode <c>full</c>, the answer has a match only with the
+    /// attribution consent. Without it, <c>matched</c> is <c>false</c>, but <c>expires_in</c> is not zero, so the SDK
+    /// asks again when the user has given the consent.
+    /// </summary>
     public ConsentDto? Consent { get; init; }
 }
 
-/// <summary>
-/// Body of <c>POST /v1/resolve-link</c>, called when an installed application is opened directly
-/// by an operating system Universal Link or App Link.
-/// </summary>
+/// <summary>Body of <c>POST /v1/resolve-link</c>.</summary>
 public sealed record ResolveLinkRequestDto
 {
-    /// <summary>The short URL delivered by the operating system, e.g. <c>https://go.example.com/aB3xK9pQ</c>.</summary>
+    /// <summary>
+    /// The short URL that the app got from the operating system, for example <c>https://go.example.com/aB3xK9pQ</c>.
+    /// </summary>
     public required string Url { get; init; }
 
-    /// <summary>Identifier the SDK generated and persisted for this installation, if available. The rule is the same as
-    /// on <c>/v1/resolve</c>.</summary>
+    /// <summary>The installation ID, if there is one. It has the same characters as on <c>/v1/resolve</c>.</summary>
     public string? InstallId { get; init; }
 
-    /// <summary>Client platform: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
+    /// <summary>The platform of the app: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
     public string? Platform { get; init; }
 
-    /// <summary>Host application version, for version scoped routing rules.</summary>
+    /// <summary>The version of the app, for a routing rule with <c>app_version</c>.</summary>
     public string? AppVersion { get; init; }
 }
 
 /// <summary>
-/// Device signals offered for probabilistic matching. Deliberately coarse: nothing here is a
-/// stable device identifier, and the server drops the whole object when consent is missing.
+/// Signals of the device for a probabilistic match. None of them identifies a device. Without the attribution consent,
+/// the control plane does not use them.
 /// </summary>
 public sealed record DeviceSignalsDto
 {
@@ -79,97 +83,96 @@ public sealed record DeviceSignalsDto
     /// <summary>UTC offset in minutes at the time of the call.</summary>
     public int? TzOffset { get; init; }
 
-    /// <summary>Coarse device model string.</summary>
+    /// <summary>The model of the device, for example <c>Pixel 9</c>.</summary>
     public string? DeviceModel { get; init; }
 }
 
-/// <summary>Consent as recorded by the host application or a consent management platform.</summary>
+/// <summary>The decisions of the user about consent.</summary>
 public sealed record ConsentDto
 {
-    /// <summary>Consent to analytics processing.</summary>
+    /// <summary>The analytics consent.</summary>
     public bool Analytics { get; init; }
 
-    /// <summary>Consent to attribution processing. Without it no cross session linking happens.</summary>
+    /// <summary>The attribution consent. Without it, the control plane connects no click with the installation.</summary>
     public bool Attribution { get; init; }
 
-    /// <summary>When consent was captured. Retained so the decision stays auditable.</summary>
+    /// <summary>When the user decided.</summary>
     public DateTimeOffset? Ts { get; init; }
 }
 
 /// <summary>
-/// Response to <c>POST /v1/resolve</c>. Always states how the match was made and how much to trust
-/// it: a probabilistic result is never dressed up as a certainty.
+/// The answer of <c>POST /v1/resolve</c> and of <c>POST /v1/resolve-link</c>: which click it was, and how certain this
+/// is.
 /// </summary>
 public sealed record ResolveResponseDto
 {
-    /// <summary>Whether any strategy matched. When false the app continues its normal onboarding.</summary>
+    /// <summary>Whether there is a match. Without one, the app starts as usual.</summary>
     public required bool Matched { get; init; }
 
-    /// <summary>Strategy that produced the match: <c>none</c>, <c>install_referrer</c>, <c>login</c>,
-    /// <c>claim_code</c>, <c>probabilistic</c> or <c>direct_open</c>.</summary>
+    /// <summary>
+    /// How the control plane found the match: <c>none</c>, <c>install_referrer</c>, <c>login</c>, <c>claim_code</c>,
+    /// <c>probabilistic</c> or <c>direct_open</c>.
+    /// </summary>
     public required string MatchType { get; init; }
 
-    /// <summary>Confidence from 0.00 to 1.00. Exactly 1.00 for deterministic strategies.</summary>
+    /// <summary>How certain the match is, from 0.00 to 1.00. It is 1.00 for each deterministic match.</summary>
     public required decimal Confidence { get; init; }
 
-    /// <summary>Identifier of the matched click.</summary>
+    /// <summary>The identifier of the click.</summary>
     public string? ClickId { get; init; }
 
-    /// <summary>The matched link, when there is one.</summary>
+    /// <summary>The short link of the click.</summary>
     public ResolveLinkDto? Link { get; init; }
 
-    /// <summary>Parameters handed to the application, typically the UTM set of the link plus custom data.</summary>
+    /// <summary>Values for the app: the UTM parameters of the short link and the values of your own.</summary>
     public IReadOnlyDictionary<string, string> Params { get; init; } = ReadOnlyDictionary<string, string>.Empty;
 
-    /// <summary>Seconds this result stays valid. Zero means it is final and must not be re-requested;
-    /// a no-match answer given for want of consent carries the remaining install-referrer window
-    /// instead, and an SDK re-asks after it, or sooner once attribution consent is recorded.</summary>
+    /// <summary>
+    /// For how many seconds the answer is valid. Zero says that it is final, and the SDK does not ask again. Without a
+    /// consent, it is the time that is left for the install referrer: the SDK asks again after it, or as soon as the
+    /// user has given the attribution consent.
+    /// </summary>
     public int ExpiresIn { get; init; }
 }
 
-/// <summary>The link an install was attributed to, reduced to what the client needs to navigate.</summary>
+/// <summary>The short link of the click, with what an app needs to open the content.</summary>
 public sealed record ResolveLinkDto
 {
-    /// <summary>Link identifier as a string, because the value is a 64 bit Snowflake.</summary>
+    /// <summary>The identifier of the short link. It is a text, because the number has 64 bits.</summary>
     public required string Id { get; init; }
 
-    /// <summary>Path the application should open, for example <c>/promo/autumn</c>.</summary>
+    /// <summary>The deep link path that the app opens, for example <c>/promo/autumn</c>.</summary>
     public string? DeeplinkPath { get; init; }
 
-    /// <summary>Campaign name carried by the link.</summary>
+    /// <summary>The name of the campaign of the short link.</summary>
     public string? Campaign { get; init; }
 
-    /// <summary>Human readable link title.</summary>
+    /// <summary>The title of the short link.</summary>
     public string? Title { get; init; }
 }
 
-/// <summary>
-/// Body of <c>POST /v1/events</c>. Batched on purpose: an SDK on a mobile network should spend one
-/// request, not one per event.
-/// </summary>
+/// <summary>Body of <c>POST /v1/events</c>.</summary>
 public sealed record EventBatchDto
 {
     /// <summary>Maximum number of events accepted in one batch.</summary>
     public const int MaxEventsPerBatch = 100;
 
-    /// <summary>Installation the events belong to. The rule is the same as on <c>/v1/resolve</c>.</summary>
+    /// <summary>The installation ID. It has the same characters as on <c>/v1/resolve</c>.</summary>
     public required string InstallId { get; init; }
 
-    /// <summary>Client platform, for events that arrive before a resolve has happened.</summary>
+    /// <summary>The platform of the app. Kyberware uses it when it does not know the installation yet.</summary>
     public string? Platform { get; init; }
 
-    /// <summary>Host application version.</summary>
+    /// <summary>The version of the app. Only the first 64 characters are stored.</summary>
     public string? AppVersion { get; init; }
 
-    /// <summary>The events. At most 100 per request.</summary>
+    /// <summary>The events.</summary>
     public required IReadOnlyList<EventDto> Events { get; init; }
 }
 
 /// <summary>
-/// A single SDK event. <c>link_open</c> is the important one: when the operating system opens the
-/// application directly through a Universal or App Link, no HTTP request ever reaches the engine,
-/// so without this report the click is invisible and the most successful campaigns are the ones
-/// most under-counted.
+/// One event of an app or a web page. An app sends <c>link_open</c> when the operating system opened it with a short
+/// link: no other request tells Kyberware about this.
 /// </summary>
 public sealed record EventDto
 {
@@ -181,60 +184,68 @@ public sealed record EventDto
     /// stored.</summary>
     public string? Name { get; init; }
 
-    /// <summary>URL that opened the application, for a <c>link_open</c> event.</summary>
+    /// <summary>The URL that opened the app. Only the event <c>link_open</c> has it.</summary>
     public string? Url { get; init; }
 
-    /// <summary>Monetary value of a conversion.</summary>
+    /// <summary>The value of a conversion. An event with a value outside the limits is not stored.</summary>
     public decimal? Value { get; init; }
 
-    /// <summary>ISO 4217 currency code accompanying <c>value</c>.</summary>
+    /// <summary>The ISO 4217 code of the currency of <c>value</c>, for example <c>EUR</c>.</summary>
     public string? Currency { get; init; }
 
-    /// <summary>When the event happened on the device. Absent means "on arrival".</summary>
+    /// <summary>
+    /// When the event happened on the device. Without it, the event has the time of the request. An event that is older than
+    /// 30 days, or more than 5 minutes in the future, is not stored.
+    /// </summary>
     public DateTimeOffset? Ts { get; init; }
 
-    /// <summary>Additional event properties.</summary>
+    /// <summary>More values of your own.</summary>
     public IReadOnlyDictionary<string, string>? Properties { get; init; }
 }
 
-/// <summary>Acknowledgement of an accepted event batch.</summary>
+/// <summary>How many events of a batch the control plane stored.</summary>
 public sealed record EventBatchAcceptedDto
 {
-    /// <summary>How many events were accepted for processing.</summary>
+    /// <summary>The number of the events that the control plane stored.</summary>
     public required int Accepted { get; init; }
 
-    /// <summary>How many were rejected, for example for an unknown type or a stale timestamp.</summary>
+    /// <summary>
+    /// The number of the events that it did not store, for example because of an unknown <c>type</c> or because
+    /// <c>ts</c> is too old.
+    /// </summary>
     public int Rejected { get; init; }
 }
 
-/// <summary>
-/// Body of <c>POST /v1/login-hints</c>: binds a signed-in user account hash to a click or short
-/// link URL so S2 login attribution resolves in <c>O(1)</c> without scanning raw click partitions.
-/// </summary>
+/// <summary>Body of <c>POST /v1/login-hints</c>.</summary>
 public sealed record LoginHintRequestDto
 {
-    /// <summary>Client-hashed or opaque account identifier (re-keyed server-side with HMAC-SHA256).</summary>
+    /// <summary>A hash of the account, made by your page. The control plane stores only a keyed hash of it.</summary>
     public required string LoginKey { get; init; }
 
-    /// <summary>Public click identifier carried by <c>dl_cid</c>, if known.</summary>
+    /// <summary>The identifier of the click: the value of the parameter <c>dl_cid</c>.</summary>
     public string? ClickId { get; init; }
 
-    /// <summary>Short link URL (<c>https://host/slug</c>), resolved when <c>click_id</c> is absent.</summary>
+    /// <summary>
+    /// The short link of the click, as <c>https://host/slug</c>. The control plane uses it when <c>click_id</c> is
+    /// absent, not valid, too old, or not stored yet.
+    /// </summary>
     public string? Url { get; init; }
 
-    /// <summary>Optional override application deep-link path.</summary>
+    /// <summary>The deep link path for the app. It counts only when the click and the short link have none.</summary>
     public string? DeeplinkPath { get; init; }
 
-    /// <summary>End-user consent state evaluated by <c>ConsentGate</c>.</summary>
+    /// <summary>
+    /// The decisions of the user about consent. Without the attribution consent, the control plane stores nothing.
+    /// </summary>
     public ConsentDto? Consent { get; init; }
 }
 
-/// <summary>Acknowledgement of <c>POST /v1/login-hints</c>.</summary>
+/// <summary>The answer of <c>POST /v1/login-hints</c>.</summary>
 public sealed record LoginHintResponseDto
 {
-    /// <summary>Whether consent permitted storing the hint for S2 attribution.</summary>
+    /// <summary>Whether the control plane stored the login hint.</summary>
     public required bool Accepted { get; init; }
 
-    /// <summary>When the hint stops to count, in UTC. Absent when <c>accepted</c> is <c>false</c>.</summary>
+    /// <summary>Until when the login hint is valid, in UTC. Absent when <c>accepted</c> is <c>false</c>.</summary>
     public DateTimeOffset? ExpiresAt { get; init; }
 }

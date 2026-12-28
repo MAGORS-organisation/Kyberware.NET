@@ -2,7 +2,7 @@ namespace Kyberware.Domain.Serialization;
 
 /// <summary>
 /// Reads an enumeration value of a request only by its exact name, for example <c>app_or_store</c>. It writes each value,
-/// also a number that has no name.
+/// also a number that has no name. It writes such a number as a text, because the OpenAPI document promises a text.
 /// </summary>
 /// <remarks>
 /// <see cref="JsonStringEnumConverter"/> can refuse a number too, but then it also refuses to write one. The control plane
@@ -47,7 +47,7 @@ public sealed class EnumNameConverter : JsonConverterFactory
             }
             else
             {
-                writer.WriteNumberValue(Convert.ToInt64(value, CultureInfo.InvariantCulture));
+                writer.WriteStringValue(value.ToString("D"));
             }
         }
 

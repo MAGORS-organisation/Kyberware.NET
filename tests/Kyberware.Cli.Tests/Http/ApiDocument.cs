@@ -41,10 +41,16 @@ internal static class ApiDocument
                    method.Name,
                    path.Name.Split('/'),
                    method.Value.TryGetProperty("parameters", out JsonElement parameters)
-                       ? [.. parameters.EnumerateArray().Where(IsInTheQuery).Select(parameter => parameter.GetProperty("name").GetString()!)]
+                       ? [.. parameters.EnumerateArray().Select(parameter => Resolve(document.RootElement, parameter)).Where(IsInTheQuery).Select(parameter => parameter.GetProperty("name").GetString()!)]
                        : []),
         ];
     }
+
+    /// <summary>The parameter itself, when several operations share it.</summary>
+    private static JsonElement Resolve(JsonElement document, JsonElement parameter) =>
+        parameter.TryGetProperty("$ref", out JsonElement pointer)
+            ? pointer.GetString()![2..].Split('/').Aggregate(document, (place, name) => place.GetProperty(name))
+            : parameter;
 
     private static bool IsInTheQuery(JsonElement parameter) => parameter.GetProperty("in").ValueEquals("query");
 

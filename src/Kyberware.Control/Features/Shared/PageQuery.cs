@@ -16,7 +16,7 @@ public readonly record struct PageQuery(
     [Description("The most items on the page.")]
     int? Limit,
     [FromQuery(Name = "cursor")]
-    [Description("The next_cursor of the previous page. Leave it out for the first page, and send the same filters with each page.")]
+    [Description("The `next_cursor` of the previous page. Leave it out for the first page, and send the same filters with each page.")]
     string? Cursor)
 {
     /// <summary>The page to read.</summary>
@@ -31,7 +31,7 @@ internal static class PagingExtensions
     /// <param name="order">The order of the list.</param>
     /// <returns>The same builder, for chaining.</returns>
     internal static RouteHandlerBuilder WithPaging(this RouteHandlerBuilder builder, IPageOrder order) =>
-        builder.WithMetadata(new PagedListMetadata(order)).ProducesProblem(StatusCodes.Status400BadRequest);
+        builder.WithMetadata(new PagedListMetadata(order));
 
     /// <summary>Turns a page of rows into the page of an answer.</summary>
     /// <typeparam name="TRow">The stored type.</typeparam>

@@ -3,7 +3,6 @@
   "title": "Kyberware webhook payload: domain.verification_failed",
   "description": "A domain's association files stopped verifying.",
   "type": "object",
-  "additionalProperties": false,
   "required": [
     "event",
     "id",
@@ -18,7 +17,7 @@
     "id": {
       "type": "string",
       "format": "uuid",
-      "description": "Delivery identifier the receiver uses for replay protection."
+      "description": "Identifier of the event. It is the same for each attempt and for each webhook, so a receiver uses it to recognize an event that it already has."
     },
     "occurred_at": {
       "type": "string",
@@ -53,19 +52,55 @@
         },
         "dns": {
           "type": "string",
-          "description": "Status of the DNS check."
+          "description": "Status of the DNS check.",
+          "examples": [
+            "ok",
+            "warning",
+            "failed"
+          ]
+        },
+        "dns_codes": {
+          "type": "string",
+          "description": "The codes of the DNS check, with a comma between them, for example `dns.unresolved`. Absent when there is no code."
         },
         "tls": {
           "type": "string",
-          "description": "Status of the TLS check."
+          "description": "Status of the TLS check.",
+          "examples": [
+            "ok",
+            "warning",
+            "failed"
+          ]
+        },
+        "tls_codes": {
+          "type": "string",
+          "description": "The codes of the TLS check, with a comma between them, for example `tls.unreachable`. Absent when there is no code."
         },
         "aasa": {
           "type": "string",
-          "description": "Status of the Apple App Site Association check."
+          "description": "Status of the Apple App Site Association check.",
+          "examples": [
+            "ok",
+            "warning",
+            "failed"
+          ]
+        },
+        "aasa_codes": {
+          "type": "string",
+          "description": "The codes of the Apple App Site Association check, with a comma between them, for example `well_known.redirect`. Absent when there is no code."
         },
         "assetlinks": {
           "type": "string",
-          "description": "Status of the Digital Asset Links check."
+          "description": "Status of the Digital Asset Links check.",
+          "examples": [
+            "ok",
+            "warning",
+            "failed"
+          ]
+        },
+        "assetlinks_codes": {
+          "type": "string",
+          "description": "The codes of the Digital Asset Links check, with a comma between them, for example `well_known.redirect`. Absent when there is no code."
         }
       },
       "additionalProperties": {

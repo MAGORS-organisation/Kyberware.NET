@@ -23,9 +23,6 @@ namespace Kyberware.Control.Infrastructure;
 /// </remarks>
 public sealed partial class DependencyUnavailableExceptionHandler : IExceptionHandler
 {
-    /// <summary>How long a client should wait before retrying, in seconds.</summary>
-    private const string RetryAfterSeconds = "5";
-
     private readonly ILogger<DependencyUnavailableExceptionHandler> _logger;
 
     /// <summary>Creates the handler.</summary>
@@ -53,8 +50,6 @@ public sealed partial class DependencyUnavailableExceptionHandler : IExceptionHa
         }
 
         LogDependencyUnavailable(_logger, httpContext.Request.Path.Value ?? "/", exception);
-
-        httpContext.Response.Headers.RetryAfter = RetryAfterSeconds;
 
         await KyberwareProblem.DependencyUnavailable(
                 "The control-plane database did not answer. The request was not completed; retry it shortly.")

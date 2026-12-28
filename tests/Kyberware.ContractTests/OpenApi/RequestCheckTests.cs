@@ -1,3 +1,4 @@
+using Kyberware.ContractTests.Released;
 using Kyberware.Control.Infrastructure;
 
 using Microsoft.AspNetCore.Http;
@@ -131,22 +132,21 @@ public sealed class RequestCheckTests(OpenApiDocumentFixture api)
     [Fact]
     public void OnlyABodyOfTheManagementApi_IsClosed()
     {
-        JsonObject operations = api.Contract["operations"] as JsonObject ?? [];
         HashSet<string> answers = [];
         HashSet<string> openBodies = [];
         List<string> managementBodies = [];
 
-        foreach ((string name, JsonNode? operation) in operations)
+        foreach ((string name, JsonObject operation) in OpenApiComparison.Operations(api.Document))
         {
-            Reach(operation?["responses"], answers);
+            Reach(operation["responses"], answers);
 
             if (!name.Contains(" " + ManagementApi, StringComparison.Ordinal))
             {
-                Reach(operation?["requestBody"], openBodies);
+                Reach(operation["requestBody"], openBodies);
             }
-            else if (operation?["requestBody"]?["content"] is JsonObject content)
+            else if (operation["requestBody"]?["content"] is JsonObject content)
             {
-                managementBodies.AddRange(content.Select(media => NameOf(media.Value?["$ref"])));
+                managementBodies.AddRange(content.Select(media => NameOf(media.Value?["schema"]?["$ref"])));
             }
         }
 
@@ -166,7 +166,7 @@ public sealed class RequestCheckTests(OpenApiDocumentFixture api)
         string[] times = [.. TimesIn(api.Document, string.Empty)];
 
         Assert.Contains("/components/schemas/LinkResponse/properties/created_at: string", times);
-        Assert.Contains("/components/schemas/LinkResponse/properties/expires_at: null, string", times);
+        Assert.Contains("/components/schemas/UpdateLinkRequest/properties/expires_at: null, string", times);
         Assert.DoesNotContain(
             times,
             time => !time.EndsWith(": string", StringComparison.Ordinal) && !time.EndsWith(": null, string", StringComparison.Ordinal));
@@ -241,7 +241,7 @@ public sealed class RequestCheckTests(OpenApiDocumentFixture api)
                 {
                     if (member == "$ref" && names.Add(NameOf(value)))
                     {
-                        Reach(api.Contract["schemas"]?[NameOf(value)], names);
+                        Reach(Target(value), names);
                     }
                     else
                     {
@@ -253,8 +253,12 @@ public sealed class RequestCheckTests(OpenApiDocumentFixture api)
         }
     }
 
+    private JsonNode? Target(JsonNode? reference) =>
+        (reference?.GetValue<string>() ?? "#")[1..].Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Aggregate((JsonNode?)api.Document, (node, name) => node?[name]);
+
     private bool IsClosed(string schema) =>
-        api.Contract["schemas"]?[schema]?["additionalProperties"] is JsonValue open && !open.GetValue<bool>();
+        api.Schemas[schema]?["additionalProperties"] is JsonValue open && !open.GetValue<bool>();
 
     private static string NameOf(JsonNode? reference)
     {

@@ -96,7 +96,7 @@ public sealed class WebhookTextTests
         Assert.Equal(
             [
                 "Each delivery is a POST with the headers Kyberware-Event (the event) and Kyberware-Signature: t=<unix time>,"
-                    + " v1=<HMAC-SHA256>, v2=<Ed25519>, kid=<key id>.",
+                    + " v1=<HMAC-SHA256>, v2=<Ed25519>, kid=<key id>. Ignore a part that you do not know: a later release can add one.",
                 "To check v1, decode the signing secret from base64 and compute HMAC-SHA256 over t, a dot and the raw body;"
                     + " compare in constant time and refuse a t more than 5 minutes old.",
                 "To check v2 without the secret, use the key kid from https://kyberware.example.com/.well-known/jwks.json."

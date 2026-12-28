@@ -209,7 +209,7 @@ public sealed partial class ResolveInstall
             : null;
 
         string normalizedPlatform = PlatformName(platform);
-        string? clippedAppVersion = ClippedText.Of(request.AppVersion, 64);
+        string? clippedAppVersion = ClippedText.Of(request.AppVersion, ClippedText.AppVersionLength);
         string? consentedReferrer = decision.AllowClickIdLinking
             ? ClippedText.Of(request.Referrer, InstallReferrerParser.MaxReferrerLength)
             : null;
@@ -498,7 +498,7 @@ public sealed partial class ResolveInstall
     {
         const AttributionStrategy strategy = AttributionStrategy.Login;
 
-        if (string.IsNullOrWhiteSpace(request.LoginKey) || request.LoginKey.Length > 256)
+        if (string.IsNullOrWhiteSpace(request.LoginKey) || request.LoginKey.Length > LoginKeyHasher.MaxLoginKeyLength)
         {
             return Refused(strategy, AttributionReasons.NoLoginKey);
         }
@@ -806,7 +806,7 @@ public sealed partial class ResolveInstall
                 outcome.ClaimCode,
                 WebhookEvents.AttributionCreated,
                 now,
-                upgraded => BuildAttributionPayloadJson(upgraded, install, caller),
+                upgraded => WebhookEvents.Render(upgraded, install.InstallId, caller.AppId),
                 cancellationToken);
 
             CountRedemption(outcome, upgradeCommit);
@@ -835,7 +835,7 @@ public sealed partial class ResolveInstall
             result.Matched ? outcome.ClaimCode : null,
             WebhookEvents.AttributionCreated,
             now,
-            result.Matched ? created => BuildAttributionPayloadJson(created, install, caller) : null,
+            result.Matched ? created => WebhookEvents.Render(created, install.InstallId, caller.AppId) : null,
             cancellationToken);
 
         CountRedemption(outcome, createCommit);
@@ -913,40 +913,6 @@ public sealed partial class ResolveInstall
             MatchedAt = attempted.MatchedAt,
             Evidence = AttributionEvidence.ToJson(evidence.ToDictionary()),
         };
-    }
-
-    private static string BuildAttributionPayloadJson(
-        AttributionRecord record,
-        Install install,
-        SdkCaller caller)
-    {
-        var data = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["install_id"] = install.InstallId,
-            ["app_id"] = caller.AppId.ToString(),
-            ["match_type"] = record.MatchType,
-            ["confidence"] = record.Confidence.ToString("0.00", CultureInfo.InvariantCulture),
-        };
-
-        if (record.ClickId is { Length: > 0 } clickId)
-        {
-            data["click_id"] = clickId;
-        }
-
-        if (record.LinkId is { } linkId)
-        {
-            data["link_id"] = linkId.ToString(CultureInfo.InvariantCulture);
-        }
-
-        var payload = new WebhookPayload
-        {
-            Event = WebhookEvents.AttributionCreated,
-            Id = record.Id.ToString(),
-            OccurredAt = record.MatchedAt,
-            Data = new ReadOnlyDictionary<string, string>(data),
-        };
-
-        return JsonSerializer.Serialize(payload, AttributionJsonContext.Default.WebhookPayload);
     }
 
     /// <summary>
@@ -1337,4 +1303,40 @@ public static class WebhookEvents
 {
     /// <summary>An installation was attributed to a click.</summary>
     public const string AttributionCreated = "attribution.created";
+
+    /// <summary>Renders the payload of <see cref="AttributionCreated"/>, for a match of an installation and for a direct open.</summary>
+    /// <param name="record">The stored attribution. It has a match.</param>
+    /// <param name="installId">The identifier that the SDK made for the installation.</param>
+    /// <param name="appId">The application of the installation.</param>
+    /// <returns>The payload as the receivers get it.</returns>
+    internal static string Render(AttributionRecord record, string installId, Guid appId)
+    {
+        Dictionary<string, string> data = new(StringComparer.Ordinal)
+        {
+            ["install_id"] = installId,
+            ["app_id"] = appId.ToString(),
+            ["match_type"] = record.MatchType,
+            ["confidence"] = record.Confidence.ToString("0.00", CultureInfo.InvariantCulture),
+        };
+
+        if (record.ClickId is { Length: > 0 } clickId)
+        {
+            data["click_id"] = clickId;
+        }
+
+        if (record.LinkId is { } linkId)
+        {
+            data["link_id"] = linkId.ToString(CultureInfo.InvariantCulture);
+        }
+
+        WebhookPayload payload = new()
+        {
+            Event = AttributionCreated,
+            Id = record.Id.ToString(),
+            OccurredAt = record.MatchedAt,
+            Data = new ReadOnlyDictionary<string, string>(data),
+        };
+
+        return JsonSerializer.Serialize(payload, AttributionJsonContext.Default.WebhookPayload);
+    }
 }

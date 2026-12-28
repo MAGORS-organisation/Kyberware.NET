@@ -473,7 +473,7 @@ public sealed class LinkRepository
             .Select(r => r.Status)
             .ToListAsync(cancellationToken);
 
-        return statuses.Exists(static status => status is not ("rejected" or "resolved"));
+        return statuses.Exists(static status => !AbuseReport.IsClosed(status));
     }
 
     /// <summary>Reads the revisions of a link, newest first.</summary>

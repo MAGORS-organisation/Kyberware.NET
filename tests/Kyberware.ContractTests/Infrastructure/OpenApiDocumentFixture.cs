@@ -10,10 +10,8 @@ namespace Kyberware.ContractTests.Infrastructure;
 /// Boots the control plane once for the whole assembly and holds the document it publishes.
 /// </summary>
 /// <remarks>
-/// The document is read from the running host at <c>/openapi/v1.json</c> rather than from the file the
-/// build can emit. They are the same document, but only one of them is what an integrator actually
-/// fetches, and a gate that guards a build artefact instead of the served surface is a gate that can
-/// pass while the deployed API has already changed.
+/// The document is read from the running host at <c>/openapi/v1.json</c>, because this is what a client developer gets.
+/// The committed copy must be equal to it.
 /// </remarks>
 public sealed class OpenApiDocumentFixture : IAsyncLifetime
 {
@@ -25,8 +23,8 @@ public sealed class OpenApiDocumentFixture : IAsyncLifetime
     /// <summary>The document as served, unmodified.</summary>
     public JsonObject Document { get; private set; } = [];
 
-    /// <summary>The contract-bearing projection of <see cref="Document"/>.</summary>
-    public JsonObject Contract { get; private set; } = [];
+    /// <summary>The schemas of <see cref="Document"/>, by their names.</summary>
+    public JsonObject Schemas => Document["components"]!["schemas"]!.AsObject();
 
     /// <summary>Every endpoint the booted host routes, with its metadata.</summary>
     public IReadOnlyList<Endpoint> Endpoints { get; private set; } = [];
@@ -53,8 +51,6 @@ public sealed class OpenApiDocumentFixture : IAsyncLifetime
 
         Document = JsonNode.Parse(json) as JsonObject
             ?? throw new InvalidOperationException("The published OpenAPI document is not a JSON object.");
-
-        Contract = OpenApi.OpenApiContract.Project(Document);
 
         Endpoints = [.. _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints];
     }

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
@@ -33,7 +35,7 @@ public static class ManageApiKeys
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The keys, newest first.</returns>
     public static async Task<IResult> ListAsync(
-        [FromQuery(Name = "include_revoked")] bool? includeRevoked,
+        [FromQuery(Name = "include_revoked"), DefaultValue(false)] bool? includeRevoked,
         [AsParameters] PageQuery page,
         ApiKeyRepository keys,
         CancellationToken cancellationToken)
@@ -231,6 +233,7 @@ public static class ManageApiKeys
                 Secret = credential.Token,
                 Prefix = credential.Prefix,
                 Role = key.Role,
+                Scopes = key.Scopes,
                 ExpiresAt = key.ExpiresAt,
             });
     }

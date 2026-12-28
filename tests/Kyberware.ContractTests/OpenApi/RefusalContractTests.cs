@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 
+using Kyberware.Control.Identity;
 using Kyberware.Crypto;
 
 using Microsoft.Extensions.DependencyInjection;
@@ -193,6 +194,23 @@ public sealed class RefusalContractTests(ControlApiFactory host) : IClassFixture
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal(["*"], response.Headers.GetValues("Access-Control-Allow-Origin"));
+    }
+
+    [Fact]
+    public async Task APageOfAnotherOrigin_CanReadHowLongItWaits()
+    {
+        // The database of this host does not answer, so the route sends the 503 of the OpenAPI document. A browser shows a
+        // header of such an answer to the page only when Access-Control-Expose-Headers names it.
+        string key = host.Services.GetRequiredService<KyberwareSdkKeyFactory>().Create().Token;
+        using HttpResponseMessage response = await SendAsync(
+            "POST",
+            "/v1/events",
+            """{"install_id": "page", "events": [{"type": "session"}]}""",
+            headers: [("Origin", "https://shop.example"), ("X-Kyberware-Sdk-Key", key)]);
+
+        await RefusalAsync(response, HttpStatusCode.ServiceUnavailable, ProblemCodes.DependencyUnavailable);
+        Assert.Equal(["5"], response.Headers.GetValues("Retry-After"));
+        Assert.Equal(["Retry-After"], response.Headers.GetValues("Access-Control-Expose-Headers"));
     }
 
     private static void AssertSecurityHeaders(HttpResponseMessage response)

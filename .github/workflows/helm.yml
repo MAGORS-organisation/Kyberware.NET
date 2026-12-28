@@ -190,6 +190,32 @@ jobs:
               "$(grep '^kind:' "$f" | sort | uniq -c | awk '{printf "%s×%s ", $3, $1}')"
           done
 
+      - name: The old name of a value stops the chart
+        # Until the next major version, the chart knows the old name of singleTenant. With the value true, the upgrade stops
+        # before it changes the cluster, and the message has the new name. With false, or with the same value in the new name,
+        # nobody has to act.
+        run: |
+          set -euo pipefail
+          render() {
+            helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+              --set ingress.host="$RENDER_HOST" \
+              --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
+              --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
+              --set externalPostgres.connectionString='Host=pg-primary.db;Port=5432;Database=kyberware;Username=kyberware;Password=render-only;SSL Mode=Require' \
+              "$@"
+          }
+          render --set control.config.allowTenantSelfService=false > rendered-old-name.yaml
+          grep -q 'Kyberware__Control__SingleTenant: "false"' rendered-old-name.yaml || { echo "::error::the old name with false changes the chart"; exit 1; }
+          render --set control.config.allowTenantSelfService=true --set control.config.singleTenant=true > rendered-old-name.yaml
+          grep -q 'Kyberware__Control__SingleTenant: "true"' rendered-old-name.yaml || { echo "::error::the chart has no singleTenant"; exit 1; }
+          if message="$(render --set control.config.allowTenantSelfService=true 2>&1 > /dev/null)"; then
+            echo "::error::the chart ignores the old name of singleTenant"; exit 1
+          fi
+          case "$message" in
+            *"control.config.singleTenant. Set the new name to true"*) ;;
+            *) echo "::error::the chart stops for another reason: $message"; exit 1 ;;
+          esac
+
       - name: What the chart must render
         # A chart that renders an empty document set would pass every schema check. Pin the
         # objects a production deployment relies on.
@@ -589,7 +615,7 @@ jobs:
             --set "secrets.masterSecret=$master_secret" \
             --set "secrets.edgeSecret=$edge_secret" \
             --set "secrets.bootstrapOwnerKey=$owner_key" \
-            --set "control.config.allowTenantSelfService=true" \
+            --set "control.config.singleTenant=true" \
             --wait \
             --timeout 8m
           helm history "$RELEASE"

@@ -189,7 +189,7 @@ public sealed class WorkspacesCreateTests
     }
 
     [Fact]
-    public async Task A_self_service_server_allows_one_workspace()
+    public async Task A_server_in_single_workspace_mode_refuses_a_second_workspace()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -206,7 +206,7 @@ public sealed class WorkspacesCreateTests
         Assert.Equal(ExitCodes.InvalidData, exit);
         Assert.Equal(
             [
-                "✗ This server runs in self-service mode, which allows only one workspace (deleted ones aside).",
+                "✗ This server runs in single-workspace mode, which allows only one workspace (deleted ones aside).",
                 "  To run several workspaces, set KYBERWARE_INSTANCE_TENANT_ID (Helm: control.config.instanceTenantId) on the server to the"
                     + " id that `kyberware workspace show` prints, and restart the server.",
             ],

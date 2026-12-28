@@ -17,13 +17,15 @@ namespace Kyberware.Control.Features.Attribution;
 /// </para>
 /// <para>
 /// The options mirror <see cref="Kyberware.Domain.Serialization.KyberwareJson.Default"/>. Dictionary keys keep
-/// their spelling: UTM parameters and evidence keys are data, and renaming them would corrupt them.
+/// their spelling: UTM parameters and evidence keys are data, and renaming them would corrupt them. A time without an
+/// offset is UTC (<see cref="SdkTimeConverter"/>).
 /// </para>
 /// </remarks>
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    UseStringEnumConverter = true)]
+    UseStringEnumConverter = true,
+    Converters = [typeof(SdkTimeConverter)])]
 [JsonSerializable(typeof(ResolveRequestDto))]
 [JsonSerializable(typeof(ResolveLinkRequestDto))]
 [JsonSerializable(typeof(ResolveResponseDto))]

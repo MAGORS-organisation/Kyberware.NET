@@ -94,7 +94,7 @@ public static class EdgeCoreServiceCollectionExtensions
     /// <remarks>
     /// Separately rather than as nested properties of one object, because
     /// <c>ValidateDataAnnotations</c> does not recurse into a nested instance: an
-    /// <c>AutoRedirectMs</c> of zero nested inside a parent would pass validation and fail in
+    /// <c>AutoRedirectMilliseconds</c> below zero nested inside a parent would pass validation and fail in
     /// production instead. One registration per section also means the start-up diagnostic names the
     /// section the bad value came from.
     /// </remarks>

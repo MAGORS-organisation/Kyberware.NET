@@ -1,3 +1,5 @@
+using Kyberware.Control.Configuration;
+
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -48,11 +50,13 @@ public class KyberwareTestHost<TEntryPoint> : WebApplicationFactory<TEntryPoint>
 
     /// <summary>
     /// A client that does not follow redirects, because the redirect is what most of these tests
-    /// are asserting on.
+    /// are asserting on. It compares each answer with the OpenAPI document of the control plane, or with the metadata of
+    /// the route of the edge node.
     /// </summary>
     /// <returns>The client.</returns>
-    public HttpClient CreateDirectClient() =>
-        CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+    public HttpClient CreateDirectClient() => CreateDefaultClient(IsControl ? new DocumentedAnswers() : new DescribedAnswers());
+
+    private static bool IsControl => typeof(TEntryPoint).Assembly == typeof(KyberwareControlOptions).Assembly;
 
     /// <inheritdoc />
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -84,5 +88,8 @@ public class KyberwareTestHost<TEntryPoint> : WebApplicationFactory<TEntryPoint>
         {
             builder.ConfigureTestServices(_replaceServices);
         }
+
+        builder.ConfigureTestServices(static services =>
+            services.AddSingleton<IStartupFilter>(IsControl ? new RouteNames() : new DescribedAnswers.Filter()));
     }
 }

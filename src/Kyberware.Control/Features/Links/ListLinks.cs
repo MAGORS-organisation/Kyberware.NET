@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Infrastructure;
 
@@ -34,7 +36,7 @@ public static class ListLinks
         [FromQuery(Name = "domain_id")] Guid? domainId,
         [FromQuery(Name = "campaign_id")] Guid? campaignId,
         [FromQuery(Name = "is_active")] bool? isActive,
-        [FromQuery(Name = "include_quarantined")] bool? includeQuarantined,
+        [FromQuery(Name = "include_quarantined"), DefaultValue(false)] bool? includeQuarantined,
         [AsParameters] PageQuery page,
         LinkRepository links,
         DomainRepository domains,

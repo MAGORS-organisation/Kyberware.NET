@@ -209,12 +209,47 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal(
             "confirmed",
             await Sql.ScalarAsync<string>(Database.DataSource, "SELECT status FROM abuse_reports WHERE id = $1", [theirReport], Ct));
-        Assert.NotNull(
-            await Sql.ScalarAsync<DateTime?>(Database.DataSource, "SELECT resolved_at FROM abuse_reports WHERE id = $1", [theirReport], Ct));
 
         using HttpResponseMessage unknown = await fixture.Key.PostRawAsync(
             client, "/api/v1/admin/abuse-reports/" + Guid.NewGuid().ToString() + "/decision", """{"status": "rejected", "resolution_note": "x"}""", Ct);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [RequiresDockerFact]
+    public async Task AReport_HasTheTimeOfItsEnd_OnlyWhileItIsClosed()
+    {
+        Fixture fixture = await SeedAsync("abuse-closed", asOperator: true);
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "closed", "https://example.com/", cancellationToken: Ct);
+        Guid report = await SeedReportAsync(linkId, fixture.TenantId, "spam", "new");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        List<string> closed = [];
+
+        // The last decision opens the closed report again.
+        foreach (string status in (string[])["triaged", "confirmed", "rejected", "resolved", "triaged"])
+        {
+            using HttpResponseMessage decided = await fixture.Key.PostRawAsync(
+                client, $"/api/v1/admin/abuse-reports/{report}/decision", $$"""{"status": "{{status}}", "resolution_note": "Decided."}""", Ct);
+            Assert.Equal(HttpStatusCode.NoContent, decided.StatusCode);
+
+            if (await HasTimeAsync())
+            {
+                closed.Add(status);
+            }
+        }
+
+        Assert.Equal(["rejected", "resolved"], closed);
+
+        // 1.0.0-a3 stored a time for each decision.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE abuse_reports SET resolved_at = now()", cancellationToken: Ct);
+        Assert.False(await HasTimeAsync());
+
+        async Task<bool> HasTimeAsync()
+        {
+            using HttpResponseMessage list = await fixture.Key.GetAsync(client, "/api/v1/abuse-reports", Ct);
+            using JsonDocument page = JsonDocument.Parse(await list.Content.ReadAsStringAsync(Ct));
+
+            return Assert.Single(page.RootElement.GetProperty("items").EnumerateArray()).TryGetProperty("resolved_at", out _);
+        }
     }
 
     [RequiresDockerFact]

@@ -3,7 +3,9 @@ using System.Globalization;
 using Kyberware.Cli.Apps;
 using Kyberware.Cli.Domains;
 using Kyberware.Cli.Infrastructure;
+using Kyberware.Cli.Output;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Links;
 
 namespace Kyberware.Cli.Commands.Domains;
 
@@ -21,8 +23,8 @@ internal static class DomainDetailRows
 
     /// <summary>
     /// The rows, in order: <c>Host</c>, <c>ID</c>, <c>Status</c>, <c>Default</c>, <c>Ownership</c>,
-    /// <c>HTTPS</c>, <c>Apple file</c>, <c>Android file</c>, <c>Last checked</c>, <c>Consent mode</c>,
-    /// <c>Apps</c> and <c>Created</c>.
+    /// <c>HTTPS</c>, <c>Apple file</c>, <c>Android file</c>, <c>Last checked</c>, <c>Consent mode</c>, a row for
+    /// each default Open Graph value that is set, <c>Apps</c> and <c>Created</c>.
     /// </summary>
     /// <param name="domain">The domain.</param>
     /// <param name="apps">The apps of the workspace, or <see langword="null"/> when the key may not read them.</param>
@@ -48,10 +50,25 @@ internal static class DomainDetailRows
             ("Android file", DomainState.CheckWord(domain.AssetlinksStatus ?? string.Empty)),
             ("Last checked", DomainColumns.CheckedText(domain, zone)),
             ("Consent mode", ConsentText(domain)),
+            .. OgRows(domain.DefaultOg),
             ("Apps", AppsText(domain, apps)),
             ("Created", DisplayFormat.Timestamp(domain.CreatedAt, zone)),
         ];
     }
+
+    /// <summary>The default Open Graph values that are set, each with the name of its member.</summary>
+    private static IEnumerable<(string Label, string? Value)> OgRows(OgMeta? og) =>
+        from row in new (string Label, string? Value)[]
+        {
+            ("OG title", og?.Title),
+            ("OG description", og?.Description),
+            ("OG image", og?.ImageUrl),
+            ("OG site name", og?.SiteName),
+            ("OG type", og?.Type),
+            ("OG Twitter card", og?.TwitterCard),
+        }
+        where !string.IsNullOrWhiteSpace(row.Value)
+        select (row.Label, (string?)TerminalText.Reveal(row.Value.Trim()));
 
     /// <summary>The <c>Consent mode</c> row.</summary>
     /// <param name="domain">The domain.</param>

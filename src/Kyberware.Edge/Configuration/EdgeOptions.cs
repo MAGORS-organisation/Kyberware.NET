@@ -9,7 +9,7 @@ namespace Kyberware.Edge.Configuration;
 /// <para>
 /// The subsections are separate option types bound from their own sections rather than nested
 /// properties of this one. That is deliberate: <c>ValidateDataAnnotations</c> does not recurse into
-/// a nested object, so a nested <c>AutoRedirectMs</c> of zero would pass validation and only fail in
+/// a nested object, so a nested <c>AutoRedirectMilliseconds</c> below zero would pass validation and only fail in
 /// production. Each type is registered with its own <c>ValidateOnStart</c>, so every value
 /// is checked before the first request and the diagnostic names the section it came from.
 /// </para>
@@ -83,7 +83,7 @@ public sealed class BotDetectionOptions
     /// Exceeding the budget is a failed verification, never a slow response.
     /// </remarks>
     [Range(50, 5_000)]
-    public int VerificationTimeoutMs { get; set; } = 750;
+    public int VerificationTimeoutMilliseconds { get; set; } = 750;
 }
 
 /// <summary>

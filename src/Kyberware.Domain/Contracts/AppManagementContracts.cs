@@ -18,40 +18,41 @@ public sealed record UpdateAppRequest
     public Change<string?> TeamId { get; init; }
 
     /// <summary>
-    /// Replacement SHA-256 signing certificate fingerprints. On Android these must be the Play
-    /// Console App signing fingerprints, not the local upload keystore.
+    /// SHA-256 fingerprints of the signing certificates of an Android application. The association file
+    /// (<c>assetlinks.json</c>) has them.
     /// </summary>
     public Change<IReadOnlyList<string>?> CertFingerprints { get; init; }
 
     /// <summary>
-    /// Fingerprints known to come from Play App Signing. Supplying them here is what silences the
-    /// upload-certificate warning, because it states which of the two the operator believes them
-    /// to be.
+    /// The SHA-256 fingerprints that the Play Console shows for the application. The association file has them too.
+    /// When <c>cert_fingerprints</c> has a different one, <c>warnings</c> of the answer says it, because it can be the
+    /// one of your upload certificate.
     /// </summary>
     public Change<IReadOnlyList<string>?> PlaySigningFingerprints { get; init; }
 
     /// <summary>Store identifier, for example <c>id123456789</c> or the package name.</summary>
     public Change<string?> StoreId { get; init; }
 
-    /// <summary>Full store URL used as the redirect target.</summary>
+    /// <summary>The URL of the application in the store.</summary>
     public Change<string?> StoreUrl { get; init; }
 
-    /// <summary>Custom URI scheme, used only as a last-resort fallback.</summary>
+    /// <summary>
+    /// Custom URI scheme. Kyberware uses it only when no other way opens the application. Do not send secrets with it,
+    /// because each application can claim the same scheme.
+    /// </summary>
     public Change<string?> CustomScheme { get; init; }
 
-    /// <summary>App Clip bundle identifier published in the association file. It has the form of a bundle identifier.</summary>
+    /// <summary>App Clip bundle identifier, for the association file. It has the form of a bundle identifier.</summary>
     public Change<string?> AppClipBundleId { get; init; }
 
     /// <summary>
-    /// Replacement set of domains this application is associated with. Each identifier must be a domain of the tenant.
+    /// The domains whose association files have this application. Each identifier must be a domain of the tenant.
     /// Otherwise nothing changes, and the error has the place of the identifier, for example <c>domain_ids[1]</c>.
     /// </summary>
     public Change<IReadOnlyList<Guid>?> DomainIds { get; init; }
 }
 
-/// <summary>
-/// Response to <c>POST /api/v1/apps/{id}/sdk-keys</c>.
-/// </summary>
+/// <summary>A new SDK key. Only this answer has its secret.</summary>
 /// <remarks>
 /// The secret appears here and nowhere else, exactly as for a control-plane key. Unlike one, this
 /// key ships inside an APK or IPA and must be assumed extractable, which is why the scheme it
@@ -63,32 +64,32 @@ public sealed record SdkKeyCreatedResponse
     /// <summary>Key identifier.</summary>
     public required Guid Id { get; init; }
 
-    /// <summary>Application the key is bound to.</summary>
+    /// <summary>The application of the key.</summary>
     public required Guid AppId { get; init; }
 
-    /// <summary>The secret, shown exactly once.</summary>
+    /// <summary>The secret. An SDK sends it in the header <c>X-Kyberware-Sdk-Key</c>.</summary>
     public required string Secret { get; init; }
 
-    /// <summary>Non-secret prefix, used to identify the key in listings and logs.</summary>
+    /// <summary>The part of the key that is not secret. It identifies the key in a list and in a log.</summary>
     public required string Prefix { get; init; }
 
     /// <summary>Creation instant.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 }
 
-/// <summary>Representation of an SDK key, without the secret.</summary>
+/// <summary>An SDK key, without its secret.</summary>
 public sealed record SdkKeyResponse
 {
     /// <summary>Key identifier.</summary>
     public required Guid Id { get; init; }
 
-    /// <summary>Application the key is bound to.</summary>
+    /// <summary>The application of the key.</summary>
     public required Guid AppId { get; init; }
 
-    /// <summary>Non-secret prefix.</summary>
+    /// <summary>The part of the key that is not secret.</summary>
     public required string Prefix { get; init; }
 
-    /// <summary>Whether the key still authenticates.</summary>
+    /// <summary>Whether the key works. A revoked key does not.</summary>
     public required bool IsActive { get; init; }
 
     /// <summary>Creation instant.</summary>

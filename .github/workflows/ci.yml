@@ -131,6 +131,11 @@ jobs:
       - name: Kyberware.ContractTests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
+          # The interfaces are compared with the tag of the last release: a pull request can change the folder Contracts/released.
+          bash .github/scripts/released-contract.sh "$RUNNER_TEMP/released-contract"
+          if [ -d "$RUNNER_TEMP/released-contract" ]; then
+            export KYBERWARE_RELEASED_CONTRACT="$RUNNER_TEMP/released-contract"
+          fi
           dotnet-coverage collect --output-format cobertura --output "$RESULTS_DIR/coverage/Kyberware.ContractTests.cobertura.xml" \
             "dotnet run --project tests/Kyberware.ContractTests --configuration Release --no-build -- -result-trx $RESULTS_DIR/Kyberware.ContractTests.trx"
 
@@ -426,6 +431,9 @@ jobs:
 
       - name: Test the check itself
         run: python3 .github/scripts/test_version_files.py
+
+      - name: The contract tests get the contract of the last release
+        run: python3 .github/scripts/test_released_contract.py
 
       - name: The upgrade test plays the procedures of README.md
         # Without Docker: this sees a new step, a missing one, and a step that starts with other words. Only upgrade.yml runs

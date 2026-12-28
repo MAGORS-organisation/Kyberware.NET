@@ -55,7 +55,7 @@ public static class KyberwarePolicies
     /// Tenant management is the one control-plane operation that legitimately crosses tenants, so
     /// holding the owner role inside some tenant is not enough. Either
     /// <c>Kyberware:Control:InstanceTenantId</c> names the tenant whose owners run the instance, or
-    /// <c>Kyberware:Control:AllowTenantSelfService</c> is switched on deliberately. With neither set the
+    /// <c>Kyberware:Control:SingleTenant</c> is switched on deliberately. With neither set the
     /// policy denies, which is the correct posture for a deployment that has not decided yet.
     /// </remarks>
     public const string TenantsWrite = "kyberware.tenants.write";

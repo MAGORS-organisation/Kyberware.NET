@@ -74,6 +74,8 @@ public abstract class KyberwareIntegrationTest : IAsyncLifetime
     /// <inheritdoc />
     public virtual async ValueTask DisposeAsync()
     {
+        string[] unknownPayloads = await UndocumentedPayloadsAsync();
+
         // Reverse order: the hosts hold connection pools against the database that is dropped last.
         for (int i = _disposables.Count - 1; i >= 0; i--)
         {
@@ -90,6 +92,31 @@ public abstract class KyberwareIntegrationTest : IAsyncLifetime
         {
             _refused.AssertNone();
         }
+
+        Assert.True(
+            unknownPayloads.Length == 0,
+            $"The control plane stored a payload of a webhook that is not as its schema in tests/Kyberware.ContractTests/Contracts says:\n{string.Join('\n', unknownPayloads)}");
+    }
+
+    /// <summary>Compares the webhook payloads that the control plane stored with their schemas. A receiver has only the schemas.</summary>
+    private async Task<string[]> UndocumentedPayloadsAsync()
+    {
+        if (_database is null || !_disposables.OfType<KyberwareTestHost<KyberwareControlOptions>>().Any())
+        {
+            return [];
+        }
+
+        // A row that a test itself wrote has the payload {}.
+        string? stored = await Sql.ScalarAsync<string>(
+            _database.DataSource,
+            "SELECT json_agg(DISTINCT jsonb_build_array(event_type, payload::text))::text FROM webhook_deliveries WHERE payload <> '{}'");
+
+        return
+        [
+            .. from delivery in JsonSerializer.Deserialize<string[][]>(stored ?? "[]")!
+               from problem in DocumentedAnswers.ProblemsOfPayload(delivery[0], delivery[1])
+               select problem,
+        ];
     }
 
     /// <summary>

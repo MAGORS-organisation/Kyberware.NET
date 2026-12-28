@@ -34,10 +34,11 @@ public static class AuthConfigEndpoints
         })
         .AllowAnonymous()
         .WithName("GetAuthConfig")
-        .WithSummary("Reads public authentication and OIDC configuration for sign-in clients such as the Kyberware CLI.")
+        .WithSummary("Says how a person signs in with single sign-on (OIDC).")
+        .WithDescription(
+            "The CLI client reads it before a sign-in. Without an identity provider, `oidc_enabled` is `false`.")
         .WithTags("Auth")
-        .Produces<AuthConfigResponse>()
-        .ProducesProblem(StatusCodes.Status500InternalServerError);
+        .Produces<AuthConfigResponse>();
 
         return app;
     }

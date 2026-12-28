@@ -65,6 +65,23 @@ public sealed class AppGetTests
     }
 
     [Fact]
+    public async Task An_android_app_shows_its_play_signing_fingerprints_after_its_own()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        JsonObject app = WorkspaceFixtures.AndroidAppObject(fingerprints: [WorkspaceFixtures.Fingerprint]);
+        app["play_signing_fingerprints"] = new JsonArray(WorkspaceFixtures.OtherFingerprint);
+        WorkspaceFixtures.AnswerApps(cli, app);
+        WorkspaceFixtures.AnswerDomains(cli, WorkspaceFixtures.DomainObject());
+
+        int exit = await cli.RunAsync("apps", "get", "com.example.shop");
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(WorkspaceFixtures.Fingerprint, cli.DetailValue("Fingerprints"));
+        Assert.Equal(WorkspaceFixtures.OtherFingerprint, cli.DetailValue("Play fingerprints"));
+    }
+
+    [Fact]
     public async Task An_app_named_by_its_id_is_read_on_its_own_and_named_with_its_platform()
     {
         using CliHarness cli = new();

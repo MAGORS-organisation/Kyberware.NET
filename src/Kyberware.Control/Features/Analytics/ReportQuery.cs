@@ -15,7 +15,7 @@ namespace Kyberware.Control.Features.Analytics;
 /// <remarks>The OpenAPI document does not read the comments of these members, so each has a <c>[Description]</c>.</remarks>
 public readonly record struct ReportQuery(
     [FromQuery(Name = "from")]
-    [Description("Start of the period. Default: 30 days before the end.")]
+    [Description("Start of the period, at most 731 days before the end. Default: 30 days before the end.")]
     DateTimeOffset? From,
     [FromQuery(Name = "to")]
     [Description("End of the period. The period does not include this instant. Default: now.")]
@@ -27,11 +27,11 @@ public readonly record struct ReportQuery(
     [Description("Only the short links that this campaign has now.")]
     Guid? CampaignId,
     [FromQuery(Name = "country")]
-    [Description("Only the clicks from this country, a code of two letters, for example SK.")]
+    [Description("Only the clicks from this country, a code of two letters, for example `SK`.")]
     string? Country,
     [FromQuery(Name = "platform")]
-    [Description("Only this platform: ios, android, desktop, other, bot or unknown.")]
+    [Description("Only this platform: `ios`, `android`, `desktop`, `other`, `bot` or `unknown`.")]
     string? Platform,
     [FromQuery(Name = "include_bots")]
-    [Description("Whether the clicks of crawlers count too. Default: false.")]
+    [Description("Whether the clicks of crawlers count too. Default: `false`.")]
     bool? IncludeBots);

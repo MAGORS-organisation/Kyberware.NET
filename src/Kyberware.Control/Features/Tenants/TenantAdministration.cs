@@ -16,7 +16,7 @@ namespace Kyberware.Control.Features.Tenants;
 /// <para>
 /// Who may call this is settled before it: <c>KyberwarePolicies.TenantsWrite</c> requires the caller to be
 /// recognised as the instance operator, either because their tenant is named in
-/// <c>Kyberware:Control:InstanceTenantId</c> or because <c>Kyberware:Control:AllowTenantSelfService</c> is on.
+/// <c>Kyberware:Control:InstanceTenantId</c> or because <c>Kyberware:Control:SingleTenant</c> is on.
 /// With neither set the policy denies every caller, which is the right posture for a deployment that
 /// has not decided.
 /// </para>

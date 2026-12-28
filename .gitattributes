@@ -116,3 +116,6 @@ package-lock.json   -diff linguist-generated
 pnpm-lock.yaml      -diff linguist-generated
 yarn.lock           -diff linguist-generated
 packages.lock.json  -diff linguist-generated
+
+# A test writes the interfaces of the last release. Without "-diff", GitHub still shows the difference on demand.
+tests/Kyberware.ContractTests/Contracts/released/** linguist-generated

@@ -1,15 +1,13 @@
 # Kyberware API Stability
 
 **Audience:** developers that integrate with Kyberware, system administrators, and contributors.
-**Purpose:** this file says which interfaces become stable with `1.0.0-b1`, how they can change after it, and which
-breaking changes are planned before it.
+**Purpose:** this file says which interfaces are stable from `1.0.0-b1`, and how they can change.
 
-Until `1.0.0-b1`, each release can change an interface. [CHANGELOG.md](../CHANGELOG.md) names each change. If you write a
-client now, follow the conventions in section 3, and read section 4 for the interfaces that you use.
+[CHANGELOG.md](../CHANGELOG.md) names each change. If you write a client, follow the conventions in section 3.
 
 ---
 
-## 1. Interfaces That Become Stable
+## 1. Stable Interfaces
 
 | Interface | Reference |
 | :--- | :--- |
@@ -17,7 +15,15 @@ client now, follow the conventions in section 3, and read section 4 for the inte
 | Problem types (`https://kyberware.net/problems/*`) and their extension members | [OpenAPI document](../src/Kyberware.Control/openapi/kyberware-control.json) |
 | Webhooks: the event types, the payloads, and the headers `Kyberware-Signature`, `Kyberware-Alg`, and `Kyberware-Event` | [JSON schemas](../tests/Kyberware.ContractTests/Contracts) |
 | Public routes of the edge node: `/{slug}`, `/{slug}/qr`, and the association files, with the query parameters below | [docs/arch.md](arch.md) |
-| Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
+| Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys below `Kyberware` and `ConnectionStrings` in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
+| Public classes and functions of the SDKs | The guides of the [Web SDK](../sdk/web/README.md), the [Android SDK](../sdk/android/README.md), and the [iOS SDK](../sdk/ios/README.md) |
+
+The folder [Contracts/released](../tests/Kyberware.ContractTests/Contracts/released) has these interfaces for programs, but not
+the SDKs. For example, `edge.json` has the statuses of the edge node, and `settings.json` has each setting with its default and
+its permitted values. In the Git tag of a release, the folder has the interfaces of this release. A test compares each later
+version with it. For the SDKs, three programs use each public name: [consumer](../sdk/web/consumer) of the Web SDK,
+[consumer](../sdk/android/consumer) of the Android SDK, and [Consumer](../sdk/ios/Consumer) of the iOS SDK. When a name is gone
+or has a different form, their build stops.
 
 Each answer of `/api/v1/*` has the header `Kyberware-Api-Version`. Its value is the major version of the management API.
 
@@ -30,52 +36,88 @@ The edge node has these query parameters:
   `utm_content`, `gclid`, `fbclid`, `ttclid`, `msclkid`, `twclid`, `li_fat_id`, `igshid`, and `ref`. It does not copy
   other parameters, and it does not change a parameter that the target URL already has.
 - With `_dl=preview`, `/{slug}` stores no click event.
-- `/{slug}/qr` reads `format` (`svg` or `png`), `size` (64 to 2048 pixels), `ecc` (`L`, `M`, `Q`, or `H`), and `logo`
-  (`1` or `0`). A `size` outside this range gives the nearest permitted size.
+- `/{slug}/qr` reads `format` (`svg` or `png`; default: `svg`), `size` (64 to 2048 pixels; default: `512`), `ecc` (`L`,
+  `M`, `Q`, or `H`; default: `M`), and `logo` (`1`, `0`, `true`, or `false`; default: `1`). A `size` outside its range gives
+  the nearest permitted size. Each other value is an error (`400`).
 - The edge node adds `dl_cid`, the click identifier, to the target URL, the deep link, and the install referrer, if the
   consent permits it.
 
-These parts can change in each release, also after `1.0.0-b1`:
+These parts can change in each release:
 
 - the database schema;
 - a configuration key that is not in these files;
 - the log messages and the HTML of the interstitial;
+- a header of an answer that neither the OpenAPI document nor this document names;
 - the text in `detail` of a step in the `trace` of a simulation. Use `reason`;
-- the commands, the options, and the output of the CLI client. `CHANGELOG.md` names each change. In a script, use
-  `--output json` and the [exit codes](cli.md#exit-codes).
+- the commands, the options, the environment variables, and the output of the CLI client. `CHANGELOG.md` names each change.
+  In a script, use `--output json` and the [exit codes](cli.md#exit-codes);
+- in the SDKs, the log messages, `BuildConfig` of the Android SDK, and the HTML of the smart banner of the Web SDK.
 
-This document makes no promise yet for other parts, for example the metrics, and the classes and the functions of the
-SDKs. `CHANGELOG.md` names each change of them.
+This document makes no promise yet for other parts. Examples are the metrics, and the names of the operations and the
+schemas in the OpenAPI document. A generated client gets the names of its methods and types from them. `CHANGELOG.md` names
+each change of these parts.
 
-## 2. Rules from 1.0.0-b1
+## 2. Rules
 
-These changes do not break a client, and each release can have them. A client must accept them:
+These changes do not break a client or an installation, and each release can have them. A client must accept them:
 
 - a new route, a new optional member of a request, or a new member of an answer;
-- a new value in an answer, for example a new event type, status, or problem type;
-- a new configuration key, if its default keeps the behavior.
+- a new value in an answer, for example a new event type, status, or problem type. The OpenAPI document and the JSON
+  schemas have the known values of an answer as `examples`, and not as `enum`;
+- a new configuration key, if its default keeps the behavior;
+- a different default of a configuration key. `CHANGELOG.md` names it;
+- a check that permits more than before, for example a longer text in a request;
+- a further part of the signature of a webhook, and a further kind of key (see below).
+
+**Signature of a webhook:** a later release can add a further part to the header `Kyberware-Signature`, for example a version
+next to `v1` and `v2`, or an identifier of its key. It can add a further name to the header `Kyberware-Alg`, and a key with
+another `kty`, `alg`, or `crv` to `/.well-known/jwks.json`. A receiver ignores each part and each key that it does not know, and
+it checks the signature with the ones that it knows. `t`, `v1`, `v2`, and `kid` keep their meaning: `kid` names the key of `v2`.
+To find the algorithm of `v2`, use the `alg` of this key, and not `Kyberware-Alg`. The header `Kyberware-Signature` can have up to
+8,192 characters.
 
 These changes break a client. Only a new major version can have them:
 
 - a route, a parameter, a member, a value, a problem type, or a configuration key that is removed or gets a new name;
-- a new type, unit, or meaning;
-- a new required member, or a stricter check;
+- a new type, unit, or meaning, or a different default of a parameter or of a member of a request;
+- a new required member or configuration key, or a stricter check;
+- a member that was always in an answer and can be absent now;
 - a different status code or problem type for the same cause.
 
-An interface that must go becomes deprecated first. `CHANGELOG.md` and the OpenAPI document name it, and its answers have
-the header `Deprecation` (RFC 9745). It works until the next major version. The only exception is the correction of a
-vulnerability, if no compatible correction is possible.
+An interface that must go becomes deprecated first, and it works until the next major version. `CHANGELOG.md` and section 4
+name it:
+
+- **Route:** it has `deprecated: true` in the OpenAPI document. Each of its answers has the header `Deprecation` (RFC 9745)
+  with the date, and the header `Link` with the address of this document. The log of the control plane names each tenant
+  that uses the route.
+- **Parameter or member:** it has `deprecated: true` in the OpenAPI document or in the JSON schema.
+- **Configuration key:** the service uses its value, and writes a warning to its log at each start.
+- **Name in an SDK:** the compiler or the editor shows a warning with the new name.
+
+The only exception is the correction of a vulnerability, if no compatible correction is possible. `CHANGELOG.md` then has the
+number of the advisory.
+
+**SDKs:** the source code of your app or your page continues to compile and to work with each later SDK of the same major
+version. These changes do not break it, and each release can have them:
+
+- a new class, function, or member, and a new parameter with a default;
+- a new value of an enumeration, or of a type with a list of texts in TypeScript. Write an `else` branch in Kotlin, and a
+  `default` branch in Swift and in TypeScript;
+- a different constructor of a type that the SDK gives you, for example of `DeferredLink`. In Kotlin, the same is true for
+  its functions `copy` and `componentN`;
+- a newer minimum version of Android, iOS, Xcode, or Kotlin. `CHANGELOG.md` names it.
 
 ## 3. Conventions
 
-Each new route follows these conventions. Section 4 lists the interfaces that do not follow them yet.
+Each route follows these conventions.
 
 - **Names:** query and path parameters, members, and the values that Kyberware defines are in snake_case. Some values have
   more than one part, for example the event type `link.created` and the scope `links:read`. Problem types are in
   kebab-case. The spelling of a name must be exact: `Limit` is not `limit`. Send a value that has a name as the OpenAPI
   document writes it, for example `web`, and not as a number. The spelling must be exact for `action` and `interstitial`
   of a routing rule and for an event type of a webhook: `Web` is refused. For each other value, for example `platform`,
-  `grain`, or `consent_mode`, upper and lower case make no difference. The values in the `snapshot` of a version and in
+  `grain`, or `consent_mode`, upper and lower case make no difference. An answer has the names as the OpenAPI document
+  writes them. The values in the `snapshot` of a version and in
   the archive of a tenant have these names too, also when an older release stored them. Thus you can send their routing
   rules back without a change.
 - **Unknown names:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and one that is in
@@ -86,10 +128,9 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   identifiers, for example `click_id` and `kid`, have no fixed form.
 - **Times:** a time is an ISO 8601 text. In an answer, it is in UTC. In a request, write `Z` or an offset of hours and
   minutes, for example `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00`: the control plane converts the time to UTC.
-  The seconds and their fraction are optional. `/api/v1/*` refuses each other form (`400`). A time without `Z` and
-  without an offset would be a different time on each server, because a server reads it in its own time zone. In a query
-  string, write `+` as `%2B`. The name of a time ends with `_at`. The only other names are `ts`, `at`, `bucket`, `from`
-  and `to` for a period, and `not_before` and `not_after` for a signing key.
+  A time without `Z` and without an offset is UTC. The seconds and their fraction are optional. `/api/v1/*` refuses each
+  other form (`400`). In a query string, write `+` as `%2B`. The name of a time ends with `_at`. The only other names are
+  `ts`, `at`, `bucket`, `from` and `to` for a period, and `not_before` and `not_after` for a signing key.
 - **Durations:** a duration has its unit in its name, for example `elapsed_ms`. Only `expires_in` has no unit: it is in
   seconds.
 - **Absent values:** an answer omits a member that has no value. An empty list or object stays in the answer as `[]` or
@@ -129,32 +170,12 @@ Each new route follows these conventions. Section 4 lists the interfaces that do
   `not-found` with the `reason` `unknown_path` is about the path. Without it, the resource does not exist. `trace_id`
   finds the request in the log of the control plane.
 
-## 4. Planned Breaking Changes
+## 4. Deprecated Interfaces
 
-Each change in this section is planned for `1.0.0-b1`. The change that corrects an item also removes it from this list.
-The other items and the other parts of this section keep their numbers, so the numbers can have gaps. `1.0.0-b1` is
-possible only when the list is empty.
-
-### 4.3 Configuration
-
-| No. | Now | From `1.0.0-b1` |
+| Interface | Use | Deprecated since |
 | :--- | :--- | :--- |
-| 17 | The names of `Kyberware:Edge:Interstitial:AutoRedirectMs` and `Kyberware:Edge:BotDetection:VerificationTimeoutMs` end with `Ms`, but a different key ends with `Milliseconds`. | `AutoRedirectMilliseconds` and `VerificationTimeoutMilliseconds`. |
-| 18 | `KYBERWARE_ALLOW_TENANT_SELF_SERVICE` (`Kyberware:Control:AllowTenantSelfService`, Helm: `control.config.allowTenantSelfService`) lets the owner of the only tenant administer the installation. Its name does not say this. | `KYBERWARE_SINGLE_TENANT` (`Kyberware:Control:SingleTenant`, Helm: `control.config.singleTenant`). |
-| 19 | The `appsettings.json` files have keys that must keep their values: `SlugSequenceName`, `SlugFeistelRounds`, `ApiKeyPrefix`, `SdkKeyName`, and `QrPathSuffix`. | These keys are not in the files, so they are not a stable interface. |
-
-### 4.4 Additions That Do Not Break a Client
-
-The OpenAPI document must also be complete before `1.0.0-b1`:
-
-- the credential that each route needs;
-- the answers `400`, `401`, `403`, `409`, `413`, `429`, and `503` of each route that can give them;
-- the header `Idempotency-Key`, and the headers `Retry-After` and `Idempotency-Replayed` of the answers;
-- the permitted values, for example of `role`, `status`, and `consent_mode`;
-- the extension members of a problem document, for example `errors`, `reason`, and `trace_id`.
-
-An answer must have each member that a request can set. Now, `play_signing_fingerprints` of an application and
-`default_og` of a domain are not in the answers.
+| Android SDK: `trackEvent(event)` | `track(event)` | `1.0.0-b1` |
+| iOS SDK: `updateConsent(_:)` | `setConsent(_:)` | `1.0.0-b1` |
 
 ## 5. Decisions to Keep an Interface
 

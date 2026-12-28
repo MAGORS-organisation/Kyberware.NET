@@ -3,7 +3,6 @@
   "title": "Kyberware webhook payload: webhook.test",
   "description": "A delivery produced by the test endpoint, never by a real event.",
   "type": "object",
-  "additionalProperties": false,
   "required": [
     "event",
     "id",
@@ -18,7 +17,7 @@
     "id": {
       "type": "string",
       "format": "uuid",
-      "description": "Delivery identifier the receiver uses for replay protection."
+      "description": "Identifier of the event. It is the same for each attempt and for each webhook, so a receiver uses it to recognize an event that it already has."
     },
     "occurred_at": {
       "type": "string",

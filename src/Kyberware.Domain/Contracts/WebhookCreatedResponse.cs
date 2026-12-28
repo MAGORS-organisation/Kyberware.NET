@@ -1,8 +1,6 @@
 namespace Kyberware.Domain.Contracts;
 
-/// <summary>
-/// Response to <c>POST /api/v1/webhooks</c>. The shared secret appears here and nowhere else.
-/// </summary>
+/// <summary>A new webhook. Only this answer has its secret.</summary>
 /// <remarks>
 /// Shown exactly once, like an API key. The stored copy is encrypted and the engine needs it to
 /// compute the <c>v1</c> signature, so it could in principle be handed back later — and
@@ -11,30 +9,30 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record WebhookCreatedResponse
 {
-    /// <summary>Subscription identifier.</summary>
+    /// <summary>The identifier of the webhook.</summary>
     public required Guid Id { get; init; }
 
-    /// <summary>Destination URL.</summary>
+    /// <summary>Where the deliveries go.</summary>
     public required string Url { get; init; }
 
-    /// <summary>Subscribed event types.</summary>
+    /// <summary>The events that the webhook gets.</summary>
     public IReadOnlyList<string> EventTypes { get; init; } = [];
 
-    /// <summary>Whether the subscription is active.</summary>
+    /// <summary>Whether the webhook gets deliveries.</summary>
     public required bool IsActive { get; init; }
 
     /// <summary>Creation instant.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
     /// <summary>
-    /// The shared secret, base64 encoded, shown exactly once. Feed it to an HMAC-SHA-256 over
-    /// <c>t + "." + body</c> to verify the <c>v1</c> member of <c>Kyberware-Signature</c>.
+    /// The secret for the <c>v1</c> signature, in base64. Decode it, and use the bytes as the key of an HMAC-SHA-256 of
+    /// <c>t</c>, a full stop, and the body.
     /// </summary>
     public required string Secret { get; init; }
 
     /// <summary>
-    /// Key identifier of the asymmetric slot at the moment of creation, so an integrator knows
-    /// which key of <c>/.well-known/jwks.json</c> to look for while testing.
+    /// The <c>kid</c> of the key that makes the <c>v2</c> signature now. The public key is in
+    /// <c>/.well-known/jwks.json</c>.
     /// </summary>
     public string? SigningKeyId { get; init; }
 }

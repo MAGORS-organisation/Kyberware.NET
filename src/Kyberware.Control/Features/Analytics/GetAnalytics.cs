@@ -41,7 +41,7 @@ public static class GetAnalytics
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> TimeSeriesAsync(
         [AsParameters] ReportQuery report,
-        [FromQuery(Name = "grain")] string? grain,
+        [FromQuery(Name = "grain"), DefaultValue(AnalyticsQueryBinder.DefaultGrain)] string? grain,
         HttpContext context,
         IClickAnalyticsStore store,
         TimeProvider timeProvider,
@@ -156,7 +156,7 @@ public static class GetAnalytics
     /// Handles the attribution quality report — the deterministic, probabilistic and unmatched
     /// split with the mean confidence of the guesses.
     /// </summary>
-    /// <param name="from">Start of the period. Default: 30 days before the end.</param>
+    /// <param name="from">Start of the period, at most 731 days before the end. Default: 30 days before the end.</param>
     /// <param name="to">End of the period. The period does not include this instant. Default: now.</param>
     /// <param name="linkId">Only this short link.</param>
     /// <param name="campaignId">Only the short links that this campaign has now.</param>

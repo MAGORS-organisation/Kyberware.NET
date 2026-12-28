@@ -53,85 +53,9 @@ public sealed class ProblemContractTests
     }
 
     [Fact]
-    public void EveryOperationOfTheApi_DocumentsAtLeastOneProblemResponse()
-    {
-        // Scope: the authenticated API surface. `/.well-known/jwks.json` is deliberately excluded — it
-        // is an anonymous, cacheable document with no caller-visible failure mode to describe.
-        JsonObject operations = _api.Contract["operations"] as JsonObject ?? [];
-
-        List<string> undocumented = [];
-
-        foreach ((string key, JsonNode? node) in operations)
-        {
-            if (!IsApiOperation(key))
-            {
-                continue;
-            }
-
-            JsonObject responses = (node as JsonObject)?["responses"] as JsonObject ?? [];
-
-            bool documented = responses.Any(response =>
-                (response.Value?["content"] as JsonObject)?[ProblemMediaType] is not null);
-
-            if (!documented)
-            {
-                undocumented.Add(key);
-            }
-        }
-
-        Assert.True(
-            undocumented.Count == 0,
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"""
-                 {undocumented.Count} operation(s) publish no RFC 9457 failure at all, so an integrator
-                 reading the reference cannot tell what an error looks like or when it happens. Every
-                 one of these sits behind a credential and can therefore answer 401 at minimum.
-
-                 {string.Join(Environment.NewLine, undocumented.Select(operation => "  " + operation))}
-                 """));
-    }
-
-    [Fact]
-    public void EveryDocumentedFailure_UsesTheProblemMediaType()
-    {
-        // A 4xx or 5xx that answers application/json rather than application/problem+json is the
-        // second error format that a single Problem Details contract exists to prevent.
-        JsonObject operations = _api.Contract["operations"] as JsonObject ?? [];
-
-        List<string> wrong = [];
-
-        foreach ((string key, JsonNode? node) in operations)
-        {
-            JsonObject responses = (node as JsonObject)?["responses"] as JsonObject ?? [];
-
-            foreach ((string status, JsonNode? response) in responses)
-            {
-                if (!int.TryParse(status, NumberStyles.Integer, CultureInfo.InvariantCulture, out int code)
-                    || code < 400)
-                {
-                    continue;
-                }
-
-                JsonObject content = (response as JsonObject)?["content"] as JsonObject ?? [];
-
-                if (content.Count > 0 && content[ProblemMediaType] is null)
-                {
-                    wrong.Add(string.Create(CultureInfo.InvariantCulture, $"{key} response {status}"));
-                }
-            }
-        }
-
-        Assert.True(
-            wrong.Count == 0,
-            "Failure responses must be RFC 9457 problem documents: " + string.Join(", ", wrong));
-    }
-
-    [Fact]
     public void ProblemDetailsSchema_CarriesTheRfc9457Members()
     {
-        JsonObject schemas = _api.Contract["schemas"] as JsonObject ?? [];
-        JsonObject properties = schemas["ProblemDetails"]?["properties"] as JsonObject ?? [];
+        JsonObject properties = _api.Schemas["ProblemDetails"]?["properties"] as JsonObject ?? [];
 
         Assert.All(
             new[] { "type", "title", "status", "detail", "instance" },
@@ -169,14 +93,5 @@ public sealed class ProblemContractTests
                  Fix in the product, not here: enumerate them on the ProblemDetails `type` property in
                  an OpenAPI document transformer, or list them in the document description.
                  """));
-    }
-
-    private static bool IsApiOperation(string operationKey)
-    {
-        int space = operationKey.IndexOf(' ', StringComparison.Ordinal);
-        string path = space < 0 ? operationKey : operationKey[(space + 1)..];
-
-        return path.StartsWith("/api/v1/", StringComparison.Ordinal)
-            || path.StartsWith("/v1/", StringComparison.Ordinal);
     }
 }

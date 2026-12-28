@@ -533,16 +533,16 @@ is in this order:
 1. the owners of the workspace that `KYBERWARE_INSTANCE_TENANT_ID` names (Helm `control.config.instanceTenantId`);
 2. otherwise the owners of the bootstrap workspace `default`, the one the bootstrap key belongs to, while
    `KYBERWARE_BOOTSTRAP_ENABLED` is on (the default);
-3. otherwise, with `KYBERWARE_ALLOW_TENANT_SELF_SERVICE=true` (Helm `control.config.allowTenantSelfService`), the
-   owners of the server's only workspace;
+3. otherwise, with `KYBERWARE_SINGLE_TENANT=true` (Helm `control.config.singleTenant`), the owners of the server's only
+   workspace;
 4. else nobody.
 
 The key must be an owner key with the scope `tenants:write` or with no scopes; with single sign-on, the owner role.
 
-`KYBERWARE_ALLOW_TENANT_SELF_SERVICE=true` is meant for a server with one workspace and makes no owner of another
-workspace an operator. While it is on and `KYBERWARE_INSTANCE_TENANT_ID` is not set, the server keeps to one
-workspace: once one exists, the bootstrap workspace included, `workspaces create` fails with exit 5 and "This server
-runs in self-service mode, which allows only one active workspace." A server with several workspaces names its
+`KYBERWARE_SINGLE_TENANT=true` is meant for a server with one workspace and makes no owner of another workspace an
+operator. While it is on and `KYBERWARE_INSTANCE_TENANT_ID` is not set, the server keeps to one workspace: once one
+exists, the bootstrap workspace included, `workspaces create` fails with exit 5 and "This server runs in
+single-workspace mode, which allows only one workspace (deleted ones aside)." A server with several workspaces names its
 operator with `KYBERWARE_INSTANCE_TENANT_ID`.
 
 ### `status` and `setup`
@@ -643,9 +643,9 @@ kyberware links import links.csv --dry-run --report import.ndjson
   `--resume <report>` skips the rows an earlier run created, for example
   `kyberware links import links.csv --resume import.ndjson --report import2.ndjson`.
 - In an NDJSON file, write each time with `Z` or an offset, for example `2026-12-31T23:59:00Z` or
-  `2027-01-01T00:59:00+01:00`. The server refuses a row with any other time. It also refuses an unknown field, and a value
-  in a routing rule that is not exactly one of its names, for example `Web` in place of `web`. In a CSV file, a time
-  without an offset is local time.
+  `2027-01-01T00:59:00+01:00`. The server reads a time without them as UTC. In a CSV file, such a time is local time.
+- In an NDJSON file, the server refuses a row with an unknown field, and with a value in a routing rule that is not exactly
+  one of its names, for example `Web` in place of `web`.
 - A file written by `kyberware links list --output csv` imports unchanged: the import removes the `'` that CSV output
   puts before formula characters ([Output formats](#output-formats-and-scripting)). A cell, or a part after a `;` or
   a line break, that really begins with `'` followed by `=`, `+`, `-`, `@`, a tab or a carriage return (also after

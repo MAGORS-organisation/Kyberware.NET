@@ -230,7 +230,7 @@ public sealed class InstallIdTests(KyberwareInfrastructureFixture infrastructure
         host.StartServer();
 
         return new Fixture(
-            host.CreateClient(),
+            host.CreateDirectClient(),
             await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, KyberwareRoles.Owner, Ct),
             await ControlCredentials.IssueSdkKeyAsync(host, Database, tenantId, appId, Ct));
     }

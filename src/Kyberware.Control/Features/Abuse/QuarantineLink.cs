@@ -18,6 +18,9 @@ namespace Kyberware.Control.Features.Abuse;
 /// </remarks>
 public static class QuarantineLink
 {
+    /// <summary>Longest reason, without the white space at its ends.</summary>
+    internal const int MaxReasonLength = 1_000;
+
     /// <summary>Withdraws a link from service.</summary>
     /// <param name="linkId">The link identifier, as text because identifiers are 64 bit.</param>
     /// <param name="request">The stated reason.</param>
@@ -137,13 +140,16 @@ public static class QuarantineLink
             return false;
         }
 
-        if (reason.Trim().Length > 1000)
+        if (reason.Trim().Length > MaxReasonLength)
         {
             failure = KyberwareProblemResults.ValidationFailed(
                 "The quarantine reason is too long.",
                 new Dictionary<string, string[]>(StringComparer.Ordinal)
                 {
-                    ["reason"] = ["A quarantine reason must be at most 1000 characters."],
+                    ["reason"] =
+                    [
+                        string.Create(CultureInfo.InvariantCulture, $"A quarantine reason must be at most {MaxReasonLength} characters."),
+                    ],
                 });
             return false;
         }

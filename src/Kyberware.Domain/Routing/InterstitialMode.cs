@@ -1,7 +1,9 @@
 namespace Kyberware.Domain.Routing;
 
 /// <summary>
-/// Per-rule override for the interstitial page.
+/// When the action <c>app_or_store</c> shows the interstitial. <c>auto</c>: in an in-app browser, on iOS, and on
+/// Android. <c>always</c>: in each browser. <c>never</c>: only in an in-app browser, because a redirect cannot open an
+/// app from there.
 /// </summary>
 /// <remarks>
 /// The interstitial exists because an in-app webview only hands a Universal Link or an App Link

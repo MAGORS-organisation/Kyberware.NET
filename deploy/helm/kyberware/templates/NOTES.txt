@@ -65,9 +65,9 @@ Ingress is disabled: expose the Services yourself and keep /.well-known/* free o
    OIDC (control.config.oidc) does not create a tenant, so the key above is still needed on the
    first start. Afterwards owners may use SSO: the identity provider sends kyberware_tenant=default (or
    set Kyberware__Identity__Oidc__DefaultTenant) and kyberware_role=owner.
-{{- if and (not .Values.control.config.instanceTenantId) (not .Values.control.config.allowTenantSelfService) }}
+{{- if and (not .Values.control.config.instanceTenantId) (not .Values.control.config.singleTenant) }}
 
-   NOTE: neither control.config.instanceTenantId nor control.config.allowTenantSelfService is
+   NOTE: neither control.config.instanceTenantId nor control.config.singleTenant is
    set, so only owners of the bootstrap tenant may manage tenants (nobody, if Kyberware:Bootstrap:Enabled
    is off or the bootstrap never provisioned that tenant). An owner can always change the name and the
    consent mode of its own tenant, without either setting.

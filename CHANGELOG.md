@@ -50,7 +50,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
      answers were arrays.
   4. Send only parameters and members that the OpenAPI document has. For example, do not send a full answer back
      in a `PATCH`.
-  5. Write `Z` or an offset in each time, for example `2026-12-24T18:00:00Z`.
+  5. If your control plane has a time zone of its own (`TZ`), write `Z` or an offset in each time that a client sends. A time
+     without them is UTC now. Before, a time in a body was in the time zone of the control plane.
   6. If a client reads the `type` of an error, compare it with "errors" in the section Changed.
   7. Compare the values that your clients send with "values that are not valid" in the section Changed.
 - **Proxy in front of the control plane:** if your proxy removes answer headers that it does not know, let
@@ -81,8 +82,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   plane.
 - **Login hints without our SDKs (`POST /v1/login-hints`):** if a client of yours calls this route itself, read `accepted`
   first. `expires_at` is absent when `accepted` is `false`.
-
-<!-- api-contract -->
 
 - **A PostgreSQL role of your own for the control plane:** do this step only if `kyberware-control` signs in
   to PostgreSQL with a different role than `migrate`. The control plane made the analytics tables, so they
@@ -134,7 +133,19 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- api-resources -->
 
-<!-- api-contract -->
+- **New names of three settings:** if an old name has a value that is not the default, the service does not start, and its
+  log has the new name. For the Helm value, `helm upgrade` stops before it changes something. Before you run
+  `docker compose up -d` or `helm upgrade`, look for the old names in `deploy/.env`, in your
+  `docker-compose.override.yml`, and in your Helm values. Add the new name with the same value:
+  - `KYBERWARE_ALLOW_TENANT_SELF_SERVICE` is now `KYBERWARE_SINGLE_TENANT`. The Helm value
+    `control.config.allowTenantSelfService` is now `control.config.singleTenant`, and the variable
+    `Kyberware__Control__AllowTenantSelfService` is now `Kyberware__Control__SingleTenant`.
+  - `Kyberware__Edge__Interstitial__AutoRedirectMs` is now `Kyberware__Edge__Interstitial__AutoRedirectMilliseconds`.
+  - `Kyberware__Edge__BotDetection__VerificationTimeoutMs` is now
+    `Kyberware__Edge__BotDetection__VerificationTimeoutMilliseconds`.
+
+  An old name with the default (`false`, `1200`, or `750`) changes nothing, and so does an old name that has the same value
+  as the new one. You can remove it. If you keep it, `1.0.0-a3` finds it when you go back.
 
 - **Bundled PostgreSQL of the Helm chart:** its pod restarts one time during the upgrade, because the chart
   adds a volume to it. Until PostgreSQL is ready again, the API and the short links that are not in a cache do
@@ -180,7 +191,13 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   and `campaign.deleted`, and the subject type `campaign`. The stored entries keep the old names, for example
   `template.created`.
 
-<!-- api-contract -->
+- **Generated clients of the API:** if you generate a client from the OpenAPI document, generate it again and compile
+  your program. The document has more facts now, so the types of the client can be different.
+
+- **Webhooks:** if your endpoint checks the payload with our JSON schemas, load the new schemas. The old ones refuse a new
+  member, and a later release can add one. Also make sure that your endpoint ignores a part of `Kyberware-Signature` and a key
+  of `/.well-known/jwks.json` that it does not know. A later release can add them. See
+  [Webhook Signing Keys](README.md#webhook-signing-keys).
 
 - **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
   services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
@@ -239,7 +256,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Claim codes on your own server:** also go back to the path `POST /v1/claim-codes`. A key with scopes needs
   `links:read` there.
 
-<!-- api-contract -->
+- **Names of settings:** `1.0.0-a3` knows only the old names of the three settings (see "new names of three settings"
+  above), and it ignores the new names without a message. If you removed an old name, write it again. `helm rollback` needs
+  no step. If you install the old chart with your own values file, use `control.config.allowTenantSelfService` in place of
+  `control.config.singleTenant`, because the old chart does not accept the new name.
 
 - **Database roles:** `1.0.0-a3` works with the new database, so you do not need the backup from before the
   upgrade. It uses one PostgreSQL role for all services again. The new variables in `deploy/.env` then have no
@@ -284,7 +304,24 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **CLI client (`kyberware`), `links edit`:** `--starts-at ""`, `--expires-at ""`, and `--template ""` remove the value
   from a short link.
 
-<!-- api-contract -->
+- **OpenAPI document:** the document has all that a client needs. For each route, it has the credential, the scope, the role,
+  and each answer. It also has the headers `Idempotency-Key`, `Idempotency-Replayed`, `Kyberware-Api-Version`, and
+  `Retry-After`, the permitted values and the defaults of the parameters, the limits of a request (the longest text and the
+  most items of a list), and the extension members of an error. Kyberware takes these facts from its own code. The
+  integration tests compare each answer with the document, and send each permitted value and each limit.
+
+- **Management API, answers:** an application has `play_signing_fingerprints`, a domain has `default_og`, and the answer to
+  a new API key has `scopes`. Before, you could set these values, but not read them.
+- **Management API, bulk import:** the answer to a repeated import has the header `Idempotency-Replayed: true`. When the
+  first import still runs, the `409` has the `reason` `in_progress`.
+- **CLI client (`kyberware`):** `apps get` shows the Play signing fingerprints, and `domains get` shows the default Open
+  Graph values. `apps edit --play-signing-fingerprints` saves nothing when the application already has these values.
+  `keys create` always shows the scopes of the new key. Before, it did not know them with `--json`, or when it could not read
+  the list of the keys.
+
+- **Control plane (`kyberware-control`), deprecated routes:** when a later version replaces a route, the old route works until
+  the next major version. Each of its answers has the headers `Deprecation` and `Link`, and the log event 5907 names each
+  tenant that uses it. No route is deprecated in this version.
 
 - **Database roles for the services** (#23): the edge node and the control plane can sign in to PostgreSQL with
   roles that have only the necessary rights. The edge node reads short links, domains, apps and tenants, and
@@ -363,9 +400,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   parameter or of the member:
   - a `limit` or an `interval_seconds` outside its range, and a `cursor` that is not from this list. Before, you
     got the nearest permitted value, or the first page again;
-  - a time without `Z` and without an offset. Before, the control plane read it in the time zone of its server. A time
-    in a different form than `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00` is refused too, for example with a
-    space in place of `T`, or with the offset `+01`;
+  - a time in a different form than `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00`, for example with a space in
+    place of `T`, with the offset `+01`, or a date alone. The seconds, their fraction, and the offset are optional;
   - an empty `from`, `to`, `campaign_id`, `include_bots`, or `limit` of a report. Before, it was the same as an absent
     one;
   - a value of `include_bots` that is not `true` or `false`, for example `1`;
@@ -427,14 +463,21 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     each version. Without `--limit`, `domains history` reads 200 results, not 50.
   - `stats export` of a breakdown has up to 100,000 rows without `--limit`.
   - `links import` with an NDJSON file: the control plane refuses rows that `1.0.0-a3` accepted. Examples are a row
-    with a time without an offset, with an unknown field inside `og` or a rule, with `Web` or a number in place of
-    `web`, or with `null` for a UTM parameter. Such a row is `failed`, the command imports the other rows, and it
-    ends with exit code `5`. `--dry-run` finds these rows before the import. A CSV file needs no change.
+    with an unknown field inside `og` or a rule, with `Web` or a number in place of `web`, or with `null` for a UTM
+    parameter. Such a row is `failed`, the command imports the other rows, and it ends with exit code `5`. `--dry-run`
+    finds these rows before the import. A CSV file needs no change.
   - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
     client, or that does not have the operation, gives exit code `1`.
   - The form of the output with `--json` changes only for `links test`, `links versions`, `stats breakdown`, and
-    `stats summary` (see below). Two values change: `og` of a template is `{}` when it has no Open Graph values, and
-    `target_url` is absent for a short link that has its target only in its rules.
+    `stats summary` (see below). Three values change: `og` of a template is `{}` when it has no Open Graph values,
+    `target_url` is absent for a short link that has its target only in its rules, and the platforms and channels of
+    the rules are as the OpenAPI document writes them, for example `ios`, and not `iOS`.
+  - With `--json` and `--output yaml`, the commands of `apps` also have `play_signing_fingerprints`, the ones of
+    `domains` have `default_og`, and `keys create` has `scopes`.
+
+- **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
+  SDKs. Before, such a time in a body was in the time zone of the control plane. The containers have the time zone UTC.
+  So nothing changes if you do not set `TZ`.
 
 - **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
   member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.
@@ -474,7 +517,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   It can change in each release, so use `reason` in a program. Before, `trace` was a list of sentences.
   `matched_rule_id` is absent when no rule matched. Before, it was an empty text. `url` is absent when neither the rule nor
   the short link has a web URL. Before, it was only a query string. When the rule that matches has no URL to send the client
-  to, `decision` is `not_found`, because the edge node answers `404`.
+  to, `decision` is `not_found`, because the edge node answers `404`. `deeplink_path` is absent when `decision` is `blocked`
+  or `not_found`, because this client gets nothing.
 - **Management API, versions of a short link:** `snapshot` has the members of `GET /api/v1/links/{id}`, also for a
   version that an earlier release stored. Thus a client can send the values of a version back, for example its routing
   rules. Before, `id` was a number, `routing_rules`, `utm`, and `og_meta` were texts that held JSON, and some values
@@ -531,7 +575,20 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `stats breakdown` has the column `values`, as the export of the control plane. The dimension `ab-bucket` replaces
   `ab-variant`.
 
-<!-- api-contract -->
+- **CLI client (`kyberware`), `domains edit`:** an `--og-*` option changes only its own value. Before, it also removed the
+  other default Open Graph values.
+
+- **Webhooks, JSON schemas:** the schemas permit new members, and new values of `match_type`, because a later release can
+  have them. The payloads did not change.
+
+- **Configuration, new names:** `KYBERWARE_SINGLE_TENANT` (`Kyberware:Control:SingleTenant`, Helm
+  `control.config.singleTenant`), `Kyberware:Edge:Interstitial:AutoRedirectMilliseconds`, and
+  `Kyberware:Edge:BotDetection:VerificationTimeoutMilliseconds` replace the old names (see the steps for the upgrade). The
+  meaning and the defaults did not change.
+
+- **Stable interfaces:** from this version, the API, the webhooks, the public routes of the edge node, the configuration
+  keys, and the public classes and functions of the SDKs change only by the rules in
+  [docs/api-stability.md](docs/api-stability.md). An interface that must go works until the next major version.
 
 - **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
   more passwords are required. Without them, `migrate` ends with an error that names the role, and the two
@@ -635,8 +692,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- api-resources -->
 
-<!-- api-contract -->
-
 <!-- db-roles -->
 
 <!-- limits -->
@@ -669,7 +724,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `app_version` in a routing rule. The database keeps the column until a later release.
 - **Management API:** `GET /api/v1/links/{id}/simulate`. Use `POST`.
 
-<!-- api-contract -->
+- **Configuration, `appsettings.json`:** the files do not have `QrPathSuffix`, `SlugSequenceName`, `SlugFeistelRounds`,
+  `ApiKeyPrefix`, and `SdkKeyName` anymore. An installation must keep their values, or it loses its short links or its keys,
+  so they are not a stable interface. The services still read them. The file of the edge node also had
+  `ConnectionStrings:ClickHouse`, which the edge node never read.
 
 <!-- db-roles -->
 
@@ -791,7 +849,47 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   the changes of PostgreSQL to ClickHouse, use the new `row_version` of the attributions in
   [docs/clickhouse-sync.md](docs/clickhouse-sync.md).
 
-<!-- api-contract -->
+- **OpenAPI document, texts:** many texts were notes for the developers of Kyberware, and some were not true. Now each text is
+  for the developer of a client. For example, the state of a webhook delivery is `pending`, `delivered`, or `dead` (`failed`
+  never existed), and the state of a domain check can also be `warning`.
+- **OpenAPI document, media types:** the export of a report, the analytics stream, and the archive of the tenant now have
+  their media types.
+
+- **Control plane (`kyberware-control`), `Retry-After`:** each `429` and each `503` with a problem document has this header.
+  Before, it was missing when an analytics stream was refused, and in some answers with `503`. A page of a different origin
+  can now read the header in the answers of the SDK routes. Before, the browser hid it, and the Web SDK did not know when to
+  send its events again.
+- **Management API, abuse reports:** `resolved_at` is the time at which the report was closed, so only a report that is
+  `rejected` or `resolved` has it. Before, each decision wrote a time, also `triaged` and `confirmed`. This is also true for
+  the archive of a tenant.
+- **Control plane (`kyberware-control`), check of the settings:** the control plane now checks the ranges of
+  `Kyberware:Persistence`, and `TenantClaim` and `RoleClaim` of `Kyberware:Identity:Oidc`, at its start, as it does with the
+  other settings. Before, it started with a value such as `Kyberware:Persistence:MaxPoolSize` = `0`, and then each request
+  that needed the database got an error.
+- **Helm chart:** `values.schema.json` has the limits of the services for the times of the cache, the sizes of the database
+  pools, `forwardLimit`, and the texts of the interstitial page. Thus `helm upgrade` refuses a wrong value. Before, the
+  new pods did not start.
+- **Edge node (`kyberware-edge`), QR codes:** a `size` that is not a number gets a problem document (`400`), as a wrong
+  `format`, `ecc`, or `logo` does. Before, the answer had no body. An empty `size` is now the same as an absent one, and a
+  number that is too large for 32 bits gives the largest size.
+
+- **Webhooks, `id` of the payload:** the schemas and the OpenAPI document said that it identifies the delivery. It
+  identifies the event, so it is the same for each attempt and for each webhook that gets this event.
+- **Webhooks, schema of `domain.verification_failed`:** it did not have the members `dns_codes`, `tls_codes`, `aasa_codes`,
+  and `assetlinks_codes`, although a payload can have them.
+
+- **Routing rules, JSON schema:**
+  [`routing-rules.schema.json`](tests/Kyberware.ContractTests/Contracts/routing-rules.schema.json) now agrees with the control
+  plane. Before, it permitted a rule that the control plane refuses, for example a `web` action without `url`, or an A/B
+  variant with 0 percent. It also refused `null` for `when` of the default rule, and an `id` with more than 64 characters.
+  Its descriptions name the checks that a schema cannot do.
+
+- **Management API, routing rules in an answer:** the values of `platform` and `channel` are as the OpenAPI document writes
+  them, for example `ios`. Before, an answer had the spelling of the request, for example `iOS`. A value of `interstitial`
+  that has no name is a text now, for example `"9"`. It was a number, and only `1.0.0-a3` and earlier versions could store it.
+
+- **Edge node (`kyberware-edge`), QR codes:** when the edge node cannot read the domain from PostgreSQL, `/{slug}/qr`
+  answers `503` with the problem type `dependency-unavailable`, like the other public routes. Before, it answered `500`.
 
 - **Daily partitions:** one event with an impossible time in the database, for example `infinity`, stopped the
   creation of new partitions, and the control plane then did not remove old network prefixes and old statistics.
@@ -943,8 +1041,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- api-conventions -->
 
 <!-- api-resources -->
-
-<!-- api-contract -->
 
 <!-- db-roles -->
 

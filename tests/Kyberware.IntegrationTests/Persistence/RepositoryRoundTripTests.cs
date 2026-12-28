@@ -92,7 +92,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
             {
                 DomainId = created.Id,
                 Kind = "aasa",
-                Status = "verified",
+                Status = "ok",
                 HttpStatus = 200,
                 RedirectCount = 0,
                 Issues = "[]",

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
@@ -36,7 +38,7 @@ public static class ListWebhooks
     /// <returns>200 with the subscriptions, newest first.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="webhooks"/> is <see langword="null"/>.</exception>
     public static async Task<IResult> HandleAsync(
-        [FromQuery(Name = "include_deleted")] bool? includeDeleted,
+        [FromQuery(Name = "include_deleted"), DefaultValue(false)] bool? includeDeleted,
         [AsParameters] PageQuery page,
         WebhookRepository webhooks,
         CancellationToken cancellationToken)
@@ -66,7 +68,7 @@ public static class ListWebhooks
     /// <exception cref="ArgumentNullException"><paramref name="webhooks"/> is <see langword="null"/>.</exception>
     public static async Task<IResult> HandleDeliveriesAsync(
         [FromQuery(Name = "subscription_id")] Guid? subscriptionId,
-        [FromQuery(Name = "include_payload")] bool? includePayload,
+        [FromQuery(Name = "include_payload"), DefaultValue(false)] bool? includePayload,
         [AsParameters] PageQuery page,
         WebhookRepository webhooks,
         CancellationToken cancellationToken)

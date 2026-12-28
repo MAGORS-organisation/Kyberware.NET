@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Links;
 using Kyberware.Control.Features.Shared;
@@ -45,51 +47,43 @@ public static class LinkEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListLinks")
-            .WithSummary("Lists links with search, tag filter and cursor paging.")
-            .WithDescription(
-                "Search matches the slug and the title case-insensitively. The tag filter is a "
-                + "comma separated list and a link must carry every tag in it. Paging is by cursor: "
-                + "pass the next_cursor of the previous page.")
+            .WithSummary("Lists the short links, newest first.")
+            .WithDescription("The list has the short links that agree with each filter of the request.")
             .WithPaging(LinkRepository.Order)
-            .Produces<PagedResponse<LinkResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests);
+            .Produces<PagedResponse<LinkResponse>>();
 
         links.MapPost("/", CreateLink.HandleAsync)
             .RequireAuthorization(KyberwarePolicies.LinksWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.LinkCreate)
             .WithIdempotency()
             .WithName("CreateLink")
-            .WithSummary("Creates a link.")
+            .WithSummary("Creates a short link.")
             .WithDescription(
-                "The target is validated against the URL safety policy and the routing rules against "
-                + "the rule validator; a rule set without a default rule is refused. Omit the slug to "
-                + "have an eight character one generated. Send an Idempotency-Key to make a retry "
-                + "replay the first response instead of creating a second link.")
+                "The control plane checks the target URL, and it refuses routing rules without a default rule. Without "
+                + "`slug`, the short link gets a slug of 8 characters. With `campaign_id`, it gets the values of the campaign "
+                + "that the request does not have.")
             .Produces<LinkResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status409Conflict)
-            .ProducesProblem(StatusCodes.Status422UnprocessableEntity)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests);
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         links.MapPost("/bulk", BulkCreateLinks.HandleAsync)
             .RequireAuthorization(KyberwarePolicies.LinksWrite)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Bulk)
             .WithName("BulkCreateLinks")
-            .WithSummary("Creates a streamed batch of links from newline delimited JSON.")
+            .WithSummary("Creates many short links in one request.")
             .WithDescription(
-                "The request body is one BulkLinkItem per line and the response is one BulkLinkResult "
-                + "per line, written as each row is processed. A failing row does not fail the batch. "
-                + "At most two batches per tenant run at once and the row count is capped by "
-                + "Kyberware:Control:BulkMaxRows, which defaults to ten thousand.")
+                "Each line of the body is one JSON object: `link` is the body of `POST /api/v1/links`, and `ref` is a value "
+                + "of your own. The answer has one line for each row, in the same order, as soon as the row is processed. A "
+                + "row that fails does not stop the import. A tenant can run two imports at the same time "
+                + "(`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows "
+                + "(`Kyberware:Control:BulkMaxRows`).\n\n"
+                + "A repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first "
+                + "import, as `application/json`. The control plane does not compare the rows, so use a new key for each import.")
+            // The handler itself reserves the key, because the filter would keep the whole body in memory.
+            .WithMetadata(new IdempotencyMetadata(IdempotentReplay.StoredResponse))
             .Accepts<BulkLinkItem>(BulkCreateLinks.ContentType)
             .Produces<BulkLinkResult>(StatusCodes.Status200OK, BulkCreateLinks.ContentType)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
-            .ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status409Conflict)
-            .ProducesProblem(StatusCodes.Status429TooManyRequests);
+            .Produces<BulkImportSummary>(StatusCodes.Status200OK, "application/json");
     }
 
     /// <summary>Maps the routes that act on one link.</summary>
@@ -100,12 +94,9 @@ public static class LinkEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("GetLink")
-            .WithSummary("Reads one link.")
-            .WithDescription(
-                "A link belonging to another tenant answers 404, exactly as an identifier nobody ever "
-                + "issued does. The two are indistinguishable on purpose.")
+            .WithSummary("Reads one short link.")
+            .WithDescription("It finds a quarantined short link too: `quarantined_at` has the time.")
             .Produces<LinkResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         links.MapPatch("/{id}", UpdateLink.HandleAsync)
@@ -113,16 +104,12 @@ public static class LinkEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("UpdateLink")
-            .WithSummary("Changes a link and records the revision.")
+            .WithSummary("Changes a short link.")
             .WithDescription(
-                "An absent member does not change, null clears the member, and another value replaces "
-                + "it. A replacement rule set is validated as a whole, never merged, and a changed "
-                + "target is re-checked against the safety policy. Every "
-                + "change appends a revision. A quarantined link cannot be changed: the answer is 409 "
-                + "with the type link-quarantined.")
+                "An absent member does not change, `null` clears the member, and another value replaces it. A list or an "
+                + "object is replaced as a whole. Each change makes a new version. A quarantined short link cannot change: "
+                + "the answer is `409` with the type `link-quarantined`.")
             .Produces<LinkResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
@@ -132,13 +119,12 @@ public static class LinkEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("ArchiveLink")
-            .WithSummary("Switches a link off without removing it.")
+            .WithSummary("Switches a short link off.")
             .WithDescription(
-                "The slug stays reserved and the history stays readable. A link withdrawn for abuse "
-                + "is quarantined instead, which is a different operation with a different answer. A "
-                + "quarantined link cannot be archived: the answer is 409 with the type link-quarantined.")
+                "The short link answers `404`, and it keeps its slug and its versions. To switch it on again, send "
+                + "`is_active: true` in a `PATCH`. A quarantined short link cannot be archived: the answer is `409` with the "
+                + "type `link-quarantined`.")
             .Produces<LinkResponse>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -147,12 +133,12 @@ public static class LinkEndpointExtensions
             .RequireRateLimiting(KyberwareRateLimitPolicies.Write)
             .WithIdempotency()
             .WithName("DeleteLink")
-            .WithSummary("Removes a link created by mistake.")
+            .WithSummary("Deletes a short link and its versions.")
             .WithDescription(
-                "A link with an abuse report stays until every report is rejected or resolved. A "
-                + "quarantined link cannot be deleted: the answer is 409 with the type link-quarantined.")
+                "Use it for a short link that somebody created by mistake. A short link with an abuse report that is not "
+                + "`rejected` or `resolved` cannot be deleted: the answer is `409` with the type `write-conflict`. A "
+                + "quarantined short link cannot be deleted either: the answer is `409` with the type `link-quarantined`.")
             .Produces(StatusCodes.Status204NoContent)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -160,21 +146,21 @@ public static class LinkEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("ListLinkVersions")
-            .WithSummary("Reads the revision history of a link.")
+            .WithSummary("Lists the versions of a short link, newest first.")
             .WithDescription(
-                "Newest first. Each revision carries the whole link as it was, so the question after "
-                + "an incident — what was this link serving at that moment — is answered without "
-                + "replaying a chain of diffs.")
+                "`snapshot` is the short link as it was at this version, with the members of `GET /api/v1/links/{id}`. So "
+                + "you can send a value back, for example the routing rules from before a mistake. The host and the two URLs "
+                + "with it are the ones of today. `snapshot` is absent when the control plane cannot read one of the stored "
+                + "values, for example a routing rule with an action that only a later release knows.")
             .WithPaging(LinkRepository.RevisionOrder)
             .Produces<PagedResponse<LinkVersionResponse>>()
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
 
         links.MapPost(
                 "/{id}/simulate",
                 static (
-                    string id,
-                    SimulateRequest request,
+                    [Description("The identifier of the short link. It is a text, because the number has 64 bits.")] string id,
+                    [Description("The client of the simulation.")] SimulateRequest request,
                     LinkRepository linkStore,
                     DomainRepository domainStore,
                     IRoutingEngine engine,
@@ -192,14 +178,14 @@ public static class LinkEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("SimulateLink")
-            .WithSummary("Answers what a given client would get, without generating a click.")
+            .WithSummary("Says what the routing rules of a short link choose for a client, without a click event.")
             .WithDescription(
-                "Runs the same routing engine the edge runs and returns the decision together with a "
-                + "step per rule that says why it matched or why it lost. Nothing is written: no click "
-                + "event, no attribution.")
+                "The control plane uses the engine of the edge node, as if the short link worked: it does not look at "
+                + "`is_active`, `starts_at`, `expires_at`, or a quarantine of the short link, or at `is_active` of its domain. "
+                + "A crawler gets the preview page from the edge node, whatever the rules choose for the channel `crawler`.\n\n"
+                + "`trace` says for each routing rule why it matched, or why it did not. The simulation stores nothing. Its "
+                + "visitor gives each consent, and `consent_mode` is the consent mode that is in force for this visitor.")
             .Produces<SimulateResponse>()
-            .ProducesProblem(StatusCodes.Status400BadRequest)
-            .ProducesProblem(StatusCodes.Status401Unauthorized)
             .ProducesProblem(StatusCodes.Status404NotFound);
     }
 }

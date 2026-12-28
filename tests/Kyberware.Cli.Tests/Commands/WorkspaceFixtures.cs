@@ -698,7 +698,8 @@ internal static class WorkspaceFixtures
         string name = InUseKeyName,
         string role = "owner",
         string? expiresAt = InUseKeyExpiresAt,
-        string id = NewKeyId)
+        string id = NewKeyId,
+        string[]? scopes = null)
     {
         JsonObject created = new()
         {
@@ -707,6 +708,7 @@ internal static class WorkspaceFixtures
             ["secret"] = NewKeySecret,
             ["prefix"] = NewKeyPrefix,
             ["role"] = role,
+            ["scopes"] = JsonStrings(scopes ?? []),
         };
         if (expiresAt is not null)
         {

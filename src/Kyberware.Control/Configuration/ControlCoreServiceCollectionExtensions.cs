@@ -7,6 +7,7 @@ using Kyberware.Control.Features.Links;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Features.Tenants;
 using Kyberware.Control.Infrastructure;
+using Kyberware.Control.Infrastructure.OpenApi;
 using Kyberware.Domain.Ports;
 using Kyberware.Domain.Primitives;
 using Kyberware.Persistence.Fast.Caching;
@@ -118,6 +119,9 @@ public static class ControlCoreServiceCollectionExtensions
                 .AllowAnyOrigin()
                 .WithHeaders("Authorization", "Content-Type", "X-Kyberware-Sdk-Key", "traceparent", "tracestate")
                 .WithMethods("GET", "POST")
+
+                // Without this, a browser hides the header from the page, and the Web SDK does not know how long it waits.
+                .WithExposedHeaders("Retry-After")
                 .SetPreflightMaxAge(TimeSpan.FromHours(1)));
         });
 
@@ -144,9 +148,8 @@ public static class ControlCoreServiceCollectionExtensions
     /// <para>
     /// Reading is strict. Property matching is case sensitive, trailing commas and comments are refused
     /// and the depth is capped, so a hostile payload cannot exhaust the stack.
-    /// <see cref="KyberwareJson.AddRequestRules"/> refuses, for example, an unknown member and a time
-    /// without an offset. The SDK routes have a reader of their own: it ignores an unknown member, because
-    /// an app can be newer than the server.
+    /// <see cref="KyberwareJson.AddRequestRules"/> refuses, for example, an unknown member. The SDK routes
+    /// have a reader of their own: it ignores an unknown member, because an app can be newer than the server.
     /// </para>
     /// </remarks>
     private static void AddWireFormat(IServiceCollection services)
@@ -252,17 +255,10 @@ public static class ControlCoreServiceCollectionExtensions
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <remarks>
-    /// <para>
-    /// The XML documentation of every handler and every contract type is surfaced automatically:
-    /// <c>GenerateDocumentationFile</c> is on for the whole solution and the OpenAPI package reads
-    /// those comments at compile time. That is why the summaries on the endpoints are written as
-    /// prose rather than as labels — they are the reference documentation.
-    /// </para>
-    /// <para>
-    /// The document is also emitted to disk during the build, so a contract test can diff it against
-    /// the committed copy and a breaking change to the public surface shows up in a pull request
-    /// rather than in an integrator's logs.
-    /// </para>
+    /// The document has three sources. The texts of a route are its <c>WithSummary</c> and <c>WithDescription</c>, and the
+    /// texts of a member are its XML comment in <c>Kyberware.Domain</c>. <see cref="OperationContractTransformer"/> takes the
+    /// credential and the answers from the metadata that the pipeline reads. <see cref="DocumentContractTransformer"/> adds
+    /// what the operations share. The contract tests compare the document with <c>openapi/kyberware-control.json</c>.
     /// </remarks>
     private static void AddOpenApi(IServiceCollection services) =>
         services.AddOpenApi(OpenApiDocumentName, options =>
@@ -275,127 +271,24 @@ public static class ControlCoreServiceCollectionExtensions
                     Title = "Kyberware — control plane",
                     Version = "v1",
                     Description =
-                        "Link, domain, application, tenant and credential management, plus "
-                        + "attribution and analytics reporting. Errors are RFC 9457 problem "
-                        + "documents. The type member is a stable identifier, and the end of this text "
-                        + "has the list of them. Most writes accept an Idempotency-Key "
-                        + "header: the same key with the same body replays the stored response, and "
-                        + "the same key with a different body is a conflict. Requests that issue an "
-                        + "API key or an SDK key are never replayed, because the secret is shown "
-                        + "once and not stored: a retry is a 409 idempotency-conflict with reason "
-                        + "one_time_secret and the issued key's issued_id.",
+                        "Management of short links, campaigns, domains, applications, webhooks, tenants, and keys, with "
+                        + "attribution and analytics. Each error is a problem document (RFC 9457) with a stable `type`. A client "
+                        + "must accept a new member and a new value of an answer: `examples` has the known values. "
+                        + "A time without `Z` and without an offset is UTC. "
+                        + "`x-minimum-role` is the weakest role that can use a route, and `x-instance-operator` marks the routes "
+                        + "of the instance operator. Each route can also answer `500`. An answer can have more headers than this "
+                        + "document says. A route with `deprecated` works until the next major version, and each of its answers has "
+                        + "the header `Deprecation` (RFC 9745). Most writes accept an `Idempotency-Key`: the same key with the same body gives the "
+                        + "stored answer again, and the same key with a different body is a conflict. A request that creates an "
+                        + "API key or an SDK key never gets the stored answer, because the secret is shown only once: the answer "
+                        + "is `409` with the reason `one_time_secret` and the `issued_id` of the key.",
                 };
 
                 return Task.CompletedTask;
             });
 
-            options.AddDocumentTransformer<KyberwareSecuritySchemeTransformer>();
-            options.AddDocumentTransformer<KyberwareProblemCodeTransformer>();
-            options.AddDocumentTransformer<OpenApiRequestRules>();
-            options.AddSchemaTransformer<OpenApiRequestRules>();
+            options.AddSchemaTransformer<ConverterSchemaTransformer>();
+            options.AddOperationTransformer<OperationContractTransformer>();
+            options.AddDocumentTransformer<DocumentContractTransformer>();
         });
-}
-
-/// <summary>
-/// Publishes the stable RFC 9457 problem type identifiers on the document.
-/// </summary>
-/// <remarks>
-/// <para>
-/// <see cref="ProblemCodes"/> calls these strings part of the public API surface, and an integrator
-/// branches on them at least as often as on a status code. Naming only the base URI in the document
-/// description left the codes themselves discoverable in two ways only: reading the server's source,
-/// or provoking each failure against a running system. This transformer writes the list into the
-/// <c>type</c> member of the published <c>ProblemDetails</c> schema, which is where a reader looks
-/// for it.
-/// </para>
-/// <para>
-/// They are published as <c>examples</c> and prose rather than as an <c>enum</c> on purpose. The
-/// contract permits a new code to be added, and an enumeration would turn every such addition into a
-/// breaking change for strict client validators.
-/// </para>
-/// </remarks>
-internal sealed class KyberwareProblemCodeTransformer : Microsoft.AspNetCore.OpenApi.IOpenApiDocumentTransformer
-{
-    /// <summary>Name the framework gives the problem document schema.</summary>
-    private const string SchemaName = "ProblemDetails";
-
-    /// <inheritdoc />
-    public Task TransformAsync(
-        Microsoft.OpenApi.OpenApiDocument document,
-        Microsoft.AspNetCore.OpenApi.OpenApiDocumentTransformerContext context,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-
-        string catalogue = string.Join(", ", ProblemCodes.All);
-
-        if (document.Components?.Schemas?.TryGetValue(SchemaName, out Microsoft.OpenApi.IOpenApiSchema? schema) == true
-            && schema is Microsoft.OpenApi.OpenApiSchema problem
-            && problem.Properties?.TryGetValue("type", out Microsoft.OpenApi.IOpenApiSchema? member) == true
-            && member is Microsoft.OpenApi.OpenApiSchema typeMember)
-        {
-            typeMember.Description =
-                "A stable identifier for the kind of failure, and the member to branch on. One of: "
-                + catalogue
-                + ". A code may be added in a minor version; an existing one never changes meaning.";
-
-            typeMember.Examples = [.. ProblemCodes.All.Select(code => (System.Text.Json.Nodes.JsonNode)code)];
-        }
-
-        // Also in the description, so the catalogue survives a change to how the framework names or
-        // shapes the problem schema.
-        document.Info ??= new Microsoft.OpenApi.OpenApiInfo();
-        document.Info.Description += " The problem type identifiers are: " + catalogue + ".";
-
-        return Task.CompletedTask;
-    }
-}
-
-/// <summary>
-/// Declares the credential schemes on the OpenAPI document.
-/// </summary>
-/// <remarks>
-/// Two schemes rather than one, because the two credentials really are different: a control-plane
-/// key reaches the management API, an SDK key reaches only the two ingestion routes. Publishing them
-/// separately is what stops an integrator assuming one token opens everything.
-/// </remarks>
-internal sealed class KyberwareSecuritySchemeTransformer : Microsoft.AspNetCore.OpenApi.IOpenApiDocumentTransformer
-{
-    /// <inheritdoc />
-    public Task TransformAsync(
-        Microsoft.OpenApi.OpenApiDocument document,
-        Microsoft.AspNetCore.OpenApi.OpenApiDocumentTransformerContext context,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(document);
-
-        document.Components ??= new Microsoft.OpenApi.OpenApiComponents();
-        document.Components.SecuritySchemes ??=
-            new Dictionary<string, Microsoft.OpenApi.IOpenApiSecurityScheme>(StringComparer.Ordinal);
-
-        document.Components.SecuritySchemes["ApiKey"] = new Microsoft.OpenApi.OpenApiSecurityScheme
-        {
-            Type = Microsoft.OpenApi.SecuritySchemeType.Http,
-            Scheme = "bearer",
-            Description =
-                "A control-plane API key, presented as a bearer token or in the X-Api-Key header. "
-                + "The key looks like kyberware_<prefix>_<secret>; only its Argon2id hash is stored, so a "
-                + "lost key is replaced rather than recovered.",
-        };
-
-        document.Components.SecuritySchemes["SdkKey"] = new Microsoft.OpenApi.OpenApiSecurityScheme
-        {
-            Type = Microsoft.OpenApi.SecuritySchemeType.ApiKey,
-            Name = "X-Kyberware-Sdk-Key",
-            In = Microsoft.OpenApi.ParameterLocation.Header,
-            Description =
-                "A publishable key embedded in a customer application, presented as "
-                + "`Authorization: Bearer <sdkKey>` or in the `X-Kyberware-Sdk-Key` header. It "
-                + "authenticates only the four SDK ingestion routes (`/v1/resolve`, "
-                + "`/v1/resolve-link`, `/v1/events`, `/v1/login-hints`) and must be assumed "
-                + "extractable from the application binary.",
-        };
-
-        return Task.CompletedTask;
-    }
 }

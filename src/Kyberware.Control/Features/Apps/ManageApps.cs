@@ -394,6 +394,7 @@ public static class ManageApps
             BundleId = app.BundleId,
             TeamId = app.TeamId,
             CertFingerprints = app.CertFingerprints,
+            PlaySigningFingerprints = app.PlaySigningFingerprints,
             StoreId = app.StoreId,
             StoreUrl = app.StoreUrl,
             CustomScheme = app.CustomScheme,

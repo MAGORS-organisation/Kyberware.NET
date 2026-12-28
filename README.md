@@ -465,7 +465,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Upgrade
 
-> **CAUTION — Changed Configuration:** Configuration keys can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
+> **CAUTION — Changed Configuration:** Some configuration keys have a new name in `1.0.0-b1`, and each release can have different defaults. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
 
 1. If you changed `deploy/docker-compose.yml`, move your changes to `deploy/docker-compose.override.yml`. A change that you do not move is lost.
    - Put each change below the name of its service. A shared part of the file, for example `x-postgres-connection`, has no effect in `docker-compose.override.yml`.
@@ -481,7 +481,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 ### Upgrade a Helm Installation
 
-> **CAUTION — Changed Configuration:** Configuration keys and chart values can change between pre-releases. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
+> **CAUTION — Changed Configuration:** Some configuration keys and one chart value have a new name in `1.0.0-b1`, and each release can have different defaults. Read the release section in [CHANGELOG.md](CHANGELOG.md) before you upgrade. It starts with the steps that are necessary for this release. If you skip a release, also do the steps in the sections of the releases between.
 
 1. Back up your external PostgreSQL server with your own tools.
 
@@ -509,7 +509,7 @@ The PostgreSQL pod creates the roles only one time. To change one of their passw
 
 1. Wait until no backup (`pg_dump`) runs. The `migrate` service of `1.0.0-a1` and `1.0.0-a2` waits only 30 seconds for a backup. Then it ends with an error, and the short links do not answer until you run `docker compose up -d` again after the backup.
 2. Replace `deploy/docker-compose.yml` with the file from the Git tag of the previous release (`v<release>`). Keep your `docker-compose.override.yml`. If this file gives the services [database roles](#database-roles) of their own and the previous release is `1.0.0-a3` or older, set the role that owns the tables for all three services first.
-3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release.
+3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release. If you go back from `1.0.0-b1` and you removed the old name of a setting that has a new name in this release, write the old name again, also in `docker-compose.override.yml`. The previous release ignores the new name.
 4. Run `docker compose pull`, and then `docker compose up -d`.
 5. **Verification:** Do the last step of [Upgrade](#upgrade) with the previous release. Use the CLI client of the previous release.
 
@@ -591,6 +591,8 @@ The control plane signs each webhook delivery with an Ed25519 key (`v2` in the `
 
 - **Rotation:** The control plane replaces the key every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
 - **Receivers:** Select the key by the `kid` of the header. If your copy of the document does not have this `kid`, read the document again. Do not store one public key permanently.
+- **Other parts and keys:** A later release can add a further part to the header, for example a version or an identifier of a key, and keys with another `kty`, `alg`, or `crv` to the document. Ignore each part and each key that you do not know, and check the signature with the ones that you know.
+- **Repeated events:** The `id` in the payload identifies the event. It is the same for each attempt and for each webhook that gets this event. Ignore an event if your endpoint already has its `id`.
 - **No rotation:** Set `Kyberware__Workers__KeyRotation__Enabled` to `false` for `kyberware-control`: in its `environment` (`docker-compose.override.yml`), or in `control.config.extra` of the Helm values. A new key that is already in the document still replaces the old one. Thus set the variable before that.
 
 **To use your own key:** Your key signs instead of the keys of Kyberware, and the rotation stops. The old key stays in the document for 7 days. If the rotation never ran, the old key leaves the document when your key starts to sign.
@@ -659,6 +661,7 @@ With more than one control plane pod, receivers can refuse deliveries during thi
 | `docker compose up -d` ends with an error, `migrate` shows `Exited (1)`, and the short links do not answer. | A backup or an open transaction locks a table that the migration changes. | Run `docker compose logs migrate` to see the reason. End the backup or the transaction, then run `docker compose up -d` again. |
 | `migrate` ends with an error, and its log names `ConnectionStrings__PostgresControl` or `ConnectionStrings__PostgresEdge`. | The role of a service has no name or no password, its password is wrong, or the role does not exist on an external server. | Set both variables of the role in `deploy/.env`: `KYBERWARE_CONTROL_DB_USER` and `KYBERWARE_CONTROL_DB_PASSWORD`, or `KYBERWARE_EDGE_DB_USER` and `KYBERWARE_EDGE_DB_PASSWORD`. For an external server, read [Database Roles](#database-roles). |
 | `GET /readyz` of the edge node shows `database: Degraded`, and short links return HTTP `503`. | PostgreSQL does not answer, or the role of the edge node has no rights in the database. | Run `docker compose logs kyberware-edge`. If the log has `permission denied for table links`, start the database migration, because it gives the role its rights: run `docker compose run --rm migrate`, or `helm upgrade` with Helm. |
+| The control plane or the edge node does not start, and its log has `has a new name since 1.0.0-b1`. | A setting has its old name, and its value is not the default. | The log has the new name. Give the new name the same value. Then you can remove the old name. |
 | The control plane or the edge node does not start, and its log names `Kyberware:Crypto:Keys`. | A value of your own signing key is not readable, a variable has no index of the key, or `PublicKey` does not belong to `PrivateKey`. | The log names the key and the setting. In a Compose file, write a time in quotation marks. Write `IsCurrent` as `true` or `false`. Give each variable the index of the key, for example `Kyberware__Crypto__Keys__0__Kid`. Remove `PublicKey`: the service calculates it. |
 | SDK requests return HTTP `429`. | The rate limits apply per `install_id` and caller network. Without forwarded headers, all clients share the network of the proxy. When a server of your own relays the calls, all users share the network of this server. | Configure the forwarded headers of the proxy, so that `kyberware-control` sees the real client IPs. For a server that relays the calls, raise `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE`, `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE`, and `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE`. With Helm, raise the values in `control.config.rateLimits`. |
 
@@ -720,15 +723,15 @@ Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent
 
 ## Management API Reference
 
-- **OpenAPI Specification:** [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json).
+- **OpenAPI Specification:** [`src/Kyberware.Control/openapi/kyberware-control.json`](src/Kyberware.Control/openapi/kyberware-control.json). It has the credential, the role, the answers, and the permitted values of each route.
 - **Interactive Reference:** The control plane serves `/openapi/v1.json` and `/scalar/v1` on port `8081` in the `Development` environment. In other environments, it serves them only when `Kyberware:Control:ExposeApiDocs` is `true`. By default, the public custom domain does not expose them.
-- **Stability:** [docs/api-stability.md](docs/api-stability.md) gives the conventions of the API and lists the breaking changes that are planned before the API becomes stable in `1.0.0-b1`.
+- **Stability:** The API, the webhooks, the public routes of the edge node, the configuration keys, and the public classes and functions of the SDKs are stable from `1.0.0-b1`. [docs/api-stability.md](docs/api-stability.md) says how they can change, and gives the conventions of the API. A deprecated route has the header `Deprecation` in each answer.
 - **Authentication:** Send `Authorization: Bearer kyberware_...` with a scoped API key, or sign in through OIDC SSO in the CLI client (`kyberware login --sso`).
 - **Error Format:** The API returns errors as RFC 9457 Problem Details with a type under `https://kyberware.net/problems/`. For a value that is not valid, `errors` names the parameter or the member. `trace_id` finds the request in the log of the control plane.
 - **Lists:** A page of a list has 50 items if you do not send `limit` (at most 200). If the answer has `next_cursor`, send this value as `cursor` with the same filters to get the next page.
-- **Strict Requests:** `/api/v1/*` refuses a query parameter or a member that the route does not have, and a time without `Z` and without an offset (HTTP `400`).
+- **Strict Requests:** `/api/v1/*` refuses a query parameter or a member that the route does not have (HTTP `400`). A time without `Z` and without an offset is UTC.
 - **Partial Changes:** In a `PATCH`, an absent member does not change. `null` clears the member, and another value replaces it. A list or an object is replaced as a whole.
-- **Idempotency:** Mutation routes on links, campaigns, domains, apps, tenants, and keys accept an `Idempotency-Key` header with 1 to 255 characters. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, claim codes, and privacy erasure do not accept `Idempotency-Key`.
+- **Idempotency:** Mutation routes on links, campaigns, domains, apps, tenants, and keys accept an `Idempotency-Key` header with 1 to 255 characters. A retry of an API key or SDK key creation returns HTTP `409` (`one_time_secret`). The control plane shows each secret only once and stores only its Argon2id hash. Webhook creation, webhook tests, delivery replays, claim codes, and privacy erasure do not accept `Idempotency-Key`. The header `Idempotency-Replayed: true` marks a stored answer. A repeated bulk import with the same key imports nothing, and its answer is the summary of the first import.
 
 ---
 
@@ -750,7 +753,7 @@ Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent
 
 ## Known Limitations
 
-- **Alpha Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. API routes and configuration keys can still change before `1.0.0-b1`. [docs/api-stability.md](docs/api-stability.md#4-planned-breaking-changes) lists the planned changes.
+- **Beta Pre-Release:** Kyberware uses the GA releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0. The behavior can change before `1.0.0-RC1`. From `1.0.0-b1`, the API and the configuration keys change only by the rules in [docs/api-stability.md](docs/api-stability.md).
 - **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
 - **SDK Registry Distribution:** The Web SDK is not on npm yet. Each release from `1.0.0-b1` on has the Web SDK and the Android SDK as signed files, and SwiftPM gets `KyberwareSDK` from this repository. The [SDK guides](#sdk-integration) have the commands. CocoaPods trunk is read-only, so the project does not use it.
 - **GeoIP Database:** Country routing rules and geographic breakdowns require a GeoIP database, which Kyberware does not include ([Supply and Refresh the GeoIP Database](#supply-and-refresh-the-geoip-database)). In Kubernetes, the automatic refresh requires a volume with the access mode `ReadWriteMany`. Without one, supply the file yourself.

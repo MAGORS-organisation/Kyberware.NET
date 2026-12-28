@@ -53,40 +53,22 @@ public static class AttributionStrategyNames
     /// <summary>Configuration name of <see cref="AttributionStrategy.Probabilistic"/>.</summary>
     public const string Probabilistic = MatchTypeNames.Probabilistic;
 
+    private static readonly Dictionary<string, AttributionStrategy> Strategies = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [InstallReferrer] = AttributionStrategy.InstallReferrer,
+        [Login] = AttributionStrategy.Login,
+        [ClaimCode] = AttributionStrategy.ClaimCode,
+        [Probabilistic] = AttributionStrategy.Probabilistic,
+    };
+
+    /// <summary>Each name that a configuration can have.</summary>
+    public static IReadOnlyCollection<string> All => Strategies.Keys;
+
     /// <summary>Parses a configured strategy name.</summary>
     /// <param name="value">The name as configured. Matching is case insensitive and surrounding
     /// whitespace is ignored.</param>
     /// <returns>The strategy, or <see cref="AttributionStrategy.Unknown"/> for anything else. The
     /// parser fails closed: an unrecognised name never silently becomes a strategy that runs.</returns>
-    public static AttributionStrategy Parse(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return AttributionStrategy.Unknown;
-        }
-
-        string trimmed = value.Trim();
-
-        if (string.Equals(trimmed, InstallReferrer, StringComparison.OrdinalIgnoreCase))
-        {
-            return AttributionStrategy.InstallReferrer;
-        }
-
-        if (string.Equals(trimmed, Login, StringComparison.OrdinalIgnoreCase))
-        {
-            return AttributionStrategy.Login;
-        }
-
-        if (string.Equals(trimmed, ClaimCode, StringComparison.OrdinalIgnoreCase))
-        {
-            return AttributionStrategy.ClaimCode;
-        }
-
-        if (string.Equals(trimmed, Probabilistic, StringComparison.OrdinalIgnoreCase))
-        {
-            return AttributionStrategy.Probabilistic;
-        }
-
-        return AttributionStrategy.Unknown;
-    }
+    public static AttributionStrategy Parse(string? value) =>
+        value is not null && Strategies.TryGetValue(value.Trim(), out AttributionStrategy strategy) ? strategy : AttributionStrategy.Unknown;
 }

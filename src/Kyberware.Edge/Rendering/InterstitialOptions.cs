@@ -17,8 +17,8 @@ public sealed class InterstitialOptions
     /// <summary>Configuration section this type binds to.</summary>
     public const string SectionName = "Kyberware:Edge:Interstitial";
 
-    /// <summary>Default of <see cref="AutoRedirectMs"/>, in milliseconds.</summary>
-    public const int DefaultAutoRedirectMs = 1200;
+    /// <summary>Default of <see cref="AutoRedirectMilliseconds"/>.</summary>
+    public const int DefaultAutoRedirectMilliseconds = 1200;
 
     /// <summary>
     /// Whether the resolve pipeline may answer with an interstitial at all. When false, a routing rule
@@ -42,7 +42,7 @@ public sealed class InterstitialOptions
     /// navigation compatible with WCAG 2.2 success criterion 2.2.1.
     /// </remarks>
     [Range(0, 60_000)]
-    public int AutoRedirectMs { get; set; } = DefaultAutoRedirectMs;
+    public int AutoRedirectMilliseconds { get; set; } = DefaultAutoRedirectMilliseconds;
 
     /// <summary>Where branding comes from. Defaults to <see cref="BrandingSource.Tenant"/>.</summary>
     public BrandingSource Branding { get; set; } = BrandingSource.Tenant;

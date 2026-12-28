@@ -1,0 +1,640 @@
+{
+  "paths": {
+    "/.well-known/apple-app-site-association": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {},
+          "404": {},
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      },
+      "head": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {},
+          "404": {},
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      }
+    },
+    "/.well-known/assetlinks.json": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {},
+          "404": {},
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      },
+      "head": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {}
+            }
+          },
+          "304": {},
+          "404": {},
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      }
+    },
+    "/{slug}": {
+      "get": {
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "dl_consent",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "all",
+                "analytics",
+                "none"
+              ]
+            }
+          },
+          {
+            "name": "gdpr",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "0"
+              ]
+            }
+          },
+          {
+            "name": "_dl",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "preview"
+              ]
+            }
+          },
+          {
+            "name": "Sec-GPC",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "utm_source",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "utm_medium",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "utm_campaign",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "utm_term",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "utm_content",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "gclid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fbclid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ttclid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "msclkid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "twclid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "li_fat_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "igshid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {}
+            }
+          },
+          "302": {
+            "headers": {
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dl_cid": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "text/html": {}
+            }
+          },
+          "410": {
+            "content": {
+              "text/html": {}
+            }
+          },
+          "429": {
+            "content": {
+              "text/html": {},
+              "application/problem+json": {}
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      },
+      "head": {
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "dl_consent",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "all",
+                "analytics",
+                "none"
+              ]
+            }
+          },
+          {
+            "name": "gdpr",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "0"
+              ]
+            }
+          },
+          {
+            "name": "_dl",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "preview"
+              ]
+            }
+          },
+          {
+            "name": "Sec-GPC",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "utm_source",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "utm_medium",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "utm_campaign",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "utm_term",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "utm_content",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "gclid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fbclid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ttclid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "msclkid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "twclid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "li_fat_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "igshid",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {}
+            }
+          },
+          "302": {
+            "headers": {
+              "Location": {
+                "required": true,
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dl_cid": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "text/html": {}
+            }
+          },
+          "410": {
+            "content": {
+              "text/html": {}
+            }
+          },
+          "429": {
+            "content": {
+              "text/html": {},
+              "application/problem+json": {}
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      }
+    },
+    "/{slug}/qr": {
+      "get": {
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "ecc",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "L",
+                "M",
+                "Q",
+                "H"
+              ],
+              "default": "M"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "svg",
+                "png"
+              ],
+              "default": "svg"
+            }
+          },
+          {
+            "name": "logo",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "0",
+                "true",
+                "false"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 2048,
+              "default": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/svg+xml": {},
+              "image/png": {}
+            }
+          },
+          "304": {},
+          "400": {
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "404": {},
+          "429": {
+            "content": {
+              "text/html": {},
+              "application/problem+json": {}
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      },
+      "head": {
+        "parameters": [
+          {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "ecc",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "L",
+                "M",
+                "Q",
+                "H"
+              ],
+              "default": "M"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "svg",
+                "png"
+              ],
+              "default": "svg"
+            }
+          },
+          {
+            "name": "logo",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1",
+                "0",
+                "true",
+                "false"
+              ],
+              "default": "1"
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 64,
+              "maximum": 2048,
+              "default": 512
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/svg+xml": {},
+              "image/png": {}
+            }
+          },
+          "304": {},
+          "400": {
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "404": {},
+          "429": {
+            "content": {
+              "text/html": {},
+              "application/problem+json": {}
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      }
+    }
+  }
+}

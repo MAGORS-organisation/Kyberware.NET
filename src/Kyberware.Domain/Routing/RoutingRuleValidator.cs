@@ -31,6 +31,9 @@ public static class RoutingRuleValidator
     /// <summary>Maximum serialized size of the rule document, enforced by the API layer before parsing.</summary>
     public const int MaxJsonBytes = 64 * 1024;
 
+    /// <summary>Longest deep link path, of a rule and of a link.</summary>
+    public const int MaxDeeplinkPathLength = 2048;
+
     private static readonly IReadOnlyList<RoutingValidationError> NoErrors = [];
 
     /// <summary>
@@ -226,9 +229,9 @@ public static class RoutingRuleValidator
             return null;
         }
 
-        if (deeplinkPath.Length > 2048)
+        if (deeplinkPath.Length > MaxDeeplinkPathLength)
         {
-            return "The deep link path must be at most 2048 characters.";
+            return FormattableString.Invariant($"The deep link path must be at most {MaxDeeplinkPathLength} characters.");
         }
 
         foreach (char c in deeplinkPath)

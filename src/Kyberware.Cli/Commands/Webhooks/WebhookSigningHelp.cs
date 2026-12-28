@@ -13,7 +13,7 @@ internal static class WebhookSigningHelp
     /// <summary>The headers of every delivery.</summary>
     public const string HeadersLine =
         "Each delivery is a POST with the headers Kyberware-Event (the event) and Kyberware-Signature: t=<unix time>,"
-        + " v1=<HMAC-SHA256>, v2=<Ed25519>, kid=<key id>.";
+        + " v1=<HMAC-SHA256>, v2=<Ed25519>, kid=<key id>. Ignore a part that you do not know: a later release can add one.";
 
     /// <summary>How to check the <c>v1</c> signature.</summary>
     public const string SymmetricLine =

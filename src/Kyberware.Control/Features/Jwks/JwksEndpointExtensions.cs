@@ -54,12 +54,14 @@ public static class JwksEndpointExtensions
             .AllowAnonymous()
             .WithName("GetJwks")
             .WithTags("Keys")
-            .WithSummary("Public keys used to verify Kyberware signatures.")
+            .WithSummary("Lists the public keys for the signatures of Kyberware.")
             .WithDescription(
-                "Lists every key still inside its validity window, so a key published before it "
-                + "starts signing and a key kept after it stopped are both present. Verifiers "
-                + "should select by the kid carried in the signature and refresh on an unknown one.")
-            .Produces<JwksDocument>(StatusCodes.Status200OK, JwkSetContentType);
+                "The list also has a key that signs soon, and a key that does not sign anymore but signed something that "
+                + "can still be on its way. Take the key whose `kid` is in the signature. When the list does not have this "
+                + "`kid`, read the list again. Ignore a key with a `kty`, an `alg`, or a `crv` that you do not know: a later "
+                + "release can publish more kinds of keys.")
+            .Produces<JwksDocument>(StatusCodes.Status200OK, JwkSetContentType)
+            .Produces(StatusCodes.Status304NotModified);
 
         return app;
     }

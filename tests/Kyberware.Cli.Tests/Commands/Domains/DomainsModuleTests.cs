@@ -62,7 +62,7 @@ public sealed class DomainsModuleTests
     }
 
     [Fact]
-    public void The_open_graph_options_of_edit_say_that_they_replace_all_six_values()
+    public void The_open_graph_options_of_edit_say_how_to_remove_a_value()
     {
         using CliHarness cli = new();
 
@@ -73,8 +73,7 @@ public sealed class DomainsModuleTests
         Assert.All(names, name =>
         {
             Assert.Equal(
-                "Default Open Graph value for links on this domain that set none. Replaces all six default values; "
-                    + "those you do not name become empty.",
+                "Default Open Graph value for links on this domain that set none. \"\" removes it.",
                 edit.Options.Single(option => option.Name == name).Description);
             Assert.Equal(
                 "Default Open Graph value for links on this domain that set none.",

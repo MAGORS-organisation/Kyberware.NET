@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 using Microsoft.Extensions.Configuration;
 
 namespace Kyberware.Persistence.Fast.Configuration;
@@ -23,6 +25,10 @@ namespace Kyberware.Persistence.Fast.Configuration;
 /// Validation runs eagerly in <c>AddKyberwareFastPersistence</c> rather than through
 /// <c>ValidateOnStart</c>, because the data annotations validator is reflective and this assembly
 /// stays free of reflection. The failure mode is the same: the process refuses to start.
+/// </para>
+/// <para>
+/// So nothing in the service reads a <see cref="RangeAttribute"/> of a property. The contract of the settings has these
+/// ranges, and its tests start the service with a value at each limit and behind it.
 /// </para>
 /// </remarks>
 public sealed class FastPersistenceOptions
@@ -53,12 +59,15 @@ public sealed class FastPersistenceOptions
     /// meant to serve 5 000 requests a second at a cache hit rate above 95 %, where only misses reach
     /// Postgres at all.
     /// </summary>
+    [Range(1, 1_000)]
     public int MaxPoolSize { get; init; } = 64;
 
     /// <summary>
     /// Connections kept open when idle. A small non-zero value removes the connection handshake from
     /// the first cache miss after a quiet period, which would otherwise show up in the cache-miss p99.
+    /// Not more than <see cref="MaxPoolSize"/>.
     /// </summary>
+    [Range(0, 1_000)]
     public int MinPoolSize { get; init; } = 4;
 
     /// <summary>
@@ -66,21 +75,27 @@ public sealed class FastPersistenceOptions
     /// is eight milliseconds, so a lookup that has been running for seconds has already failed its
     /// caller and is only holding a connection hostage.
     /// </summary>
+    [Range(1, 600)]
     public int CommandTimeoutSeconds { get; init; } = 5;
 
     /// <summary>
     /// Command timeout in seconds for the batched <c>COPY</c> writers, which move up to
     /// <see cref="ClickEventBatchSize"/> rows at a time and are not on any request's critical path.
     /// </summary>
+    [Range(1, 3_600)]
     public int WriteCommandTimeoutSeconds { get; init; } = 30;
 
     /// <summary>
     /// Capacity of the bounded click event channel. Once it is full, further events are dropped rather
     /// than delaying a redirect.
     /// </summary>
+    [Range(1, 10_000_000)]
     public int ClickEventChannelCapacity { get; init; } = 100_000;
 
-    /// <summary>Largest batch handed to one <c>COPY</c> operation.</summary>
+    /// <summary>
+    /// Largest batch handed to one <c>COPY</c> operation. Not more than <see cref="ClickEventChannelCapacity"/>.
+    /// </summary>
+    [Range(1, 10_000_000)]
     public int ClickEventBatchSize { get; init; } = 5_000;
 
     /// <summary>
@@ -88,14 +103,17 @@ public sealed class FastPersistenceOptions
     /// <see cref="ClickEventBatchSize"/> this is the "5 000 rows or 250 ms, whichever comes first"
     /// rule.
     /// </summary>
+    [Range(1, 60_000)]
     public int ClickEventFlushMilliseconds { get; init; } = 250;
 
     /// <summary>
     /// How long the writer is given to flush what it still holds when the host is shutting down.
     /// </summary>
+    [Range(1, 300)]
     public int ShutdownFlushSeconds { get; init; } = 10;
 
     /// <summary>Largest batch size for probabilistic attribution candidate lookups.</summary>
+    [Range(1, 10_000)]
     public int MaxCandidateRows { get; init; } = 500;
 
     /// <summary>The batch flush interval as a <see cref="TimeSpan"/>.</summary>

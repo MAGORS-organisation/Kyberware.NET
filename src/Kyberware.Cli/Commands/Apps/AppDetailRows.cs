@@ -6,15 +6,13 @@ using Kyberware.Domain.Contracts;
 namespace Kyberware.Cli.Commands.Apps;
 
 /// <summary>The label/value rows <c>kyberware apps get</c> shows for an app.</summary>
-/// <remarks>
-/// The Play signing fingerprints are not shown: the API accepts them but never returns them.
-/// </remarks>
 internal static class AppDetailRows
 {
     /// <summary>
     /// The rows of an app: <c>App</c> (its title) and <c>ID</c>; for iOS <c>Team id</c>,
     /// <c>Apple app id</c>, <c>App Store id</c> and <c>App Clip</c>; for Android <c>Fingerprints</c>, the
-    /// first fingerprint and every further one in a row of its own with an empty label; then
+    /// first fingerprint and every further one in a row of its own with an empty label, and the same for
+    /// <c>Play fingerprints</c>, if there are some; then
     /// <c>Store URL</c> (<see cref="AppDisplay.StoreText"/>), <c>Custom scheme</c>, <c>Domains</c> and
     /// <c>Created</c>. Text the server stored goes through <see cref="TerminalText.Reveal"/>.
     /// </summary>
@@ -47,10 +45,9 @@ internal static class AppDetailRows
         {
             IReadOnlyList<string> fingerprints = AppColumns.Fingerprints(app);
             rows.Add(("Fingerprints", fingerprints.Count == 0 ? null : Shown(fingerprints[0])));
-            for (int i = 1; i < fingerprints.Count; i++)
-            {
-                rows.Add((string.Empty, Shown(fingerprints[i])));
-            }
+            rows.AddRange(fingerprints.Skip(1).Select(fingerprint => (string.Empty, Shown(fingerprint))));
+            rows.AddRange((app.PlaySigningFingerprints ?? []).Select(
+                (fingerprint, i) => (i == 0 ? "Play fingerprints" : string.Empty, Shown(fingerprint))));
         }
 
         rows.Add(("Store URL", TerminalText.Reveal(AppDisplay.StoreText(app))));
