@@ -49,7 +49,16 @@ internal sealed class WatchOptions
 
     /// <summary>The help text of <c>--stop-after</c>.</summary>
     internal const string StopAfterDescription =
-        "Stop by itself after this long, for example 30m or 8h. Default: run until you press q or Ctrl+C.";
+        "Stop by itself after this long, from 10s to 30d. Default: run until you press q or Ctrl+C.";
+
+    /// <summary>The help text of <c>--country</c>: the panel and the feed have the totals (<see cref="FilterReach.Totals"/>).</summary>
+    internal const string CountryDescription =
+        "Count only the clicks from this country, for example SK. This does not change the installs and the conversions.";
+
+    /// <summary>The help text of <c>--platform</c>.</summary>
+    internal const string PlatformDescription =
+        "Count only this platform: ios, android, desktop, other, bot or unknown. "
+        + "The browser decides for the clicks, and the app for the installs and the conversions.";
 
     /// <summary>Creates the options.</summary>
     public WatchOptions()
@@ -58,6 +67,8 @@ internal sealed class WatchOptions
         Interval = Duration("--interval", IntervalDescription);
         StopAfter = Duration("--stop-after", StopAfterDescription);
         Analytics = new AnalyticsOptions(window: false, filters: true);
+        Analytics.Country.Description = CountryDescription;
+        Analytics.Platform.Description = PlatformDescription;
     }
 
     /// <summary><c>--last &lt;duration&gt;</c>: the length of the moving window.</summary>

@@ -34,6 +34,9 @@ internal static class LinkOptionFactory
     /// <summary>The description of <c>--domain</c> next to a <c>&lt;link&gt;</c> argument.</summary>
     public const string LinkDomainDescription = "The domain of the link, when its slug exists on several domains.";
 
+    /// <summary>What an <c>edit</c> command adds to the help text of an option whose stored value <c>""</c> removes.</summary>
+    public const string RemoveNote = " \"\" removes it.";
+
     /// <summary>The <c>&lt;link&gt;</c> argument.</summary>
     /// <param name="optional">Whether the argument may be left out, as in <c>links test --list-presets</c>.</param>
     /// <returns>The argument; its value is <see langword="null"/> when it was left out.</returns>
@@ -56,12 +59,12 @@ internal static class LinkOptionFactory
     /// <summary><c>--title &lt;text&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> Title() =>
-        Text("--title", "text", "The title, shown in lists. With edit, \"\" removes it.");
+        Text("--title", "text", "The title, shown in lists.");
 
     /// <summary><c>--description &lt;text&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> Description() =>
-        Text("--description", "text", "An internal description. With edit, \"\" removes it.");
+        Text("--description", "text", "An internal description.");
 
     /// <summary><c>--target-url &lt;url&gt;</c>.</summary>
     /// <returns>The option.</returns>
@@ -71,7 +74,7 @@ internal static class LinkOptionFactory
     /// <summary><c>--deeplink-path &lt;path&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> DeeplinkPath() =>
-        Text("--deeplink-path", "path", "The path handed to the app, for example /product/123. With edit, \"\" removes it.");
+        Text("--deeplink-path", "path", "The path handed to the app, for example /product/123.");
 
     /// <summary><c>--tag &lt;tag&gt;</c>, repeatable.</summary>
     /// <returns>The option.</returns>
@@ -126,32 +129,32 @@ internal static class LinkOptionFactory
     /// <summary><c>--og-title &lt;text&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> OgTitle() =>
-        Text("--og-title", "text", "The Open Graph title of the link preview. With edit, \"\" removes it.");
+        Text("--og-title", "text", "The Open Graph title of the link preview.");
 
     /// <summary><c>--og-description &lt;text&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> OgDescription() =>
-        Text("--og-description", "text", "The Open Graph description of the link preview. With edit, \"\" removes it.");
+        Text("--og-description", "text", "The Open Graph description of the link preview.");
 
     /// <summary><c>--og-image &lt;url&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> OgImage() =>
-        Text("--og-image", "url", "The absolute address of the Open Graph image. With edit, \"\" removes it.");
+        Text("--og-image", "url", "The absolute address of the Open Graph image.");
 
     /// <summary><c>--og-site-name &lt;text&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> OgSiteName() =>
-        Text("--og-site-name", "text", "The Open Graph site name. With edit, \"\" removes it.");
+        Text("--og-site-name", "text", "The Open Graph site name.");
 
     /// <summary><c>--og-type &lt;type&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> OgType() =>
-        Text("--og-type", "type", "The Open Graph type, for example website. With edit, \"\" removes it.");
+        Text("--og-type", "type", "The Open Graph type, for example website.");
 
     /// <summary><c>--og-twitter-card &lt;card&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> OgTwitterCard() =>
-        Text("--og-twitter-card", "card", "The Twitter card type, for example summary_large_image. With edit, \"\" removes it.");
+        Text("--og-twitter-card", "card", "The Twitter card type, for example summary_large_image.");
 
     /// <summary><c>--clear-og</c>.</summary>
     /// <returns>The option.</returns>
@@ -166,17 +169,17 @@ internal static class LinkOptionFactory
     /// <summary><c>--starts-at &lt;time&gt;</c>, read by <see cref="TimeArgument"/>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> StartsAt() =>
-        Text("--starts-at", "time", "When the link starts to answer, in ISO 8601, for example 2026-12-24T18:00 (local time) or 2026-12-24T17:00:00Z. With edit, \"\" removes it.");
+        Text("--starts-at", "time", "When the link starts to answer, in ISO 8601, for example 2026-12-24T18:00 (local time) or 2026-12-24T17:00:00Z.");
 
     /// <summary><c>--expires-at &lt;time&gt;</c>, read by <see cref="TimeArgument"/>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> ExpiresAt() =>
-        Text("--expires-at", "time", "When the link stops answering, in ISO 8601, for example 2026-12-31T23:59 (local time) or 2026-12-31T22:59:00Z. With edit, \"\" removes it.");
+        Text("--expires-at", "time", "When the link stops answering, in ISO 8601, for example 2026-12-31T23:59 (local time) or 2026-12-31T22:59:00Z.");
 
     /// <summary><c>--expired-url &lt;url&gt;</c>.</summary>
     /// <returns>The option.</returns>
     public static Option<string?> ExpiredUrl() =>
-        Text("--expired-url", "url", "Where the link sends visitors after it expired, instead of answering 404. With edit, \"\" removes it.");
+        Text("--expired-url", "url", "Where the link sends visitors after it expired, instead of answering 404.");
 
     /// <summary><c>--app &lt;app&gt;</c>, repeatable.</summary>
     /// <returns>The option.</returns>

@@ -783,6 +783,14 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   server offered HTTP/3, as Caddy does, and a network interface came or went at this moment, for example because Docker
   started a container. The CLI client does not use HTTP/3 anymore. If a script of yours uses an older CLI client, set
   `DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT=false` for it.
+- **CLI client (`kyberware`), help texts:** some texts were not complete or not true. The behavior did not change.
+  - `webhooks test`, `webhooks remove`, and the option `--webhook` say that you can also write the host of the URL.
+  - Only the `edit` commands say that an empty value removes the old one. `links create` and `links templates create` said
+    it too.
+  - `links qr --size` names its default (`512`), and says that a PNG can be smaller.
+  - `watch --stop-after` names its limits, 10 seconds and 30 days. `watch --country` and `watch --platform` say which numbers
+    they change.
+  - `apps remove` says that the attributions of the app go too.
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 

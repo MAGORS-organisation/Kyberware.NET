@@ -13,7 +13,8 @@ namespace Kyberware.Cli.Analytics;
 /// <summary>
 /// The period and filter options of the statistics commands (<c>stats</c>, <c>watch</c>): <c>--from</c>,
 /// <c>--to</c>, <c>--last</c>, <c>--link</c>, <c>--domain</c>, <c>--template</c>, <c>--country</c>,
-/// <c>--platform</c> and <c>--include-bots</c>, with the same help texts and checks everywhere.
+/// <c>--platform</c> and <c>--include-bots</c>, with the same checks everywhere. Only <c>watch</c> has help texts of
+/// its own, for <c>--country</c> and <c>--platform</c>.
 /// </summary>
 /// <remarks>
 /// <para>

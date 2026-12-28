@@ -44,6 +44,40 @@ public sealed class LinksModuleTests
     }
 
     [Fact]
+    public void The_qr_size_option_names_its_default_and_says_that_a_png_can_be_smaller()
+    {
+        using CliHarness cli = new();
+        Command root = cli.CreateContext("links").Parse.RootCommandResult.Command;
+
+        Assert.Equal(
+            "The size of the image in pixels, from 64 to 2048. Default: 512. "
+                + "A PNG can be smaller, because each square of the code has the same whole number of pixels.",
+            OptionOf(Find(root, "links", "qr"), "--size").Description);
+    }
+
+    /// <summary>A new link or template has no value that an empty text can remove.</summary>
+    [Theory]
+    [InlineData("links create", "")]
+    [InlineData("links templates create", "")]
+    [InlineData(
+        "links edit",
+        "--title --description --deeplink-path --og-title --og-description --og-image --og-site-name --og-type --og-twitter-card "
+            + "--starts-at --expires-at --expired-url")]
+    [InlineData(
+        "links templates edit",
+        "--target-url --deeplink-path --og-title --og-description --og-image --og-site-name --og-type --og-twitter-card")]
+    public void Only_the_options_of_edit_say_that_an_empty_value_removes_the_old_one(string path, string removable)
+    {
+        using CliHarness cli = new();
+        Command command = Find(cli.CreateContext("links").Parse.RootCommandResult.Command, path.Split(' '));
+
+        Assert.DoesNotContain(command.Options, option => option.Description!.Contains("With edit", StringComparison.Ordinal));
+        Assert.Equal(
+            removable,
+            string.Join(' ', command.Options.Where(option => option.Description!.EndsWith(" \"\" removes it.", StringComparison.Ordinal)).Select(option => option.Name)));
+    }
+
+    [Fact]
     public async Task Help_lists_the_links_command()
     {
         using CliHarness cli = new();

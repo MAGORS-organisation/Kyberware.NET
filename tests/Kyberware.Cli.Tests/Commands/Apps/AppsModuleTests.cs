@@ -15,7 +15,7 @@ public sealed class AppsModuleTests
         Assert.Equal("Register an iOS or Android app.", descriptions["add"]);
         Assert.Equal("Change an app. Only the options you give change.", descriptions["edit"]);
         Assert.Equal(
-            "Remove an app with its SDK keys and the installs recorded for it. Asks you to type its bundle id unless --yes is given.",
+            "Remove an app with its SDK keys, its installs, and their attributions. Asks you to type its bundle id unless --yes is given.",
             descriptions["remove"]);
         Assert.Equal("Manage the keys the Kyberware SDK in your app uses.", descriptions["sdk-keys"]);
     }

@@ -67,7 +67,6 @@ internal static class RuleAddCommand
         Option<string?> storeUrl = TextOption("--store-url", "url", "The store page of an app-or-store or store-only rule. Excludes --app.");
         Option<string?> app = TextOption("--app", "app", "Take the store page from a registered app: its bundle id, ios:<bundle id>, android:<bundle id> or its id. Excludes --store-url.");
         Option<string?> deeplinkPath = LinkOptionFactory.DeeplinkPath();
-        deeplinkPath.Description = "The path handed to the app, for example /product/123.";
         Option<string?> interstitial = TextOption("--interstitial", "auto|always|never", "Whether the page that offers to open the app is shown. Default: auto.");
         Option<string?> referrer = TextOption("--referrer-template", "template", "The install referrer passed to the store.");
         Option<int?> position = new("--position")
