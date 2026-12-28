@@ -230,6 +230,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   their sample apps show it.
 - **Android apps with more than one process:** start the SDK only in the main process. Each process has its own copy of
   the consent decision. See [Use](sdk/android/README.md#use).
+- **Privacy details of an iOS app:** the privacy report of Xcode now has the type User ID for the SDK. If your app gives a
+  login key to the SDK, say in App Store Connect that your app collects a User ID. Also say that User ID, Device ID, and
+  Product Interaction are linked to the user. Without a login key, the SDK collects no User ID.
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
   `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
@@ -978,6 +981,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   refused at this moment. Now it sends no decision then, as the Android SDK does. The answer of the control plane is the
   same. The SDK also does not send a refusal that is only in the configuration, because it looks like the default. It
   still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
+- **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** it did not name the login key that your app can give to
+  `resolve(loginKey:)`. In the consent mode `full`, the control plane keeps a hash of this key until you erase the
+  installation. Thus Apple counts it as collected data, and the manifest now has the type User ID.
 - **Android SDK and iOS SDK:**
   - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
     stayed for 30 days, and the install was not matched.
