@@ -59,11 +59,13 @@ public struct KyberwareConfig: Sendable {
     /// per-installation rate limits are what protect the data.
     public var sdkKey: String
 
-    /// Hosts of the short links this app handles, exactly as listed in the app's
+    /// Hosts of the short links this app handles, spelled as in the app's
     /// `applinks:` associated-domains entitlement (for example `["links.example.sk"]`).
     ///
     /// This is the allowlist behind ``Kyberware/handle(url:)``: only an `https` URL on one of these
-    /// hosts is treated as a Kyberware link and reported as `link_open`.
+    /// hosts is treated as a Kyberware link and reported as `link_open`. The SDK sends these reports
+    /// without a consent, because they measure your own short links. So do not add other hosts, for
+    /// example the one of your website.
     /// A pattern starting with `*.` matches one level of subdomain. With an empty list the SDK
     /// reports nothing and logs a warning, because it would otherwise have to send URLs of
     /// arbitrary hosts to the engine.
