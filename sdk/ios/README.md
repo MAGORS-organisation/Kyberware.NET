@@ -35,7 +35,7 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 - **Access:** the [CLI client](../../docs/cli.md) and an API key with the role `admin`. If you do not have them, give
   the steps below to the administrator of Kyberware.
 
-The endpoint must start with `https://`. Only `localhost` permits `http://`.
+The endpoint must start with `https://`. Only loopback addresses, for example `localhost`, permit `http://`.
 
 ### Prepare Kyberware
 

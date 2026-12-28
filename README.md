@@ -345,7 +345,7 @@ As an alternative to this procedure and the next one, run `kyberware setup`. It 
 **Next steps:**
 
 - **Your apps and websites:** Their developers continue with [SDK Integration](#sdk-integration).
-- **Other organizations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#instance-operator)).
+- **Other organizations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#workspace-and-workspaces)). A new tenant has no API key, so its people need single sign-on.
 - **Single sign-on:** Your colleagues can sign in through your identity provider ([docs/cli.md](docs/cli.md#what-the-identity-provider-needs)).
 
 ---
