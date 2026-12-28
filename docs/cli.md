@@ -46,7 +46,7 @@ Each release has one archive for each system:
 | macOS Apple silicon | `kyberware-cli-<version>-macos-arm64.tar.gz` |
 
 - **Content:** the program `kyberware` (`kyberware.exe` on Windows), `LICENSE`, `NOTICE`, and `THIRD-PARTY-NOTICES.txt`.
-- **Size:** the archive has about 45 MB, and the program has 110 to 125 MB.
+- **Size:** the archive has 42 to 45 MB, and the program has 108 to 125 MB.
 - **.NET:** the program contains the .NET runtime, so you do not install .NET. The release notes name its version.
 - **Systems:** the program runs on the
   [systems that .NET 11 supports](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md).
@@ -339,6 +339,9 @@ client does not follow a redirect.
 3. Paste the API key after `API key:`. The terminal does not show it.
 4. **Verification:** Run `kyberware whoami`. It must show your server, your workspace, and your key.
 
+> **WARNING — Loss of Access:** `kyberware logout` deletes the stored API key, and it does not ask first. No command
+> shows this key again. Before you sign out, make sure that you have a copy of the key.
+
 `kyberware logout` signs out of one profile, and `kyberware logout --all` signs out of all profiles. Your API key stays
 valid on the server until an owner [revokes](#keys) it.
 
@@ -486,7 +489,7 @@ These commands do the work of step 2 without questions:
 kyberware domains add go.example.com --default
 kyberware domains verify go.example.com --wait
 kyberware apps add ios com.example.shop --team-id ABCDE12345 --store-id 123456789
-kyberware links create https://shop.example.com/autumn --slug autumn
+kyberware links create https://example.com/autumn --slug autumn --app com.example.shop
 kyberware links test autumn
 ```
 
@@ -594,6 +597,8 @@ Do these procedures in this order, and complete them before January 11, 2027:
   the old address in your proxy. An installed app that opens the old address gets no deep link.
 - **Same slug:** Kyberware ignores upper and lower case, and the path before the slug. If two rows then have the same
   slug, the command refuses both. Keep one of them in the file.
+- **Reserved slugs:** the server refuses some slugs, for example `admin`, `api`, and `static`. [`links`](#links) has the
+  list. Change the last part of the address in the column `Short link`.
 - **Deferred deep links:** they need the [consent mode](../README.md#consent-modes) `full` and the consent of the
   visitor. The default is `aggregate_only`, and no short link then has a deferred deep link. An installed app gets its
   deep link in each consent mode.
@@ -638,7 +643,8 @@ Do these procedures in this order, and complete them before January 11, 2027:
    kyberware apps add ios com.example.shop --team-id ABCDE12345 --store-id 123456789 --custom-scheme shop --domain go.example.com
    kyberware apps add android com.example.shop --fingerprint <sha256> --domain go.example.com
    ```
-5. Set the consent mode `full`, if you need deferred deep links. This command needs the role `owner`:
+5. Set the consent mode `full`, if you need deferred deep links. This command needs the role `owner`. A key with scopes
+   also needs `tenants:read` and `tenants:write`:
 
    ```sh
    kyberware workspace edit --consent-mode full
@@ -756,6 +762,9 @@ This section has each command. `login`, `logout`, and `whoami` are in [Sign In](
 are in [Several Servers](#several-servers). `--help` shows all options of a command, for example
 `kyberware links create --help`.
 
+The examples do not depend on each other or on [First Steps](#first-steps). Write your own names and addresses in place
+of the ones with `example.com`.
+
 ### Global Options
 
 Each command accepts these options:
@@ -773,16 +782,20 @@ Each command accepts these options:
 > **WARNING — Irreversible Data Loss:** You cannot undo a command that deletes, removes, revokes, or erases an object.
 > With `--yes`, such a command does not ask you first. Use `--yes` only in a script that you tested.
 
-**Times:** an option accepts a date or an ISO 8601 time, for example `2026-12-31T23:59`. A time without `Z` and without
-an offset is in the time zone of your computer. This is different from the API, which reads such a time as UTC. Only
-`--from` and `--to` of `links rules add` need `Z` or an offset.
+**Times:** an option accepts a date or an ISO 8601 time, for example `2026-12-31T23:59`.
+
+- **Time zone:** a time without `Z` and without an offset is in the time zone of your computer. This is different from
+  the API, which reads such a time as UTC.
+- **Date without a time:** it is 00:00 at the start of this day. For example, `--expires-at 2026-12-31` ends a short
+  link before December 31. Only `--to` of `stats` includes the complete day.
+- **`--from` and `--to` of `links rules add`:** a time needs `Z` or an offset, and a date is 00:00 in UTC.
 
 ### Names of Objects
 
 | Object | How you name it |
 |---|---|
 | Short link | Slug (`autumn`), address (`go.example.com/autumn`), or ID. If more than one domain has the slug, add `--domain <host>`. |
-| Quarantined short link (`abuse quarantine`, `abuse release`) | The number that `kyberware abuse queue` shows as its ID. |
+| Short link of any workspace (`abuse quarantine`, `abuse release`) | The number in the column `Link` of `kyberware abuse queue`. The column `ID` has the ID of the report. |
 | Template | Name or ID. |
 | Domain | Host (`go.example.com`) or ID. |
 | App | Bundle ID or package name (`com.example.shop`), or ID. If iOS and Android have the same name, write `ios:com.example.shop` or `android:com.example.shop`. |
@@ -798,7 +811,7 @@ A short ID is the last 8 characters of an ID. In `links create` and `links edit`
 ### Roles and Scopes
 
 An API key has a role. If it has scopes too, it can do only what the role and the scopes permit together. A person who
-uses single sign-on has only a role. The scopes of a row are sufficient for each of its commands.
+uses single sign-on has only a role.
 
 | Action | Lowest role | Scopes |
 |---|---|---|
@@ -818,8 +831,9 @@ uses single sign-on has only a role. The scopes of a row are sufficient for each
 | Change the workspace | `owner` | `tenants:read`, `tenants:write` |
 | Commands of the [instance operator](#instance-operator) | `owner` | `tenants:write` |
 
-A command that finds a domain, an app, a template, or a short link by its name also needs the scope that shows this
-object.
+The scopes of a row are sufficient if the command names no other object. A command that finds a domain, an app, a
+template, or a short link by its name also needs the scope that shows this object. For example, `links create --app`
+also needs `apps:read`.
 
 ### Instance Operator
 
@@ -859,17 +873,21 @@ several workspaces, set `KYBERWARE_INSTANCE_TENANT_ID`.
 | `kyberware links create <target-url>` | Creates a short link. Without `--slug`, the server makes a slug of 8 characters. |
 | `kyberware links edit <link>` | Changes only the values that you name. |
 | `kyberware links versions <link>` | Shows the newest 50 versions of a short link. `--limit <n>` shows up to 500, and `--version <n>` shows one version with all its values. |
-| `kyberware links archive <link>` | Switches a short link off. It then answers HTTP `404`. Its slug stays reserved, and its history stays. |
+| `kyberware links archive <link>` | Switches a short link off. It then answers HTTP `404`. Its slug stays reserved, and its history stays. `kyberware links edit <link> --activate` switches it on again. |
 | `kyberware links delete <link>` | Deletes a short link and its history. A new short link can then have its slug. It asks you to type the slug. |
 
 ```sh
 kyberware links list --tag q4 --status active --limit 20
-kyberware links create https://shop.example.com/autumn --slug autumn --title "Autumn campaign" --app com.example.shop --tag q4
+kyberware links create https://example.com/autumn --slug autumn --title "Autumn campaign" --app com.example.shop --tag q4
 kyberware links edit autumn --expires-at 2026-12-31T23:59 --note "Ends with the season"
 kyberware links versions autumn
 ```
 
-- **Slug:** 3 to 64 characters: letters from `a` to `z`, digits, `-`, and `_`.
+- **Target URL:** its host must have a DNS record with a public address. The server refuses each other address (exit
+  code 5).
+- **Slug:** 3 to 64 characters: letters from `a` to `z`, digits, `-`, and `_`. The server refuses these reserved slugs:
+  `abuse`, `abuse-reports`, `admin`, `api`, `assets`, `healthz`, `metrics`, `openapi`, `readyz`, `scalar`, `static`, and
+  `_dl`.
 - **Status:** `active`, `scheduled`, `expired`, `archived`, or `quarantined`.
 - **Apps:** `--app` adds a routing rule with the store address of a registered app. An iOS app needs a store ID or a
   store address for this.
@@ -921,7 +939,7 @@ A template fills in the values of new short links. The API calls it a campaign.
 | `kyberware links templates delete <template>` | Deletes a template. It asks you to type the name. The short links from this template keep their values. |
 
 ```sh
-kyberware links templates create --name "Winter sale" --target-url https://shop.example.com/winter --tag winter
+kyberware links templates create --name "Winter sale" --target-url https://example.com/winter --tag winter
 kyberware links create --template "Winter sale" --slug winter
 ```
 
@@ -1015,8 +1033,8 @@ kyberware links import links.csv --resume import.ndjson --report import2.ndjson
 | `kyberware domains list` | Shows the domains of the workspace. |
 | `kyberware domains get <domain>` | Shows one domain with its status, its DNS record, and its last checks. |
 | `kyberware domains add <host>` | Adds a domain. With `--default`, new short links use it. If the server needs a DNS TXT record, the command shows this record. |
-| `kyberware domains edit <domain>` | Changes only the values that you name. `--deactivate` switches the domain off, and asks first. |
-| `kyberware domains verify <domain>` | Checks the DNS TXT record, HTTPS, and the association files. If a check fails, the exit code is 5. |
+| `kyberware domains edit <domain>` | Changes only the values that you name. `--deactivate` switches the domain off, and asks first. `--activate` switches it on again. |
+| `kyberware domains verify <domain>` | Checks that the host has a public address, and then HTTPS and the association files. If the server needs a DNS TXT record, the command checks this record first. If a check fails, the exit code is 5. |
 | `kyberware domains history <domain>` | Shows the newest 200 results, which are about 50 checks. `--limit <n>` shows up to 5,000. |
 | `kyberware domains remove <domain>` | Removes a domain that has no short links. It asks you to type the host. |
 
@@ -1041,8 +1059,11 @@ the DNS TXT record, you can prove that the host is yours:
 1. Run `kyberware domains add <host>` with a key of your own workspace. The output shows a TXT record. With `--json`,
    this record is in the hint on standard error.
 2. Publish this record. It belongs to your workspace only: the key of the instance operator gives a different record.
-3. Run `kyberware domains add <host>` again. If it still fails, try again after one hour. A DNS server can remember that
-   the record did not exist.
+3. Run `kyberware domains add <host>` again.
+   - If the output shows the TXT record again, the server did not find it. Try again after one hour. A DNS server can
+     remember that the record did not exist.
+   - If the output does not show the TXT record anymore, the server found it, but the other domain keeps the host. This
+     domain is on, or its workspace proved the ownership. Ask the instance operator.
 4. **Verification:** Run `kyberware domains verify <host>`. Each check must pass.
 
 > **CAUTION — Loss of a Host:** On a server that needs the DNS TXT record, a domain can lose its host to a different
@@ -1079,7 +1100,8 @@ kyberware apps sdk-keys create ios:com.example.shop
 
 - **Fingerprint:** use the SHA-256 fingerprint of the app signing key, and not of the upload key. In Play Console, it is
   in Test and release › App integrity.
-- **Domain:** without `--domain`, `apps add` pairs the app with the default domain.
+- **Domain:** without `--domain`, `apps add` pairs the app with the default domain. For this, a key with scopes also
+  needs `domains:read`.
 
 ### `webhooks` and `webhooks deliveries`
 
@@ -1102,6 +1124,8 @@ kyberware webhooks deliveries list --status failed
 kyberware webhooks deliveries replay-dead --limit 100
 ```
 
+- **Address:** its host must have a DNS record with a public address. The server refuses each other address (exit
+  code 5).
 - **Events:** `attribution.created`, `link.created`, `link.updated`, `link.quarantined`, `link.released`,
   `domain.verification_failed`, and `webhook.test`. Only `kyberware webhooks test <webhook>` sends `webhook.test`.
 - **`link.created` and `link.updated`:** they have `link_id`, `domain_id`, `slug`, and `version`. The server sends them
@@ -1247,8 +1271,12 @@ kyberware workspaces edit acme --suspend
   links need `full`. With `off`, `stats` counts no installs and no conversions.
 
 **Consent mode for other organizations:** each owner of a workspace can make its consent mode wider, and no setting of
-the server prevents this. If this decision must stay with you, sign in to each workspace as an owner, and do these
-steps:
+the server prevents this. If this decision must stay with you, sign in to each workspace of a different organization as
+an owner, and do these steps:
+
+> **WARNING — Loss of Access:** Do not do these steps in the workspace of the instance operator. The commands of the
+> [instance operator](#instance-operator) need the scope `tenants:write`. After step 4, no API key has this scope, and
+> without single sign-on no command gives it back.
 
 1. Create two owner keys with each scope except `tenants:write`. Do not omit a different scope, because a key can create
    only keys with its own scopes:
@@ -1337,7 +1365,8 @@ kyberware export -o kyberware-export.zip
   you can read the file.
 - **PowerShell:** use `-o <file>` and not `>`, because pipes and `>` can change the content.
 - **Rate limit:** if a long list comes to the rate limit of the server, the command waits for up to one minute, and then
-  continues. If a command does not wait, it ends with exit code 1. The message shows when you can try again.
+  continues. Before the first page of a list, it waits for at most 30 seconds. If the server asks for more, the command
+  ends with exit code 1. The message shows when you can try again.
 
 Example for bash:
 
@@ -1360,7 +1389,7 @@ if (!$?) { throw "kyberware failed with exit code $LASTEXITCODE" }
 - **Formula characters:** a spreadsheet program can run a text as a formula. This is possible if the text starts with
   `=`, `+`, `-`, `@`, a tab, or a carriage return. Thus the CLI client writes `'` before such a text. It also does this
   after a `;` or a line break, and if spaces or one `"` come before the character.
-- **Exact values:** use `--json`. In CSV, only numbers and new secrets have no added `'`.
+- **Exact values:** use `--json`. In CSV, the CLI client never adds `'` to a number or to a new secret.
 - **Excel:** open the file with Data › From Text/CSV. If your region uses `;` between the values of a list, as in
   Slovak, Czech, or German, a double-click divides the file at each `;`.
 - **Terminal:** the CLI client shows U+FFFD in place of a control character.
@@ -1370,7 +1399,7 @@ if (!$?) { throw "kyberware failed with exit code $LASTEXITCODE" }
 | Code | Meaning |
 |---|---|
 | 0 | The command did its work. Also: you declined a question, or `status` made its report. |
-| 1 | The server, the network, or the credential store failed. Also: the rate limit, an interrupted download, or a closed standard output. Also: a server that is too old, that does not have the operation, or that gives an answer that the CLI client cannot read. |
+| 1 | The server, the network, or the credential store failed. Also: the rate limit, an interrupted download, or a pipe that closes during `watch` or `-o -`. Also: a server that is too old, that does not have the operation, or that gives an answer that the CLI client cannot read. |
 | 2 | The command line is not correct. Also: a question without a terminal and without `--yes`, or a file that exists without `--force`. Also: a binary file for a terminal, or a server that does not belong to the profile. |
 | 3 | The object does not exist. |
 | 4 | You are not signed in, or your credential does not permit the action. |
@@ -1457,7 +1486,7 @@ it. WSL is Linux, so install the program for Linux there.
 | Symptom | Cause | Remedy |
 |---|---|---|
 | `Cannot reach the Kyberware server at …` | The address, the network, or the proxy is not correct. | Check `--server`, `HTTPS_PROXY`, and `NO_PROXY`. Run the command again with `--verbose`. |
-| `Cannot reach the Kyberware server at …`, with a problem of the certificate | An internal authority issued the certificate, for example Caddy with `KYBERWARE_TLS=internal`. | Add this authority to the trust store of your operating system. On Linux, you can also set `SSL_CERT_FILE`. |
+| `Cannot reach the Kyberware server at …: the secure (TLS) connection could not be established.` | An internal authority issued the certificate, for example Caddy with `KYBERWARE_TLS=internal`. | Add this authority to the trust store of your operating system. On Linux, you can also set `SSL_CERT_FILE`. |
 | The message says that the server redirected the request. | The CLI client does not follow a redirect. | Use the address in the message, usually with `https://`. |
 | `This CLI client is too old for this server.`, `This server is too old for this CLI client.`, or `The server does not have this operation.` A message can also say that this version of the CLI cannot read an answer, or does not know it. | The server and the CLI client have different releases. | [Install the CLI client of the same release](#upgrade). |
 | `This server is too old for this CLI client.`, but the releases are the same. | A proxy removes the header `Kyberware-Api-Version` from the answers of the control plane. | Configure the proxy to keep this header. With `--verbose`, the CLI client shows if the header is missing. |
@@ -1469,6 +1498,9 @@ it. WSL is Linux, so install the program for Linux there.
 | Windows PowerShell 5.1 shows one empty row, or a file is damaged. | `ConvertFrom-Json` gives the list as one object. `>` changes the content of a file. | Use the parentheses of the [example](#output-formats-and-scripting), and `-o <file>` in place of `>`. |
 | Windows shows boxes or question marks in place of `✓` and `✗`, or simple charts. | The font of the old console window does not have these characters. | Use Windows Terminal. Each sign also has a text, so you lose no information. |
 | macOS or Windows blocks the program. | The program has no signature of Apple or Microsoft. | See [If Your System Blocks the Program](#if-your-system-blocks-the-program). |
+
+> **WARNING — Loss of Access:** `kyberware logout --all` deletes each stored API key, and it does not ask first. No
+> command shows a key again. Make sure that you have a copy of each key.
 
 **To start again,** run `kyberware logout --all`. Then delete the [configuration directory](#configuration-directory),
 and sign in.
