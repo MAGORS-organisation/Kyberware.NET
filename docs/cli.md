@@ -594,7 +594,7 @@ Do these procedures in this order, and complete them before January 11, 2027:
   the old address in your proxy. An installed app that opens the old address gets no deep link.
 - **Same slug:** Kyberware ignores upper and lower case, and the path before the slug. If two rows then have the same
   slug, the command refuses both. Keep one of them in the file.
-- **Deferred deep links:** they need the [consent mode](#workspace-and-workspaces) `full` and the consent of the
+- **Deferred deep links:** they need the [consent mode](../README.md#consent-modes) `full` and the consent of the
   visitor. The default is `aggregate_only`, and no short link then has a deferred deep link. An installed app gets its
   deep link in each consent mode.
 - **Fallback links:** if a platform has a fallback link (`ifl` or `afl`), a phone without the app opens this page and
