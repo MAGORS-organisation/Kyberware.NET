@@ -14,7 +14,7 @@ final class ConsentRulesTests: XCTestCase {
     private static let attributionOnly = KyberwareConsent(analytics: false, attribution: true, timestamp: TestDates.moment)
 
     /// 30 days: not final, because the user can still agree.
-    private static let noMatch = DeferredLink(matched: false, matchType: .none, confidence: 0, expiresIn: 2_592_000)
+    private static let noMatch = DeferredLink(matched: false, matchType: .noMatch, confidence: 0, expiresIn: 2_592_000)
     private static let notFinalNoMatch = #"{"matched":false,"match_type":"none","confidence":0,"params":{},"expires_in":2592000}"#
     private static let open = KyberwareEvent.linkOpen(url: URL(string: "https://links.example.test/aB3xK9pQ")!)
 

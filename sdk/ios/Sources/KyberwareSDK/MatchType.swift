@@ -10,7 +10,7 @@ import Foundation
 /// branch on ``isDeterministic`` before doing anything irreversible for the user.
 public enum KyberwareMatchType: String, Sendable, Hashable, CaseIterable, Codable {
     /// No attribution could be established. The app should run its normal onboarding.
-    case none = "none"
+    case noMatch = "none" // Not `none`: after an optional value, `.none` means `nil` in Swift.
     /// Android Play Install Referrer carried the click id. **Never produced on iOS** — the
     /// platform has no equivalent channel.
     case installReferrer = "install_referrer"
@@ -33,12 +33,12 @@ public enum KyberwareMatchType: String, Sendable, Hashable, CaseIterable, Codabl
         switch self {
         case .installReferrer, .login, .claimCode, .directOpen:
             return true
-        case .none, .probabilistic:
+        case .noMatch, .probabilistic:
             return false
         }
     }
 
-    /// Decodes leniently: an unrecognised value from a newer server is treated as ``none``
+    /// Decodes leniently: an unrecognised value from a newer server is treated as ``noMatch``
     /// rather than failing the whole response. Unknown means "not attributed", never
     /// "attributed somehow".
     public init(from decoder: Decoder) throws {
@@ -48,7 +48,7 @@ public enum KyberwareMatchType: String, Sendable, Hashable, CaseIterable, Codabl
             self = known
         } else {
             KyberwareLog.warning("unknown match_type '\(raw)' from server, treating as none")
-            self = .none
+            self = .noMatch
         }
     }
 }
