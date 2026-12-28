@@ -37,6 +37,51 @@ public sealed class LinkImportSendTests
         Assert.Equal("https://go.example.com/gen1001", (string?)results[0]["short_url"]);
     }
 
+    /// <summary>
+    /// For example <c>&gt; result.txt</c> on a full disk. Without the other batches and the report, a second import would make the
+    /// first links again.
+    /// </summary>
+    [Fact]
+    public async Task A_progress_line_that_cannot_be_written_goes_to_standard_error_and_the_import_continues()
+    {
+        using CliHarness cli = new() { StdoutFailure = NoSpace };
+        await SetUpAsync(cli);
+        ToolTestSupport.AnswerBulkCreated(cli);
+        string file = WriteRows(cli, 3);
+        string report = Path.Combine(cli.ScratchPath, "report.ndjson");
+
+        int exit = await cli.RunAsync("links", "import", file, "--batch-size", "1", "--report", report);
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal(3, cli.RequestsTo(HttpMethod.Post, ToolTestSupport.BulkPath).Count);
+        Assert.Equal(["created", "created", "created"], ReportLines(report).Select(line => (string)line["status"]!));
+        Assert.Equal(
+            [
+                "! Batch 1 of 3: 1 row, 1 created, 0 failed.",
+                "! Batch 2 of 3: 1 row, 1 created, 0 failed.",
+                "! Batch 3 of 3: 1 row, 1 created, 0 failed.",
+                "✗ Cannot write the result to standard output: No space left on device.",
+                "  Check that the program or file that receives the result is still there.",
+            ],
+            cli.StderrLines);
+    }
+
+    [Fact]
+    public async Task A_stopped_import_names_its_report_also_when_the_result_cannot_be_written()
+    {
+        using CliHarness cli = new() { StdoutFailure = NoSpace };
+        await SetUpAsync(cli);
+        cli.AnswerWith(HttpMethod.Post, ToolTestSupport.BulkPath, _ => CliHarness.NdjsonResponse([ToolTestSupport.Created("row-1", "1001", "a")]));
+        string file = WriteRows(cli, 2);
+        string report = Path.Combine(cli.ScratchPath, "report.ndjson");
+
+        int exit = await cli.RunAsync("links", "import", file, "--batch-size", "1", "--report", report);
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Contains("✗ The import stopped after row 1: The server's answers did not line up with the rows sent.", cli.StderrLines);
+        Assert.Contains(report + " lists every row.", cli.Stderr, StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_batch_holds_at_most_eight_mebibytes()
     {
@@ -428,6 +473,8 @@ public sealed class LinkImportSendTests
         Assert.Contains("✗ The import stopped before row 1: The command was cancelled.", cli.StderrLines);
         Assert.Contains("--resume", cli.Stderr, StringComparison.Ordinal);
     }
+
+    private static IOException NoSpace() => new("No space left on device");
 
     private static async Task SetUpAsync(CliHarness cli)
     {

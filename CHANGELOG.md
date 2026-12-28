@@ -781,7 +781,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   error of .NET and without a report. Now only this row is `invalid`.
 - **CLI client (`kyberware`), full disk:** when a command could not write its result to a file, it ended with an error of
   .NET. An example is `kyberware links list --json > links.json` on a full disk. Now a message gives the reason, and the exit
-  code is `1`. The file is then not complete.
+  code is `1`. The file is then not complete. A change that the command made before stays.
+  - `links import` ended after its first batch of rows and wrote no report. Now it sends all rows and writes the report. The
+    exit code is `1` here too.
   - A message that the command cannot write to standard error, for example with `--verbose 2> log.txt`, does not stop the
     command anymore. It does not change the exit code.
 - **CLI client (`kyberware`), end of a command** (#69): a command could hang after its output. This was possible when the
