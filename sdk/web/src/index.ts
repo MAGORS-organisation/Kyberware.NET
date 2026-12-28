@@ -69,6 +69,8 @@ interface ResolveCacheEntry {
   readonly install_id: string;
   readonly stored_at: number;
   readonly result: ResolveResult;
+  /** The click identifiers from the page URL that this answer knows. 1.0.0-a1 to 1.0.0-a3 did not store them. */
+  readonly click_ids?: readonly string[];
 }
 
 function validateConfig(config: KyberwareConfig): void {
@@ -173,16 +175,16 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   const page = globalThis as Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>;
   page.addEventListener?.('pageshow', onPageShow);
 
-  const readCache = (id: string): ResolveResult | null => {
+  const readCache = (id: string): ResolveCacheEntry | null => {
     const entry = readJson<ResolveCacheEntry>(session, RESOLVE_CACHE_KEY);
     if (entry?.install_id !== id) return null;
-    const { expiresIn } = entry.result;
+    const { expiresIn, matchType } = entry.result;
     if (expiresIn > 0 && entry.stored_at + expiresIn * 1000 <= Date.now()) {
       session.remove(RESOLVE_CACHE_KEY);
       return null;
     }
     // A newer SDK on the same origin may have stored a match type this version does not know.
-    return isKnownMatchType(entry.result.matchType) ? entry.result : { ...entry.result, matchType: 'none' };
+    return isKnownMatchType(matchType) ? entry : { ...entry, result: { ...entry.result, matchType: 'none' } };
   };
 
   /** The query string of the page URL, or an empty one when the SDK must not read it. */
@@ -199,12 +201,18 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     if (!consent.canPersistInstallId()) return noMatch();
     const id = installId.get();
     const [, changes] = consent.changes();
-    if (options.force !== true) {
-      const cached = readCache(id);
+    const cached = readCache(id);
+    // An explicit referrer replaces the one of the page, so the request then does not name the click of the page.
+    const search = typeof options.referrer === 'string' ? '' : pageSearch();
+    const clickId = clickIdFromSearch(search);
+    const knownClicks = cached?.click_ids ?? [];
+    const isNewClick = clickId !== undefined && !knownClicks.includes(clickId);
+    if (cached !== null && options.force !== true) {
       // New evidence (a claim code, a login key, an explicit referrer) is worth a request
       // unless the cached answer is already deterministic, as in the iOS and Android SDKs.
+      // In a tab, the click of a short link that the visitor opened later is new evidence too.
       const evidence = trimmed(options.claimCode) ?? trimmed(options.loginKey) ?? trimmed(options.referrer);
-      if (cached !== null && (evidence === undefined || isDeterministic(cached))) return cached;
+      if ((evidence === undefined && !isNewClick) || isDeterministic(cached.result)) return cached.result;
     }
 
     // Without the opt-in: no `signals` member at all — not an empty object.
@@ -215,7 +223,7 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
       platform: platformInfo.platform,
       appVersion: config.appVersion,
       osVersion: platformInfo.osVersion,
-      referrer: options.referrer ?? referrerFromSearch(pageSearch()),
+      referrer: options.referrer ?? referrerFromSearch(search),
       claimCode: options.claimCode,
       loginKey: options.loginKey,
       signals,
@@ -232,7 +240,12 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     sync();
     if (!consent.canPersistInstallId() || consent.changes()[1] !== changes) return noMatch();
     if (!isDestroyed()) {
-      const entry: ResolveCacheEntry = { install_id: id, stored_at: Date.now(), result };
+      const entry: ResolveCacheEntry = {
+        install_id: id,
+        stored_at: Date.now(),
+        result,
+        click_ids: isNewClick ? [...knownClicks, clickId] : knownClicks,
+      };
       writeJson(session, RESOLVE_CACHE_KEY, entry);
     }
     logger.debug('resolved', result.matchType, result.confidence);

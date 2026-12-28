@@ -232,6 +232,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
 - **Times in the Web SDK:** if your page gives a `ts` to `track()` or `setConsent()`, write `Z` or an offset before you
   update the SDK. A time without them is UTC now. Before, it was in the time zone of the browser.
+- **Privacy notice of your website:** if it names the data that the Web SDK stores in the browser, correct it. The section
+  Changed has the new data ("Web SDK").
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
@@ -677,8 +679,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first
   `initialize()` of a process. After `deleteLocalData()`, it returns a link of your `linkHosts` but does not report it.
   Before, these calls threw this exception, and could end the app. The other calls still throw it.
-- **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The SDK does not
-  write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
+- **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The entry
+  `kyberware.resolve` now also has the click identifiers (`dl_cid`) for which `resolve()` asked in this tab. The SDK does
+  not write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
   entries, correct it.
 
 <!-- sdk-packages -->
@@ -1000,6 +1003,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - Some events could stay in the browser after the visitor withdrew the analytics consent, and the SDK sent them when
     the visitor agreed again. These were the events of an earlier page, and the events of a request that failed while
     the page was hidden. The SDK now deletes them.
+  - When `resolve()` got no match, the SDK kept this answer until the visitor closed the tab. If the visitor then opened a
+    short link in the same tab, the page did not get the match. Now a new click identifier (`dl_cid`) in the address of
+    the page causes a new request, one time for each click. An answer with a deterministic match stays. If your page calls
+    `resolve({ force: true })` for this reason, remove this call: by default, one installation can ask only 5 times in one
+    hour.
   - When the storage of the browser was full, the SDK could forget a withdrawal at the next page load.
   - An open tab, and a page that the browser showed again from its back/forward cache, continued with the old decision.
     They now use the decision that a different page stored.

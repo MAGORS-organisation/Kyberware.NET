@@ -264,6 +264,10 @@ export interface KyberwareClient {
    * Ask the engine which link brought this browser here. Without attribution consent it answers at
    * once without a match and sends nothing: call it again after the visitor agrees. It also answers
    * without a match when the visitor withdraws this consent while the request runs.
+   *
+   * The SDK keeps the answer for the tab. New evidence causes a new request, unless this answer has a
+   * deterministic match. New evidence is a claim code, a login key, a referrer, or a click identifier
+   * (`dl_cid`) that is new in the page URL.
    */
   resolve(options?: ResolveOptions): Promise<ResolveResult>;
   /** Register an indexed S2 login hint for O(1) reconciliation after install. */
