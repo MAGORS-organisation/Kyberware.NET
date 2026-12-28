@@ -242,12 +242,13 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
             client, Analytics + "/funnels?from=2026-12-01T00:00:00.123456789Z&to=2026-12-24T18:00%2B01:00", Ct);
         Assert.Equal(HttpStatusCode.OK, precise.StatusCode);
 
-        // Without an offset, a time is UTC.
-        using HttpResponseMessage utc = await fixture.Key.GetAsync(
-            client, Analytics + "/timeseries?from=2026-02-01T00:00:00&to=2026-02-02T12:00", Ct);
-        using JsonDocument report = JsonDocument.Parse(await utc.Content.ReadAsStringAsync(Ct));
-        Assert.Equal("2026-02-01T00:00:00+00:00", report.RootElement.GetProperty("from").GetString());
-        Assert.Equal("2026-02-02T12:00:00+00:00", report.RootElement.GetProperty("to").GetString());
+        // Without an offset, a time is UTC. One of the two visits was in this hour.
+        DateTimeOffset visit = DateTimeOffset.UtcNow.AddHours(-3);
+        string period = string.Create(
+            CultureInfo.InvariantCulture, $"from={visit.AddMinutes(-30):yyyy-MM-dd'T'HH:mm}&to={visit.AddMinutes(30):yyyy-MM-dd'T'HH:mm:ss}");
+        using HttpResponseMessage utc = await fixture.Key.GetAsync(client, Analytics + "/funnels?" + period, Ct);
+        using JsonDocument hour = JsonDocument.Parse(await utc.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(1, hour.RootElement.GetProperty("clicks").GetInt64());
     }
 
     [RequiresDockerFact]
