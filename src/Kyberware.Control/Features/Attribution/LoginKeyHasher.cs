@@ -34,6 +34,9 @@ public sealed class LoginKeyHasher
     /// </summary>
     public const string ClickExtraKey = "login_key";
 
+    /// <summary>Longest account hash that a request can have.</summary>
+    internal const int MaxLoginKeyLength = 256;
+
     private static readonly byte[] Salt = "kyberware:crypto:hkdf:v1"u8.ToArray();
     private static readonly byte[] Info = "kyberware:attribution:login-key:v1"u8.ToArray();
 

@@ -1,47 +1,39 @@
 # =============================================================================
-# Publish SDKs — gives the SDK packages of a GitHub release to npm and to Maven Central.
+# Publish SDKs — gives the Web SDK of a GitHub release to npm.
 #
-#   check          downloads the packages from the release, verifies that release.yml signed them for this tag, checks
-#                  their content, and asks each registry whether it has this version already
-#   npm            @kyberware/web, by trusted publishing: a short-lived identity of this workflow, no token, provenance
-#   maven-central  net.kyberware:kyberware-sdk, signed with the PGP key of the project
+#   check  downloads the package from the release, verifies that release.yml signed it for this tag, checks its content,
+#          and asks npm whether it has this version already
+#   npm    publishes @kyberware/web with trusted publishing: a short-lived identity of this workflow, no token, provenance
 #
-# It builds nothing, so the registries and the GitHub release have the same bytes. Nobody can change a published
-# version. Therefore each registry has an environment, and a person must approve its job.
-# Swift Package Manager needs no job: the tag is the release of the iOS SDK.
+# It builds nothing, so npm and the GitHub release have the same bytes. Nobody can change a published version. Therefore
+# a person must approve the job npm, in an environment.
+# npm is the only registry. The Android SDK is a signed file of the release, and the tag is the release of the iOS SDK.
 #
-# Nothing is published until the repository variable KYBERWARE_SDK_REGISTRIES names a registry: "npm", "maven-central"
-# or "npm maven-central". From then on, release.yml starts this workflow at the end of each release. To publish an
-# older release, or to try again after an error:  gh workflow run publish-sdks.yml --ref v<version>
-#   - A version that a registry has already is only checked again. So a run without an error means that each registry in
-#     the variable has the complete version.
+# Nothing is published until the repository variable KYBERWARE_PUBLISH_NPM is true. From then on, release.yml starts this
+# workflow at the end of each release. To publish an older release, or to try again after an error:
+#   gh workflow run publish-sdks.yml --ref v<version>
+#   - A version that npm has already is only checked again. So when the variable is true, a run without an error means
+#     that npm has the complete version.
 #   - Publish older releases in their order, and start the next one when the one before is published. A dist-tag of npm
 #     names the newest version of its stage, so the check job refuses 1.0.0-b1 when npm already has 1.0.0-b2.
 #   - A release has only one run at a time, and all releases together have only one npm job at a time. The next npm job
 #     waits until a person approves or rejects the one before.
-#   - An error in the check job stops the run for both registries. To go on with one of them, name only this one in the
-#     variable.
 #   - Without the variable, only the check job runs. It is a test of the release that publishes nothing.
 #
-# Set-up, once for each registry, and the variable last:
-#   Both            An environment with the name of the registry (npm, maven-central), a required reviewer, and the
-#                   deployment tag rule v*. The check job refuses an environment without a required reviewer, because
-#                   GitHub makes a missing environment without any protection.
-#   npm             1. The free organisation "kyberware", and a first version of the package from a person, because a
-#                      package must exist before it can have a trusted publisher: an empty @kyberware/web@0.0.0. It gets
-#                      the dist-tag latest, which a pre-release must never have.
-#                   2. In the settings of the package, the trusted publisher: organisation MAGORS-organisation,
-#                      repository Kyberware.NET, workflow publish-sdks.yml, environment npm, allowed action "npm publish".
-#                      It expires when it is not used within 2 days.
-#                   3. After the first publication: "Require two-factor authentication and disallow tokens".
-#   maven-central   1. The namespace net.kyberware on https://central.sonatype.com, proved by a TXT record of
-#                      kyberware.net.
-#                   2. A PGP key, with its public part on keyserver.ubuntu.com or keys.openpgp.org.
-#                   3. Secrets of the environment: MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD (a user token of the
-#                      portal), MAVEN_GPG_KEY (the secret key, ASCII-armoured) and MAVEN_GPG_PASSPHRASE.
-#   Then            In the next release, name the registries in README.md ("SDK Registry Distribution") and in the section
-#                   Install of the guides of the Web SDK and of the Android SDK. These texts name only the files of the
-#                   release until then.
+# Set-up, once, and the variable last:
+#   1. The environment npm, with a required reviewer and the deployment tag rule v*. The check job refuses an environment
+#      without a required reviewer, because GitHub makes a missing environment without any protection.
+#   2. On npm, the free organisation "kyberware", and a first version of the package from a person, because a package must
+#      exist before it can have a trusted publisher: an empty @kyberware/web@0.0.0. It gets the dist-tag latest, which a
+#      pre-release must never have.
+#   3. In the settings of the package, the trusted publisher: organisation MAGORS-organisation, repository Kyberware.NET,
+#      workflow publish-sdks.yml, environment npm, allowed action "npm publish". It expires when it is not used within 2
+#      days.
+#   4. The variable KYBERWARE_PUBLISH_NPM.
+#   5. After the first publication, in the settings of the package: "Require two-factor authentication and disallow
+#      tokens".
+#   6. In the next release, name npm in README.md ("SDK Registry Distribution") and in the section Install of the guide of
+#      the Web SDK. These texts name only the file of the release until then.
 # =============================================================================
 name: Publish SDKs
 
@@ -57,16 +49,15 @@ concurrency:
 
 jobs:
   check:
-    name: Check the packages of the release
+    name: Check the package of the release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      actions: read # the protection rules of the environments
+      actions: read # the protection rules of the environment
       contents: read
     outputs:
       version: ${{ steps.tag.outputs.version }}
-      npm: ${{ steps.registries.outputs.npm }}
-      maven-central: ${{ steps.registries.outputs.maven-central }}
+      npm: ${{ steps.npm.outputs.state }}
     steps:
       - name: A release tag
         id: tag
@@ -87,69 +78,55 @@ jobs:
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       # A draft is not visible with this token, so an unfinished release ends here.
-      - name: Download the packages and verify them
+      - name: Download the package and verify it
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.tag.outputs.version }}
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
         run: |
-          web="kyberware-web-$VERSION.tgz"
-          android="kyberware-sdk-android-$VERSION-maven.zip"
+          name="kyberware-web-$VERSION.tgz"
           mkdir packages
-          for name in "$web" "$android"; do
-            gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir packages --pattern "$name" --pattern "$name.sigstore.json"
-            cosign verify-blob --bundle "packages/$name.sigstore.json" \
-              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              --certificate-identity "$IDENTITY" \
-              "packages/$name"
-          done
-          python3 .github/scripts/sdk-package.py web "packages/$web" --version "$VERSION"
-          python3 .github/scripts/sdk-package.py android "packages/$android" --version "$VERSION"
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir packages --pattern "$name" --pattern "$name.sigstore.json"
+          cosign verify-blob --bundle "packages/$name.sigstore.json" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "$IDENTITY" \
+            "packages/$name"
+          python3 .github/scripts/sdk-package.py web "packages/$name" --version "$VERSION"
 
-      - name: Look at the registries
-        id: registries
+      - name: Look at npm
+        id: npm
         env:
           GH_TOKEN: ${{ github.token }}
-          REGISTRIES: ${{ vars.KYBERWARE_SDK_REGISTRIES }}
+          PUBLISH: ${{ vars.KYBERWARE_PUBLISH_NPM }}
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          npm=off
-          central=off
-          for registry in $REGISTRIES; do
-            if [ "$registry" != npm ] && [ "$registry" != maven-central ]; then
-              echo "::error::KYBERWARE_SDK_REGISTRIES names '$registry'. It can name npm and maven-central."
-              exit 1
-            fi
-            rules="$(gh api "repos/$GITHUB_REPOSITORY/environments/$registry" --jq '.protection_rules[].type' || true)"
-            if ! grep -qx required_reviewers <<< "$rules"; then
-              echo "::error::The environment $registry has no required reviewer. The header of publish-sdks.yml has the set-up."
-              exit 1
-            fi
-            if [ "$registry" = npm ]; then
-              npm="$(python3 .github/scripts/sdk-package.py npm-state "packages/kyberware-web-$VERSION.tgz" --version "$VERSION")"
-            else
-              central="$(python3 .github/scripts/sdk-package.py central-state "packages/kyberware-sdk-android-$VERSION-maven.zip" --version "$VERSION")"
-            fi
-          done
-          echo "npm=$npm" >> "$GITHUB_OUTPUT"
-          echo "maven-central=$central" >> "$GITHUB_OUTPUT"
-          {
-            echo "| Registry | Version $VERSION before this run |"
-            echo "|---|---|"
-            echo "| npm | $npm |"
-            echo "| Maven Central | $central |"
-          } >> "$GITHUB_STEP_SUMMARY"
+          case "$PUBLISH" in
+            true) ;;
+            "" | false)
+              echo "state=off" >> "$GITHUB_OUTPUT"
+              echo "KYBERWARE_PUBLISH_NPM is not true, so this run publishes nothing." >> "$GITHUB_STEP_SUMMARY"
+              exit 0 ;;
+            *)
+              echo "::error::KYBERWARE_PUBLISH_NPM is '$PUBLISH'. It can be true or false."
+              exit 1 ;;
+          esac
+          rules="$(gh api "repos/$GITHUB_REPOSITORY/environments/npm" --jq '.protection_rules[].type' || true)"
+          if ! grep -qx required_reviewers <<< "$rules"; then
+            echo "::error::The environment npm has no required reviewer. The header of publish-sdks.yml has the set-up."
+            exit 1
+          fi
+          state="$(python3 .github/scripts/sdk-package.py npm-state "packages/kyberware-web-$VERSION.tgz" --version "$VERSION")"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          echo "npm before this run: version $VERSION is $state." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Keep the checked packages for the next jobs
+      - name: Keep the checked package for the next job
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: sdk-packages
+          name: sdk-package
           path: packages/
           if-no-files-found: error
           retention-days: 30 # an approval can wait for 30 days
 
-  # In the next two jobs, the first step after the download asks the registry again: the approval can come days after the
-  # check, and a job that failed after its upload can run again.
   npm:
     name: npm
     needs: [check]
@@ -181,12 +158,13 @@ jobs:
         with:
           node-version: 24
 
-      - name: Download the checked packages
+      - name: Download the checked package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: sdk-packages
+          name: sdk-package
           path: packages
 
+      # The approval can come days after the check, and a job that failed after its upload can run again.
       - name: Look at npm again
         id: npm
         run: |
@@ -203,54 +181,3 @@ jobs:
 
       - name: Verify the bytes, the dist-tags and the provenance
         run: python3 .github/scripts/sdk-package.py npm-verify "packages/kyberware-web-$VERSION.tgz" --version "$VERSION"
-
-  maven-central:
-    name: Maven Central
-    needs: [check]
-    # Also when Maven Central has only some of the files. The job then waits for the other ones, and fails without them.
-    if: ${{ needs.check.outputs.maven-central == 'absent' || needs.check.outputs.maven-central == 'incomplete' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 75
-    environment:
-      name: maven-central
-      url: https://central.sonatype.com/artifact/net.kyberware/kyberware-sdk/${{ needs.check.outputs.version }}
-    permissions:
-      contents: read
-    env:
-      VERSION: ${{ needs.check.outputs.version }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Download the checked packages
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: sdk-packages
-          path: packages
-
-      - name: Look at Maven Central again
-        id: central
-        run: |
-          state="$(python3 .github/scripts/sdk-package.py central-state "packages/kyberware-sdk-android-$VERSION-maven.zip" --version "$VERSION")"
-          echo "state=$state" >> "$GITHUB_OUTPUT"
-
-      - name: Sign
-        if: ${{ steps.central.outputs.state == 'absent' }}
-        env:
-          MAVEN_GPG_KEY: ${{ secrets.MAVEN_GPG_KEY }}
-          MAVEN_GPG_PASSPHRASE: ${{ secrets.MAVEN_GPG_PASSPHRASE }}
-        run: >-
-          python3 .github/scripts/sdk-package.py central-bundle "packages/kyberware-sdk-android-$VERSION-maven.zip"
-          --version "$VERSION" --out "packages/kyberware-sdk-$VERSION-bundle.zip"
-
-      - name: Publish
-        if: ${{ steps.central.outputs.state == 'absent' }}
-        env:
-          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
-          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
-        run: python3 .github/scripts/sdk-package.py central-publish "packages/kyberware-sdk-$VERSION-bundle.zip" --version "$VERSION"
-
-      - name: Verify the files that Maven Central serves
-        run: python3 .github/scripts/sdk-package.py central-verify "packages/kyberware-sdk-android-$VERSION-maven.zip" --version "$VERSION"

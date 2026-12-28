@@ -50,7 +50,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
      answers were arrays.
   4. Send only parameters and members that the OpenAPI document has. For example, do not send a full answer back
      in a `PATCH`.
-  5. Write `Z` or an offset in each time, for example `2026-12-24T18:00:00Z`.
+  5. If your control plane has a time zone of its own (`TZ`), write `Z` or an offset in each time that a client sends. A time
+     without them is UTC now. Before, a time in a body was in the time zone of the control plane.
   6. If a client reads the `type` of an error, compare it with "errors" in the section Changed.
   7. Compare the values that your clients send with "values that are not valid" in the section Changed.
 - **Proxy in front of the control plane:** if your proxy removes answer headers that it does not know, let
@@ -190,7 +191,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   your program. The document has more facts now, so the types of the client can be different.
 
 - **Webhooks:** if your endpoint checks the payload with our JSON schemas, load the new schemas. The old ones refuse a new
-  member, and a later release can add one.
+  member, and a later release can add one. Also make sure that your endpoint ignores a part of `Kyberware-Signature` and a key
+  of `/.well-known/jwks.json` that it does not know. A later release can add them. See
+  [Webhook Signing Keys](README.md#webhook-signing-keys).
 
 - **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
   services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
@@ -295,15 +298,18 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **OpenAPI document:** the document has all that a client needs. For each route, it has the credential, the scope, the role,
   and each answer. It also has the headers `Idempotency-Key`, `Idempotency-Replayed`, `Kyberware-Api-Version`, and
-  `Retry-After`, the permitted values and the defaults of the parameters, and the extension members of an error. Kyberware
-  takes these facts from its own code, and each integration test compares the answers with the document.
+  `Retry-After`, the permitted values and the defaults of the parameters, the limits of a request (the longest text and the
+  most items of a list), and the extension members of an error. Kyberware takes these facts from its own code. The
+  integration tests compare each answer with the document, and send each permitted value and each limit.
 
 - **Management API, answers:** an application has `play_signing_fingerprints`, a domain has `default_og`, and the answer to
   a new API key has `scopes`. Before, you could set these values, but not read them.
 - **Management API, bulk import:** the answer to a repeated import has the header `Idempotency-Replayed: true`. When the
   first import still runs, the `409` has the `reason` `in_progress`.
 - **CLI client (`kyberware`):** `apps get` shows the Play signing fingerprints, and `domains get` shows the default Open
-  Graph values.
+  Graph values. `apps edit --play-signing-fingerprints` saves nothing when the application already has these values.
+  `keys create` always shows the scopes of the new key. Before, it did not know them with `--json`, or when it could not read
+  the list of the keys.
 
 - **Control plane (`kyberware-control`), deprecated routes:** when a later version replaces a route, the old route works until
   the next major version. Each of its answers has the headers `Deprecation` and `Link`, and the log event 5907 names each
@@ -344,8 +350,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **Packages of the SDKs:** each release has the Web SDK (`kyberware-web-<version>.tgz`) and the Android SDK
   (`kyberware-sdk-android-<version>-maven.zip`) as signed files. npm installs the Web SDK from this file.
-  The Android SDK is a Maven repository in an archive, with the sources and the documentation. The SDKs are not on npm
-  or Maven Central yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
+  The Android SDK is a Maven repository in an archive, with the sources and the documentation. The Web SDK is not on npm
+  yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
 
 - **Comparison with the previous release:** before a release is published, the release workflow compares a
   visit of a short link with the previous release, on one computer and at the same time. The workflow stops
@@ -384,9 +390,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   parameter or of the member:
   - a `limit` or an `interval_seconds` outside its range, and a `cursor` that is not from this list. Before, you
     got the nearest permitted value, or the first page again;
-  - a time without `Z` and without an offset. Before, the control plane read it in the time zone of its server. A time
-    in a different form than `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00` is refused too, for example with a
-    space in place of `T`, or with the offset `+01`;
+  - a time in a different form than `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00`, for example with a space in
+    place of `T`, with the offset `+01`, or a date alone. The seconds, their fraction, and the offset are optional;
   - an empty `from`, `to`, `campaign_id`, `include_bots`, or `limit` of a report. Before, it was the same as an absent
     one;
   - a value of `include_bots` that is not `true` or `false`, for example `1`;
@@ -448,14 +453,21 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     each version. Without `--limit`, `domains history` reads 200 results, not 50.
   - `stats export` of a breakdown has up to 100,000 rows without `--limit`.
   - `links import` with an NDJSON file: the control plane refuses rows that `1.0.0-a3` accepted. Examples are a row
-    with a time without an offset, with an unknown field inside `og` or a rule, with `Web` or a number in place of
-    `web`, or with `null` for a UTM parameter. Such a row is `failed`, the command imports the other rows, and it
-    ends with exit code `5`. `--dry-run` finds these rows before the import. A CSV file needs no change.
+    with an unknown field inside `og` or a rule, with `Web` or a number in place of `web`, or with `null` for a UTM
+    parameter. Such a row is `failed`, the command imports the other rows, and it ends with exit code `5`. `--dry-run`
+    finds these rows before the import. A CSV file needs no change.
   - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
     client, or that does not have the operation, gives exit code `1`.
   - The form of the output with `--json` changes only for `links test`, `links versions`, `stats breakdown`, and
-    `stats summary` (see below). Two values change: `og` of a template is `{}` when it has no Open Graph values, and
-    `target_url` is absent for a short link that has its target only in its rules.
+    `stats summary` (see below). Three values change: `og` of a template is `{}` when it has no Open Graph values,
+    `target_url` is absent for a short link that has its target only in its rules, and the platforms and channels of
+    the rules are as the OpenAPI document writes them, for example `ios`, and not `iOS`.
+  - With `--json` and `--output yaml`, the commands of `apps` also have `play_signing_fingerprints`, the ones of
+    `domains` have `default_og`, and `keys create` has `scopes`.
+
+- **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
+  SDKs. Before, such a time in a body was in the time zone of the control plane. The containers have the time zone UTC.
+  So nothing changes if you do not set `TZ`.
 
 - **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
   member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.
@@ -495,7 +507,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   It can change in each release, so use `reason` in a program. Before, `trace` was a list of sentences.
   `matched_rule_id` is absent when no rule matched. Before, it was an empty text. `url` is absent when neither the rule nor
   the short link has a web URL. Before, it was only a query string. When the rule that matches has no URL to send the client
-  to, `decision` is `not_found`, because the edge node answers `404`.
+  to, `decision` is `not_found`, because the edge node answers `404`. `deeplink_path` is absent when `decision` is `blocked`
+  or `not_found`, because this client gets nothing.
 - **Management API, versions of a short link:** `snapshot` has the members of `GET /api/v1/links/{id}`, also for a
   version that an earlier release stored. Thus a client can send the values of a version back, for example its routing
   rules. Before, `id` was a number, `routing_rules`, `utm`, and `og_meta` were texts that held JSON, and some values
@@ -563,9 +576,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `Kyberware:Edge:BotDetection:VerificationTimeoutMilliseconds` replace the old names (see the steps for the upgrade). The
   meaning and the defaults did not change.
 
-- **Stable interfaces:** from this version, the API, the webhooks, the public routes of the edge node, and the configuration
-  keys change only by the rules in [docs/api-stability.md](docs/api-stability.md). An interface that must go works until the
-  next major version.
+- **Stable interfaces:** from this version, the API, the webhooks, the public routes of the edge node, the configuration
+  keys, and the public classes and functions of the SDKs change only by the rules in
+  [docs/api-stability.md](docs/api-stability.md). An interface that must go works until the next major version.
 
 - **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
   more passwords are required. Without them, `migrate` ends with an error that names the role, and the two
@@ -858,12 +871,33 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   their media types.
 
 - **Control plane (`kyberware-control`), `Retry-After`:** each `429` and each `503` with a problem document has this header.
-  Before, it was missing when an analytics stream was refused, and in some answers with `503`.
+  Before, it was missing when an analytics stream was refused, and in some answers with `503`. A page of a different origin
+  can now read the header in the answers of the SDK routes. Before, the browser hid it, and the Web SDK did not know when to
+  send its events again.
+- **Management API, abuse reports:** `resolved_at` is the time at which the report was closed, so only a report that is
+  `rejected` or `resolved` has it. Before, each decision wrote a time, also `triaged` and `confirmed`. This is also true for
+  the archive of a tenant.
+- **Control plane (`kyberware-control`), check of the settings:** the control plane now checks the ranges of
+  `Kyberware:Persistence`, and `TenantClaim` and `RoleClaim` of `Kyberware:Identity:Oidc`, at its start, as it does with the
+  other settings. Before, it started with a value such as `Kyberware:Persistence:MaxPoolSize` = `0`, and then each request
+  that needed the database got an error.
+- **Helm chart:** `values.schema.json` has the limits of the services for the times of the cache, the sizes of the database
+  pools, `forwardLimit`, and the texts of the interstitial page. Thus `helm upgrade` refuses a wrong value. Before, the
+  new pods did not start.
+- **Edge node (`kyberware-edge`), QR codes:** a `size` that is not a number gets a problem document (`400`), as a wrong
+  `format`, `ecc`, or `logo` does. Before, the answer had no body. An empty `size` is now the same as an absent one, and a
+  number that is too large for 32 bits gives the largest size.
 
 - **Webhooks, `id` of the payload:** the schemas and the OpenAPI document said that it identifies the delivery. It
   identifies the event, so it is the same for each attempt and for each webhook that gets this event.
 - **Webhooks, schema of `domain.verification_failed`:** it did not have the members `dns_codes`, `tls_codes`, `aasa_codes`,
   and `assetlinks_codes`, although a payload can have them.
+
+- **Routing rules, JSON schema:**
+  [`routing-rules.schema.json`](tests/Kyberware.ContractTests/Contracts/routing-rules.schema.json) now agrees with the control
+  plane. Before, it permitted a rule that the control plane refuses, for example a `web` action without `url`, or an A/B
+  variant with 0 percent. It also refused `null` for `when` of the default rule, and an `id` with more than 64 characters.
+  Its descriptions name the checks that a schema cannot do.
 
 - **Management API, routing rules in an answer:** the values of `platform` and `channel` are as the OpenAPI document writes
   them, for example `ios`. Before, an answer had the spelling of the request, for example `iOS`. A value of `interstitial`
@@ -970,6 +1004,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   app could end when its logger threw an exception that is not a `RuntimeException`, for example an `IOException`.
 - **Android SDK:** `resolve()` wrote its files on the thread of the caller, in most apps the main thread. It now writes
   them on a background thread.
+- **Match of a web page:** a page that called `resolve()` immediately after the redirect of a short link got no match, and
+  the Web SDK kept this answer until the visitor closed the tab. The edge node stores a click after the redirect, normally
+  in less than one second. `POST /v1/resolve` now waits for this click until it is two seconds old. You do not need a new
+  Web SDK.
 - **Web SDK:**
   - Some events could stay in the browser after the visitor withdrew the analytics consent, and the SDK sent them when
     the visitor agreed again. These were the events of an earlier page, and the events of a request that failed while

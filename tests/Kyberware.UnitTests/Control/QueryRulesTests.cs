@@ -42,6 +42,7 @@ public sealed class QueryRulesTests : IAsyncDisposable
                     [AsParameters] PageQuery page) => TypedResults.Ok())
             .WithPaging(LinkRepository.Order);
         _app.MapGet("/api/v1/nothing", static () => TypedResults.Ok());
+        _app.MapGet("/api/v1/time", static ([FromQuery(Name = "at")] DateTimeOffset at) => TypedResults.Ok(at.ToString("O")));
         _app.MapGet("/v1/things", static ([FromQuery(Name = "search")] string? search) => TypedResults.Ok());
     }
 
@@ -62,6 +63,7 @@ public sealed class QueryRulesTests : IAsyncDisposable
     [InlineData("?from=2026-12-24T18:00:00.5%2B01:00")]
     [InlineData("?from=2026-12-24T18:00:00.123456789Z")]
     [InlineData("?from=2026-12-24T18:00Z")]
+    [InlineData("?from=2026-12-24T18:00:00")]
     [InlineData("?limit=1&interval_seconds=60&size=-5")]
     [InlineData("?cursor=" + CursorOfTheLinks)]
     public void AValidQuery_HasNoErrors(string query) => Assert.Empty(Check(query));
@@ -85,7 +87,6 @@ public sealed class QueryRulesTests : IAsyncDisposable
     [InlineData("?is_active=", "is_active", "The value must be true or false.")]
     [InlineData("?domain_id=x", "domain_id", "The value must be a UUID.")]
     [InlineData("?domain_id=", "domain_id", "The value must be a UUID.")]
-    [InlineData("?from=2026-12-24T18:00:00", "from", Rfc3339.Expected + " In a query string, + is %2B.")]
     [InlineData("?from=2026-12-24T18:00:00+01:00", "from", Rfc3339.Expected + " In a query string, + is %2B.")]
     [InlineData("?from=2026-12-24", "from", Rfc3339.Expected + " In a query string, + is %2B.")]
     [InlineData("?from=9999-12-31T23:59:59.999999999Z", "from", "The year must be before 9999.")]
@@ -98,6 +99,21 @@ public sealed class QueryRulesTests : IAsyncDisposable
 
         Assert.Equal(name, error.Key);
         Assert.Equal([sentence], error.Value);
+    }
+
+    [Theory]
+    [InlineData("?at=2026-12-24T18:00:00", "2026-12-24T18:00:00.0000000+00:00")]
+    [InlineData("?at=2026-07-24T18:00", "2026-07-24T18:00:00.0000000+00:00")]
+    [InlineData("?at=2026-12-24T18:00:00%2B01:00", "2026-12-24T18:00:00.0000000+01:00")]
+    public async Task ATimeWithoutAnOffset_IsUtc_AlsoForTheHandler(string query, string expected)
+    {
+        // The check reads the value, and then the framework reads it again for the handler.
+        (DefaultHttpContext http, bool passedOn) = await InvokeAsync("/api/v1/time", query);
+        Assert.True(passedOn);
+
+        await Route("/api/v1/time").RequestDelegate!(http);
+
+        Assert.Equal(expected, ControlCore.AnswerOf(http).GetString());
     }
 
     [Fact]

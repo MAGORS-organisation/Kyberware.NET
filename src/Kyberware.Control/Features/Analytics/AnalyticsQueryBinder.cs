@@ -59,6 +59,12 @@ public static class AnalyticsQueryBinder
     private const int FirstYear = 1970;
     private const int LastYear = 9998;
 
+    /// <summary>The bucket size of a request that names none.</summary>
+    internal const string DefaultGrain = "day";
+
+    /// <summary>The bucket sizes that a report can name.</summary>
+    internal static readonly string[] Grains = [.. Enum.GetValues<TimeGrain>().Select(GetAnalytics.GrainName)];
+
     /// <summary>The platforms that a report can name.</summary>
     internal static readonly string[] Platforms = ["ios", "android", "desktop", "other", "bot", "unknown"];
 
@@ -169,20 +175,19 @@ public static class AnalyticsQueryBinder
     /// <summary>Reads the bucket size.</summary>
     private static TimeGrain ReadGrain(string? value, Dictionary<string, string[]> errors)
     {
-        switch (Trimmed(value)?.ToLowerInvariant())
+        string name = Trimmed(value) ?? DefaultGrain;
+
+        foreach (TimeGrain grain in Enum.GetValues<TimeGrain>())
         {
-            case null or "day":
-                return TimeGrain.Day;
-            case "hour":
-                return TimeGrain.Hour;
-            case "week":
-                return TimeGrain.Week;
-            case "month":
-                return TimeGrain.Month;
-            default:
-                errors["grain"] = ["The grain must be hour, day, week or month."];
-                return TimeGrain.Day;
+            if (string.Equals(GetAnalytics.GrainName(grain), name, StringComparison.OrdinalIgnoreCase))
+            {
+                return grain;
+            }
         }
+
+        errors["grain"] = ["The grain must be one of: " + string.Join(", ", Grains) + "."];
+
+        return TimeGrain.Day;
     }
 
     /// <summary>Reads the link identifier, which is a 64 bit value carried as a string.</summary>

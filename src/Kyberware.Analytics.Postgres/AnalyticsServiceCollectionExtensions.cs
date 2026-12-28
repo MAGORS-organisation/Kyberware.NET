@@ -60,7 +60,7 @@ public static class AnalyticsServiceCollectionExtensions
             .ValidateDataAnnotations()
             .Validate(
                 static options => AnalyticsProviderNames.IsKnown(options.Provider),
-                "Kyberware:Analytics:Provider must be 'postgres' or 'clickhouse'.")
+                "Kyberware:Analytics:Provider must be one of: " + string.Join(", ", AnalyticsProviderNames.All) + ".")
             .ValidateOnStart();
 
         services.AddOptions<AnalyticsRetentionOptions>()

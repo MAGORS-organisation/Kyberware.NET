@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
+using Kyberware.Control.Features.Attribution;
 using Kyberware.Control.Features.Shared;
 
 using Microsoft.AspNetCore.Mvc;
@@ -39,7 +40,7 @@ internal sealed partial class DocumentContractTransformer : IOpenApiDocumentTran
     /// <summary>Each problem status that an operation can have. An operation with another one makes the document fail.</summary>
     private static readonly (int Status, string Description)[] Problems =
     [
-        (400, "The request is not valid. In an answer of `/api/v1/*`, `errors` names the member or the parameter."),
+        (400, "The request is not valid. In an answer of `/api/v1/*` with the type `validation-failed`, `errors` names the member or the parameter."),
         (401, "The credential is missing, not known, or not active."),
         (403, "The credential does not have the necessary scope or role."),
         (404, "The resource does not exist in the tenant of the credential."),
@@ -74,6 +75,7 @@ internal sealed partial class DocumentContractTransformer : IOpenApiDocumentTran
         HashSet<string> answers = Reachable(schemas, Operations(document).SelectMany(AnswerSchemas));
 
         ListValues(document, schemas, answers);
+        SetLimits(document, schemas, answers);
 
         foreach ((string name, OpenApiSchema schema) in schemas.Select(entry => (entry.Key, (OpenApiSchema)entry.Value)))
         {
@@ -199,7 +201,7 @@ internal sealed partial class DocumentContractTransformer : IOpenApiDocumentTran
         Describe("title", "A short English text about the kind of the error.");
         Describe("status", "The HTTP status.");
         Describe("detail", "What went wrong in this request, as an English text for a person.");
-        Describe("instance", "The path of the request. Only an SDK route gives it.");
+        Describe("instance", "The path of the request. Only some errors of the SDK routes and of `POST /api/v1/claim-codes` have it.");
 
         foreach ((string member, OpenApiSchema schema) in ProblemMembers.Schemas())
         {
@@ -246,6 +248,47 @@ internal sealed partial class DocumentContractTransformer : IOpenApiDocumentTran
         }
 
         target.Enum = list;
+    }
+
+    private static void SetLimits(OpenApiDocument document, IDictionary<string, IOpenApiSchema> schemas, HashSet<string> answers)
+    {
+        foreach ((Type type, string property, int? least, int? most) in KnownLimits.Members)
+        {
+            Limit(Member(type, property), least, most);
+        }
+
+        foreach ((Type type, string property, int least, int most) in KnownLimits.Items)
+        {
+            Limit((OpenApiSchema)Member(type, property).Items!, least, most);
+        }
+
+        foreach ((string name, string operation, int least, int most) in KnownLimits.Parameters)
+        {
+            IOpenApiParameter parameter = Operations(document).Single(candidate => candidate.OperationId == operation).Parameters!.Single(candidate => candidate.Name == name);
+            Limit((OpenApiSchema)parameter.Schema!, least, most);
+        }
+
+        OpenApiSchema value = Member(typeof(EventDto), nameof(EventDto.Value));
+        value.ExclusiveMinimum = (-RecordEvents.MaxEventValue).ToString(CultureInfo.InvariantCulture);
+        value.ExclusiveMaximum = RecordEvents.MaxEventValue.ToString(CultureInfo.InvariantCulture);
+
+        OpenApiSchema Member(Type type, string property) =>
+            answers.Contains(type.Name)
+                ? throw new InvalidOperationException($"An answer has {type.Name} too, so {nameof(KnownLimits)} cannot have it. Write the limit into the text of {property}.")
+                : (OpenApiSchema)schemas[type.Name].Properties![JsonNamingPolicy.SnakeCaseLower.ConvertName(property)];
+    }
+
+    /// <summary>Limits the characters of a text, or the items of a list.</summary>
+    private static void Limit(OpenApiSchema schema, int? least, int? most)
+    {
+        if (schema.Type?.HasFlag(JsonSchemaType.Array) == true)
+        {
+            (schema.MinItems, schema.MaxItems) = (least, most);
+        }
+        else
+        {
+            (schema.MinLength, schema.MaxLength) = (least, most);
+        }
     }
 
     private static bool IsManagement(string path) => path.StartsWith(ManagementApi.Path + "/", StringComparison.Ordinal);

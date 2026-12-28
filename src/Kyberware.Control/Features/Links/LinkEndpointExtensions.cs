@@ -136,8 +136,8 @@ public static class LinkEndpointExtensions
             .WithSummary("Deletes a short link and its versions.")
             .WithDescription(
                 "Use it for a short link that somebody created by mistake. A short link with an abuse report that is not "
-                + "closed cannot be deleted: the answer is `409` with the type `write-conflict`. A quarantined short link "
-                + "cannot be deleted either: the answer is `409` with the type `link-quarantined`.")
+                + "`rejected` or `resolved` cannot be deleted: the answer is `409` with the type `write-conflict`. A "
+                + "quarantined short link cannot be deleted either: the answer is `409` with the type `link-quarantined`.")
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
@@ -178,11 +178,13 @@ public static class LinkEndpointExtensions
             .RequireAuthorization(KyberwarePolicies.LinksRead)
             .RequireRateLimiting(KyberwareRateLimitPolicies.Read)
             .WithName("SimulateLink")
-            .WithSummary("Says what a client would get from a short link, without a click event.")
+            .WithSummary("Says what the routing rules of a short link choose for a client, without a click event.")
             .WithDescription(
-                "The control plane uses the routing rules and the engine of the edge node. `trace` says for each routing "
-                + "rule why it matched, or why it did not. The simulation stores nothing. Its visitor gives each consent, and "
-                + "`consent_mode` is the consent mode that is in force for this visitor.")
+                "The control plane uses the engine of the edge node, as if the short link worked: it does not look at "
+                + "`is_active`, `starts_at`, `expires_at`, or a quarantine of the short link, or at `is_active` of its domain. "
+                + "A crawler gets the preview page from the edge node, whatever the rules choose for the channel `crawler`.\n\n"
+                + "`trace` says for each routing rule why it matched, or why it did not. The simulation stores nothing. Its "
+                + "visitor gives each consent, and `consent_mode` is the consent mode that is in force for this visitor.")
             .Produces<SimulateResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
     }

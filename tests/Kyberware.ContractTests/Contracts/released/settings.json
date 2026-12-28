@@ -11,7 +11,12 @@
       "default": "postgres",
       "properties": {
         "kyberware-control Kyberware:Analytics:Provider": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "postgres",
+            "clickhouse"
+          ]
         }
       }
     },
@@ -48,6 +53,7 @@
       "properties": {
         "kyberware-control Kyberware:Privacy:ConsentMode": {
           "type": "string",
+          "minLength": 1,
           "enum": [
             "off",
             "aggregate_only",
@@ -98,7 +104,9 @@
       "default": "16",
       "properties": {
         "kyberware-control Kyberware:Persistence:Fast:MaxPoolSize": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
         }
       }
     },
@@ -142,7 +150,9 @@
       "default": "32",
       "properties": {
         "kyberware-edge Kyberware:Persistence:Fast:MaxPoolSize": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
         }
       }
     },
@@ -200,7 +210,9 @@
       "default": "6000",
       "properties": {
         "kyberware-control Kyberware:RateLimits:EventsPerNetworkPerMinute": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
         }
       }
     },
@@ -285,7 +297,8 @@
       "default": "",
       "properties": {
         "kyberware-control Kyberware:Control:InstanceTenantId": {
-          "type": "string"
+          "type": "string",
+          "format": "uuid"
         }
       }
     },
@@ -294,6 +307,7 @@
       "properties": {
         "kyberware-edge Kyberware:Privacy:IpStorage": {
           "type": "string",
+          "minLength": 1,
           "enum": [
             "none",
             "hash_only",
@@ -327,7 +341,9 @@
       "default": "600",
       "properties": {
         "kyberware-control Kyberware:RateLimits:LinkResolvePerNetworkPerMinute": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
         }
       }
     },
@@ -430,7 +446,9 @@
       "default": "600",
       "properties": {
         "kyberware-control Kyberware:RateLimits:ResolvePerNetworkPerMinute": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
         }
       }
     },
@@ -554,6 +572,30 @@
         "valkey command": {}
       }
     },
+    "configmap.yaml kyberware-control Kyberware:Persistence:Fast:ApplicationName": {
+      "default": "kyberware-control"
+    },
+    "docker-compose.yml kyberware-control Kyberware:Control:Network:ForwardLimit": {
+      "default": "1"
+    },
+    "docker-compose.yml kyberware-control Kyberware:Control:Network:UseForwardedHeaders": {
+      "default": "true"
+    },
+    "docker-compose.yml kyberware-control Kyberware:Control:PublicScheme": {
+      "default": "https"
+    },
+    "docker-compose.yml kyberware-control Kyberware:Persistence:Fast:ApplicationName": {
+      "default": "kyberware-control"
+    },
+    "docker-compose.yml kyberware-control Kyberware:Persistence:Fast:MinPoolSize": {
+      "default": "2"
+    },
+    "docker-compose.yml kyberware-edge Kyberware:Edge:Network:ForwardLimit": {
+      "default": "1"
+    },
+    "docker-compose.yml kyberware-edge Kyberware:Edge:Network:UseForwardedHeaders": {
+      "default": "true"
+    },
     "helm commonAnnotations": {
       "additionalProperties": {
         "type": "string"
@@ -581,7 +623,11 @@
         ]
       },
       "type": "object",
-      "default": {}
+      "default": {},
+      "properties": {
+        "kyberware-edge *": {},
+        "kyberware-control *": {}
+      }
     },
     "helm config.privacy": {
       "additionalProperties": false,
@@ -594,7 +640,18 @@
         "full"
       ],
       "type": "string",
-      "default": "aggregate_only"
+      "default": "aggregate_only",
+      "properties": {
+        "kyberware-control Kyberware:Privacy:ConsentMode": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "off",
+            "aggregate_only",
+            "full"
+          ]
+        }
+      }
     },
     "helm config.privacy.ipStorage": {
       "enum": [
@@ -604,7 +661,19 @@
         "full"
       ],
       "type": "string",
-      "default": "hash_only"
+      "default": "hash_only",
+      "properties": {
+        "kyberware-edge Kyberware:Privacy:IpStorage": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "none",
+            "hash_only",
+            "prefix",
+            "full"
+          ]
+        }
+      }
     },
     "helm config.telemetry": {
       "additionalProperties": false,
@@ -612,7 +681,15 @@
     },
     "helm config.telemetry.otlpEndpoint": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-edge Kyberware:Telemetry:OtlpEndpoint": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Telemetry:OtlpEndpoint": {
+          "type": "string"
+        }
+      }
     },
     "helm control": {
       "type": "object"
@@ -635,26 +712,60 @@
         "clickhouse"
       ],
       "type": "string",
-      "default": "postgres"
+      "default": "postgres",
+      "properties": {
+        "kyberware-control Kyberware:Analytics:Provider": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "postgres",
+            "clickhouse"
+          ]
+        }
+      }
     },
     "helm control.config.dbPool": {
       "additionalProperties": false,
       "type": "object"
     },
     "helm control.config.dbPool.fastMaxPoolSize": {
+      "maximum": 1000,
       "minimum": 1,
       "type": "integer",
-      "default": "16"
+      "default": "16",
+      "properties": {
+        "kyberware-control Kyberware:Persistence:Fast:MaxPoolSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      }
     },
     "helm control.config.dbPool.fastMinPoolSize": {
+      "maximum": 1000,
       "minimum": 0,
       "type": "integer",
-      "default": "2"
+      "default": "2",
+      "properties": {
+        "kyberware-control Kyberware:Persistence:Fast:MinPoolSize": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
     },
     "helm control.config.dbPool.maxPoolSize": {
+      "maximum": 1000,
       "minimum": 1,
       "type": "integer",
-      "default": "32"
+      "default": "32",
+      "properties": {
+        "kyberware-control Kyberware:Persistence:MaxPoolSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      }
     },
     "helm control.config.extra": {
       "additionalProperties": {
@@ -665,23 +776,46 @@
         ]
       },
       "type": "object",
-      "default": {}
+      "default": {},
+      "properties": {
+        "kyberware-control *": {}
+      }
     },
     "helm control.config.instanceTenantId": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-control Kyberware:Control:InstanceTenantId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
     },
     "helm control.config.keyOverlapDays": {
       "maximum": 365,
       "minimum": 1,
       "type": "integer",
-      "default": "7"
+      "default": "7",
+      "properties": {
+        "kyberware-control Kyberware:Crypto:KeyOverlapDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 365
+        }
+      }
     },
     "helm control.config.keyRotationDays": {
       "maximum": 3650,
       "minimum": 1,
       "type": "integer",
-      "default": "90"
+      "default": "90",
+      "properties": {
+        "kyberware-control Kyberware:Crypto:KeyRotationDays": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3650
+        }
+      }
     },
     "helm control.config.oidc": {
       "additionalProperties": false,
@@ -689,19 +823,39 @@
     },
     "helm control.config.oidc.audience": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-control Kyberware:Identity:Oidc:Audience": {
+          "type": "string"
+        }
+      }
     },
     "helm control.config.oidc.authority": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-control Kyberware:Identity:Oidc:Authority": {
+          "type": "string"
+        }
+      }
     },
     "helm control.config.oidc.clientId": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-control Kyberware:Identity:Oidc:ClientId": {
+          "type": "string"
+        }
+      }
     },
     "helm control.config.oidc.requireHttpsMetadata": {
       "type": "boolean",
-      "default": "true"
+      "default": "true",
+      "properties": {
+        "kyberware-control Kyberware:Identity:Oidc:RequireHttpsMetadata": {
+          "type": "boolean"
+        }
+      }
     },
     "helm control.config.publicScheme": {
       "enum": [
@@ -709,7 +863,14 @@
         "http"
       ],
       "type": "string",
-      "default": "https"
+      "default": "https",
+      "properties": {
+        "kyberware-control Kyberware:Control:PublicScheme": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^https?$"
+        }
+      }
     },
     "helm control.config.rateLimits": {
       "additionalProperties": false,
@@ -719,27 +880,58 @@
       "maximum": 10000000,
       "minimum": 0,
       "type": "integer",
-      "default": "6000"
+      "default": "6000",
+      "properties": {
+        "kyberware-control Kyberware:RateLimits:EventsPerNetworkPerMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10000000
+        }
+      }
     },
     "helm control.config.rateLimits.linkResolvePerNetworkPerMinute": {
       "maximum": 1000000,
       "minimum": 0,
       "type": "integer",
-      "default": "600"
+      "default": "600",
+      "properties": {
+        "kyberware-control Kyberware:RateLimits:LinkResolvePerNetworkPerMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      }
     },
     "helm control.config.rateLimits.resolvePerNetworkPerMinute": {
       "maximum": 1000000,
       "minimum": 0,
       "type": "integer",
-      "default": "600"
+      "default": "600",
+      "properties": {
+        "kyberware-control Kyberware:RateLimits:ResolvePerNetworkPerMinute": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      }
     },
     "helm control.config.requireDomainOwnershipVerification": {
       "type": "boolean",
-      "default": "false"
+      "default": "false",
+      "properties": {
+        "kyberware-control Kyberware:Control:RequireDomainOwnershipVerification": {
+          "type": "boolean"
+        }
+      }
     },
     "helm control.config.singleTenant": {
       "type": "boolean",
-      "default": "false"
+      "default": "false",
+      "properties": {
+        "kyberware-control Kyberware:Control:SingleTenant": {
+          "type": "boolean"
+        }
+      }
     },
     "helm control.extraEnv": {
       "items": {
@@ -1141,40 +1333,85 @@
     },
     "helm edge.config.botDetection.reverseDnsVerify": {
       "type": "boolean",
-      "default": "true"
+      "default": "true",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:BotDetection:ReverseDnsVerify": {
+          "type": "boolean"
+        }
+      }
     },
     "helm edge.config.cache": {
       "additionalProperties": false,
       "type": "object"
     },
     "helm edge.config.cache.l1Seconds": {
-      "minimum": 0,
+      "maximum": 86400,
+      "minimum": 1,
       "type": "integer",
-      "default": "30"
+      "default": "30",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Cache:L1Seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      }
     },
     "helm edge.config.cache.l2Minutes": {
-      "minimum": 0,
+      "maximum": 1440,
+      "minimum": 1,
       "type": "integer",
-      "default": "10"
+      "default": "10",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Cache:L2Minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440
+        }
+      }
     },
     "helm edge.config.cache.negativeSeconds": {
-      "minimum": 0,
+      "maximum": 3600,
+      "minimum": 1,
       "type": "integer",
-      "default": "15"
+      "default": "15",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Cache:NegativeSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600
+        }
+      }
     },
     "helm edge.config.dbPool": {
       "additionalProperties": false,
       "type": "object"
     },
     "helm edge.config.dbPool.maxPoolSize": {
+      "maximum": 1000,
       "minimum": 1,
       "type": "integer",
-      "default": "32"
+      "default": "32",
+      "properties": {
+        "kyberware-edge Kyberware:Persistence:Fast:MaxPoolSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      }
     },
     "helm edge.config.dbPool.minPoolSize": {
+      "maximum": 1000,
       "minimum": 0,
       "type": "integer",
-      "default": "4"
+      "default": "4",
+      "properties": {
+        "kyberware-edge Kyberware:Persistence:Fast:MinPoolSize": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        }
+      }
     },
     "helm edge.config.extra": {
       "additionalProperties": {
@@ -1185,7 +1422,10 @@
         ]
       },
       "type": "object",
-      "default": {}
+      "default": {},
+      "properties": {
+        "kyberware-edge *": {}
+      }
     },
     "helm edge.config.geoIp": {
       "additionalProperties": false,
@@ -1198,36 +1438,89 @@
     "helm edge.config.geoIp.mountPath": {
       "pattern": "^/",
       "type": "string",
-      "default": "/geoip"
+      "default": "/geoip",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:GeoIp:Path": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:DatabasePath": {
+          "type": "string"
+        }
+      }
     },
     "helm edge.config.geoIp.path": {
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:GeoIp:Path": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:DatabasePath": {
+          "type": "string"
+        }
+      }
     },
     "helm edge.config.interstitial": {
       "additionalProperties": false,
       "type": "object"
     },
     "helm edge.config.interstitial.privacyUrl": {
+      "maxLength": 512,
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Interstitial:PrivacyUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512
+        }
+      }
     },
     "helm edge.config.interstitial.productName": {
+      "maxLength": 64,
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Interstitial:ProductName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64
+        }
+      }
     },
     "helm edge.config.interstitial.supportUrl": {
+      "maxLength": 512,
       "type": "string",
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Interstitial:SupportUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 512
+        }
+      }
     },
     "helm edge.config.network": {
       "additionalProperties": false,
       "type": "object"
     },
     "helm edge.config.network.forwardLimit": {
+      "maximum": 16,
       "minimum": 1,
       "type": "integer",
-      "default": "1"
+      "default": "1",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Network:ForwardLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "kyberware-control Kyberware:Control:Network:ForwardLimit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        }
+      }
     },
     "helm edge.config.network.knownNetworks": {
       "items": {
@@ -1239,18 +1532,42 @@
         "10.0.0.0/8",
         "172.16.0.0/12",
         "192.168.0.0/16"
-      ]
+      ],
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Network:KnownNetworks:0": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Control:Network:KnownNetworks:0": {
+          "type": "string"
+        }
+      }
     },
     "helm edge.config.network.knownProxies": {
       "items": {
         "type": "string"
       },
       "type": "array",
-      "default": []
+      "default": [],
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Network:KnownProxies:0": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Control:Network:KnownProxies:0": {
+          "type": "string"
+        }
+      }
     },
     "helm edge.config.network.useForwardedHeaders": {
       "type": "boolean",
-      "default": "true"
+      "default": "true",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:Network:UseForwardedHeaders": {
+          "type": "boolean"
+        },
+        "kyberware-control Kyberware:Control:Network:UseForwardedHeaders": {
+          "type": "boolean"
+        }
+      }
     },
     "helm edge.extraEnv": {
       "items": {
@@ -1610,25 +1927,68 @@
         "string",
         "integer"
       ],
-      "default": ""
+      "default": "",
+      "properties": {
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:AccountId": {
+          "type": "string"
+        }
+      }
     },
     "helm geoIpUpdate.allowPrivateSource": {
       "type": "boolean",
-      "default": "false"
+      "default": "false",
+      "properties": {
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:AllowPrivateSource": {
+          "type": "boolean"
+        }
+      }
     },
     "helm geoIpUpdate.checksumUrl": {
       "pattern": "^$|^https?://",
       "type": "string",
-      "default": "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz.sha256"
+      "default": "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz.sha256",
+      "properties": {
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:ChecksumUrl": {
+          "type": "string"
+        }
+      }
     },
     "helm geoIpUpdate.downloadUrl": {
       "pattern": "^$|^https?://",
       "type": "string",
-      "default": "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz"
+      "default": "https://download.maxmind.com/geoip/databases/GeoLite2-Country/download?suffix=tar.gz",
+      "properties": {
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:DownloadUrl": {
+          "type": "string"
+        }
+      }
     },
     "helm geoIpUpdate.enabled": {
       "type": "boolean",
-      "default": "false"
+      "default": "false",
+      "properties": {
+        "kyberware-edge Kyberware:Edge:GeoIp:Path": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:Enabled": {
+          "type": "boolean"
+        },
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:DatabasePath": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:DownloadUrl": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:ChecksumUrl": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:AccountId": {
+          "type": "string"
+        },
+        "kyberware-control Kyberware:Workers:GeoIpUpdate:AllowPrivateSource": {
+          "type": "boolean"
+        }
+      }
     },
     "helm geoIpUpdate.persistence": {
       "additionalProperties": false,
@@ -2753,6 +3113,11 @@
     },
     "kyberware-control Kyberware:Analytics:Provider": {
       "type": "string",
+      "minLength": 1,
+      "enum": [
+        "postgres",
+        "clickhouse"
+      ],
       "default": "postgres"
     },
     "kyberware-control Kyberware:Attribution:ClaimCode:Enabled": {
@@ -2761,6 +3126,8 @@
     },
     "kyberware-control Kyberware:Attribution:ClaimCode:TtlMinutes": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 1440,
       "default": 60
     },
     "kyberware-control Kyberware:Attribution:Probabilistic:Enabled": {
@@ -2769,6 +3136,8 @@
     },
     "kyberware-control Kyberware:Attribution:Probabilistic:MinConfidence": {
       "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 1,
       "default": 0.55
     },
     "kyberware-control Kyberware:Attribution:Probabilistic:RequireConsent": {
@@ -2777,10 +3146,21 @@
     },
     "kyberware-control Kyberware:Attribution:Probabilistic:WindowMinutes": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 1440,
       "default": 60
     },
     "kyberware-control Kyberware:Attribution:Strategies": {
       "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "install_referrer",
+          "login",
+          "claim_code",
+          "probabilistic"
+        ]
+      },
       "default": [
         "install_referrer",
         "login",
@@ -2804,7 +3184,8 @@
       "default": false
     },
     "kyberware-control Kyberware:Control:InstanceTenantId": {
-      "type": "string"
+      "type": "string",
+      "format": "uuid"
     },
     "kyberware-control Kyberware:Control:Network:ForwardLimit": {
       "type": "integer",
@@ -2814,10 +3195,16 @@
     },
     "kyberware-control Kyberware:Control:Network:KnownNetworks": {
       "type": "array",
+      "items": {
+        "type": "string"
+      },
       "default": []
     },
     "kyberware-control Kyberware:Control:Network:KnownProxies": {
       "type": "array",
+      "items": {
+        "type": "string"
+      },
       "default": []
     },
     "kyberware-control Kyberware:Control:Network:UseForwardedHeaders": {
@@ -2826,6 +3213,7 @@
     },
     "kyberware-control Kyberware:Control:PublicScheme": {
       "type": "string",
+      "minLength": 1,
       "pattern": "^https?$",
       "default": "https"
     },
@@ -2870,7 +3258,15 @@
     },
     "kyberware-control Kyberware:Crypto:Keys:0:Algorithm": {
       "type": "string",
-      "default": ""
+      "minLength": 1,
+      "default": "",
+      "enum": [
+        "HS256",
+        "Ed25519",
+        "MLDSA65",
+        "Ed25519+MLDSA65",
+        "SLHDSA128s"
+      ]
     },
     "kyberware-control Kyberware:Crypto:Keys:0:IsCurrent": {
       "type": "boolean",
@@ -2878,25 +3274,49 @@
     },
     "kyberware-control Kyberware:Crypto:Keys:0:Kid": {
       "type": "string",
+      "minLength": 1,
       "pattern": "^[A-Za-z0-9_-]{1,64}$",
       "default": ""
     },
     "kyberware-control Kyberware:Crypto:Keys:0:NotAfter": {
-      "type": "string"
+      "type": "string",
+      "format": "date-time"
     },
     "kyberware-control Kyberware:Crypto:Keys:0:NotBefore": {
-      "type": "string"
+      "type": "string",
+      "format": "date-time"
     },
     "kyberware-control Kyberware:Crypto:Keys:0:PrivateKey": {
       "type": "string",
+      "minLength": 1,
       "default": ""
     },
     "kyberware-control Kyberware:Crypto:Keys:0:Purpose": {
       "type": "string",
-      "default": "token"
+      "minLength": 1,
+      "default": "token",
+      "enum": [
+        "token",
+        "webhook",
+        "click_id",
+        "slug"
+      ]
+    },
+    "kyberware-control Kyberware:Crypto:MasterSecret": {
+      "type": "string",
+      "minLength": 32,
+      "default": ""
     },
     "kyberware-control Kyberware:Crypto:SigningAlgorithm": {
       "type": "string",
+      "minLength": 1,
+      "enum": [
+        "HS256",
+        "Ed25519",
+        "MLDSA65",
+        "Ed25519+MLDSA65",
+        "SLHDSA128s"
+      ],
       "default": "Ed25519"
     },
     "kyberware-control Kyberware:Identity:CredentialCacheSeconds": {
@@ -2958,10 +3378,14 @@
     },
     "kyberware-control Kyberware:Persistence:Fast:MaxPoolSize": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
       "default": 16
     },
     "kyberware-control Kyberware:Persistence:Fast:MinPoolSize": {
       "type": "integer",
+      "minimum": 0,
+      "maximum": 1000,
       "default": 2
     },
     "kyberware-control Kyberware:Persistence:IdempotencyRetentionHours": {
@@ -3002,6 +3426,7 @@
     },
     "kyberware-control Kyberware:Privacy:ConsentMode": {
       "type": "string",
+      "minLength": 1,
       "enum": [
         "off",
         "aggregate_only",
@@ -3047,6 +3472,8 @@
     },
     "kyberware-control Kyberware:RateLimits:EventsPerNetworkPerMinute": {
       "type": "integer",
+      "minimum": 0,
+      "maximum": 10000000,
       "default": 6000
     },
     "kyberware-control Kyberware:RateLimits:LinkCreatePerMinute": {
@@ -3057,6 +3484,8 @@
     },
     "kyberware-control Kyberware:RateLimits:LinkResolvePerNetworkPerMinute": {
       "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000,
       "default": 600
     },
     "kyberware-control Kyberware:RateLimits:NewTenantDays": {
@@ -3079,6 +3508,8 @@
     },
     "kyberware-control Kyberware:RateLimits:ResolvePerNetworkPerMinute": {
       "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000,
       "default": 600
     },
     "kyberware-control Kyberware:RateLimits:RetryAfterSeconds": {
@@ -3216,7 +3647,15 @@
     },
     "kyberware-edge Kyberware:Crypto:Keys:0:Algorithm": {
       "type": "string",
-      "default": ""
+      "minLength": 1,
+      "default": "",
+      "enum": [
+        "HS256",
+        "Ed25519",
+        "MLDSA65",
+        "Ed25519+MLDSA65",
+        "SLHDSA128s"
+      ]
     },
     "kyberware-edge Kyberware:Crypto:Keys:0:IsCurrent": {
       "type": "boolean",
@@ -3224,22 +3663,33 @@
     },
     "kyberware-edge Kyberware:Crypto:Keys:0:Kid": {
       "type": "string",
+      "minLength": 1,
       "pattern": "^[A-Za-z0-9_-]{1,64}$",
       "default": ""
     },
     "kyberware-edge Kyberware:Crypto:Keys:0:NotAfter": {
-      "type": "string"
+      "type": "string",
+      "format": "date-time"
     },
     "kyberware-edge Kyberware:Crypto:Keys:0:NotBefore": {
-      "type": "string"
+      "type": "string",
+      "format": "date-time"
     },
     "kyberware-edge Kyberware:Crypto:Keys:0:PrivateKey": {
       "type": "string",
+      "minLength": 1,
       "default": ""
     },
     "kyberware-edge Kyberware:Crypto:Keys:0:Purpose": {
       "type": "string",
-      "default": "token"
+      "minLength": 1,
+      "default": "token",
+      "enum": [
+        "token",
+        "webhook",
+        "click_id",
+        "slug"
+      ]
     },
     "kyberware-edge Kyberware:Crypto:MasterSecret": {
       "type": "string",
@@ -3248,6 +3698,14 @@
     },
     "kyberware-edge Kyberware:Crypto:SigningAlgorithm": {
       "type": "string",
+      "minLength": 1,
+      "enum": [
+        "HS256",
+        "Ed25519",
+        "MLDSA65",
+        "Ed25519+MLDSA65",
+        "SLHDSA128s"
+      ],
       "default": "HS256"
     },
     "kyberware-edge Kyberware:Edge:BotDetection:CacheCapacity": {
@@ -3274,14 +3732,20 @@
     },
     "kyberware-edge Kyberware:Edge:Cache:L1Seconds": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 86400,
       "default": 30
     },
     "kyberware-edge Kyberware:Edge:Cache:L2Minutes": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 1440,
       "default": 10
     },
     "kyberware-edge Kyberware:Edge:Cache:NegativeSeconds": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 3600,
       "default": 15
     },
     "kyberware-edge Kyberware:Edge:ClaimCode:Enabled": {
@@ -3304,6 +3768,7 @@
     },
     "kyberware-edge Kyberware:Edge:GeoIp:Provider": {
       "type": "string",
+      "minLength": 1,
       "enum": [
         "MaxMindMmap",
         "None"
@@ -3383,10 +3848,16 @@
     },
     "kyberware-edge Kyberware:Edge:Network:KnownNetworks": {
       "type": "array",
+      "items": {
+        "type": "string"
+      },
       "default": []
     },
     "kyberware-edge Kyberware:Edge:Network:KnownProxies": {
       "type": "array",
+      "items": {
+        "type": "string"
+      },
       "default": []
     },
     "kyberware-edge Kyberware:Edge:Network:UseForwardedHeaders": {
@@ -3395,11 +3866,13 @@
     },
     "kyberware-edge Kyberware:Edge:PreviewQueryKey": {
       "type": "string",
+      "minLength": 1,
       "pattern": "^[a-z_][a-z0-9_]{0,31}$",
       "default": "_dl"
     },
     "kyberware-edge Kyberware:Edge:PreviewQueryValue": {
       "type": "string",
+      "minLength": 1,
       "default": "preview"
     },
     "kyberware-edge Kyberware:Edge:Security:Enabled": {
@@ -3428,38 +3901,55 @@
     },
     "kyberware-edge Kyberware:Persistence:Fast:ClickEventBatchSize": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 10000000,
       "default": 5000
     },
     "kyberware-edge Kyberware:Persistence:Fast:ClickEventChannelCapacity": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 10000000,
       "default": 100000
     },
     "kyberware-edge Kyberware:Persistence:Fast:ClickEventFlushMilliseconds": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 60000,
       "default": 250
     },
     "kyberware-edge Kyberware:Persistence:Fast:CommandTimeoutSeconds": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 600,
       "default": 5
     },
     "kyberware-edge Kyberware:Persistence:Fast:MaxPoolSize": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 1000,
       "default": 64
     },
     "kyberware-edge Kyberware:Persistence:Fast:MinPoolSize": {
       "type": "integer",
+      "minimum": 0,
+      "maximum": 1000,
       "default": 4
     },
     "kyberware-edge Kyberware:Persistence:Fast:ShutdownFlushSeconds": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 300,
       "default": 10
     },
     "kyberware-edge Kyberware:Persistence:Fast:WriteCommandTimeoutSeconds": {
       "type": "integer",
+      "minimum": 1,
+      "maximum": 3600,
       "default": 30
     },
     "kyberware-edge Kyberware:Privacy:IpStorage": {
       "type": "string",
+      "minLength": 1,
       "enum": [
         "none",
         "hash_only",
@@ -3560,10 +4050,12 @@
     },
     "kyberware-edge Kyberware:Telemetry:ServiceName": {
       "type": "string",
+      "minLength": 1,
       "default": "kyberware-edge"
     },
     "kyberware-edge Kyberware:Telemetry:ServiceNamespace": {
       "type": "string",
+      "minLength": 1,
       "default": "kyberware"
     },
     "kyberware-edge Kyberware:Telemetry:TraceSampleRatio": {
@@ -3581,5 +4073,25 @@
     "migrate ConnectionStrings:PostgresEdge": {
       "type": "string"
     }
-  }
+  },
+  "required": [
+    "KYBERWARE_DOMAIN",
+    "KYBERWARE_EDGE_SECRET",
+    "KYBERWARE_MASTER_SECRET",
+    "KYBERWARE_TLS",
+    "POSTGRES_PASSWORD",
+    "VALKEY_PASSWORD",
+    "helm externalPostgres.connectionString",
+    "helm geoIpUpdate.downloadUrl",
+    "helm ingress.host",
+    "helm postgresql.auth.password",
+    "helm secrets.edgeSecret",
+    "helm secrets.geoIpLicenseKey",
+    "helm secrets.masterSecret",
+    "kyberware-control ConnectionStrings:Postgres",
+    "kyberware-control Kyberware:Crypto:MasterSecret",
+    "kyberware-edge ConnectionStrings:Postgres",
+    "kyberware-edge Kyberware:Crypto:MasterSecret",
+    "migrate ConnectionStrings:Postgres"
+  ]
 }

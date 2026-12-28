@@ -7,8 +7,8 @@ using Xunit;
 namespace Kyberware.UnitTests.Control;
 
 /// <summary>
-/// A time of a request names one instant. Without <c>Z</c> and without an offset it would name a different one on each
-/// server, because .NET reads it in the time zone of the server.
+/// A time of a request names one instant. Without <c>Z</c> and without an offset it is UTC, and not a time in the time zone
+/// of the server, in which .NET reads the body of a request.
 /// </summary>
 public sealed class Rfc3339Tests
 {
@@ -32,15 +32,25 @@ public sealed class Rfc3339Tests
     }
 
     [Theory]
-    [InlineData("2026-12-24T18:00:00")]
-    [InlineData("2026-12-24T18:00:00.123456")]
-    [InlineData("2026-12-24T18:00:00.123456789")]
-    [InlineData("2026-12-24T18:00")]
+    [InlineData("2026-12-24T18:00:00", "2026-12-24T18:00:00.0000000+00:00")]
+    [InlineData("2026-07-24T18:00:00", "2026-07-24T18:00:00.0000000+00:00")] // Many time zones have another offset in the summer.
+    [InlineData("2026-12-24T18:00:00.123456", "2026-12-24T18:00:00.1234560+00:00")] // Python writes this for a time without a zone.
+    [InlineData("2026-12-24T18:00:00.123456789", "2026-12-24T18:00:00.1234567+00:00")]
+    [InlineData("2026-12-24T18:00", "2026-12-24T18:00:00.0000000+00:00")]
+    public void ATimeWithoutAnOffset_IsUtc(string text, string expected)
+    {
+        Assert.True(Rfc3339.TryParse(text, out DateTimeOffset time));
+        Assert.Equal(expected, time.ToString("O"));
+        Assert.Equal(expected, JsonSerializer.Deserialize<DateTimeOffset>("\"" + text + "\"", ControlCore.Json).ToString("O"));
+    }
+
+    [Theory]
     [InlineData("2026-12-24")]
     [InlineData("2026-12-24Z")]
     [InlineData("2026-12-24 18:00:00Z")]
     [InlineData("2026-12-24T18:00:00 01:00")] // A plus sign that is not encoded in a query string.
     [InlineData("2026-12-24T18:00:00+0100")]
+    [InlineData("2026-12-24T18:00-0530")]
     [InlineData("2026-12-24T18:00:00+01")]
     [InlineData("2026-12-24T18:00:00.12345678+01")]
     [InlineData("2026-12-24T18:00:00,123456789Z")]

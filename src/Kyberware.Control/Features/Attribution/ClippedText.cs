@@ -3,6 +3,12 @@ namespace Kyberware.Control.Features.Attribution;
 /// <summary>Cuts a text of an SDK to the length that is stored.</summary>
 internal static class ClippedText
 {
+    /// <summary>The characters of the version of an app that are stored.</summary>
+    internal const int AppVersionLength = 64;
+
+    /// <summary>The characters of the name of an event that are stored.</summary>
+    internal const int EventNameLength = 128;
+
     /// <summary>Removes the white space at the ends of a text and cuts it to a length.</summary>
     /// <param name="value">The text as received.</param>
     /// <param name="maximum">The most characters (UTF-16 code units) that stay.</param>

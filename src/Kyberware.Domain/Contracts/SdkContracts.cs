@@ -6,33 +6,36 @@ namespace Kyberware.Domain.Contracts;
 public sealed record ResolveRequestDto
 {
     /// <summary>
-    /// The installation ID that the SDK made and stored. By default, it has 1 to 128 characters, without white space,
-    /// control characters, and slashes. The text <c>.</c> is not permitted, and neither is <c>..</c>.
+    /// The installation ID that the SDK made and stored. By default, it has 1 to 128 characters
+    /// (<c>Kyberware:Attribution:MaxInstallIdLength</c>), without white space, control characters, and slashes. The text
+    /// <c>.</c> is not permitted, and neither is <c>..</c>.
     /// </summary>
     public required string InstallId { get; init; }
 
     /// <summary>The platform of the app: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
     public required string Platform { get; init; }
 
-    /// <summary>The version of the app, for a routing rule with <c>app_version</c>.</summary>
+    /// <summary>The version of the app. Only the first 64 characters are stored.</summary>
     public string? AppVersion { get; init; }
 
     /// <summary>The version of the operating system.</summary>
     public string? OsVersion { get; init; }
 
     /// <summary>
-    /// The text of the Google Play Install Referrer, without a change. It permits a deterministic match on Android.
+    /// The text of the Google Play Install Referrer, without a change. It permits a deterministic match on Android. Only the
+    /// first 1,024 characters count.
     /// </summary>
     public string? Referrer { get; init; }
 
     /// <summary>
-    /// The claim code that the user typed from the interstitial. It permits a deterministic match on iOS.
+    /// The claim code that the user typed from the interstitial. It permits a deterministic match on iOS. It has 6
+    /// characters. Small letters, spaces, and hyphens make no difference.
     /// </summary>
     public string? ClaimCode { get; init; }
 
     /// <summary>
     /// The hash of the account, equal to <c>login_key</c> of <c>/v1/login-hints</c>. It permits a deterministic match
-    /// on each platform.
+    /// on each platform. One with more than 256 characters is ignored.
     /// </summary>
     public string? LoginKey { get; init; }
 
@@ -55,7 +58,7 @@ public sealed record ResolveLinkRequestDto
     /// </summary>
     public required string Url { get; init; }
 
-    /// <summary>The installation ID, if there is one. The rule is the same as on <c>/v1/resolve</c>.</summary>
+    /// <summary>The installation ID, if there is one. It has the same characters as on <c>/v1/resolve</c>.</summary>
     public string? InstallId { get; init; }
 
     /// <summary>The platform of the app: <c>ios</c>, <c>android</c>, <c>desktop</c> or <c>other</c>.</summary>
@@ -154,16 +157,16 @@ public sealed record EventBatchDto
     /// <summary>Maximum number of events accepted in one batch.</summary>
     public const int MaxEventsPerBatch = 100;
 
-    /// <summary>The installation ID. The rule is the same as on <c>/v1/resolve</c>.</summary>
+    /// <summary>The installation ID. It has the same characters as on <c>/v1/resolve</c>.</summary>
     public required string InstallId { get; init; }
 
     /// <summary>The platform of the app. Kyberware uses it when it does not know the installation yet.</summary>
     public string? Platform { get; init; }
 
-    /// <summary>The version of the app.</summary>
+    /// <summary>The version of the app. Only the first 64 characters are stored.</summary>
     public string? AppVersion { get; init; }
 
-    /// <summary>The events. At most 100 per request.</summary>
+    /// <summary>The events.</summary>
     public required IReadOnlyList<EventDto> Events { get; init; }
 }
 
@@ -184,13 +187,16 @@ public sealed record EventDto
     /// <summary>The URL that opened the app. Only the event <c>link_open</c> has it.</summary>
     public string? Url { get; init; }
 
-    /// <summary>The value of a conversion.</summary>
+    /// <summary>The value of a conversion. An event with a value outside the limits is not stored.</summary>
     public decimal? Value { get; init; }
 
     /// <summary>The ISO 4217 code of the currency of <c>value</c>, for example <c>EUR</c>.</summary>
     public string? Currency { get; init; }
 
-    /// <summary>When the event happened on the device. Without it, the event has the time of the request.</summary>
+    /// <summary>
+    /// When the event happened on the device. Without it, the event has the time of the request. An event that is older than
+    /// 30 days, or more than 5 minutes in the future, is not stored.
+    /// </summary>
     public DateTimeOffset? Ts { get; init; }
 
     /// <summary>More values of your own.</summary>
@@ -221,11 +227,11 @@ public sealed record LoginHintRequestDto
 
     /// <summary>
     /// The short link of the click, as <c>https://host/slug</c>. The control plane uses it when <c>click_id</c> is
-    /// absent.
+    /// absent, not valid, too old, or not stored yet.
     /// </summary>
     public string? Url { get; init; }
 
-    /// <summary>The deep link path for the app, when it is not the one of the short link.</summary>
+    /// <summary>The deep link path for the app. It counts only when the click and the short link have none.</summary>
     public string? DeeplinkPath { get; init; }
 
     /// <summary>

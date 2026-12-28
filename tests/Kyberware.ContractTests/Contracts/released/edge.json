@@ -76,6 +76,16 @@
       "get": {
         "parameters": [
           {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
             "name": "dl_consent",
             "in": "query",
             "schema": {
@@ -91,7 +101,10 @@
             "name": "gdpr",
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "examples": [
+                "0"
+              ]
             }
           },
           {
@@ -253,6 +266,16 @@
       "head": {
         "parameters": [
           {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
             "name": "dl_consent",
             "in": "query",
             "schema": {
@@ -268,7 +291,10 @@
             "name": "gdpr",
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "string",
+              "examples": [
+                "0"
+              ]
             }
           },
           {
@@ -432,16 +458,27 @@
       "get": {
         "parameters": [
           {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
             "name": "ecc",
             "in": "query",
             "schema": {
               "type": "string",
-              "examples": [
+              "enum": [
                 "L",
                 "M",
                 "Q",
                 "H"
-              ]
+              ],
+              "default": "M"
             }
           },
           {
@@ -449,10 +486,11 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "examples": [
+              "enum": [
                 "svg",
                 "png"
-              ]
+              ],
+              "default": "svg"
             }
           },
           {
@@ -460,10 +498,13 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "examples": [
+              "enum": [
                 "1",
-                "0"
-              ]
+                "0",
+                "true",
+                "false"
+              ],
+              "default": "1"
             }
           },
           {
@@ -472,7 +513,8 @@
             "schema": {
               "type": "integer",
               "minimum": 64,
-              "maximum": 2048
+              "maximum": 2048,
+              "default": 512
             }
           }
         ],
@@ -506,16 +548,27 @@
       "head": {
         "parameters": [
           {
+            "name": "slug",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          {
             "name": "ecc",
             "in": "query",
             "schema": {
               "type": "string",
-              "examples": [
+              "enum": [
                 "L",
                 "M",
                 "Q",
                 "H"
-              ]
+              ],
+              "default": "M"
             }
           },
           {
@@ -523,10 +576,11 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "examples": [
+              "enum": [
                 "svg",
                 "png"
-              ]
+              ],
+              "default": "svg"
             }
           },
           {
@@ -534,10 +588,13 @@
             "in": "query",
             "schema": {
               "type": "string",
-              "examples": [
+              "enum": [
                 "1",
-                "0"
-              ]
+                "0",
+                "true",
+                "false"
+              ],
+              "default": "1"
             }
           },
           {
@@ -546,7 +603,8 @@
             "schema": {
               "type": "integer",
               "minimum": 64,
-              "maximum": 2048
+              "maximum": 2048,
+              "default": 512
             }
           }
         ],

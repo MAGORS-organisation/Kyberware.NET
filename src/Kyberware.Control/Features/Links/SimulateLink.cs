@@ -117,9 +117,7 @@ public static class SimulateLink
         IReadOnlyList<RoutingRule> rules = snapshot.RoutingRules;
         RoutingDecision decision = engine.Evaluate(rules, client, consent, clickId);
 
-        string? webUrl = decision.Kind is DecisionKind.NotFound or DecisionKind.Blocked
-            ? null
-            : UsableUrl(RoutingUrlBuilder.BuildWebUrl(decision, snapshot, client, clickId, consent));
+        string? webUrl = UsableUrl(RoutingUrlBuilder.BuildWebUrl(decision, snapshot, client, clickId, consent));
 
         string? storeUrl = decision.Kind is DecisionKind.Store or DecisionKind.Interstitial
             ? UsableUrl(RoutingUrlBuilder.BuildStoreUrl(decision, snapshot, client, clickId, consent))
@@ -133,16 +131,17 @@ public static class SimulateLink
             DecisionKind.Store or DecisionKind.Interstitial => storeUrl is not null,
             DecisionKind.AppDirect => webUrl is not null
                 || RoutingUrlBuilder.BuildDeeplinkUrl(decision, snapshot, customScheme: null, clickId, consent) is not null,
-            _ => true,
+            _ => false,
         };
+        DecisionKind kind = hasDestination || decision.Kind == DecisionKind.Blocked ? decision.Kind : DecisionKind.NotFound;
 
         return TypedResults.Ok(new SimulateResponse
         {
             MatchedRuleId = decision.MatchedRuleId.Length == 0 ? null : decision.MatchedRuleId,
-            Decision = DecisionNames.From(hasDestination ? decision.Kind : DecisionKind.NotFound, client.Platform),
-            Url = webUrl,
-            DeeplinkPath = decision.DeeplinkPath ?? snapshot.DeeplinkPath,
-            StoreUrl = storeUrl,
+            Decision = DecisionNames.From(kind, client.Platform),
+            Url = hasDestination ? webUrl : null,
+            DeeplinkPath = hasDestination ? decision.DeeplinkPath ?? snapshot.DeeplinkPath : null,
+            StoreUrl = hasDestination ? storeUrl : null,
             AbBucket = decision.AbBucket ?? ConsistentBucket.Of(clickId),
             AbVariant = decision.AbVariant,
             ConsentMode = ConsentModeName(consent.EffectiveMode),

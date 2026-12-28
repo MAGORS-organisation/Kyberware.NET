@@ -16,7 +16,7 @@ internal static class ReconnectPolicy
     /// </summary>
     public static readonly TimeSpan RoutineMinimum = TimeSpan.FromSeconds(60);
 
-    /// <summary>The wait after <c>too-many-streams</c>, which carries no <c>Retry-After</c>.</summary>
+    /// <summary>The wait after <c>too-many-streams</c> when the answer has no <c>Retry-After</c>, for example because a proxy removed it.</summary>
     public static readonly TimeSpan TooManyStreamsWait = TimeSpan.FromSeconds(30);
 
     /// <summary>The longest <c>Retry-After</c> that is honoured.</summary>

@@ -233,7 +233,7 @@ public sealed record CreateAbuseReportRequest
     /// <c>copyright</c> or <c>other</c>.</summary>
     public required string Reason { get; init; }
 
-    /// <summary>A text about the report.</summary>
+    /// <summary>A text about the report. By default, it has at most 4,000 characters (<c>Kyberware:Abuse:MaxDetailsLength</c>).</summary>
     public string? Details { get; init; }
 
     /// <summary>The e-mail address of the reporter. The control plane stores only its hash.</summary>

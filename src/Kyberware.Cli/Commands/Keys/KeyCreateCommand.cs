@@ -22,9 +22,8 @@ namespace Kyberware.Cli.Commands.Keys;
 /// signing in with it is <c>kyberware login</c>.
 /// </para>
 /// <para>
-/// The server's answer carries no scopes. Without <c>--scope</c> the table format reads the key list
-/// once more to show the scopes the key got (the role's, or the issuing key's when that one is
-/// limited); any failure of that read only changes the sentence.
+/// The scopes come from the answer of the server: without <c>--scope</c>, a key that a limited key issues
+/// gets the scopes of that one.
 /// </para>
 /// </remarks>
 internal sealed class KeyCreateCommand
@@ -41,9 +40,6 @@ internal sealed class KeyCreateCommand
 
     /// <summary>The warning for a key without an expiry.</summary>
     public const string NeverExpiresWarning = "The key never expires. Next time add --expires-in, for example --expires-in 90d.";
-
-    /// <summary>The scopes sentence when the scopes of the new key are not known.</summary>
-    public const string ScopesUnknown = "Scopes: those the role allows, or those of the key in use when it is limited.";
 
     /// <summary>What the lost-secret message calls the created key.</summary>
     private const string What = "The API key";
@@ -235,26 +231,12 @@ internal sealed class KeyCreateCommand
 
         ApiKeyCreatedResponse created = await SendAsync(api, request, cancellationToken);
 
-        string scopes;
-        if (request.Scopes.Count > 0)
-        {
-            scopes = "Scopes: " + string.Join(", ", request.Scopes) + ".";
-        }
-        else if (context.IsMachineFormat)
-        {
-            scopes = ScopesUnknown;
-        }
-        else
-        {
-            scopes = await ReadBackScopesAsync(api, created.Id, cancellationToken);
-        }
-
         if (context.IsMachineFormat)
         {
             context.Output.WriteDetails(created, KeyColumns.CreatedRow(created), literal: ["secret"]);
         }
 
-        Write(context, created, scopes);
+        Write(context, created);
         return ExitCodes.Success;
     }
 
@@ -308,47 +290,13 @@ internal sealed class KeyCreateCommand
     }
 
     /// <summary>
-    /// The scopes sentence for a key created without <c>--scope</c>, from the first page of the key list (newest first,
-    /// so the new key is on it; a read, so without an idempotency key). Nothing about that read is an error: the key exists and
-    /// its secret still has to be shown, so any failure, Ctrl+C included, gives <see cref="ScopesUnknown"/>.
-    /// </summary>
-    /// <param name="api">The API client.</param>
-    /// <param name="id">The id of the created key.</param>
-    /// <param name="cancellationToken">Cancels the request.</param>
-    /// <returns>The sentence.</returns>
-    private static async Task<string> ReadBackScopesAsync(KyberwareApiClient api, Guid id, CancellationToken cancellationToken)
-    {
-        ApiList<ApiKeyResponse> newest;
-        try
-        {
-            newest = await api.GetListAsync<ApiKeyResponse>(ApiKeyApi.ApiKeys, null, cancellationToken, most: PageLimits.Max);
-        }
-        catch (KyberwareApiException)
-        {
-            return ScopesUnknown;
-        }
-        catch (CliException)
-        {
-            return ScopesUnknown;
-        }
-        catch (OperationCanceledException)
-        {
-            return ScopesUnknown;
-        }
-
-        ApiKeyResponse? key = newest.Items.FirstOrDefault(item => item.Id == id);
-        return key is null ? ScopesUnknown : "Scopes: " + KeyColumns.Scopes(key.Scopes) + ".";
-    }
-
-    /// <summary>
     /// Writes the result for people: the success line, the scopes, the secret line with its copy warning
     /// (table format only), how to sign in with it, and the expiry advice. In the machine formats the
     /// status lines go to standard error and the secret only into the document.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="created">The created key.</param>
-    /// <param name="scopes">The scopes sentence.</param>
-    private static void Write(CliContext context, ApiKeyCreatedResponse created, string scopes)
+    private static void Write(CliContext context, ApiKeyCreatedResponse created)
     {
         IOutputWriter output = context.Output;
         string expiry = created.ExpiresAt is DateTimeOffset expires
@@ -356,7 +304,7 @@ internal sealed class KeyCreateCommand
             : "no expiry";
         output.Success(
             "API key \"" + KeyColumns.DisplayName(created.Name) + "\" created: " + created.Role + ", " + expiry + ".");
-        output.Info(scopes);
+        output.Info("Scopes: " + KeyColumns.Scopes(created.Scopes) + ".");
         OneTimeSecret.Write(output, created.Secret);
         output.Info(SignInInfo);
 

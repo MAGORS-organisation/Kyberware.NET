@@ -10,9 +10,8 @@ namespace Kyberware.Cli.Commands.Apps;
 /// <remarks>
 /// <para>
 /// Text members are compared the way the server stores them: trimmed, with a blank value meaning none;
-/// the custom scheme also ignoring case, because the server stores it in lower case. Fingerprints and
-/// domains are compared as sets. The Play signing fingerprints always count as a change: the API does not
-/// return them, so they cannot be compared.
+/// the custom scheme also ignoring case, because the server stores it in lower case. Fingerprints, Play
+/// signing fingerprints and domains are compared as sets.
 /// </para>
 /// <para>
 /// A text member is sent as given, trimmed; <c>""</c> clears it. Lists replace the server's list.
@@ -131,12 +130,15 @@ internal sealed class AppChanges
         }
     }
 
-    /// <summary>Sets the Play signing fingerprints; always a change, because the server does not return them.</summary>
+    /// <summary>Sets the Play signing fingerprints, when they differ from the current ones as a set.</summary>
     /// <param name="fingerprints">The fingerprints, in the stored form; empty clears them.</param>
     public void SetPlaySigningFingerprints(IReadOnlyList<string> fingerprints)
     {
         ArgumentNullException.ThrowIfNull(fingerprints);
-        _playSigningFingerprints = fingerprints;
+        if (!SameFingerprints(fingerprints, _current.PlaySigningFingerprints ?? []))
+        {
+            _playSigningFingerprints = fingerprints;
+        }
     }
 
     /// <summary>Sets the store id, when it differs from the current one.</summary>

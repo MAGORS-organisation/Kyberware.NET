@@ -129,7 +129,7 @@ public static class QrEndpointExtensions
         IOptions<InterstitialOptions> options,
         ILoggerFactory loggers,
         string? format,
-        int? size,
+        string? size,
         string? ecc,
         string? logo,
         CancellationToken cancellationToken)
@@ -141,19 +141,25 @@ public static class QrEndpointExtensions
             return Results.NotFound();
         }
 
-        if (!QrCodeRenderer.TryParseFormat(format, out QrFormat imageFormat))
+        if (!QrCodeRenderer.TryParse(format, QrCodeRenderer.Formats, QrCodeRenderer.DefaultFormat, out QrFormat imageFormat))
         {
-            return Invalid("format", "Supported values are svg and png.");
+            return Invalid("format", QrCodeRenderer.Formats.Keys);
         }
 
-        if (!QrCodeRenderer.TryParseEcc(ecc, out QRCodeGenerator.ECCLevel eccLevel))
+        // As a text: a parameter of the type int refuses another value before this handler, with an answer that has no body.
+        if (!QrCodeRenderer.TryParseSize(size, out int pixels))
         {
-            return Invalid("ecc", "Supported values are L, M, Q and H.");
+            return Invalid("size", "It must be a number of pixels.");
         }
 
-        if (!TryParseFlag(logo, out bool includeLogo))
+        if (!QrCodeRenderer.TryParse(ecc, QrCodeRenderer.EccLevels, QrCodeRenderer.DefaultEcc, out QRCodeGenerator.ECCLevel eccLevel))
         {
-            return Invalid("logo", "Supported values are 1, 0, true and false.");
+            return Invalid("ecc", QrCodeRenderer.EccLevels.Keys);
+        }
+
+        if (!QrCodeRenderer.TryParse(logo, QrCodeRenderer.Flags, QrCodeRenderer.DefaultFlag, out bool includeLogo))
+        {
+            return Invalid("logo", QrCodeRenderer.Flags.Keys);
         }
 
         DomainRuntimeConfig? domain;
@@ -192,7 +198,7 @@ public static class QrEndpointExtensions
         byte[] image = QrCodeRenderer.Render(
             payload,
             imageFormat,
-            QrCodeRenderer.ClampSize(size),
+            pixels,
             eccLevel,
             includeLogo ? branding.QrLogoDataUri : null,
             string.Concat(PageStrings.QrAccessibleNamePrefix, payload));
@@ -232,6 +238,10 @@ public static class QrEndpointExtensions
         return domain;
     }
 
+    /// <summary>Builds the RFC 9457 document for a parameter whose value is not in its list.</summary>
+    private static IResult Invalid(string parameter, IEnumerable<string> values) =>
+        Invalid(parameter, $"Supported values: {string.Join(", ", values)}.");
+
     /// <summary>Builds the RFC 9457 document for a parameter the endpoint will not accept.</summary>
     private static IResult Invalid(string parameter, string detail) =>
         Results.Problem(
@@ -239,39 +249,6 @@ public static class QrEndpointExtensions
             statusCode: StatusCodes.Status400BadRequest,
             title: "Invalid QR code request",
             type: ProblemCodes.ValidationFailed);
-
-    /// <summary>
-    /// Parses a boolean query flag. An absent value means "use the mark if there is one".
-    /// </summary>
-    /// <param name="value">The raw parameter.</param>
-    /// <param name="flag">The parsed value.</param>
-    /// <returns><see langword="false"/> for a value that is present and not recognised.</returns>
-    private static bool TryParseFlag(string? value, out bool flag)
-    {
-        flag = true;
-
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return true;
-        }
-
-        string trimmed = value.Trim();
-
-        if (trimmed is "1" || trimmed.Equals("true", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (trimmed is "0" || trimmed.Equals("false", StringComparison.OrdinalIgnoreCase))
-        {
-            flag = false;
-            return true;
-        }
-
-        // Anything else is a typo, and a typo that silently means "yes" is how a tenant ships a
-        // thousand printed codes with a mark they asked not to have.
-        return false;
-    }
 
     private sealed class DomainLookupState(IDomainConfigStore store, string host)
     {

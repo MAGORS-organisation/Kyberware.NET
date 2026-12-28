@@ -207,17 +207,25 @@ public sealed class LinkQuarantineService
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
 
-        return stored =>
-        {
-            Dictionary<string, string> data = new(StringComparer.Ordinal)
-            {
-                ["link_id"] = stored.Id.ToString(CultureInfo.InvariantCulture),
-                ["reason"] = reason,
-                ["decided_at"] = now.ToString("O", CultureInfo.InvariantCulture),
-            };
+        return stored => Announce(eventType, stored, reason, now);
+    }
 
-            return new OutboxEvent(eventType, WebhookEventTypes.Render(eventType, Guid.CreateVersion7(now), now, data));
+    /// <summary>Renders the event of one decision.</summary>
+    /// <param name="eventType">Webhook event type.</param>
+    /// <param name="link">The link as it will be stored.</param>
+    /// <param name="reason">The stated reason.</param>
+    /// <param name="now">When the decision was taken.</param>
+    /// <returns>The event.</returns>
+    internal static OutboxEvent Announce(string eventType, Link link, string reason, DateTimeOffset now)
+    {
+        Dictionary<string, string> data = new(StringComparer.Ordinal)
+        {
+            ["link_id"] = link.Id.ToString(CultureInfo.InvariantCulture),
+            ["reason"] = reason,
+            ["decided_at"] = now.ToString("O", CultureInfo.InvariantCulture),
         };
+
+        return new OutboxEvent(eventType, WebhookEventTypes.Render(eventType, Guid.CreateVersion7(now), now, data));
     }
 
     /// <summary>

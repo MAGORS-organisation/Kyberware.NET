@@ -24,7 +24,10 @@ public sealed record AbuseReportDetailResponse
     /// <summary>The text of the reporter.</summary>
     public string? Details { get; init; }
 
-    /// <summary>Current status.</summary>
+    /// <summary>
+    /// The status: <c>new</c>, <c>triaged</c>, <c>confirmed</c>, <c>rejected</c> or <c>resolved</c>. A report is closed when it
+    /// is <c>rejected</c> or <c>resolved</c>.
+    /// </summary>
     public required string Status { get; init; }
 
     /// <summary>Whether the reporter left an e-mail address. The control plane stores only its hash.</summary>
@@ -33,7 +36,7 @@ public sealed record AbuseReportDetailResponse
     /// <summary>When the report was received.</summary>
     public required DateTimeOffset CreatedAt { get; init; }
 
-    /// <summary>When the report was closed, if it has been.</summary>
+    /// <summary>When the report was closed. Absent while it is not closed.</summary>
     public DateTimeOffset? ResolvedAt { get; init; }
 
     /// <summary>What the operator decided and why.</summary>

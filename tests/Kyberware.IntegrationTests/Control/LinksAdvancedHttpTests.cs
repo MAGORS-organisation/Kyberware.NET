@@ -295,6 +295,30 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events WHERE link_id = $1", [id], Ct));
     }
 
+    [RequiresDockerFact]
+    public async Task Simulate_EvaluatesTheRules_AsIfTheShortLinkWorked()
+    {
+        // The OpenAPI document says it, because the edge node answers 404 or 410 for each of these short links.
+        Fixture fixture = await SeedAsync("simulate-not-live");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        long[] links =
+        [
+            await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "off", SafeTarget, isActive: false, cancellationToken: Ct),
+            await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "early", SafeTarget, startsAt: now.AddDays(1), cancellationToken: Ct),
+            await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "late", SafeTarget, expiresAt: now.AddDays(-1), cancellationToken: Ct),
+            await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "withdrawn", SafeTarget, quarantinedAt: now, cancellationToken: Ct),
+        ];
+        _ = await Sql.ExecuteAsync(Database.DataSource, "UPDATE domains SET is_active = false", cancellationToken: Ct);
+
+        foreach (long id in links)
+        {
+            JsonElement answer = await SimulateAsync(fixture, client, id, """{"channel": "crawler"}""");
+
+            Assert.Equal("web", answer.GetProperty("decision").GetString());
+        }
+    }
+
     /// <summary>The API cannot store such rules, but a script that writes into the database can.</summary>
     [RequiresDockerTheory]
     [InlineData("[]", "[]")]
@@ -333,6 +357,7 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         "app_open https://example.com/web?dl_cid=simulation -",
         HttpStatusCode.OK)]
     [InlineData("""{"action": "app_only", "deeplink_path": "/sale"}""", "not_found - -", HttpStatusCode.NotFound)]
+    [InlineData("""{"action": "block", "deeplink_path": "/sale", "url": "https://example.com/web"}""", "blocked - -", HttpStatusCode.Gone)]
     public async Task Simulate_ALinkWithATargetOnlyInItsRules_HasOnlyTheUrlsThatTheEdgeNodeUses(string then, string expected, HttpStatusCode visit)
     {
         Fixture fixture = await SeedAsync("simulate-rules-only");
@@ -362,7 +387,9 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
 
         // The rule decides in each case, also when it has nothing to send the client to.
         Assert.Equal("ios", Text("matched_rule_id"));
-        Assert.Equal(then.Contains("/sale", StringComparison.Ordinal) ? "/sale" : "-", Text("deeplink_path"));
+
+        // A client that gets nothing gets no path either, also when the rule has one.
+        Assert.Equal(then.Contains("/sale", StringComparison.Ordinal) && Text("url") != "-" ? "/sale" : "-", Text("deeplink_path"));
 
         using HttpRequestMessage request = new(
             HttpMethod.Get, new Uri($"http://{link.RootElement.GetProperty("host").GetString()}/rules-only"));

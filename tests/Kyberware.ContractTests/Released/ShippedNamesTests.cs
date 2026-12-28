@@ -41,6 +41,30 @@ public sealed partial class ShippedNamesTests
         Assert.Empty(problems);
     }
 
+    /// <summary>
+    /// The chart has each limit of the key that a value sets. Then <c>helm upgrade</c> refuses a wrong value, and not the pod. After
+    /// a release, a limit that the chart does not have yet is a break.
+    /// </summary>
+    [Fact]
+    public void AValueOfTheChart_HasTheLimitsOfTheKeyThatItSets()
+    {
+        string[] problems =
+        [
+            .. from value in SettingsInterface.Build([])["properties"]!.AsObject()
+               where value.Key.StartsWith("helm ", StringComparison.Ordinal)
+               from key in value.Value!["properties"]?.AsObject() ?? []
+               from limit in (string[])["minimum", "maximum", "maxLength"]
+               let service = Number(key.Value![limit])
+               let chart = Number(value.Value![limit])
+               where service is not null && (chart is null || (limit == "minimum" ? chart < service : chart > service))
+               select $"{value.Key}: `{limit}` is {chart?.ToString(CultureInfo.InvariantCulture) ?? "absent"}, and {key.Key} has {service}.",
+        ];
+
+        Assert.Empty(problems);
+
+        static decimal? Number(JsonNode? limit) => limit is null ? null : decimal.Parse(limit.ToString(), CultureInfo.InvariantCulture);
+    }
+
     [Fact]
     public void NoShippedFile_UsesAnOldName()
     {
@@ -72,20 +96,74 @@ public sealed partial class ShippedNamesTests
         AssertRefused<EdgeOptions>(RenamedEdgeSettings.All);
     }
 
+    /// <summary>
+    /// With its default, an old name changes nothing, so the table must have the real default. With a wrong one, the value of an
+    /// operator gets lost without a word, or a file with the default stops the service.
+    /// </summary>
+    [Fact]
+    public void AnOldNameWithTheDefault_ChangesNothing()
+    {
+        JsonObject settings = SettingsInterface.Build([])["properties"]!.AsObject();
+
+        AssertStarts<KyberwareControlOptions>("kyberware-control", RenamedControlSettings.All);
+        AssertStarts<EdgeOptions>("kyberware-edge", RenamedEdgeSettings.All);
+
+        void AssertStarts<TService>(string service, IReadOnlyList<RenamedSetting> table)
+            where TService : class
+        {
+            foreach (RenamedSetting setting in table)
+            {
+                Assert.Equal(settings[$"{service} {setting.New}"]!["default"]!.ToString(), setting.Default);
+
+                using WebApplicationFactory<TService> shipped = new();
+                using WebApplicationFactory<TService> started = With(shipped, setting.Old, setting.Default);
+
+                Assert.NotNull(started.Services);
+            }
+        }
+    }
+
+    /// <summary>No old name still works now. The first one that does needs this line, or nobody hears that it is deprecated.</summary>
+    [Theory]
+    [InlineData("src/Kyberware.Control/Program.cs")]
+    [InlineData("src/Kyberware.Edge/Program.cs")]
+    public void AService_WritesAWarningForEachOldNameInUse(string program)
+    {
+        string text = RepositoryLayout.Read(program);
+        int read = text.IndexOf("oldNames = RenamedSettings.Apply(builder.Configuration, ", StringComparison.Ordinal);
+        int written = text.IndexOf("RenamedSettings.Log(app.Logger, oldNames);", StringComparison.Ordinal);
+
+        Assert.True(read > 0 && written > read);
+    }
+
     private static void AssertRefused<TService>(IReadOnlyList<RenamedSetting> settings)
         where TService : class
     {
         foreach (RenamedSetting setting in settings.Where(setting => !setting.StillWorks))
         {
             using WebApplicationFactory<TService> shipped = new();
-            using WebApplicationFactory<TService> service = shipped.WithWebHostBuilder(host =>
-                host.UseContentRoot(AppContext.BaseDirectory).UseSetting(setting.Old, "not the default"));
+            using WebApplicationFactory<TService> service = With(shipped, setting.Old, "not the default");
 
             InvalidOperationException refusal = Assert.Throws<InvalidOperationException>(() => service.Services);
 
             Assert.StartsWith($"{setting.Old} has a new name since 1.0.0-b1: {setting.New}.", refusal.Message, StringComparison.Ordinal);
         }
     }
+
+    /// <summary>The service with one setting, and with what it needs to start.</summary>
+    private static WebApplicationFactory<TService> With<TService>(WebApplicationFactory<TService> shipped, string key, string value)
+        where TService : class =>
+        shipped.WithWebHostBuilder(host =>
+        {
+            _ = host.UseContentRoot(AppContext.BaseDirectory);
+
+            foreach ((string name, string? text) in ControlApiFactory.Settings)
+            {
+                _ = host.UseSetting(name, text);
+            }
+
+            _ = host.UseSetting(key, value);
+        });
 
     /// <summary>The key as the name of an environment variable.</summary>
     private static string AsVariable(string key) => key.Replace(":", "__", StringComparison.Ordinal);

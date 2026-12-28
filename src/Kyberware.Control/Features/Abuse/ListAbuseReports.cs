@@ -119,7 +119,7 @@ public static class ListAbuseReports
         Status = row.Status,
         HasReporterContact = row.ReporterEmailHash is { Length: > 0 },
         CreatedAt = row.CreatedAt,
-        ResolvedAt = row.ResolvedAt,
+        ResolvedAt = row.ClosedAt(),
         ResolutionNote = row.ResolutionNote,
     };
 }

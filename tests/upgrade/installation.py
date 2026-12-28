@@ -281,6 +281,17 @@ class Installation:
         except (OSError, http.client.HTTPException):
             return 0
 
+    def _wait_for_control(self, seconds: float) -> None:
+        """The proxy reaches the control plane later than the health check says. With Docker Compose, Caddy asks every 10 seconds
+        whether it is healthy, and answers 503 until then. In a cluster, the network gets the address of a pod only after the pod is
+        ready, and the proxy answers 502 until then. /healthz says nothing about this, because the edge node answers it."""
+        wait_for(
+            lambda: self.status("/api/v1/auth/config"),
+            lambda status: status == 200,
+            seconds,
+            "the control plane does not answer",
+        )
+
     def on_edge(self, host: str, path: str, headers: dict[str, str] | None = None, node: int = 1) -> Answer:
         """A request to one edge node, without the proxy: for a host without a site, or to ask each node by itself."""
         options = [
@@ -475,6 +486,7 @@ class Compose(Installation):
                 60,
                 "/healthz does not answer 200",
             )
+            self._wait_for_control(60)
 
         steps = Readme(self.work / "README.md").steps("Option A: Single Server (Docker Compose)")
         # This list is for the README.md of each release that the test installs, and for the one of this version. An old README.md
@@ -750,15 +762,6 @@ class Compose(Installation):
         )
         return rows
 
-    def _wait_for_control(self, seconds: float) -> None:
-        """Caddy asks every 10 seconds whether the control plane is healthy. After a restart, it answers 503 until then."""
-        wait_for(
-            lambda: self.status("/api/v1/auth/config"),
-            lambda status: status == 200,
-            seconds,
-            "the control plane does not answer",
-        )
-
     def trust(self) -> None:
         """The certificate authority that Caddy made at its first start (KYBERWARE_TLS=internal)."""
         path = "/data/caddy/pki/authorities/local/root.crt"
@@ -968,6 +971,7 @@ class Helm(Installation):
                 60,
                 "/healthz does not answer 200",
             )
+            self._wait_for_control(60)
             if self.own_roles:
                 self._verify_job_and_roles(readme)
 
@@ -1128,6 +1132,7 @@ class Helm(Installation):
             40,
             "/healthz does not answer 200",
         )
+        self._wait_for_control(40)
 
     def trust(self) -> None:
         path = "/data/caddy/pki/authorities/local/root.crt"
@@ -1190,6 +1195,7 @@ class Helm(Installation):
             "kubectl rollout restart deploy/kyberware-control && kubectl rollout status deploy/kyberware-control --timeout=180s"
         )
         self._wait_for_pods(120)
+        self._wait_for_control(40)
 
     def _restart_edge(self) -> None:
         self._follow_logs("edge")

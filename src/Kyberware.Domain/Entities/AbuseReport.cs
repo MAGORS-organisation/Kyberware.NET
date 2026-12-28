@@ -38,9 +38,21 @@ public class AbuseReport
     /// <summary>Submission instant, in UTC. The reaction target is counted from here.</summary>
     public DateTimeOffset CreatedAt { get; set; }
 
-    /// <summary>Instant the report was closed, in UTC.</summary>
+    /// <summary>
+    /// Instant the report was closed, in UTC. Until <c>1.0.0-a3</c>, each decision wrote it, also one that did not close the
+    /// report. So an answer has <see cref="ClosedAt"/>.
+    /// </summary>
     public DateTimeOffset? ResolvedAt { get; set; }
 
     /// <summary>What the operator decided and why.</summary>
     public string? ResolutionNote { get; set; }
+
+    /// <summary>Whether a report with this status is closed. Each other report still waits for a decision.</summary>
+    /// <param name="status">The status, as text.</param>
+    /// <returns><see langword="true"/> for <c>rejected</c> and <c>resolved</c>.</returns>
+    public static bool IsClosed(string? status) => status is "rejected" or "resolved";
+
+    /// <summary>When the report was closed.</summary>
+    /// <returns>The instant, or <see langword="null"/> while the report is not closed.</returns>
+    public DateTimeOffset? ClosedAt() => IsClosed(Status) ? ResolvedAt : null;
 }

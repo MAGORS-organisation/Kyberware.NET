@@ -301,6 +301,40 @@ public sealed class LoginHintTests : IDisposable
         Assert.StartsWith("lh_", stored.ClickId, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("/of-the-link", "/of-the-link")]
+    [InlineData(null, "/of-the-request")]
+    public async Task PostLoginHints_TakesTheDeepLinkPathOfTheRequest_OnlyWhenTheLinkHasNone(string? ofTheLink, string stored)
+    {
+        // The OpenAPI document says it. A page that sends its own path must know that the one of the short link wins.
+        _store.AddLink(
+            new AttributedLink(
+                Id: 91,
+                TenantId: TenantA,
+                DeeplinkPath: ofTheLink,
+                Campaign: null,
+                Title: null,
+                Parameters: ReadOnlyDictionary<string, string>.Empty),
+            host: "go.example.sk",
+            slug: "path");
+
+        using var limiters = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions()));
+
+        (int statusCode, _) = await InvokeRecordLoginHintAsync(
+            new LoginHintRequestDto
+            {
+                LoginKey = "web-buyer",
+                Url = "https://go.example.sk/path",
+                DeeplinkPath = "/of-the-request",
+                Consent = new ConsentDto { Analytics = true, Attribution = true, Ts = Now },
+            },
+            CallerA,
+            limiters);
+
+        Assert.Equal(StatusCodes.Status202Accepted, statusCode);
+        Assert.Equal(stored, Assert.Single(_hints.Recorded).DeeplinkPath);
+    }
+
     [Fact]
     public async Task PostLoginHints_DeclinesStorage_WhenAttributionConsentAbsent()
     {

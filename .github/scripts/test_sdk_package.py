@@ -5,15 +5,12 @@ from __future__ import annotations
 
 import base64
 import contextlib
-import email
 import gzip
 import hashlib
 import importlib.util
 import io
 import json
-import os
 import shutil
-import subprocess
 import tarfile
 import tempfile
 import threading
@@ -408,31 +405,6 @@ class SdkPackageTests(unittest.TestCase):
         with self.refused("npm dist-tag add @kyberware/web@0.0.0 latest"):
             self.state({"latest": V, "beta": V}, (V,))
 
-    def test_npm_verify_waits_for_the_version_and_then_looks_at_all_of_it(self) -> None:
-        archive = self.web()
-
-        def verify(*documents: dict) -> list[tuple[str, Message, bytes]]:
-            # An error, and the page of a proxy, do not end the wait.
-            answers = [(503, b"later"), (200, b"<html>"), (200, b"[]")]
-            address, requests = self.serve({"/@kyberware%2fweb": [*answers, *((200, json.dumps(d).encode()) for d in documents)]})
-            sdk.npm_verify(address, archive, V, wait=2)
-            return requests
-
-        before = self.document(archive, {}, ())
-        requests = verify(before, self.document(archive, {"beta": V}, (V,)))
-        # npm keeps the answer for some minutes, but not the one with this parameter.
-        self.assertEqual({path for path, *_ in requests}, {"/@kyberware%2fweb?write=true"})
-        with self.refused("npm does not show 1.0.0-b1 after"):
-            verify(before)
-        with self.refused("npm dist-tag add @kyberware/web@1.0.0-b1 beta"):
-            verify(self.document(archive, {}, (V,)))
-
-    def test_a_package_that_npm_does_not_know_needs_its_set_up_first(self) -> None:
-        with self.refused("header of publish-sdks.yml"):
-            sdk.npm_document(self.serve({})[0])
-
-    # ---- Maven Central -----------------------------------------------------------------------------------------------
-
     def serve(self, answers: dict[str, list[tuple]]) -> tuple[str, list[tuple[str, Message, bytes]]]:
         """A server that gives the next answer of a path, and the last one again and again.
 
@@ -462,110 +434,29 @@ class SdkPackageTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         return f"http://127.0.0.1:{server.server_port}", requests
 
-    def publish(
-        self, *states: bytes | tuple, upload: tuple[int, bytes] = (201, b"28570f16-da32-4c14-bd2e-c1acc0782365"), wait: float = 1
-    ) -> tuple[str, list[tuple[str, Message, bytes]]]:
-        """Uploads a bundle to a server that answers with these states, or with a complete answer in place of one."""
-        address, requests = self.serve({
-            "/api/v1/publisher/upload": [upload],
-            "/api/v1/publisher/status": [state if isinstance(state, tuple) else (200, state) for state in states],
-        })
-        bundle = self.folder / "bundle.zip"
-        bundle.write_bytes(b"the bundle")
-        output = io.StringIO()
-        with mock.patch.dict(os.environ, {"MAVEN_CENTRAL_USERNAME": "user", "MAVEN_CENTRAL_PASSWORD": "secret"}), \
-                contextlib.redirect_stdout(output):
-            sdk.central_publish(address, bundle, V, wait)
-        return output.getvalue(), requests
+    def test_npm_verify_waits_for_the_version_and_then_looks_at_all_of_it(self) -> None:
+        archive = self.web()
 
-    def test_central_publish_waits_until_the_version_is_public(self) -> None:
-        names = ("PENDING", "VALIDATING", "VALIDATING", "PUBLISHING", "PUBLISHED")
-        pending, *states = [json.dumps({"deploymentState": name}).encode() for name in names]
-        # None of these ends the wait: too many requests, an error, an error whose text is not complete, the page of a
-        # proxy, an answer without a state, and a server that does not know the deployment yet.
-        short = [(429, b""), (500, b""), (503, b"x", 9), b"<html>", b"{}", (404, b"")]
-        output, requests = self.publish(pending, *short, *states, wait=5)
-        path, headers, body = requests[0]
-        self.assertEqual(path, f"/api/v1/publisher/upload?name=net.kyberware:kyberware-sdk:{V}&publishingType=AUTOMATIC")
-        self.assertEqual({path for path, *_ in requests[1:]}, {"/api/v1/publisher/status?id=28570f16-da32-4c14-bd2e-c1acc0782365"})
-        token = base64.b64encode(b"user:secret").decode()
-        self.assertEqual({headers["Authorization"] for _, headers, _ in requests}, {f"Bearer {token}"})
-        self.assertEqual(output.split()[2:], ["PENDING", "VALIDATING", "PUBLISHING", "PUBLISHED"])
-        self.assertNotIn("secret", output)
-        # The form as a server reads it.
-        form = email.message_from_bytes(f"Content-Type: {headers['Content-Type']}\r\n\r\n".encode() + body)
-        self.assertEqual(form.get_content_type(), "multipart/form-data")
-        [part] = form.get_payload()
-        self.assertEqual((part.get_param("name", header="Content-Disposition"), part.get_filename()), ("bundle", "bundle.zip"))
-        self.assertEqual(part.get_payload(decode=True), b"the bundle")
+        def verify(*documents: dict) -> list[tuple[str, Message, bytes]]:
+            # None of these ends the wait: too many requests, an error, an error whose text is not complete, the page of a
+            # proxy, and an answer that is not an object.
+            answers = [(429, b""), (503, b"later"), (500, b"x", 9), (200, b"<html>"), (200, b"[]")]
+            address, requests = self.serve({"/@kyberware%2fweb": [*answers, *((200, json.dumps(d).encode()) for d in documents)]})
+            sdk.npm_verify(address, archive, V, wait=2)
+            return requests
 
-    def test_central_publish_shows_why_the_bundle_was_refused(self) -> None:
-        with self.refused("Missing signature"):
-            self.publish(json.dumps({"deploymentState": "FAILED", "errors": {"x": ["Missing signature"]}}).encode())
+        before = self.document(archive, {}, ())
+        requests = verify(before, self.document(archive, {"beta": V}, (V,)))
+        # npm keeps the answer for some minutes, but not the one with this parameter.
+        self.assertEqual({path for path, *_ in requests}, {"/@kyberware%2fweb?write=true"})
+        with self.refused("npm does not show 1.0.0-b1 after"):
+            verify(before)
+        with self.refused("npm dist-tag add @kyberware/web@1.0.0-b1 beta"):
+            verify(self.document(archive, {}, (V,)))
 
-    def test_central_publish_gives_up_after_the_time(self) -> None:
-        with self.refused("is not published"):
-            self.publish(b'{"deploymentState":"VALIDATING"}')
-
-    def test_central_publish_does_not_send_the_bundle_again(self) -> None:
-        for upload, message in (((401, b"Invalid auth"), "HTTP 401 .*Invalid auth$"), ((502, b""), "The bundle can be there"),
-                                ((404, b""), "does not know upload"), ((200, b"<html>"), "unexpected answer")):
-            with self.subTest(upload=upload), self.refused(message):
-                self.publish(upload=upload)
-
-    def test_central_state_compares_the_files(self) -> None:
-        archive = self.archive()
-        files = sdk.read_maven(archive, V)
-        paths = {f"/{sdk.maven_path(V)}/{name}": [(200, data)] for name, data in files.items()}
-        self.assertEqual(sdk.central_state(self.serve(paths)[0], archive, V), "published")
-        self.assertEqual(sdk.central_state(self.serve({})[0], archive, V), "absent")
-        aar = f"/{sdk.maven_path(V)}/kyberware-sdk-{V}.aar"
-        self.assertEqual(sdk.central_state(self.serve(paths | {aar: [(404, b"")]})[0], archive, V), "incomplete")
-        with self.refused("other files"):
-            sdk.central_state(self.serve(paths | {aar: [(200, b"x")]})[0], archive, V)
-        # Maven Central shows the files one after the other.
-        later = [(404, b""), (503, b""), (200, files[f"kyberware-sdk-{V}.aar"])]
-        sdk.central_verify(self.serve(paths | {aar: later})[0], archive, V, wait=2)
-        with self.refused("does not have the complete 1.0.0-b1 after"):
-            sdk.central_verify(self.serve(paths | {aar: [(404, b"")]})[0], archive, V, wait=0.1)
-        with self.refused("versioning rule"):
-            sdk.central_state("http://127.0.0.1:9", archive, "1.0.0-b1-dev")
-
-    def gpg(self, home: str, *arguments: str) -> str:
-        common = ["gpg", "--homedir", home, "--batch", "--pinentry-mode", "loopback", "--passphrase", "a passphrase"]
-        return subprocess.run([*common, *arguments], check=True, capture_output=True, text=True).stdout
-
-    def key(self, *names: str) -> tuple[str, str, str]:
-        """A key ring with a key for each name, the fingerprint of the first key, and its secret keys as an owner stores them."""
-        home = tempfile.mkdtemp(dir=self.folder)
-        for name in names:
-            self.gpg(home, "--quick-generate-key", f"{name} <test@example.com>", "rsa3072", "sign", "1d")
-        listing = self.gpg(home, "--list-keys", "--with-colons").splitlines()
-        fingerprint = next(line.split(":")[9] for line in listing if line.startswith("fpr"))
-        # gpg prefers a subkey for signing.
-        self.gpg(home, "--quick-add-key", fingerprint, "rsa3072", "sign", "1d")
-        return home, fingerprint, self.gpg(home, "--armor", "--export-secret-keys")
-
-    @unittest.skipIf(shutil.which("gpg") is None or os.name == "nt", "needs gpg")
-    def test_the_primary_key_signs_each_file(self) -> None:
-        out, unpacked = self.folder / "bundle.zip", self.folder / "bundle"
-        home, fingerprint, secret = self.key("Test")
-        with mock.patch.dict(os.environ, {"MAVEN_GPG_KEY": secret, "MAVEN_GPG_PASSPHRASE": "a passphrase"}):
-            sdk.central_bundle(self.archive(), V, out)
-            with zipfile.ZipFile(out) as z:
-                names = z.namelist()
-                z.extractall(unpacked)
-            signatures = [name for name in names if name.endswith(".asc")]
-            self.assertEqual((len(names), len(signatures)), (30, 5))
-            for name in signatures:
-                status = self.gpg(home, "--status-fd", "1", "--verify", str(unpacked / name), str(unpacked / name.removesuffix(".asc")))
-                self.assertIn(f"VALIDSIG {fingerprint} ", status, name)
-            os.environ["MAVEN_GPG_PASSPHRASE"] = "another one"
-            with self.refused("gpg cannot sign kyberware-sdk-1.0.0-b1.aar"):
-                sdk.central_bundle(self.archive(), V, out)
-            os.environ["MAVEN_GPG_KEY"] = self.key("One", "Two")[2]
-            with self.refused("must have one secret key, not 2"):
-                sdk.central_bundle(self.archive(), V, out)
+    def test_a_package_that_npm_does_not_know_needs_its_set_up_first(self) -> None:
+        with self.refused("header of publish-sdks.yml"):
+            sdk.npm_document(self.serve({})[0])
 
     # ---- the command line --------------------------------------------------------------------------------------------
 
@@ -578,25 +469,20 @@ class SdkPackageTests(unittest.TestCase):
         self.assertEqual(output.getvalue(), "beta\n")
         self.assertRegex(errors.getvalue(), r"\A::error::'1.0.0-rc1' is not a release: [^\n]+\n\Z")
 
-    def test_the_workflow_can_call_each_command_for_a_registry(self) -> None:
-        web, android, out = self.web(), self.archive(), self.folder / "bundle.zip"
+    def test_the_workflow_can_call_each_command_for_npm(self) -> None:
+        web = self.web()
+        known, _ = self.serve({"/@kyberware%2fweb": [(200, json.dumps(self.document(web, {}, ())).encode())]})
         nothing, _ = self.serve({})
-        npm, central, wait = ("--registry", nothing), ("--repository", nothing), ("--wait", "0")
         cases = [
-            ("central-state", android, central, 0, "absent\n", ""),
-            ("central-verify", android, (*central, *wait), 1, "", "does not have the complete 1.0.0-b1"),
-            ("central-publish", android, ("--central", nothing, *wait), 1, "", "does not know upload"),
-            ("central-bundle", android, ("--out", str(out)), 1, "", "KeyError: 'MAVEN_GPG_KEY'"),
-            ("npm-state", web, npm, 1, "", "npm does not know @kyberware/web"),
-            ("npm-verify", web, (*npm, *wait), 1, "", "npm does not know @kyberware/web"),
+            ("npm-state", (known,), 0, "absent\n", ""),
+            ("npm-state", (nothing,), 1, "", "npm does not know @kyberware/web"),
+            ("npm-verify", (known, "--wait", "0"), 1, "", "npm does not show 1.0.0-b1 after"),
+            ("npm-verify", (nothing, "--wait", "0"), 1, "", "npm does not know @kyberware/web"),
         ]
-        environment = {"MAVEN_CENTRAL_USERNAME": "user", "MAVEN_CENTRAL_PASSWORD": "secret"}
-        for command, path, options, code, answer, problem in cases:
+        for command, options, code, answer, problem in cases:
             output, errors = io.StringIO(), io.StringIO()
-            with self.subTest(command), mock.patch.dict(os.environ, environment), contextlib.redirect_stdout(output), \
-                    contextlib.redirect_stderr(errors):
-                os.environ.pop("MAVEN_GPG_KEY", None)
-                self.assertEqual(sdk.main([command, str(path), "--version", V, *options]), code)
+            with self.subTest(command, options=options), contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                self.assertEqual(sdk.main([command, str(web), "--version", V, "--registry", *options]), code)
                 self.assertEqual(output.getvalue(), answer)
                 self.assertIn(problem, errors.getvalue())
 
@@ -636,7 +522,7 @@ class SdkPackageTests(unittest.TestCase):
                 self.assertRegex(errors.getvalue(), r"\A::error::[^\n]+\n\Z")
                 self.assertEqual(output.getvalue(), "")
 
-    def test_the_answer_of_a_registry_cannot_give_a_command_to_the_workflow(self) -> None:
+    def test_the_answer_of_npm_cannot_give_a_command_to_the_workflow(self) -> None:
         address, _ = self.serve({"/@kyberware%2fweb": [(400, b"100%\r::stop-commands::x\n::add-mask::y")]})
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):

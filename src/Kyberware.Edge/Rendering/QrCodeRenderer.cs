@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 using QRCoder;
@@ -70,80 +71,82 @@ internal static class QrCodeRenderer
     /// <summary>Largest pixels-per-module factor a PNG is rendered at.</summary>
     private const int MaxPixelsPerModule = 64;
 
-    /// <summary>
-    /// Parses the <c>format</c> query parameter. An absent value is <see cref="QrFormat.Svg"/>.
-    /// </summary>
-    /// <param name="value">The raw parameter.</param>
-    /// <param name="format">The parsed format.</param>
-    /// <returns><see langword="false"/> for a value that is present and not recognised.</returns>
-    internal static bool TryParseFormat(string? value, out QrFormat format)
+    /// <summary>The values of the query parameter <c>format</c>. Upper and lower case make no difference.</summary>
+    /// <remarks>The contract tests read this list and the next two, because <c>docs/api-stability.md</c> promises their values.</remarks>
+    internal static readonly Dictionary<string, QrFormat> Formats = new(StringComparer.OrdinalIgnoreCase)
     {
-        format = QrFormat.Svg;
+        ["svg"] = QrFormat.Svg,
+        ["png"] = QrFormat.Png,
+    };
+
+    /// <summary>The values of the query parameter <c>ecc</c>.</summary>
+    internal static readonly Dictionary<string, ECCLevel> EccLevels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["L"] = ECCLevel.L,
+        ["M"] = ECCLevel.M,
+        ["Q"] = ECCLevel.Q,
+        ["H"] = ECCLevel.H,
+    };
+
+    /// <summary>The values of the query parameter <c>logo</c>.</summary>
+    internal static readonly Dictionary<string, bool> Flags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["1"] = true,
+        ["0"] = false,
+        ["true"] = true,
+        ["false"] = false,
+    };
+
+    /// <summary>The value of <c>format</c> when the request has none.</summary>
+    internal const string DefaultFormat = "svg";
+
+    /// <summary>
+    /// The value of <c>ecc</c> when the request has none: the level that balances symbol density against print and screen damage
+    /// for a URL of this length.
+    /// </summary>
+    internal const string DefaultEcc = "M";
+
+    /// <summary>The value of <c>logo</c> when the request has none: the mark is drawn if there is one.</summary>
+    internal const string DefaultFlag = "1";
+
+    /// <summary>Reads a query parameter that has a list of values.</summary>
+    /// <typeparam name="T">What the values stand for.</typeparam>
+    /// <param name="value">The raw parameter. An empty one is the same as an absent one.</param>
+    /// <param name="values">The values.</param>
+    /// <param name="standard">The value of an absent parameter.</param>
+    /// <param name="parsed">What the value stands for.</param>
+    /// <returns>
+    /// <see langword="false"/> for a value that is not in the list. A typing error that means the default without a word is how a
+    /// tenant ships a thousand printed codes that it did not ask for.
+    /// </returns>
+    internal static bool TryParse<T>(string? value, Dictionary<string, T> values, string standard, [MaybeNullWhen(false)] out T parsed) =>
+        values.TryGetValue(string.IsNullOrWhiteSpace(value) ? standard : value.Trim(), out parsed);
+
+    /// <summary>Reads the query parameter <c>size</c>.</summary>
+    /// <param name="value">The raw parameter. An empty one is the same as an absent one.</param>
+    /// <param name="size">
+    /// The size in pixels, from <see cref="MinSize"/> to <see cref="MaxSize"/>. A number outside of this range gives the nearest
+    /// one.
+    /// </param>
+    /// <returns><see langword="false"/> for a text that is no number.</returns>
+    internal static bool TryParseSize(string? value, out int size)
+    {
+        size = DefaultSize;
 
         if (string.IsNullOrWhiteSpace(value))
         {
             return true;
         }
 
-        if (value.Equals("svg", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        if (value.Equals("png", StringComparison.OrdinalIgnoreCase))
-        {
-            format = QrFormat.Png;
-            return true;
-        }
-
-        // Unrecognised: refuse rather than silently substituting a format the caller did not ask for.
-        return false;
-    }
-
-    /// <summary>
-    /// Parses the <c>ecc</c> query parameter. An absent value is <see cref="ECCLevel.M"/>, the level
-    /// that balances symbol density against print and screen damage for a URL of this length.
-    /// </summary>
-    /// <param name="value">The raw parameter.</param>
-    /// <param name="level">The parsed level.</param>
-    /// <returns><see langword="false"/> for a value that is present and not one of L, M, Q or H.</returns>
-    internal static bool TryParseEcc(string? value, out ECCLevel level)
-    {
-        level = ECCLevel.M;
-
-        if (string.IsNullOrWhiteSpace(value))
-        {
-            return true;
-        }
-
-        if (value.Length != 1)
+        if (!long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long pixels))
         {
             return false;
         }
 
-        switch (char.ToUpperInvariant(value[0]))
-        {
-            case 'L':
-                level = ECCLevel.L;
-                return true;
-            case 'M':
-                return true;
-            case 'Q':
-                level = ECCLevel.Q;
-                return true;
-            case 'H':
-                level = ECCLevel.H;
-                return true;
-            default:
-                return false;
-        }
-    }
+        size = (int)Math.Clamp(pixels, MinSize, MaxSize);
 
-    /// <summary>Clamps the requested size into the supported range.</summary>
-    /// <param name="size">The raw parameter, or <see langword="null"/>.</param>
-    /// <returns>A size between <see cref="MinSize"/> and <see cref="MaxSize"/>.</returns>
-    internal static int ClampSize(int? size) =>
-        size is null ? DefaultSize : Math.Clamp(size.Value, MinSize, MaxSize);
+        return true;
+    }
 
     /// <summary>
     /// Renders one QR code.

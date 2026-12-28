@@ -140,6 +140,21 @@ public sealed class ControlCredentials
         return await client.SendAsync(request, cancellationToken);
     }
 
+    /// <summary>Issues an authenticated GET for an answer without an end, and returns as soon as its headers are there.</summary>
+    /// <param name="client">The client.</param>
+    /// <param name="path">Path and query, relative to the host root.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The response. Its content is still open.</returns>
+    public async Task<HttpResponseMessage> OpenAsync(HttpClient client, string path, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(client);
+
+        using HttpRequestMessage request = new(HttpMethod.Get, new Uri(path, UriKind.Relative));
+        request.Headers.Add(_headerName, Token);
+
+        return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+    }
+
     /// <summary>Issues an authenticated POST carrying a JSON body.</summary>
     /// <typeparam name="TBody">The body's type.</typeparam>
     /// <param name="client">The client.</param>

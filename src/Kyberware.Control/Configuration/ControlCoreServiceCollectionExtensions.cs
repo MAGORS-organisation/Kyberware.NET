@@ -119,6 +119,9 @@ public static class ControlCoreServiceCollectionExtensions
                 .AllowAnyOrigin()
                 .WithHeaders("Authorization", "Content-Type", "X-Kyberware-Sdk-Key", "traceparent", "tracestate")
                 .WithMethods("GET", "POST")
+
+                // Without this, a browser hides the header from the page, and the Web SDK does not know how long it waits.
+                .WithExposedHeaders("Retry-After")
                 .SetPreflightMaxAge(TimeSpan.FromHours(1)));
         });
 
@@ -145,9 +148,8 @@ public static class ControlCoreServiceCollectionExtensions
     /// <para>
     /// Reading is strict. Property matching is case sensitive, trailing commas and comments are refused
     /// and the depth is capped, so a hostile payload cannot exhaust the stack.
-    /// <see cref="KyberwareJson.AddRequestRules"/> refuses, for example, an unknown member and a time
-    /// without an offset. The SDK routes have a reader of their own: it ignores an unknown member, because
-    /// an app can be newer than the server.
+    /// <see cref="KyberwareJson.AddRequestRules"/> refuses, for example, an unknown member. The SDK routes
+    /// have a reader of their own: it ignores an unknown member, because an app can be newer than the server.
     /// </para>
     /// </remarks>
     private static void AddWireFormat(IServiceCollection services)
@@ -272,6 +274,7 @@ public static class ControlCoreServiceCollectionExtensions
                         "Management of short links, campaigns, domains, applications, webhooks, tenants, and keys, with "
                         + "attribution and analytics. Each error is a problem document (RFC 9457) with a stable `type`. A client "
                         + "must accept a new member and a new value of an answer: `examples` has the known values. "
+                        + "A time without `Z` and without an offset is UTC. "
                         + "`x-minimum-role` is the weakest role that can use a route, and `x-instance-operator` marks the routes "
                         + "of the instance operator. Each route can also answer `500`. An answer can have more headers than this "
                         + "document says. A route with `deprecated` works until the next major version, and each of its answers has "

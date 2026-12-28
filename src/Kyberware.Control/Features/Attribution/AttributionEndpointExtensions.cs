@@ -119,13 +119,23 @@ public static class AttributionEndpointExtensions
             .WithName("RecordSdkEvents")
             .WithSummary("Stores a batch of events of an app or a web page.")
             .WithDescription(
-                "A batch has at most 100 events. The event `link_open` reports that the operating system opened the app "
+                string.Create(CultureInfo.InvariantCulture, $"A batch has at most {EventBatchDto.MaxEventsPerBatch} events. ")
+                + "The event `link_open` reports that the operating system opened the app "
                 + "with a short link (Universal Link or App Link). No other request tells Kyberware about it. If the URL is a "
                 + "short link of the tenant, the control plane makes an attribution `direct_open` with the confidence "
                 + "1.00.\n\n"
-                + "`rejected` counts the events that the control plane did not store: each event in the consent mode `off`, a "
-                + "`link_open` with a URL on a domain whose own consent mode is `off`, an event with the character U+0000 in "
-                + "its name or its properties, and an event with half of a character (one UTF-16 surrogate) in a text.\n\n"
+                + "`rejected` counts the events that the control plane did not store:\n\n"
+                + "- each event in the consent mode `off`, and a `link_open` with a URL on a domain whose own consent mode is "
+                + "`off`;\n"
+                + "- an event with a `type` that the control plane does not know;\n"
+                + string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"- an event with a `ts` that is older than {RecordEvents.PastTolerance.TotalDays} days, or more than {RecordEvents.FutureTolerance.TotalMinutes} minutes in the future;\n")
+                + string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"- an event with a `value` of {RecordEvents.MaxEventValue:N0} or more, or of -{RecordEvents.MaxEventValue:N0} or less;\n")
+                + "- an event with the character U+0000 in its name or its properties, or with half of a character (one UTF-16 "
+                + "surrogate) in a text.\n\n"
                 + "Each event counts for the limits. An installation can send 120 events at once and 60 events in one minute. "
                 + "A caller network (`/24` or `/48`) can send 6,000 events in one minute for each tenant "
                 + "(`Kyberware:RateLimits:EventsPerNetworkPerMinute`, `0` switches this limit off). The limit of the network "
@@ -461,9 +471,11 @@ public static class AttributionEndpointExtensions
                 canReissue: false);
         }
 
-        if (string.IsNullOrWhiteSpace(request.ClickId) || request.ClickId.Length > 128)
+        if (string.IsNullOrWhiteSpace(request.ClickId) || request.ClickId.Length > IssueClaimCode.MaxClickIdLength)
         {
-            return KyberwareProblem.Validation("click_id", "A click identifier of at most 128 characters is required.");
+            return KyberwareProblem.Validation(
+                "click_id",
+                string.Create(CultureInfo.InvariantCulture, $"A click identifier of at most {IssueClaimCode.MaxClickIdLength} characters is required."));
         }
 
         long? linkId = null;
@@ -903,9 +915,11 @@ public static class AttributionEndpointExtensions
 
         LoginHintRequestDto request = body.Value!;
 
-        if (string.IsNullOrWhiteSpace(request.LoginKey) || request.LoginKey.Length > 256)
+        if (string.IsNullOrWhiteSpace(request.LoginKey) || request.LoginKey.Length > LoginKeyHasher.MaxLoginKeyLength)
         {
-            return AttributionProblem.Validation("login_key is required and must be at most 256 characters.");
+            return AttributionProblem.Validation(string.Create(
+                CultureInfo.InvariantCulture,
+                $"login_key is required and must be at most {LoginKeyHasher.MaxLoginKeyLength} characters."));
         }
 
         bool hasClickId = !string.IsNullOrWhiteSpace(request.ClickId);
@@ -916,9 +930,10 @@ public static class AttributionEndpointExtensions
             return AttributionProblem.Validation("Either click_id or url is required.");
         }
 
-        if (hasClickId && request.ClickId!.Trim().Length > 128)
+        if (hasClickId && request.ClickId!.Trim().Length > IssueClaimCode.MaxClickIdLength)
         {
-            return AttributionProblem.Validation("click_id must be at most 128 characters.");
+            return AttributionProblem.Validation(
+                string.Create(CultureInfo.InvariantCulture, $"click_id must be at most {IssueClaimCode.MaxClickIdLength} characters."));
         }
 
         if (hasUrl && request.Url!.Length > TargetUrlPolicy.MaxUrlLength)

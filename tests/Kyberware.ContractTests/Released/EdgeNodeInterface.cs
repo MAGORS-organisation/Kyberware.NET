@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 using Kyberware.Domain.Routing;
 using Kyberware.Edge.Configuration;
 using Kyberware.Edge.Rendering;
@@ -16,9 +18,9 @@ namespace Kyberware.ContractTests.Released;
 /// The public routes of the edge node with their query parameters and answers, in the form of an OpenAPI document. The edge
 /// node does not serve such a document. With this form, the comparison is the same as for the control plane.
 /// </summary>
-internal static class EdgeNodeInterface
+internal static partial class EdgeNodeInterface
 {
-    /// <summary>Builds the document from the running edge node and from the constants that its code reads.</summary>
+    /// <summary>Builds the document from the running edge node, from the lists that its code reads, and from the settings that it ships with.</summary>
     internal static JsonObject Build()
     {
         using EdgeNode edge = new();
@@ -58,44 +60,81 @@ internal static class EdgeNodeInterface
             };
         }
 
-        return new JsonObject { ["parameters"] = new JsonArray([.. parameters]), ["responses"] = answers };
+        return new JsonObject { ["parameters"] = new JsonArray([.. InThePath(endpoint), .. parameters]), ["responses"] = answers };
     }
+
+    /// <summary>The parameters in the path, with the lengths that their constraints permit.</summary>
+    private static IEnumerable<JsonNode> InThePath(RouteEndpoint endpoint) =>
+        from part in endpoint.RoutePattern.Parameters
+        select new JsonObject
+        {
+            ["name"] = part.Name,
+            ["in"] = "path",
+            ["required"] = true,
+            ["schema"] = new JsonObject(
+            [
+                KeyValuePair.Create<string, JsonNode?>("type", "string"),
+                .. from policy in part.ParameterPolicies
+                   let limit = LengthConstraint().Match(policy.Content ?? string.Empty)
+                   select limit.Success
+                       ? KeyValuePair.Create<string, JsonNode?>($"{limit.Groups[1].Value}Length", int.Parse(limit.Groups[2].Value, CultureInfo.InvariantCulture))
+                       : throw new NotSupportedException($"No rule says what {policy.Content} means for a client. Add it to {nameof(EdgeNodeInterface)}."),
+            ]),
+        };
 
     /// <summary>The parameters that <c>/{slug}</c> reads from the request itself, and the ones that it copies to the target URL.</summary>
     private static IEnumerable<JsonNode> ReadOrCopied()
     {
-        EdgeOptions options = new();
+        JsonNode shipped = SettingsInterface.Json("src/Kyberware.Edge/appsettings.json")["Kyberware"]!["Edge"]!;
 
         return
         [
             Query(ConsentSignalReader.ConsentQueryKey, ConsentSignalReader.ConsentAll, ConsentSignalReader.ConsentAnalytics, ConsentSignalReader.ConsentNone),
-            Query(ConsentSignalReader.GdprAppliesQueryKey),
-            Query(options.PreviewQueryKey, options.PreviewQueryValue),
+            Query(ConsentSignalReader.GdprAppliesQueryKey, "0"),
+            Query((string)shipped[nameof(EdgeOptions.PreviewQueryKey)]!, (string)shipped[nameof(EdgeOptions.PreviewQueryValue)]!),
             new JsonObject { ["name"] = ConsentSignalReader.GlobalPrivacyControlHeader, ["in"] = "header", ["schema"] = Text("1") },
             .. RoutingUrlBuilder.ForwardableQueryKeys.Except([RoutingUrlBuilder.ClickIdParameter]).Select(name => Query(name)),
         ];
     }
 
-    /// <summary>The query parameters that a handler declares. Their facts are the ones of <c>docs/api-stability.md</c>.</summary>
+    /// <summary>The query parameters that a handler declares. Their facts are in the lists that the handler reads them with.</summary>
     private static IEnumerable<JsonNode> Declared(RouteEndpoint endpoint) =>
         from parameter in endpoint.Metadata.OfType<IParameterBindingMetadata>()
         where !endpoint.RoutePattern.Parameters.Any(part => part.Name == parameter.Name)
-        let type = Nullable.GetUnderlyingType(parameter.ParameterInfo.ParameterType) ?? parameter.ParameterInfo.ParameterType
-        where type == typeof(string) || type == typeof(int)
+        where parameter.ParameterInfo.ParameterType == typeof(string)
         orderby parameter.Name
         select parameter.Name switch
         {
-            "format" => Query("format", "svg", "png"),
-            "ecc" => Query("ecc", "L", "M", "Q", "H"),
-            "logo" => Query("logo", "1", "0"),
+            "format" => OneOf("format", QrCodeRenderer.Formats.Keys, QrCodeRenderer.DefaultFormat),
+            "ecc" => OneOf("ecc", QrCodeRenderer.EccLevels.Keys, QrCodeRenderer.DefaultEcc),
+            "logo" => OneOf("logo", QrCodeRenderer.Flags.Keys, QrCodeRenderer.DefaultFlag),
             "size" => new JsonObject
             {
                 ["name"] = "size",
                 ["in"] = "query",
-                ["schema"] = new JsonObject { ["type"] = "integer", ["minimum"] = QrCodeRenderer.MinSize, ["maximum"] = QrCodeRenderer.MaxSize },
+                ["schema"] = new JsonObject
+                {
+                    ["type"] = "integer",
+                    ["minimum"] = QrCodeRenderer.MinSize,
+                    ["maximum"] = QrCodeRenderer.MaxSize,
+                    ["default"] = QrCodeRenderer.DefaultSize,
+                },
             },
-            _ => Query(parameter.Name),
+            _ => throw new NotSupportedException($"The edge node reads the new parameter {parameter.Name}. Add its values to {nameof(EdgeNodeInterface)}."),
         };
+
+    /// <summary>A parameter that refuses each value that is not in its list.</summary>
+    private static JsonObject OneOf(string name, IEnumerable<string> values, string standard) => new()
+    {
+        ["name"] = name,
+        ["in"] = "query",
+        ["schema"] = new JsonObject
+        {
+            ["type"] = "string",
+            ["enum"] = new JsonArray([.. values.Select(value => (JsonNode)value)]),
+            ["default"] = standard,
+        },
+    };
 
     /// <summary>The statuses and the media types that the metadata of the route has. The integration tests compare them with real answers.</summary>
     private static JsonObject Answers(RouteEndpoint endpoint) => new(
@@ -124,6 +163,9 @@ internal static class EdgeNodeInterface
     private static string PathOf(RoutePattern pattern) =>
         "/" + string.Join('/', pattern.PathSegments.Select(segment => string.Concat(segment.Parts.Select(part =>
             part is RoutePatternParameterPart parameter ? "{" + parameter.Name + "}" : ((RoutePatternLiteralPart)part).Content))));
+
+    [GeneratedRegex(@"^(min|max)length\(([0-9]+)\)$", RegexOptions.CultureInvariant)]
+    private static partial Regex LengthConstraint();
 
     private sealed class EdgeNode : WebApplicationFactory<EdgeOptions>
     {

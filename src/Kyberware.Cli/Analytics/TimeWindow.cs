@@ -17,9 +17,8 @@ namespace Kyberware.Cli.Analytics;
 /// that whole day, so the period ends at 00:00 local time of the next day.
 /// </para>
 /// <para>
-/// Both ends are sent as UTC <c>yyyy-MM-ddTHH:mm:ssZ</c> (<see cref="Wire"/>): the server refuses a time
-/// without an offset, and a <c>+</c> in a query is a space. The event stream gets <c>from</c> only,
-/// because a <c>to</c> would freeze its window.
+/// Both ends are sent as UTC <c>yyyy-MM-ddTHH:mm:ssZ</c> (<see cref="Wire"/>), because a <c>+</c> in a
+/// query is a space. The event stream gets <c>from</c> only, because a <c>to</c> would freeze its window.
 /// </para>
 /// </remarks>
 /// <param name="From">The start, included.</param>

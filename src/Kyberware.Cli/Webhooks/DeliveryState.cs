@@ -21,7 +21,7 @@ internal static class DeliveryState
     /// <summary>The status of a delivery the endpoint accepted.</summary>
     public const string Delivered = "delivered";
 
-    /// <summary>The status the API declares for a failed delivery; this server never writes it.</summary>
+    /// <summary>A status that the API does not have now. A later server could send it, and then it counts as a failure.</summary>
     public const string Failed = "failed";
 
     /// <summary>The status of a delivery whose attempts are used up: it was given up.</summary>

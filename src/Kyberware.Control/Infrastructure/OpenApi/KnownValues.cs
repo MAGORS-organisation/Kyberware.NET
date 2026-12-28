@@ -98,7 +98,7 @@ internal static class KnownValues
         (typeof(TenantResponse), nameof(TenantResponse.Status), [.. TenantStatuses.Settable, TenantStatuses.Deleted], false),
         (typeof(TenantResponse), nameof(TenantResponse.ConsentMode), ConsentModes, false),
         (typeof(TestWebhookResponse), nameof(TestWebhookResponse.Outcome), [WebhookAttempt.Delivered, WebhookAttempt.Failed, WebhookAttempt.Unsendable], false),
-        (typeof(TimeSeriesResponse), nameof(TimeSeriesResponse.Grain), Names<TimeGrain>(), false),
+        (typeof(TimeSeriesResponse), nameof(TimeSeriesResponse.Grain), AnalyticsQueryBinder.Grains, false),
         (typeof(TriageDecisionRequest), nameof(TriageDecisionRequest.Status), AbuseReasonNames.ClosingStatuses, false),
         (typeof(UpdateDomainRequest), nameof(UpdateDomainRequest.ConsentModeOverride), ConsentModes, false),
         (typeof(UpdateOwnTenantRequest), nameof(UpdateOwnTenantRequest.ConsentMode), ConsentModes, false),
@@ -117,7 +117,7 @@ internal static class KnownValues
     [
         ("status", ReportStatuses, ["ListTenantAbuseReports", "ListAbuseTriageQueue"]),
         ("platform", AnalyticsQueryBinder.Platforms, ["GetAnalyticsTimeSeries", "GetAnalyticsBreakdown", "GetAnalyticsFunnel", "GetAttributionQuality", "ExportAnalytics", "StreamAnalytics"]),
-        ("grain", Names<TimeGrain>(), ["GetAnalyticsTimeSeries", "ExportAnalytics"]),
+        ("grain", AnalyticsQueryBinder.Grains, ["GetAnalyticsTimeSeries", "ExportAnalytics"]),
         ("dimension", AnalyticsDimensions.Names, ["GetAnalyticsBreakdown", "ExportAnalytics"]),
         ("report", ExportAnalytics.Reports, ["ExportAnalytics"]),
         ("format", AnalyticsExportFormats.All, ["ExportAnalytics"]),

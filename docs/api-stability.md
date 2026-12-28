@@ -15,11 +15,15 @@
 | Problem types (`https://kyberware.net/problems/*`) and their extension members | [OpenAPI document](../src/Kyberware.Control/openapi/kyberware-control.json) |
 | Webhooks: the event types, the payloads, and the headers `Kyberware-Signature`, `Kyberware-Alg`, and `Kyberware-Event` | [JSON schemas](../tests/Kyberware.ContractTests/Contracts) |
 | Public routes of the edge node: `/{slug}`, `/{slug}/qr`, and the association files, with the query parameters below | [docs/arch.md](arch.md) |
-| Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
+| Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys below `Kyberware` and `ConnectionStrings` in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
+| Public classes and functions of the SDKs | The guides of the [Web SDK](../sdk/web/README.md), the [Android SDK](../sdk/android/README.md), and the [iOS SDK](../sdk/ios/README.md) |
 
-The folder [Contracts/released](../tests/Kyberware.ContractTests/Contracts/released) has these interfaces for programs, for
-example the statuses of the edge node in `edge.json`, and each setting with its default in `settings.json`. In the Git tag of
-a release, it has the interfaces of this release. A test compares each later version with it.
+The folder [Contracts/released](../tests/Kyberware.ContractTests/Contracts/released) has these interfaces for programs, but not
+the SDKs. For example, `edge.json` has the statuses of the edge node, and `settings.json` has each setting with its default and
+its permitted values. In the Git tag of a release, the folder has the interfaces of this release. A test compares each later
+version with it. For the SDKs, three programs use each public name: [consumer](../sdk/web/consumer) of the Web SDK,
+[consumer](../sdk/android/consumer) of the Android SDK, and [Consumer](../sdk/ios/Consumer) of the iOS SDK. When a name is gone
+or has a different form, their build stops.
 
 Each answer of `/api/v1/*` has the header `Kyberware-Api-Version`. Its value is the major version of the management API.
 
@@ -32,8 +36,9 @@ The edge node has these query parameters:
   `utm_content`, `gclid`, `fbclid`, `ttclid`, `msclkid`, `twclid`, `li_fat_id`, `igshid`, and `ref`. It does not copy
   other parameters, and it does not change a parameter that the target URL already has.
 - With `_dl=preview`, `/{slug}` stores no click event.
-- `/{slug}/qr` reads `format` (`svg` or `png`), `size` (64 to 2048 pixels), `ecc` (`L`, `M`, `Q`, or `H`), and `logo`
-  (`1` or `0`). A `size` outside this range gives the nearest permitted size.
+- `/{slug}/qr` reads `format` (`svg` or `png`; default: `svg`), `size` (64 to 2048 pixels; default: `512`), `ecc` (`L`,
+  `M`, `Q`, or `H`; default: `M`), and `logo` (`1`, `0`, `true`, or `false`; default: `1`). A `size` outside its range gives
+  the nearest permitted size. Each other value is an error (`400`).
 - The edge node adds `dl_cid`, the click identifier, to the target URL, the deep link, and the install referrer, if the
   consent permits it.
 
@@ -42,14 +47,15 @@ These parts can change in each release:
 - the database schema;
 - a configuration key that is not in these files;
 - the log messages and the HTML of the interstitial;
-- a header that the OpenAPI document does not have;
+- a header of an answer that neither the OpenAPI document nor this document names;
 - the text in `detail` of a step in the `trace` of a simulation. Use `reason`;
 - the commands, the options, the environment variables, and the output of the CLI client. `CHANGELOG.md` names each change.
-  In a script, use `--output json` and the [exit codes](cli.md#exit-codes).
+  In a script, use `--output json` and the [exit codes](cli.md#exit-codes);
+- in the SDKs, the log messages, `BuildConfig` of the Android SDK, and the HTML of the smart banner of the Web SDK.
 
-This document makes no promise yet for other parts. Examples are the metrics, the classes and the functions of the SDKs, and
-the names of the operations and the schemas in the OpenAPI document. A generated client gets the names of its methods and
-types from them. `CHANGELOG.md` names each change of these parts.
+This document makes no promise yet for other parts. Examples are the metrics, and the names of the operations and the
+schemas in the OpenAPI document. A generated client gets the names of its methods and types from them. `CHANGELOG.md` names
+each change of these parts.
 
 ## 2. Rules
 
@@ -60,19 +66,21 @@ These changes do not break a client or an installation, and each release can hav
   schemas have the known values of an answer as `examples`, and not as `enum`;
 - a new configuration key, if its default keeps the behavior;
 - a different default of a configuration key. `CHANGELOG.md` names it;
-- a further version of the signature of a webhook, and a further kind of key (see below).
+- a check that permits more than before, for example a longer text in a request;
+- a further part of the signature of a webhook, and a further kind of key (see below).
 
-**Signature of a webhook:** a later release can add a further version to the header `Kyberware-Signature`, next to `v1` and
-`v2`, a further name to the header `Kyberware-Alg`, and a key with another `kty`, `alg`, or `crv` to
-`/.well-known/jwks.json`. A receiver ignores each version and each key that it does not know, and it checks the signature
-with the ones that it knows. `v1` and `v2` keep their meaning. To find the algorithm of `v2`, use the `alg` of the key that
-`kid` names, and not `Kyberware-Alg`. The header `Kyberware-Signature` can have up to 8,192 characters.
+**Signature of a webhook:** a later release can add a further part to the header `Kyberware-Signature`, for example a version
+next to `v1` and `v2`, or an identifier of its key. It can add a further name to the header `Kyberware-Alg`, and a key with
+another `kty`, `alg`, or `crv` to `/.well-known/jwks.json`. A receiver ignores each part and each key that it does not know, and
+it checks the signature with the ones that it knows. `t`, `v1`, `v2`, and `kid` keep their meaning: `kid` names the key of `v2`.
+To find the algorithm of `v2`, use the `alg` of this key, and not `Kyberware-Alg`. The header `Kyberware-Signature` can have up to
+8,192 characters.
 
 These changes break a client. Only a new major version can have them:
 
 - a route, a parameter, a member, a value, a problem type, or a configuration key that is removed or gets a new name;
 - a new type, unit, or meaning, or a different default of a parameter or of a member of a request;
-- a new required member, or a stricter check;
+- a new required member or configuration key, or a stricter check;
 - a member that was always in an answer and can be absent now;
 - a different status code or problem type for the same cause.
 
@@ -84,9 +92,20 @@ name it:
   that uses the route.
 - **Parameter or member:** it has `deprecated: true` in the OpenAPI document or in the JSON schema.
 - **Configuration key:** the service uses its value, and writes a warning to its log at each start.
+- **Name in an SDK:** the compiler or the editor shows a warning with the new name.
 
 The only exception is the correction of a vulnerability, if no compatible correction is possible. `CHANGELOG.md` then has the
 number of the advisory.
+
+**SDKs:** the source code of your app or your page continues to compile and to work with each later SDK of the same major
+version. These changes do not break it, and each release can have them:
+
+- a new class, function, or member, and a new parameter with a default;
+- a new value of an enumeration, or of a type with a list of texts in TypeScript. Write an `else` branch in Kotlin, and a
+  `default` branch in Swift and in TypeScript;
+- a different constructor of a type that the SDK gives you, for example of `DeferredLink`. In Kotlin, the same is true for
+  its functions `copy` and `componentN`;
+- a newer minimum version of Android, iOS, Xcode, or Kotlin. `CHANGELOG.md` names it.
 
 ## 3. Conventions
 
@@ -109,10 +128,9 @@ Each route follows these conventions.
   identifiers, for example `click_id` and `kid`, have no fixed form.
 - **Times:** a time is an ISO 8601 text. In an answer, it is in UTC. In a request, write `Z` or an offset of hours and
   minutes, for example `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00`: the control plane converts the time to UTC.
-  The seconds and their fraction are optional. `/api/v1/*` refuses each other form (`400`). A time without `Z` and
-  without an offset would be a different time on each server, because a server reads it in its own time zone. In a query
-  string, write `+` as `%2B`. The name of a time ends with `_at`. The only other names are `ts`, `at`, `bucket`, `from`
-  and `to` for a period, and `not_before` and `not_after` for a signing key.
+  A time without `Z` and without an offset is UTC. The seconds and their fraction are optional. `/api/v1/*` refuses each
+  other form (`400`). In a query string, write `+` as `%2B`. The name of a time ends with `_at`. The only other names are
+  `ts`, `at`, `bucket`, `from` and `to` for a period, and `not_before` and `not_after` for a signing key.
 - **Durations:** a duration has its unit in its name, for example `elapsed_ms`. Only `expires_in` has no unit: it is in
   seconds.
 - **Absent values:** an answer omits a member that has no value. An empty list or object stays in the answer as `[]` or
@@ -154,7 +172,10 @@ Each route follows these conventions.
 
 ## 4. Deprecated Interfaces
 
-There is none.
+| Interface | Use | Deprecated since |
+| :--- | :--- | :--- |
+| Android SDK: `trackEvent(event)` | `track(event)` | `1.0.0-b1` |
+| iOS SDK: `updateConsent(_:)` | `setConsent(_:)` | `1.0.0-b1` |
 
 ## 5. Decisions to Keep an Interface
 

@@ -10,6 +10,7 @@ namespace Kyberware.UnitTests.Control;
 internal sealed class FakeClickLookup : IClickLookup
 {
     private readonly List<ClickRecord> _clicks = [];
+    private readonly List<(int Lookups, ClickRecord Click)> _later = [];
 
     /// <summary>Number of times a candidate set was asked for.</summary>
     internal int CandidateQueries { get; private set; }
@@ -29,6 +30,9 @@ internal sealed class FakeClickLookup : IClickLookup
         _clicks.Add(click);
     }
 
+    /// <summary>Adds a click that the edge node stores only after this number of lookups by identifier.</summary>
+    internal void AddAfter(int lookups, ClickRecord click) => _later.Add((lookups, click));
+
     public ValueTask<ClickRecord?> FindByClickIdAsync(
         string clickId,
         DateTimeOffset hintFrom,
@@ -38,7 +42,7 @@ internal sealed class FakeClickLookup : IClickLookup
         ClickIdLookups++;
         LastClickIdWindow = (hintFrom, hintTo);
 
-        ClickRecord? found = _clicks.Find(click =>
+        ClickRecord? found = _clicks.Concat(_later.Where(later => later.Lookups < ClickIdLookups).Select(later => later.Click)).FirstOrDefault(click =>
             string.Equals(click.ClickId, clickId, StringComparison.Ordinal) &&
             click.OccurredAt >= hintFrom &&
             click.OccurredAt <= hintTo);

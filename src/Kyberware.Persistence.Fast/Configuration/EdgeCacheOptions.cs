@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Configuration;
 
@@ -18,6 +20,9 @@ namespace Kyberware.Persistence.Fast.Configuration;
 /// scan is mostly misses, and re-querying Postgres for each one turns the scan into a denial of service
 /// — but a miss must not outlive the creation of the link a user is about to publish.
 /// </para>
+/// <para>
+/// The ranges are attributes for the contract of the settings, as in <see cref="FastPersistenceOptions"/>.
+/// </para>
 /// </remarks>
 public sealed class EdgeCacheOptions
 {
@@ -25,12 +30,15 @@ public sealed class EdgeCacheOptions
     public const string SectionName = "Kyberware:Edge:Cache";
 
     /// <summary>Lifetime of an entry in the in-process L1 cache, in seconds.</summary>
+    [Range(1, 86_400)]
     public int L1Seconds { get; init; } = 30;
 
     /// <summary>Lifetime of an entry in the shared Valkey L2 cache, in minutes.</summary>
+    [Range(1, 1_440)]
     public int L2Minutes { get; init; } = 10;
 
     /// <summary>Lifetime of a cached miss, in seconds.</summary>
+    [Range(1, 3_600)]
     public int NegativeSeconds { get; init; } = 15;
 
     // The option objects are built once and reused. The edge passes them to GetOrCreateAsync on every

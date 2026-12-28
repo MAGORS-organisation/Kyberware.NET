@@ -15,6 +15,9 @@ public static partial class AppIdentifiers
     /// <summary>The most characters of a bundle identifier and of a package name.</summary>
     public const int MaxLength = 255;
 
+    /// <summary>The number of characters of an Apple team identifier.</summary>
+    public const int TeamIdLength = 10;
+
     /// <summary>The message for a text that is no iOS bundle identifier.</summary>
     public const string IosBundleIdRule =
         "An iOS bundle identifier has letters, digits and hyphens in at least two parts, with a dot between them, for example com.example.shop.";
@@ -45,7 +48,7 @@ public static partial class AppIdentifiers
     /// <summary>Whether a text is an Apple team identifier, in small letters or in capitals. Apple writes it in capitals.</summary>
     /// <param name="value">The text.</param>
     /// <returns><see langword="true"/> for 10 ASCII letters and digits.</returns>
-    public static bool IsTeamId([NotNullWhen(true)] string? value) => value is { Length: 10 } && value.All(char.IsAsciiLetterOrDigit);
+    public static bool IsTeamId([NotNullWhen(true)] string? value) => value is { Length: TeamIdLength } && value.All(char.IsAsciiLetterOrDigit);
 
     [GeneratedRegex(@"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z", RegexOptions.CultureInvariant)]
     private static partial Regex IosBundleId();

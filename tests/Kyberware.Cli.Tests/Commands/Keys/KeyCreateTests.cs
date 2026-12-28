@@ -16,7 +16,7 @@ public sealed class KeyCreateTests
         "· Create the next owner key before 2027-03-01 12:00: an expired owner key cannot create one, and nothing else restores key"
         + " management.";
 
-    private const string ScopesUnknown = "· Scopes: those the role allows, or those of the key in use when it is limited.";
+    private const string NoScopes = "· Scopes: none: the role alone decides.";
 
     private const string MaybeCreatedHint =
         "  A key may have been created without its secret reaching you; `kyberware keys list` shows it, and `kyberware keys revoke"
@@ -141,7 +141,6 @@ public sealed class KeyCreateTests
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerCreated(cli);
-        WorkspaceFixtures.AnswerApiKeys(cli, NewKey(), WorkspaceFixtures.InUseKeyObject());
 
         int exit = await cli.RunAsync("keys", "create", "--name", " laptop ", "--role", "Owner", "--expires-in", "90d");
 
@@ -196,7 +195,6 @@ public sealed class KeyCreateTests
         await cli.SeedSignedInAsync();
         cli.LocalTimeZone = TimeZoneInfo.CreateCustomTimeZone("Plus2", TimeSpan.FromHours(2), "Plus2", "Plus2");
         AnswerCreated(cli);
-        WorkspaceFixtures.AnswerApiKeys(cli, NewKey());
 
         int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-at", "2027-03-01T14:00");
 
@@ -213,7 +211,6 @@ public sealed class KeyCreateTests
         await cli.SeedSignedInAsync();
         string name = new('n', 200);
         AnswerCreated(cli, WorkspaceFixtures.ApiKeyCreatedObject(name));
-        WorkspaceFixtures.AnswerApiKeys(cli, NewKey(name));
 
         int exit = await cli.RunAsync("keys", "create", "--name", "  " + name + " ", "--role", "owner", "--expires-in", "90d");
 
@@ -223,11 +220,11 @@ public sealed class KeyCreateTests
     }
 
     [Fact]
-    public async Task Given_scopes_are_shown_without_reading_the_list_and_the_secret_is_shown_once()
+    public async Task Given_scopes_are_shown_and_the_secret_is_shown_once()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        AnswerCreated(cli, WorkspaceFixtures.ApiKeyCreatedObject("ci-links", "editor"));
+        AnswerCreated(cli, WorkspaceFixtures.ApiKeyCreatedObject("ci-links", "editor", scopes: ["links:read", "links:write"]));
 
         int exit = await cli.RunAsync(
             "keys", "create", "--name", "ci-links", "--role", "editor", "--scope", "links:read,links:write", "--expires-in", "90d");
@@ -248,12 +245,11 @@ public sealed class KeyCreateTests
     }
 
     [Fact]
-    public async Task An_owner_key_with_an_expiry_reads_its_scopes_back_and_is_reminded_of_its_successor()
+    public async Task An_owner_key_with_an_expiry_is_reminded_of_its_successor()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerCreated(cli);
-        WorkspaceFixtures.AnswerApiKeys(cli, NewKey(), WorkspaceFixtures.InUseKeyObject());
 
         int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-in", "90d");
 
@@ -261,27 +257,24 @@ public sealed class KeyCreateTests
         Assert.Equal(
             [
                 "✓ API key \"laptop\" created: owner, expires 2027-03-01 12:00.",
-                "· Scopes: none: the role alone decides.",
+                NoScopes,
                 SecretLine,
                 SignIn,
                 NextOwnerKey,
             ],
             cli.StdoutLines);
         Assert.Equal([CopyWarning], cli.StderrLines);
-        CapturedRequest readBack = Assert.Single(cli.RequestsTo(HttpMethod.Get, KeyTestSupport.KeysPath));
-        Assert.Equal(KeyTestSupport.ListQuery, readBack.Uri.Query);
-        KeyTestSupport.AssertNoIdempotencyKey(readBack);
+        Assert.Empty(cli.RequestsTo(HttpMethod.Get, KeyTestSupport.KeysPath));
         cli.AssertSecretShownOnce(WorkspaceFixtures.NewKeySecret);
     }
 
     [Fact]
     public async Task The_secret_of_a_key_that_an_older_server_created_is_shown()
     {
-        // The key exists, so an error here would lose its secret. Only the scopes cannot be read back.
+        // The key exists, so an error here would lose its secret.
         using CliHarness cli = new() { ServerNamesItsApi = false };
         await cli.SeedSignedInAsync();
         AnswerCreated(cli);
-        WorkspaceFixtures.AnswerApiKeys(cli, NewKey(), WorkspaceFixtures.InUseKeyObject());
 
         int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-in", "90d");
 
@@ -309,15 +302,11 @@ public sealed class KeyCreateTests
     }
 
     [Fact]
-    public async Task Scopes_inherited_from_a_limited_key_in_use_are_read_back()
+    public async Task Scopes_inherited_from_a_limited_key_in_use_are_shown()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        AnswerCreated(cli, WorkspaceFixtures.ApiKeyCreatedObject("ci-links", "editor"));
-        WorkspaceFixtures.AnswerApiKeys(
-            cli,
-            NewKey("ci-links", "editor", ["links:read", "links:write"]),
-            WorkspaceFixtures.InUseKeyObject());
+        AnswerCreated(cli, WorkspaceFixtures.ApiKeyCreatedObject("ci-links", "editor", scopes: ["links:read", "links:write"]));
 
         int exit = await cli.RunAsync("keys", "create", "--name", "ci-links", "--role", "editor", "--expires-in", "90d");
 
@@ -326,61 +315,11 @@ public sealed class KeyCreateTests
     }
 
     [Fact]
-    public async Task A_refused_read_back_only_changes_the_scopes_sentence()
-    {
-        using CliHarness cli = new();
-        await cli.SeedSignedInAsync();
-        AnswerCreated(cli);
-        KeyTestSupport.RefuseKeyList(cli);
-
-        int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-in", "90d");
-
-        Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(ScopesUnknown, cli.StdoutLines[1]);
-        Assert.Equal(SecretLine, cli.StdoutLines[2]);
-        Assert.Equal([CopyWarning], cli.StderrLines);
-        cli.AssertSecretShownOnce(WorkspaceFixtures.NewKeySecret);
-    }
-
-    [Fact]
-    public async Task A_read_back_without_the_new_key_only_changes_the_scopes_sentence()
-    {
-        using CliHarness cli = new();
-        await cli.SeedSignedInAsync();
-        AnswerCreated(cli);
-        WorkspaceFixtures.AnswerApiKeys(cli, WorkspaceFixtures.InUseKeyObject());
-
-        int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-in", "90d");
-
-        Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(ScopesUnknown, cli.StdoutLines[1]);
-    }
-
-    [Fact]
-    public async Task A_read_back_that_gets_no_answer_only_changes_the_scopes_sentence()
-    {
-        using CliHarness cli = new();
-        await cli.SeedSignedInAsync();
-        AnswerCreated(cli);
-        cli.AnswerWith(
-            HttpMethod.Get,
-            KeyTestSupport.KeysPath,
-            _ => throw new HttpRequestException(HttpRequestError.ConnectionError, "No connection."));
-
-        int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-in", "90d");
-
-        Assert.Equal(ExitCodes.Success, exit);
-        Assert.Equal(ScopesUnknown, cli.StdoutLines[1]);
-        cli.AssertSecretShownOnce(WorkspaceFixtures.NewKeySecret);
-    }
-
-    [Fact]
     public async Task A_key_without_expiry_is_warned_about_and_gets_no_successor_reminder()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         AnswerCreated(cli, WorkspaceFixtures.ApiKeyCreatedObject(expiresAt: null));
-        WorkspaceFixtures.AnswerApiKeys(cli, NewKey());
 
         int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner");
 
@@ -388,7 +327,7 @@ public sealed class KeyCreateTests
         Assert.Equal(
             [
                 "✓ API key \"laptop\" created: owner, no expiry.",
-                "· Scopes: none: the role alone decides.",
+                NoScopes,
                 SecretLine,
                 SignIn,
             ],
@@ -401,7 +340,7 @@ public sealed class KeyCreateTests
     }
 
     [Fact]
-    public async Task Json_carries_the_secret_in_the_document_and_reads_no_scopes_back()
+    public async Task Json_carries_the_secret_in_the_document()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -417,7 +356,7 @@ public sealed class KeyCreateTests
         Assert.Equal(
             [
                 "✓ API key \"laptop\" created: owner, expires 2027-03-01 12:00.",
-                ScopesUnknown,
+                NoScopes,
                 SignIn,
                 NextOwnerKey,
             ],
@@ -431,7 +370,7 @@ public sealed class KeyCreateTests
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        AnswerCreated(cli);
+        AnswerCreated(cli, WorkspaceFixtures.ApiKeyCreatedObject(scopes: ["keys:read"]));
 
         int exit = await cli.RunAsync(
             "keys", "create", "--name", "laptop", "--role", "owner", "--scope", "keys:read", "--expires-in", "90d", "--json");
@@ -484,7 +423,6 @@ public sealed class KeyCreateTests
         await cli.SeedSignedInAsync();
         Dictionary<string, string> before = KeyTestSupport.ConfigFiles(cli);
         AnswerCreated(cli);
-        WorkspaceFixtures.AnswerApiKeys(cli, NewKey());
 
         int exit = await cli.RunAsync("keys", "create", "--name", "laptop", "--role", "owner", "--expires-in", "90d", "--verbose");
 
@@ -668,15 +606,4 @@ public sealed class KeyCreateTests
             KeyTestSupport.KeysPath,
             HttpStatusCode.Created,
             (created ?? WorkspaceFixtures.ApiKeyCreatedObject()).ToJsonString());
-
-    /// <summary>The created key as the key list holds it.</summary>
-    private static JsonObject NewKey(string name = WorkspaceFixtures.InUseKeyName, string role = "owner", string[]? scopes = null) =>
-        WorkspaceFixtures.ApiKeyObject(
-            name,
-            WorkspaceFixtures.NewKeyPrefix,
-            role,
-            WorkspaceFixtures.NewKeyId,
-            scopes,
-            WorkspaceFixtures.InUseKeyExpiresAt,
-            createdAt: "2026-12-01T12:00:00+00:00");
 }

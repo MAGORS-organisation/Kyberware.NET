@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Kyberware webhook payload: attribution.created",
-  "description": "An install was attributed to a click.",
+  "description": "An installation was attributed to a short link, because of a click or of a direct open. There is no event for an installation without a match.",
   "type": "object",
   "required": [
     "event",
@@ -51,8 +51,7 @@
             "login",
             "claim_code",
             "probabilistic",
-            "direct_open",
-            "none"
+            "direct_open"
           ]
         },
         "confidence": {
@@ -62,7 +61,7 @@
         },
         "click_id": {
           "type": "string",
-          "description": "Identifier of the matched click; absent when nothing matched."
+          "description": "Identifier of the matched click. Absent for `direct_open`, because the operating system opened the application without a click."
         },
         "link_id": {
           "type": "string",

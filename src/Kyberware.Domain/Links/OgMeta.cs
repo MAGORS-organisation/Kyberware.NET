@@ -20,7 +20,7 @@ public sealed record OgMeta
     /// <summary><c>og:description</c>.</summary>
     public string? Description { get; init; }
 
-    /// <summary><c>og:image</c>. It must be an absolute URL.</summary>
+    /// <summary><c>og:image</c>. It must be an absolute URL with at most 2,048 characters.</summary>
     public string? ImageUrl { get; init; }
 
     /// <summary><c>og:site_name</c>.</summary>

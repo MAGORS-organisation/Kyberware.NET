@@ -435,14 +435,14 @@ public sealed class LinkImportDryRunTests
     [InlineData("\"routing_rules\":[{\"id\":\"default\"}]", "the value of \"routing_rules[0]\" is not complete or does not have the correct type.")]
     [InlineData("\"tags\":\"q4\"", "the value of \"tags\" is not complete or does not have the correct type.")]
     [InlineData(
-        "\"starts_at\":\"2026-12-24T18:00:00\"",
-        "the value of \"starts_at\" must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
+        "\"starts_at\":\"2026-12-24 18:00:00\"",
+        "the value of \"starts_at\" must be a date and a time, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
     [InlineData(
         "\"expires_at\":\"2026-12-24\"",
-        "the value of \"expires_at\" must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
+        "the value of \"expires_at\" must be a date and a time, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
     [InlineData(
         "\"expires_at\":1798135200",
-        "the value of \"expires_at\" must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
+        "the value of \"expires_at\" must be a date and a time, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.")]
     public async Task A_row_that_the_server_cannot_read_is_invalid_and_names_the_field(string member, string detail)
     {
         using CliHarness cli = new();
@@ -461,7 +461,8 @@ public sealed class LinkImportDryRunTests
     [InlineData("2026-12-24T18:00:00.0000000Z")]
     [InlineData("2026-12-24T18:00:00.123456789Z")]
     [InlineData("2026-12-24T18:00+01:00")]
-    public async Task A_time_with_z_or_an_offset_keeps_the_row_valid(string time)
+    [InlineData("2026-12-24T18:00:00")]
+    public async Task A_time_keeps_the_row_valid(string time)
     {
         using CliHarness cli = new();
         await SetUpAsync(cli);

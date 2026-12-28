@@ -151,9 +151,7 @@ the SDKs and the notice of the README write next to the version, for example `an
 The check does not read other sentences. When an alpha becomes a beta, also correct these texts:
 
 - the section Known Limitations of the README, which begins with the stage;
-- for `1.0.0-b1`, each sentence that says what can change before `1.0.0-b1`: in the notice and in the
-  sections Management API Reference and Known Limitations of the README, in `docs/api-stability.md`, and in
-  the section Contracts of this file.
+- for `1.0.0-b1`, the sentence in the notice of the README that says what can change before `1.0.0-b1`.
 
 A release has the packages of the SDKs:
 
@@ -243,6 +241,10 @@ If a change breaks the contract, the test fails and names the break:
 - Keep the old interface and mark it as deprecated. For a route, use `.Deprecated(…)`. For a setting, add the
   old name to `RenamedControlSettings` or `RenamedEdgeSettings` with `StillWorks: true`. Name the interface in
   section 4 of `docs/api-stability.md`.
+  - A variable of `deploy/.env.example` also keeps its line there, as a comment, and `docker-compose.yml`
+    continues to give its value to the old key. Then the test takes the variable for deprecated.
+  - A value of the chart stays in `values.schema.json` with `"deprecated": true`, and the template continues to
+    use it.
 - Only the correction of a vulnerability can break the contract. Add the break to
   `tests/Kyberware.ContractTests/Contracts/accepted-breaks.json`, and remove it again after the next release.
   `change` is the line of the test:
@@ -263,9 +265,14 @@ More rules:
 - After a merge conflict in a file that the command writes, take one side and run the command again.
 - Declare only the answers of your handler with `.ProducesProblem()`, for example `404`. The document takes
   the others, for example `401` and `429`, from the pipeline.
-- Write the texts of a route with `.WithSummary()` and `.WithDescription()`. The XML comment of a handler is for
-  the developers of Kyberware, and the document does not have it.
-- If a member has a fixed list of values, add it to `KnownValues`.
+- Write the texts of a route with `.WithSummary()` and `.WithDescription()`. The document takes only the `<param>`
+  texts from the XML comment of a handler: they describe the parameters for a client developer. The rest of the
+  comment is for the developers of Kyberware.
+- If a member has a fixed list of values, add it to `KnownValues`. If a request has a limit, for example the longest
+  text, add it to `KnownLimits`. Use one list or one constant for the check and for the document. When an answer has the
+  same schema, for example `og`, the limit is only in the description. The test does not find a stricter one there.
+- If a setting has a range, give its property the attribute `[Range]`. If it has a list of values, add the list to
+  `SettingsInterface`. A test starts each service with each limit and each value.
 - A new parameter, member, list or problem type must follow the conventions in section 3 of
   `docs/api-stability.md`. If it does not, `ApiConventionTests` fails, and its message says what to do.
 - Problem `type` identifiers (`src/Kyberware.Domain/Contracts/ProblemCodes.cs`) may be added, never changed
