@@ -257,10 +257,7 @@ public sealed class LinkWriteService
         ValidateDeeplinkPath(deeplinkPath, "deeplink_path", fieldErrors);
 
         OgMeta? effectiveOg = request.Og ?? defaults?.Og;
-        if (!ControlJson.TryValidateOgMeta(effectiveOg, out string? ogError))
-        {
-            fieldErrors["og.image_url"] = [ogError];
-        }
+        ControlJson.ValidateOgMeta(effectiveOg, "og", fieldErrors);
 
         if (fieldErrors.Count > 0)
         {
@@ -445,10 +442,7 @@ public sealed class LinkWriteService
             fieldErrors);
         ValidateDeeplinkPath(request.DeeplinkPath.Value, "deeplink_path", fieldErrors);
 
-        if (!ControlJson.TryValidateOgMeta(request.Og.Value, out string? ogError))
-        {
-            fieldErrors["og.image_url"] = [ogError];
-        }
+        ControlJson.ValidateOgMeta(request.Og.Value, "og", fieldErrors);
 
         string targetUrl = request.TargetUrl.IsGiven ? request.TargetUrl.Value?.Trim() ?? string.Empty : link.TargetUrl;
         bool isNewTarget = !string.Equals(targetUrl, link.TargetUrl, StringComparison.Ordinal);

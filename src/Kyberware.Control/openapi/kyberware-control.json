@@ -6153,6 +6153,7 @@
             "description": "Apple team identifier: 10 letters and digits, for example `ABCDE12345`. Required on iOS. It is stored in capitals."
           },
           "cert_fingerprints": {
+            "maxItems": 100,
             "type": [
               "null",
               "array"
@@ -6163,6 +6164,7 @@
             "description": "SHA-256 fingerprints of the signing certificates of an Android application. The association file (`assetlinks.json`) has them."
           },
           "play_signing_fingerprints": {
+            "maxItems": 100,
             "type": [
               "null",
               "array"
@@ -6173,6 +6175,7 @@
             "description": "The SHA-256 fingerprints that the Play Console shows for the application. The association file has them too. When `cert_fingerprints` has a different one, `warnings` of the answer says it, because it can be the one of your upload certificate."
           },
           "store_id": {
+            "maxLength": 255,
             "type": [
               "null",
               "string"
@@ -6188,6 +6191,7 @@
             "description": "The URL of the application in the store."
           },
           "custom_scheme": {
+            "maxLength": 255,
             "type": [
               "null",
               "string"
@@ -7371,14 +7375,14 @@
               "null",
               "string"
             ],
-            "description": "`og:title`."
+            "description": "`og:title`. It can have at most 2,048 characters."
           },
           "description": {
             "type": [
               "null",
               "string"
             ],
-            "description": "`og:description`."
+            "description": "`og:description`. It can have at most 2,048 characters."
           },
           "image_url": {
             "type": [
@@ -7392,21 +7396,21 @@
               "null",
               "string"
             ],
-            "description": "`og:site_name`."
+            "description": "`og:site_name`. It can have at most 2,048 characters."
           },
           "type": {
             "type": [
               "null",
               "string"
             ],
-            "description": "`og:type`. Without it, the page has `website`."
+            "description": "`og:type`. Without it, the page has `website`. It can have at most 2,048 characters."
           },
           "twitter_card": {
             "type": [
               "null",
               "string"
             ],
-            "description": "`twitter:card`. Without it, the page has `summary_large_image`."
+            "description": "`twitter:card`. Without it, the page has `summary_large_image`. It can have at most 2,048 characters."
           }
         },
         "description": "Open Graph and Twitter Card metadata for the preview of a short link and for the interstitial."
@@ -8748,6 +8752,7 @@
             "description": "Apple team identifier: 10 letters and digits, for example `ABCDE12345`. An iOS application cannot be without it. It is stored in capitals."
           },
           "cert_fingerprints": {
+            "maxItems": 100,
             "type": [
               "null",
               "array"
@@ -8758,6 +8763,7 @@
             "description": "SHA-256 fingerprints of the signing certificates of an Android application. The association file (`assetlinks.json`) has them."
           },
           "play_signing_fingerprints": {
+            "maxItems": 100,
             "type": [
               "null",
               "array"
@@ -8768,6 +8774,7 @@
             "description": "The SHA-256 fingerprints that the Play Console shows for the application. The association file has them too. When `cert_fingerprints` has a different one, `warnings` of the answer says it, because it can be the one of your upload certificate."
           },
           "store_id": {
+            "maxLength": 255,
             "type": [
               "null",
               "string"
@@ -8783,6 +8790,7 @@
             "description": "The URL of the application in the store."
           },
           "custom_scheme": {
+            "maxLength": 255,
             "type": [
               "null",
               "string"

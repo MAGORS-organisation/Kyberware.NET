@@ -201,7 +201,7 @@ Each route follows these conventions.
 - A campaign can have values that a short link cannot have, for example an unsafe target URL or routing rules without a
   default rule. Thus you can store a campaign that is not complete. The control plane checks these values when a new short
   link gets them. The answer to this request then has the error, with the name of the member of the short link. When you
-  store a campaign, the control plane checks the form of the request, `name`, and `og.image_url`.
+  store a campaign, the control plane checks the form of the request, `name`, and `og`.
 - The archive of `GET /api/v1/exports/tenant` has a layout with a version of its own, which is in `manifest.json`. A member
   that the API has too has the same name and the same value in the archive. These differences stay:
   - A member without a value is `null`, so each line of a file has the same members.

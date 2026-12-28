@@ -255,11 +255,7 @@ public static class ManageCampaigns
     {
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
-        if (!ControlJson.TryValidateOgMeta(document.Og, out string? ogError))
-        {
-            errors["og.image_url"] = [ogError];
-        }
-
+        ControlJson.ValidateOgMeta(document.Og, "og", errors);
         ControlJson.ValidateNulls(document, errors);
 
         return errors;

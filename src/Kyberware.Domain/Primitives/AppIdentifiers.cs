@@ -12,8 +12,11 @@ namespace Kyberware.Domain.Primitives;
 /// </remarks>
 public static partial class AppIdentifiers
 {
-    /// <summary>The most characters of a bundle identifier and of a package name.</summary>
+    /// <summary>The most characters of a bundle identifier, of a package name, of a store identifier and of a custom URI scheme.</summary>
     public const int MaxLength = 255;
+
+    /// <summary>The most fingerprints in each of the two lists of an application.</summary>
+    public const int MaxFingerprints = 100;
 
     /// <summary>The number of characters of an Apple team identifier.</summary>
     public const int TeamIdLength = 10;

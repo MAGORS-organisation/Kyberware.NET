@@ -158,6 +158,10 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
                      (HttpMethod.Post, """{"platform": "android", "bundle_id": "sk.example-app"}""", "bundle_id"),
                      (
                          HttpMethod.Post,
+                         """{"platform": "android", "bundle_id": "sk.example.new", "team_id": "my team", "app_clip_bundle_id": "Clip"}""",
+                         "team_id app_clip_bundle_id"),
+                     (
+                         HttpMethod.Post,
                          """{"platform": "ios", "bundle_id": "sk.example.new", "team_id": "ABCDE12345", "app_clip_bundle_id": "Clip"}""",
                          "app_clip_bundle_id"),
                      (HttpMethod.Patch, """{"team_id": "ABCDE1234", "app_clip_bundle_id": "sk.example.new/Clip"}""", "team_id app_clip_bundle_id"),

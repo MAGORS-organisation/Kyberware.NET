@@ -276,6 +276,7 @@ public sealed class DocumentedRequestsTests(KyberwareInfrastructureFixture infra
         {
             "event_types" => JsonValue.Create("link.created"),
             "events" => new JsonObject { ["type"] = "session" },
+            "cert_fingerprints" or "play_signing_fingerprints" => (JsonNode)item.ToString("x64", CultureInfo.InvariantCulture),
             "routing_rules" => new JsonObject
             {
                 ["id"] = $"r{item}",
