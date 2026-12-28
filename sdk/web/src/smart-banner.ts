@@ -16,7 +16,7 @@ import type {
  *
  * Accessibility (WCAG 2.2 AA): a labelled region landmark, a real `<a>` for the
  * call-to-action and a real `<button>` for dismissal, 44 px targets, AA contrast in both
- * colour schemes, a visible focus ring, `Escape` to dismiss, `lang` on the banner, no focus
+ * colour schemes, a visible focus ring, `Escape` to dismiss, `lang` on each text, no focus
  * stealing on appearance and no focus loss on dismissal. Motion only under
  * `prefers-reduced-motion: no-preference`; colours follow `prefers-color-scheme`.
  *
@@ -122,10 +122,17 @@ export function createSmartBanner(options: SmartBannerOptions, context: BannerCo
   if (platform.isCrawler || !(options.showOn ?? DEFAULT_SHOW_ON).includes(platform.platform)) return null;
   if (isBannerDismissed(store, now())) return null;
 
+  /** The language for a screen reader. A built-in text is English, and a text of the site has the language of the page. */
+  const langOf = (text: string): string =>
+    Object.values<string>(BANNER_STRINGS).includes(text) ? 'en' : doc.documentElement.lang;
+
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
     const node = doc.createElement(tag);
     node.className = className;
-    if (text !== undefined) node.textContent = text;
+    if (text !== undefined) {
+      node.textContent = text;
+      node.lang = langOf(text);
+    }
     return node;
   };
 
@@ -148,7 +155,7 @@ export function createSmartBanner(options: SmartBannerOptions, context: BannerCo
   banner.setAttribute('data-pos', position);
   banner.setAttribute('role', 'region');
   banner.setAttribute('aria-label', strings.regionLabel);
-  banner.setAttribute('lang', 'en');
+  banner.lang = langOf(strings.regionLabel);
 
   const icon = options.iconUrl;
   if (icon !== undefined && isSafeIconUrl(icon)) {
@@ -176,6 +183,7 @@ export function createSmartBanner(options: SmartBannerOptions, context: BannerCo
   const close = el('button', 'x', '×');
   close.type = 'button';
   close.setAttribute('aria-label', strings.dismiss);
+  close.lang = langOf(strings.dismiss);
 
   banner.append(text, cta, close);
   root.append(el('style', ''), banner);

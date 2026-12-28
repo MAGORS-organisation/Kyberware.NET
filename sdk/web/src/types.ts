@@ -132,7 +132,10 @@ export interface ResolveOptions {
   readonly force?: boolean;
 }
 
-/** Strings rendered by the smart banner. Supply overrides to match your product voice. */
+/**
+ * Strings rendered by the smart banner. Supply overrides to match your product voice. A screen reader
+ * speaks your own strings in the language of the page, so set `lang` of `<html>`.
+ */
 export interface SmartBannerStrings {
   /** Accessible name of the banner landmark. */
   readonly regionLabel: string;

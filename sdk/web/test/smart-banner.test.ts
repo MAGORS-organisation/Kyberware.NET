@@ -101,7 +101,45 @@ describe('smart banner (WCAG 2.2 AA)', () => {
     const root = show({ tagline: 'Deals inside', strings: { open: 'Get app' } }).handle!.shadowRoot;
     expect(root.querySelector('.s')!.textContent).toBe('Deals inside');
     expect(root.querySelector('a.cta')!.textContent).toBe('Get app');
-    expect(root.querySelector('[role="region"]')!.getAttribute('lang')).toBe('en');
+  });
+
+  describe('a screen reader speaks each text in its language', () => {
+    const OWN = {
+      regionLabel: 'Aplikácia',
+      tagline: 'V aplikácii je to rýchlejšie',
+      open: 'Otvoriť',
+      dismiss: 'Zavrieť',
+      inAppHint: 'Ťuknite na Otvoriť.',
+    };
+
+    /** The language that the page gives to each text of the banner. */
+    function languages(page: string, options: Partial<SmartBannerOptions>) {
+      document.documentElement.lang = page;
+      const root = show(options, IOS_INSTAGRAM).handle!.shadowRoot;
+      const of = (selector: string) => root.querySelector(selector)!.closest('[lang]')?.getAttribute('lang');
+      return { regionLabel: of('.b'), tagline: of('.s'), open: of('.cta'), dismiss: of('.x'), inAppHint: of('.h') };
+    }
+
+    const all = (lang: string) => ({ regionLabel: lang, tagline: lang, open: lang, dismiss: lang, inAppHint: lang });
+
+    afterEach(() => {
+      document.documentElement.removeAttribute('lang');
+    });
+
+    it('a built-in text is English on each page', () => {
+      expect(languages('sk', {})).toEqual(all('en'));
+      expect(languages('sk', { strings: {} })).toEqual(all('en'));
+    });
+
+    it('a text of the site has the language of the page', () => {
+      expect(languages('sk', { strings: OWN })).toEqual(all('sk'));
+      expect(languages('sk', { tagline: OWN.tagline })).toEqual({ ...all('en'), tagline: 'sk' });
+      expect(languages('sk', { strings: { open: OWN.open } })).toEqual({ ...all('en'), open: 'sk' });
+    });
+
+    it('a text of the site has no language when the page has none', () => {
+      expect(languages('', { strings: OWN })).toEqual(all(''));
+    });
   });
 
   it('escapes text: app names are content, never markup', () => {

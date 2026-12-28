@@ -1017,6 +1017,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     page called `destroy()` before.
   - The SDK could send an event two times when the visitor went back to a page, and the next page had sent this event
     already.
+  - The smart banner also marked your own texts as English, so a screen reader spoke them with English sounds. Now your
+    own texts have the language of the page (`lang` of `<html>`). Set this attribute if your page does not have it. The
+    built-in texts stay English.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 - **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own
