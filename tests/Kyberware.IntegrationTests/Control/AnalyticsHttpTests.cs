@@ -200,7 +200,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
             ("/timeseries?country=SVK", "country"),
             ("/timeseries?grain=minute", "grain"),
             ("/timeseries?include_bots=1", "include_bots"),
-            ("/timeseries?from=2026-02-01T00:00:00", "from"),
+            ("/timeseries?from=2026-02-01", "from"),
             ("/timeseries?to=0001-01-20T00:00:00Z", "to"),
             ("/timeseries?to=9999-12-31T23:59:59.9999999Z", "to"),
             ("/timeseries?to=9999-12-31T23:59:59.999999999Z", "to"),
@@ -241,6 +241,13 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         using HttpResponseMessage precise = await fixture.Key.GetAsync(
             client, Analytics + "/funnels?from=2026-12-01T00:00:00.123456789Z&to=2026-12-24T18:00%2B01:00", Ct);
         Assert.Equal(HttpStatusCode.OK, precise.StatusCode);
+
+        // Without an offset, a time is UTC.
+        using HttpResponseMessage utc = await fixture.Key.GetAsync(
+            client, Analytics + "/timeseries?from=2026-02-01T00:00:00&to=2026-02-02T12:00", Ct);
+        using JsonDocument report = JsonDocument.Parse(await utc.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("2026-02-01T00:00:00+00:00", report.RootElement.GetProperty("from").GetString());
+        Assert.Equal("2026-02-02T12:00:00+00:00", report.RootElement.GetProperty("to").GetString());
     }
 
     [RequiresDockerFact]

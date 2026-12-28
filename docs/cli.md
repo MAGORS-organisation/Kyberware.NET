@@ -643,9 +643,9 @@ kyberware links import links.csv --dry-run --report import.ndjson
   `--resume <report>` skips the rows an earlier run created, for example
   `kyberware links import links.csv --resume import.ndjson --report import2.ndjson`.
 - In an NDJSON file, write each time with `Z` or an offset, for example `2026-12-31T23:59:00Z` or
-  `2027-01-01T00:59:00+01:00`. The server refuses a row with any other time. It also refuses an unknown field, and a value
-  in a routing rule that is not exactly one of its names, for example `Web` in place of `web`. In a CSV file, a time
-  without an offset is local time.
+  `2027-01-01T00:59:00+01:00`. The server reads a time without them as UTC. In a CSV file, such a time is local time.
+- In an NDJSON file, the server refuses a row with an unknown field, and with a value in a routing rule that is not exactly
+  one of its names, for example `Web` in place of `web`.
 - A file written by `kyberware links list --output csv` imports unchanged: the import removes the `'` that CSV output
   puts before formula characters ([Output formats](#output-formats-and-scripting)). A cell, or a part after a `;` or
   a line break, that really begins with `'` followed by `=`, `+`, `-`, `@`, a tab or a carriage return (also after

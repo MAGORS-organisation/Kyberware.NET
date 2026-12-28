@@ -4,8 +4,8 @@ using System.Text.RegularExpressions;
 namespace Kyberware.Domain.Serialization;
 
 /// <summary>
-/// Reads a time of a request to the management API. A time without <c>Z</c> and without an offset is refused, because it
-/// names a different instant on two computers with different time zones.
+/// Reads a time of a request to the management API. A time without <c>Z</c> and without an offset is UTC. .NET itself reads
+/// it in the time zone of the computer in a body, so it would be a different instant on two servers.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,7 +21,7 @@ public static partial class Rfc3339
 {
     /// <summary>What a client is told that sends something else.</summary>
     public const string Expected =
-        "The value must be a time with Z or an offset, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.";
+        "The value must be a date and a time, for example 2026-12-24T18:00:00Z or 2026-12-24T19:00:00+01:00.";
 
     private static readonly string[] Formats =
         ["yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK", "yyyy-MM-dd'T'HH:mmK"];
@@ -41,8 +41,8 @@ public static partial class Rfc3339
                 CultureInfo.InvariantCulture,
                 DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
                 out time)
-            // Without the next line, a time without an offset is UTC, in a body and in a query string.
-            && (text.EndsWith('Z') || text[^6] is '+' or '-');
+            // .NET also reads the offset +0100. It is not a form of the interface.
+            && (text[^3] == ':' || text.AsSpan("2026-12-24".Length).IndexOfAny('+', '-') < 0);
     }
 
     /// <summary>The digits of a fraction that .NET does not store. Its own JSON reader cuts them in the same way.</summary>

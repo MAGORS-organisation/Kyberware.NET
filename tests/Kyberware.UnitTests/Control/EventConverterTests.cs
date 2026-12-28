@@ -42,6 +42,35 @@ public sealed class EventConverterTests
     public async Task AnEventThatIsWrongInAnotherWay_IsStillAnError(string wrong) =>
         await Assert.ThrowsAsync<JsonException>(() => ReadAsync($"{Good}, {wrong}"));
 
+    /// <summary>The serializer itself reads such a time in the time zone of the server.</summary>
+    [Theory]
+    [InlineData("2026-09-03T10:00:00", "2026-09-03T10:00:00.0000000+00:00")]
+    [InlineData("2026-01-03T10:00", "2026-01-03T10:00:00.0000000+00:00")]
+    [InlineData("2026-09-03", "2026-09-03T00:00:00.0000000+00:00")]
+    [InlineData("2026-09-03T10:00:00.5Z", "2026-09-03T10:00:00.5000000+00:00")]
+    [InlineData("2026-09-03T10:00:00-05:30", "2026-09-03T10:00:00.0000000-05:30")]
+    public async Task ATimeWithoutAnOffset_IsUtc_InAnEventAndInAConsent(string text, string expected)
+    {
+        EventDto read = Assert.Single(await ReadAsync($$"""{"type": "session", "ts": "{{text}}"}"""));
+        ConsentDto consent = JsonSerializer.Deserialize(
+            $$$"""{"install_id": "i-1", "platform": "ios", "consent": {"ts": "{{{text}}}"}}""",
+            AttributionJsonContext.Default.ResolveRequestDto)!.Consent!;
+
+        Assert.Equal(expected, read.Ts!.Value.ToString("O"));
+        Assert.Equal(expected, consent.Ts!.Value.ToString("O"));
+    }
+
+    [Theory]
+    [InlineData("\"3 September 2026\"")]
+    [InlineData("\"\"")]
+    [InlineData("1788429600")]
+    public async Task ATextThatIsNotATime_IsStillAnError(string value)
+    {
+        JsonException error = await Assert.ThrowsAsync<JsonException>(() => ReadAsync($$"""{"type": "session", "ts": {{value}}}"""));
+
+        Assert.EndsWith(".ts", error.Path, StringComparison.Ordinal);
+    }
+
     /// <summary>Reads a batch as the route does, but from a stream that gives one byte at a time.</summary>
     private static async Task<IReadOnlyList<EventDto>> ReadAsync(string events)
     {

@@ -505,7 +505,7 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         {
             ("\"domainId\": 1", "domainId"),
             ("\"slug\": \"one\", \"slug\": \"two\"", "slug"),
-            ("\"starts_at\": \"2026-12-24T18:00:00\"", "starts_at"),
+            ("\"starts_at\": \"2026-12-24 18:00:00\"", "starts_at"),
             ("\"tags\": \"spring\"", "tags"),
             ("""
              "routing_rules": [{"id": "all", "when": {"plattform": ["ios"]}, "then": {"action": "web", "url": "https://example.com/"}}]
@@ -524,6 +524,24 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
         using HttpResponseMessage created = await fixture.Key.SendRawAsync(
             client, HttpMethod.Post, "/api/v1/links", Body(fixture.DomainId), headers, Ct);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+    }
+
+    [RequiresDockerFact]
+    public async Task Create_WithATimeWithoutAnOffset_ReadsItAsUtc()
+    {
+        Fixture fixture = await SeedAsync("links-utc");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/links",
+            Body(fixture.DomainId, "\"starts_at\": \"2026-12-24T18:00:00\", \"expires_at\": \"2027-12-24T18:00\""),
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        using JsonDocument document = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("2026-12-24T18:00:00+00:00", document.RootElement.GetProperty("starts_at").GetString());
+        Assert.Equal("2027-12-24T18:00:00+00:00", document.RootElement.GetProperty("expires_at").GetString());
     }
 
     [RequiresDockerFact]

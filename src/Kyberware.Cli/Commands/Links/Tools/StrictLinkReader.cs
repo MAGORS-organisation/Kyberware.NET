@@ -11,7 +11,8 @@ namespace Kyberware.Cli.Commands.Links.Tools;
 /// <summary>
 /// Reads the link of a row for a dry run with the rules of the server (<see cref="KyberwareJson.AddRequestRules"/>): at each
 /// level, a member that the API does not have or that appears twice, a value of an enumeration that is not exactly one of
-/// its names, and a time without <c>Z</c> and without an offset are refused.
+/// its names, and a text that is not a time are refused. As on the server, a time without <c>Z</c> and without an offset is
+/// UTC.
 /// </summary>
 internal static class StrictLinkReader
 {

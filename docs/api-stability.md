@@ -109,10 +109,9 @@ Each route follows these conventions.
   identifiers, for example `click_id` and `kid`, have no fixed form.
 - **Times:** a time is an ISO 8601 text. In an answer, it is in UTC. In a request, write `Z` or an offset of hours and
   minutes, for example `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00`: the control plane converts the time to UTC.
-  The seconds and their fraction are optional. `/api/v1/*` refuses each other form (`400`). A time without `Z` and
-  without an offset would be a different time on each server, because a server reads it in its own time zone. In a query
-  string, write `+` as `%2B`. The name of a time ends with `_at`. The only other names are `ts`, `at`, `bucket`, `from`
-  and `to` for a period, and `not_before` and `not_after` for a signing key.
+  A time without `Z` and without an offset is UTC. The seconds and their fraction are optional. `/api/v1/*` refuses each
+  other form (`400`). In a query string, write `+` as `%2B`. The name of a time ends with `_at`. The only other names are
+  `ts`, `at`, `bucket`, `from` and `to` for a period, and `not_before` and `not_after` for a signing key.
 - **Durations:** a duration has its unit in its name, for example `elapsed_ms`. Only `expires_in` has no unit: it is in
   seconds.
 - **Absent values:** an answer omits a member that has no value. An empty list or object stays in the answer as `[]` or

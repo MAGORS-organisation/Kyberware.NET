@@ -36,7 +36,7 @@ public sealed class BodyErrorsTests
     [InlineData("{" + Required + """, "title": "\ud800"}""", "title", WrongValue)]
     [InlineData("{" + Required + """, "routing_rules": [{"id": "a", "then": {"action": 1}}]}""", "routing_rules[0].then.action", NoAction)]
     [InlineData("{" + Required + """, "routing_rules": [{"id": "a", "then": {"action": "Web"}}]}""", "routing_rules[0].then.action", NoAction)]
-    [InlineData("{" + Required + """, "starts_at": "2026-12-24T18:00:00"}""", "starts_at", Rfc3339.Expected)]
+    [InlineData("{" + Required + """, "starts_at": "2026-12-24"}""", "starts_at", Rfc3339.Expected)]
     [InlineData("{" + Required + """, "starts_at": 5}""", "starts_at", Rfc3339.Expected)]
     [InlineData("[]", "body", WrongValue)]
     [InlineData("{", "body", NoJson)]

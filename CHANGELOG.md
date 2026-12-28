@@ -50,7 +50,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
      answers were arrays.
   4. Send only parameters and members that the OpenAPI document has. For example, do not send a full answer back
      in a `PATCH`.
-  5. Write `Z` or an offset in each time, for example `2026-12-24T18:00:00Z`.
+  5. If your control plane has a time zone of its own (`TZ`), write `Z` or an offset in each time that a client sends. A time
+     without them is UTC now. Before, a time in a body was in the time zone of the control plane.
   6. If a client reads the `type` of an error, compare it with "errors" in the section Changed.
   7. Compare the values that your clients send with "values that are not valid" in the section Changed.
 - **Proxy in front of the control plane:** if your proxy removes answer headers that it does not know, let
@@ -389,9 +390,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   parameter or of the member:
   - a `limit` or an `interval_seconds` outside its range, and a `cursor` that is not from this list. Before, you
     got the nearest permitted value, or the first page again;
-  - a time without `Z` and without an offset. Before, the control plane read it in the time zone of its server. A time
-    in a different form than `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00` is refused too, for example with a
-    space in place of `T`, or with the offset `+01`;
+  - a time in a different form than `2026-12-24T18:00:00Z` or `2026-12-24T19:00:00+01:00`, for example with a space in
+    place of `T`, with the offset `+01`, or a date alone. The seconds, their fraction, and the offset are optional;
   - an empty `from`, `to`, `campaign_id`, `include_bots`, or `limit` of a report. Before, it was the same as an absent
     one;
   - a value of `include_bots` that is not `true` or `false`, for example `1`;
@@ -453,14 +453,18 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     each version. Without `--limit`, `domains history` reads 200 results, not 50.
   - `stats export` of a breakdown has up to 100,000 rows without `--limit`.
   - `links import` with an NDJSON file: the control plane refuses rows that `1.0.0-a3` accepted. Examples are a row
-    with a time without an offset, with an unknown field inside `og` or a rule, with `Web` or a number in place of
-    `web`, or with `null` for a UTM parameter. Such a row is `failed`, the command imports the other rows, and it
-    ends with exit code `5`. `--dry-run` finds these rows before the import. A CSV file needs no change.
+    with an unknown field inside `og` or a rule, with `Web` or a number in place of `web`, or with `null` for a UTM
+    parameter. Such a row is `failed`, the command imports the other rows, and it ends with exit code `5`. `--dry-run`
+    finds these rows before the import. A CSV file needs no change.
   - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
     client, or that does not have the operation, gives exit code `1`.
   - The form of the output with `--json` changes only for `links test`, `links versions`, `stats breakdown`, and
     `stats summary` (see below). Two values change: `og` of a template is `{}` when it has no Open Graph values, and
     `target_url` is absent for a short link that has its target only in its rules.
+
+- **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
+  SDKs. Before, such a time in a body was in the time zone of the control plane. The containers have the time zone UTC.
+  So nothing changes if you do not set `TZ`.
 
 - **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
   member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.
