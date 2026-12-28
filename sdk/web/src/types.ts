@@ -81,7 +81,7 @@ export interface KyberwareEvent {
   readonly currency?: string;
   /**
    * ISO-8601 timestamp. Filled in at enqueue time when omitted. A time without `Z` and without an
-   * offset is UTC.
+   * offset is UTC. The control plane refuses an event that is more than 5 minutes in the future.
    */
   readonly ts?: string;
   /** Flat string properties. Keep them free of personal data. */

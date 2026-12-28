@@ -230,8 +230,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
   `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
-- **Times in the Web SDK:** if your page gives a `ts` to `track()` or `setConsent()`, write `Z` or an offset before you
-  update the SDK. A time without them is UTC now. Before, it was in the time zone of the browser.
+- **Times in the Web SDK:** if your page gives a `ts` to `track()`, `setConsent()`, or `createKyberware()`, write `Z` or an
+  offset before you update the SDK. A time without them is UTC now. Before, it was in the time zone of the browser. East
+  of UTC, for example in Europe, the local time of a new event is then in the future. The control plane refuses an event
+  that is more than 5 minutes in the future. So this event is lost, and the SDK does not report an error.
 - **Privacy notice of your website:** if it names the data that the Web SDK stores in the browser, correct it. The section
   Changed has the new data ("Web SDK").
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
