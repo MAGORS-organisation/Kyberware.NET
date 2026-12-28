@@ -121,8 +121,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- load-gate -->
 
-<!-- manuals -->
-
 **During the upgrade:**
 
 - **Helm:** while the pods of the control plane change, the old release and the new one answer at the same time. Stop
@@ -162,8 +160,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 **After the upgrade:**
 
@@ -238,8 +234,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- upgrade-tests -->
 
-<!-- manuals -->
-
 **If you go back to `1.0.0-a3`:**
 
 - **Clients of the management API:** also go back to your old clients, and to the CLI client `1.0.0-a3`. The old
@@ -286,8 +280,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   gave each service a database role of its own. A test upgrades an installation of each of these releases,
   goes back, and upgrades it again. Then it gives the services their roles, and goes back one more time. Use
   the procedure [Go Back to the Previous Release](README.md#go-back-to-the-previous-release).
-
-<!-- manuals -->
 
 ### Added
 
@@ -372,8 +364,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   then go back from there. The installations have test data, and the tests use the procedures of `README.md`
   word by word. You do not have to do anything. `CONTRIBUTING.md` says how to run the tests, and it has the
   rules for a database migration.
-
-<!-- manuals -->
 
 ### Changed
 
@@ -671,7 +661,25 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- upgrade-tests -->
 
-<!-- manuals -->
+- **Manuals:** `README.md`, `docs/cli.md`, `docs/sdk-consent.md`, and the guides of the three SDKs have a new order and
+  shorter sentences. A procedure ends with a verification, and a warning is directly before its step.
+  ([#25](https://github.com/MAGORS-organisation/Kyberware.NET/issues/25))
+  - `README.md` follows the life of an installation: prerequisites, installation, first configuration, operation,
+    backup, upgrade, troubleshooting, privacy, and end of use. A new table has all rate limits. These procedures are
+    new:
+    - change a setting, add a custom domain, and update PostgreSQL, Valkey, and Caddy;
+    - change the password of the database role that owns the tables;
+    - switch on the probabilistic match;
+    - restore the database with Helm;
+    - remove a Helm installation, or the database on an external server.
+  - `docs/cli.md` says which role and which scopes a command needs. The guides of the SDKs have one structure.
+  - **Your own signing key:** when you remove the variables of an old key, run `docker compose up -d` or `helm upgrade`
+    one more time. The old procedure did not say this, and the old key then stayed in `/.well-known/jwks.json`.
+  - **Slugs that do not exist:** a network that opens too many of them gets HTTP `404` for each short link for 15
+    minutes. The old manual did not say that this includes the short links that exist. The limit did not change.
+  - **Metric `kyberware_attribution_rejected_total`:** with the label `outcome="network_rate_limited"`, it also counts
+    each call of `/v1/resolve`, `/v1/resolve-link`, and `/v1/events` that the limit of its network refused. The old
+    manual named only the batches of events without a `direct_open` attribution.
 
 ### Deprecated
 
@@ -694,8 +702,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 ### Removed
 
@@ -738,8 +744,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 ### Fixed
 
@@ -996,8 +1000,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   do the steps of the releases between. The way back to `1.0.0-a1` now has the same warning as the one to
   `1.0.0-a2`: the `migrate` service waits only 30 seconds for a running backup.
 
-<!-- manuals -->
-
 ### Security
 
 <!-- api-conventions -->
@@ -1017,8 +1019,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 ## [1.0.0-a3] - 2026-12-26
 
