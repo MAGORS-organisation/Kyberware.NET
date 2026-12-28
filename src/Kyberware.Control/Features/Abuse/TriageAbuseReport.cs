@@ -30,6 +30,9 @@ namespace Kyberware.Control.Features.Abuse;
 /// </remarks>
 public static class TriageAbuseReport
 {
+    /// <summary>Audit action recorded when a report is decided.</summary>
+    public const string AuditAction = "abuse_report.decided";
+
     /// <summary>Log category of this use case.</summary>
     private const string LogCategory = "Kyberware.Control.Features.Abuse.TriageAbuseReport";
 
@@ -120,7 +123,7 @@ public static class TriageAbuseReport
                     done => done
                         ? AdministrativeAudit.Entry(
                             caller,
-                            "abuse_report.decided",
+                            AuditAction,
                             "abuse_report",
                             reportId.ToString("D", CultureInfo.InvariantCulture),
                             new Dictionary<string, string>(StringComparer.Ordinal)

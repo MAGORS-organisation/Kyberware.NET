@@ -554,6 +554,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - `target_url` in `links.ndjson` is `null` when only the routing rules have a target. Before, it was an empty text.
     `link_id` and `window_seconds` in `attributions.ndjson` are `null` without a value. Before, they were absent.
   - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
+  - `actor_id` in `audit_log.ndjson` is `null` for a quarantine, its end, and a decision about an abuse report. The instance
+    operator makes these decisions, and a tenant does not know the keys and the persons of the operator.
 - **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
   Before, it had the current time. The SDKs need no change.
 - **CLI client (`kyberware`), `apps add` and `apps edit`:** with a domain ID that the workspace does not have, the
@@ -881,7 +883,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   the archive of a tenant.
 - **Control plane (`kyberware-control`), actor in the audit log:** the entries of some changes had no `actor_id` when an API
   key made the change. These changes are a new or removed webhook, the decision about an abuse report, and the start or the
-  end of a quarantine. Now each entry has the identifier of the key. A stored entry does not change.
+  end of a quarantine. Now each entry has the identifier of the key. A stored entry does not change. The archive of a
+  tenant does not have the identifiers of the instance operator (see "archive of a tenant" in the section Changed).
   - The metric `kyberware_abuse_quarantines_total` counted such a quarantine with the label `actor="system"`. Now the label
     is `operator`. The value `system` is only for a quarantine that the control plane starts itself.
   - **Single sign-on:** the control plane takes the first of the claims `sub` and `oid` that is a UUID. Before, it read `oid`

@@ -531,6 +531,8 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
 
     /// <summary>
     /// Each call has the same API key, and its entry must name this key. Only the public form for abuse reports has no operator.
+    /// An entry can be in the log of a different tenant. The archive of this tenant must not have the identifier of the key, so
+    /// <c>ExportTenantData.WriteAuditEntry</c> knows each of these actions.
     /// </summary>
     [RequiresDockerTheory]
     [MemberData(nameof(Names))]
@@ -542,11 +544,16 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(Ct));
 
         Assert.Equal(
-            name == "a link is reported" ? "system" : "api_key integration-tests",
+            name switch
+            {
+                "a link is reported" => "different tenant: system",
+                "a report is decided" or "a link is quarantined" or "a link is released" => "different tenant: api_key integration-tests",
+                _ => "api_key integration-tests",
+            },
             await Sql.ScalarAsync<string>(
                 control.Database.DataSource,
                 """
-                SELECT concat_ws(' ', e.actor_type, k.name)
+                SELECT CASE WHEN e.tenant_id <> $2 THEN 'different tenant: ' ELSE '' END || concat_ws(' ', e.actor_type, k.name)
                 FROM audit_log e
                 LEFT JOIN api_keys k ON k.id = e.actor_id AND k.tenant_id = $2
                 WHERE e.action = $1

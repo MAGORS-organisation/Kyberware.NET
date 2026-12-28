@@ -322,6 +322,58 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
                 row["routing_rules"]?.ToJsonString()));
     }
 
+    /// <summary>
+    /// The instance operator decides about a short link of a different tenant. The archive of this tenant says so, but it does not
+    /// identify the operator. An identifier can also be the one of a person in the directory of the operator.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ADecisionOfTheOperator_IsInTheArchive_WithoutTheIdentifierOfTheOperator()
+    {
+        Guid instance = await TestSeed.TenantAsync(Database, "archive-operator", cancellationToken: Ct);
+        Fixture fixture = await SeedAsync("archive-decided", settings => settings["Kyberware:Control:InstanceTenantId"] = instance.ToString());
+        ControlCredentials operatorKey = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, instance, "owner", Ct);
+        Guid report = await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM abuse_reports", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        foreach ((string path, string body) in ((string, string)[])
+        [
+            ($"/api/v1/admin/abuse-reports/{report}/decision", """{"status": "confirmed", "resolution_note": "Phishing."}"""),
+            ("/api/v1/admin/links/6000/quarantine", """{"reason": "Phishing."}"""),
+            ("/api/v1/admin/links/6000/quarantine/release", """{"reason": "Appeal upheld."}"""),
+        ])
+        {
+            using HttpResponseMessage decided = await operatorKey.PostRawAsync(client, path, body, Ct);
+            Assert.Equal(HttpStatusCode.NoContent, decided.StatusCode);
+        }
+
+        using HttpResponseMessage own = await fixture.Key.PatchRawAsync(client, "/api/v1/links/6000", """{"title": "Winter"}""", Ct);
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+
+        Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
+
+        string? ownKey = (string?)Assert.Single(archive["api_keys.ndjson"])["id"];
+        Assert.Equal(
+            [
+                "abuse_report.decided by api_key ",
+                "link.quarantined by api_key ",
+                "link.released by api_key ",
+                "link.updated by api_key " + ownKey,
+            ],
+            archive["audit_log.ndjson"].Select(entry => $"{entry["action"]} by {entry["actor_type"]} {entry["actor_id"]}"));
+        Assert.Contains(
+            Assert.Single(archive["manifest.json"])["omissions"]!.AsArray(),
+            omission => ((string)omission!).StartsWith("audit_log.actor_id: ", StringComparison.Ordinal));
+
+        // The operator needs the identifier, so the log keeps it.
+        Assert.Equal(
+            3,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource,
+                "SELECT count(*) FROM audit_log e JOIN api_keys k ON k.id = e.actor_id WHERE k.tenant_id = $1 AND e.tenant_id = $2",
+                [instance, fixture.TenantId],
+                Ct));
+    }
+
     /// <summary>The rows of each file.</summary>
     private static async Task<Dictionary<string, JsonObject[]>> ReadAsync(Fixture fixture, HttpClient client)
     {
@@ -354,7 +406,7 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
     };
 
     /// <summary>A tenant that has a row in each file.</summary>
-    private async Task<Fixture> SeedAsync(string name)
+    private async Task<Fixture> SeedAsync(string name, Action<Dictionary<string, string?>>? configure = null)
     {
         const string utm = """{"utm_source": null, "utm_medium": "email"}""";
         const string clickId = "click-1";
@@ -397,7 +449,7 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
             Ct);
         _ = await Sql.ExecuteAsync(
             Database.DataSource, "UPDATE apps SET min_app_version = '2.0' WHERE id = $1", [appId], Ct);
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl();
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(configure);
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
 
         return new Fixture(host, key, tenantId);

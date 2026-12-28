@@ -19,8 +19,8 @@ public sealed class ExportCommandTests
         "  Run `kyberware export` again. If the check fails again, the server's log for this export names the cause.";
 
     private const string NotInTheArchive =
-        "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users, signing keys,"
-        + " quarantined links, revoked API keys, SDK events (conversions and other app events), webhook delivery history and"
+        "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users,"
+        + " the instance operator's ids in the audit log, signing keys, quarantined links, revoked API keys, SDK events (conversions and other app events), webhook delivery history and"
         + " link version history.";
 
     private const string RawClicks =
@@ -364,8 +364,8 @@ public sealed class ExportCommandTests
             [
                 Saved(Path.Combine(folder, ExportArchives.SuggestedName), body),
                 .. Summary,
-                "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users and signing"
-                    + " keys.",
+                "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users, the instance"
+                    + " operator's ids in the audit log and signing keys.",
                 RawClicks,
             ],
             cli.StdoutLines);
@@ -384,8 +384,8 @@ public sealed class ExportCommandTests
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Contains(
-            "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users, signing keys,"
-                + " SDK events (conversions and other app events), quarantined links, revoked API keys, webhook delivery history and"
+            "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users,"
+                + " the instance operator's ids in the audit log, signing keys, SDK events (conversions and other app events), quarantined links, revoked API keys, webhook delivery history and"
                 + " link version history.",
             cli.StdoutLines);
     }
