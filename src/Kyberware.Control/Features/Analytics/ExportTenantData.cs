@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json;
 
+using Kyberware.Control.Features.Abuse;
 using Kyberware.Control.Features.Campaigns;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
@@ -249,6 +250,8 @@ public static class ExportTenantData
                     + "Rotate the subscription to obtain a new one.",
                 "installs.login_key_hash: the keyed account hash is omitted. It is a pseudonymous "
                     + "identifier of an end user and is not part of a tenant's own data.",
+                "audit_log.actor_id: null for a quarantine, its end, and a decision about an abuse report. It "
+                    + "identifies a key or a person of the instance operator and is not part of a tenant's own data.",
                 "click_events: the raw click stream is not in this archive. It is partitioned, it is "
                     + "subject to the configured retention policy, and it is exported through the "
                     + "analytics export endpoint in CSV or Parquet.",
@@ -518,9 +521,14 @@ public static class ExportTenantData
 
     private static void WriteAuditEntry(Utf8JsonWriter writer, AuditLogEntry entry)
     {
+        // The instance operator makes these decisions, and the log is the one of the tenant that owns the link. See the manifest's
+        // omissions.
+        bool byOperator = entry.Action
+            is LinkQuarantineService.QuarantineAction or LinkQuarantineService.ReleaseAction or TriageAbuseReport.AuditAction;
+
         writer.WriteStartObject();
         writer.WriteString("id", entry.Id);
-        WriteNullableGuid(writer, "actor_id", entry.ActorId);
+        WriteNullableGuid(writer, "actor_id", byOperator ? null : entry.ActorId);
         writer.WriteString("actor_type", entry.ActorType);
         writer.WriteString("action", entry.Action);
         writer.WriteString("subject_type", entry.SubjectType);

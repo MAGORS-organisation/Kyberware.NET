@@ -140,6 +140,15 @@ internal sealed class LinkEditCommand
             + "\"\" removes the template from the link.";
         _app.Description = "An app that opens the link: its bundle id (com.example.shop), ios:<bundle id>, android:<bundle id> or its id. "
             + "Its rule replaces the rule of the same app or goes on top. Repeat the option for more.";
+
+        foreach (Option option in (Option[])
+        [
+            _title, _description, _deeplinkPath, _ogTitle, _ogDescription, _ogImage, _ogSiteName, _ogType, _ogTwitterCard,
+            _startsAt, _expiresAt, _expiredUrl,
+        ])
+        {
+            option.Description += LinkOptionFactory.RemoveNote;
+        }
     }
 
     /// <summary>Builds <c>kyberware links edit</c>.</summary>

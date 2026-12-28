@@ -80,7 +80,8 @@ internal sealed class LinkQrCommand
     /// <summary><c>--size</c>.</summary>
     private readonly Option<int?> _size = new("--size")
     {
-        Description = "The size of the image in pixels, from 64 to 2048.",
+        Description = "The size of the image in pixels, from 64 to 2048. Default: 512. "
+            + "A PNG can be smaller, because each square of the code has the same whole number of pixels.",
         HelpName = "pixels",
     };
 

@@ -116,7 +116,7 @@ public sealed class LinkQuarantineService
             return false;
         }
 
-        _metrics.QuarantineDecision("quarantine", actor.ActorId is null ? "system" : "operator");
+        _metrics.QuarantineDecision("quarantine", actor == RequestActor.System ? "system" : "operator");
         _metrics.Blocked("manual", "blocked");
 
         _logger.LogWarning(
@@ -160,7 +160,7 @@ public sealed class LinkQuarantineService
             return false;
         }
 
-        _metrics.QuarantineDecision("release", actor.ActorId is null ? "system" : "operator");
+        _metrics.QuarantineDecision("release", actor == RequestActor.System ? "system" : "operator");
 
         if (_logger.IsEnabled(LogLevel.Information))
         {

@@ -30,8 +30,7 @@ internal static class DeliveryListCommand
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        Option<string?> webhook = WebhookArgument.CreateOption(
-            "Show only the deliveries of this webhook: its id, the last 8 characters of its id, or its URL.");
+        Option<string?> webhook = WebhookArgument.CreateOption("Show only the deliveries of this webhook");
         Option<string?> status = new("--status")
         {
             Description = "Show only the deliveries in this state: failed (given up or retrying), given-up, retrying, waiting or delivered.",

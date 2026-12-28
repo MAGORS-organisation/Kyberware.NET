@@ -35,12 +35,10 @@ internal sealed class TemplateOptions
         };
 
         TargetUrl = LinkOptionFactory.TargetUrl();
-        TargetUrl.Description = "The target URL of links created from the template when they name none."
-            + (edit ? " \"\" removes it." : string.Empty);
+        TargetUrl.Description = "The target URL of links created from the template when they name none.";
 
         DeeplinkPath = LinkOptionFactory.DeeplinkPath();
-        DeeplinkPath.Description = "The deep link path of links created from the template when they name none, for example /product/123."
-            + (edit ? " \"\" removes it." : string.Empty);
+        DeeplinkPath.Description = "The deep link path of links created from the template when they name none, for example /product/123.";
 
         Utm = LinkOptionFactory.Utm();
         UtmSource = LinkOptionFactory.UtmSource();
@@ -52,6 +50,15 @@ internal sealed class TemplateOptions
         OgSiteName = LinkOptionFactory.OgSiteName();
         OgType = LinkOptionFactory.OgType();
         OgTwitterCard = LinkOptionFactory.OgTwitterCard();
+
+        if (edit)
+        {
+            foreach (Option option in (Option[])
+                [TargetUrl, DeeplinkPath, OgTitle, OgDescription, OgImage, OgSiteName, OgType, OgTwitterCard])
+            {
+                option.Description += LinkOptionFactory.RemoveNote;
+            }
+        }
 
         RulesFile = LinkOptionFactory.RulesFile();
         RulesFile.Description = "A YAML or JSON file with the routing rules of links created from the template that bring "

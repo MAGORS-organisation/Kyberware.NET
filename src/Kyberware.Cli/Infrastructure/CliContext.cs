@@ -79,9 +79,9 @@ internal sealed partial class CliContext
         Stdout = ConsoleFactory.Create(
             services.Stdout,
             ColorPolicy.UseColors(Environment, noColor, Environment.IsOutputRedirected));
-        Stderr = ConsoleFactory.Create(
-            services.Stderr,
-            ColorPolicy.UseColors(Environment, noColor, Environment.IsErrorRedirected));
+        Stderr = new StandardStream(
+            ConsoleFactory.Create(services.Stderr, ColorPolicy.UseColors(Environment, noColor, Environment.IsErrorRedirected)),
+            static _ => { });
 
         OutputFormat format = ValueOrDefault(parse, Options.Json)
             ? OutputFormat.Json
@@ -112,7 +112,10 @@ internal sealed partial class CliContext
     /// <summary>The characters the charts on standard output are drawn with (<see cref="ChartGlyphs.For"/>).</summary>
     public ChartGlyphs Charts { get; }
 
-    /// <summary>The console over standard error.</summary>
+    /// <summary>
+    /// The console over standard error. It leaves out a message that it cannot write, for example because the disk is full: the
+    /// exit code still says how the command ended.
+    /// </summary>
     public IAnsiConsole Stderr { get; }
 
     /// <summary>Standard input.</summary>

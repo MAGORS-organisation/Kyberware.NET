@@ -204,8 +204,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   that are not in its cache do not answer.
 
 - **Alerts:** check the ones that use the metrics `kyberware_resolve_duration` or `aspnetcore.rate_limiting`. Their
-  values change (see "exact rate limits" in the section Changed). For revoked keys, the control plane has the
-  new log events 5904 and 5905 (see the section Fixed).
+  values change (see "exact rate limits" in the section Changed). The label `actor` of
+  `kyberware_abuse_quarantines_total` changes too (see "actor in the audit log" in the section Fixed). For revoked keys,
+  the control plane has the new log events 5904 and 5905 (see the section Fixed).
 
 <!-- bootstrap -->
 
@@ -543,6 +544,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - `target_url` in `links.ndjson` is `null` when only the routing rules have a target. Before, it was an empty text.
     `link_id` and `window_seconds` in `attributions.ndjson` are `null` without a value. Before, they were absent.
   - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
+  - `actor_id` in `audit_log.ndjson` is `null` for a quarantine, its end, and a decision about an abuse report. The instance
+    operator makes these decisions, and a tenant does not know the keys and the persons of the operator.
 - **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
   Before, it had the current time. The SDKs need no change.
 - **CLI client (`kyberware`), `apps add` and `apps edit`:** with a domain ID that the workspace does not have, the
@@ -793,10 +796,26 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `unknown`.
 - **CLI client (`kyberware`), `links import`:** a row with only half of an emoji in a text ended the command with an
   error of .NET and without a report. Now only this row is `invalid`.
+- **CLI client (`kyberware`), full disk:** when a command could not write its result to a file, it ended with an error of
+  .NET. An example is `kyberware links list --json > links.json` on a full disk. Now a message gives the reason, and the exit
+  code is `1`. The file is then not complete. A change that the command made before stays.
+  - `links import` ended after its first batch of rows and wrote no report. Now it sends all rows and writes the report. The
+    exit code is `1` here too.
+  - A message that the command cannot write to standard error, for example with `--verbose 2> log.txt`, does not stop the
+    command anymore. It does not change the exit code.
 - **CLI client (`kyberware`), end of a command** (#69): a command could hang after its output. This was possible when the
   server offered HTTP/3, as Caddy does, and a network interface came or went at this moment, for example because Docker
   started a container. The CLI client does not use HTTP/3 anymore. If a script of yours uses an older CLI client, set
   `DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT=false` for it.
+- **CLI client (`kyberware`), help texts:** some texts were not complete or not true.
+  - `webhooks test`, `webhooks remove`, and the option `--webhook` say that you can also write the host of the URL. A host
+    without a dot, for example `n8n` or `localhost`, now works too. Before, the CLI client refused it.
+  - Only the `edit` commands say that an empty value removes the old one. `links create` and `links templates create` said
+    it too.
+  - `links qr --size` names its default (`512`), and says that a PNG can be smaller.
+  - `watch --stop-after` names its limits, 10 seconds and 30 days. `watch --country` and `watch --platform` say which numbers
+    they change.
+  - `apps remove` says that the attributions of the app go too.
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 
@@ -877,6 +896,16 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Management API, abuse reports:** `resolved_at` is the time at which the report was closed, so only a report that is
   `rejected` or `resolved` has it. Before, each decision wrote a time, also `triaged` and `confirmed`. This is also true for
   the archive of a tenant.
+- **Control plane (`kyberware-control`), actor in the audit log:** the entries of some changes had no `actor_id` when an API
+  key made the change. These changes are a new or removed webhook, the decision about an abuse report, and the start or the
+  end of a quarantine. Now each entry has the identifier of the key. A stored entry does not change. The archive of a
+  tenant does not have the identifiers of the instance operator (see "archive of a tenant" in the section Changed).
+  - The metric `kyberware_abuse_quarantines_total` counted such a quarantine with the label `actor="system"`. Now the label
+    is `operator`. The value `system` is only for a quarantine that the control plane starts itself.
+  - **Single sign-on:** the control plane takes the first of the claims `sub` and `oid` that is a UUID. Before, it read `oid`
+    only in a token without `sub`. In a token of Microsoft Entra ID, `sub` is not a UUID, so no entry had an `actor_id` for
+    a person. The same was true for `changed_by` of a version of a short link. Each of these persons now also has a request
+    limit of their own. Before, all of them in one tenant shared one limit.
 - **Control plane (`kyberware-control`), check of the settings:** the control plane now checks the ranges of
   `Kyberware:Persistence`, and `TenantClaim` and `RoleClaim` of `Kyberware:Identity:Oidc`, at its start, as it does with the
   other settings. Before, it started with a value such as `Kyberware:Persistence:MaxPoolSize` = `0`, and then each request
@@ -1036,6 +1065,14 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   control plane signed each webhook with one key and published another one, so no receiver could check the `v2`
   signature. Now the control plane and the edge node do not start with such a key, and the log names it.
 
+- **Development stack (`deploy/setup-dev.sh`, `deploy/docker-compose.dev.yml`):**
+  - The images that Docker builds from the source had the name of the last release, for example
+    `ghcr.io/magors-organisation/kyberware-edge:1.0.0-a3`. When the same computer got an installation of this release later,
+    Docker used these images and did not say so. Now their names are `kyberware-edge:dev` and `kyberware-control:dev`.
+    `KYBERWARE_VERSION` does not select the images of this stack anymore. To start it with other images, set
+    `KYBERWARE_EDGE_IMAGE` and `KYBERWARE_CONTROL_IMAGE`. If an older version of the stack ran on a computer, run
+    `docker compose pull` before you install a release there.
+  - After a clone on Linux or macOS, `./setup-dev.sh` ended with `Permission denied`. Now it starts.
 - **Documentation (`README.md`), upgrade with Docker Compose:** the procedure now moves your changes from
   `docker-compose.yml` to `docker-compose.override.yml` first, and then makes the backup. Before, the
   backup was the first step, and it did not have these changes. An installation that you restored from it

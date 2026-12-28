@@ -37,12 +37,15 @@ public sealed partial class WatchCommandTests
         Assert.Equal("Length of the moving period the numbers count, from 1m to 24h. Default: 1m.", OptionOf(watch, "--last").Description);
         Assert.Equal("How often the server counts again, from 2s to 60s. Default: 5s.", OptionOf(watch, "--interval").Description);
         Assert.Equal(
-            "Stop by itself after this long, for example 30m or 8h. Default: run until you press q or Ctrl+C.",
+            "Stop by itself after this long, from 10s to 30d. Default: run until you press q or Ctrl+C.",
             OptionOf(watch, "--stop-after").Description);
         Assert.Equal("Count only this link: its slug, short URL or id.", OptionOf(watch, "--link").Description);
         Assert.Equal(
-            "Count only the clicks from this country, for example SK. What else it narrows depends on the report.",
+            "Count only the clicks from this country, for example SK. This does not change the installs and the conversions.",
             OptionOf(watch, "--country").Description);
+        Assert.Equal(
+            "Count only this platform: ios, android, desktop, other, bot or unknown. The browser decides for the clicks, and the app for the installs and the conversions.",
+            OptionOf(watch, "--platform").Description);
         Assert.Equal("Count the clicks of crawlers and bots too.", OptionOf(watch, "--include-bots").Description);
     }
 

@@ -1,4 +1,5 @@
 using Kyberware.Control.Features.Shared;
+using Kyberware.Control.Identity;
 using Kyberware.Persistence.Repositories;
 
 using Microsoft.AspNetCore.Http;
@@ -47,11 +48,13 @@ public static class DeleteWebhook
         ArgumentNullException.ThrowIfNull(webhooks);
         ArgumentNullException.ThrowIfNull(audit);
 
+        KyberwareCaller caller = context.RequireKyberwareCaller();
+
         bool deactivated = await audit.RecordAsync(
             token => webhooks.DeactivateSubscriptionAsync(subscriptionId, token),
             done => done
                 ? AdministrativeAudit.Entry(
-                    RequestActor.FromPrincipal(context.User),
+                    caller,
                     AuditAction,
                     AuditActions.WebhookSubject,
                     subscriptionId.ToString(),

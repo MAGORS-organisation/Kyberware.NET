@@ -1,3 +1,4 @@
+using Kyberware.Cli.Credentials;
 using Kyberware.Cli.Infrastructure;
 
 namespace Kyberware.Cli.Commands.Webhooks;
@@ -14,13 +15,14 @@ internal sealed record WebhookReference(WebhookReferenceKind Kind, string Text, 
 {
     /// <summary>
     /// Reads a reference. The first match wins: a whole id; a text with <c>://</c> (a URL); a text with
-    /// <c>.</c>, <c>/</c> or <c>:</c> (an address or a host); a short form of an id. Runs before the
-    /// profile is read, so a usage error needs no server.
+    /// <c>.</c>, <c>/</c> or <c>:</c> (an address or a host); a short form of an id; a host without a dot, for
+    /// example a service in the same Docker network. Runs before the profile is read, so a usage error needs no
+    /// server.
     /// </summary>
     /// <param name="text">The text as typed, or <see langword="null"/>.</param>
     /// <returns>The reference.</returns>
     /// <exception cref="CliException">
-    /// The text is empty, has too few hex digits for a short id, or is neither an id nor a URL (exit code
+    /// The text is empty, has too few hex digits for a short id, or is neither an id, a URL nor a host (exit code
     /// <see cref="ExitCodes.Usage"/>).
     /// </exception>
     public static WebhookReference Parse(string? text)
@@ -58,6 +60,12 @@ internal sealed record WebhookReference(WebhookReferenceKind Kind, string Text, 
         if (ShortId.IsTooShort(trimmed))
         {
             throw new CliException("Name the webhook by its id or at least the last 8 characters of it.", ExitCodes.Usage);
+        }
+
+        // A pasted API key has only characters that a host can have too.
+        if (Uri.CheckHostName(trimmed) == UriHostNameType.Dns && !ApiKeyShape.LooksLikeKey(trimmed))
+        {
+            return new WebhookReference(WebhookReferenceKind.Address, trimmed, null);
         }
 
         throw new CliException(

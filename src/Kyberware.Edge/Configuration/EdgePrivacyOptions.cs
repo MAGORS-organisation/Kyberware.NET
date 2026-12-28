@@ -8,9 +8,13 @@ namespace Kyberware.Edge.Configuration;
 /// <remarks>
 /// <para>
 /// This is the deployment-wide ceiling and the consent gate is the per-request one; the edge applies
-/// the stricter of the two. A tenant that has full consent still stores nothing when the operator
-/// configured <see cref="IpStorageModes.None"/>, and an operator who allows a prefix still stores
-/// nothing for a visitor who did not consent to attribution. Neither is allowed to widen the other.
+/// the stricter of the two. A tenant that has full consent still stores no hash and no prefix when the
+/// operator configured <see cref="IpStorageModes.None"/>, and an operator who allows a prefix still stores
+/// none for a visitor who did not consent to attribution. Neither is allowed to widen the other.
+/// </para>
+/// <para>
+/// The country and the region of a click come from the address too, through the GeoIP database. This setting
+/// does not remove them, because the reports by country need them. Only the consent mode <c>off</c> does.
 /// </para>
 /// <para>
 /// A raw address is never stored regardless of the setting: <see cref="ClickEvent"/> has no column
@@ -43,10 +47,10 @@ public sealed class EdgePrivacyOptions
 /// <summary>Permitted values of <see cref="EdgePrivacyOptions.IpStorage"/>.</summary>
 public static class IpStorageModes
 {
-    /// <summary>Nothing derived from the client address is written.</summary>
+    /// <summary>No hash and no network prefix of the client address is written. The country and the region still are.</summary>
     public const string None = "none";
 
-    /// <summary>Only the daily-rotated keyed hash is written.</summary>
+    /// <summary>The daily-rotated keyed hash of the client address is written, and no network prefix.</summary>
     public const string HashOnly = "hash_only";
 
     /// <summary>The keyed hash and the /24 or /48 network prefix are written.</summary>

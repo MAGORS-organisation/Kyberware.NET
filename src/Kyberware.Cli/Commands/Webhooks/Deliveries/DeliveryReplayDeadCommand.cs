@@ -30,7 +30,7 @@ internal static class DeliveryReplayDeadCommand
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        Option<string?> webhook = WebhookArgument.CreateOption("Send again only the given-up deliveries of this webhook.");
+        Option<string?> webhook = WebhookArgument.CreateOption("Send again only the given-up deliveries of this webhook");
         Option<int?> limit = new("--limit")
         {
             Description = "Send at most this many deliveries again, from 1 to 10000, newest first. Default: 10000.",

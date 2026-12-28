@@ -23,7 +23,7 @@ internal static class ExportArchives
 
     public const string TenantId = "0193b114-8e2f-7a10-b3c4-4e7f0a31c9d2";
 
-    /// <summary>The six omission sentences of export layout 2.0, as the server writes them.</summary>
+    /// <summary>The seven omission sentences of export layout 2.0, as the server writes them.</summary>
     public static readonly string[] ServerOmissions =
     [
         "api_keys.hash: the Argon2id hash of every control plane key is omitted. A key is replaced, never recovered.",
@@ -31,6 +31,8 @@ internal static class ExportArchives
         "webhook_subscriptions.secret_encrypted: the shared signing secret is omitted. Rotate the subscription to obtain a new one.",
         "installs.login_key_hash: the keyed account hash is omitted. It is a pseudonymous identifier of an end user and is not part"
             + " of a tenant's own data.",
+        "audit_log.actor_id: null for a quarantine, its end, and a decision about an abuse report. It identifies a key or a person"
+            + " of the instance operator and is not part of a tenant's own data.",
         "click_events: the raw click stream is not in this archive. It is partitioned, it is subject to the configured retention"
             + " policy, and it is exported through the analytics export endpoint in CSV or Parquet.",
         "signing_keys: engine key material, never a tenant's data.",

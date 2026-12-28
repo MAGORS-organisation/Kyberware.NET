@@ -288,7 +288,8 @@ config:
   privacy:
     # Tenant default consent mode, control plane only: off | aggregate_only | full
     consentMode: aggregate_only
-    # Deployment ceiling on what may be derived from a client address, edge only: none | hash_only | prefix | full
+    # What a click event can have from the client address, edge only: none | hash_only | prefix | full
+    # The country and the region also come from the address, but this setting does not change them.
     ipStorage: hash_only
   telemetry:
     # OTLP endpoint for traces/metrics, e.g. http://otel-collector.observability:4317. Empty

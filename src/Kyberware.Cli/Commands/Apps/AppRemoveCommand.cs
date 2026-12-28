@@ -23,7 +23,7 @@ internal sealed class AppRemoveCommand
 {
     /// <summary>The help text of the command.</summary>
     public const string Description =
-        "Remove an app with its SDK keys and the installs recorded for it. Asks you to type its bundle id unless --yes is given.";
+        "Remove an app with its SDK keys, its installs, and their attributions. Asks you to type its bundle id unless --yes is given.";
 
     /// <summary>What removing an app takes with it, in the question.</summary>
     internal const string Consequences =
