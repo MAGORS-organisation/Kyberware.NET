@@ -18,11 +18,13 @@ final class PrivacyManifestTests: XCTestCase {
         }
 
         XCTAssertEqual(isLinked, [
-            "NSPrivacyCollectedDataTypeDeviceID": false,
-            "NSPrivacyCollectedDataTypeProductInteraction": false,
-            "NSPrivacyCollectedDataTypeOtherUsageData": false,
-            // The login key. The server keeps a hash of it with the installation.
+            // The login key. The server keeps a hash of it with the installation, and thus it is linked to the installation
+            // id and to the events too.
             "NSPrivacyCollectedDataTypeUserID": true,
+            "NSPrivacyCollectedDataTypeDeviceID": true,
+            "NSPrivacyCollectedDataTypeProductInteraction": true,
+            // The device signals. The server does not store them.
+            "NSPrivacyCollectedDataTypeOtherUsageData": false,
         ])
     }
 }

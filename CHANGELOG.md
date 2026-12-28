@@ -228,6 +228,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
+- **Privacy details of an iOS app:** the privacy report of Xcode now has the type User ID for the SDK. It also says that User
+  ID, Device ID, and Product Interaction are linked to the user. Compare the privacy details of your app in App Store
+  Connect with this report. If your app gives no login key to the SDK, the SDK collects no User ID.
 - **Apps with deferred deep links:** call `resolve()` again when the user gives the attribution consent. Without this call, a
   deferred deep link opens only at the next start. Do not open a screen for a match with the type `direct_open`: your app
   opened this screen already, when the user opened the short link. The sample apps now do both.
@@ -239,9 +242,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   their sample apps show it.
 - **Android apps with more than one process:** start the SDK only in the main process. Each process has its own copy of
   the consent decision. See [Use](sdk/android/README.md#use).
-- **Privacy details of an iOS app:** the privacy report of Xcode now has the type User ID for the SDK. If your app gives a
-  login key to the SDK, say in App Store Connect that your app collects a User ID. Also say that User ID, Device ID, and
-  Product Interaction are linked to the user. Without a login key, the SDK collects no User ID.
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
   `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
@@ -997,7 +997,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
 - **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** it did not name the login key that your app can give to
   `resolve(loginKey:)`. In the consent mode `full`, the control plane keeps a hash of this key until you erase the
-  installation. Thus Apple counts it as collected data, and the manifest now has the type User ID.
+  installation. Thus Apple counts it as collected data, and the manifest now has the type User ID. The control plane
+  stores this hash with the installation ID, and the events have this ID too. Thus User ID, Device ID, and Product
+  Interaction are now linked to the user in the manifest.
 - **Android SDK and iOS SDK:**
   - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
     stayed for 30 days, and the install was not matched.
