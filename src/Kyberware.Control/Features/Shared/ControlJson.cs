@@ -36,6 +36,12 @@ internal static class ControlJson
     /// <summary>An empty JSON array, the default of the routing rule column.</summary>
     internal const string EmptyArray = "[]";
 
+    /// <summary>The most UTM parameters of a short link or a campaign.</summary>
+    internal const int MaxUtmParameters = 32;
+
+    /// <summary>The most characters of the name of a UTM parameter, and of its value.</summary>
+    internal const int MaxUtmLength = 255;
+
     private const string NotNull = "The value cannot be null. Leave it out.";
 
     /// <summary>
@@ -137,9 +143,9 @@ internal static class ControlJson
         }
     }
 
-    /// <summary>Names each UTM parameter of a request whose value is <c>null</c>.</summary>
+    /// <summary>Limits the UTM parameters of a request, and names each one whose value is <c>null</c>.</summary>
     /// <param name="utm">The parameters, or <see langword="null"/>.</param>
-    /// <param name="errors">The errors of the request. A parameter without a value adds one.</param>
+    /// <param name="errors">The errors of the request. A parameter that is too long or has no value adds one.</param>
     /// <remarks>
     /// Only the compiler knows that the values of the map cannot be <see langword="null"/>. The JSON reader accepts it, and an
     /// answer would then have a member without a value.
@@ -148,11 +154,28 @@ internal static class ControlJson
     {
         ArgumentNullException.ThrowIfNull(errors);
 
+        if (utm?.Count > MaxUtmParameters)
+        {
+            errors["utm"] = [string.Create(CultureInfo.InvariantCulture, $"There can be at most {MaxUtmParameters} UTM parameters.")];
+
+            return;
+        }
+
         foreach ((string name, string? value) in utm ?? ReadOnlyDictionary<string, string>.Empty)
         {
-            if (value is null)
+            if (name.Length > MaxUtmLength)
+            {
+                // The error does not have the name, because then it would be as long as the request.
+                errors["utm"] =
+                    [string.Create(CultureInfo.InvariantCulture, $"The name of a UTM parameter can have at most {MaxUtmLength} characters.")];
+            }
+            else if (value is null)
             {
                 errors["utm." + name] = [NotNull];
+            }
+            else
+            {
+                TextLimit.Check(value, MaxUtmLength, "utm." + name, errors);
             }
         }
     }

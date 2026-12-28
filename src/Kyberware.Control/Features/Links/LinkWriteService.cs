@@ -131,6 +131,12 @@ public sealed class LinkWriteService
     /// <summary>Most tags one link may carry.</summary>
     internal const int MaxTags = 32;
 
+    /// <summary>The most characters of a title. It is a text of the preview page, as the ones of <see cref="OgMeta"/>.</summary>
+    internal const int MaxTitleLength = OgMeta.MaxTextLength;
+
+    /// <summary>The most characters of a description, and of the note about a change.</summary>
+    internal const int MaxNoteLength = 4_000;
+
     private readonly LinkRepository _links;
     private readonly DomainRepository _domains;
     private readonly SlugSequenceAllocator _sequence;
@@ -239,8 +245,11 @@ public sealed class LinkWriteService
             ? defaults?.TargetUrl?.Trim() ?? string.Empty
             : request.TargetUrl.Trim();
 
+        string? title = Trim(request.Title);
+        string? description = Trim(request.Description);
         string? deeplinkPath = Trim(request.DeeplinkPath) ?? Trim(defaults?.DeeplinkPath);
         IReadOnlyList<string> tags = MergeTags(request.Tags, defaults?.Tags);
+        IReadOnlyDictionary<string, string> utm = MergeUtm(request.Utm, defaults?.Utm);
 
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
@@ -251,8 +260,10 @@ public sealed class LinkWriteService
                 ["The value cannot be null. Send an empty text if the routing rules or the campaign have the target."];
         }
 
+        TextLimit.Check(title, MaxTitleLength, "title", fieldErrors);
+        TextLimit.Check(description, MaxNoteLength, "description", fieldErrors);
         ValidateTags(tags, fieldErrors);
-        ControlJson.ValidateUtm(request.Utm, fieldErrors);
+        ControlJson.ValidateUtm(utm, fieldErrors);
         ValidateWindow(request.StartsAt, request.ExpiresAt, fieldErrors);
         ValidateDeeplinkPath(deeplinkPath, "deeplink_path", fieldErrors);
 
@@ -317,13 +328,13 @@ public sealed class LinkWriteService
             TenantId = caller.TenantId,
             DomainId = request.DomainId,
             Slug = slug,
-            Title = Trim(request.Title),
-            Description = Trim(request.Description),
+            Title = title,
+            Description = description,
             TargetUrl = targetUrl,
             DeeplinkPath = deeplinkPath,
             RoutingRules = ControlJson.WriteRoutingRules(rules),
             OgMeta = ControlJson.WriteOgMeta(effectiveOg),
-            Utm = ControlJson.WriteStringMap(MergeUtm(request.Utm, defaults?.Utm)),
+            Utm = ControlJson.WriteStringMap(utm),
             CampaignId = request.CampaignId,
             Tags = NormalizeTags(tags),
             IsActive = request.IsActive,
@@ -434,6 +445,9 @@ public sealed class LinkWriteService
 
         Dictionary<string, string[]> fieldErrors = new(StringComparer.Ordinal);
 
+        TextLimit.Check(Trim(request.Title.Value), MaxTitleLength, "title", fieldErrors);
+        TextLimit.Check(Trim(request.Description.Value), MaxNoteLength, "description", fieldErrors);
+        TextLimit.Check(request.ChangeNote, MaxNoteLength, "change_note", fieldErrors);
         ValidateTags(request.Tags.Value ?? [], fieldErrors);
         ControlJson.ValidateUtm(request.Utm.Value, fieldErrors);
         ValidateWindow(

@@ -304,7 +304,7 @@ public sealed class RoutingRulesSchemaTests
         Add(true, true, $$"""[{"id": "{{new string('i', 70)}}", "when": null, "then": {{web}}}]""");
         Add(true, true, Then("""{"action": "block"}"""), Then("""{"action": "app_only", "deeplink_path": "product/123"}"""));
         Add(true, true, Then("""{"action": "web", "url": "HTTPS://example.com/"}"""), Then($$"""{"action": "web", "url": "{{Url(2048)}}"}"""));
-        Add(true, true, Then($$"""{"action": "store_only", "store_url": "https://example.com/", "referrer_template": "{{new string('r', 600)}}"}"""));
+        Add(true, true, Then($$"""{"action": "store_only", "store_url": "https://example.com/", "referrer_template": "{{new string('r', 2048)}}"}"""));
 
         foreach (string path in (string[])["", "/", "/product/123?a=b:c#d/e", "/a..b/...", "?a=1", "/%2e/a", "/a?b=../c"])
         {
@@ -324,6 +324,7 @@ public sealed class RoutingRulesSchemaTests
         Add(false, false, Then("""{"action": "web", "url": "/relative"}"""), Then("""{"action": "web", "url": "javascript:alert(1)"}"""));
         Add(false, false, Then("""{"action": "web", "url": "https://example.com/a b"}"""), Then($$"""{"action": "web", "url": "{{Url(2049)}}"}"""));
         Add(false, false, Then("""{"action": "block", "interstitial": "Auto"}"""), Then($$"""{"action": "block", "deeplink_path": "/{{new string('p', 2048)}}"}"""));
+        Add(false, false, Then($$"""{"action": "store_only", "store_url": "https://example.com/", "referrer_template": "{{new string('r', 2049)}}"}"""));
 
         foreach (string path in (string[])
             ["app://x", "//example.com/x", "a:b", "/a b", "/a\\\\b", "/a?u=https://example.com", "/../x", "..", "/a/%2E%2e", "/a/.%2e/b", "a/..?b", "/a\\u0001", "/a\\u0085"])
@@ -336,6 +337,7 @@ public sealed class RoutingRulesSchemaTests
         Add(true, false, If("""{"ab": [{"variant": "a", "percent": 60}, {"variant": "b", "percent": 60}]}"""), If("""{"ab": [{"variant": "a", "percent": 1}, {"variant": "A", "percent": 1}]}"""));
         Add(true, false, If("""{"os_version": {"gt": "18", "lt": "17"}}"""), If("""{"time_window": {"from": "2027-01-15T14:00:00Z", "to": "2027-01-15T12:00:00Z"}}"""));
         Add(true, false, Then("""{"action": "web", "url": "https://127.0.0.1/"}"""), Then("""{"action": "web", "url": "https://user:secret@example.com/"}"""));
+        Add(true, false, $$"""[{"id": "{{new string('i', RoutingRuleValidator.MaxJsonBytes)}}", "then": {{web}}}]""");
 
         // The first description of the schema says that the control plane accepts it.
         Add(false, true, If("""{"platform": ["iOS"]}"""), If("""{"country": [" SK "]}"""), If("""{"platform": null, "country": ["SK"]}"""), If("""{"platform": [], "country": ["SK"]}"""));

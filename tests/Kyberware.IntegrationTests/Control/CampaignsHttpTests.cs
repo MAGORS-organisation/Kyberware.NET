@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Routing;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -109,6 +110,26 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(
             ["""Kept {"utm": {"utm_source": "kept"}}"""],
             await Sql.StringsAsync(Database.DataSource, "SELECT name || ' ' || utm::text FROM campaigns", cancellationToken: Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task RoutingRulesThatAreTogetherTooLong_AreRefused_InPostAndPatch()
+    {
+        // Nobody checks the form of these rules before a short link uses them, so no other check limits this text.
+        Fixture fixture = await SeedAsync("campaigns-long-rules");
+        Guid id = await InsertAsync(fixture.TenantId, "Kept", "{}");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string longId = new('i', RoutingRuleValidator.MaxJsonBytes);
+        string body = $$$"""{"name": "Long", "routing_rules": [{"id": "{{{longId}}}", "then": {"action": "block"}}]}""";
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(client, Campaigns, body, Ct);
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(client, Campaigns + "/" + id, body, Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[created, changed])
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("routing_rules", Assert.Single((await ReadAsync(response))["errors"]!.AsObject()).Key);
+        }
     }
 
     [RequiresDockerFact]

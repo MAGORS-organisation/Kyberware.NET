@@ -257,9 +257,17 @@ internal sealed partial class DocumentContractTransformer : IOpenApiDocumentTran
             Limit(Member(type, property), least, most);
         }
 
-        foreach ((Type type, string property, int least, int most) in KnownLimits.Items)
+        foreach ((Type type, string property, int? least, int most) in KnownLimits.Items)
         {
             Limit((OpenApiSchema)Member(type, property).Items!, least, most);
+        }
+
+        foreach ((Type type, string property, int most, int mostOfAName, int mostOfAValue) in KnownLimits.Maps)
+        {
+            OpenApiSchema map = Member(type, property);
+            map.MaxProperties = most;
+            map.PropertyNames = new OpenApiSchema { MaxLength = mostOfAName };
+            Limit((OpenApiSchema)map.AdditionalProperties!, null, mostOfAValue);
         }
 
         foreach ((string name, string operation, int least, int most) in KnownLimits.Parameters)

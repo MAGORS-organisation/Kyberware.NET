@@ -403,7 +403,7 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using HttpResponseMessage created = await fixture.Key.PostRawAsync(
             client,
             "/api/v1/api-keys",
-            """{"name": "Reporting", "role": "Editor", "scopes": ["links:read"]}""",
+            """{"name": "Reporting", "role": "Editor", "scopes": ["links:read", "Links:Read", "links:read"]}""",
             Ct);
 
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -426,7 +426,7 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         JsonElement mine = FindKey(page.RootElement.GetProperty("items"), keyId);
         Assert.Equal("Reporting", mine.GetProperty("name").GetString());
         Assert.Equal(prefix, mine.GetProperty("prefix").GetString());
-        Assert.Equal("links:read", mine.GetProperty("scopes")[0].GetString());
+        Assert.Equal("links:read", Assert.Single(mine.GetProperty("scopes").EnumerateArray()).GetString());
         Assert.False(
             mine.TryGetProperty("revoked_at", out JsonElement revokedAt) && revokedAt.ValueKind != JsonValueKind.Null,
             "a live key carries no revocation time");

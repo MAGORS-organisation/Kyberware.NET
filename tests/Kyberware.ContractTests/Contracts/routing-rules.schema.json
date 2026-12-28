@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://kyberware.net/schemas/routing-rules.schema.json",
   "title": "Kyberware routing rules",
-  "description": "The value of routing_rules of a short link. Rules are data, not code: they are evaluated in order, and the first match wins. The last rule must be the default one: the rule without \"when\". Without it, a client that matches nothing would get 404 for a link its owner believes is live. A schema cannot say all that the control plane checks. The descriptions say it: the order of the rules, the names that can be there only once, the sum of the percentages, the limits that exclude each other, and an address that is not public. The control plane also accepts some values that this schema refuses. Upper and lower case of a platform, a channel, a country, a region and a language make no difference, and neither does white space around them. An empty list, an empty text and null are the same as an absent member. A time without an offset is UTC, and it can be without seconds.",
+  "description": "The value of routing_rules of a short link. Rules are data, not code: they are evaluated in order, and the first match wins. The last rule must be the default one: the rule without \"when\". Without it, a client that matches nothing would get 404 for a link its owner believes is live. A schema cannot say all that the control plane checks. The descriptions say it: the size of all rules together, which is at most 64 KiB of JSON, the order of the rules, the names that can be there only once, the sum of the percentages, the limits that exclude each other, and an address that is not public. The control plane also accepts some values that this schema refuses. Upper and lower case of a platform, a channel, a country, a region and a language make no difference, and neither does white space around them. An empty list, an empty text and null are the same as an absent member. A time without an offset is UTC, and it can be without seconds.",
   "type": "array",
   "minItems": 1,
   "maxItems": 50,
@@ -169,6 +169,7 @@
         },
         "referrer_template": {
           "type": "string",
+          "maxLength": 2048,
           "description": "Play Install Referrer template; {click_id} and the UTM placeholders are substituted. When the encoded text has more than 500 characters, the edge node leaves out the last pairs, but never the one with the click identifier."
         },
         "interstitial": { "type": "string", "enum": ["auto", "always", "never"] }

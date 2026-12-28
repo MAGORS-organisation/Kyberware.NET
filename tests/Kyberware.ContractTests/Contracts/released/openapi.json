@@ -826,7 +826,7 @@
           "Campaigns"
         ],
         "summary": "Creates a campaign.",
-        "description": "A campaign is a named set of values. When a new short link names it in `campaign_id`, the short link gets the UTM parameters, the routing rules, the tags, and the defaults that the request does not have. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, a wrong deep link path and too many tags are thus stored here, and each new link that gets them is refused. The error then names the member of the link.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "A campaign is a named set of values. When a new short link names it in `campaign_id`, the short link gets the UTM parameters, the routing rules, the tags, and the defaults that the request does not have. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, and a wrong deep link path are thus stored here, and each new link that gets them is refused. The error then names the member of the link. The limits for the length of a text and for the number of items are here the same as for a link.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "CreateCampaign",
         "parameters": [
           {
@@ -967,7 +967,7 @@
           "Campaigns"
         ],
         "summary": "Changes a campaign.",
-        "description": "An absent member does not change, `null` clears the member, and another value replaces it. Short links that were created from the campaign keep their values. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, a wrong deep link path and too many tags are thus stored here, and each new link that gets them is refused. The error then names the member of the link.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "An absent member does not change, `null` clears the member, and another value replaces it. Short links that were created from the campaign keep their values. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, and a wrong deep link path are thus stored here, and each new link that gets them is refused. The error then names the member of the link. The limits for the length of a text and for the number of items are here the same as for a link.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "UpdateCampaign",
         "parameters": [
           {
@@ -6231,16 +6231,22 @@
             "description": "Display name: 1 to 200 characters, without control characters. Two campaigns can have the same name."
           },
           "utm": {
+            "propertyNames": {
+              "maxLength": 255
+            },
+            "maxProperties": 32,
             "type": [
               "null",
               "object"
             ],
             "additionalProperties": {
+              "maxLength": 255,
               "type": "string"
             },
             "description": "UTM parameters copied into links created from this campaign."
           },
           "routing_rules": {
+            "maxItems": 50,
             "type": [
               "null",
               "array"
@@ -6249,9 +6255,10 @@
               "description": "One routing rule. The first rule that matches decides.",
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Routing rules copied into a link that supplies none of its own. If the default rule goes to the target of the campaign, it goes to the target of the link when the link has one of its own."
+            "description": "Routing rules copied into a link that supplies none of its own. If the default rule goes to the target of the campaign, it goes to the target of the link when the link has one of its own. All rules together can have at most 64 KiB of JSON."
           },
           "target_url": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -6259,6 +6266,7 @@
             "description": "Default web fallback target for links created from this campaign."
           },
           "deeplink_path": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -6277,11 +6285,13 @@
             ]
           },
           "tags": {
+            "maxItems": 32,
             "type": [
               "null",
               "array"
             ],
             "items": {
+              "maxLength": 64,
               "type": "string"
             },
             "description": "Tags added to every link created from this campaign."
@@ -6357,6 +6367,7 @@
             "description": "The slug: 3 to 64 characters of `a-z`, `0-9`, `-` and `_`. Without it, the control plane makes one with 8 characters."
           },
           "title": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -6364,6 +6375,7 @@
             "description": "The title. The preview of the short link has it when neither `og` nor `default_og` of the domain has a title."
           },
           "description": {
+            "maxLength": 4000,
             "type": [
               "null",
               "string"
@@ -6393,7 +6405,7 @@
               "description": "One routing rule. The first rule that matches decides.",
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Routing rules. Must contain exactly one default rule and it must be last."
+            "description": "Routing rules. Must contain exactly one default rule and it must be last. All rules together can have at most 64 KiB of JSON."
           },
           "og": {
             "oneOf": [
@@ -6407,14 +6419,19 @@
             ]
           },
           "utm": {
+            "propertyNames": {
+              "maxLength": 255
+            },
+            "maxProperties": 32,
             "type": [
               "null",
               "object"
             ],
             "additionalProperties": {
+              "maxLength": 255,
               "type": "string"
             },
-            "description": "UTM parameters appended to the web target."
+            "description": "UTM parameters appended to the web target. With `campaign_id`, the ones of the campaign count for the limit too."
           },
           "campaign_id": {
             "type": [
@@ -8073,7 +8090,7 @@
               "null",
               "string"
             ],
-            "description": "Only for Android: the template of the text for the Play Install Referrer. It has the form of a URL query, with an ampersand between two pairs, for example `dl_cid={click_id}` and `utm_source={utm_source}`. The placeholders are `{click_id}`, `{utm_source}`, `{utm_medium}`, `{utm_campaign}`, `{utm_term}`, `{utm_content}` and `{link_id}`. When the encoded text has more than 500 characters, the edge node leaves out the last pairs, but never the one with the click identifier."
+            "description": "Only for Android: the template of the text for the Play Install Referrer, with at most 2,048 characters. It has the form of a URL query, with an ampersand between two pairs, for example `dl_cid={click_id}` and `utm_source={utm_source}`. The placeholders are `{click_id}`, `{utm_source}`, `{utm_medium}`, `{utm_campaign}`, `{utm_term}`, `{utm_content}` and `{link_id}`. When the encoded text has more than 500 characters, the edge node leaves out the last pairs, but never the one with the click identifier."
           },
           "interstitial": {
             "description": "When the action `app_or_store` shows the interstitial.",
@@ -8827,16 +8844,22 @@
             "description": "New display name: 1 to 200 characters, without control characters. It cannot be cleared."
           },
           "utm": {
+            "propertyNames": {
+              "maxLength": 255
+            },
+            "maxProperties": 32,
             "type": [
               "null",
               "object"
             ],
             "additionalProperties": {
+              "maxLength": 255,
               "type": "string"
             },
             "description": "Replacement UTM parameters."
           },
           "routing_rules": {
+            "maxItems": 50,
             "type": [
               "null",
               "array"
@@ -8845,9 +8868,10 @@
               "description": "One routing rule. The first rule that matches decides.",
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Replacement routing rule set."
+            "description": "Replacement routing rule set. All rules together can have at most 64 KiB of JSON."
           },
           "target_url": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -8855,6 +8879,7 @@
             "description": "New default web fallback target. Without new routing rules, a default rule that goes to the old target goes to the new one."
           },
           "deeplink_path": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -8873,11 +8898,13 @@
             ]
           },
           "tags": {
+            "maxItems": 32,
             "type": [
               "null",
               "array"
             ],
             "items": {
+              "maxLength": 64,
               "type": "string"
             },
             "description": "Replacement tag list."
@@ -8929,6 +8956,7 @@
         "type": "object",
         "properties": {
           "title": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -8936,6 +8964,7 @@
             "description": "New title."
           },
           "description": {
+            "maxLength": 4000,
             "type": [
               "null",
               "string"
@@ -8965,7 +8994,7 @@
               "description": "One routing rule. The first rule that matches decides.",
               "$ref": "#/components/schemas/RoutingRule"
             },
-            "description": "Replacement routing rule set. Validated as a whole, not merged. Without rules, each client gets the web fallback target."
+            "description": "Replacement routing rule set. Validated as a whole, not merged. Without rules, each client gets the web fallback target. All rules together can have at most 64 KiB of JSON."
           },
           "og": {
             "oneOf": [
@@ -8979,11 +9008,16 @@
             ]
           },
           "utm": {
+            "propertyNames": {
+              "maxLength": 255
+            },
+            "maxProperties": 32,
             "type": [
               "null",
               "object"
             ],
             "additionalProperties": {
+              "maxLength": 255,
               "type": "string"
             },
             "description": "Replacement UTM parameters."
@@ -9038,6 +9072,7 @@
             "description": "Whether the short link works."
           },
           "change_note": {
+            "maxLength": 4000,
             "type": [
               "null",
               "string"

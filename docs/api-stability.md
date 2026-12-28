@@ -163,7 +163,7 @@ Each route follows these conventions.
   filters. The last page can be empty. An item that somebody adds or removes in the meantime does not move the other
   items. The form of a cursor is not a part of the API, and a new release can refuse an old cursor. Then read the list
   from the start. A report of `/api/v1/analytics/*` is not a list: it has no pages, and its `limit` has a range of its own.
-- **Limits of a request:** the OpenAPI document has the longest text and the most items of each member. A body of
+- **Limits of a request:** the OpenAPI document says how long a text can be, and how many items a list can have. A body of
   `/api/v1/*` can have at most 1 MiB, or less when the text of the route says so. A larger one gets `413` with the type
   `payload-too-large`. Only the body of `POST /api/v1/links/bulk` has no limit, but the number of its rows and the length of
   each line have one. An answer can have a longer value than a request, because an older release stored it.
@@ -205,7 +205,8 @@ Each route follows these conventions.
 - A campaign can have values that a short link cannot have, for example an unsafe target URL or routing rules without a
   default rule. Thus you can store a campaign that is not complete. The control plane checks these values when a new short
   link gets them. The answer to this request then has the error, with the name of the member of the short link. When you
-  store a campaign, the control plane checks the form of the request, `name`, and `og`.
+  store a campaign, the control plane checks the form of the request, `name`, and `og`. It also checks each limit for the
+  length of a text and for the number of items. These limits are the same as for a short link.
 - The archive of `GET /api/v1/exports/tenant` has a layout with a version of its own, which is in `manifest.json`. A member
   that the API has too has the same name and the same value in the archive. These differences stay:
   - A member without a value is `null`, so each line of a file has the same members.

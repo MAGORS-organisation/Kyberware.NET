@@ -25,6 +25,8 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
     public static TheoryData<string, string, double[]> Limits() => new()
     {
         { nameof(CreateAbuseReportRequest), "details", [new AbuseOptions().MaxDetailsLength] },
+        { nameof(CreateCampaignRequest), "routing_rules", [RoutingRuleValidator.MaxJsonBytes / 1024] },
+        { nameof(CreateLinkRequest), "routing_rules", [RoutingRuleValidator.MaxJsonBytes / 1024] },
         { nameof(EventBatchDto), "app_version", [ClippedText.AppVersionLength] },
         { nameof(EventDto), "name", [ClippedText.EventNameLength] },
         { nameof(EventDto), "ts", [RecordEvents.PastTolerance.TotalDays, RecordEvents.FutureTolerance.TotalMinutes] },
@@ -40,8 +42,11 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
         { nameof(ResolveRequestDto), "login_key", [LoginKeyHasher.MaxLoginKeyLength] },
         { nameof(ResolveRequestDto), "referrer", [InstallReferrerParser.MaxReferrerLength] },
         { nameof(RuleAction), "deeplink_path", [RoutingRuleValidator.MaxDeeplinkPathLength] },
+        { nameof(RuleAction), "referrer_template", [RoutingRuleValidator.MaxReferrerTemplateLength, RoutingUrlBuilder.MaxEncodedReferrerLength] },
         { nameof(RuleAction), "store_url", [TargetUrlPolicy.MaxUrlLength] },
         { nameof(RuleAction), "url", [TargetUrlPolicy.MaxUrlLength] },
+        { nameof(UpdateCampaignRequest), "routing_rules", [RoutingRuleValidator.MaxJsonBytes / 1024] },
+        { nameof(UpdateLinkRequest), "routing_rules", [RoutingRuleValidator.MaxJsonBytes / 1024] },
     };
 
     [Theory]
@@ -51,6 +56,91 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
         string text = (string)api.Schemas[schema]!["properties"]![member]!["description"]!;
 
         Assert.All(limits, limit => Assert.Contains(limit.ToString("N0", CultureInfo.InvariantCulture), Numbers().Matches(text).Select(number => number.Value)));
+    }
+
+    /// <summary>
+    /// After a release, a limit for a member that has none breaks the clients of the API. So a new member needs its limit in the
+    /// release that adds it, or a line in the list with the reason.
+    /// </summary>
+    [Fact]
+    public void EachTextAndEachList_OfARequestToTheManagementApi_HasALimit()
+    {
+        string[] withoutALimit =
+        [
+            // The answer has the value, and nobody stores it. The line of the import has a limit.
+            "BulkLinkItem.ref",
+
+            // A simulation stores nothing.
+            "SimulateRequest.app_version", "SimulateRequest.click_id", "SimulateRequest.country", "SimulateRequest.language",
+            "SimulateRequest.os_version", "SimulateRequest.region", "SimulateRequest.user_agent",
+
+            // It is a number.
+            "IssueClaimCodeRequest.link_id",
+
+            // Each item is one of a few values, or a domain of the tenant, and it is stored one time.
+            "CreateApiKeyRequest.scopes", "CreateAppRequest.domain_ids", "CreateWebhookRequest.event_types", "UpdateAppRequest.domain_ids",
+
+            // Each item has one form.
+            "CreateAppRequest.cert_fingerprints[]", "CreateAppRequest.play_signing_fingerprints[]",
+            "UpdateAppRequest.cert_fingerprints[]", "UpdateAppRequest.play_signing_fingerprints[]",
+
+            // All rules together have a limit (RoutingRuleValidator.MaxJsonBytes).
+            "AbVariant.variant", "RoutingRule.id", "RuleCondition.ab", "RuleCondition.channel", "RuleCondition.country",
+            "RuleCondition.country[]", "RuleCondition.language", "RuleCondition.language[]", "RuleCondition.platform",
+            "RuleCondition.region", "RuleCondition.region[]", "TimeWindowPredicate.days_of_week_utc", "TimeWindowPredicate.hours_utc",
+            "VersionPredicate.eq", "VersionPredicate.gt", "VersionPredicate.gte", "VersionPredicate.lt", "VersionPredicate.lte",
+        ];
+        HashSet<string> schemas = new(StringComparer.Ordinal);
+        Stack<JsonNode> open = new(
+            from operation in OpenApiComparison.Operations(api.Document)
+            where operation.Key.Contains(" /api/v1/", StringComparison.Ordinal) && operation.Value["requestBody"] is not null
+            select operation.Value["requestBody"]!);
+
+        while (open.TryPop(out JsonNode? node))
+        {
+            foreach (string name in SchemaNames().Matches(node.ToJsonString()).Select(match => match.Groups[1].Value).Where(schemas.Add))
+            {
+                open.Push(api.Schemas[name]!);
+            }
+        }
+
+        string[] found =
+        [
+            .. from schema in schemas
+               from member in api.Schemas[schema]!["properties"] as JsonObject ?? []
+               from place in Unlimited(member.Value!, $"{schema}.{member.Key}")
+               select place,
+        ];
+
+        Assert.Equal(withoutALimit.Order(StringComparer.Ordinal), found.Order(StringComparer.Ordinal));
+
+        static IEnumerable<string> Unlimited(JsonNode schema, string place)
+        {
+            string text = (string?)schema["description"] ?? string.Empty;
+
+            if (IsOf("string") && schema["maxLength"] is null && schema["enum"] is null && schema["examples"] is null && schema["format"] is null && !AtMost().IsMatch(text))
+            {
+                yield return place;
+            }
+
+            if (schema["items"] is { } item)
+            {
+                foreach (string unlimited in (schema["maxItems"] is null ? [place] : Array.Empty<string>()).Concat(Unlimited(item, place + "[]")))
+                {
+                    yield return unlimited;
+                }
+            }
+
+            if (schema["additionalProperties"] is JsonObject value)
+            {
+                foreach (string unlimited in (schema["maxProperties"] is null || schema["propertyNames"]?["maxLength"] is null ? [place] : Array.Empty<string>()).Concat(Unlimited(value, place + "{}")))
+                {
+                    yield return unlimited;
+                }
+            }
+
+            bool IsOf(string type) => schema["type"] is JsonArray types ? types.Any(one => (string?)one == type) : (string?)schema["type"] == type;
+        }
     }
 
     [Fact]
@@ -119,6 +209,12 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
 
     [GeneratedRegex("[0-9][0-9,]*", RegexOptions.CultureInvariant)]
     private static partial Regex Numbers();
+
+    [GeneratedRegex("at most [0-9,]+ characters", RegexOptions.CultureInvariant)]
+    private static partial Regex AtMost();
+
+    [GeneratedRegex("\"#/components/schemas/([^\"]+)\"", RegexOptions.CultureInvariant)]
+    private static partial Regex SchemaNames();
 
     [GeneratedRegex("([0-9]+) to ([0-9]+) characters", RegexOptions.CultureInvariant)]
     private static partial Regex Lengths();

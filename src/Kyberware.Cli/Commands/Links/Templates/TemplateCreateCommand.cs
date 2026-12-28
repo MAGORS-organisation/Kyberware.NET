@@ -13,9 +13,9 @@ namespace Kyberware.Cli.Commands.Links.Templates;
 /// (<c>kyberware links create --template &lt;name&gt;</c>).
 /// </summary>
 /// <remarks>
-/// The server checks only the name and the Open Graph image of a template; the rest is checked when a
-/// link uses it. The CLI checks a rules file the way it checks the rules of a link, with the lint, so
-/// a template cannot carry rules that would make every link created from it fail.
+/// The server checks only the name, the Open Graph image and the length of the values of a template; the
+/// rest is checked when a link uses it. The CLI checks a rules file the way it checks the rules of a link,
+/// with the lint, so a template cannot carry rules that would make every link created from it fail.
 /// </remarks>
 internal static class TemplateCreateCommand
 {
