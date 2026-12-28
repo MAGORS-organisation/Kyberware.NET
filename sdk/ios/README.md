@@ -25,7 +25,7 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 - Xcode 16.4 or later (Swift 6). The App Store accepts only apps that use the iOS 26 SDK or later. Thus use Xcode 26 or
   later for your releases.
 
-**Your Kyberware installation:**
+**Your Kyberware server:**
 
 - **Custom domain:** the host of your short links, for example `go.example.com`. It must have a publicly trusted
   certificate. Without one, iOS does not open your app with a short link.
@@ -233,7 +233,7 @@ There are more methods for a match:
   the administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
   `Kyberware:Attribution:Strategies`, and the value `prefix` for `Kyberware:Privacy:IpStorage`. With
   `[.claimCode, .login, .probabilistic]` in `deferredStrategies`, the SDK sends the language, the screen size, the UTC
-  offset, and the device model. The control plane compares only the language of them.
+  offset, and the device model. Of these signals, the control plane compares only the language.
 
 ## Events
 
@@ -331,12 +331,14 @@ Do these steps only if you need a consent for the installation ID or for `link_o
    `storageNamespace`, give it to this call.
 5. **Verification:** Read `Kyberware.isConfigured`. It must be `false`.
 
-While the SDK does not run, `Kyberware.shared` throws `notConfigured`. An instance from before `deleteLocalData()` stays
-stopped: it drops each event, and it does not store a decision. Use the one that the next `configure(_:)` returns.
+While the SDK does not run, `Kyberware.shared` throws `notConfigured`, and your app must handle each URL itself. An
+instance from before `deleteLocalData()` stays stopped: it drops each event, and it does not store a decision. Use the
+one that the next `configure(_:)` returns.
 
 ## Verify on a Device
 
-You need a device, Xcode, and a short link. Create the short link with an API key of the role `editor`:
+You need a device, Xcode, and a short link that opens your app. The role `editor` is enough for the command that creates
+the link:
 
 ```sh
 kyberware links create https://www.example.com/promo/autumn --app ios:com.example.shop --deeplink-path /promo/autumn
@@ -393,6 +395,9 @@ Before a release, remove `?mode=developer` from the entry.
 | `invalidConfiguration` at the start | A value of the configuration is not valid. | Read the message. It names the value. |
 
 ## Update the SDK
+
+From `1.0.0-b1` on, the public classes and functions of the SDK are a stable interface.
+[docs/api-stability.md](../../docs/api-stability.md) says how they can change.
 
 1. Read the section of the new release in [CHANGELOG.md](../../CHANGELOG.md).
 2. Change the exact version of the package in Xcode or in `Package.swift`.

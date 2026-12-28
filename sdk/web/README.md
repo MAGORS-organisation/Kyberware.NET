@@ -25,9 +25,10 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 - With a bundler, you need Node.js 18 or later, and npm. The package has an ES module, a CommonJS module, and the type
   declarations. It has no dependencies.
 - Without a bundler, you use one file of the package, `kyberware.global.js` (less than 10 kB with gzip).
-- If your pages have a Content Security Policy, `connect-src` must permit the endpoint.
+- If your pages have a Content Security Policy, `connect-src` must permit the endpoint. For the smart banner,
+  `style-src` must permit `'unsafe-inline'`, and `img-src` must permit the address of the icon.
 
-**Your Kyberware installation:**
+**Your Kyberware server:**
 
 - **Endpoint:** the host that sends `/v1/*` to the control plane, for example `https://go.example.com`. With Docker
   Compose and with the default values of the Helm chart, it is the custom domain of your short links. With
@@ -35,8 +36,8 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 - **Access:** the [CLI client](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/cli.md) and an API
   key with the role `admin`. If you do not have them, give the steps below to the administrator of Kyberware.
 
-The endpoint must start with `https://`. Only `localhost` and `127.0.0.1` permit `http://`. For a different test host,
-set `allowInsecureHttp: true`.
+The endpoint must start with `https://`. Only loopback addresses, for example `localhost`, permit `http://`. For a
+different test host, set `allowInsecureHttp: true`.
 
 ### Prepare Kyberware
 
@@ -68,7 +69,7 @@ The package is not on npm yet. Each release from `1.0.0-b1` on has it as a file.
 
 2. Check the signature of the package, as
    [SECURITY.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/SECURITY.md#verifying-releases)
-   describes.
+   describes. The signature is a file with the same address and `.sigstore.json` at its end.
 
 **With a bundler,** continue with these steps:
 
@@ -131,11 +132,13 @@ The SDK sends nothing to Kyberware before the visitor gives a consent.
 On a phone, the smart banner opens your app from your page. Its button is a short link. If the app is not on the phone,
 the short link leads to the app store.
 
-1. Create a short link that opens your app. This command needs an API key with the role `editor`:
+1. Create a short link that opens your app. The role `editor` is enough for this command:
 
    ```sh
    kyberware links create https://www.example.com/promo/autumn --app com.example.shop --deeplink-path /promo/autumn
    ```
+
+   In Git Bash on Windows, write `MSYS_NO_PATHCONV=1` before the command. Without it, Git Bash changes the path.
 
 2. Show the smart banner with this short link:
 
@@ -211,7 +214,7 @@ and the language with the clicks of the last hour (default). This is a guess, so
 method is off by default, and the administrator must switch it on. This needs
 `Kyberware:Attribution:Probabilistic:Enabled`, `Kyberware:Attribution:Strategies`, and the value `prefix` for
 `Kyberware:Privacy:IpStorage`. With the option `probabilisticSignals: true`, the SDK sends the language, the screen
-size, and the UTC offset. The control plane compares only the language of them.
+size, and the UTC offset. Of these signals, the control plane compares only the language.
 
 ### Record a Login Hint
 
@@ -357,6 +360,10 @@ has `retryAfterMs` only if your page and the endpoint have the same origin.
 
 ## Update the SDK
 
+From `1.0.0-b1` on, the public classes and functions of the SDK are a stable interface.
+[docs/api-stability.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/api-stability.md) says how
+they can change.
+
 1. Read the section of the new release in
    [CHANGELOG.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/CHANGELOG.md).
 2. Delete the old file from your project.
@@ -382,6 +389,11 @@ has `retryAfterMs` only if your page and the endpoint have the same origin.
 
 3. Revoke the SDK key: `kyberware apps sdk-keys revoke <app> <key>`.
 4. **Verification:** Run `kyberware apps sdk-keys list <app>`. The list must show the key as `revoked`.
+
+The control plane deletes the events of your website when their retention time ends, 30 days by default. It keeps the
+installations and their matches until you
+[erase them](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/sdk-consent.md#erase-the-data-of-an-installation)
+or remove the app.
 
 ## Develop the SDK
 

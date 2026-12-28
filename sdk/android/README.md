@@ -26,7 +26,7 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
   version of the Kotlin plugin that your app already applies, for example the Compose plugin. Without such a plugin, add
   `org.jetbrains.kotlin:kotlin-gradle-plugin` to the `buildscript` classpath of the top-level build file.
 
-**Your Kyberware installation:**
+**Your Kyberware server:**
 
 - **Custom domain:** the host of your short links, for example `go.example.com`. It must have a publicly trusted
   certificate. Without one, Android does not open your app with a short link.
@@ -36,9 +36,9 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 - **Access:** the [CLI client](../../docs/cli.md) and an API key with the role `admin`. If you do not have them, give
   the steps below to the administrator of Kyberware.
 
-The endpoint must start with `https://`. Only `localhost` and `10.0.2.2` permit `http://`. `10.0.2.2` is the address of
-your computer in the emulator. For `http://`, your app also needs a network security configuration, as the
-[sample app](sample) has it for debug builds.
+The endpoint must start with `https://`. Only `10.0.2.2` and loopback addresses, for example `localhost`, permit
+`http://`. `10.0.2.2` is the address of your computer in the emulator. For `http://`, your app also needs a network
+security configuration, as the [sample app](sample) has it for debug builds.
 
 ### Prepare Kyberware
 
@@ -54,8 +54,8 @@ your computer in the emulator. For `http://`, your app also needs a network secu
 
 ## Install
 
-The library is not on Maven Central yet. Each release from `1.0.0-b1` on has it as an archive with the layout of a Maven
-repository. The archive also has the sources and the documentation.
+Each release from `1.0.0-b1` on has the library as a signed archive with the layout of a Maven repository. The archive
+also has the sources and the documentation.
 
 1. Download the archive into the folder of your project. On Linux and macOS:
 
@@ -69,7 +69,8 @@ repository. The archive also has the sources and the documentation.
    Invoke-WebRequest https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-sdk-android-1.0.0-a3-maven.zip -OutFile kyberware-sdk-android-1.0.0-a3-maven.zip -UseBasicParsing
    ```
 
-2. Check the signature of the archive, as [SECURITY.md](../../SECURITY.md#verifying-releases) describes.
+2. Check the signature of the archive, as [SECURITY.md](../../SECURITY.md#verifying-releases) describes. The signature
+   is a file with the same address and `.sigstore.json` at its end.
 3. Unpack the archive into the folder `libs/kyberware`. On Linux and macOS:
 
    ```sh
@@ -267,8 +268,8 @@ There are more methods for a match:
   clicks of the last hour (default). This is a guess, so `isDeterministic` is `false`. The method is off by default, and
   the administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
   `Kyberware:Attribution:Strategies`, and the value `prefix` for `Kyberware:Privacy:IpStorage`. With
-  `probabilisticSignals(true)`, the SDK sends the language, the screen size, the UTC offset, and the device model. The
-  control plane compares only the language of them.
+  `probabilisticSignals(true)`, the SDK sends the language, the screen size, the UTC offset, and the device model. Of
+  these signals, the control plane compares only the language.
 
 ## Events
 
@@ -374,14 +375,15 @@ the next `initialize()` returns.
 
 ## Verify on a Device
 
-You need a device with Android 12 or later, `adb`, and a short link. Create the short link with an API key of the role
-`editor`:
+You need a device with Android 12 or later, `adb`, and a short link that opens your app. The role `editor` is enough for
+the command that creates the link:
 
 ```sh
 kyberware links create https://www.example.com/promo/autumn --app android:com.example.shop --deeplink-path /promo/autumn
 ```
 
-Use the package name of your app, and a path that your allowlist permits.
+Use the package name of your app, and a path that your allowlist permits. In Git Bash on Windows, write
+`MSYS_NO_PATHCONV=1` before the command. Without it, Git Bash changes the path.
 
 ### Test a Deep Link
 
@@ -433,9 +435,12 @@ The log has the tag `Kyberware`.
 
 ## Update the SDK
 
+From `1.0.0-b1` on, the public classes and functions of the SDK are a stable interface.
+[docs/api-stability.md](../../docs/api-stability.md) says how they can change.
+
 1. Read the section of the new release in [CHANGELOG.md](../../CHANGELOG.md).
 2. Delete the folder `libs/kyberware`.
-3. Do steps 1 to 5 of [Install](#install) with the new version.
+3. Do steps 1 to 5 and step 8 of [Install](#install) with the new version.
 4. **Verification:** Start the app. The line with `initialised v` in the log must have the new version.
 
 ## Remove the SDK
