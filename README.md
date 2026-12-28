@@ -10,7 +10,7 @@ Kyberware is a self-hosted engine for deep links and attribution. It uses .NET 1
 
 You manage Kyberware with a CLI client or a REST API. Kyberware does not send click data to third-party vendors, so you keep full ownership of your infrastructure and your visitor data. It replaces link services that come to an end, for example Firebase Dynamic Links (January 11, 2027).
 
-> **NOTICE — Alpha Release (`1.0.0-a3`):** This release is an early preview. Automated pipelines build and test the containers, the CLI client, and the SDKs. The API, the SDKs, and the configuration can change before `1.0.0-b1`, and the behavior before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
+> **NOTICE — Alpha Release (`1.0.0-a3`):** This release is an early preview. Automated pipelines build and test the containers, the CLI client, and the SDKs. From `1.0.0-b1`, the API, the SDKs, and the configuration change only by the rules in [docs/api-stability.md](docs/api-stability.md). The behavior can change before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
 
 | You want to | Read |
 |---|---|
