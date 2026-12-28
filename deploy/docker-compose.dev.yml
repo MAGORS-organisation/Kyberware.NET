@@ -13,6 +13,9 @@
 #   - kyberware-edge, kyberware-control, postgres and valkey publish their ports on 127.0.0.1, so you can talk
 #     to the services over plain HTTP without Caddy:   http://localhost:8080  (edge)
 #                                                      http://localhost:8081  (control, for the CLI)
+#   - the images that Docker builds from ../src have the names kyberware-edge:dev and kyberware-control:dev. With
+#     the name of a release, Docker would take them for this release when the same computer gets an installation.
+#     KYBERWARE_EDGE_IMAGE and KYBERWARE_CONTROL_IMAGE replace these names, as in docker-compose.yml.
 #   - one edge replica (a published port cannot be shared by two containers)
 #   - Caddy still runs, on https://localhost with its own local CA (KYBERWARE_TLS=internal), because the
 #     /.well-known files only count over https — accept the certificate warning or install the CA
@@ -31,6 +34,7 @@ services:
       KYBERWARE_TLS: internal
 
   kyberware-edge:
+    image: ${KYBERWARE_EDGE_IMAGE:-kyberware-edge:dev}
     ports:
       - "127.0.0.1:8080:8080"
     deploy:
@@ -42,6 +46,7 @@ services:
       Kyberware__Edge__BotDetection__ReverseDnsVerify: "false"
 
   kyberware-control:
+    image: ${KYBERWARE_CONTROL_IMAGE:-kyberware-control:dev}
     ports:
       - "127.0.0.1:8081:8081"
     environment:
@@ -49,6 +54,9 @@ services:
       Kyberware__Control__PublicScheme: http
       Kyberware__Control__SingleTenant: "true"
       Kyberware__Identity__Oidc__RequireHttpsMetadata: "false"
+
+  migrate:
+    image: ${KYBERWARE_CONTROL_IMAGE:-kyberware-control:dev}
 
   postgres:
     ports:

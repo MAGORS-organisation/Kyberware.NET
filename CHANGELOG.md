@@ -1042,6 +1042,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   control plane signed each webhook with one key and published another one, so no receiver could check the `v2`
   signature. Now the control plane and the edge node do not start with such a key, and the log names it.
 
+- **Development stack (`deploy/setup-dev.sh`, `deploy/docker-compose.dev.yml`):** the images that Docker builds from the
+  source had the name of the last release, for example `ghcr.io/magors-organisation/kyberware-edge:1.0.0-a3`. When the same
+  computer got an installation of this release later, Docker used these images and did not say so. Now their names are
+  `kyberware-edge:dev` and `kyberware-control:dev`, if you do not set `KYBERWARE_EDGE_IMAGE` and `KYBERWARE_CONTROL_IMAGE`.
+  If an older version of the stack ran on a computer, run `docker compose pull` before you install a release there.
 - **Documentation (`README.md`), upgrade with Docker Compose:** the procedure now moves your changes from
   `docker-compose.yml` to `docker-compose.override.yml` first, and then makes the backup. Before, the
   backup was the first step, and it did not have these changes. An installation that you restored from it
