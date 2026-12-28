@@ -196,7 +196,7 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
 
   /**
    * The requests of {@link resolve} that run, by their question. `autoResolve` and a call of the page often come at the
-   * same time. They share one request, because an installation can send only 5 in one hour.
+   * same time. They share one request, because by default an installation can send only 5 in one hour.
    */
   const running = new Map<string, Promise<ResolveResult>>();
 
