@@ -57,7 +57,8 @@ public static class KyberwarePersistenceServiceCollectionExtensions
 
         services.AddOptions<KyberwarePersistenceOptions>()
             .Bind(configuration.GetSection(KyberwarePersistenceOptions.SectionName))
-            .ValidateDataAnnotations();
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
 
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<ITenantContext, AmbientTenantContext>();

@@ -87,6 +87,11 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
     {
         Assert.SkipUnless(ReleasedContract.HasBase, NothingToCompare);
 
+        // The tag of a release has the breaks since the release before. Its own contract already has them.
+        Assert.SkipWhen(
+            ReleasedContract.BaseVersion == ReleasedContract.PresentVersion,
+            $"This is the release {ReleasedContract.PresentVersion} itself. Its pull request compared it with the release before.");
+
         string news = NewsSinceTheRelease();
         HashSet<string> breaks = [.. Changes().Where(change => change.IsBreaking).Select(change => change.ToString())];
 
@@ -150,6 +155,17 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
 
         Assert.Equal((isBreaking, name), (change.IsBreaking, change.Name));
     }
+
+    [Theory]
+    [InlineData("The new problem type is `remark-missing`.", "https://kyberware.net/problems/remark-missing", true)]
+    [InlineData("The default of `Kyberware__RateLimits__ReadPerMinute` is `900`.", "Kyberware:RateLimits:ReadPerMinute", true)]
+    [InlineData("The default of `Kyberware:RateLimits:ReadPerMinute` is `900`.", "Kyberware:RateLimits:ReadPerMinute", true)]
+    [InlineData("`KYBERWARE_EDGE_REPLICAS=3` is the default now.", "KYBERWARE_EDGE_REPLICAS", true)]
+    [InlineData("`KYBERWARE_EDGE_REPLICAS_MAX` is new.", "KYBERWARE_EDGE_REPLICAS", false)]
+    [InlineData("A list of links is faster.", "GET /api/v1/links", false)]
+    [InlineData("`links` is new.", "GET /api/v1/links", false)]
+    [InlineData("KYBERWARE_EDGE_REPLICAS is new.", "KYBERWARE_EDGE_REPLICAS", false)]
+    public void TheChangelog_CanWriteANameInSeveralForms(string news, string name, bool isNamed) => Assert.Equal(isNamed, IsNamed(news, name));
 
     /// <summary>
     /// Removes one part of the present contract at a time, one of each kind, and expects that the comparison sees it, in both
@@ -259,7 +275,7 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
         string[] silent =
         [
             .. from change in Changes()
-               where !change.IsBreaking && !news.Contains($"`{change.Name}`", StringComparison.Ordinal)
+               where !change.IsBreaking && !IsNamed(news, change.Name)
                select $"`{change.Name}`  {change}",
         ];
 
@@ -271,6 +287,14 @@ public sealed partial class ReleasedContractTests(OpenApiDocumentFixture api)
              {string.Join(Environment.NewLine, silent)}
              """);
     }
+
+    /// <summary>
+    /// Whether the changelog has a name in backticks. It also writes a key as a variable of the environment
+    /// (<c>Kyberware__X__Y</c>), a variable with its value (<c>KYBERWARE_X=1</c>), and only the last part of a problem type.
+    /// </summary>
+    private static bool IsNamed(string news, string name) =>
+        ((string[])[name, name.Replace(":", "__", StringComparison.Ordinal), name.Replace(ProblemCodes.Base, string.Empty, StringComparison.Ordinal)])
+            .Any(form => news.Contains($"`{form}`", StringComparison.Ordinal) || news.Contains($"`{form}=", StringComparison.Ordinal));
 
     private IReadOnlyList<ContractChange> Changes() =>
         ReleasedContract.Changes(ReleasedContract.Released(ReleasedContract.Base), Present);

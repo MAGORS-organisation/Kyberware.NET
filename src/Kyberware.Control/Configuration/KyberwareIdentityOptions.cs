@@ -1,5 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 
+using Microsoft.Extensions.Options;
+
 namespace Kyberware.Control.Configuration;
 
 /// <summary>
@@ -48,6 +50,7 @@ public sealed class KyberwareIdentityOptions
 
     /// <summary>OpenID Connect settings for the administration UI. Optional.</summary>
     [Required]
+    [ValidateObjectMembers]
     public KyberwareOidcOptions Oidc { get; set; } = new();
 }
 

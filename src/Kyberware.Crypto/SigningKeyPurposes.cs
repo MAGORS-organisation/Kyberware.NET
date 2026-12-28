@@ -18,4 +18,7 @@ public static class SigningKeyPurposes
 
     /// <summary>Keys behind the slug permutation.</summary>
     public const string Slug = "slug";
+
+    /// <summary>Each purpose that a configured key can have.</summary>
+    public static readonly string[] All = [Token, Webhook, ClickId, Slug];
 }

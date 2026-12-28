@@ -106,8 +106,10 @@ public static class ControlTelemetryServiceCollectionExtensions
     {
         tracing.AddSource(ControlActivitySource.Name);
 
+        // The check of the options runs later and refuses a value outside 0 to 1. Its message names the setting, and the one of the
+        // sampler does not.
         tracing.SetSampler(new ParentBasedSampler(
-            new TraceIdRatioBasedSampler(options.TraceSampleRatio)));
+            new TraceIdRatioBasedSampler(Math.Clamp(options.TraceSampleRatio, 0d, 1d))));
 
         if (options.TraceRequests)
         {

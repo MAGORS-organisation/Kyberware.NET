@@ -1,4 +1,6 @@
+using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.Reflection;
 
 using Microsoft.Extensions.Options;
 
@@ -56,6 +58,7 @@ public sealed class AttributionOptions
     /// planner prune the partitions of <c>click_events</c>. Widening it costs a partition
     /// per day of width.
     /// </summary>
+    [Range(1, 1440)]
     public int ClickWindowMinutes { get; set; } = 5;
 
     /// <summary>
@@ -63,18 +66,22 @@ public sealed class AttributionOptions
     /// raw click retention (<c>Kyberware:Privacy:Retention:RawDays</c>); operators raising this
     /// toward Play's 90-day limit must raise <c>RawDays</c> to match so raw clicks are not purged first.
     /// </summary>
+    [Range(1, 400)]
     public int MaxReferrerAgeDays { get; set; } = 30;
 
     /// <summary>
     /// How far back login reconciliation looks for a click carrying the same account hash, in
     /// hours.
     /// </summary>
+    [Range(1, 720)]
     public int LoginWindowHours { get; set; } = 24;
 
     /// <summary>Largest request body accepted by the SDK endpoints, in bytes.</summary>
+    [Range(1024, 4 * 1024 * 1024)]
     public int MaxRequestBytes { get; set; } = 128 * 1024;
 
     /// <summary>Longest accepted installation identifier, in characters: at most <see cref="InstallIdentifier.MaxLength"/>.</summary>
+    [Range(8, InstallIdentifier.MaxLength)]
     public int MaxInstallIdLength { get; set; } = 128;
 
     /// <summary>
@@ -117,9 +124,11 @@ public sealed class ProbabilisticOptions
     /// Width of the matching window in minutes. Confidence decays linearly to zero across it, and
     /// past its end the answer is <c>none</c> rather than a weak match.
     /// </summary>
+    [Range(1, 1440)]
     public int WindowMinutes { get; set; } = 60;
 
     /// <summary>Lowest confidence that is still reported as a match.</summary>
+    [Range(0.0, 1.0, MinimumIsExclusive = true)]
     public decimal MinConfidence { get; set; } = 0.55m;
 
     /// <summary>
@@ -144,6 +153,7 @@ public sealed class ClaimCodeOptions
     /// Time to live of an issued code, in minutes. A six character code carries about 28 bits, so
     /// the short life is not convenience but the control that makes the code safe to use at all.
     /// </summary>
+    [Range(1, 1440)]
     public int TtlMinutes { get; set; } = 60;
 
     /// <summary>Time to live as a <see cref="TimeSpan"/>.</summary>
@@ -164,18 +174,23 @@ public sealed class AttributionRateLimitOptions
     public const string SectionName = "Kyberware:RateLimits";
 
     /// <summary>Permitted <c>POST /v1/resolve</c> calls per installation and window.</summary>
+    [Range(1, 10_000)]
     public int ResolvePermitLimit { get; set; } = 5;
 
     /// <summary>Width of the resolve window, in minutes.</summary>
+    [Range(1, 1440)]
     public int ResolveWindowMinutes { get; set; } = 60;
 
     /// <summary>Bucket size for <c>POST /v1/events</c>: the burst an installation may spend at once.</summary>
+    [Range(1, 100_000)]
     public int EventsBurstLimit { get; set; } = 120;
 
     /// <summary>Tokens added to the event bucket each replenishment period.</summary>
+    [Range(1, 100_000)]
     public int EventsTokensPerPeriod { get; set; } = 60;
 
     /// <summary>Replenishment period of the event bucket, in seconds.</summary>
+    [Range(1, 3600)]
     public int EventsPeriodSeconds { get; set; } = 60;
 
     /// <summary>
@@ -187,15 +202,19 @@ public sealed class AttributionRateLimitOptions
     /// can rotate, so it does not bound guessing. This one is keyed on where the guesses come from and
     /// only counts failures, so people who type their code correctly never spend it.
     /// </remarks>
+    [Range(1, 10_000)]
     public int ClaimCodeFailurePermitLimit { get; set; } = 10;
 
     /// <summary>Width of the wrong claim code window, in seconds.</summary>
+    [Range(1, 3600)]
     public int ClaimCodeFailureWindowSeconds { get; set; } = 60;
 
     /// <summary>Claim codes a caller may have issued per window.</summary>
+    [Range(1, 100_000)]
     public int ClaimCodeIssuePermitLimit { get; set; } = 60;
 
     /// <summary>Width of the claim code issue window, in seconds.</summary>
+    [Range(1, 3600)]
     public int ClaimCodeIssueWindowSeconds { get; set; } = 60;
 
     /// <summary>
@@ -205,12 +224,15 @@ public sealed class AttributionRateLimitOptions
     /// Direct opens get their own bucket. Sharing the resolve limit (five an hour, sized for a call made
     /// once per installation) would refuse the sixth link a user taps within an hour.
     /// </remarks>
+    [Range(1, 100_000)]
     public int LinkResolveBurstLimit { get; set; } = 60;
 
     /// <summary>Tokens added to the direct-open bucket each replenishment period.</summary>
+    [Range(1, 100_000)]
     public int LinkResolveTokensPerPeriod { get; set; } = 30;
 
     /// <summary>Replenishment period of the direct-open bucket, in seconds.</summary>
+    [Range(1, 3600)]
     public int LinkResolvePeriodSeconds { get; set; } = 60;
 
     /// <summary>
@@ -222,6 +244,7 @@ public sealed class AttributionRateLimitOptions
     /// the calls without an installation. <see cref="LinkResolvePerNetworkPerMinute"/> bounds all calls of a network, and
     /// how many slugs they can test.
     /// </remarks>
+    [Range(1, 100_000)]
     public int LinkResolveAnonymousPerMinute { get; set; } = 30;
 
     /// <summary>
@@ -235,15 +258,18 @@ public sealed class AttributionRateLimitOptions
     /// network gets no answer until the minute is over. The <c>link_open</c> events of <c>/v1/events</c> count for the same
     /// budget. With <c>0</c>, there is no budget either, and each person who has an SDK key can test any number of slugs.
     /// </remarks>
+    [Range(0, 1_000_000)]
     public int LinkResolvePerNetworkPerMinute { get; set; } = 600;
 
     /// <summary>For how many calls of the limit a network can name one slug that does not exist.</summary>
     internal const int LinkResolvesPerUnknownSlug = 30;
 
     /// <summary>Login-hint registrations permitted per tenant and network prefix in one window.</summary>
+    [Range(1, 100_000)]
     public int LoginHintPermitLimit { get; set; } = 60;
 
     /// <summary>Width of the login-hint registration window, in seconds.</summary>
+    [Range(1, 3600)]
     public int LoginHintWindowSeconds { get; set; } = 60;
 
     /// <summary>
@@ -257,6 +283,7 @@ public sealed class AttributionRateLimitOptions
     /// one <c>/24</c> carries many real devices, and a correct SDK calls resolve once per installation,
     /// so six hundred a minute from one network is a launch-day peak rather than a normal one.
     /// </remarks>
+    [Range(0, 1_000_000)]
     public int ResolvePerNetworkPerMinute { get; set; } = 600;
 
     /// <summary>
@@ -268,6 +295,7 @@ public sealed class AttributionRateLimitOptions
     /// does not bound a client that rotates <c>install_id</c>. A full batch must fit, so a non-zero
     /// value may not be smaller than <see cref="EventsBurstLimit"/>.
     /// </remarks>
+    [Range(0, 10_000_000)]
     public int EventsPerNetworkPerMinute { get; set; } = 6000;
 }
 
@@ -276,9 +304,9 @@ public sealed class AttributionRateLimitOptions
 /// <see cref="AttributionRateLimitOptions"/>.
 /// </summary>
 /// <remarks>
-/// Written by hand rather than with data annotations for the same reason the crypto module does it:
-/// the interesting rules are relationships between values, and one of them is a legal rule that
-/// deserves to be spelled out where an operator will read it.
+/// The range of a number is in its data annotation. The other rules are written by hand for the same reason as in the
+/// crypto module: they are relationships between values, and one of them is a legal rule that deserves to be spelled out where
+/// an operator will read it.
 /// </remarks>
 public sealed class AttributionOptionsValidator
     : IValidateOptions<AttributionOptions>, IValidateOptions<AttributionRateLimitOptions>
@@ -296,23 +324,13 @@ public sealed class AttributionOptionsValidator
             {
                 failures.Add(string.Create(
                     CultureInfo.InvariantCulture,
-                    $"Kyberware:Attribution:Strategies contains '{strategy}', which is not one of " +
-                    $"install_referrer, login, claim_code, probabilistic."));
+                    $"Kyberware:Attribution:Strategies contains '{strategy}', which is not one of {string.Join(", ", AttributionStrategyNames.All)}."));
             }
         }
 
-        Range(failures, "Kyberware:Attribution:ClickWindowMinutes", options.ClickWindowMinutes, 1, 1440);
-        Range(failures, "Kyberware:Attribution:MaxReferrerAgeDays", options.MaxReferrerAgeDays, 1, 400);
-        Range(failures, "Kyberware:Attribution:LoginWindowHours", options.LoginWindowHours, 1, 720);
-        Range(failures, "Kyberware:Attribution:MaxRequestBytes", options.MaxRequestBytes, 1024, 4 * 1024 * 1024);
-        Range(failures, "Kyberware:Attribution:MaxInstallIdLength", options.MaxInstallIdLength, 8, InstallIdentifier.MaxLength);
-        Range(failures, "Kyberware:Attribution:Probabilistic:WindowMinutes", options.Probabilistic.WindowMinutes, 1, 1440);
-        Range(failures, "Kyberware:Attribution:ClaimCode:TtlMinutes", options.ClaimCode.TtlMinutes, 1, 1440);
-
-        if (options.Probabilistic.MinConfidence is <= 0m or > 1m)
-        {
-            failures.Add("Kyberware:Attribution:Probabilistic:MinConfidence must be greater than 0 and at most 1.");
-        }
+        CheckRanges(failures, AttributionOptions.SectionName, options);
+        CheckRanges(failures, AttributionOptions.SectionName + ":Probabilistic", options.Probabilistic);
+        CheckRanges(failures, AttributionOptions.SectionName + ":ClaimCode", options.ClaimCode);
 
         // The one value the engine refuses to obey. Turning consent off would make the module
         // process device signals without a legal basis under ePrivacy art. 5(3), which EDPB
@@ -340,25 +358,7 @@ public sealed class AttributionOptionsValidator
 
         var failures = new List<string>();
 
-        Range(failures, "Kyberware:RateLimits:ResolvePermitLimit", options.ResolvePermitLimit, 1, 10_000);
-        Range(failures, "Kyberware:RateLimits:ResolveWindowMinutes", options.ResolveWindowMinutes, 1, 1440);
-        Range(failures, "Kyberware:RateLimits:EventsBurstLimit", options.EventsBurstLimit, 1, 100_000);
-        Range(failures, "Kyberware:RateLimits:EventsTokensPerPeriod", options.EventsTokensPerPeriod, 1, 100_000);
-        Range(failures, "Kyberware:RateLimits:EventsPeriodSeconds", options.EventsPeriodSeconds, 1, 3600);
-        Range(failures, "Kyberware:RateLimits:ClaimCodeFailurePermitLimit", options.ClaimCodeFailurePermitLimit, 1, 10_000);
-        Range(failures, "Kyberware:RateLimits:ClaimCodeFailureWindowSeconds", options.ClaimCodeFailureWindowSeconds, 1, 3600);
-        Range(failures, "Kyberware:RateLimits:ClaimCodeIssuePermitLimit", options.ClaimCodeIssuePermitLimit, 1, 100_000);
-        Range(failures, "Kyberware:RateLimits:ClaimCodeIssueWindowSeconds", options.ClaimCodeIssueWindowSeconds, 1, 3600);
-        Range(failures, "Kyberware:RateLimits:LinkResolveBurstLimit", options.LinkResolveBurstLimit, 1, 100_000);
-        Range(failures, "Kyberware:RateLimits:LinkResolveTokensPerPeriod", options.LinkResolveTokensPerPeriod, 1, 100_000);
-        Range(failures, "Kyberware:RateLimits:LinkResolvePeriodSeconds", options.LinkResolvePeriodSeconds, 1, 3600);
-        Range(failures, "Kyberware:RateLimits:LinkResolveAnonymousPerMinute", options.LinkResolveAnonymousPerMinute, 1, 100_000);
-        Range(failures, "Kyberware:RateLimits:LoginHintPermitLimit", options.LoginHintPermitLimit, 1, 100_000);
-        Range(failures, "Kyberware:RateLimits:LoginHintWindowSeconds", options.LoginHintWindowSeconds, 1, 3600);
-
-        Range(failures, "Kyberware:RateLimits:ResolvePerNetworkPerMinute", options.ResolvePerNetworkPerMinute, 0, 1_000_000);
-        Range(failures, "Kyberware:RateLimits:EventsPerNetworkPerMinute", options.EventsPerNetworkPerMinute, 0, 10_000_000);
-        Range(failures, "Kyberware:RateLimits:LinkResolvePerNetworkPerMinute", options.LinkResolvePerNetworkPerMinute, 0, 1_000_000);
+        CheckRanges(failures, AttributionRateLimitOptions.SectionName, options);
 
         if (options.EventsTokensPerPeriod > options.EventsBurstLimit)
         {
@@ -379,13 +379,23 @@ public sealed class AttributionOptionsValidator
             : ValidateOptionsResult.Fail(failures);
     }
 
-    private static void Range(List<string> failures, string key, int value, int minimum, int maximum)
+    /// <summary>Checks each number against its <see cref="RangeAttribute"/>.</summary>
+    /// <remarks>
+    /// The contract of the settings reads the same attributes. So a tighter range, which can stop the service after an upgrade,
+    /// is a change that the contract tests find.
+    /// </remarks>
+    private static void CheckRanges(List<string> failures, string section, object options)
     {
-        if (value < minimum || value > maximum)
+        foreach (PropertyInfo property in options.GetType().GetProperties())
         {
-            failures.Add(string.Create(
-                CultureInfo.InvariantCulture,
-                $"{key} must be between {minimum} and {maximum}; it is {value}."));
+            object? value = property.GetValue(options);
+
+            if (property.GetCustomAttribute<RangeAttribute>() is { } range && !range.IsValid(value))
+            {
+                failures.Add(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{section}:{property.Name} must be {(range.MinimumIsExclusive ? "greater than" : "between")} {range.Minimum} and {(range.MinimumIsExclusive ? "at most " : string.Empty)}{range.Maximum}; it is {value}."));
+            }
         }
     }
 }

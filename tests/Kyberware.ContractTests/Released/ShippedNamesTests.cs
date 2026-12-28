@@ -41,6 +41,30 @@ public sealed partial class ShippedNamesTests
         Assert.Empty(problems);
     }
 
+    /// <summary>
+    /// The chart has each limit of the key that a value sets. Then <c>helm upgrade</c> refuses a wrong value, and not the pod. After
+    /// a release, a limit that the chart does not have yet is a break.
+    /// </summary>
+    [Fact]
+    public void AValueOfTheChart_HasTheLimitsOfTheKeyThatItSets()
+    {
+        string[] problems =
+        [
+            .. from value in SettingsInterface.Build([])["properties"]!.AsObject()
+               where value.Key.StartsWith("helm ", StringComparison.Ordinal)
+               from key in value.Value!["properties"]?.AsObject() ?? []
+               from limit in (string[])["minimum", "maximum", "maxLength"]
+               let service = Number(key.Value![limit])
+               let chart = Number(value.Value![limit])
+               where service is not null && (chart is null || (limit == "minimum" ? chart < service : chart > service))
+               select $"{value.Key}: `{limit}` is {chart?.ToString(CultureInfo.InvariantCulture) ?? "absent"}, and {key.Key} has {service}.",
+        ];
+
+        Assert.Empty(problems);
+
+        static decimal? Number(JsonNode? limit) => limit is null ? null : decimal.Parse(limit.ToString(), CultureInfo.InvariantCulture);
+    }
+
     [Fact]
     public void NoShippedFile_UsesAnOldName()
     {

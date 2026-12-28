@@ -855,6 +855,13 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Management API, abuse reports:** `resolved_at` is the time at which the report was closed, so only a report that is
   `rejected` or `resolved` has it. Before, each decision wrote a time, also `triaged` and `confirmed`. This is also true for
   the archive of a tenant.
+- **Control plane (`kyberware-control`), check of the settings:** the control plane now checks the ranges of
+  `Kyberware:Persistence`, and `TenantClaim` and `RoleClaim` of `Kyberware:Identity:Oidc`, at its start, as it does with the
+  other settings. Before, it started with a value such as `Kyberware:Persistence:MaxPoolSize` = `0`, and then each request
+  that needed the database got an error.
+- **Helm chart:** `values.schema.json` has the limits of the services for the times of the cache, the sizes of the database
+  pools, `forwardLimit`, and the texts of the interstitial page. Thus `helm upgrade` refuses a wrong value. Before, the
+  new pods did not start.
 - **Edge node (`kyberware-edge`), QR codes:** a `size` that is not a number gets a problem document (`400`), as a wrong
   `format`, `ecc`, or `logo` does. Before, the answer had no body. An empty `size` is now the same as an absent one, and a
   number that is too large for 32 bits gives the largest size.

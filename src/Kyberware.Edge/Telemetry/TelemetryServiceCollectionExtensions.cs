@@ -106,8 +106,9 @@ public static class TelemetryServiceCollectionExtensions
         _ = tracing.AddSource(EdgeActivitySource.Name);
 
         // Parent based: a trace the SDK already decided to record stays recorded end to end, and only
-        // traces this process starts are subject to the ratio.
-        _ = tracing.SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(options.TraceSampleRatio)));
+        // traces this process starts are subject to the ratio. The check of the options runs later and refuses a value outside
+        // 0 to 1. Its message names the setting, and the one of the sampler does not.
+        _ = tracing.SetSampler(new ParentBasedSampler(new TraceIdRatioBasedSampler(Math.Clamp(options.TraceSampleRatio, 0d, 1d))));
 
         if (options.InstrumentHttp)
         {
