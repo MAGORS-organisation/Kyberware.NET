@@ -23,6 +23,11 @@ namespace Microsoft.AspNetCore.Builder;
 /// </remarks>
 public static class LinkEndpointExtensions
 {
+    /// <summary>The conflict of a change with another change. A key repeats its first answer, also a refusal.</summary>
+    private const string ChangedMeanwhile =
+        "When another request changes the short link at the same time, the answer is `409` with the type `write-conflict`. "
+        + "This request then changed nothing, and you can send it again with a new `Idempotency-Key`.";
+
     /// <summary>Maps <c>/api/v1/links</c> and everything beneath it.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same builder, for chaining.</returns>
@@ -113,7 +118,8 @@ public static class LinkEndpointExtensions
             .WithDescription(
                 "An absent member does not change, `null` clears the member, and another value replaces it. A list or an "
                 + "object is replaced as a whole. Each change makes a new version. A quarantined short link cannot change: "
-                + "the answer is `409` with the type `link-quarantined`.")
+                + "the answer is `409` with the type `link-quarantined`. "
+                + ChangedMeanwhile)
             .Produces<LinkResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -128,7 +134,8 @@ public static class LinkEndpointExtensions
             .WithDescription(
                 "The short link answers `404`, and it keeps its slug and its versions. To switch it on again, send "
                 + "`is_active: true` in a `PATCH`. A quarantined short link cannot be archived: the answer is `409` with the "
-                + "type `link-quarantined`.")
+                + "type `link-quarantined`. "
+                + ChangedMeanwhile)
             .Produces<LinkResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);

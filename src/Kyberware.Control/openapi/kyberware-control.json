@@ -355,7 +355,7 @@
           "Links"
         ],
         "summary": "Changes a short link.",
-        "description": "An absent member does not change, `null` clears the member, and another value replaces it. A list or an object is replaced as a whole. Each change makes a new version. A quarantined short link cannot change: the answer is `409` with the type `link-quarantined`.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "An absent member does not change, `null` clears the member, and another value replaces it. A list or an object is replaced as a whole. Each change makes a new version. A quarantined short link cannot change: the answer is `409` with the type `link-quarantined`. When another request changes the short link at the same time, the answer is `409` with the type `write-conflict`. This request then changed nothing, and you can send it again with a new `Idempotency-Key`.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "UpdateLink",
         "parameters": [
           {
@@ -515,7 +515,7 @@
           "Links"
         ],
         "summary": "Switches a short link off.",
-        "description": "The short link answers `404`, and it keeps its slug and its versions. To switch it on again, send `is_active: true` in a `PATCH`. A quarantined short link cannot be archived: the answer is `409` with the type `link-quarantined`.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "The short link answers `404`, and it keeps its slug and its versions. To switch it on again, send `is_active: true` in a `PATCH`. A quarantined short link cannot be archived: the answer is `409` with the type `link-quarantined`. When another request changes the short link at the same time, the answer is `409` with the type `write-conflict`. This request then changed nothing, and you can send it again with a new `Idempotency-Key`.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "ArchiveLink",
         "parameters": [
           {
