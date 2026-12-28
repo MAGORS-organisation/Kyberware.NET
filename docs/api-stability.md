@@ -15,12 +15,15 @@
 | Problem types (`https://kyberware.net/problems/*`) and their extension members | [OpenAPI document](../src/Kyberware.Control/openapi/kyberware-control.json) |
 | Webhooks: the event types, the payloads, and the headers `Kyberware-Signature`, `Kyberware-Alg`, and `Kyberware-Event` | [JSON schemas](../tests/Kyberware.ContractTests/Contracts) |
 | Public routes of the edge node: `/{slug}`, `/{slug}/qr`, and the association files, with the query parameters below | [docs/arch.md](arch.md) |
-| Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
+| Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys below `Kyberware` and `ConnectionStrings` in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
 | Public classes and functions of the SDKs | The guides of the [Web SDK](../sdk/web/README.md), the [Android SDK](../sdk/android/README.md), and the [iOS SDK](../sdk/ios/README.md) |
 
-The folder [Contracts/released](../tests/Kyberware.ContractTests/Contracts/released) has these interfaces for programs, for
-example the statuses of the edge node in `edge.json`, and each setting with its default in `settings.json`. In the Git tag of
-a release, it has the interfaces of this release. A test compares each later version with it.
+The folder [Contracts/released](../tests/Kyberware.ContractTests/Contracts/released) has these interfaces for programs, but not
+the SDKs. For example, `edge.json` has the statuses of the edge node, and `settings.json` has each setting with its default and
+its permitted values. In the Git tag of a release, the folder has the interfaces of this release. A test compares each later
+version with it. For the SDKs, three programs use each public name: [consumer](../sdk/web/consumer) of the Web SDK,
+[consumer](../sdk/android/consumer) of the Android SDK, and [Consumer](../sdk/ios/Consumer) of the iOS SDK. When a name is gone
+or has a different form, their build stops.
 
 Each answer of `/api/v1/*` has the header `Kyberware-Api-Version`. Its value is the major version of the management API.
 
@@ -44,7 +47,7 @@ These parts can change in each release:
 - the database schema;
 - a configuration key that is not in these files;
 - the log messages and the HTML of the interstitial;
-- a header that the OpenAPI document does not have;
+- a header of an answer that neither the OpenAPI document nor this document names;
 - the text in `detail` of a step in the `trace` of a simulation. Use `reason`;
 - the commands, the options, the environment variables, and the output of the CLI client. `CHANGELOG.md` names each change.
   In a script, use `--output json` and the [exit codes](cli.md#exit-codes);
@@ -63,19 +66,21 @@ These changes do not break a client or an installation, and each release can hav
   schemas have the known values of an answer as `examples`, and not as `enum`;
 - a new configuration key, if its default keeps the behavior;
 - a different default of a configuration key. `CHANGELOG.md` names it;
-- a further version of the signature of a webhook, and a further kind of key (see below).
+- a check that permits more than before, for example a longer text in a request;
+- a further part of the signature of a webhook, and a further kind of key (see below).
 
-**Signature of a webhook:** a later release can add a further version to the header `Kyberware-Signature`, next to `v1` and
-`v2`, a further name to the header `Kyberware-Alg`, and a key with another `kty`, `alg`, or `crv` to
-`/.well-known/jwks.json`. A receiver ignores each version and each key that it does not know, and it checks the signature
-with the ones that it knows. `v1` and `v2` keep their meaning. To find the algorithm of `v2`, use the `alg` of the key that
-`kid` names, and not `Kyberware-Alg`. The header `Kyberware-Signature` can have up to 8,192 characters.
+**Signature of a webhook:** a later release can add a further part to the header `Kyberware-Signature`, for example a version
+next to `v1` and `v2`, or an identifier of its key. It can add a further name to the header `Kyberware-Alg`, and a key with
+another `kty`, `alg`, or `crv` to `/.well-known/jwks.json`. A receiver ignores each part and each key that it does not know, and
+it checks the signature with the ones that it knows. `t`, `v1`, `v2`, and `kid` keep their meaning: `kid` names the key of `v2`.
+To find the algorithm of `v2`, use the `alg` of this key, and not `Kyberware-Alg`. The header `Kyberware-Signature` can have up to
+8,192 characters.
 
 These changes break a client. Only a new major version can have them:
 
 - a route, a parameter, a member, a value, a problem type, or a configuration key that is removed or gets a new name;
 - a new type, unit, or meaning, or a different default of a parameter or of a member of a request;
-- a new required member, or a stricter check;
+- a new required member or configuration key, or a stricter check;
 - a member that was always in an answer and can be absent now;
 - a different status code or problem type for the same cause.
 

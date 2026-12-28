@@ -195,7 +195,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   your program. The document has more facts now, so the types of the client can be different.
 
 - **Webhooks:** if your endpoint checks the payload with our JSON schemas, load the new schemas. The old ones refuse a new
-  member, and a later release can add one.
+  member, and a later release can add one. Also make sure that your endpoint ignores a part of `Kyberware-Signature` and a key
+  of `/.well-known/jwks.json` that it does not know. A later release can add them. See
+  [Webhook Signing Keys](README.md#webhook-signing-keys).
 
 - **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
   services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
@@ -313,7 +315,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Management API, bulk import:** the answer to a repeated import has the header `Idempotency-Replayed: true`. When the
   first import still runs, the `409` has the `reason` `in_progress`.
 - **CLI client (`kyberware`):** `apps get` shows the Play signing fingerprints, and `domains get` shows the default Open
-  Graph values.
+  Graph values. `apps edit --play-signing-fingerprints` saves nothing when the application already has these values.
+  `keys create` always shows the scopes of the new key. Before, it did not know them with `--json`, or when it could not read
+  the list of the keys.
 
 - **Control plane (`kyberware-control`), deprecated routes:** when a later version replaces a route, the old route works until
   the next major version. Each of its answers has the headers `Deprecation` and `Link`, and the log event 5907 names each
@@ -465,8 +469,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - A CLI client that is too old for the server ends with exit code `5`. A server that is too old for the CLI
     client, or that does not have the operation, gives exit code `1`.
   - The form of the output with `--json` changes only for `links test`, `links versions`, `stats breakdown`, and
-    `stats summary` (see below). Two values change: `og` of a template is `{}` when it has no Open Graph values, and
-    `target_url` is absent for a short link that has its target only in its rules.
+    `stats summary` (see below). Three values change: `og` of a template is `{}` when it has no Open Graph values,
+    `target_url` is absent for a short link that has its target only in its rules, and the platforms and channels of
+    the rules are as the OpenAPI document writes them, for example `ios`, and not `iOS`.
+  - With `--json` and `--output yaml`, the commands of `apps` also have `play_signing_fingerprints`, the ones of
+    `domains` have `default_og`, and `keys create` has `scopes`.
 
 - **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
   SDKs. Before, such a time in a body was in the time zone of the control plane. The containers have the time zone UTC.
