@@ -920,8 +920,8 @@ kyberware links rules move autumn android-sk-cz --position 1
   with exit code 5, and its message names the file that has your text.
 - The output of `kyberware links rules show <link> --output yaml` is a correct file for `--file`. `--file -` reads
   standard input.
-- `unknown condition` in the output is a condition that this CLI client does not know. A server that does not know it
-  either does not apply the rule, except if the rule blocks. `kyberware links test <link>` shows the result.
+- `unknown condition` in the output is a condition that this CLI client does not know. If the server does not know it
+  too, it does not apply the rule, except if the rule blocks. `kyberware links test <link>` shows the result.
 
 ### `links templates`
 
@@ -940,7 +940,7 @@ kyberware links templates create --name "Winter sale" --target-url https://shop.
 kyberware links create --template "Winter sale" --slug winter
 ```
 
-- A new short link gets each value that you do not give from its template. A later change of the template does not
+- If you do not give a value, the new short link gets it from its template. A later change of the template does not
   change the short link.
 - If the default rule of a template goes to the target URL of the template, a new short link uses its own target URL
   there. A new target URL of the template also changes this rule.
