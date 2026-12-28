@@ -41,10 +41,10 @@ The endpoint must start with `https://`. Only `localhost` permits `http://`.
 
 1. Find the Team ID of your Apple developer account. It has 10 letters and digits (developer.apple.com › Membership).
 2. Register the app: `kyberware apps add ios <bundle-id> --team-id <team-id> --store-id <id> --domain <host>`. `<id>` is
-   the App Store ID, and `<host>` is your custom domain.
+   the App Store ID (App Store Connect › App Information › Apple ID), and `<host>` is your custom domain.
 3. Create an SDK key: `kyberware apps sdk-keys create ios:<bundle-id>`. Kyberware shows the key only one time.
 4. If you need deferred deep links, run `kyberware workspace edit --consent-mode full`. This command needs the role
-   `owner`, and it changes the consent mode for all apps of the tenant.
+   `owner`, and it changes the consent mode of the whole tenant.
 5. **Verification:** Run `kyberware domains verify <host>`. The check `Apple file` must say that the association file is
    present. With this file (`/.well-known/apple-app-site-association`), your domain permits your app to open its links.
 
@@ -134,7 +134,7 @@ When the app is on the device, iOS opens it directly with the short link. Kyberw
 report this. The address of a short link does not name a screen. Thus your app asks the control plane for the path of
 the screen with `resolveLink(_:)`. This works in each consent mode, also without a consent of the user.
 
-1. In Xcode, open **Signing & Capabilities** of your app target, and add the capability **Associated Domains**.
+1. Add the capability **Associated Domains** to your app target (Xcode › Signing & Capabilities).
 2. Add the entry `applinks:go.example.com` with your custom domain. `linkHosts` in the configuration must have the same
    hosts.
 
@@ -204,19 +204,20 @@ In each other case, your app starts as usual.
    }
    ```
 
-2. Call the function without a code at the first start, and again when the user gives the attribution consent.
-3. After the consent, show a text field for the claim code. Call the function with the text of this field.
-4. If your app must act only one time on a match, also store a note of your own. The [sample app](Sample) shows this.
-5. **Verification:** Do the [test of a deferred deep link](#test-a-deferred-deep-link).
+2. Call the function without a code at the first start. The control plane then counts the installation.
+3. Call it again when the user gives the attribution consent.
+4. After the consent, show a text field for the claim code. Call the function with the text of this field.
+5. If your app must act only one time on a match, also store a note of your own. The [sample app](Sample) shows this.
+6. **Verification:** Do the [test of a deferred deep link](#test-a-deferred-deep-link).
 
 The SDK stores the answer, and each later `resolve()` gives it again. Without the check of `deferredLink`, your app
-opens the same screen at each start. The note of step 4 is for a different case: the user withdraws the attribution
+opens the same screen at each start. The note of step 5 is for a different case: the user withdraws the attribution
 consent and agrees again. `resolve()` then gives the match one more time, and `deferredLink` is `nil` before it. Do not
 use the note alone: after an update from an older SDK, the match is on the device, but there is no note.
 
 The control plane keeps only the first match of an installation. If a short link opened the installed app before, this
-match can have the type `directOpen`. Your app opened its screen then ([Deep Links](#deep-links)), so the example ignores
-it.
+match can have the type `directOpen`. Your app opened its screen then ([Deep Links](#deep-links)), so the example
+ignores it.
 
 For a text that is not a claim code, `resolve(claimCode:)` throws `claimCodeMalformed` and sends nothing. For a code
 that is not valid, it throws `claimCodeRejected`. If `canReissue` is `true`, the user can open the short link again for
@@ -228,8 +229,8 @@ There are more methods for a match:
   [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the account from your
   server. Never use an e-mail address or a user ID.
 - **Probabilistic match:** the control plane compares the network, the version of the system, and the language with the
-  clicks of the last hour. This is a guess, so `isDeterministic` is `false`. The method is off by default, and the
-  administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
+  clicks of the last hour (default). This is a guess, so `isDeterministic` is `false`. The method is off by default, and
+  the administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
   `Kyberware:Attribution:Strategies`, and the value `prefix` for `Kyberware:Privacy:IpStorage`. With
   `[.claimCode, .login, .probabilistic]` in `deferredStrategies`, the SDK sends the language, the screen size, the UTC
   offset, and the device model. The control plane compares only the language of them.
@@ -256,8 +257,8 @@ The SDK sends the first two events itself. Your app sends the others:
   consent for your events.
 - **Delivery:** the SDK sends the events some seconds later. Without a network, it keeps up to 200 events for up to 30
   days.
-- **Limit:** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the other
-  events later.
+- **Limit (default):** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the
+  other events later.
 
 ## Consent and Privacy
 
@@ -281,6 +282,9 @@ all SDKs, and what the control plane stores.
    anymore.
 5. **Verification:** Do the [test of a withdrawal](#test-the-events-and-a-withdrawal).
 
+A withdrawal deletes nothing in the control plane. To delete the data there too,
+[erase the data of the installation](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
+
 ### What the SDK Stores and Sends
 
 The SDK keeps the installation ID in the Keychain, and the other data in files of the app. A backup does not bring this
@@ -292,7 +296,7 @@ data to a different device.
 | Consent decision | After `setConsent(_:)` |
 | Answer of `resolve()` | After `resolve()`. Without the attribution consent, it never has a match. |
 | Events | Until the SDK sends them |
-| Two notes without an identifier | After the first start, and after the event `first_open` |
+| Notes without an identifier, for example that the SDK sent `first_open` | From the first start on |
 
 When the user deletes the app, iOS keeps the entry in the Keychain. After a new installation of the app, the SDK
 replaces it with a new installation ID.
@@ -317,12 +321,12 @@ Do these steps only if you need a consent for the installation ID or for `link_o
 1. Call `Kyberware.configure(_:)` only after the user agrees. Until then, the SDK stores nothing and sends nothing.
 2. Keep the URL that started the app, and give it to the SDK after `configure(_:)`, as in [Deep Links](#deep-links). The
    SDK then reports the short link and finds its screen.
+3. When the user withdraws this consent, send `installId` to your server for the
+   [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
 
    > **WARNING — Lost Installation ID:** Step 4 deletes the installation ID. Without the ID, nobody can erase the data
    > of this installation in the control plane. Do step 3 first.
 
-3. When the user withdraws this consent, send `installId` to your server for the
-   [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
 4. Call `Kyberware.deleteLocalData()`. It stops the SDK and deletes all data of the SDK on the device. If you set a
    `storageNamespace`, give it to this call.
 5. **Verification:** Read `Kyberware.isConfigured`. It must be `false`.
@@ -342,23 +346,25 @@ Use the bundle ID of your app, and a path that your app permits.
 
 ### Test a Deep Link
 
-1. In **Associated Domains**, change the entry to `applinks:go.example.com?mode=developer`. iOS then reads the
+1. Change the entry in **Associated Domains** to `applinks:go.example.com?mode=developer`. iOS then reads the
    association file directly from your domain. In the normal mode, it uses the content delivery network of Apple.
-2. On the device, open **Settings › Developer**, and turn on **Associated Domains Development**.
+2. Turn on **Associated Domains Development** on the device (Settings › Developer).
 3. Start the app from Xcode.
 4. Paste the short link into the Notes app, and tap it. The app must open the correct screen. Safari never opens an app
    from an address that you type.
-5. Before a release, remove `?mode=developer`.
-6. **Verification:** Read the console of Xcode. It must have a line with `link_open:` and the short link.
+5. **Verification:** Read the console of Xcode. It must have a line with `link_open:` and the short link.
+
+Before a release, remove `?mode=developer` from the entry.
 
 ### Test a Deferred Deep Link
 
 1. Remove the app from the device.
 2. Tap the short link in the Notes app. Safari must open the interstitial.
 3. Tap `Allow attribution for this link`, in the language of the browser. The page must show a claim code.
-4. Start the app from Xcode, and give the attribution consent.
-5. Type the claim code into the app. The app must open the correct screen.
-6. **Verification:** Run `kyberware stats quality --last 1h`. The table `By method` must have your installation.
+4. Start the app from Xcode.
+5. Give the attribution consent in the app.
+6. Type the claim code into the app. The app must open the correct screen.
+7. **Verification:** Run `kyberware stats quality --last 1h`. The table `By method` must have the method `claim code`.
 
 ### Test the Events and a Withdrawal
 
@@ -383,7 +389,7 @@ Use the bundle ID of your app, and a path that your app permits.
 | `installIdUnavailable` | The SDK cannot use the Keychain, for example before the first unlock of the device. | Call `configure(_:)` again after the unlock. |
 | HTTP `401` | The SDK key is wrong or revoked. | Run `kyberware apps sdk-keys list ios:<bundle-id>`. |
 | HTTP `404` for each request | The endpoint is not the host of the control plane. | Correct the endpoint. |
-| HTTP `429` | The installation or its network sent too many requests. One installation can send 5 requests to `/v1/resolve` in one hour. | Wait for up to one hour. For a test, `Kyberware.deleteLocalData()` makes a new installation. |
+| HTTP `429` | The installation or its network sent too many requests. By default, one installation can send 5 requests to `/v1/resolve` in one hour. | Wait for up to one hour. For a test, remove the app and install it again. It is then a new installation. |
 | `invalidConfiguration` at the start | A value of the configuration is not valid. | Read the message. It names the value. |
 
 ## Update the SDK
@@ -396,7 +402,7 @@ Use the bundle ID of your app, and a path that your app permits.
 
 1. Release a version of your app that calls `Kyberware.deleteLocalData()` at its start, and not `configure(_:)`. It
    deletes the data of the SDK on the devices of your users.
-2. In a later version, remove the calls, the package, and the entry in **Associated Domains**.
+2. Remove the calls, the package, and the entry in **Associated Domains** in a later version.
 
    > **WARNING — Old App Versions:** After step 3, each version of your app with this SDK key gets HTTP `401`, and it
    > opens no screen from a short link. You cannot undo this. Wait until your users have the new version.
@@ -408,7 +414,8 @@ Use the bundle ID of your app, and a path that your app permits.
 
 4. If you do not need the app in Kyberware anymore, run `kyberware apps remove <app>`. The control plane keeps the
    events until their retention time ends, 30 days by default.
-5. **Verification:** Run `kyberware apps list`. The list must not have the app.
+5. **Verification:** Run `kyberware apps list`. The list must not have the app. If you did not do step 4, run
+   `kyberware apps sdk-keys list <app>`. The list must show the key as `revoked`.
 
 ## Develop the SDK
 

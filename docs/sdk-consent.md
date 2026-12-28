@@ -65,7 +65,8 @@ An app can switch rule 7 off: `requireAnalyticsConsentForEvents(false)` in the A
 The Android SDK and the iOS SDK send the event `first_open` one time for each installation. If a withdrawal deletes this
 event, the SDK does not send it later. In these cases, the SDK can send it a second time:
 
-- The SDK could not store that it sent the event, for example because the storage of the device was full.
+- The SDK could not store that it sent the event, for example because the storage of the device was full or the process
+  ended.
 - An iOS app calls `configure(_:)` again while the first request runs.
 
 ## 4. Differences Between the SDKs
@@ -113,20 +114,20 @@ SDK key in an app or a page. Your server erases the data.
    > **CAUTION — Lost Installation ID:** Step 3 deletes the installation ID on the device. Without the ID, nobody can
    > find the data in the control plane. Do step 2 first.
 
-3. In an app, call `deleteLocalData()`. In a page, withdraw both consents. If you do not do this, the SDK sends the
-   installation ID again, and the control plane stores it again.
+3. Delete the data on the device. In an app, call `deleteLocalData()`. In a page, withdraw both consents. If you do not
+   do this, the SDK sends the installation ID again, and the control plane stores it again.
 
    > **WARNING — Irreversible Data Loss:** Step 4 deletes the installation, its matches, and its events. You cannot get
-   > them back. Compare the installation ID with the request of the user first.
+   > them back. First make sure that the installation ID belongs to this user.
 
-4. On your server, call `DELETE /api/v1/privacy/installs/{install_id}` with the API key. The CLI client has the command
-   [`privacy erase`](cli.md#privacy) for this.
+4. Send `DELETE /api/v1/privacy/installs/{install_id}` from your server to the control plane, with the API key. The CLI
+   client has the command [`privacy erase`](cli.md#privacy) for this.
 5. **Verification:** Send the same request again. `erased_installs`, `erased_attributions`, and `erased_sdk_events` in
    the answer must be `0`.
 
-The erasure does not delete click events, claim codes, and login hints, because they have no installation ID. The control
-plane deletes them when their retention time ends. The erasure also does not reach copies outside PostgreSQL, for example
-in your webhook endpoints. [`privacy`](cli.md#privacy) has the details.
+The erasure does not delete click events, claim codes, and login hints, because they have no installation ID. The
+control plane deletes them when their retention time ends. The erasure also does not reach copies outside PostgreSQL,
+for example in your webhook endpoints. [`privacy`](cli.md#privacy) has the details.
 
 ## 6. Older SDKs
 

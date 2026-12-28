@@ -48,7 +48,7 @@ your computer in the emulator. For `http://`, your app also needs a network secu
    custom domain. For builds from your computer, repeat `--fingerprint` with the fingerprint of their certificate.
 3. Create an SDK key: `kyberware apps sdk-keys create android:<package>`. Kyberware shows the key only one time.
 4. If you need deferred deep links, run `kyberware workspace edit --consent-mode full`. This command needs the role
-   `owner`, and it changes the consent mode for all apps of the tenant.
+   `owner`, and it changes the consent mode of the whole tenant.
 5. **Verification:** Run `kyberware domains verify <host>`. The check `Android file` must say that the association file
    is present. With this file (`/.well-known/assetlinks.json`), your domain permits your app to open its links.
 
@@ -101,11 +101,12 @@ repository. The archive also has the sources and the documentation.
    dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-a3") }
    ```
 
-   > **CAUTION — Changed Line Ends:** Git for Windows changes the line ends of two files in this folder. A build that
-   > verifies its dependencies then stops. Do step 6 before step 8.
-
 6. Add the line `libs/kyberware/** -text` at the end of `.gitattributes`.
 7. If your `.gitignore` has the line `*.aar` or `*.jar`, add the line `!libs/kyberware/**` below it.
+
+   > **CAUTION — Changed Line Ends:** Without the line of step 6, Git for Windows changes the line ends of two files in
+   > this folder. A build that verifies its dependencies then stops. Do step 6 before step 8.
+
 8. Add the folder to your version control. Each computer that builds your app needs it.
 9. **Verification:** Build your app. The build must end without an error.
 
@@ -252,19 +253,19 @@ and agrees again. `resolve()` then gives the match one more time, and `cachedLin
 note alone: after an update from an older SDK, the match is on the device, but there is no note.
 
 The control plane keeps only the first match of an installation. If a short link opened the installed app before, this
-match can have the type `DIRECT_OPEN`. Your app opened its screen then ([Deep Links](#deep-links)), so the example ignores
-it.
+match can have the type `DIRECT_OPEN`. Your app opened its screen then ([Deep Links](#deep-links)), so the example
+ignores it.
 
 There are more methods for a match:
 
 - **Login:** when the user signs in, call `Kyberware.resolve(ResolveOptions.loginKey(key))`. This finds the click when
   your website recorded a [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the
   account from your server. Never use an e-mail address or a user ID.
-- **Claim code:** a page of your own can show a claim code. When the user types it into the app, call
-  `Kyberware.resolve(ResolveOptions.claimCode(code))`.
+- **Claim code:** a page of your own can show a claim code. Your server gets the code with `POST /api/v1/claim-codes`.
+  When the user types it into the app, call `Kyberware.resolve(ResolveOptions.claimCode(code))`.
 - **Probabilistic match:** the control plane compares the network, the version of the system, and the language with the
-  clicks of the last hour. This is a guess, so `isDeterministic` is `false`. The method is off by default, and the
-  administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
+  clicks of the last hour (default). This is a guess, so `isDeterministic` is `false`. The method is off by default, and
+  the administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
   `Kyberware:Attribution:Strategies`, and the value `prefix` for `Kyberware:Privacy:IpStorage`. With
   `probabilisticSignals(true)`, the SDK sends the language, the screen size, the UTC offset, and the device model. The
   control plane compares only the language of them.
@@ -289,8 +290,8 @@ The SDK sends the first two events itself. Your app sends the others:
   the consent for your events.
 - **Delivery:** the SDK sends the events some seconds later. Without a network, it keeps up to 500 events for up to 30
   days.
-- **Limit:** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the other
-  events later.
+- **Limit (default):** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the
+  other events later.
 - **Wrong values:** `KyberwareEvent` throws an `IllegalArgumentException`, for example for an empty name.
 
 ## Consent and Privacy
@@ -315,6 +316,9 @@ all SDKs, and what the control plane stores.
    anymore.
 5. **Verification:** Do the [test of a withdrawal](#test-the-events-and-a-withdrawal).
 
+A withdrawal deletes nothing in the control plane. To delete the data there too,
+[erase the data of the installation](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
+
 ### What the SDK Stores and Sends
 
 The SDK keeps this data in the private storage of the app:
@@ -326,7 +330,9 @@ The SDK keeps this data in the private storage of the app:
 | Answer of `resolve()` | After `resolve()`. Without the attribution consent, it never has a match. |
 | Install referrer | After `resolve()` with the attribution consent |
 | Events | Until the SDK sends them |
-| Two notes without an identifier | After the first start, and after the event `first_open` |
+| Notes without an identifier, for example that the SDK sent `first_open` | From the first start on |
+
+A backup of the app can have this data. After a restore, the SDK deletes it and makes a new installation ID.
 
 The SDK sends this data to the control plane:
 
@@ -346,12 +352,12 @@ Do these steps only if you need a consent for the installation ID or for `link_o
 1. Call `Kyberware.initialize()` only after the user agrees. Until then, the SDK stores nothing and sends nothing.
 2. After `initialize()`, give the intent that started the app to the SDK, as in [Deep Links](#deep-links). The SDK then
    reports the short link and finds its screen.
+3. When the user withdraws this consent, send `Kyberware.installId` to your server for the
+   [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
 
    > **WARNING — Lost Installation ID:** Step 4 deletes the installation ID. Without the ID, nobody can erase the data
    > of this installation in the control plane. Do step 3 first.
 
-3. When the user withdraws this consent, send `Kyberware.installId` to your server for the
-   [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
 4. Call `Kyberware.deleteLocalData(context)`. It stops the SDK and deletes all data of the SDK on the device.
 5. **Verification:** Read `Kyberware.isInitialized`. It must be `false`.
 
@@ -395,8 +401,10 @@ there.
 2. Open the short link in the browser of the device. The interstitial must open.
 3. Tap `Allow attribution for this link`, in the language of the browser. The page then continues to Google Play.
 4. Install the app from Google Play.
-5. Start the app, and give the attribution consent. The app must open the correct screen.
-6. **Verification:** Run `kyberware stats quality --last 1h`. The table `By method` must have your installation.
+5. Start the app.
+6. Give the attribution consent in the app. The app must open the correct screen.
+7. **Verification:** Run `kyberware stats quality --last 1h`. The table `By method` must have the method
+   `install referrer`.
 
 ### Test the Events and a Withdrawal
 
@@ -420,7 +428,7 @@ The log has the tag `Kyberware`.
 | `resolve()` gives no match. | One of the conditions in [Deferred Deep Links](#deferred-deep-links) is not true. Or the click is older than 30 days, it already has a match with a different installation, or the browser refuses each consent (`Sec-GPC: 1`). | Do the [test of a deferred deep link](#test-a-deferred-deep-link) with a new click. |
 | HTTP `401` | The SDK key is wrong or revoked. | Run `kyberware apps sdk-keys list android:<package>`. |
 | HTTP `404` for each request | The endpoint is not the host of the control plane. | Correct the endpoint. |
-| HTTP `429` | The installation or its network sent too many requests. One installation can send 5 requests to `/v1/resolve` in one hour. | Wait for up to one hour. For a test, `Kyberware.deleteLocalData(context)` makes a new installation. |
+| HTTP `429` | The installation or its network sent too many requests. By default, one installation can send 5 requests to `/v1/resolve` in one hour. | Wait for up to one hour. For a test, delete the data of the app in the settings of the device. The next start is a new installation. |
 | `KyberwareException.Configuration` at the start | A value of the configuration is not valid. | Read the message. It names the value. |
 
 ## Update the SDK
@@ -434,7 +442,7 @@ The log has the tag `Kyberware`.
 
 1. Release a version of your app that calls `Kyberware.deleteLocalData(context)` at its start, and not `initialize()`.
    It deletes the data of the SDK on the devices of your users.
-2. In a later version, remove the calls, the library, the folder `libs/kyberware`, and the `intent-filter`.
+2. Remove the calls, the library, the folder `libs/kyberware`, and the `intent-filter` in a later version.
 
    > **WARNING — Old App Versions:** After step 3, each version of your app with this SDK key gets HTTP `401`, and it
    > opens no screen from a short link. You cannot undo this. Wait until your users have the new version.
@@ -446,7 +454,8 @@ The log has the tag `Kyberware`.
 
 4. If you do not need the app in Kyberware anymore, run `kyberware apps remove <app>`. The control plane keeps the
    events until their retention time ends, 30 days by default.
-5. **Verification:** Run `kyberware apps list`. The list must not have the app.
+5. **Verification:** Run `kyberware apps list`. The list must not have the app. If you did not do step 4, run
+   `kyberware apps sdk-keys list <app>`. The list must show the key as `revoked`.
 
 ## Develop the SDK
 
