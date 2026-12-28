@@ -680,6 +680,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - **Metric `kyberware_attribution_rejected_total`:** with the label `outcome="network_rate_limited"`, it also counts
     each call of `/v1/resolve`, `/v1/resolve-link`, and `/v1/events` that the limit of its network refused. The old
     manual named only the batches of events without a `direct_open` attribution.
+  - **IP addresses:** Kyberware never writes an IP address to the database, whatever value `KYBERWARE_IP_STORAGE` has.
+    But the country and the region of a click also come from the address, and this setting does not remove them. If you
+    use a GeoIP database, compare your privacy notice with this. The old manual did not say it. The behavior did not
+    change.
 
 ### Deprecated
 
