@@ -712,13 +712,16 @@ Do this procedure for each CSV file. For steps 1 to 5 alone, an API key with the
 3. Release this version of your app. A version with only the Firebase SDK cannot read the new short links.
 4. Wait until your users have the new version, but not longer than January 10, 2027.
 5. Configure your reverse proxy for the custom domain ([README.md](../README.md#known-limitations), "Single-Domain
-   TLS/Ingress"). The domain also needs a certificate there. Without a custom domain, omit steps 5 and 6.
+   TLS/Ingress"). Without a custom domain, omit steps 5 to 7.
 
    > **WARNING — Links Offline:** After step 6, Firebase does not answer on the custom domain anymore. Do step 6 only
    > after you imported all files of this domain, and only if the reverse proxy serves the domain.
 6. Point the DNS record of the custom domain to Kyberware.
-7. Replace each `page.link` address with the new address from the report, for example on web pages and in QR codes.
-8. **Verification:** Run `kyberware domains verify <domain>`. Each check must pass. Then open some short links on a
+7. Restart the reverse proxy, if it gets its certificates automatically, for example Caddy with
+   `docker compose restart caddy`. Caddy can get the certificate only after step 6. Without a restart, it can wait for
+   up to one day before it tries again.
+8. Replace each `page.link` address with the new address from the report, for example on web pages and in QR codes.
+9. **Verification:** Run `kyberware domains verify <domain>`. Each check must pass. Then open some short links on a
    phone with the app, and on a phone without it. Each short link must open the correct content.
 
 ### Special Cases of the Import
@@ -1115,7 +1118,7 @@ kyberware webhooks deliveries replay-dead --limit 100
 ```
 
 - **Events:** `attribution.created`, `link.created`, `link.updated`, `link.quarantined`, `link.released`,
-  `domain.verification_failed`, and `webhook.test`. Only `kyberware webhooks test` sends `webhook.test`.
+  `domain.verification_failed`, and `webhook.test`. Only `kyberware webhooks test <webhook>` sends `webhook.test`.
 - **`link.created` and `link.updated`:** they have `link_id`, `domain_id`, `slug`, and `version`. The server sends them
   when you create, import, change, or archive a short link.
 - **Status of a delivery:** `waiting`, `retrying`, `given-up`, or `delivered`. The value `failed` selects `retrying` and
