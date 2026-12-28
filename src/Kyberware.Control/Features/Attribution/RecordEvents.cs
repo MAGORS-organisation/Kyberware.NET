@@ -435,14 +435,14 @@ public sealed partial class RecordEvents
                 claimCode: null,
                 WebhookEvents.AttributionCreated,
                 now,
-                created => BuildAttributionPayloadJson(created, install, caller),
+                created => WebhookEvents.Render(created, install.InstallId, caller.AppId),
                 cancellationToken)
             : await _store.TryUpgradeNoneAttributionAtomicAsync(
                 record,
                 claimCode: null,
                 WebhookEvents.AttributionCreated,
                 now,
-                upgraded => BuildAttributionPayloadJson(upgraded, install, caller),
+                upgraded => WebhookEvents.Render(upgraded, install.InstallId, caller.AppId),
                 cancellationToken);
 
         AttributionWriteResult write = commit.Write;
@@ -460,35 +460,6 @@ public sealed partial class RecordEvents
         LogDirectOpen(_logger, caller.TenantId, linkId);
 
         return true;
-    }
-
-    private static string BuildAttributionPayloadJson(
-        AttributionRecord record,
-        Install install,
-        SdkCaller caller)
-    {
-        Dictionary<string, string> data = new(StringComparer.Ordinal)
-        {
-            ["install_id"] = install.InstallId,
-            ["app_id"] = caller.AppId.ToString(),
-            ["match_type"] = record.MatchType,
-            ["confidence"] = record.Confidence.ToString("0.00", CultureInfo.InvariantCulture),
-        };
-
-        if (record.LinkId is { } linkId)
-        {
-            data["link_id"] = linkId.ToString(CultureInfo.InvariantCulture);
-        }
-
-        WebhookPayload payload = new()
-        {
-            Event = WebhookEvents.AttributionCreated,
-            Id = record.Id.ToString(),
-            OccurredAt = record.MatchedAt,
-            Data = new ReadOnlyDictionary<string, string>(data),
-        };
-
-        return JsonSerializer.Serialize(payload, AttributionJsonContext.Default.WebhookPayload);
     }
 
     /// <summary>

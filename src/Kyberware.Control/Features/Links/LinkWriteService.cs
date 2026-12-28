@@ -344,7 +344,7 @@ public sealed class LinkWriteService
                 token => _links.AddAsync(
                     link,
                     caller.ActorId,
-                    stored => Announce(WebhookEventTypes.LinkCreated, stored),
+                    stored => Announce(WebhookEventTypes.LinkCreated, stored, _timeProvider.GetUtcNow()),
                     token),
                 stored => AdministrativeAudit.Entry(
                     caller,
@@ -565,7 +565,7 @@ public sealed class LinkWriteService
                         link,
                         caller.ActorId,
                         request.ChangeNote,
-                        stored => Announce(WebhookEventTypes.LinkUpdated, stored),
+                        stored => Announce(WebhookEventTypes.LinkUpdated, stored, _timeProvider.GetUtcNow()),
                         token);
                 },
                 _ => describe(link),
@@ -601,16 +601,15 @@ public sealed class LinkWriteService
     /// <see cref="WebhookEventTypes.LinkCreated"/> or <see cref="WebhookEventTypes.LinkUpdated"/>.
     /// </param>
     /// <param name="link">The link as it is being stored: slug normalized, version bumped.</param>
+    /// <param name="now">When it is stored.</param>
     /// <returns>The event, which the repository writes to the outbox in the transaction of the write.</returns>
     /// <remarks>
     /// Identifiers only, never the target or the rules: the event says which link changed, and the
     /// receiver reads the link through the API with credentials that entitle it to the content. The
     /// version lets a receiver that sees two events out of order keep the later one.
     /// </remarks>
-    private OutboxEvent Announce(string eventType, Link link)
+    internal static OutboxEvent Announce(string eventType, Link link, DateTimeOffset now)
     {
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-
         Dictionary<string, string> data = new(StringComparer.Ordinal)
         {
             ["link_id"] = link.Id.ToString(CultureInfo.InvariantCulture),

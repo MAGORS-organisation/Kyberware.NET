@@ -1,8 +1,10 @@
-using System.Collections.ObjectModel;
-
+using Kyberware.Control.Features.Abuse;
+using Kyberware.Control.Features.Attribution;
+using Kyberware.Control.Features.Links;
 using Kyberware.Control.Features.Webhooks;
 using Kyberware.Control.Infrastructure.OpenApi;
 using Kyberware.Control.Workers;
+using Kyberware.Domain.Attribution;
 using Kyberware.Domain.Entities;
 using Kyberware.Persistence.Repositories;
 
@@ -20,12 +22,9 @@ namespace Kyberware.ContractTests.Webhooks;
 /// contract in the product and the one least likely to be noticed when it moves.
 /// </para>
 /// <para>
-/// The sample is produced through <see cref="WebhookEventTypes.Render"/> — the same call the outbox
-/// makes — rather than hand written, so the envelope's member names, its casing, the timestamp format
-/// and the identifier format are the product's own output and not a transcription of it. The
-/// <c>data</c> maps are transcribed from the emitters (LinkWriteService, LinkQuarantineService,
-/// ResolveInstall, RecordEvents, SendTestWebhook) and are the part a reviewer should check when an
-/// emitter changes. The integration tests compare each stored payload with its schema.
+/// Each sample comes from the code that sends the event, and it has each member that this code can write. So a member that the
+/// code does not write anymore fails here, also an optional one: no receiver would notice before it needs the member. The
+/// integration tests compare each stored payload with its schema.
 /// </para>
 /// </remarks>
 public sealed class WebhookPayloadContractTests
@@ -34,97 +33,70 @@ public sealed class WebhookPayloadContractTests
 
     private static readonly Guid DeliveryId = new("0192f4f0-1c1a-7c3d-9b2e-4d5a6f7b8c9d");
 
-    /// <summary>The event types with the payload that their emitter builds. The event of a failed check has a test of its own.</summary>
-    public static TheoryData<string, Dictionary<string, string>> Samples()
+    private static readonly Link Link = new() { Id = 7286414500000000001, DomainId = DeliveryId, Slug = "summer-sale", Version = 2 };
+
+    /// <summary>The payload of each event type with all its members.</summary>
+    public static TheoryData<string, string> Payloads() => new()
     {
-        TheoryData<string, Dictionary<string, string>> data = new();
-
-        // ResolveInstall / RecordEvents BuildAttributionPayloadJson, written by the attribution store.
-        data.Add(WebhookEventTypes.AttributionCreated, new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["install_id"] = "9f2c1b64-0c3f-4a8e-9c2d-8f4c1f0a77b1",
-            ["app_id"] = "3b81d47e-6c25-4f19-8a30-5d7c9e2b4f16",
-            ["match_type"] = "install_referrer",
-            ["confidence"] = "1.00",
-            ["click_id"] = "aB3xK9pQ",
-            ["link_id"] = "7286414500000000001",
-        });
-
-        // LinkWriteService.Announce.
-        data.Add(WebhookEventTypes.LinkCreated, new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["link_id"] = "7286414500000000001",
-            ["domain_id"] = "5d7c9e2b-4f16-4a8e-9c2d-8f4c1f0a77b1",
-            ["slug"] = "summer-sale",
-            ["version"] = "1",
-        });
-
-        data.Add(WebhookEventTypes.LinkUpdated, new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["link_id"] = "7286414500000000001",
-            ["domain_id"] = "5d7c9e2b-4f16-4a8e-9c2d-8f4c1f0a77b1",
-            ["slug"] = "summer-sale",
-            ["version"] = "2",
-        });
-
-        // LinkQuarantineService.AnnounceAsync.
-        data.Add(WebhookEventTypes.LinkQuarantined, new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["link_id"] = "7286414500000000001",
-            ["reason"] = "phishing",
-            ["decided_at"] = Moment.ToString("O", CultureInfo.InvariantCulture),
-        });
-
-        data.Add(WebhookEventTypes.LinkReleased, new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["link_id"] = "7286414500000000001",
-            ["reason"] = "appeal upheld",
-            ["decided_at"] = Moment.ToString("O", CultureInfo.InvariantCulture),
-        });
-
-        // SendTestWebhook.
-        data.Add(WebhookEventTypes.Test, new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["subscription_id"] = "8a30d47e-6c25-4f19-8a30-5d7c9e2b4f16",
-            ["message"] = "This is a test delivery produced by the /test endpoint. No event occurred.",
-        });
-
-        return data;
-    }
+        { WebhookEventTypes.AttributionCreated, Attribution(MatchTypeNames.InstallReferrer, "aB3xK9pQ") },
+        { WebhookEventTypes.LinkCreated, LinkWriteService.Announce(WebhookEventTypes.LinkCreated, Link, Moment).PayloadJson },
+        { WebhookEventTypes.LinkUpdated, LinkWriteService.Announce(WebhookEventTypes.LinkUpdated, Link, Moment).PayloadJson },
+        { WebhookEventTypes.LinkQuarantined, LinkQuarantineService.Announce(WebhookEventTypes.LinkQuarantined, Link, "phishing", Moment).PayloadJson },
+        { WebhookEventTypes.LinkReleased, LinkQuarantineService.Announce(WebhookEventTypes.LinkReleased, Link, "appeal upheld", Moment).PayloadJson },
+        { WebhookEventTypes.DomainVerificationFailed, FailedVerification() },
+        { WebhookEventTypes.Test, SendTestWebhook.Render(DeliveryId, Moment) },
+    };
 
     [Theory]
-    [MemberData(nameof(Samples))]
-    public void RenderedPayload_SatisfiesTheCommittedSchemaForItsEventType(
-        string eventType,
-        Dictionary<string, string> data)
+    [MemberData(nameof(Payloads))]
+    public void ThePayload_HasEachMemberOfItsSchema_AndNoOther(string eventType, string payload)
     {
-        string payload = WebhookEventTypes.Render(
-            eventType,
-            DeliveryId,
-            Moment,
-            new ReadOnlyDictionary<string, string>(data));
+        IReadOnlyList<SchemaViolation> violations = SchemaFor(eventType).ValidateJson(payload);
+        Assert.True(violations.Count == 0, payload + Environment.NewLine + JsonSchemaValidator.Describe(violations));
 
-        JsonSchemaValidator schema = SchemaFor(eventType);
+        JsonNode schema = JsonNode.Parse(RepositoryLayout.ReadContract($"webhook.{eventType}.schema.json"))!;
+        Assert.Equal(
+            Names(schema["properties"]!["data"]!["properties"]!),
+            Names(JsonNode.Parse(payload)!["data"]!));
 
-        IReadOnlyList<SchemaViolation> violations = schema.ValidateJson(payload);
-
-        Assert.True(
-            violations.Count == 0,
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"""
-                 The rendered {eventType} payload does not satisfy its committed schema.
-
-                 {payload}
-
-                 {JsonSchemaValidator.Describe(violations)}
-                 """));
+        static IEnumerable<string> Names(JsonNode members) => members.AsObject().Select(member => member.Key).Order(StringComparer.Ordinal);
     }
 
     [Fact]
-    public void TheEventOfAFailedCheck_SatisfiesItsSchema()
+    public void EachEventType_HasASample() =>
+        Assert.Equal(
+            WebhookEventTypes.All.Order(StringComparer.Ordinal),
+            Payloads().Select(sample => sample.Data.Item1).Order(StringComparer.Ordinal));
+
+    [Fact]
+    public void ADirectOpen_HasNoClick()
     {
-        // The worker itself makes the event here, because its members depend on the checks.
+        // The operating system opened the application without a visit of the edge node. A receiver must not take this event
+        // for one without a match.
+        string payload = Attribution(MatchTypeNames.DirectOpen, clickId: null);
+
+        Assert.Empty(SchemaFor(WebhookEventTypes.AttributionCreated).ValidateJson(payload));
+        Assert.DoesNotContain("click_id", payload, StringComparison.Ordinal);
+        Assert.Contains("\"link_id\":\"7286414500000000001\"", payload, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TheMatchTypesOfAnAttribution_AreTheOnesOfAMatch() =>
+        // Without a match, there is no event.
+        Assert.Equal(
+            KnownValues.Members.Single(known => (known.Schema, known.Member) == (typeof(ResolveResponseDto), nameof(ResolveResponseDto.MatchType))).Values
+                .Where(value => value != MatchTypeNames.None).Order(StringComparer.Ordinal),
+            JsonNode.Parse(RepositoryLayout.ReadContract("webhook.attribution.created.schema.json"))!["properties"]!["data"]!["properties"]!["match_type"]!["examples"]!
+                .AsArray().Select(value => (string)value!).Order(StringComparer.Ordinal));
+
+    private static string Attribution(string matchType, string? clickId) => WebhookEvents.Render(
+        new AttributionRecord { Id = DeliveryId, ClickId = clickId, LinkId = Link.Id, MatchType = matchType, Confidence = 1m, MatchedAt = Moment },
+        "9f2c1b64-0c3f-4a8e-9c2d-8f4c1f0a77b1",
+        DeliveryId);
+
+    /// <summary>The event of a domain with a code for each check.</summary>
+    private static string FailedVerification()
+    {
         DomainVerificationResponse response = new()
         {
             DomainId = DeliveryId,
@@ -137,12 +109,11 @@ public sealed class WebhookPayloadContractTests
                    select new VerificationCheckResult { Kind = kind, Status = "failed", Codes = [kind + ".first", kind + ".second"] },
             ],
         };
+        string payload = DomainVerificationWorker.FailureEvent(new LinkDomain { Host = response.Host }, response, takeoverRisk: true, Moment).PayloadJson;
 
-        OutboxEvent failure = DomainVerificationWorker.FailureEvent(new LinkDomain { Host = response.Host }, response, takeoverRisk: true, Moment);
+        Assert.Contains("\"tls_codes\":\"tls.first,tls.second\"", payload, StringComparison.Ordinal);
 
-        IReadOnlyList<SchemaViolation> violations = SchemaFor(failure.EventType).ValidateJson(failure.PayloadJson);
-        Assert.True(violations.Count == 0, failure.PayloadJson + Environment.NewLine + JsonSchemaValidator.Describe(violations));
-        Assert.Contains("\"tls_codes\":\"tls.first,tls.second\"", failure.PayloadJson, StringComparison.Ordinal);
+        return payload;
     }
 
     [Fact]
@@ -218,7 +189,7 @@ public sealed class WebhookPayloadContractTests
         // spelling and deliveries carry the other, and nothing in the compiler notices.
         Assert.Equal(
             WebhookEventTypes.AttributionCreated,
-            Kyberware.Control.Features.Attribution.WebhookEvents.AttributionCreated);
+            WebhookEvents.AttributionCreated);
     }
 
     private static string SchemaPath(string eventType) =>
