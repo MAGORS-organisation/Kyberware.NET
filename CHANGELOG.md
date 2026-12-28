@@ -683,9 +683,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     iOS SDKs keep it too when the app gives the decision only in the configuration. So update the SDK in your apps.
 - **Control plane (`kyberware-control`), login key of `POST /v1/resolve`:** the control plane does not store a hash of this
   key with the installation anymore. It compares the key with the login hints, as before, and the match does not change.
-  Only a login hint still has a hash, for about two days. Before, the control plane stored the hash in the consent mode
-  `full` when the user gave the attribution consent. It did this also when the domain of the short link had a stricter
-  consent mode. Nothing used this hash.
+  Only a login hint still has a hash, for about two days. After a match, the click identifier connects the installation
+  with this login hint. Before, the control plane stored the hash in the consent mode `full` when the user gave the
+  attribution consent. It did this also when the domain of the short link had a stricter consent mode. Nothing used this
+  hash.
   - A hash that an older version stored stays in the database until you erase the installation, or until a later release
     removes the column. The migration does not delete it, because an update of a large table would hold back the requests.
   - If you want to delete these hashes now, wait until all containers or pods have the new version. Then open the database

@@ -337,7 +337,10 @@ Apple counts personal data as linked to the user. Compare the privacy details of
 report.
 
 The manifest does not name the login key, because the control plane compares this key with the login hints and does not
-store it. A control plane before `1.0.0-b1` stores a hash of the key with the installation. Thus update the control plane
+store it. Only the login hint of your website has a hash of the account, for about two days. After a match, the click
+identifier connects this login hint with the installation.
+
+A control plane before `1.0.0-b1` stores a hash of the login key with the installation. Thus update the control plane
 before your app.
 
 ### Start Only After a Consent
