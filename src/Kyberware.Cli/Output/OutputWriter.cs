@@ -87,7 +87,7 @@ internal sealed class OutputWriter : IOutputWriter
 
     /// <summary>Creates the writer.</summary>
     /// <param name="stdout">The console over standard output, usually from <see cref="ConsoleFactory"/>.</param>
-    /// <param name="stderr">The console over standard error, usually from <see cref="ConsoleFactory"/>.</param>
+    /// <param name="stderr">The console over standard error, usually <see cref="CliContext.Stderr"/>.</param>
     /// <param name="format">The format of the data written to standard output.</param>
     /// <param name="terminalCsv">
     /// Whether standard output is a terminal, so every CSV field passes
