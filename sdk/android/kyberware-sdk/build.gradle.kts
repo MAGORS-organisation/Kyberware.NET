@@ -61,7 +61,7 @@ android {
 
     publishing {
         singleVariant("release") {
-            // Maven Central wants both. The plugin makes the second one from the KDoc.
+            // Android Studio shows both to a developer. The plugin makes the second one from the KDoc.
             withSourcesJar()
             withJavadocJar()
         }

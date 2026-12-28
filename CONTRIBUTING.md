@@ -156,8 +156,8 @@ A release has the packages of the SDKs:
 
 - The release workflow attaches the Web SDK and the Android SDK to the GitHub release. For the iOS SDK,
   the tag is the release.
-- `.github/workflows/publish-sdks.yml` gives the same files to npm and Maven Central, after a maintainer
-  approves it. Its header has the set-up of the registries. Until then, it publishes nothing.
+- `.github/workflows/publish-sdks.yml` gives the same file of the Web SDK to npm, after a maintainer
+  approves it. Its header has the set-up of npm. Until then, it publishes nothing.
 - npm gets the dist-tag of the stage: `alpha`, `beta`, `next` for an RC, and `latest` for a stable version.
 - `.github/scripts/sdk-package.py` has the list of the files in each package. If a package gets a new file
   on purpose, add it there.

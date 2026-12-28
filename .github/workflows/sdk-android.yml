@@ -7,8 +7,8 @@
 # sdk/android/consumer, an app of its own, is compiled against it.
 #
 # release.yml calls this file too, so a release has what is checked here: the artifact sdk-package-android becomes a
-# file of the GitHub release, and publish-sdks.yml gives the files in it to Maven Central. The output sha256 belongs to the
-# archive that passed the check, and the release accepts no other one.
+# file of the GitHub release. The output sha256 belongs to the archive that passed the check, and the release accepts no
+# other one.
 #
 # Gradle: sdk/android/gradle/wrapper/gradle-wrapper.properties exists but there is NO gradlew
 # script and NO gradle-wrapper.jar in the repository (a committed wrapper JAR is also a

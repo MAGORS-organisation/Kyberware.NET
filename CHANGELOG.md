@@ -321,8 +321,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **Packages of the SDKs:** each release has the Web SDK (`kyberware-web-<version>.tgz`) and the Android SDK
   (`kyberware-sdk-android-<version>-maven.zip`) as signed files. npm installs the Web SDK from this file.
-  The Android SDK is a Maven repository in an archive, with the sources and the documentation. The SDKs are not on npm
-  or Maven Central yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
+  The Android SDK is a Maven repository in an archive, with the sources and the documentation. The Web SDK is not on npm
+  yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
 
 - **Comparison with the previous release:** before a release is published, the release workflow compares a
   visit of a short link with the previous release, on one computer and at the same time. The workflow stops
