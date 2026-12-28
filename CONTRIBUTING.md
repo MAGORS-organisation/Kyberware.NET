@@ -269,7 +269,8 @@ More rules:
   texts from the XML comment of a handler: they describe the parameters for a client developer. The rest of the
   comment is for the developers of Kyberware.
 - If a member has a fixed list of values, add it to `KnownValues`. If a request has a limit, for example the longest
-  text, add it to `KnownLimits`. Use one list or one constant for the check and for the document.
+  text, add it to `KnownLimits`. Use one list or one constant for the check and for the document. When an answer has the
+  same schema, for example `og`, the limit is only in the description. The test does not find a stricter one there.
 - If a setting has a range, give its property the attribute `[Range]`. If it has a list of values, add the list to
   `SettingsInterface`. A test starts each service with each limit and each value.
 - A new parameter, member, list or problem type must follow the conventions in section 3 of
