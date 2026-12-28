@@ -55,14 +55,14 @@ class AppLinkHandlerTest {
 
         for (link in listOf("http://links.example.test/aB3xK9pQ", "https://links.example.test/aB3xK9pQ", "https://other.example.test/")) {
             assertNull(handler.reportedUrl(link), link)
+            assertEquals(
+                listOf(
+                    "WARN KyberwareConfig.linkHosts is empty, so the SDK neither reports nor returns an App Link; " +
+                        "set it to the hosts of your short links",
+                ),
+                logger.lines,
+                link,
+            )
         }
-
-        assertEquals(
-            listOf(
-                "WARN KyberwareConfig.linkHosts is empty, so the SDK neither reports nor returns an App Link; " +
-                    "set it to the hosts of your short links",
-            ),
-            logger.lines,
-        )
     }
 }
