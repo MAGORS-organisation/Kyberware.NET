@@ -864,6 +864,12 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Webhooks, schema of `domain.verification_failed`:** it did not have the members `dns_codes`, `tls_codes`, `aasa_codes`,
   and `assetlinks_codes`, although a payload can have them.
 
+- **Routing rules, JSON schema:**
+  [`routing-rules.schema.json`](tests/Kyberware.ContractTests/Contracts/routing-rules.schema.json) now agrees with the control
+  plane. Before, it permitted a rule that the control plane refuses, for example a `web` action without `url`, or an A/B
+  variant with 0 percent. It also refused `null` for `when` of the default rule, and an `id` with more than 64 characters.
+  Its descriptions name the checks that a schema cannot do.
+
 - **Management API, routing rules in an answer:** the values of `platform` and `channel` are as the OpenAPI document writes
   them, for example `ios`. Before, an answer had the spelling of the request, for example `iOS`. A value of `interstitial`
   that has no name is a text now, for example `"9"`. It was a number, and only `1.0.0-a3` and earlier versions could store it.

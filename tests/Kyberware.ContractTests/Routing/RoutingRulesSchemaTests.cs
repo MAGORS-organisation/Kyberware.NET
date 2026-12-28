@@ -1,3 +1,4 @@
+using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Routing;
 
@@ -283,6 +284,118 @@ public sealed class RoutingRulesSchemaTests
         RoutingRule[]? rules = JsonSerializer.Deserialize<RoutingRule[]>(ruleSet, KyberwareJson.Default);
 
         Assert.Equal(path, Assert.Single(RoutingRuleValidator.Validate(rules)).Path);
+    }
+
+    /// <summary>
+    /// Rules, each with what the schema and the control plane say about it. A script can check a rule with the schema before it
+    /// sends it. So the schema must not permit what the control plane refuses, apart from the few checks that no schema can do.
+    /// </summary>
+    public static TheoryData<string, bool, bool> Rules()
+    {
+        const string web = """{"action": "web", "url": "https://example.com/"}""";
+        TheoryData<string, bool, bool> rules = [];
+
+        // Both accept it.
+        Add(true, true, If("""{"platform": ["ios", "ios"]}"""), If("""{"os_version": {"gte": "17", "lt": "18.0.1-beta+3"}}"""));
+        Add(true, true, If("""{"time_window": {"hours_utc": [0, 23, 23], "days_of_week_utc": [0, 6]}}"""));
+        Add(true, true, If("""{"time_window": {"from": "2027-01-15T12:00:00Z", "to": "2027-01-15T14:00:00+01:00"}}"""));
+        Add(true, true, If("""{"ab": [{"variant": "a", "percent": 1}, {"variant": "a longer name than the ones before 1.0.0", "percent": 99}]}"""));
+        Add(true, true, If("""{"language": ["sk-SK"], "region": ["BL"], "country": ["sk"], "channel": ["in_app_ig"]}"""));
+        Add(true, true, $$"""[{"id": "{{new string('i', 70)}}", "when": null, "then": {{web}}}]""");
+        Add(true, true, Then("""{"action": "block"}"""), Then("""{"action": "app_only", "deeplink_path": "product/123"}"""));
+        Add(true, true, Then("""{"action": "web", "url": "HTTPS://example.com/"}"""), Then($$"""{"action": "web", "url": "{{Url(2048)}}"}"""));
+        Add(true, true, Then($$"""{"action": "store_only", "store_url": "https://example.com/", "referrer_template": "{{new string('r', 600)}}"}"""));
+
+        foreach (string path in (string[])["", "/", "/product/123?a=b:c#d/e", "/a..b/...", "?a=1", "/%2e/a", "/a?b=../c"])
+        {
+            Add(true, true, Then($$"""{"action": "block", "deeplink_path": "{{path}}"}"""));
+        }
+
+        // Both refuse it.
+        Add(false, false, "[]", $$"""[{"id": "a", "when": {"platform": ["ios"]}, "then": {{web}}}]""", """[{"id": "a"}]""", $$"""[{"then": {{web}}}]""");
+        Add(false, false, $$"""[{"id": "", "then": {{web}}}]""", $$"""[{"id": "  ", "then": {{web}}}]""", $$"""[{"id": "a", "then": {{web}}, "note": "x"}]""");
+        Add(false, false, $"[{string.Concat(Enumerable.Repeat($$"""{"id": "a", "when": {"platform": ["ios"]}, "then": {{web}}},""", 50))}{Default}]");
+        Add(false, false, If("{}"), If("""{"is_vip": true}"""), If("""{"os_version": {}}"""), If("""{"os_version": {"gte": "17.x"}}"""));
+        Add(false, false, If("""{"country": ["SVK"]}"""), If("""{"region": ["SK-BL"]}"""), If("""{"language": ["slovak"]}"""), If("""{"platform": ["iphone"]}"""));
+        Add(false, false, If("""{"time_window": {"hours_utc": [24]}}"""), If("""{"time_window": {"days_of_week_utc": [7]}}"""), If("""{"time_window": {"hours_utc": [-1]}}"""));
+        Add(false, false, If("""{"ab": [{"variant": "a", "percent": 0}]}"""), If("""{"ab": [{"variant": "a", "percent": 101}]}"""), If("""{"ab": [{"variant": " ", "percent": 1}]}"""));
+        Add(false, false, Then("{}"), Then("""{"action": "redirect"}"""), Then("""{"action": "Web", "url": "https://example.com/"}"""));
+        Add(false, false, Then("""{"action": "web"}"""), Then("""{"action": "app_or_store"}"""), Then("""{"action": "store_only", "url": "https://example.com/"}"""));
+        Add(false, false, Then("""{"action": "web", "url": "/relative"}"""), Then("""{"action": "web", "url": "javascript:alert(1)"}"""));
+        Add(false, false, Then("""{"action": "web", "url": "https://example.com/a b"}"""), Then($$"""{"action": "web", "url": "{{Url(2049)}}"}"""));
+        Add(false, false, Then("""{"action": "block", "interstitial": "Auto"}"""), Then($$"""{"action": "block", "deeplink_path": "/{{new string('p', 2048)}}"}"""));
+
+        foreach (string path in (string[])
+            ["app://x", "//example.com/x", "a:b", "/a b", "/a\\\\b", "/a?u=https://example.com", "/../x", "..", "/a/%2E%2e", "/a/.%2e/b", "a/..?b", "/a\\u0001", "/a\\u0085"])
+        {
+            Add(false, false, Then($$"""{"action": "block", "deeplink_path": "{{path}}"}"""));
+        }
+
+        // Only a description of the schema says that the control plane refuses it.
+        Add(true, false, $$"""[{"id": "a", "when": {"platform": ["ios"]}, "then": {{web}}}, {"id": "a", "then": {{web}}}]""", $$"""[{{Default}}, {"id": "a", "when": {"platform": ["ios"]}, "then": {{web}}}]""");
+        Add(true, false, If("""{"ab": [{"variant": "a", "percent": 60}, {"variant": "b", "percent": 60}]}"""), If("""{"ab": [{"variant": "a", "percent": 1}, {"variant": "A", "percent": 1}]}"""));
+        Add(true, false, If("""{"os_version": {"gt": "18", "lt": "17"}}"""), If("""{"time_window": {"from": "2027-01-15T14:00:00Z", "to": "2027-01-15T12:00:00Z"}}"""));
+        Add(true, false, Then("""{"action": "web", "url": "https://127.0.0.1/"}"""), Then("""{"action": "web", "url": "https://user:secret@example.com/"}"""));
+
+        // The first description of the schema says that the control plane accepts it.
+        Add(false, true, If("""{"platform": ["iOS"]}"""), If("""{"country": [" SK "]}"""), If("""{"platform": null, "country": ["SK"]}"""), If("""{"platform": [], "country": ["SK"]}"""));
+        Add(false, true, Then("""{"action": "block", "url": ""}"""), Then("""{"action": "block", "url": null}"""));
+
+        return rules;
+
+        void Add(bool schema, bool controlPlane, params string[] texts)
+        {
+            foreach (string text in texts)
+            {
+                rules.Add(text, schema, controlPlane);
+            }
+        }
+
+        static string If(string when) => $$"""[{"id": "a", "when": {{when}}, "then": {{web}}}, {{Default}}]""";
+
+        static string Then(string then) => $$"""[{"id": "a", "then": {{then}}}]""";
+
+        static string Url(int length) => "https://example.com/".PadRight(length, 'u');
+    }
+
+    private const string Default = """{"id": "default", "then": {"action": "web", "url": "https://example.com/"}}""";
+
+    [Theory]
+    [MemberData(nameof(Rules))]
+    public void TheSchema_AndTheControlPlane_SayTheSame(string rules, bool schema, bool controlPlane)
+    {
+        IReadOnlyList<SchemaViolation> violations = Schema.ValidateJson(rules);
+        string? refusal = RefusalOf(rules);
+
+        Assert.True((violations.Count == 0) == schema, JsonSchemaValidator.Describe(violations));
+        Assert.True(refusal is null == controlPlane, refusal);
+    }
+
+    /// <summary>What the control plane says about rules that it does not store, or <see langword="null"/>.</summary>
+    private static string? RefusalOf(string json)
+    {
+        JsonSerializerOptions request = new(JsonSerializerDefaults.General);
+        KyberwareJson.Configure(request);
+        KyberwareJson.AddRequestRules(request);
+
+        try
+        {
+            RoutingRule[] rules = JsonSerializer.Deserialize<RoutingRule[]>(json, request)!;
+
+            return RoutingRuleValidator.Validate(rules).Select(error => $"{error.Path} {error.Message}")
+
+                // LinkWriteService checks each URL of a rule with this policy too.
+                .Concat(rules.SelectMany(rule => (string?[])[rule.Then.Url, rule.Then.StoreUrl])
+                    .Where(url => !string.IsNullOrWhiteSpace(url))
+                    .Select(url => TargetUrlPolicy.ValidateSyntax(url))
+                    .Where(verdict => verdict.Level != UrlSafetyLevel.Safe)
+                    .Select(verdict => verdict.Reason!))
+                .FirstOrDefault();
+        }
+        catch (JsonException exception)
+        {
+            return exception.Message;
+        }
     }
 
     [Fact]
