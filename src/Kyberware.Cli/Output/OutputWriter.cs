@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Kyberware.Cli.Http;
+using Kyberware.Cli.Infrastructure;
 using Spectre.Console;
 using Spectre.Console.Rendering;
 
@@ -33,6 +34,11 @@ namespace Kyberware.Cli.Output;
 /// (<see cref="CsvWriter.NeutralizeCell"/>). On a terminal the cell is neutralized first and then made
 /// terminal-safe, once, so the terminal and a file show the same <c>'</c> (a leading CR becomes
 /// <c>'</c> and U+FFFD).
+/// </para>
+/// <para>
+/// A write to standard output that fails, for example because the disk is full, ends the command with
+/// <see cref="LocalFiles.StandardOutputFailed"/>, as in an export. A message for standard error that cannot be
+/// written is left out: the exit code still says how the command ended.
 /// </para>
 /// </remarks>
 internal sealed class OutputWriter : IOutputWriter
@@ -71,10 +77,10 @@ internal sealed class OutputWriter : IOutputWriter
     private static readonly Style BoldStyle = new(decoration: Decoration.Bold);
 
     /// <summary>Standard output.</summary>
-    private readonly IAnsiConsole _stdout;
+    private readonly StandardStream _stdout;
 
     /// <summary>Standard error.</summary>
-    private readonly IAnsiConsole _stderr;
+    private readonly StandardStream _stderr;
 
     /// <summary>Whether every CSV field passes <see cref="TerminalText.CsvField(string)"/>.</summary>
     private readonly bool _terminalCsv;
@@ -102,8 +108,8 @@ internal sealed class OutputWriter : IOutputWriter
                 "The output format is not one of table, json, yaml or csv.");
         }
 
-        _stdout = stdout;
-        _stderr = stderr;
+        _stdout = new StandardStream(stdout, static cause => throw LocalFiles.StandardOutputFailed("result", cause));
+        _stderr = new StandardStream(stderr, static _ => { });
         Format = format;
         _terminalCsv = terminalCsv;
     }
@@ -115,7 +121,7 @@ internal sealed class OutputWriter : IOutputWriter
     /// Where success and information lines go: standard output for a table, standard error for the
     /// machine formats.
     /// </summary>
-    private IAnsiConsole StatusConsole => Format == OutputFormat.Table ? _stdout : _stderr;
+    private StandardStream StatusConsole => Format == OutputFormat.Table ? _stdout : _stderr;
 
     /// <inheritdoc/>
     public void WriteList<T>(IReadOnlyList<T> items, IReadOnlyList<Column<T>> columns, string? emptyMessage = null)
@@ -136,7 +142,7 @@ internal sealed class OutputWriter : IOutputWriter
                 WriteYaml(items);
                 break;
             case OutputFormat.Csv:
-                WriteRaw(_stdout, ListCsv(items, columns));
+                _stdout.WriteRaw(ListCsv(items, columns));
                 break;
             default:
                 WriteTable(items, columns, emptyMessage);
@@ -181,7 +187,7 @@ internal sealed class OutputWriter : IOutputWriter
                 // Tabulate has neutralized the strings already and keeps numbers as they are.
                 (IReadOnlyList<string> headers, IReadOnlyList<IReadOnlyList<string?>> rows) =
                     JsonDisplay.Tabulate(OutputJson.ToElement(data));
-                WriteRaw(_stdout, Csv(headers, rows, Enumerable.Repeat(true, headers.Count).ToArray()));
+                _stdout.WriteRaw(Csv(headers, rows, Enumerable.Repeat(true, headers.Count).ToArray()));
                 break;
             default:
                 WriteElementTable(OutputJson.ToElement(data));
@@ -405,16 +411,6 @@ internal sealed class OutputWriter : IOutputWriter
         console.WriteLine(ContinuationIndent + TerminalText.Sanitize(line));
     }
 
-    /// <summary>Writes a machine-readable document past Spectre's rendering and wrapping.</summary>
-    /// <param name="console">The console whose underlying writer receives the text.</param>
-    /// <param name="text">The complete document.</param>
-    private static void WriteRaw(IAnsiConsole console, string text)
-    {
-        TextWriter writer = console.Profile.Out.Writer;
-        writer.Write(text);
-        writer.Flush();
-    }
-
     /// <summary>A table cell or a value line: the sanitized value with its line breaks, or a dim dash.</summary>
     /// <param name="value">The plain text value, or <see langword="null"/> when absent.</param>
     /// <returns>The renderable value.</returns>
@@ -430,12 +426,12 @@ internal sealed class OutputWriter : IOutputWriter
     /// <summary>Serializes a value as indented JSON to standard output.</summary>
     /// <typeparam name="T">The declared type of the value.</typeparam>
     /// <param name="value">The value.</param>
-    private void WriteJson<T>(T value) => WriteRaw(_stdout, OutputJson.Serialize(value) + "\n");
+    private void WriteJson<T>(T value) => _stdout.WriteRaw(OutputJson.Serialize(value) + "\n");
 
     /// <summary>Serializes a value as YAML to standard output.</summary>
     /// <typeparam name="T">The declared type of the value.</typeparam>
     /// <param name="value">The value.</param>
-    private void WriteYaml<T>(T value) => WriteRaw(_stdout, YamlEmitter.Emit(OutputJson.ToElement(value)));
+    private void WriteYaml<T>(T value) => _stdout.WriteRaw(YamlEmitter.Emit(OutputJson.ToElement(value)));
 
     /// <summary>
     /// Writes label/value rows as CSV: the labels are the header row, the values the one record, every value
@@ -454,7 +450,7 @@ internal sealed class OutputWriter : IOutputWriter
             literals[i] = literal is not null && literal.Contains(labels[i], StringComparer.Ordinal);
         }
 
-        WriteRaw(_stdout, Csv(labels, new IReadOnlyList<string?>[] { values }, literals));
+        _stdout.WriteRaw(Csv(labels, new IReadOnlyList<string?>[] { values }, literals));
     }
 
     /// <summary>
@@ -703,6 +699,56 @@ internal sealed class OutputWriter : IOutputWriter
             if (raised)
             {
                 profile.Width = width;
+            }
+        }
+    }
+
+    /// <summary>Standard output or standard error: a console whose writes can fail.</summary>
+    /// <param name="console">The console.</param>
+    /// <param name="failed">What a failed write does.</param>
+    private sealed class StandardStream(IAnsiConsole console, Action<IOException> failed) : IAnsiConsole
+    {
+        /// <inheritdoc/>
+        public Profile Profile => console.Profile;
+
+        /// <inheritdoc/>
+        public IAnsiConsoleCursor Cursor => console.Cursor;
+
+        /// <inheritdoc/>
+        public IAnsiConsoleInput Input => console.Input;
+
+        /// <inheritdoc/>
+        public IExclusivityMode ExclusivityMode => console.ExclusivityMode;
+
+        /// <inheritdoc/>
+        public RenderPipeline Pipeline => console.Pipeline;
+
+        /// <inheritdoc/>
+        public void Clear(bool home) => Guard(() => console.Clear(home));
+
+        /// <inheritdoc/>
+        public void Write(IRenderable renderable) => Guard(() => console.Write(renderable));
+
+        /// <inheritdoc/>
+        public void WriteAnsi(Action<AnsiWriter> action) => Guard(() => console.WriteAnsi(action));
+
+        /// <summary>Writes a machine-readable document past Spectre's rendering and wrapping.</summary>
+        /// <param name="text">The complete document.</param>
+        public void WriteRaw(string text) => Guard(() =>
+        {
+            Profile.Out.Writer.Write(text);
+            Profile.Out.Writer.Flush();
+        });
+
+        private void Guard(Action write)
+        {
+            try
+            {
+                write();
+            }
+            catch (IOException cause)
+            {
+                failed(cause);
             }
         }
     }

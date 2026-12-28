@@ -52,7 +52,8 @@ internal static class CompletionScriptCommand
     /// <param name="cancellationToken">Cancels the command.</param>
     /// <returns><see cref="ExitCodes.Success"/>.</returns>
     /// <exception cref="CliException">
-    /// <c>--json</c> or <c>--output json|yaml|csv</c> was given (exit code <see cref="ExitCodes.Usage"/>).
+    /// <c>--json</c> or <c>--output json|yaml|csv</c> was given (exit code <see cref="ExitCodes.Usage"/>), or standard output
+    /// cannot be written (<see cref="LocalFiles.StandardOutputFailed"/>).
     /// </exception>
     internal static async Task<int> WriteAsync(
         CliContext context,
@@ -73,8 +74,15 @@ internal static class CompletionScriptCommand
                 "Run `kyberware completion " + shell.Name + "` without --json and --output.");
         }
 
-        await stdout.WriteAsync(shell.Render(CliApplication.ProductVersion).AsMemory(), cancellationToken);
-        await stdout.FlushAsync(cancellationToken);
+        try
+        {
+            await stdout.WriteAsync(shell.Render(CliApplication.ProductVersion).AsMemory(), cancellationToken);
+            await stdout.FlushAsync(cancellationToken);
+        }
+        catch (IOException ex)
+        {
+            throw LocalFiles.StandardOutputFailed("completion script", ex);
+        }
 
         // Piped output is the script alone; a person at a terminal also learns how to keep it.
         if (!context.Environment.IsOutputRedirected)

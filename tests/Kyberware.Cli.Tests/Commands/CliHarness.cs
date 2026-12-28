@@ -126,6 +126,15 @@ internal sealed class CliHarness : IDisposable
     /// </summary>
     public Func<IOException>? StdoutBytesFailure { get; set; }
 
+    /// <summary>
+    /// When set, every write to standard output as text throws the exception this creates, as for a file on a full disk, and
+    /// nothing reaches <see cref="Stdout"/>.
+    /// </summary>
+    public Func<IOException>? StdoutFailure { get; set; }
+
+    /// <summary>As <see cref="StdoutFailure"/>, for standard error.</summary>
+    public Func<IOException>? StderrFailure { get; set; }
+
     /// <summary>Answers the questions of interactive runs.</summary>
     public ScriptedPrompt Prompt { get; } = new();
 
@@ -945,8 +954,8 @@ internal sealed class CliHarness : IDisposable
         new()
         {
             Environment = CreateEnvironment(),
-            Stdout = _stdout,
-            Stderr = _stderr,
+            Stdout = StdoutFailure is null ? _stdout : new StreamWriter(new ClosedPipeStream(StdoutFailure)) { AutoFlush = true },
+            Stderr = StderrFailure is null ? _stderr : new StreamWriter(new ClosedPipeStream(StderrFailure)) { AutoFlush = true },
             Stdin = stdin,
             HttpClients = () => _http,
             CredentialStores = kind =>

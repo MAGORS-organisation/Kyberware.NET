@@ -779,6 +779,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `unknown`.
 - **CLI client (`kyberware`), `links import`:** a row with only half of an emoji in a text ended the command with an
   error of .NET and without a report. Now only this row is `invalid`.
+- **CLI client (`kyberware`), full disk:** when a command could not write its result to a file, it ended with an error of
+  .NET. An example is `kyberware links list --json > links.json` on a full disk. Now a message gives the reason, and the exit
+  code is `1`. The file is then not complete.
 - **CLI client (`kyberware`), end of a command** (#69): a command could hang after its output. This was possible when the
   server offered HTTP/3, as Caddy does, and a network interface came or went at this moment, for example because Docker
   started a container. The CLI client does not use HTTP/3 anymore. If a script of yours uses an older CLI client, set
