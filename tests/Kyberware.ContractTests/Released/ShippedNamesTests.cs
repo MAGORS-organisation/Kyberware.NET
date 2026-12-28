@@ -96,20 +96,74 @@ public sealed partial class ShippedNamesTests
         AssertRefused<EdgeOptions>(RenamedEdgeSettings.All);
     }
 
+    /// <summary>
+    /// With its default, an old name changes nothing, so the table must have the real default. With a wrong one, the value of an
+    /// operator gets lost without a word, or a file with the default stops the service.
+    /// </summary>
+    [Fact]
+    public void AnOldNameWithTheDefault_ChangesNothing()
+    {
+        JsonObject settings = SettingsInterface.Build([])["properties"]!.AsObject();
+
+        AssertStarts<KyberwareControlOptions>("kyberware-control", RenamedControlSettings.All);
+        AssertStarts<EdgeOptions>("kyberware-edge", RenamedEdgeSettings.All);
+
+        void AssertStarts<TService>(string service, IReadOnlyList<RenamedSetting> table)
+            where TService : class
+        {
+            foreach (RenamedSetting setting in table)
+            {
+                Assert.Equal(settings[$"{service} {setting.New}"]!["default"]!.ToString(), setting.Default);
+
+                using WebApplicationFactory<TService> shipped = new();
+                using WebApplicationFactory<TService> started = With(shipped, setting.Old, setting.Default);
+
+                Assert.NotNull(started.Services);
+            }
+        }
+    }
+
+    /// <summary>No old name still works now. The first one that does needs this line, or nobody hears that it is deprecated.</summary>
+    [Theory]
+    [InlineData("src/Kyberware.Control/Program.cs")]
+    [InlineData("src/Kyberware.Edge/Program.cs")]
+    public void AService_WritesAWarningForEachOldNameInUse(string program)
+    {
+        string text = RepositoryLayout.Read(program);
+        int read = text.IndexOf("oldNames = RenamedSettings.Apply(builder.Configuration, ", StringComparison.Ordinal);
+        int written = text.IndexOf("RenamedSettings.Log(app.Logger, oldNames);", StringComparison.Ordinal);
+
+        Assert.True(read > 0 && written > read);
+    }
+
     private static void AssertRefused<TService>(IReadOnlyList<RenamedSetting> settings)
         where TService : class
     {
         foreach (RenamedSetting setting in settings.Where(setting => !setting.StillWorks))
         {
             using WebApplicationFactory<TService> shipped = new();
-            using WebApplicationFactory<TService> service = shipped.WithWebHostBuilder(host =>
-                host.UseContentRoot(AppContext.BaseDirectory).UseSetting(setting.Old, "not the default"));
+            using WebApplicationFactory<TService> service = With(shipped, setting.Old, "not the default");
 
             InvalidOperationException refusal = Assert.Throws<InvalidOperationException>(() => service.Services);
 
             Assert.StartsWith($"{setting.Old} has a new name since 1.0.0-b1: {setting.New}.", refusal.Message, StringComparison.Ordinal);
         }
     }
+
+    /// <summary>The service with one setting, and with what it needs to start.</summary>
+    private static WebApplicationFactory<TService> With<TService>(WebApplicationFactory<TService> shipped, string key, string value)
+        where TService : class =>
+        shipped.WithWebHostBuilder(host =>
+        {
+            _ = host.UseContentRoot(AppContext.BaseDirectory);
+
+            foreach ((string name, string? text) in ControlApiFactory.Settings)
+            {
+                _ = host.UseSetting(name, text);
+            }
+
+            _ = host.UseSetting(key, value);
+        });
 
     /// <summary>The key as the name of an environment variable.</summary>
     private static string AsVariable(string key) => key.Replace(":", "__", StringComparison.Ordinal);

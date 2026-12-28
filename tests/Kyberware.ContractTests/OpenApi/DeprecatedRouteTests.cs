@@ -36,6 +36,24 @@ public sealed class DeprecatedRouteTests(OpenApiDocumentFixture api)
         Assert.Contains("/docs/api-stability.md>; rel=\"deprecation\"", Assert.Single(answer.Headers.GetValues("Link")), StringComparison.Ordinal);
     }
 
+    /// <summary>For a body that the route does not take, the routing selects an endpoint of the framework, and not the route.</summary>
+    [Theory]
+    [InlineData("/old-body/1", "POST", HttpStatusCode.UnsupportedMediaType, true)]
+    [InlineData("/old-body/1", "PUT", HttpStatusCode.MethodNotAllowed, false)]
+    [InlineData("/new-body/1", "POST", HttpStatusCode.UnsupportedMediaType, false)]
+    public async Task ARefusedBody_HasTheHeaderOfItsRoute(string path, string method, HttpStatusCode status, bool isDeprecated)
+    {
+        await using WebApplication app = await StartAsync();
+        using HttpClient client = app.GetTestClient();
+        using HttpRequestMessage request = new(new HttpMethod(method), new Uri(path, UriKind.Relative)) { Content = new StringContent("text") };
+
+        using HttpResponseMessage answer = await client.SendAsync(request, Ct);
+
+        Assert.Equal(status, answer.StatusCode);
+        Assert.Equal(isDeprecated, answer.Headers.Contains("Deprecation"));
+        Assert.Equal(isDeprecated, answer.Headers.Contains("Link"));
+    }
+
     [Fact]
     public async Task ACurrentRoute_HasNoSuchHeader()
     {
@@ -140,6 +158,8 @@ public sealed class DeprecatedRouteTests(OpenApiDocumentFixture api)
         app.MapGet("/old", () => "old").AllowAnonymous().Deprecated(since, "GET /new");
         app.MapGet("/old-fails", string () => throw new InvalidOperationException()).AllowAnonymous().Deprecated(since, "GET /new");
         app.MapGet("/old-guarded", () => "old").RequireAuthorization().Deprecated(since, "GET /new").ExcludeFromDescription();
+        app.MapPost("/old-body/{id}", (string id, JsonNode body) => id).AllowAnonymous().Deprecated(since, "GET /new").ExcludeFromDescription();
+        app.MapPost("/new-body/{id}", (string id, JsonNode body) => id).AllowAnonymous().ExcludeFromDescription();
         app.MapOpenApi();
         await app.StartAsync(Ct);
 
