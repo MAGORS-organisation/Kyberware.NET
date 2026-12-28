@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Checks the packages of the SDKs, and gives them to npm and Maven Central.
+"""Checks the packages of the SDKs, and says what npm has of the Web SDK.
 
 Nobody can change a version that is published, so everything that can be wrong with a package is checked before it leaves
 the repository. sdk-web.yml and sdk-android.yml check the packages on each pull request and for a release, and
-publish-sdks.yml checks the files of the GitHub release again before it publishes them.
+publish-sdks.yml checks the Web SDK of the GitHub release again before it gives this file to npm.
 
   web PACKAGE.tgz --version V                  checks the npm package
   android FOLDER --version V --out FILE.zip    checks the version in the Maven repository that Gradle wrote, and packs it
@@ -14,15 +14,6 @@ publish-sdks.yml checks the files of the GitHub release again before it publishe
                                                bytes, the dist-tags and the provenance. Fails when it is not complete, or
                                                when the publication would give a dist-tag to an older version
   npm-verify PACKAGE.tgz --version V           waits until npm has the version, then checks that it is complete
-
-  central-state FILE.zip --version V           prints "absent", "incomplete" or "published". Fails when Maven Central has
-                                               other bytes
-  central-bundle FILE.zip --version V --out BUNDLE.zip
-                                               signs the files with the key in MAVEN_GPG_KEY, whose passphrase is in
-                                               MAVEN_GPG_PASSPHRASE
-  central-publish BUNDLE.zip --version V       uploads the bundle and waits until it is published. The token is in
-                                               MAVEN_CENTRAL_USERNAME and MAVEN_CENTRAL_PASSWORD
-  central-verify FILE.zip --version V          waits for the files on Maven Central and compares them
 
 A problem is one ::error:: line on standard error, because a workflow reads the answer from standard output. The exit code
 is then 1. Python 3.12, standard library only.
@@ -36,16 +27,12 @@ import hashlib
 import http.client
 import io
 import json
-import os
 import re
-import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 import urllib.error
 import urllib.request
-import uuid
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -77,15 +64,14 @@ MAVEN_FILES = (".aar", ".pom", ".module", "-sources.jar", "-javadoc.jar")
 MAVEN_LICENCE = "META-INF/net/kyberware/kyberware-sdk/LICENSE.txt"
 AAR_MAX_BYTES = 400_000
 CHECKSUMS = ("md5", "sha1", "sha256", "sha512")
-DEPLOYMENTS = "https://central.sonatype.com/publishing/deployments"
 
 
 class PackageError(Exception):
-    """Something is wrong with a package or with a registry. The message is for the log of the workflow."""
+    """Something is wrong with a package, or with npm. The message is for the log of the workflow."""
 
 
 class Unavailable(PackageError):
-    """A registry does not answer, or has a problem of its own. The same request can work later."""
+    """npm does not answer, or has a problem of its own. The same request can work later."""
 
 
 def require(condition: object, message: str) -> None:
@@ -199,9 +185,8 @@ def maven_path(version: str) -> str:
 
 
 def with_checksums(files: dict[str, bytes]) -> dict[str, bytes]:
-    """The files with their checksums. A signature needs none."""
     checksums = {f"{name}.{kind}": hashlib.new(kind, data).hexdigest().encode()
-                 for name, data in files.items() if not name.endswith(".asc") for kind in CHECKSUMS}
+                 for name, data in files.items() for kind in CHECKSUMS}
     return files | checksums
 
 
@@ -239,7 +224,7 @@ def check_pom(pom: str, version: str) -> dict[str, str]:
                 "licenses/license/name": "MIT License", "licenses/license/url": "https://opensource.org/licenses/MIT"}
     for path, text in expected.items():
         require(value(path) == text, f"POM: {path} must be {text}, not '{value(path)}'")
-    # Maven Central demands these too: https://central.sonatype.org/publish/requirements/
+    # Programs that list the libraries of an app, with their licences and their sources, read these.
     for path in ("name", "description", "url", "developers/developer/name", "developers/developer/email", "scm/connection",
                  "scm/developerConnection", "scm/url"):
         require(value(path), f"POM: {path} is missing")
@@ -326,43 +311,33 @@ def write_maven(path: Path, files: dict[str, bytes], version: str) -> None:
             z.writestr(entry, data)
 
 
-# ==== Requests ========================================================================================================
+# ==== npm =============================================================================================================
 
 
-def address_of(request: str | urllib.request.Request) -> str:
-    return request if isinstance(request, str) else request.full_url
-
-
-def fetch(request: str | urllib.request.Request) -> bytes | None:
-    """The body of an answer, or None for 404."""
+def fetch_json(address: str) -> dict | None:
+    """The JSON object at this address, or None for 404. Something else, such as the page of a proxy, is no answer."""
     try:
         try:
-            answer = urllib.request.urlopen(request, timeout=60)
+            answer = urllib.request.urlopen(address, timeout=60)
         except urllib.error.HTTPError as error:
             answer = error  # an answer too, and its body can also stop in the middle
         with answer:
             status, body = answer.status, answer.read()
     except (OSError, http.client.HTTPException) as error:
-        raise Unavailable(f"no answer from {address_of(request)}: {error}") from error
+        raise Unavailable(f"no answer from {address}: {error}") from error
     if status == 404:
         return None
     if not 200 <= status < 300:
         kind = Unavailable if status == 429 or status >= 500 else PackageError
-        raise kind(f"HTTP {status} from {address_of(request)}: {body.decode('utf-8', 'replace')[:2000]}")
-    return body
-
-
-def fetch_json(request: str | urllib.request.Request) -> dict | None:
-    """The JSON object of an answer, or None for 404. Something else, such as the page of a proxy, is no answer."""
-    body = fetch(request)
+        raise kind(f"HTTP {status} from {address}: {body.decode('utf-8', 'replace')[:2000]}")
     try:
-        return None if body is None else json_object(address_of(request), body)
+        return json_object(address, body)
     except PackageError as error:
         raise Unavailable(str(error)) from error
 
 
 def wait_until(ready: Callable[[], bool], seconds: float, failure: str) -> None:
-    """Asks again and again. A registry that does not answer for a moment does not end a publication."""
+    """Asks again and again. When npm does not answer for a moment, this does not end the publication."""
     end = time.monotonic() + seconds
     while True:
         problem = ""
@@ -373,9 +348,6 @@ def wait_until(ready: Callable[[], bool], seconds: float, failure: str) -> None:
             problem = f" ({error})"
         require(time.monotonic() < end, f"{failure} after {seconds:.0f} s{problem}")
         time.sleep(min(15, max(0.01, seconds / 20)))
-
-
-# ==== npm =============================================================================================================
 
 
 def npm_document(registry: str) -> dict:
@@ -427,101 +399,11 @@ def npm_verify(registry: str, archive: Path, version: str, wait: float) -> None:
     npm_state(document, archive, version)
 
 
-# ==== Maven Central ===================================================================================================
-
-
-def central_state(repository: str, archive: Path, version: str) -> str:
-    parse(version)
-    files = read_maven(archive, version)
-    present = {name: fetch(f"{repository}/{maven_path(version)}/{name}") for name in files}
-    wrong = [name for name, data in files.items() if present[name] not in (None, data)]
-    require(not wrong, f"Maven Central has {version} with other files: {wrong}")
-    missing = [name for name in files if present[name] is None]
-    return "published" if not missing else "absent" if len(missing) == len(files) else "incomplete"
-
-
-def central_bundle(archive: Path, version: str, out: Path) -> None:
-    """Adds a signature to each file, with a key ring that exists only for this call."""
-    files = read_maven(archive, version)
-    signed = dict(files)
-    with tempfile.TemporaryDirectory() as folder:
-        environment = {**os.environ, "GNUPGHOME": folder}
-
-        def gpg(purpose: str, *arguments: str, stdin: str = "") -> str:
-            result = subprocess.run(["gpg", "--batch", "--status-fd", "1", *arguments], input=stdin, env=environment,
-                                    capture_output=True, encoding="utf-8", errors="replace", check=False)
-            require(result.returncode == 0, f"gpg cannot {purpose}: {result.stderr.strip()}")
-            return result.stdout
-
-        gpg("import MAVEN_GPG_KEY", "--import", stdin=os.environ["MAVEN_GPG_KEY"])
-        listing = gpg("list the key", "--list-secret-keys", "--with-colons").splitlines()
-        keys = [listing[i + 1].split(":")[9] for i, line in enumerate(listing) if line.startswith("sec:")]
-        require(len(keys) == 1, f"MAVEN_GPG_KEY must have one secret key, not {len(keys)}")
-        for name, data in files.items():
-            path = Path(folder) / name
-            path.write_bytes(data)
-            # The "!" is for the primary key: Maven Central does not know the subkeys.
-            gpg(f"sign {name}", "--pinentry-mode", "loopback", "--passphrase-fd", "0", "--local-user", f"{keys[0]}!", "--armor",
-                "--detach-sign", str(path), stdin=os.environ.get("MAVEN_GPG_PASSPHRASE", ""))
-            status = gpg(f"verify the signature of {name}", "--verify", f"{path}.asc", str(path))
-            require(re.search(rf"VALIDSIG {keys[0]} ", status), f"the signature of {name} is not from the key {keys[0]}")
-            signed[f"{name}.asc"] = Path(f"{path}.asc").read_bytes()
-    write_maven(out, signed, version)
-
-
-def central_request(
-    central: str, path: str, data: bytes = b"", content_type: str | None = None
-) -> urllib.request.Request:
-    user, password = os.environ["MAVEN_CENTRAL_USERNAME"], os.environ["MAVEN_CENTRAL_PASSWORD"]
-    request = urllib.request.Request(f"{central}/api/v1/publisher/{path}", data=data, method="POST")
-    request.add_header("Authorization", "Bearer " + base64.b64encode(f"{user}:{password}".encode()).decode())
-    if content_type is not None:
-        request.add_header("Content-Type", content_type)
-    return request
-
-
-def central_publish(central: str, bundle: Path, version: str, wait: float) -> None:
-    boundary = uuid.uuid4().hex
-    head = (f'--{boundary}\r\nContent-Disposition: form-data; name="bundle"; filename="{bundle.name}"\r\n'
-            "Content-Type: application/octet-stream\r\n\r\n").encode()
-    body = head + bundle.read_bytes() + f"\r\n--{boundary}--\r\n".encode()
-    # AUTOMATIC: a person has approved the job already.
-    path = f"upload?name={GROUP}:{ARTIFACT}:{version}&publishingType=AUTOMATIC"
-    try:
-        answer = fetch(central_request(central, path, body, f"multipart/form-data; boundary={boundary}"))
-    except Unavailable as error:
-        raise PackageError(f"{error}. The bundle can be there in spite of this: look at {DEPLOYMENTS}") from error
-    require(answer is not None, f"{central} does not know {path}")
-    deployment = answer.decode("utf-8", "replace").strip()
-    require(re.fullmatch(r"[0-9A-Za-z-]+", deployment), f"unexpected answer of the upload: {deployment[:200]}")
-    print(f"deployment {deployment}", flush=True)
-
-    seen = ""
-
-    def published() -> bool:
-        nonlocal seen
-        # The bundle is there, so an answer that does not say its state is only a reason to ask again.
-        status = fetch_json(central_request(central, f"status?id={deployment}")) or {}
-        state = str(status.get("deploymentState"))
-        require(state != "FAILED", f"Maven Central refused the bundle: {json.dumps(status.get('errors'), indent=2)}")
-        if state != seen and re.fullmatch(r"[A-Z_]+", state):
-            print(state, flush=True)
-            seen = state
-        return state == "PUBLISHED"
-
-    wait_until(published, wait, f"the deployment {deployment} is not published (see {DEPLOYMENTS})")
-
-
-def central_verify(repository: str, archive: Path, version: str, wait: float) -> None:
-    wait_until(lambda: central_state(repository, archive, version) == "published", wait,
-               f"{repository} does not have the complete {version}")
-
-
 # ======================================================================================================================
 
 
 def main(arguments: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Checks the packages of the SDKs, and gives them to npm and Maven Central.")
+    parser = argparse.ArgumentParser(description="Checks the packages of the SDKs, and says what npm has of the Web SDK.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     def command(name: str, handler: Callable[[argparse.Namespace], object], path: str = "archive") -> argparse.ArgumentParser:
@@ -531,32 +413,17 @@ def main(arguments: list[str] | None = None) -> int:
         sub.set_defaults(handler=handler)
         return sub
 
-    def waits(sub: argparse.ArgumentParser) -> argparse.ArgumentParser:
-        sub.add_argument("--wait", type=float, default=1800, help="seconds to wait for the registry (default: 1800)")
-        return sub
-
     tag = commands.add_parser("npm-tag")
     tag.add_argument("version")
     tag.set_defaults(handler=lambda o: print(npm_tag(o.version)))
     command("web", lambda o: check_web(o.archive, o.version))
     command("android", lambda o: check_android(o.source, o.version, o.out), "source").add_argument("--out", type=Path)
 
-    npm = [
-        command("npm-state", lambda o: print(npm_state(npm_document(o.registry), o.archive, o.version))),
-        waits(command("npm-verify", lambda o: npm_verify(o.registry, o.archive, o.version, o.wait))),
-    ]
-    for sub in npm:
+    state = command("npm-state", lambda o: print(npm_state(npm_document(o.registry), o.archive, o.version)))
+    verify = command("npm-verify", lambda o: npm_verify(o.registry, o.archive, o.version, o.wait))
+    verify.add_argument("--wait", type=float, default=1800, help="seconds to wait for npm (default: 1800)")
+    for sub in (state, verify):
         sub.add_argument("--registry", default="https://registry.npmjs.org")
-    repository = [
-        command("central-state", lambda o: print(central_state(o.repository, o.archive, o.version))),
-        waits(command("central-verify", lambda o: central_verify(o.repository, o.archive, o.version, o.wait))),
-    ]
-    for sub in repository:
-        sub.add_argument("--repository", default="https://repo1.maven.org/maven2")
-    bundle = command("central-bundle", lambda o: central_bundle(o.archive, o.version, o.out))
-    bundle.add_argument("--out", type=Path, required=True)
-    publish = waits(command("central-publish", lambda o: central_publish(o.central, o.archive, o.version, o.wait)))
-    publish.add_argument("--central", default="https://central.sonatype.com")
 
     options = parser.parse_args(arguments)
     try:

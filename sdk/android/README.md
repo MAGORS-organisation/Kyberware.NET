@@ -15,9 +15,8 @@ applies (for example the Compose plugin), or add `org.jetbrains.kotlin:kotlin-gr
 
 ## Install
 
-The library is not on Maven Central yet. Each release from `1.0.0-b1` on has it as an archive in the
-layout of a Maven repository, with the sources and the documentation. Unpack the archive into a folder
-of your project. On Linux and macOS:
+Each release from `1.0.0-b1` on has the library as an archive in the layout of a Maven repository, with
+the sources and the documentation. Unpack the archive into a folder of your project. On Linux and macOS:
 
 ```sh
 curl -fsSLO https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-sdk-android-1.0.0-a3-maven.zip
