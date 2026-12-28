@@ -1,6 +1,6 @@
 # ClickHouse Analytics Synchronization (Experimental)
 
-**Target audience:** System Administrators and Data Engineers
+**Audience:** system administrators and data engineers.
 
 **Prerequisites:**
 - A running Kyberware deployment (`1.0.0-a3`) with PostgreSQL 16 or newer (`postgres:19` by default).
