@@ -23,7 +23,7 @@
         screen size, UTC offset, hardware model). Sent only when the host app enabled the
         probabilistic strategy AND the user granted attribution consent; otherwise the SDK
         omits them entirely. The control plane compares them with the clicks and does not store
-        them.
+        their values. But a probabilistic match keeps which of them agreed with the click.
   - The login key is not collected data. It is a hash of an account that the host app can give to
     resolve(loginKey:). The control plane compares it with the login hints of the website, and
     does not store it. Apple counts data as collected only when somebody can use it for longer

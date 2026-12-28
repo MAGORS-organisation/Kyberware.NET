@@ -23,7 +23,7 @@ final class PrivacyManifestTests: XCTestCase {
             // data, and Apple counts personal data as linked to the user.
             "NSPrivacyCollectedDataTypeDeviceID": true,
             "NSPrivacyCollectedDataTypeProductInteraction": true,
-            // The device signals. The server does not store them.
+            // The device signals. The server does not store their values, but a match keeps which of them agreed.
             "NSPrivacyCollectedDataTypeOtherUsageData": false,
         ])
     }
