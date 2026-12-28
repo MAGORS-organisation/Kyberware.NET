@@ -991,10 +991,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   referrer. Before, it kept both, and `resolve()` continued to give the match.
 - **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on
   the device again.
-- **iOS SDK:** as long as your app gave no decision to `setConsent(_:)`, `resolve()` sent the default, as if the user had
-  refused at this moment. Now it sends no decision then, as the Android SDK does. The answer of the control plane is the
-  same. The SDK also does not send a refusal that is only in the configuration, because it looks like the default. It
-  still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
+- **iOS SDK:** when your app gave no decision, neither to `setConsent(_:)` nor in the configuration, `resolve()` sent a
+  refusal with the time of the start. Now it sends no decision then, as the Android SDK does. The answer of the control
+  plane is the same. The SDK also does not send a refusal that is only in the configuration, because it looks like the
+  default. It still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
 - **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** it did not name the login key that your app can give to
   `resolve(loginKey:)`. In the consent mode `full`, the control plane keeps a hash of this key until you erase the
   installation. Thus Apple counts it as collected data, and the manifest now has the type User ID. The control plane
