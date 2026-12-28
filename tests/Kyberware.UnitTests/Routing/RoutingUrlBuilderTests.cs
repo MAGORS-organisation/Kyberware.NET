@@ -476,6 +476,27 @@ public sealed class RoutingUrlBuilderTests
     }
 
     [Fact]
+    public void BuildStoreUrl_Android_DoesNotBuildALongReferrerAgainForEachPairThatMustGo()
+    {
+        // Until 1.0.0-a3, a template had no limit, and the edge node does this work for each visit. With a new text for each
+        // pair, this template would need more than one gigabyte.
+        LinkSnapshot link = TestLinks.Snapshot(androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example");
+        string pairs = string.Join('&', Enumerable.Repeat("a=b", 5_000));
+        RoutingDecision decision = WebDecision with { ReferrerTemplate = $"{pairs}&dl_cid={{click_id}}&{pairs}" };
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        string referrer = ReferrerOf(RoutingUrlBuilder.BuildStoreUrl(
+            decision, link, TestClients.Client(Platform.Android), ClickId, TestClients.FullConsent));
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        string decoded = Uri.UnescapeDataString(referrer);
+        Assert.InRange(referrer.Length, RoutingUrlBuilder.MaxEncodedReferrerLength - "%26a%3Db".Length + 1, RoutingUrlBuilder.MaxEncodedReferrerLength);
+        Assert.StartsWith("a=b&a=b&", decoded, StringComparison.Ordinal);
+        Assert.EndsWith("&a=b&dl_cid=" + ClickId, decoded, StringComparison.Ordinal);
+        Assert.True(allocated < 20_000_000, $"One URL needed {allocated:N0} bytes.");
+    }
+
+    [Fact]
     public void BuildStoreUrl_Android_PreservesTheStorePackageParameter()
     {
         LinkSnapshot link = TestLinks.Snapshot(androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example&hl=sk");
