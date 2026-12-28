@@ -86,23 +86,6 @@ export interface PlatformHints {
   readonly platform?: string;
 }
 
-interface NavigatorView {
-  userAgent?: string;
-  maxTouchPoints?: number;
-  platform?: string;
-}
-
-function currentNavigator(): NavigatorView | undefined {
-  return (globalThis as { navigator?: NavigatorView }).navigator;
-}
-
-function currentHints(nav: NavigatorView): PlatformHints {
-  const hints: { maxTouchPoints?: number; platform?: string } = {};
-  if (typeof nav.maxTouchPoints === 'number') hints.maxTouchPoints = nav.maxTouchPoints;
-  if (typeof nav.platform === 'string') hints.platform = nav.platform;
-  return hints;
-}
-
 /** Classify the operating system family. */
 export function detectPlatform(userAgent: string, hints: PlatformHints = {}): DevicePlatform {
   const ua = userAgent;
@@ -141,19 +124,11 @@ export function detectChannel(userAgent: string): Channel {
 
 /** Extract a coarse mobile OS version, e.g. `17.5` or `14`. Desktop versions are not reported. */
 export function detectOsVersion(userAgent: string): string | undefined {
-  const ios = /\b(?:iPhone|iPad|iPod)\b.*?\bOS (\d+)[._](\d+)/i.exec(userAgent);
-  if (ios !== null) {
-    const major = ios[1];
-    const minor = ios[2];
-    if (major !== undefined && minor !== undefined) return `${major}.${minor}`;
-  }
-  const android = /\bAndroid (\d+)(?:\.(\d+))?/i.exec(userAgent);
-  if (android !== null) {
-    const major = android[1];
-    const minor = android[2];
-    if (major !== undefined) return minor === undefined ? major : `${major}.${minor}`;
-  }
-  return undefined;
+  const version =
+    /\b(?:iPhone|iPad|iPod)\b.*?\bOS (\d+)[._](\d+)/i.exec(userAgent) ??
+    /\bAndroid (\d+)(?:\.(\d+))?/i.exec(userAgent);
+  // Android often has no minor version.
+  return version?.slice(1).filter(Boolean).join('.');
 }
 
 /** True for every `in_app_*` channel. */
@@ -177,9 +152,8 @@ export function requiresUserTapForAppLink(info: Pick<PlatformInfo, 'channel' | '
 
 /** Classify the current browser, or a supplied user-agent string. */
 export function detect(userAgent?: string, hints?: PlatformHints): PlatformInfo {
-  const nav = userAgent === undefined ? currentNavigator() : undefined;
-  const ua = userAgent ?? (typeof nav?.userAgent === 'string' ? nav.userAgent : '');
-  const resolvedHints = hints ?? (nav === undefined ? {} : currentHints(nav));
+  const nav = userAgent === undefined ? (globalThis as { navigator?: Partial<Navigator> }).navigator : undefined;
+  const ua = userAgent ?? nav?.userAgent ?? '';
   const channel = detectChannel(ua);
   const osVersion = detectOsVersion(ua);
   const info: {
@@ -189,7 +163,7 @@ export function detect(userAgent?: string, hints?: PlatformHints): PlatformInfo 
     isCrawler: boolean;
     osVersion?: string;
   } = {
-    platform: detectPlatform(ua, resolvedHints),
+    platform: detectPlatform(ua, hints ?? nav),
     channel,
     isInAppWebView: isInAppChannel(channel),
     isCrawler: channel === 'crawler',

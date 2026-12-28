@@ -1,3 +1,4 @@
+import { isRecord } from './api.js';
 import { createKyberware } from './index.js';
 import type { KyberwareClient, SmartBannerOptions } from './types.js';
 
@@ -36,10 +37,6 @@ function parseBanner(raw: string | null, doc: Document): SmartBannerOptions | un
   }
   warn('data-banner must be "true" or a JSON object');
   return undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** Create the client from `<script data-endpoint data-sdk-key …>`. Idempotent. */

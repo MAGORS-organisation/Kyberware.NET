@@ -15,8 +15,8 @@ import { createLogger } from './log.js';
 import { detect } from './platform.js';
 import { createQueue, isValidEvent } from './queue.js';
 import { createSmartBanner } from './smart-banner.js';
-import { createStore, createSessionStore, readJson, writeJson } from './storage.js';
-import { isSafeWebUrl, referrerFromSearch } from './url.js';
+import { createStore, readJson, writeJson } from './storage.js';
+import { clickIdFromSearch, isSafeWebUrl, referrerFromSearch } from './url.js';
 import type {
   DevicePlatform,
   KyberwareClient,
@@ -59,6 +59,12 @@ const noMatch = (): ResolveResult => ({
   expiresIn: CONSENT_RETRY_SECONDS,
 });
 
+/** A text from the site without white space at its ends, or `undefined` when nothing is left. */
+function trimmed(value: unknown): string | undefined {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text === '' ? undefined : text;
+}
+
 interface ResolveCacheEntry {
   readonly install_id: string;
   readonly stored_at: number;
@@ -86,8 +92,8 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
 
   const logger = createLogger(config.logLevel ?? 'warn');
   const namespace = config.storageNamespace ?? 'kyberware';
-  const store = createStore(namespace);
-  const session = createSessionStore(namespace);
+  const store = createStore('localStorage', namespace);
+  const session = createStore('sessionStorage', namespace);
   const timeoutMs = config.timeoutMs ?? 4000;
 
   const consent = createConsent({ initial: config.consent, store, logger });
@@ -179,6 +185,10 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     return isKnownMatchType(entry.result.matchType) ? entry.result : { ...entry.result, matchType: 'none' };
   };
 
+  /** The query string of the page URL, or an empty one when the SDK must not read it. */
+  const pageSearch = (): string =>
+    config.readUrlParams === false ? '' : ((globalThis as { location?: { search?: string } }).location?.search ?? '');
+
   const isDestroyed = (): boolean => destroyed;
 
   async function resolve(options: ResolveOptions = {}): Promise<ResolveResult> {
@@ -193,15 +203,9 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
       const cached = readCache(id);
       // New evidence (a claim code, a login key, an explicit referrer) is worth a request
       // unless the cached answer is already deterministic, as in the iOS and Android SDKs.
-      const given = (value: string | undefined): boolean => value !== undefined && value.trim() !== '';
-      const evidence = given(options.claimCode) || given(options.loginKey) || given(options.referrer);
-      if (cached !== null && !(evidence && !isDeterministic(cached))) return cached;
+      const evidence = trimmed(options.claimCode) ?? trimmed(options.loginKey) ?? trimmed(options.referrer);
+      if (cached !== null && (evidence === undefined || isDeterministic(cached))) return cached;
     }
-
-    const search = (globalThis as { location?: { search?: string } }).location?.search;
-    const referrer =
-      options.referrer ??
-      (config.readUrlParams !== false && typeof search === 'string' ? referrerFromSearch(search) : undefined);
 
     // Without the opt-in: no `signals` member at all — not an empty object.
     const signals = consent.canSendDeviceSignals(config.probabilisticSignals === true) ? collectSignals() : undefined;
@@ -211,7 +215,7 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
       platform: platformInfo.platform,
       appVersion: config.appVersion,
       osVersion: platformInfo.osVersion,
-      referrer,
+      referrer: options.referrer ?? referrerFromSearch(pageSearch()),
       claimCode: options.claimCode,
       loginKey: options.loginKey,
       signals,
@@ -235,27 +239,13 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     return result;
   }
 
-  function clickIdFromLocation(): string | undefined {
-    const search = (globalThis as { location?: { search?: string } }).location?.search;
-    if (typeof search !== 'string' || search === '' || search === '?') return undefined;
-    try {
-      const cid = new URLSearchParams(search).get('dl_cid');
-      return cid !== null && cid !== '' ? cid : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   async function recordLoginHint(options: LoginHintOptions): Promise<LoginHintResult> {
     sync();
     if (destroyed || !consent.canReadLinkParams()) return { accepted: false };
-    const loginKey = typeof options.loginKey === 'string' ? options.loginKey.trim() : '';
-    if (loginKey === '' || loginKey.length > 256) return { accepted: false };
-    const explicitClickId =
-      typeof options.clickId === 'string' && options.clickId.trim() !== '' ? options.clickId.trim() : undefined;
-    const url = typeof options.url === 'string' && options.url.trim() !== '' ? options.url.trim() : undefined;
-    const clickId =
-      explicitClickId ?? (url === undefined && config.readUrlParams !== false ? clickIdFromLocation() : undefined);
+    const loginKey = trimmed(options.loginKey);
+    if (loginKey === undefined || loginKey.length > 256) return { accepted: false };
+    const url = trimmed(options.url);
+    const clickId = trimmed(options.clickId) ?? (url === undefined ? clickIdFromSearch(pageSearch()) : undefined);
     if (clickId === undefined && url === undefined) return { accepted: false };
     const res = await api.sendLoginHint(
       buildLoginHintRequest({

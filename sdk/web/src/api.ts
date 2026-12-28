@@ -39,11 +39,8 @@ export const PROBLEM_CODES = {
  */
 export function problemCodeOf(type: unknown): string | undefined {
   if (typeof type !== 'string') return undefined;
-  // Linear on purpose: the input comes from a server body, so no backtracking regex.
   const cut = type.search(/[?#]/);
-  let end = cut === -1 ? type.length : cut;
-  while (end > 0 && type.charCodeAt(end - 1) === 0x2f /* '/' */) end -= 1;
-  const path = type.slice(0, end);
+  const path = stripTrailingSlashes(cut === -1 ? type : type.slice(0, cut));
   const code = path.slice(path.lastIndexOf('/') + 1);
   return code.length > 0 ? code : undefined;
 }
@@ -181,7 +178,8 @@ function compact<T extends object>(value: T): T {
   return Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined)) as T;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+/** `true` for a JSON object: not for `null` and not for a list. */
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
@@ -464,19 +462,14 @@ const MAX_RETRY_AFTER_MS = 5 * 60 * 1000;
 export function parseRetryAfter(header: string | null, now: number = Date.now()): number | undefined {
   if (header === null || header === '') return undefined;
   const trimmed = header.trim();
-  if (/^\d+$/.test(trimmed)) {
-    const seconds = Number(trimmed);
-    if (!Number.isFinite(seconds)) return MAX_RETRY_AFTER_MS;
-    return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, seconds * 1000));
-  }
-  const at = Date.parse(trimmed);
-  return Number.isNaN(at) ? undefined : Math.min(MAX_RETRY_AFTER_MS, Math.max(0, at - now));
+  const delay = /^\d+$/.test(trimmed) ? Number(trimmed) * 1000 : Date.parse(trimmed) - now;
+  return Number.isNaN(delay) ? undefined : Math.min(MAX_RETRY_AFTER_MS, Math.max(0, delay));
 }
 
 /**
- * Drop trailing slashes from a URL the host application supplied. A loop rather than `/\/+$/`:
- * that expression backtracks quadratically on a long run of slashes that is not at the end of
- * the string, and the endpoint is host-application input (CodeQL js/polynomial-redos).
+ * Drop trailing slashes from a URL the host application or the server supplied. A loop rather than
+ * `/\/+$/`: that expression backtracks quadratically on a long run of slashes that is not at the end
+ * of the string, and both are input from outside (CodeQL js/polynomial-redos).
  */
 export function stripTrailingSlashes(value: string): string {
   let end = value.length;

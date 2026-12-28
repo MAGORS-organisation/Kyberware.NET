@@ -296,6 +296,7 @@ const TABLE: readonly Row[] = [
     ua: 'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
     platform: 'android',
     channel: 'crawler',
+    osVersion: '6.0',
   },
   {
     name: 'Pinterestbot beats in_app_pinterest',

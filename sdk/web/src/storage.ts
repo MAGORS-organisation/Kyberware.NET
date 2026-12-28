@@ -26,10 +26,12 @@ export interface KeyValueStore {
 type WebStorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** The storage when it can be read. {@link wrap} handles each write that fails. */
-function probe(candidate: WebStorageLike | null | undefined): WebStorageLike | null {
+function pick(kind: 'localStorage' | 'sessionStorage'): WebStorageLike | null {
   try {
-    candidate?.getItem('');
-    return candidate ?? null;
+    // Merely touching the property throws in some hardened configurations.
+    const storage = (globalThis as Partial<Pick<Window, typeof kind>>)[kind];
+    storage?.getItem('');
+    return storage ?? null;
   } catch {
     return null;
   }
@@ -89,29 +91,12 @@ function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
   };
 }
 
-function pick(kind: 'local' | 'session'): WebStorageLike | null {
-  const scope = globalThis as { localStorage?: Storage; sessionStorage?: Storage };
-  try {
-    return probe(kind === 'local' ? scope.localStorage : scope.sessionStorage);
-  } catch {
-    // Merely touching the property throws in some hardened configurations.
-    return null;
-  }
-}
-
-/** Durable store backed by `localStorage`, with an in-memory fallback. */
-export function createStore(namespace = 'kyberware', backing?: WebStorageLike | null): KeyValueStore {
-  const resolved = backing === undefined ? pick('local') : probe(backing);
-  return resolved === null ? memoryStore(namespace) : wrap(resolved, namespace);
-}
-
-/** Per-tab store backed by `sessionStorage`, with an in-memory fallback. */
-export function createSessionStore(
-  namespace = 'kyberware',
-  backing?: WebStorageLike | null,
-): KeyValueStore {
-  const resolved = backing === undefined ? pick('session') : probe(backing);
-  return resolved === null ? memoryStore(namespace) : wrap(resolved, namespace);
+/**
+ * A store with an in-memory fallback: `localStorage` is the durable one, and `sessionStorage` is the one of this tab.
+ */
+export function createStore(kind: 'localStorage' | 'sessionStorage', namespace: string): KeyValueStore {
+  const backing = pick(kind);
+  return backing === null ? memoryStore(namespace) : wrap(backing, namespace);
 }
 
 /** Exported for tests and for hosts that need an explicit non-persistent store. */

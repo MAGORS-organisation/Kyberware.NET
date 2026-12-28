@@ -110,6 +110,20 @@ describe('consent on several pages', () => {
     });
   });
 
+  it('works for one page when the browser refuses each access to its storage', async () => {
+    for (const name of ['localStorage', 'sessionStorage'] as const) {
+      vi.spyOn(globalThis, name, 'get').mockImplementation(() => { throw new DOMException('denied', 'SecurityError'); });
+    }
+    const { kyberware, calls } = start();
+    kyberware.setConsent(BOTH);
+
+    expect((await kyberware.resolve()).matched).toBe(true);
+    expect((await kyberware.resolve()).matched).toBe(true);
+
+    expect(calls).toHaveLength(1);
+    expect(kyberware.getInstallId()).toBe(calls[0]!.body?.install_id);
+  });
+
   describe('a tab that is already open', () => {
     /** A tab with a match and a waiting event. The visitor then makes these decisions in a different tab. */
     async function tabThatMissed(...decisions: (typeof BOTH)[]) {

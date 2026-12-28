@@ -231,6 +231,7 @@ describe('offline event queue', () => {
         { type: 'session', ts: '2026-08-03T09:00:00Z' }, // 31 days old
         { type: 'session', ts: '2026-08-06T10:00:00Z' }, // 28 days old
         { type: 'bogus', ts: '2026-09-03T09:00:00Z' },
+        { type: 'session', ts: 'yesterday' },
         'not an event',
       ]),
     );

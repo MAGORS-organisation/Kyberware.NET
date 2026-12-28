@@ -221,6 +221,10 @@ describe('api client', () => {
     const now = Date.parse('2026-09-03T10:00:00Z');
     expect(parseRetryAfter('Thu, 03 Sep 2026 10:00:10 GMT', now)).toBe(10_000);
     expect(parseRetryAfter('Thu, 03 Sep 2026 09:00:00 GMT', now)).toBe(0);
+    // At most five minutes, also for a number that JavaScript reads as Infinity.
+    expect(parseRetryAfter('Thu, 03 Sep 2026 11:00:00 GMT', now)).toBe(300_000);
+    expect(parseRetryAfter('3600')).toBe(300_000);
+    expect(parseRetryAfter('9'.repeat(400))).toBe(300_000);
   });
 
   it('posts login hints to /v1/login-hints via sendLoginHint', async () => {

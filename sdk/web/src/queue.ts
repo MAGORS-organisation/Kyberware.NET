@@ -52,9 +52,10 @@ export function isValidEvent(value: unknown): value is KyberwareEvent {
   return typeof type === 'string' && (EVENT_TYPES as readonly string[]).includes(type);
 }
 
+/** Outside a browser (SSR, workers), there is nothing to listen on. The queue still works. */
 interface ListenerTarget {
-  addEventListener(type: string, listener: () => void): void;
-  removeEventListener(type: string, listener: () => void): void;
+  addEventListener?(type: string, listener: () => void): void;
+  removeEventListener?(type: string, listener: () => void): void;
 }
 
 export interface QueueOptions {
@@ -94,32 +95,14 @@ export interface EventQueue {
   destroy(): void;
 }
 
-function ageOf(event: KyberwareEvent, now: number): number {
-  if (event.ts === undefined) return 0;
-  const at = Date.parse(event.ts);
-  return Number.isNaN(at) ? Number.POSITIVE_INFINITY : now - at;
-}
-
 export function createQueue(options: QueueOptions): EventQueue {
   const { store, send, mayFlush, logger } = options;
   const maxSize = Math.max(1, options.maxSize ?? 200);
   const flushIntervalMs = Math.max(0, options.flushIntervalMs ?? 3000);
   const maxAgeMs = options.maxAgeMs ?? DEFAULT_MAX_EVENT_AGE_MS;
   const now = options.now ?? ((): number => Date.now());
-  // Outside a browser (SSR, workers) there is no window to listen on; the queue still works.
-  const g = globalThis as { addEventListener?: unknown; document?: QueueOptions['document'] };
-  const win =
-    options.window === undefined
-      ? typeof g.addEventListener === 'function'
-        ? (globalThis as NonNullable<QueueOptions['window']>)
-        : null
-      : options.window;
-  const doc =
-    options.document === undefined
-      ? typeof g.document?.addEventListener === 'function'
-        ? g.document
-        : null
-      : options.document;
+  const page = globalThis as NonNullable<QueueOptions['window']> & Pick<QueueOptions, 'document'>;
+  const { window: win = page, document: doc = page.document } = options;
 
   let items: KyberwareEvent[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -143,7 +126,8 @@ export function createQueue(options: QueueOptions): EventQueue {
     items = stored
       .filter((e): e is KyberwareEvent => {
         if (!isValidEvent(e)) return false;
-        const age = ageOf(e, t);
+        // A `ts` that is not a time gives NaN, which is in no range.
+        const age = e.ts === undefined ? 0 : t - Date.parse(e.ts);
         return age <= maxAgeMs && age >= -MAX_FUTURE_SKEW_MS;
       })
       .slice(-maxSize);
@@ -176,6 +160,17 @@ export function createQueue(options: QueueOptions): EventQueue {
     return batch;
   };
 
+  /** Schedule the next attempt after a retriable failure (see the module comment). Returns its delay. */
+  const retryLater = (error: unknown, batch: readonly KyberwareEvent[]): number => {
+    const answer = error instanceof KyberwareError ? error : undefined;
+    if (answer?.status === 429 && batch.length > 1) batchLimit = Math.ceil(batch.length / 2);
+    attempt += 1;
+    const delay = Math.min(MAX_BACKOFF_MS, Math.max(0, answer?.retryAfterMs ?? 1000 * 2 ** (attempt - 1)));
+    nextAttemptAt = now() + delay;
+    schedule(delay);
+    return delay;
+  };
+
   async function run(keepalive: boolean): Promise<boolean> {
     while (mayFlush() && items.length > 0) {
       if (keepalive) {
@@ -185,23 +180,12 @@ export function createQueue(options: QueueOptions): EventQueue {
         remove(batch);
         void send(batch, true).catch((error: unknown) => {
           logger?.debug('keepalive flush failed', error instanceof Error ? error.message : error);
-          // Still running, so the page survived (a hidden tab): put a retriable batch back and
-          // honour the same 429 halving and Retry-After / backoff bounds as a normal flush.
+          // Still running, so the page survived (a hidden tab): put a retriable batch back.
           if (destroyed || (error instanceof KyberwareError && !error.retriable)) return;
           if (!mayFlush() || clears !== clearsBefore) return;
-          if (error instanceof KyberwareError && error.status === 429 && batch.length > 1) {
-            batchLimit = Math.ceil(batch.length / 2);
-          }
-          attempt += 1;
-          const fromServer = error instanceof KyberwareError ? error.retryAfterMs : undefined;
-          const delay =
-            fromServer !== undefined
-              ? Math.min(MAX_BACKOFF_MS, Math.max(0, fromServer))
-              : Math.min(MAX_BACKOFF_MS, 1000 * 2 ** (attempt - 1));
-          nextAttemptAt = now() + delay;
           items = [...batch, ...items].slice(-maxSize);
           persist();
-          schedule(delay);
+          retryLater(error, batch);
         });
         return items.length === 0;
       }
@@ -217,18 +201,8 @@ export function createQueue(options: QueueOptions): EventQueue {
           remove(batch);
           continue;
         }
-        if (error instanceof KyberwareError && error.status === 429 && batch.length > 1) {
-          batchLimit = Math.ceil(batch.length / 2);
-        }
-        attempt += 1;
-        const fromServer = error instanceof KyberwareError ? error.retryAfterMs : undefined;
-        const delay =
-          fromServer !== undefined
-            ? Math.min(MAX_BACKOFF_MS, Math.max(0, fromServer))
-            : Math.min(MAX_BACKOFF_MS, 1000 * 2 ** (attempt - 1));
-        nextAttemptAt = now() + delay;
+        const delay = retryLater(error, batch);
         logger?.debug(`flush failed, retry in ${delay} ms`, error instanceof Error ? error.message : error);
-        schedule(delay);
         return false;
       }
     }
@@ -267,9 +241,9 @@ export function createQueue(options: QueueOptions): EventQueue {
     void flush();
   };
 
-  win?.addEventListener('pagehide', onHide);
-  win?.addEventListener('online', onOnline);
-  doc?.addEventListener('visibilitychange', onVisibility);
+  win?.addEventListener?.('pagehide', onHide);
+  win?.addEventListener?.('online', onOnline);
+  doc?.addEventListener?.('visibilitychange', onVisibility);
 
   load();
   if (items.length > 0) schedule(flushIntervalMs);
@@ -312,9 +286,9 @@ export function createQueue(options: QueueOptions): EventQueue {
         clearTimeout(timer);
         timer = null;
       }
-      win?.removeEventListener('pagehide', onHide);
-      win?.removeEventListener('online', onOnline);
-      doc?.removeEventListener('visibilitychange', onVisibility);
+      win?.removeEventListener?.('pagehide', onHide);
+      win?.removeEventListener?.('online', onOnline);
+      doc?.removeEventListener?.('visibilitychange', onVisibility);
     },
   };
 }
