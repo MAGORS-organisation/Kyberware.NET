@@ -25,6 +25,8 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 - Kotlin 2.4 or later. Android Gradle plugin 9.0 to 9.5 uses Kotlin 2.2.10 by default. With these versions, raise the
   version of the Kotlin plugin that your app already applies, for example the Compose plugin. Without such a plugin, add
   `org.jetbrains.kotlin:kotlin-gradle-plugin` to the `buildscript` classpath of the top-level build file.
+- For the examples of this guide, also the libraries `androidx.activity:activity` and
+  `androidx.lifecycle:lifecycle-runtime-ktx`.
 
 **Kyberware:**
 
@@ -109,7 +111,8 @@ also has the sources and the documentation.
    > this folder. A build that verifies its dependencies then stops. Do step 6 before step 8.
 
 8. Add the folder to your version control. Each computer that builds your app needs it.
-9. **Verification:** Build your app. The build must end without an error.
+9. Write `import net.kyberware.sdk.Kyberware` into a Kotlin file of your app.
+10. **Verification:** Build your app. The build must end without an error.
 
 ## Start the SDK
 
@@ -123,9 +126,18 @@ short link that starts the app.
 > after a refusal. If you need a consent for this ID, read [Start Only After a Consent](#start-only-after-a-consent)
 > first.
 
+> **CAUTION — Links of Other Domains:** Without `linkHosts`, the SDK reports each `http(s)` link that opens your app. It
+> sends the address of the link without its query, also for other domains and without a consent. Always set `linkHosts`
+> to your custom domain.
+
 1. Call `Kyberware.initialize()` in your `Application` class:
 
    ```kotlin
+   import android.app.Application
+   import net.kyberware.sdk.Kyberware
+   import net.kyberware.sdk.KyberwareLogLevel
+   import net.kyberware.sdk.kyberwareConfig
+
    class App : Application() {
        override fun onCreate() {
            super.onCreate()
@@ -175,6 +187,16 @@ of the screen with `resolveLink()`. This works in each consent mode, also withou
 2. Give each intent of this activity to the SDK, and open the screen:
 
    ```kotlin
+   import android.content.Intent
+   import android.os.Bundle
+   import androidx.activity.ComponentActivity
+   import androidx.lifecycle.lifecycleScope
+   import kotlinx.coroutines.launch
+   import net.kyberware.sdk.DeepLinkAllowlist
+   import net.kyberware.sdk.DeferredLink
+   import net.kyberware.sdk.Kyberware
+   import net.kyberware.sdk.KyberwareException
+
    class MainActivity : ComponentActivity() {
        private val allowlist = DeepLinkAllowlist.builder()
            .host("go.example.com")
@@ -228,7 +250,7 @@ are true:
 
 In each other case, your app starts as usual.
 
-1. Add this function to the first activity of your app:
+1. Add this function to the first activity of your app. It also needs the line `import net.kyberware.sdk.MatchType`:
 
    ```kotlin
    private fun openDeferredLink() {
@@ -264,14 +286,17 @@ There are more methods for a match:
   your website recorded a [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the
   account from your own server. Never use an e-mail address or a user ID.
 - **Claim code:** a page of your own can show a claim code. Your own server gets the code with
-  `POST /api/v1/claim-codes`. When the user types it into the app, call
-  `Kyberware.resolve(ResolveOptions.claimCode(code))`.
+  `POST /api/v1/claim-codes` ([management API](../../README.md#management-api-reference)). When the user types it into
+  the app, call `Kyberware.resolve(ResolveOptions.claimCode(code))`. This page must not call `resolve()` of the Web SDK.
+  A click counts for one installation only, and the browser then gets it.
 - **Probabilistic match:** the control plane compares the network, the version of the operating system, and the language
   with the earlier clicks. This is a guess, so `isDeterministic` is `false`. The method works only at the first
-  `resolve()` of an installation, so make this first call after the attribution consent. It is off by default, and the
-  administrator of Kyberware must [switch it on](../../README.md#switch-on-the-probabilistic-match). With
-  `probabilisticSignals(true)`, the SDK sends the language, the screen size, the UTC offset, and the device model. Of
-  these signals, the control plane compares only the language.
+  `resolve()` of an installation, so make this first call after the attribution consent. It is off by default, and only
+  the administrator of Kyberware can [switch it on](../../README.md#switch-on-the-probabilistic-match).
+
+With `probabilisticSignals(true)`, the SDK also sends the device signals: the language, the screen size, the UTC offset,
+and the device model. Of these signals, the control plane compares only the language. The option does not switch the
+method off: without it, the control plane compares the network and the version of Android.
 
 ## Events
 
@@ -313,7 +338,8 @@ all SDKs, and what the control plane stores.
    Kyberware.setConsent(KyberwareConsent(analytics = true, attribution = true))
    ```
 
-2. If the user gave the attribution consent, call `resolve()` again.
+2. If the user gave the attribution consent, call `openDeferredLink()` again
+   ([Deferred Deep Links](#deferred-deep-links)).
 3. Add a setting to your app with which the user can withdraw each consent.
 4. Give each withdrawal to `setConsent()` too. When this call returns, the data of this consent is not on the device
    anymore.
@@ -341,28 +367,30 @@ The SDK sends this data to the control plane:
 
 | Request | Data |
 |---|---|
-| `resolve()` | The installation ID, the platform, the versions of the app and of Android, and the consent decision if there is one. With the attribution consent, also the install referrer, the login key, the claim code, and the signals for a probabilistic match. |
+| `resolve()` | The installation ID, the platform, the versions of the app and of Android, and the consent decision if there is one. With the attribution consent, also the install referrer, the login key, the claim code, and the device signals. |
 | `resolveLink()` | The short link without its query, the installation ID, the platform, and the version of the app |
 | Events | The events, the installation ID, the platform, and the version of the app |
 
-`link_open` has the short link without its query. The SDK sends it also after a refusal, because it measures your own
-short link and not the user.
+`link_open` has the short link without its query, and the installation ID. The SDK sends it also after a refusal,
+because it measures your own short link and not the user. For this, `linkHosts` must have only your custom domain.
 
 ### Start Only After a Consent
 
 Do these steps only if you need a consent for the installation ID or for `link_open`:
 
 1. Call `Kyberware.initialize()` only after the user agrees. Until then, the SDK stores nothing and sends nothing.
-2. Give the intent that started the app to the SDK after `initialize()`, as in [Deep Links](#deep-links). The SDK then
+2. Store each decision of the user in your app. At each later start, call `initialize()` only if the user agreed.
+3. Give the intent that started the app to the SDK after `initialize()`, as in [Deep Links](#deep-links). The SDK then
    reports the short link and finds its screen.
-3. Send `Kyberware.installId` to your own server for the
+4. Send `Kyberware.installId` to your own server for the
    [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation) when the user withdraws this consent.
 
-   > **WARNING — Lost Installation ID:** Step 4 deletes the installation ID. Without the ID, nobody can erase the data
-   > of this installation in the control plane. Do step 3 first.
+   > **WARNING — Lost Installation ID:** Step 5 deletes the installation ID. Without the ID, nobody can erase the data
+   > of this installation in the control plane. Do step 4 first.
 
-4. Call `Kyberware.deleteLocalData(context)`. It stops the SDK and deletes all data of the SDK on the device.
-5. **Verification:** Read `Kyberware.isInitialized`. It must be `false`.
+5. Call `Kyberware.deleteLocalData(context)`. It stops the SDK and deletes all data of the SDK on the device.
+6. **Verification:** Read `Kyberware.isInitialized`. It must be `false`. The log must have no line with
+   `deleteLocalData:`, because this line says that some data is still on the device.
 
 While the SDK does not run, its functions work like this:
 
@@ -442,7 +470,7 @@ From `1.0.0-b1` on, the public classes and functions of the SDK are a stable int
 
 1. Read the section of the new release in [CHANGELOG.md](../../CHANGELOG.md).
 2. Delete the folder `libs/kyberware`.
-3. Do steps 1 to 5 and step 8 of [Install](#install) with the new version.
+3. Do steps 1 to 5, step 8, and step 10 of [Install](#install) with the new version.
 4. **Verification:** Start the app. The line with `initialised v` in the log must have the new version.
 
 ## Remove the SDK

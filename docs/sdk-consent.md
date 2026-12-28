@@ -76,8 +76,9 @@ event, the SDK does not send it later. In these cases, the SDK can send it a sec
 | Installation ID | It exists only with the attribution consent. A withdrawal deletes it, and the next consent makes a new one. | The SDK creates it at its first start, also after a refusal. A withdrawal does not change it. |
 | Events with the analytics consent alone | They have a temporary installation ID that the SDK does not store. If the visitor gives the attribution consent on the same page, this ID becomes the installation ID. | They have the installation ID. |
 | Match after a withdrawal and a new consent | The page has a new installation ID, and a click counts for one installation only. Thus `resolve()` does not give the match of this click again. | `resolve()` gives the same match one more time. |
-| `resolve()` without the attribution consent | It sends no request. | It sends the installation ID, the platform, the versions of the app and of the system, and the decision. Usually it does this at most once in 30 days. |
-| `link_open` | Rule 7 applies to it. | Rule 7 does not apply to it, because it measures your own short link and not the user. The SDK also sends it without the analytics consent. |
+| `resolve()` without the attribution consent | It sends no request. | It sends the installation ID, the platform, the versions of the app and of the system, and the decision. Usually it does this at most once in 30 days. Before the first decision, the iOS SDK sends a refusal with the current time, and the Android SDK sends no decision. |
+| `link_open` | Rule 7 applies to it. | Rule 7 does not apply to it, because it measures your own short link and not the user. The SDK also sends it without the analytics consent. It has the installation ID. |
+| Links of other domains | The SDK reports no link itself. | Without `linkHosts` in the configuration, the Android SDK reports each `http(s)` link that opens the app, and the iOS SDK reports none. Set `linkHosts` to your custom domain in both. |
 | Several pages or processes | Before each use, the SDK reads the decision that `setConsent()` stored. Thus an open tab uses the decision of a different page from its next call on. With this call, it also deletes its own copy of the answer of `resolve()`. This is also true for a page from the back/forward cache of the browser. | Each process has its own copy of the decision, and it does not see a withdrawal in a different process. |
 | What you must do for this | Use `setConsent()`. If you give the decision only in the configuration, load the page again when the event `pageshow` has `persisted: true`. | Start the Android SDK only in the main process. Give an app extension its own `storageNamespace`, and pass each decision to the app and to the extension. |
 | Deletion of all data | Withdraw both consents. The decision stays, and the note that the visitor closed the smart banner. They have no identifier. | Call `Kyberware.deleteLocalData()`. It stops the SDK, and it deletes the installation ID, the decision, and all other data of the SDK on the device. |
@@ -94,7 +95,12 @@ the SDK sends. A custom domain can have a stricter consent mode than its tenant.
 | :--- | :--- |
 | `off` | None in the database. The rate limits keep the installation ID and the network of the request, for one hour at most by default. |
 | `aggregate_only` (default) | The installation ID, the platform, the version of the app, the time of the first request, and the events. Also that there is no match, or which short link opened the app after a `link_open`. |
-| `full` | The same as in `aggregate_only`. With the attribution consent, also the match, the install referrer, and each login hint. The control plane stores only a hash of a login key. |
+| `full` | The same as in `aggregate_only`. With the attribution consent, also the match, the install referrer, and each login hint. A website has no install referrer: the control plane stores `dl_cid` and the UTM parameters of the address in its place. It stores only a hash of a login key. |
+
+**Probabilistic match:** in the consent mode `full`, the administrator can switch on a comparison with earlier clicks.
+The control plane then compares the network, the version of the operating system, and the language, but only with the
+attribution consent. No option of an SDK switches this method off
+([Switch On the Probabilistic Match](../README.md#switch-on-the-probabilistic-match)).
 
 If only the custom domain has the consent mode `off`, the control plane does not store a `link_open` with a URL on this
 domain. [Privacy and Data Lifecycle](../README.md#privacy-and-data-lifecycle) says how long the control plane keeps the
@@ -105,8 +111,9 @@ data.
 A withdrawal deletes nothing in the control plane. The SDK cannot delete data there, because each person can read the
 SDK key in an app or a page. Your server erases the data.
 
-**Prerequisites:** a server of your own, and an API key with the role `owner`. If the key has scopes, it needs
-`keys:write`.
+**Prerequisites:** a server of your own, the host of the management API, and an API key with the role `owner`. If the
+key has scopes, it needs `keys:write`. By default, the host is your custom domain. With `values-production.yaml` of the
+Helm chart, it is the host in `ingress.controlHost`.
 
 1. Read the installation ID in the app or the page. Use `getInstallId()` in the Web SDK, and `installId` in the others.
 2. Send the installation ID to your server.
@@ -120,10 +127,16 @@ SDK key in an app or a page. Your server erases the data.
    > **WARNING — Irreversible Data Loss:** Step 4 deletes the installation, its attributions, and its events. You
    > cannot get them back. First make sure that the installation ID belongs to this user.
 
-4. Send `DELETE /api/v1/privacy/installs/{install_id}` from your server to the control plane, with the API key. The CLI
-   client has the command [`privacy erase`](cli.md#privacy) for this.
-5. **Verification:** Send the same request again. `erased_installs`, `erased_attributions`, and `erased_sdk_events` in
-   the answer must be `0`.
+4. Send this request from your server to the control plane. As an alternative, use the command
+   [`privacy erase`](cli.md#privacy) of the CLI client:
+
+   ```sh
+   curl -X DELETE -H "Authorization: Bearer $KYBERWARE_API_KEY" https://go.example.com/api/v1/privacy/installs/<install-id>
+   ```
+
+   In the answer, `erased_installs`, `erased_attributions`, or `erased_sdk_events` must be more than `0`. If all three
+   are `0`, the installation ID is wrong, or the control plane has no data for it.
+5. **Verification:** Send the same request again. This time, all three numbers must be `0`.
 
 Some data stays, because it has no installation ID, or because it is a copy outside PostgreSQL, for example in your
 webhook endpoints. [`privacy`](cli.md#privacy) has the list.

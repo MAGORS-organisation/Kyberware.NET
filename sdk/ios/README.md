@@ -64,7 +64,8 @@ only the SDK.
 2. Enter `https://github.com/MAGORS-organisation/Kyberware.NET`.
 3. Choose the rule **Exact Version**, and enter the version of this guide.
 4. Add the product `KyberwareSDK` to your app target.
-5. **Verification:** Build your app. The build must end without an error.
+5. Write `import KyberwareSDK` into a Swift file of your app.
+6. **Verification:** Build your app. The build must end without an error.
 
 **In `Package.swift`:**
 
@@ -80,7 +81,8 @@ only the SDK.
    .product(name: "KyberwareSDK", package: "Kyberware.NET"),
    ```
 
-3. **Verification:** Run `swift package resolve`. It must end without an error.
+3. Write `import KyberwareSDK` into a Swift file of this target.
+4. **Verification:** Build the package. The build must end without an error.
 
 ## Start the SDK
 
@@ -145,6 +147,7 @@ the screen with `resolveLink(_:)`. This works in each consent mode, also without
 3. Add an object that opens the screens. It gives each link to the SDK:
 
    ```swift
+   import Combine
    import KyberwareSDK
    import SwiftUI
 
@@ -166,11 +169,18 @@ the screen with `resolveLink(_:)`. This works in each consent mode, also without
    }
    ```
 
-4. Make this object a `@StateObject` of your app, and give it each URL that iOS opens:
+4. Make this object a `@StateObject` of your app, and give it each URL that iOS opens. In `ExampleApp`, replace `body`
+   with these lines:
 
    ```swift
-   ContentView()
-       .onOpenURL { url in Task { await router.open(url) } }
+   @StateObject private var router = Router()
+
+   var body: some Scene {
+       WindowGroup {
+           ContentView()
+               .onOpenURL { url in Task { await router.open(url) } }
+       }
+   }
    ```
 
 5. **Verification:** Do the [test of a deep link](#test-a-deep-link).
@@ -232,10 +242,13 @@ There are more methods for a match:
   server. Never use an e-mail address or a user ID.
 - **Probabilistic match:** the control plane compares the network, the version of the operating system, and the language
   with the earlier clicks. This is a guess, so `isDeterministic` is `false`. The method works only at the first
-  `resolve()` of an installation, so make this first call after the attribution consent. It is off by default, and the
-  administrator of Kyberware must [switch it on](../../README.md#switch-on-the-probabilistic-match). With
-  `[.claimCode, .login, .probabilistic]` in `deferredStrategies`, the SDK sends the language, the screen size, the UTC
-  offset, and the device model. Of these signals, the control plane compares only the language.
+  `resolve()` of an installation, so make this first call after the attribution consent. It is off by default, and only
+  the administrator of Kyberware can [switch it on](../../README.md#switch-on-the-probabilistic-match).
+
+With `[.claimCode, .login, .probabilistic]` in `deferredStrategies`, the SDK also sends the device signals: the
+language, the screen size, the UTC offset, and the device model. Of these signals, the control plane compares only the
+language. The option does not switch the method off: without it, the control plane compares the network and the version
+of iOS.
 
 ## Events
 
@@ -278,7 +291,8 @@ all SDKs, and what the control plane stores.
    kyberware.setConsent(KyberwareConsent(analytics: true, attribution: true))
    ```
 
-2. If the user gave the attribution consent, call `resolve()` again.
+2. If the user gave the attribution consent, call `openDeferredLink()` again
+   ([Deferred Deep Links](#deferred-deep-links)).
 3. Add a setting to your app with which the user can withdraw each consent.
 4. Give each withdrawal to `setConsent(_:)` too. When this call returns, the data of this consent is not on the device
    anymore.
@@ -307,31 +321,34 @@ The SDK sends this data to the control plane:
 
 | Request | Data |
 |---|---|
-| `resolve()` | The installation ID, the platform, the versions of the app and of iOS, and the consent decision. With the attribution consent, also the claim code, the login key, and the signals for a probabilistic match. |
+| `resolve()` | The installation ID, the platform, the versions of the app and of iOS, and the consent decision. Before the first decision, this is a refusal with the current time. With the attribution consent, also the claim code, the login key, and the device signals. |
 | `resolveLink(_:)` | The short link without its query, the installation ID, the platform, and the version of the app |
 | Events | The events, the installation ID, the platform, and the version of the app |
 
-`link_open` has the short link without its query. The SDK sends it also after a refusal, because it measures your own
-short link and not the user.
+`link_open` has the short link without its query, and the installation ID. The SDK sends it also after a refusal,
+because it measures your own short link and not the user.
 
-The package has a privacy manifest for the App Store (`PrivacyInfo.xcprivacy`). It names this data.
+The package has a privacy manifest for the App Store (`PrivacyInfo.xcprivacy`). It names this data, but not the login
+key. If your app uses `resolve(loginKey:)`, declare the type **User ID** in the privacy manifest of your app.
 
 ### Start Only After a Consent
 
 Do these steps only if you need a consent for the installation ID or for `link_open`:
 
 1. Call `Kyberware.configure(_:)` only after the user agrees. Until then, the SDK stores nothing and sends nothing.
-2. Keep the URL that started the app, and give it to the SDK after `configure(_:)`, as in [Deep Links](#deep-links). The
+2. Store each decision of the user in your app. At each later start, call `configure(_:)` only if the user agreed.
+3. Keep the URL that started the app, and give it to the SDK after `configure(_:)`, as in [Deep Links](#deep-links). The
    SDK then reports the short link and finds its screen.
-3. Send `installId` to your own server for the [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation)
+4. Send `installId` to your own server for the [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation)
    when the user withdraws this consent.
 
-   > **WARNING — Lost Installation ID:** Step 4 deletes the installation ID. Without the ID, nobody can erase the data
-   > of this installation in the control plane. Do step 3 first.
+   > **WARNING — Lost Installation ID:** Step 5 deletes the installation ID. Without the ID, nobody can erase the data
+   > of this installation in the control plane. Do step 4 first.
 
-4. Call `Kyberware.deleteLocalData()`. It stops the SDK and deletes all data of the SDK on the device. If you set a
+5. Call `Kyberware.deleteLocalData()`. It stops the SDK and deletes all data of the SDK on the device. If you set a
    `storageNamespace`, give it to this call.
-5. **Verification:** Read `Kyberware.isConfigured`. It must be `false`.
+6. **Verification:** Read `Kyberware.isConfigured`. It must be `false`. The log must have no line with
+   `deleteLocalData:`, because this line says that some data is still on the device.
 
 While the SDK does not run, `Kyberware.shared` throws `notConfigured`, and your app must handle each URL itself. An
 instance from before `deleteLocalData()` stays stopped: it drops each event, and it does not store a decision. Use the
