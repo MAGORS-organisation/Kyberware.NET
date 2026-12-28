@@ -80,6 +80,15 @@ public sealed partial class ResolveInstall
     /// <summary>Confidence of a deterministic strategy. Never approximated.</summary>
     private const decimal DeterministicConfidence = 1.00m;
 
+    /// <summary>
+    /// How old a click is at most when the database gets it. The edge node writes the clicks in batches after the redirect
+    /// (every 250 ms by default), so that no redirect waits for PostgreSQL.
+    /// </summary>
+    private static readonly TimeSpan ClickDelay = TimeSpan.FromSeconds(2);
+
+    /// <summary>The time between two lookups of a click that is not stored yet.</summary>
+    private static readonly TimeSpan ClickDelayStep = TimeSpan.FromMilliseconds(200);
+
     private readonly IAttributionStore _store;
     private readonly IClickLookup _clicks;
     private readonly IClickIdCodec _clickIds;
@@ -439,12 +448,15 @@ public sealed partial class ResolveInstall
         }
 
         TimeSpan half = TimeSpan.FromMinutes(_options.ClickWindowMinutes);
+        ClickRecord? click = await _clicks.FindByClickIdAsync(clickId, occurredAt - half, occurredAt + half, cancellationToken);
 
-        ClickRecord? click = await _clicks.FindByClickIdAsync(
-            clickId,
-            occurredAt - half,
-            occurredAt + half,
-            cancellationToken);
+        // A web page can ask for its match before the click is stored, and this answer is final. The identifier is
+        // authenticated, so only a real click is waited for. The clock of the edge node can be ahead.
+        for (TimeSpan waited = age > TimeSpan.Zero ? age : TimeSpan.Zero; click is null && waited < ClickDelay; waited += ClickDelayStep)
+        {
+            await Task.Delay(ClickDelayStep, _timeProvider, cancellationToken);
+            click = await _clicks.FindByClickIdAsync(clickId, occurredAt - half, occurredAt + half, cancellationToken);
+        }
 
         if (click is null)
         {
