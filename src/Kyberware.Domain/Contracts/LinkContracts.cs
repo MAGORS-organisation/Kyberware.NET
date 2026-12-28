@@ -16,7 +16,9 @@ public sealed record CreateLinkRequest
     /// </summary>
     public string? Slug { get; init; }
 
-    /// <summary>The title. The preview of the short link has it when there is no <c>og:title</c>.</summary>
+    /// <summary>
+    /// The title. The preview of the short link has it when neither <c>og</c> nor <c>default_og</c> of the domain has a title.
+    /// </summary>
     public string? Title { get; init; }
 
     /// <summary>A note for your team. Visitors do not see it.</summary>
@@ -33,8 +35,8 @@ public sealed record CreateLinkRequest
     public IReadOnlyList<RoutingRule> RoutingRules { get; init => field = value ?? []; } = [];
 
     /// <summary>
-    /// Open Graph metadata for the preview of the short link. Without it, the short link has the metadata of the
-    /// domain.
+    /// Open Graph metadata for the preview of the short link. The preview takes each member that is not here from
+    /// <c>default_og</c> of the domain.
     /// </summary>
     public OgMeta? Og { get; init; }
 
@@ -46,7 +48,10 @@ public sealed record CreateLinkRequest
     /// <summary>The campaign of the short link. Its values fill the members that this request does not have.</summary>
     public Guid? CampaignId { get; init; }
 
-    /// <summary>Free form tags used for filtering and search.</summary>
+    /// <summary>
+    /// Free form tags used for filtering and search. The control plane stores them in lower case. With <c>campaign_id</c>, the
+    /// tags of the campaign count too.
+    /// </summary>
     [AllowNull]
     public IReadOnlyList<string> Tags { get; init => field = value ?? []; } = [];
 
@@ -146,7 +151,9 @@ public sealed record LinkResponse
     /// <summary>The URL of the QR code of the short link.</summary>
     public required string QrUrl { get; init; }
 
-    /// <summary>The title. The preview of the short link has it when there is no <c>og:title</c>.</summary>
+    /// <summary>
+    /// The title. The preview of the short link has it when neither <c>og</c> nor <c>default_og</c> of the domain has a title.
+    /// </summary>
     public string? Title { get; init; }
 
     /// <summary>A note for your team. Visitors do not see it.</summary>
@@ -302,14 +309,14 @@ public sealed record SimulateRequest
     public string? ClickId { get; init; }
 }
 
-/// <summary>What a client would get from a short link, and why.</summary>
+/// <summary>What the routing rules of a short link choose for a client, and why.</summary>
 public sealed record SimulateResponse
 {
     /// <summary>The identifier of the rule that decides. Absent when no rule matched.</summary>
     public string? MatchedRuleId { get; init; }
 
     /// <summary>
-    /// What the client gets: <c>web</c>, <c>store_ios</c>, <c>store_android</c>, <c>app_open</c>, <c>interstitial</c>,
+    /// What the rules choose: <c>web</c>, <c>store_ios</c>, <c>store_android</c>, <c>app_open</c>, <c>interstitial</c>,
     /// <c>blocked</c> or <c>not_found</c>. It is <c>not_found</c> when no rule matched, and when the rule that matched has no URL to
     /// send the client to. A later release can have more values.
     /// </summary>
@@ -321,7 +328,7 @@ public sealed record SimulateResponse
     /// </summary>
     public string? Url { get; init; }
 
-    /// <summary>The deep link path for the application.</summary>
+    /// <summary>The deep link path for the application. Absent when the client gets nothing.</summary>
     public string? DeeplinkPath { get; init; }
 
     /// <summary>The URL in the store. For Android, it has the parameter for the install referrer.</summary>

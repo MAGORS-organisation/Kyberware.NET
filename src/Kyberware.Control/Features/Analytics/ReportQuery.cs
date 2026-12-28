@@ -15,7 +15,7 @@ namespace Kyberware.Control.Features.Analytics;
 /// <remarks>The OpenAPI document does not read the comments of these members, so each has a <c>[Description]</c>.</remarks>
 public readonly record struct ReportQuery(
     [FromQuery(Name = "from")]
-    [Description("Start of the period. Default: 30 days before the end.")]
+    [Description("Start of the period, at most 731 days before the end. Default: 30 days before the end.")]
     DateTimeOffset? From,
     [FromQuery(Name = "to")]
     [Description("End of the period. The period does not include this instant. Default: now.")]

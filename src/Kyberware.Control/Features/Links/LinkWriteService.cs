@@ -126,10 +126,10 @@ public sealed class LinkWriteService
     private const string SynthesisedDefaultRuleId = "default";
 
     /// <summary>Longest tag accepted, so the GIN index stays usable.</summary>
-    private const int MaxTagLength = 64;
+    internal const int MaxTagLength = 64;
 
     /// <summary>Most tags one link may carry.</summary>
-    private const int MaxTags = 32;
+    internal const int MaxTags = 32;
 
     private readonly LinkRepository _links;
     private readonly DomainRepository _domains;

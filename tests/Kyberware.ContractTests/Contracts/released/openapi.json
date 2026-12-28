@@ -449,7 +449,7 @@
           "Links"
         ],
         "summary": "Deletes a short link and its versions.",
-        "description": "Use it for a short link that somebody created by mistake. A short link with an abuse report that is not closed cannot be deleted: the answer is `409` with the type `write-conflict`. A quarantined short link cannot be deleted either: the answer is `409` with the type `link-quarantined`.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "Use it for a short link that somebody created by mistake. A short link with an abuse report that is not `rejected` or `resolved` cannot be deleted: the answer is `409` with the type `write-conflict`. A quarantined short link cannot be deleted either: the answer is `409` with the type `link-quarantined`.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "DeleteLink",
         "parameters": [
           {
@@ -677,8 +677,8 @@
         "tags": [
           "Links"
         ],
-        "summary": "Says what a client would get from a short link, without a click event.",
-        "description": "The control plane uses the routing rules and the engine of the edge node. `trace` says for each routing rule why it matched, or why it did not. The simulation stores nothing. Its visitor gives each consent, and `consent_mode` is the consent mode that is in force for this visitor.\n\nNeeds the role `viewer` or a higher one. A key that has scopes also needs the scope `links:read`.",
+        "summary": "Says what the routing rules of a short link choose for a client, without a click event.",
+        "description": "The control plane uses the engine of the edge node, as if the short link worked: it does not look at `is_active`, `starts_at`, `expires_at`, or a quarantine of the short link, or at `is_active` of its domain. A crawler gets the preview page from the edge node, whatever the rules choose for the channel `crawler`.\n\n`trace` says for each routing rule why it matched, or why it did not. The simulation stores nothing. Its visitor gives each consent, and `consent_mode` is the consent mode that is in force for this visitor.\n\nNeeds the role `viewer` or a higher one. A key that has scopes also needs the scope `links:read`.",
         "operationId": "SimulateLink",
         "parameters": [
           {
@@ -3070,7 +3070,7 @@
           {
             "name": "from",
             "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
+            "description": "Start of the period, at most 731 days before the end. Default: 30 days before the end.",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -3204,7 +3204,7 @@
           {
             "name": "from",
             "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
+            "description": "Start of the period, at most 731 days before the end. Default: 30 days before the end.",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -3358,7 +3358,7 @@
           {
             "name": "from",
             "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
+            "description": "Start of the period, at most 731 days before the end. Default: 30 days before the end.",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -3477,7 +3477,7 @@
           {
             "name": "from",
             "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
+            "description": "Start of the period, at most 731 days before the end. Default: 30 days before the end.",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -3574,7 +3574,7 @@
           "Analytics"
         ],
         "summary": "Downloads a report as a CSV or Parquet file.",
-        "description": "CSV has no lists, so the conversion values of a breakdown are one text there, for example `EUR=120.5000;unknown=3.0000`.\n\nNeeds the role `viewer` or a higher one. A key that has scopes also needs the scope `analytics:read`.",
+        "description": "A parameter that the report does not use gives `400`: `grain` is only for the report `timeseries`, and `dimension` and `limit` are only for `breakdown`. `country` and `include_bots` are not for `attribution_quality`.\n\nCSV has no lists, so the conversion values of a breakdown are one text there, for example `EUR=120.5000;unknown=3.0000`.\n\nNeeds the role `viewer` or a higher one. A key that has scopes also needs the scope `analytics:read`.",
         "operationId": "ExportAnalytics",
         "parameters": [
           {
@@ -3607,7 +3607,7 @@
           {
             "name": "from",
             "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
+            "description": "Start of the period, at most 731 days before the end. Default: 30 days before the end.",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -3778,7 +3778,7 @@
           {
             "name": "from",
             "in": "query",
-            "description": "Start of the period. Default: 30 days before the end.",
+            "description": "Start of the period, at most 731 days before the end. Default: 30 days before the end.",
             "schema": {
               "type": "string",
               "format": "date-time"
@@ -3965,6 +3965,8 @@
             "description": "The SDK installation identifier supplied by the data subject.",
             "required": true,
             "schema": {
+              "maxLength": 512,
+              "minLength": 1,
               "type": "string"
             }
           }
@@ -4131,7 +4133,7 @@
           "SDK"
         ],
         "summary": "Stores a batch of events of an app or a web page.",
-        "description": "A batch has at most 100 events. The event `link_open` reports that the operating system opened the app with a short link (Universal Link or App Link). No other request tells Kyberware about it. If the URL is a short link of the tenant, the control plane makes an attribution `direct_open` with the confidence 1.00.\n\n`rejected` counts the events that the control plane did not store: each event in the consent mode `off`, a `link_open` with a URL on a domain whose own consent mode is `off`, an event with the character U+0000 in its name or its properties, and an event with half of a character (one UTF-16 surrogate) in a text.\n\nEach event counts for the limits. An installation can send 120 events at once and 60 events in one minute. A caller network (`/24` or `/48`) can send 6,000 events in one minute for each tenant (`Kyberware:RateLimits:EventsPerNetworkPerMinute`, `0` switches this limit off). The limit of the network is only for public addresses. The users of a server that relays the events from one address share it, so raise it or switch it off. A `link_open` with a slug that does not exist counts for the limit of `/v1/resolve-link`. When a network has named too many of them, its `link_open` events make no attribution until the minute is over. The control plane stores these events as usual, and the answer does not change.",
+        "description": "A batch has at most 100 events. The event `link_open` reports that the operating system opened the app with a short link (Universal Link or App Link). No other request tells Kyberware about it. If the URL is a short link of the tenant, the control plane makes an attribution `direct_open` with the confidence 1.00.\n\n`rejected` counts the events that the control plane did not store:\n\n- each event in the consent mode `off`, and a `link_open` with a URL on a domain whose own consent mode is `off`;\n- an event with a `type` that the control plane does not know;\n- an event with a `ts` that is older than 30 days, or more than 5 minutes in the future;\n- an event with a `value` of 1,000,000,000,000 or more, or of -1,000,000,000,000 or less;\n- an event with the character U+0000 in its name or its properties, or with half of a character (one UTF-16 surrogate) in a text.\n\nEach event counts for the limits. An installation can send 120 events at once and 60 events in one minute. A caller network (`/24` or `/48`) can send 6,000 events in one minute for each tenant (`Kyberware:RateLimits:EventsPerNetworkPerMinute`, `0` switches this limit off). The limit of the network is only for public addresses. The users of a server that relays the events from one address share it, so raise it or switch it off. A `link_open` with a slug that does not exist counts for the limit of `/v1/resolve-link`. When a network has named too many of them, its `link_open` events make no attribution until the minute is over. The control plane stores these events as usual, and the answer does not change.",
         "operationId": "RecordSdkEvents",
         "requestBody": {
           "content": {
@@ -5406,7 +5408,7 @@
               "resolved"
             ],
             "type": "string",
-            "description": "Current status."
+            "description": "The status: `new`, `triaged`, `confirmed`, `rejected` or `resolved`. A report is closed when it is `rejected` or `resolved`."
           },
           "has_reporter_contact": {
             "type": "boolean",
@@ -5419,7 +5421,7 @@
           },
           "resolved_at": {
             "type": "string",
-            "description": "When the report was closed, if it has been.",
+            "description": "When the report was closed. Absent while it is not closed.",
             "format": "date-time"
           },
           "resolution_note": {
@@ -6033,6 +6035,7 @@
         "type": "object",
         "properties": {
           "url": {
+            "minLength": 1,
             "type": "string",
             "description": "The URL of the reported short link."
           },
@@ -6053,7 +6056,7 @@
               "null",
               "string"
             ],
-            "description": "A text about the report."
+            "description": "A text about the report. By default, it has at most 4,000 characters (`Kyberware:Abuse:MaxDetailsLength`)."
           },
           "reporter_email": {
             "type": [
@@ -6073,6 +6076,8 @@
         "type": "object",
         "properties": {
           "name": {
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string",
             "description": "Display name: 1 to 200 characters, without control characters. It identifies the key without its secret."
           },
@@ -6134,10 +6139,13 @@
             "description": "Platform: `ios` or `android`."
           },
           "bundle_id": {
+            "maxLength": 255,
             "type": "string",
             "description": "Bundle identifier or package name, for example `sk.customer.app`, in the form that Apple or Google permits."
           },
           "team_id": {
+            "maxLength": 10,
+            "minLength": 10,
             "type": [
               "null",
               "string"
@@ -6172,6 +6180,7 @@
             "description": "Store identifier, for example `id123456789` or the package name."
           },
           "store_url": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -6186,6 +6195,7 @@
             "description": "Custom URI scheme. Kyberware uses it only when no other way opens the application. Do not send secrets with it, because each application can claim the same scheme."
           },
           "app_clip_bundle_id": {
+            "maxLength": 255,
             "type": [
               "null",
               "string"
@@ -6214,6 +6224,8 @@
         "type": "object",
         "properties": {
           "name": {
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string",
             "description": "Display name: 1 to 200 characters, without control characters. Two campaigns can have the same name."
           },
@@ -6284,6 +6296,8 @@
         "type": "object",
         "properties": {
           "host": {
+            "maxLength": 253,
+            "minLength": 1,
             "type": "string",
             "description": "The host of the short links, for example `link.customer.sk`. Each subdomain is a domain of its own."
           },
@@ -6311,7 +6325,7 @@
                 "type": "null"
               },
               {
-                "description": "The Open Graph metadata of a short link that has none of its own.",
+                "description": "The Open Graph metadata for the previews of the domain. A preview takes each member that the short link does not have from here.",
                 "$ref": "#/components/schemas/OgMeta"
               }
             ]
@@ -6333,6 +6347,8 @@
             "format": "uuid"
           },
           "slug": {
+            "maxLength": 64,
+            "minLength": 3,
             "type": [
               "null",
               "string"
@@ -6344,7 +6360,7 @@
               "null",
               "string"
             ],
-            "description": "The title. The preview of the short link has it when there is no `og:title`."
+            "description": "The title. The preview of the short link has it when neither `og` nor `default_og` of the domain has a title."
           },
           "description": {
             "type": [
@@ -6354,10 +6370,12 @@
             "description": "A note for your team. Visitors do not see it."
           },
           "target_url": {
+            "maxLength": 2048,
             "type": "string",
             "description": "Web fallback target used when no application can handle the link. It can be empty when the routing rules or the campaign have a target."
           },
           "deeplink_path": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -6365,6 +6383,7 @@
             "description": "Path handed to the application, for example `/product/123`."
           },
           "routing_rules": {
+            "maxItems": 50,
             "type": [
               "null",
               "array"
@@ -6381,7 +6400,7 @@
                 "type": "null"
               },
               {
-                "description": "Open Graph metadata for the preview of the short link. Without it, the short link has the metadata of the domain.",
+                "description": "Open Graph metadata for the preview of the short link. The preview takes each member that is not here from `default_og` of the domain.",
                 "$ref": "#/components/schemas/OgMeta"
               }
             ]
@@ -6405,14 +6424,17 @@
             "format": "uuid"
           },
           "tags": {
+            "maxItems": 32,
             "type": [
               "null",
               "array"
             ],
             "items": {
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             },
-            "description": "Free form tags used for filtering and search."
+            "description": "Free form tags used for filtering and search. The control plane stores them in lower case. With `campaign_id`, the tags of the campaign count too."
           },
           "starts_at": {
             "type": [
@@ -6431,6 +6453,7 @@
             "format": "date-time"
           },
           "expired_url": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -6454,10 +6477,14 @@
         "type": "object",
         "properties": {
           "slug": {
+            "maxLength": 64,
+            "minLength": 3,
             "type": "string",
             "description": "A short name that is unique in the installation. Nobody can change it later."
           },
           "name": {
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string",
             "description": "Display name: 1 to 200 characters, without control characters."
           },
@@ -6486,10 +6513,12 @@
         "type": "object",
         "properties": {
           "url": {
+            "maxLength": 2048,
             "type": "string",
             "description": "Where the deliveries go: an absolute URL with `https`. Its host must have a public address."
           },
           "event_types": {
+            "minItems": 1,
             "type": "array",
             "items": {
               "enum": [
@@ -6652,7 +6681,7 @@
             "description": "The consent mode of this domain. Absent when the consent mode of the tenant applies."
           },
           "default_og": {
-            "description": "The Open Graph metadata of a short link that has none of its own.",
+            "description": "The Open Graph metadata for the previews of the domain. A preview takes each member that the short link does not have from here.",
             "$ref": "#/components/schemas/OgMeta"
           },
           "ownership_verified_at": {
@@ -6793,8 +6822,9 @@
         "type": "object",
         "properties": {
           "install_id": {
+            "minLength": 1,
             "type": "string",
-            "description": "The installation ID. The rule is the same as on `/v1/resolve`."
+            "description": "The installation ID. It has the same characters as on `/v1/resolve`."
           },
           "platform": {
             "examples": [
@@ -6814,15 +6844,17 @@
               "null",
               "string"
             ],
-            "description": "The version of the app."
+            "description": "The version of the app. Only the first 64 characters are stored."
           },
           "events": {
+            "maxItems": 100,
+            "minItems": 1,
             "type": "array",
             "items": {
               "description": "One event of an app or a web page. An app sends `link_open` when the operating system opened it with a short link: no other request tells Kyberware about this.",
               "$ref": "#/components/schemas/EventDto"
             },
-            "description": "The events. At most 100 per request."
+            "description": "The events."
           }
         },
         "description": "Body of `POST /v1/events`."
@@ -6859,11 +6891,13 @@
             "description": "The URL that opened the app. Only the event `link_open` has it."
           },
           "value": {
+            "exclusiveMaximum": 1000000000000,
+            "exclusiveMinimum": -1000000000000,
             "type": [
               "null",
               "number"
             ],
-            "description": "The value of a conversion.",
+            "description": "The value of a conversion. An event with a value outside the limits is not stored.",
             "format": "double"
           },
           "currency": {
@@ -6878,7 +6912,7 @@
               "null",
               "string"
             ],
-            "description": "When the event happened on the device. Without it, the event has the time of the request.",
+            "description": "When the event happened on the device. Without it, the event has the time of the request. An event that is older than 30 days, or more than 5 minutes in the future, is not stored.",
             "format": "date-time"
           },
           "properties": {
@@ -6974,6 +7008,8 @@
         "type": "object",
         "properties": {
           "click_id": {
+            "maxLength": 128,
+            "minLength": 1,
             "type": "string",
             "description": "The identifier of the click: the value of the parameter `dl_cid`, without a change."
           },
@@ -7107,7 +7143,7 @@
           },
           "title": {
             "type": "string",
-            "description": "The title. The preview of the short link has it when there is no `og:title`."
+            "description": "The title. The preview of the short link has it when neither `og` nor `default_og` of the domain has a title."
           },
           "description": {
             "type": "string",
@@ -7233,10 +7269,13 @@
         "type": "object",
         "properties": {
           "login_key": {
+            "maxLength": 256,
+            "minLength": 1,
             "type": "string",
             "description": "A hash of the account, made by your page. The control plane stores only a keyed hash of it."
           },
           "click_id": {
+            "maxLength": 128,
             "type": [
               "null",
               "string"
@@ -7244,18 +7283,20 @@
             "description": "The identifier of the click: the value of the parameter `dl_cid`."
           },
           "url": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
             ],
-            "description": "The short link of the click, as `https://host/slug`. The control plane uses it when `click_id` is absent."
+            "description": "The short link of the click, as `https://host/slug`. The control plane uses it when `click_id` is absent, not valid, too old, or not stored yet."
           },
           "deeplink_path": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
             ],
-            "description": "The deep link path for the app, when it is not the one of the short link."
+            "description": "The deep link path for the app. It counts only when the click and the short link have none."
           },
           "consent": {
             "oneOf": [
@@ -7344,7 +7385,7 @@
               "null",
               "string"
             ],
-            "description": "`og:image`. It must be an absolute URL."
+            "description": "`og:image`. It must be an absolute URL with at most 2,048 characters."
           },
           "site_name": {
             "type": [
@@ -7681,7 +7722,7 @@
           },
           "instance": {
             "type": "string",
-            "description": "The path of the request. Only an SDK route gives it."
+            "description": "The path of the request. Only some errors of the SDK routes and of `POST /api/v1/claim-codes` have it."
           },
           "trace_id": {
             "type": "string",
@@ -7784,6 +7825,8 @@
         "type": "object",
         "properties": {
           "url": {
+            "maxLength": 2048,
+            "minLength": 1,
             "type": "string",
             "description": "The short URL that the app got from the operating system, for example `https://go.example.com/aB3xK9pQ`."
           },
@@ -7792,7 +7835,7 @@
               "null",
               "string"
             ],
-            "description": "The installation ID, if there is one. The rule is the same as on `/v1/resolve`."
+            "description": "The installation ID, if there is one. It has the same characters as on `/v1/resolve`."
           },
           "platform": {
             "examples": [
@@ -7825,8 +7868,9 @@
         "type": "object",
         "properties": {
           "install_id": {
+            "minLength": 1,
             "type": "string",
-            "description": "The installation ID that the SDK made and stored. By default, it has 1 to 128 characters, without white space, control characters, and slashes. The text `.` is not permitted, and neither is `..`."
+            "description": "The installation ID that the SDK made and stored. By default, it has 1 to 128 characters (`Kyberware:Attribution:MaxInstallIdLength`), without white space, control characters, and slashes. The text `.` is not permitted, and neither is `..`."
           },
           "platform": {
             "examples": [
@@ -7843,7 +7887,7 @@
               "null",
               "string"
             ],
-            "description": "The version of the app, for a routing rule with `app_version`."
+            "description": "The version of the app. Only the first 64 characters are stored."
           },
           "os_version": {
             "type": [
@@ -7857,21 +7901,21 @@
               "null",
               "string"
             ],
-            "description": "The text of the Google Play Install Referrer, without a change. It permits a deterministic match on Android."
+            "description": "The text of the Google Play Install Referrer, without a change. It permits a deterministic match on Android. Only the first 1,024 characters count."
           },
           "claim_code": {
             "type": [
               "null",
               "string"
             ],
-            "description": "The claim code that the user typed from the interstitial. It permits a deterministic match on iOS."
+            "description": "The claim code that the user typed from the interstitial. It permits a deterministic match on iOS. It has 6 characters. Small letters, spaces, and hyphens make no difference."
           },
           "login_key": {
             "type": [
               "null",
               "string"
             ],
-            "description": "The hash of the account, equal to `login_key` of `/v1/login-hints`. It permits a deterministic match on each platform."
+            "description": "The hash of the account, equal to `login_key` of `/v1/login-hints`. It permits a deterministic match on each platform. One with more than 256 characters is ignored."
           },
           "signals": {
             "oneOf": [
@@ -8007,21 +8051,21 @@
               "null",
               "string"
             ],
-            "description": "The absolute web URL, with `http://` or `https://`. The action `web` needs it. Without it, each other action uses the target URL of the short link."
+            "description": "The absolute web URL, with `http://` or `https://` and at most 2,048 characters. The action `web` needs it. Without it, each other action uses the target URL of the short link."
           },
           "deeplink_path": {
             "type": [
               "null",
               "string"
             ],
-            "description": "The deep link path for the application, for example `/product/123`. It is a path and not a full URL."
+            "description": "The deep link path for the application, for example `/product/123`. It is a path and not a full URL, and it has at most 2,048 characters."
           },
           "store_url": {
             "type": [
               "null",
               "string"
             ],
-            "description": "The absolute URL in the store. The action `app_or_store` needs it, and so does `store_only`. Its own parameters stay."
+            "description": "The absolute URL in the store, with `http://` or `https://` and at most 2,048 characters. The action `app_or_store` needs it, and so does `store_only`. Its own parameters stay."
           },
           "referrer_template": {
             "type": [
@@ -8360,7 +8404,7 @@
               "not_found"
             ],
             "type": "string",
-            "description": "What the client gets: `web`, `store_ios`, `store_android`, `app_open`, `interstitial`, `blocked` or `not_found`. It is `not_found` when no rule matched, and when the rule that matched has no URL to send the client to. A later release can have more values."
+            "description": "What the rules choose: `web`, `store_ios`, `store_android`, `app_open`, `interstitial`, `blocked` or `not_found`. It is `not_found` when no rule matched, and when the rule that matched has no URL to send the client to. A later release can have more values."
           },
           "url": {
             "type": "string",
@@ -8368,7 +8412,7 @@
           },
           "deeplink_path": {
             "type": "string",
-            "description": "The deep link path for the application."
+            "description": "The deep link path for the application. Absent when the client gets nothing."
           },
           "store_url": {
             "type": "string",
@@ -8401,7 +8445,7 @@
             "description": "What the simulation did with each routing rule, in their order. Empty for a short link without rules."
           }
         },
-        "description": "What a client would get from a short link, and why."
+        "description": "What the routing rules of a short link choose for a client, and why."
       },
       "SimulationStep": {
         "required": [
@@ -8680,7 +8724,7 @@
               "resolved"
             ],
             "type": "string",
-            "description": "The new status of the report: `triaged`, `confirmed`, `rejected` or `resolved`."
+            "description": "The new status of the report: `triaged`, `confirmed`, `rejected` or `resolved`. The last two close the report."
           },
           "resolution_note": {
             "maxLength": 4000,
@@ -8696,6 +8740,7 @@
         "type": "object",
         "properties": {
           "team_id": {
+            "maxLength": 10,
             "type": [
               "null",
               "string"
@@ -8730,6 +8775,7 @@
             "description": "Store identifier, for example `id123456789` or the package name."
           },
           "store_url": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -8744,6 +8790,7 @@
             "description": "Custom URI scheme. Kyberware uses it only when no other way opens the application. Do not send secrets with it, because each application can claim the same scheme."
           },
           "app_clip_bundle_id": {
+            "maxLength": 255,
             "type": [
               "null",
               "string"
@@ -8769,6 +8816,8 @@
         "type": "object",
         "properties": {
           "name": {
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string",
             "description": "New display name: 1 to 200 characters, without control characters. It cannot be cleared."
           },
@@ -8862,7 +8911,7 @@
                 "type": "null"
               },
               {
-                "description": "The Open Graph metadata of a short link that has none of its own.",
+                "description": "The Open Graph metadata for the previews of the domain. A preview takes each member that the short link does not have from here.",
                 "$ref": "#/components/schemas/OgMeta"
               }
             ]
@@ -8889,10 +8938,12 @@
             "description": "New description."
           },
           "target_url": {
+            "maxLength": 2048,
             "type": "string",
             "description": "New web fallback target. Re-validated against the safety policy. It cannot be null. It can be empty only together with routing rules that have a target, as for a new link. Without new routing rules, a default rule that goes to the old target goes to the new one."
           },
           "deeplink_path": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -8900,6 +8951,7 @@
             "description": "New deep link path."
           },
           "routing_rules": {
+            "maxItems": 50,
             "type": [
               "null",
               "array"
@@ -8940,11 +8992,14 @@
             "format": "uuid"
           },
           "tags": {
+            "maxItems": 32,
             "type": [
               "null",
               "array"
             ],
             "items": {
+              "maxLength": 64,
+              "minLength": 1,
               "type": "string"
             },
             "description": "Replacement tag list."
@@ -8966,6 +9021,7 @@
             "format": "date-time"
           },
           "expired_url": {
+            "maxLength": 2048,
             "type": [
               "null",
               "string"
@@ -8991,6 +9047,8 @@
         "type": "object",
         "properties": {
           "name": {
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string",
             "description": "New display name: 1 to 200 characters, without control characters."
           },
@@ -9011,6 +9069,8 @@
         "type": "object",
         "properties": {
           "name": {
+            "maxLength": 200,
+            "minLength": 1,
             "type": "string",
             "description": "New display name: 1 to 200 characters, without control characters."
           },
@@ -9326,7 +9386,7 @@
     },
     "responses": {
       "BadRequest": {
-        "description": "The request is not valid. In an answer of `/api/v1/*`, `errors` names the member or the parameter.",
+        "description": "The request is not valid. In an answer of `/api/v1/*` with the type `validation-failed`, `errors` names the member or the parameter.",
         "headers": {
           "Kyberware-Api-Version": {
             "description": "The major version of the management API. Each answer of `/api/v1/*` has it.",

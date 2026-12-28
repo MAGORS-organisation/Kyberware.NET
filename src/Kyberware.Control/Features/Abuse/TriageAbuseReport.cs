@@ -33,6 +33,9 @@ public static class TriageAbuseReport
     /// <summary>Log category of this use case.</summary>
     private const string LogCategory = "Kyberware.Control.Features.Abuse.TriageAbuseReport";
 
+    /// <summary>Longest statement of reasons, without the white space at its ends.</summary>
+    internal const int MaxNoteLength = 4_000;
+
     /// <summary>Records a decision on one report.</summary>
     /// <param name="reportId">The report.</param>
     /// <param name="request">The decision.</param>
@@ -92,14 +95,14 @@ public static class TriageAbuseReport
 
         string trimmedNote = request.ResolutionNote.Trim();
 
-        if (trimmedNote.Length > 4000)
+        if (trimmedNote.Length > MaxNoteLength)
         {
             return KyberwareProblemResults.ValidationFailed(
                 "The statement of reasons is too long.",
                 new Dictionary<string, string[]>(StringComparer.Ordinal)
                 {
                     ["resolution_note"] =
-                        ["A resolution note must be at most 4000 characters."],
+                        [string.Create(CultureInfo.InvariantCulture, $"A resolution note must be at most {MaxNoteLength} characters.")],
                 });
         }
 

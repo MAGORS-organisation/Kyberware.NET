@@ -22,7 +22,10 @@ public sealed record CreateDomainRequest
     /// <summary>The consent mode of this domain. It can only be stricter than the consent mode of the tenant.</summary>
     public string? ConsentModeOverride { get; init; }
 
-    /// <summary>The Open Graph metadata of a short link that has none of its own.</summary>
+    /// <summary>
+    /// The Open Graph metadata for the previews of the domain. A preview takes each member that the short link does not have
+    /// from here.
+    /// </summary>
     public OgMeta? DefaultOg { get; init; }
 }
 
@@ -63,7 +66,10 @@ public sealed record DomainResponse
     /// <summary>The consent mode of this domain. Absent when the consent mode of the tenant applies.</summary>
     public string? ConsentModeOverride { get; init; }
 
-    /// <summary>The Open Graph metadata of a short link that has none of its own.</summary>
+    /// <summary>
+    /// The Open Graph metadata for the previews of the domain. A preview takes each member that the short link does not have
+    /// from here.
+    /// </summary>
     public OgMeta DefaultOg { get; init; } = new();
 
     /// <summary>When a DNS TXT record proved the ownership of the host. Absent without such a proof.</summary>

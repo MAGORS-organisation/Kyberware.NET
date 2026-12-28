@@ -15,19 +15,20 @@ public sealed record RuleAction
     public required RoutingActionKind Action { get; init; }
 
     /// <summary>
-    /// The absolute web URL, with <c>http://</c> or <c>https://</c>. The action <c>web</c> needs it. Without it, each
-    /// other action uses the target URL of the short link.
+    /// The absolute web URL, with <c>http://</c> or <c>https://</c> and at most 2,048 characters. The action <c>web</c>
+    /// needs it. Without it, each other action uses the target URL of the short link.
     /// </summary>
     public string? Url { get; init; }
 
     /// <summary>
-    /// The deep link path for the application, for example <c>/product/123</c>. It is a path and not a full URL.
+    /// The deep link path for the application, for example <c>/product/123</c>. It is a path and not a full URL, and it
+    /// has at most 2,048 characters.
     /// </summary>
     public string? DeeplinkPath { get; init; }
 
     /// <summary>
-    /// The absolute URL in the store. The action <c>app_or_store</c> needs it, and so does <c>store_only</c>. Its own
-    /// parameters stay.
+    /// The absolute URL in the store, with <c>http://</c> or <c>https://</c> and at most 2,048 characters. The action
+    /// <c>app_or_store</c> needs it, and so does <c>store_only</c>. Its own parameters stay.
     /// </summary>
     public string? StoreUrl { get; init; }
 

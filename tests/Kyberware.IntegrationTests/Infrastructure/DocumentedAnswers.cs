@@ -45,7 +45,20 @@ internal sealed class DocumentedAnswers : DelegatingHandler
     /// <param name="schema">The name of the schema in the OpenAPI document.</param>
     /// <param name="json">The document.</param>
     internal static IEnumerable<string> ProblemsOf(string schema, string json) =>
-        Schemas.ValidatePart(JsonNode.Parse(json), Document["components"]!["schemas"]![schema]!).Select(violation => $"{schema}: {violation} {json}");
+        Schemas.ValidatePart(JsonNode.Parse(json), Schema(schema)).Select(violation => $"{schema}: {violation} {json}");
+
+    /// <summary>A schema of the OpenAPI document.</summary>
+    /// <param name="name">Its name, for example <c>CreateLinkRequest</c>.</param>
+    internal static JsonObject Schema(string name) => Document["components"]!["schemas"]![name]!.AsObject();
+
+    /// <summary>The routes of the edge node as the last release had them, in the form of an OpenAPI document.</summary>
+    internal static JsonObject ReleasedEdgeNode() => Read("tests/Kyberware.ContractTests/Contracts/released/edge.json");
+
+    /// <summary>The operations of the OpenAPI document, for example <c>GET /api/v1/links</c>.</summary>
+    internal static IEnumerable<KeyValuePair<string, JsonObject>> Operations() =>
+        from path in Document["paths"]!.AsObject()
+        from method in path.Value!.AsObject()
+        select KeyValuePair.Create($"{method.Key.ToUpperInvariant()} {path.Key}", method.Value!.AsObject());
 
     /// <inheritdoc />
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

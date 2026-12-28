@@ -200,7 +200,7 @@ public sealed partial class ResolveInstall
             : null;
 
         string normalizedPlatform = PlatformName(platform);
-        string? clippedAppVersion = ClippedText.Of(request.AppVersion, 64);
+        string? clippedAppVersion = ClippedText.Of(request.AppVersion, ClippedText.AppVersionLength);
         string? consentedReferrer = decision.AllowClickIdLinking
             ? ClippedText.Of(request.Referrer, InstallReferrerParser.MaxReferrerLength)
             : null;
@@ -486,7 +486,7 @@ public sealed partial class ResolveInstall
     {
         const AttributionStrategy strategy = AttributionStrategy.Login;
 
-        if (string.IsNullOrWhiteSpace(request.LoginKey) || request.LoginKey.Length > 256)
+        if (string.IsNullOrWhiteSpace(request.LoginKey) || request.LoginKey.Length > LoginKeyHasher.MaxLoginKeyLength)
         {
             return Refused(strategy, AttributionReasons.NoLoginKey);
         }

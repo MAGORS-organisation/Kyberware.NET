@@ -94,7 +94,10 @@ public static class AnalyticsEndpointExtensions
             .WithName("ExportAnalytics")
             .WithSummary("Downloads a report as a CSV or Parquet file.")
             .WithDescription(
-                "CSV has no lists, so the conversion values of a breakdown are one text there, for example "
+                "A parameter that the report does not use gives `400`: `grain` is only for the report `timeseries`, and "
+                + "`dimension` and `limit` are only for `breakdown`. `country` and `include_bots` are not for "
+                + "`attribution_quality`.\n\n"
+                + "CSV has no lists, so the conversion values of a breakdown are one text there, for example "
                 + "`EUR=120.5000;unknown=3.0000`.")
             .Produces<Stream>(StatusCodes.Status200OK, "text/csv", "application/vnd.apache.parquet");
 

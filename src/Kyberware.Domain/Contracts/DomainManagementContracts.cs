@@ -26,7 +26,10 @@ public sealed record UpdateDomainRequest
     /// </summary>
     public Change<string?> ConsentModeOverride { get; init; }
 
-    /// <summary>The Open Graph metadata of a short link that has none of its own.</summary>
+    /// <summary>
+    /// The Open Graph metadata for the previews of the domain. A preview takes each member that the short link does not have
+    /// from here.
+    /// </summary>
     public Change<OgMeta?> DefaultOg { get; init; }
 }
 

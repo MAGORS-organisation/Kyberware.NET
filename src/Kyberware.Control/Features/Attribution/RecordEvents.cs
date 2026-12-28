@@ -80,13 +80,13 @@ public sealed partial class RecordEvents
     /// Magnitude from which an event value is refused. Far above any real purchase and two orders
     /// below what the <c>numeric(18, 4)</c> columns downstream can hold.
     /// </summary>
-    private const decimal MaxEventValue = 1_000_000_000_000m;
+    internal const decimal MaxEventValue = 1_000_000_000_000m;
 
     /// <summary>Evidence value recorded in place of a strategy name for a direct open.</summary>
     private const string DirectOpenStrategy = MatchTypeNames.DirectOpen;
 
     /// <summary>How far into the future a device clock may be and still be believed.</summary>
-    private static readonly TimeSpan FutureTolerance = TimeSpan.FromMinutes(5);
+    internal static readonly TimeSpan FutureTolerance = TimeSpan.FromMinutes(5);
 
     /// <summary>How far into the past an event timestamp may reach.</summary>
     /// <remarks>
@@ -94,7 +94,7 @@ public sealed partial class RecordEvents
     /// a broken device clock or a replay, and either way it would land in a reporting bucket that
     /// has already been rolled up and published.
     /// </remarks>
-    private static readonly TimeSpan PastTolerance = TimeSpan.FromDays(30);
+    internal static readonly TimeSpan PastTolerance = TimeSpan.FromDays(30);
 
     private readonly IAttributionStore _store;
     private readonly ISdkEventWriter _writer;
@@ -252,7 +252,7 @@ public sealed partial class RecordEvents
                 AppId = caller.AppId,
                 InstallId = batch.InstallId,
                 Type = type,
-                Name = ClippedText.Of(candidate.Name, 128),
+                Name = ClippedText.Of(candidate.Name, ClippedText.EventNameLength),
 
                 // The URL is kept only when it resolved to one of our links, and then only as the
                 // canonical short form. A URL that is not ours is not our data to store.
@@ -284,7 +284,7 @@ public sealed partial class RecordEvents
                 InstallId = batch.InstallId,
                 FirstOpenAt = now,
                 Platform = NormalizePlatform(batch.Platform),
-                AppVersion = ClippedText.Of(batch.AppVersion, 64),
+                AppVersion = ClippedText.Of(batch.AppVersion, ClippedText.AppVersionLength),
 
                 // No referrer here. This endpoint is not the deferred path, and storing a referrer
                 // the caller happened to attach would put a click identifier on the row without

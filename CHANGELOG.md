@@ -304,8 +304,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **OpenAPI document:** the document has all that a client needs. For each route, it has the credential, the scope, the role,
   and each answer. It also has the headers `Idempotency-Key`, `Idempotency-Replayed`, `Kyberware-Api-Version`, and
-  `Retry-After`, the permitted values and the defaults of the parameters, and the extension members of an error. Kyberware
-  takes these facts from its own code, and each integration test compares the answers with the document.
+  `Retry-After`, the permitted values and the defaults of the parameters, the limits of a request (the longest text and the
+  most items of a list), and the extension members of an error. Kyberware takes these facts from its own code. The
+  integration tests compare each answer with the document, and send each permitted value and each limit.
 
 - **Management API, answers:** an application has `play_signing_fingerprints`, a domain has `default_og`, and the answer to
   a new API key has `scopes`. Before, you could set these values, but not read them.
@@ -509,7 +510,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   It can change in each release, so use `reason` in a program. Before, `trace` was a list of sentences.
   `matched_rule_id` is absent when no rule matched. Before, it was an empty text. `url` is absent when neither the rule nor
   the short link has a web URL. Before, it was only a query string. When the rule that matches has no URL to send the client
-  to, `decision` is `not_found`, because the edge node answers `404`.
+  to, `decision` is `not_found`, because the edge node answers `404`. `deeplink_path` is absent when `decision` is `blocked`
+  or `not_found`, because this client gets nothing.
 - **Management API, versions of a short link:** `snapshot` has the members of `GET /api/v1/links/{id}`, also for a
   version that an earlier release stored. Thus a client can send the values of a version back, for example its routing
   rules. Before, `id` was a number, `routing_rules`, `utm`, and `og_meta` were texts that held JSON, and some values
@@ -847,7 +849,15 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   their media types.
 
 - **Control plane (`kyberware-control`), `Retry-After`:** each `429` and each `503` with a problem document has this header.
-  Before, it was missing when an analytics stream was refused, and in some answers with `503`.
+  Before, it was missing when an analytics stream was refused, and in some answers with `503`. A page of a different origin
+  can now read the header in the answers of the SDK routes. Before, the browser hid it, and the Web SDK did not know when to
+  send its events again.
+- **Management API, abuse reports:** `resolved_at` is the time at which the report was closed, so only a report that is
+  `rejected` or `resolved` has it. Before, each decision wrote a time, also `triaged` and `confirmed`. This is also true for
+  the archive of a tenant.
+- **Edge node (`kyberware-edge`), QR codes:** a `size` that is not a number gets a problem document (`400`), as a wrong
+  `format`, `ecc`, or `logo` does. Before, the answer had no body. An empty `size` is now the same as an absent one, and a
+  number that is too large for 32 bits gives the largest size.
 
 - **Webhooks, `id` of the payload:** the schemas and the OpenAPI document said that it identifies the delivery. It
   identifies the event, so it is the same for each attempt and for each webhook that gets this event.
