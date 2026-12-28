@@ -61,8 +61,12 @@ describe('resolve() on the later pages of a tab', () => {
       expect(await isMatched(`/?dl_cid=${click}`)).toBe(false);
     }
     expect(await isMatched('/')).toBe(false);
-
     expect(server.calls.map((call) => call.body?.referrer)).toEqual(['dl_cid%3Dfirst', 'dl_cid%3Dsecond']);
+
+    // A page without a click asks for a different reason.
+    await isMatched('/', {}, { force: true });
+    expect(await isMatched('/?dl_cid=second')).toBe(false);
+    expect(server.calls).toHaveLength(3);
   });
 
   it('asks in the same page too, when its address gets a click', async () => {
@@ -117,6 +121,58 @@ describe('resolve() on the later pages of a tab', () => {
     isOffline = false;
 
     expect(await isMatched(`/?dl_cid=${CLICK}`)).toBe(true);
+  });
+
+  describe('two calls at the same time', () => {
+    it('send one request for a new click, also when a consent tool repeats the decision between them', async () => {
+      await isMatched('/?dl_cid=first');
+      const kyberware = open(`/?dl_cid=${CLICK}`, { autoResolve: true });
+      kyberware.setConsent({ attribution: true });
+
+      expect((await kyberware.resolve()).matched).toBe(true);
+
+      expect(server.calls.map((call) => call.body?.referrer)).toEqual(['dl_cid%3Dfirst', `dl_cid%3D${CLICK}`]);
+    });
+
+    it('store each click for which the SDK asked', async () => {
+      for (const click of ['first', 'second', 'first', 'second']) {
+        const kyberware = open(`/?dl_cid=${click}`);
+        await Promise.all([kyberware.resolve(), kyberware.resolve()]);
+      }
+
+      expect(server.calls).toHaveLength(2);
+    });
+
+    it('send two requests when only one of them has a claim code', async () => {
+      const kyberware = open('/');
+
+      await Promise.all([kyberware.resolve(), kyberware.resolve({ claimCode: 'K7M2PX' })]);
+
+      expect(server.calls.map((call) => call.body?.claim_code)).toEqual([undefined, 'K7M2PX']);
+    });
+
+    it('send two requests when the visitor withdrew the consent between them and agreed again', async () => {
+      const kyberware = open(`/?dl_cid=${CLICK}`);
+      const before = kyberware.resolve();
+      kyberware.setConsent({ attribution: false });
+      kyberware.setConsent({ attribution: true });
+
+      expect((await kyberware.resolve()).matched).toBe(true);
+
+      expect((await before).matched).toBe(false);
+      expect(new Set(server.calls.map((call) => call.body?.install_id)).size).toBe(2);
+    });
+
+    it('get the same error, and the next call asks again', async () => {
+      const kyberware = open(`/?dl_cid=${CLICK}`);
+      isOffline = true;
+      const answers = await Promise.allSettled([kyberware.resolve(), kyberware.resolve()]);
+      expect(answers.map((answer) => answer.status)).toEqual(['rejected', 'rejected']);
+      expect(server.calls).toHaveLength(1);
+      isOffline = false;
+
+      expect((await kyberware.resolve()).matched).toBe(true);
+    });
   });
 
   it('asks one time when an older SDK stored the answer, because it did not store the click', async () => {

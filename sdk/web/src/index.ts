@@ -9,6 +9,7 @@ import {
   isKnownMatchType,
   parseResolveResponse,
 } from './api.js';
+import type { ResolveRequestWire } from './api.js';
 import { createConsent } from './consent.js';
 import { createInstallId } from './install-id.js';
 import { createLogger } from './log.js';
@@ -193,6 +194,12 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
 
   const isDestroyed = (): boolean => destroyed;
 
+  /**
+   * The requests of {@link resolve} that run, by their question. `autoResolve` and a call of the page often come at the
+   * same time. They share one request, because an installation can send only 5 in one hour.
+   */
+  const running = new Map<string, Promise<ResolveResult>>();
+
   async function resolve(options: ResolveOptions = {}): Promise<ResolveResult> {
     if (isDestroyed()) throw new KyberwareError('config', 'client has been destroyed');
     sync();
@@ -200,7 +207,6 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     // of this page view. So the answer is known here, and nothing leaves the browser.
     if (!consent.canPersistInstallId()) return noMatch();
     const id = installId.get();
-    const [, changes] = consent.changes();
     const cached = readCache(id);
     // An explicit referrer replaces the one of the page, so the request then does not name the click of the page.
     const search = typeof options.referrer === 'string' ? '' : pageSearch();
@@ -230,6 +236,19 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
       consent: consent.toWire(),
     });
 
+    // A consent tool can repeat the decision between two calls. Then only the time of the consent is different, and the
+    // question is the same. After a withdrawal, the question has a new id.
+    const question = JSON.stringify({ ...body, consent: undefined });
+    const answer =
+      running.get(question) ??
+      ask(body, isNewClick ? [...knownClicks, clickId] : knownClicks).finally(() => running.delete(question));
+    running.set(question, answer);
+    return answer;
+  }
+
+  /** Send the request, and store its answer with the click identifiers that the answer knows. */
+  async function ask(body: ResolveRequestWire, clickIds: readonly string[]): Promise<ResolveResult> {
+    const [, changes] = consent.changes();
     const result = parseResolveResponse(await api.resolve(body), (raw) =>
       logger.warn(`unknown match_type '${raw}' from the engine, treated as none; update the SDK`),
     );
@@ -241,10 +260,10 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     if (!consent.canPersistInstallId() || consent.changes()[1] !== changes) return noMatch();
     if (!isDestroyed()) {
       const entry: ResolveCacheEntry = {
-        install_id: id,
+        install_id: body.install_id,
         stored_at: Date.now(),
         result,
-        click_ids: isNewClick ? [...knownClicks, clickId] : knownClicks,
+        click_ids: clickIds,
       };
       writeJson(session, RESOLVE_CACHE_KEY, entry);
     }
