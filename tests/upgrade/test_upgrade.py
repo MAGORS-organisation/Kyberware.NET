@@ -668,7 +668,16 @@ class RoleTests(unittest.TestCase):
 class MoveTests(unittest.TestCase):
     """The order of the moves, with an installation and checks that do nothing."""
 
-    def moves(self, old: str, new: str = "1.0.0-b1", *, restore: bool = False, by_backup: bool = False) -> list[str]:
+    def moves(
+        self,
+        old: str,
+        new: str = "1.0.0-b1",
+        *,
+        tree: str = "1.0.0-b1-dev",
+        restore: bool = False,
+        by_backup: bool = False,
+    ) -> list[str]:
+        """tree is the version of the working tree. In the pull request of a release, it is the new version."""
         done: list[str] = []
         on = installation.Compose(Path(), project="t", http_port=1, https_port=2, subnet="10.0.0.0/24")
         on.install = lambda release: done.append(f"install {release}")  # type: ignore[method-assign]
@@ -679,6 +688,7 @@ class MoveTests(unittest.TestCase):
         checks = Checks()
         with (
             mock.patch("upgrade.Data") as data,
+            mock.patch("upgrade.tree_version", lambda: tree),
             mock.patch("upgrade.Visitor", **{"return_value.stop.return_value": 0.1}),
             mock.patch("upgrade.print", create=True),
             mock.patch("data.print", create=True),
@@ -701,10 +711,13 @@ class MoveTests(unittest.TestCase):
         )
 
     def test_this_version_shows_one_time_that_it_refuses_the_old_names(self) -> None:
-        new = installation.tree_version()
-        moves = self.moves("1.0.0-a3", new)
-        self.assertEqual(moves[:5], ["install 1.0.0-a3", f"upgrade {new}", "check", "old names", "go_back 1.0.0-a3"])
-        self.assertEqual(moves.count("old names"), 1)
+        for tree in ("1.0.0-b1-dev", "1.0.0-b1"):
+            with self.subTest(tree=tree):
+                moves = self.moves("1.0.0-a3", tree, tree=tree)
+                self.assertEqual(
+                    moves[:5], ["install 1.0.0-a3", f"upgrade {tree}", "check", "old names", "go_back 1.0.0-a3"]
+                )
+                self.assertEqual(moves.count("old names"), 1)
 
     def test_an_installation_that_has_three_roles_or_cannot_have_them_makes_three_moves(self) -> None:
         for old, new in (("1.0.0-b1", "1.0.0-b2"), ("1.0.0-a2", "1.0.0-a3")):
