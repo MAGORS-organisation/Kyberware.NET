@@ -1,8 +1,11 @@
 using System.Text.RegularExpressions;
 
+using Kyberware.ContractTests.Released;
 using Kyberware.Control.Features.Abuse;
 using Kyberware.Control.Features.Analytics;
 using Kyberware.Control.Features.Attribution;
+using Kyberware.Control.Features.Links;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Attribution;
 using Kyberware.Domain.Contracts;
@@ -48,6 +51,35 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
         string text = (string)api.Schemas[schema]!["properties"]![member]!["description"]!;
 
         Assert.All(limits, limit => Assert.Contains(limit.ToString("N0", CultureInfo.InvariantCulture), Numbers().Matches(text).Select(number => number.Value)));
+    }
+
+    [Fact]
+    public void TheTexts_HaveTheLimitsOfABody()
+    {
+        Assert.Contains(
+            $"at most {BodyLimitMiddleware.MaxBytes / (1024 * 1024)} MiB",
+            (string?)api.Document["components"]!["responses"]!["RequestEntityTooLarge"]!["description"],
+            StringComparison.Ordinal);
+
+        Dictionary<string, JsonObject> operations = OpenApiComparison.Operations(api.Document);
+        string[] smaller =
+        [
+            .. from operation in operations
+               let text = (string?)operation.Value["description"] ?? string.Empty
+               where text.Contains("The body can have at most 32 KiB.", StringComparison.Ordinal)
+               select operation.Key,
+        ];
+        Assert.Equal(["POST /api/v1/claim-codes", "POST /api/v1/webhooks"], smaller.Order(StringComparer.Ordinal));
+
+        // The rows of an import have limits, and the body has none, so 413 is no answer of this route.
+        JsonObject import = operations["POST /api/v1/links/bulk"];
+        Assert.Contains(
+            BulkCreateLinks.MaxLineLength.ToString("N0", CultureInfo.InvariantCulture),
+            Numbers().Matches((string)import["description"]!).Select(number => number.Value));
+        Assert.Null(import["responses"]!["413"]);
+        Assert.All(
+            operations.Where(operation => operation.Value["requestBody"] is not null && operation.Value != import),
+            operation => Assert.True(operation.Value["responses"]!["413"] is not null, operation.Key));
     }
 
     [Fact]

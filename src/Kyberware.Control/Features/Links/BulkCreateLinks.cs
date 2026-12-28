@@ -29,8 +29,9 @@ namespace Kyberware.Control.Features.Links;
 /// could be used to bypass, and a bulk import is precisely how somebody would try.
 /// </para>
 /// <para>
-/// Concurrency is bounded to two batches per tenant by the <c>kyberware-bulk</c> limiter and the row count
-/// by <c>Kyberware:Control:BulkMaxRows</c>, which are the two limits for this endpoint.
+/// Concurrency is bounded to two batches per tenant by the <c>kyberware-bulk</c> limiter, the row count
+/// by <c>Kyberware:Control:BulkMaxRows</c>, and a row by <see cref="MaxLineLength"/>. The body as a whole has no
+/// limit: the answer has already started when the server counts too many bytes, so the import would break off.
 /// </para>
 /// </remarks>
 public static class BulkCreateLinks
@@ -42,7 +43,7 @@ public static class BulkCreateLinks
     private const int FlushEvery = 50;
 
     /// <summary>Longest single line accepted, so one malformed row cannot exhaust memory.</summary>
-    private const int MaxLineLength = 256 * 1024;
+    internal const int MaxLineLength = 256 * 1024;
 
     /// <summary>Streams a batch of link creations.</summary>
     /// <param name="http">The request, which is read and written as it is processed.</param>

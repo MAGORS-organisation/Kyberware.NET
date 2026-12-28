@@ -76,11 +76,16 @@ public static class LinkEndpointExtensions
                 + "of your own. The answer has one line for each row, in the same order, as soon as the row is processed. A "
                 + "row that fails does not stop the import. A tenant can run two imports at the same time "
                 + "(`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows "
-                + "(`Kyberware:Control:BulkMaxRows`).\n\n"
+                + "(`Kyberware:Control:BulkMaxRows`). "
+                + string.Create(CultureInfo.InvariantCulture, $"A line has at most {BulkCreateLinks.MaxLineLength:N0} characters. ")
+                + "The body has no other limit.\n\n"
                 + "A repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first "
                 + "import, as `application/json`. The control plane does not compare the rows, so use a new key for each import.")
             // The handler itself reserves the key, because the filter would keep the whole body in memory.
             .WithMetadata(new IdempotencyMetadata(IdempotentReplay.StoredResponse))
+
+            // The handler has its own limits. The one of the server would end an import in the middle.
+            .WithMetadata(new DisableRequestSizeLimitAttribute())
             .Accepts<BulkLinkItem>(BulkCreateLinks.ContentType)
             .Produces<BulkLinkResult>(StatusCodes.Status200OK, BulkCreateLinks.ContentType)
             .Produces<BulkImportSummary>(StatusCodes.Status200OK, "application/json");

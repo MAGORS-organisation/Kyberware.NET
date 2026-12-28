@@ -85,6 +85,7 @@ app.UseRouting();
 app.UseMiddleware<DeprecatedRouteMiddleware>();
 app.UseMiddleware<RouteRefusalMiddleware>();
 app.UseCors();
+app.UseMiddleware<BodyLimitMiddleware>();
 
 // Buffering has to be switched on before minimal APIs bind the body, which happens before endpoint
 // filters run. It applies only to writes that actually carry an Idempotency-Key.

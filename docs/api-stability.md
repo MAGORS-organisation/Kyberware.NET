@@ -163,6 +163,10 @@ Each route follows these conventions.
   filters. The last page can be empty. An item that somebody adds or removes in the meantime does not move the other
   items. The form of a cursor is not a part of the API, and a new release can refuse an old cursor. Then read the list
   from the start. A report of `/api/v1/analytics/*` is not a list: it has no pages, and its `limit` has a range of its own.
+- **Limits of a request:** the OpenAPI document has the longest text and the most items of each member. A body of
+  `/api/v1/*` can have at most 1 MiB, or less when the text of the route says so. A larger one gets `413` with the type
+  `payload-too-large`. Only the body of `POST /api/v1/links/bulk` has no limit, but the number of its rows and the length of
+  each line have one. An answer can have a longer value than a request, because an older release stored it.
 - **Errors:** an error of the control plane is a problem document (RFC 9457). Use its `type`, not its `title` or its
   `detail`. One cause has one type, and `about:blank` is the type of an error that has no type of its own.
   `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It can
