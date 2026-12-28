@@ -50,7 +50,7 @@ public static class IpStorageModes
     /// <summary>No hash and no network prefix of the client address is written. The country and the region still are.</summary>
     public const string None = "none";
 
-    /// <summary>Only the daily-rotated keyed hash is written.</summary>
+    /// <summary>The daily-rotated keyed hash of the client address is written, and no network prefix.</summary>
     public const string HashOnly = "hash_only";
 
     /// <summary>The keyed hash and the /24 or /48 network prefix are written.</summary>

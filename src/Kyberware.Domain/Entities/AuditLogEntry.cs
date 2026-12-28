@@ -31,7 +31,7 @@ public class AuditLogEntry
     /// <summary>Tenant the operation concerned.</summary>
     public Guid TenantId { get; set; }
 
-    /// <summary>Operator who acted. Null for an action taken by the system itself.</summary>
+    /// <summary>Operator who acted. Null for an action of the system itself, and for a person whose token has no UUID.</summary>
     public Guid? ActorId { get; set; }
 
     /// <summary>Kind of actor, stored as text: <c>user</c>, <c>api_key</c> or <c>system</c>.</summary>
