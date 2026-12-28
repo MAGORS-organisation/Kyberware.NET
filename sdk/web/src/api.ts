@@ -245,10 +245,13 @@ export function buildLoginHintRequest(input: LoginHintRequestInput): LoginHintRe
 /**
  * `value` as an ISO-8601 UTC timestamp the server's `DateTimeOffset` reader accepts, or
  * `undefined` when it is not a date. One unreadable `ts` would otherwise fail the whole body.
+ *
+ * An ISO-8601 time without `Z` and without an offset is UTC, as in the control plane. `Date.parse` alone reads it in the
+ * time zone of the browser.
  */
 export function toIsoTimestamp(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const at = Date.parse(value);
+  const at = Date.parse(value.replace(/^[-+\d]+[t ]\d+:[\d:.]+$/i, '$&Z'));
   if (!Number.isFinite(at)) return undefined;
   const iso = new Date(at).toISOString();
   // Years outside 0000-9999 come out as `+275760-…`, which the server cannot read.

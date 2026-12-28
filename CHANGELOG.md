@@ -230,6 +230,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
   `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
+- **Times in the Web SDK:** if your page gives a `ts` to `track()` or `setConsent()`, write `Z` or an offset before you
+  update the SDK. A time without them is UTC now. Before, it was in the time zone of the browser.
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
@@ -477,7 +479,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
   SDKs. Before, such a time in a body was in the time zone of the control plane. The containers have the time zone UTC.
-  So nothing changes if you do not set `TZ`.
+  So nothing changes in the control plane if you do not set `TZ`. The Web SDK now also reads the `ts` of an event and of a
+  consent as UTC. Before, it used the time zone of the browser, and sent this different time to the control plane.
 
 - **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
   member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.

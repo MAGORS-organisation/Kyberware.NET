@@ -61,7 +61,10 @@ export interface KyberwareConsent {
   readonly analytics: boolean;
   /** Permission to link a click to this browser (persistent id, signals, link parameters). */
   readonly attribution: boolean;
-  /** ISO-8601 timestamp of the moment consent was captured. Set automatically. */
+  /**
+   * ISO-8601 timestamp of the moment consent was captured. Set automatically. A time without `Z` and
+   * without an offset is UTC.
+   */
   readonly ts?: string;
 }
 
@@ -76,7 +79,10 @@ export interface KyberwareEvent {
   readonly value?: number;
   /** ISO-4217 currency code, e.g. `EUR`. */
   readonly currency?: string;
-  /** ISO-8601 timestamp. Filled in at enqueue time when omitted. */
+  /**
+   * ISO-8601 timestamp. Filled in at enqueue time when omitted. A time without `Z` and without an
+   * offset is UTC.
+   */
   readonly ts?: string;
   /** Flat string properties. Keep them free of personal data. */
   readonly properties?: Readonly<Record<string, string>>;
