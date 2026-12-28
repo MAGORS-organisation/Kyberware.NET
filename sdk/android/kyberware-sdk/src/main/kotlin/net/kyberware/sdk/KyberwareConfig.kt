@@ -42,8 +42,10 @@ import okhttp3.OkHttpClient
  * own instance from it with redirects disabled and its timeouts applied. Default: a private
  * client. Certificate pinning is the place to configure here, and it is deliberately optional:
  * pinning without a rotation plan is an outage fixed by an app release.
- * @property linkHosts the hosts of your App Links, in lower case. With an empty set, the default, the SDK reports each
- * `http(s)` link that opens the app. If the app also handles links of other hosts, name yours here.
+ * @property linkHosts the exact hosts of your App Links, in lower case. The SDK reports only an `https` link on one of these
+ * hosts, and [KyberwareClient.handleIntent] returns only such a link. With an empty set, the default, the SDK reports and
+ * returns no link, and the first one gives a warning in the log. The SDK does not know your hosts then, and it must not send
+ * the links of other hosts to the engine.
  */
 public class KyberwareConfig private constructor(builder: Builder, public val endpoint: String) {
     public val sdkKey: String = builder.sdkKey.trim()
@@ -131,7 +133,7 @@ public class KyberwareConfig private constructor(builder: Builder, public val en
         /** See [KyberwareConfig.okHttpClient]. */
         public fun okHttpClient(value: OkHttpClient?): Builder = apply { okHttpClient = value }
 
-        /** Restricts automatic `link_open` reporting to the specified App Link hosts (lowercase, exact). */
+        /** See [KyberwareConfig.linkHosts]. */
         public fun linkHosts(value: Set<String>): Builder = apply {
             linkHosts = value.map { it.trim().lowercase().trimEnd('.') }.filter { it.isNotEmpty() }.toSet()
         }
@@ -207,6 +209,7 @@ public class KyberwareConfig private constructor(builder: Builder, public val en
  *
  * ```
  * Kyberware.initialize(this, kyberwareConfig("https://links.example.sk", "kybsdk_…") {
+ *     linkHosts(setOf("links.example.sk"))
  *     consent(KyberwareConsent.denied())
  *     logLevel(KyberwareLogLevel.INFO)
  * })

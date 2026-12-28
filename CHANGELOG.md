@@ -216,6 +216,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **SDKs:** update the SDKs in your apps and on your website. The ones of `1.0.0-a1` to `1.0.0-a3` continue to work with
   this version, but only the new ones apply all [consent rules](docs/sdk-consent.md) on the device. The sections Changed
   and Fixed have the details.
+- **Android apps that do not set `linkHosts`:** if your app does not call `linkHosts()` in the configuration, add this
+  call with the hosts of your short links when you update the SDK. Without it, the new SDK reports no short link that opens
+  the app, and `handleIntent()` returns `null`. Your app then opens no screen from a short link, and the log has a warning.
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
@@ -669,6 +672,12 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   the SDK does not store the answer. This is also true when the user agrees again in the meantime. Before, the app or
   the page still got the match. In the Android SDK and the iOS SDK, the same is true when the user gives the consent
   while `resolve()` runs. Call `resolve()` again after the user agrees.
+- **Android SDK, `linkHosts`:** the SDK reports only an `https` link on one of these hosts, and `handleIntent()` returns only
+  such a link. With an empty set, the default, it reports and returns no link, and the log has a warning. The iOS SDK already
+  had this rule.
+  - Before, the SDK without `linkHosts` sent the installation ID and the address of each `http` and `https` link to your
+    control plane. It also did this for the links of other hosts, and after a refusal of each consent. The control plane
+    did not store the addresses of other hosts.
 - **Android SDK:** before `Kyberware.initialize()` and after `Kyberware.deleteLocalData()`, the SDK does not run.
   `Kyberware.track()` and `Kyberware.flush()` then do nothing, and a callback of `resolve()` or `resolveLink()` gets the
   exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first

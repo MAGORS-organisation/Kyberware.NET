@@ -18,6 +18,7 @@ class SampleApplication : Application() {
         Kyberware.initialize(
             this,
             kyberwareConfig(BuildConfig.KYBERWARE_ENDPOINT, BuildConfig.KYBERWARE_SDK_KEY) {
+                // The host of the App Links in the manifest. Without it, the SDK neither reports nor returns a link.
                 linkHosts(setOf("link.example.sk"))
                 // Nothing is consented until the person decides. The sample asks on its first screen.
                 consent(KyberwareConsent.denied())
