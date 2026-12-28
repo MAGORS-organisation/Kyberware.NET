@@ -126,9 +126,9 @@ short link that starts the app.
 > after a refusal. If you need a consent for this ID, read [Start Only After a Consent](#start-only-after-a-consent)
 > first.
 
-> **CAUTION — Links of Other Domains:** Without `linkHosts`, the SDK reports each `http(s)` link that opens your app. It
-> sends the address of the link without its query, also for other domains and without a consent. Always set `linkHosts`
-> to your custom domain.
+> **CAUTION — Links of Other Domains:** The SDK reports each `https` link on the `linkHosts`, also without a consent.
+> Write only your custom domain there, and no other host, for example of your website. Without `linkHosts`, the SDK
+> reports no link, and your app opens no screen from a short link.
 
 1. Call `Kyberware.initialize()` in your `Application` class:
 
@@ -167,7 +167,8 @@ When the app is on the device, Android opens it directly with the short link. Ky
 can report this. The address of a short link does not name a screen. Thus your app asks the control plane for the path
 of the screen with `resolveLink()`. This works in each consent mode, also without a consent of the user.
 
-1. Declare your custom domain in the activity that opens the links, in `AndroidManifest.xml`:
+1. Declare your custom domain in the activity that opens the links, in `AndroidManifest.xml`. `linkHosts` in the
+   configuration must have the same domain:
 
    ```xml
    <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
@@ -235,6 +236,9 @@ of the screen with `resolveLink()`. This works in each consent mode, also withou
 3. **Verification:** Do the [test of a deep link](#test-a-deep-link).
 
 The SDK reports each intent one time, also when your app gives it to `handleIntent()` again.
+
+For a link of a different host, for example of your website, `handleIntent()` returns `null`. If your app opens such
+links too, read `intent.data` for them, and check it with a `DeepLinkAllowlist`.
 
 ## Deferred Deep Links
 
@@ -372,7 +376,8 @@ The SDK sends this data to the control plane:
 | Events | The events, the installation ID, the platform, and the version of the app |
 
 `link_open` has the short link without its query, and the installation ID. The SDK sends it also after a refusal,
-because it measures your own short link and not the user. For this, `linkHosts` must have only your custom domain.
+because it measures your own short link and not the user. The SDK sends it only for an `https` link on one of the
+`linkHosts`. Thus `linkHosts` must have only your custom domain.
 
 ### Start Only After a Consent
 
@@ -457,6 +462,7 @@ The log has the tag `Kyberware`.
 |---|---|---|
 | `get-app-links` does not show `verified`. | The association file does not have the certificate of this build, or the device has an old file. | Run `kyberware domains verify <host>`. Then install the app again. |
 | The app opens, but not the screen. | The short link is not active, no routing rule opens the app, or your allowlist does not have the path. | Run `kyberware links test <link> --preset android-chrome`. |
+| `handleIntent()` returns `null` for a short link. | `linkHosts` is empty, or it does not have the host of the short link. In the first case, the log has a warning. In the second case, it has a line at the level `DEBUG`. | Set `linkHosts` to your custom domain. |
 | `resolve()` gives no match. | One of the conditions in [Deferred Deep Links](#deferred-deep-links) is not true. Or the click is older than 30 days, it already has a match with a different installation, or the browser refuses each consent (`Sec-GPC: 1`). | Do the [test of a deferred deep link](#test-a-deferred-deep-link) with a new click. |
 | HTTP `401` | The SDK key is wrong or revoked. | Run `kyberware apps sdk-keys list android:<package>`. |
 | HTTP `404` for each request | The endpoint is not the host of the control plane. | Correct the endpoint. |

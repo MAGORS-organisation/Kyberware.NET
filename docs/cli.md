@@ -428,7 +428,8 @@ A sign-in makes these connections. Your computer must reach the identity provide
   `audience`. If the identity provider ignores it, add an audience mapper, or add an API scope to `Scopes`.
 - **Claims:** the access token has `kyberware_tenant`, the slug or the ID of the workspace. It also has
   `kyberware_role`: `owner`, `admin`, `editor`, or `viewer`. If `sub` is a GUID, the audit log shows it as the actor.
-  The claim `oid` counts only in a token without `sub`.
+  Otherwise, it shows `oid`, for example with Microsoft Entra ID. If neither is a GUID, the audit log shows only that a
+  person made the change. All such persons of a workspace then share one request limit.
 - **Discovery:** the computers of your users must reach `<authority>/.well-known/openid-configuration`. Thus the host
   name of a container is not sufficient. The document needs an `issuer` that is equal to the authority, an
   `authorization_endpoint`, and a `token_endpoint`. If it has `code_challenge_methods_supported`, this list must have
@@ -1334,6 +1335,8 @@ kyberware export -o kyberware-export.zip
 - **The file does not have** click events, SDK events, webhook deliveries, domain checks, or secrets. It also does not
   have old versions of short links, short links in quarantine, revoked API keys, or SDK keys. `kyberware stats export`
   saves the statistics.
+- **Audit log in the file:** for a quarantine, its end, and a decision about an abuse report, it does not identify the key
+  or the person of the instance operator.
 - **`-o`** names a file or a directory. In a directory, the file gets the name that the server gives.
 - **Protection:** the file has installation IDs. Keep it in safe storage, and delete it when you do not need it anymore.
 
@@ -1399,7 +1402,7 @@ if (!$?) { throw "kyberware failed with exit code $LASTEXITCODE" }
 | Code | Meaning |
 |---|---|
 | 0 | The command did its work. Also: you declined a question, or `status` made its report. |
-| 1 | The server, the network, or the credential store failed. Also: the rate limit, an interrupted download, or a pipe that closes during `watch` or `-o -`. Also: a server that is too old, that does not have the operation, or that gives an answer that the CLI client cannot read. |
+| 1 | The server, the network, or the credential store failed. Also: the rate limit, an interrupted download, or a pipe that closes during `watch` or `-o -`. Also: a standard output that the command cannot write, for example on a full disk. A change that the command made before stays. Also: a server that is too old, that does not have the operation, or that gives an answer that the CLI client cannot read. |
 | 2 | The command line is not correct. Also: a question without a terminal and without `--yes`, or a file that exists without `--force`. Also: a binary file for a terminal, or a server that does not belong to the profile. |
 | 3 | The object does not exist. |
 | 4 | You are not signed in, or your credential does not permit the action. |

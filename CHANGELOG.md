@@ -739,8 +739,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - **Login hints of the Web SDK:** a click counts for one installation only, and a browser is an installation too. If
     your page also calls `resolve()`, your app gets no match for the click in `dl_cid`. Then give the address of the
     short link to `recordLoginHint()` in `url`. The old guide did not say it.
-  - **Option `linkHosts` of the Android SDK:** without it, the SDK reports each `http(s)` link that opens the app, also
-    of other domains and without a consent. Set it to your custom domain. The old guide did not say it.
 
 ### Deprecated
 
