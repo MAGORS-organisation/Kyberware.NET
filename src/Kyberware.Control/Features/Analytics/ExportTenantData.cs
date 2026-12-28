@@ -246,15 +246,27 @@ public static class ExportTenantData
                 "api_keys.hash: the Argon2id hash of every control plane key is omitted. A key is "
                     + "replaced, never recovered.",
                 "sdk_keys: omitted entirely, for the same reason. Re-issue them from the API.",
+                "api_keys.revoked_at: the revoked keys are omitted. The API lists them with "
+                    + "include_revoked=true.",
                 "webhook_subscriptions.secret_encrypted: the shared signing secret is omitted. "
                     + "Rotate the subscription to obtain a new one.",
+                "webhook_deliveries: the deliveries are omitted. The API lists them at "
+                    + "/api/v1/webhooks/deliveries.",
+                "links.quarantined_at: the links in quarantine are omitted. The API lists them with "
+                    + "include_quarantined=true.",
+                "link_versions: the older versions of a link are omitted. The API lists them at "
+                    + "/api/v1/links/{id}/versions.",
+                "domain_verifications: the results of the domain checks are omitted. The API lists them at "
+                    + "/api/v1/domains/{id}/verifications.",
                 "installs.login_key_hash: only a release before 1.0.0-b1 stored this hash of a login key. It is "
                     + "omitted, because nothing uses it.",
                 "audit_log.actor_id: null for a quarantine, its end, and a decision about an abuse report. It "
                     + "identifies a key or a person of the instance operator and is not part of a tenant's own data.",
-                "click_events: the raw click stream is not in this archive. It is partitioned, it is "
-                    + "subject to the configured retention policy, and it is exported through the "
-                    + "analytics export endpoint in CSV or Parquet.",
+                "click_events: the raw click stream is not in this archive. It is partitioned, and it is "
+                    + "subject to the configured retention policy. The analytics export endpoint has only "
+                    + "reports of it, in CSV or Parquet.",
+                "sdk_events: the raw events of the SDKs are not in this archive, for the same reasons. The "
+                    + "reports have the number and the value of the conversions.",
                 "click_login_hints: the login hints are omitted, because they expire (after 24 hours by default).",
                 "claim_codes: the claim codes are omitted, because they expire (after 60 minutes by default).",
                 "signing_keys: engine key material, never a tenant's data.",

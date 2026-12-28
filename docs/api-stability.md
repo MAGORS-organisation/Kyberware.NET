@@ -219,6 +219,8 @@ Each route follows these conventions.
     of a campaign that only a later release knows is not in the archive.
   - The archive has the short links and the API keys that a list has without a parameter: no quarantined short link, and no
     revoked key. It has the removed webhooks too, with `is_active` set to `false`.
+  - `omissions` in `manifest.json` says what the archive leaves out, and the reason or the route that has it. Each text
+    starts with the name of the table or the column.
   - The archive has stored values that no answer of the management API has: `settings` of the tenant, `branding` and
     `verification_log` of a domain, and the files with the installations, the attributions, and the audit log.
   - `install_row_id` in `attributions.ndjson` is the `id` of a line in `installs.ndjson`. In the API, `install_id` is the
