@@ -9,6 +9,8 @@
 #            │          started on their build runners
 #            ├─ cli-smoke  starts the macOS programs on macos-latest (osx-x64 under Rosetta when the runner
 #            │             has it) and, with KYBERWARE_ARM64_SMOKE (see below), the Arm64 ones
+#            ├─ sdk-web, sdk-android  (reusable: tests and package of the Web SDK and of the Android SDK). helm,
+#            │                        promote and release need both. The release of the iOS SDK is the tag
 #            ├─ images  [edge, control]  buildx linux/amd64+arm64 → ghcr.io as :VERSION only,
 #            │                           provenance + SBOM attestations, cosign keyless signature
 #            ├─ helm    after gates + loadtest + compare + upgrade + cli + cli-smoke: lint → package → push oci://ghcr.io/<owner>/charts → cosign sign
@@ -21,8 +23,12 @@
 #            │          (hard, also for a pre-release tag: a published version cannot be corrected)
 #            ├─ promote plain tags that passed all gates, and whose CLI built and started:
 #            │          :MAJOR.MINOR and :latest → the gated digest
-#            └─ release CLI archives checked (collect) → checksum list → cosign sign-blob SBOM/CBOM/chart/CLI →
-#                       verify the CLI signatures → GitHub release with CLI, SBOM, CBOM, chart, digests
+#            ├─ release CLI archives checked (collect) → checksum list → SDK packages checked → cosign sign-blob
+#            │          SBOM/CBOM/chart/CLI/SDKs → verify the signatures of CLI and SDKs → GitHub release with CLI,
+#            │          SDKs, SBOM, CBOM, chart, digests
+#            └─ publish-sdks  starts publish-sdks.yml, which gives the SDK packages of the release to npm and Maven
+#                       Central after an approval. Skipped while the repository variable KYBERWARE_SDK_REGISTRIES
+#                       is not set; publish-sdks.yml has the set-up
 #
 # CLI on Arm64: the cli-smoke job starts linux-arm64 on ubuntu-24.04-arm and win-arm64 on windows-11-arm only
 # when the repository variable KYBERWARE_ARM64_SMOKE is true. Set it only when the repository can use those
@@ -156,6 +162,25 @@ jobs:
     uses: ./.github/workflows/sbom.yml
     with:
       version: ${{ needs.version.outputs.version }}
+    permissions:
+      contents: read
+
+  # The jobs of a pull request, but without a cache.
+  sdk-web:
+    name: Web SDK
+    needs: [version]
+    uses: ./.github/workflows/sdk-web.yml
+    with:
+      release: true
+    permissions:
+      contents: read
+
+  sdk-android:
+    name: Android SDK
+    needs: [version]
+    uses: ./.github/workflows/sdk-android.yml
+    with:
+      release: true
     permissions:
       contents: read
 
@@ -386,9 +411,9 @@ jobs:
   # ---------------------------------------------------------------------------------------------
   helm:
     name: Helm chart
-    # After all gates: when one of them fails, or a CLI did not build or start, there is no chart. Like the
-    # GitHub release, the chart is stable only for a plain tag.
-    needs: [version, ci, gates, loadtest, compare, upgrade, cli, cli-smoke]
+    # After all gates: when one of them fails, or a CLI did not build or start, or an SDK has no package,
+    # there is no chart. Like the GitHub release, the chart is stable only for a plain tag.
+    needs: [version, ci, sdk-web, sdk-android, gates, loadtest, compare, upgrade, cli, cli-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -771,10 +796,10 @@ jobs:
   # ---------------------------------------------------------------------------------------------
   promote:
     name: Promote kyberware-${{ matrix.image }} to MAJOR.MINOR and latest
-    # Only a plain tag that passed all gates, and whose CLI built and started, moves the tags that
+    # Only a plain tag that passed all gates, and whose CLI and SDKs are complete, moves the tags that
     # follow a release line (see the header). The index is re-tagged by digest, so the signature and
     # attestations made in `images` still apply.
-    needs: [version, images, gates, loadtest, compare, upgrade, cli, cli-smoke]
+    needs: [version, images, sdk-web, sdk-android, gates, loadtest, compare, upgrade, cli, cli-smoke]
     if: ${{ needs.version.outputs.prerelease == 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -815,7 +840,7 @@ jobs:
   # ---------------------------------------------------------------------------------------------
   release:
     name: GitHub release
-    needs: [version, ci, sbom, cli, cli-smoke, images, helm, gates, loadtest, compare, upgrade, promote]
+    needs: [version, ci, sbom, sdk-web, sdk-android, cli, cli-smoke, images, helm, gates, loadtest, compare, upgrade, promote]
     # Every need must succeed, except promote: it is skipped for a pre-release tag, and that must not
     # skip the release. Looking for 'failure' or 'cancelled' in needs.*.result is not enough: a matrix
     # job whose legs never got a runner put neither into the list, while helm after it was skipped.
@@ -823,6 +848,7 @@ jobs:
       ${{ !cancelled()
       && needs.version.result == 'success' && needs.ci.result == 'success'
       && needs.sbom.result == 'success' && needs.cli.result == 'success'
+      && needs.sdk-web.result == 'success' && needs.sdk-android.result == 'success'
       && needs.cli-smoke.result == 'success' && needs.images.result == 'success'
       && needs.helm.result == 'success' && needs.gates.result == 'success'
       && needs.loadtest.result == 'success' && needs.compare.result == 'success'
@@ -837,7 +863,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       PUBLISH_AS_PRERELEASE: ${{ needs.version.outputs.prerelease }}
     steps:
-      - name: Checkout (.github/scripts/cli-package.py)
+      - name: Checkout (.github/scripts)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -889,6 +915,18 @@ jobs:
           merge-multiple: true
           path: assets/cli
 
+      - name: Download the Web SDK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-package-web
+          path: assets/sdk
+
+      - name: Download the Android SDK
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-package-android
+          path: assets/sdk
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -921,30 +959,57 @@ jobs:
             exit 1
           fi
 
+      # Stops the release when a package is missing, is not complete, or has another version than the tag. The checksums
+      # come from the jobs sdk-web and sdk-android: nothing may change a package between their check and the signature.
+      # A further file stops it too, because the next step signs each archive of this folder. A signature is public at once
+      # and does not contain the name of the file, so it would be valid for a file of any other name.
+      - name: Check the SDK packages
+        env:
+          WEB_SHA256: ${{ needs.sdk-web.outputs.sha256 }}
+          ANDROID_SHA256: ${{ needs.sdk-android.outputs.sha256 }}
+        run: |
+          release="${VERSION%%+*}"
+          web="assets/sdk/kyberware-web-$release.tgz"
+          android="assets/sdk/kyberware-sdk-android-$release-maven.zip"
+          if [ "$(find assets/sdk -mindepth 1 | wc -l)" -ne 2 ]; then
+            echo "::error::assets/sdk must have the two packages and nothing else"; ls -lA assets/sdk; exit 1
+          fi
+          printf '%s  %s\n' "$WEB_SHA256" "$web" "$ANDROID_SHA256" "$android" | sha256sum --check --strict
+          python .github/scripts/sdk-package.py web "$web" --version "$release"
+          python .github/scripts/sdk-package.py android "$android" --version "$release"
+
+      # The next step signs each file of these two folders too, and sbom.yml runs tools from outside this repository.
+      - name: Check the list of the chart, the CBOM and the SBOMs
+        run: |
+          diff <(printf '%s\n' "assets/chart/kyberware-$VERSION.tgz" assets/sbom/kyberware-{cbom,dotnet,web-sdk}.cdx.json) \
+            <(find assets/chart assets/sbom -mindepth 1 | LC_ALL=C sort) ||
+            { echo "::error::assets/chart and assets/sbom must have exactly these four files"; exit 1; }
+
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Sign SBOM, CBOM, chart and CLI (keyless blob signatures, Sigstore bundles)
+      - name: Sign SBOM, CBOM, chart, CLI and SDKs (keyless blob signatures, Sigstore bundles)
         run: |
-          for f in assets/sbom/*.cdx.json assets/chart/*.tgz assets/cli/*.zip assets/cli/*.tar.gz assets/cli/*-sha256sums.txt; do
+          for f in assets/sbom/*.cdx.json assets/chart/*.tgz assets/cli/*.zip assets/cli/*.tar.gz assets/cli/*-sha256sums.txt assets/sdk/*.tgz assets/sdk/*.zip; do
             cosign sign-blob --yes --bundle "$f.sigstore.json" "$f"
           done
-          ls -l assets/sbom assets/chart assets/cli
+          ls -l assets/sbom assets/chart assets/cli assets/sdk
 
-      # The exact identity of this tag, as docs/cli.md tells users to verify the downloads.
-      - name: Verify the CLI signatures
+      # The exact identity of this tag, as docs/cli.md tells users to verify the downloads and as publish-sdks.yml
+      # verifies the SDK packages.
+      - name: Verify the signatures of the CLI and of the SDKs
         env:
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
         run: |
           count=0
-          for f in assets/cli/*.zip assets/cli/*.tar.gz assets/cli/*-sha256sums.txt; do
+          for f in assets/cli/*.zip assets/cli/*.tar.gz assets/cli/*-sha256sums.txt assets/sdk/*.tgz assets/sdk/*.zip; do
             cosign verify-blob --bundle "$f.sigstore.json" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-identity "$IDENTITY" \
               "$f"
             count=$((count + 1))
           done
-          if [ "$count" -ne 7 ]; then echo "::error::expected seven signed CLI files, verified $count"; exit 1; fi
+          if [ "$count" -ne 9 ]; then echo "::error::expected nine signed files, seven of the CLI and two of the SDKs, verified $count"; exit 1; fi
 
       # notes.md in three parts: the artefacts, the CLI section (a quoted heredoc, so that neither
       # $env:… nor backticks expand; placeholders filled by sed) and the verify and gates part.
@@ -966,7 +1031,7 @@ jobs:
             echo
             echo "Helm chart: \`oci://ghcr.io/${{ needs.version.outputs.owner }}/charts/kyberware\` version \`${VERSION}\` (also attached)."
             echo
-            echo "Attached: the Kyberware CLI for six platforms with a SHA-256 checksum list, CycloneDX SBOMs (.NET, web SDK), the CBOM, the chart, and a \`.sigstore.json\` bundle for each."
+            echo "Attached: the Kyberware CLI for six platforms with a SHA-256 checksum list, the Web SDK, the Android SDK, CycloneDX SBOMs (.NET, web SDK), the CBOM, the chart, and a \`.sigstore.json\` bundle for each."
             if [ "$PRERELEASE" = "true" ]; then
               echo
               echo "Pre-release: \`deploy/docker-compose.yml\` and \`deploy/.env.example\` pin this pre-release (\`KYBERWARE_VERSION=${VERSION%%+*}\`), so a new installation gets these images. To upgrade, first move your own changes of \`deploy/docker-compose.yml\` to \`deploy/docker-compose.override.yml\`, and then make a backup, which must have this file. Then replace \`deploy/docker-compose.yml\` with the file of this release, and set \`KYBERWARE_VERSION=${VERSION%%+*}\` in your \`deploy/.env\`: both files still have the old version. The complete procedure: [README.md](https://github.com/$REPO/blob/$GITHUB_REF_NAME/README.md#upgrade)."
@@ -1015,6 +1080,14 @@ jobs:
 
           The programs are not signed with an Apple or Microsoft code-signing certificate: macOS blocks the first start of a file downloaded with a browser, and Windows may warn. [docs/cli.md](https://github.com/@REPO@/blob/@TAG@/docs/cli.md#verify-the-download) says what to do.
 
+          ## SDKs
+
+          | Platform | What to install |
+          |---|---|
+          | Web | `kyberware-web-@V@.tgz`, a package for npm: [sdk/web/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/web/README.md#install) |
+          | Android | `kyberware-sdk-android-@V@-maven.zip`, a Maven repository in a folder: [sdk/android/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/android/README.md#install) |
+          | iOS | `.package(url: "https://github.com/@REPO@", exact: "@V@")`: [sdk/ios/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/ios/README.md#install) |
+
           NOTES
           {
             echo "## Verify"
@@ -1031,6 +1104,7 @@ jobs:
             echo "## Gates"
             echo
             echo "- CI (build, format, version files, unit, contract, security, integration, CLI suites, CLI packaging, coverage gate): passed"
+            echo "- Web SDK and Android SDK (tests, content of the package, an app compiled against it): passed"
             echo "- Trivy (CRITICAL/HIGH with a fix available) against the released images (linux/amd64): passed; SLSA provenance and per-image SBOM attached to each index"
             echo "- Compose smoke and OWASP ZAP baseline against the released images: passed"
             echo "- Upgrade to the released images, back, and again: passed from the last three releases with Docker Compose, and from the last release with Helm in Kubernetes (kind). Each database migration on 1 million short links: passed"
@@ -1053,6 +1127,9 @@ jobs:
             if ! grep -qF "kyberware-cli-${release}-${name}" notes.md; then
               echo "::error::notes.md does not name kyberware-cli-${release}-${name}"; problems=1
             fi
+          done
+          for name in "kyberware-web-${release}.tgz" "kyberware-sdk-android-${release}-maven.zip"; do
+            if ! grep -qF "$name" notes.md; then echo "::error::notes.md does not name $name"; problems=1; fi
           done
           if grep -nE '@V@|@TAG@|@REPO@|@RUNTIME@|<v>' notes.md; then
             echo "::error::notes.md still holds a placeholder (the lines above)"; problems=1
@@ -1084,6 +1161,9 @@ jobs:
             assets/cli/*.tar.gz
             assets/cli/*-sha256sums.txt
             assets/cli/*.sigstore.json
+            assets/sdk/*.tgz
+            assets/sdk/*.zip
+            assets/sdk/*.sigstore.json
 
       # Runs only once every asset is on the draft: the action above fails the job on any upload
       # error, and then the draft stays unpublished and the job can be re-run.
@@ -1096,3 +1176,20 @@ jobs:
         run: |
           gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false -f make_latest=false \
             --jq '"published \(.html_url): prerelease=\(.prerelease), assets=\(.assets | length)"'
+
+  # ---------------------------------------------------------------------------------------------
+  publish-sdks:
+    name: Start the publication of the SDKs
+    needs: [release]
+    # !cancelled(), because promote is skipped for a pre-release tag, and a job that is skipped anywhere before this
+    # one skips it too. Without the variable, there is no registry to publish to.
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.KYBERWARE_SDK_REGISTRIES != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # start a workflow
+    steps:
+      - name: Start publish-sdks.yml for this tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run publish-sdks.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME"

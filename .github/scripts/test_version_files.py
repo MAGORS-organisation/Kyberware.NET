@@ -16,6 +16,9 @@ REPO = "Example-Owner/Kyberware"
 RELEASE = "1.0.0-a1"
 IN_PROGRESS = "1.0.0-a2-dev"
 
+# How a guide of an SDK and the notice of README.md write the stage. A stable version has none.
+STAGES = {"a": (", an alpha", "Alpha "), "b": (", a beta", "Beta "), "R": (", an RC", "RC ")}
+
 # Files that say what this tree builds: they carry the source version.
 SOURCE_FILES = {
     "Directory.Build.props": "    <VersionPrefix>{core}</VersionPrefix>\n    <VersionSuffix>{pre}</VersionSuffix>\n",
@@ -24,13 +27,7 @@ SOURCE_FILES = {
     "sdk/web/package.json": '{{"version": "{version}"}}\n',
     "sdk/web/package-lock.json": '{{"version": "{version}", "packages": {{"": {{"version": "{version}"}}}}}}\n',
     "sdk/web/src/index.ts": "export const VERSION = '{version}';\n",
-    "sdk/web/README.md": "Version `{version}`, an alpha.\nnpm install kyberware-web-{version}.tgz\n",
     "sdk/android/gradle.properties": "kyberware.sdk.version={version}\n",
-    "sdk/android/README.md": (
-        "Version `{version}`, an alpha.\n"
-        "gradle publishToMavenLocal -Pkyberware.sdk.version={version}\n"
-        'implementation("net.kyberware:kyberware-sdk:{version}")\n'
-    ),
     "sdk/ios/Sources/KyberwareSDK/Kyberware.swift": '    public static let version = "{version}"\n',
 }
 
@@ -47,9 +44,20 @@ RELEASE_FILES = {
         "repository: ghcr.io/example-owner/kyberware-edge\nrepository: ghcr.io/example-owner/kyberware-control\n"
     ),
     "deploy/helm/kyberware/values-production.yaml": '    tag: "{version}"\n',
-    "sdk/ios/README.md": 'Version `{version}`, an alpha.\n.package(url: "https://example.com", exact: "{version}"),\n',
+    "sdk/web/README.md": (
+        "Version `{version}`{stage}.\n"
+        "curl -O https://example.com/releases/download/v{version}/x.tgz\n"
+        "npm install ./kyberware-web-{version}.tgz\n"
+    ),
+    "sdk/android/README.md": (
+        "Version `{version}`{stage}.\n"
+        "curl -O https://example.com/releases/download/v{version}/x.zip\n"
+        "unzip kyberware-sdk-android-{version}-maven.zip\n"
+        'implementation("net.kyberware:kyberware-sdk:{version}")\n'
+    ),
+    "sdk/ios/README.md": 'Version `{version}`{stage}.\n.package(url: "https://example.com", exact: "{version}"),\n',
     "README.md": (
-        "> **NOTICE \u2014 Alpha Release (`{version}`):** An early preview.\n"
+        "> **NOTICE \u2014 {notice}Release (`{version}`):** An early preview.\n"
         "helm install oci://ghcr.io/example-owner/charts/kyberware --version {version}\n"
         "`0.9.0` works with the database of `{version}`.\n"
     ),
@@ -64,12 +72,16 @@ RELEASE_FILES = {
 }
 
 
-def write(root: Path, path: str, version: str) -> None:
+def fill(template: str, version: str) -> str:
     core, _, pre = version.partition("-")
+    stage, notice = STAGES.get(pre[:1], ("", ""))
+    return template.format(version=version, core=core, pre=pre, stage=stage, notice=notice)
+
+
+def write(root: Path, path: str, version: str) -> None:
     target = root / path
     target.parent.mkdir(parents=True, exist_ok=True)
-    template = {**SOURCE_FILES, **RELEASE_FILES}[path]
-    target.write_text(template.format(version=version, core=core, pre=pre), encoding="utf-8", newline="\n")
+    target.write_text(fill({**SOURCE_FILES, **RELEASE_FILES}[path], version), encoding="utf-8", newline="\n")
 
 
 # The contract of the interfaces that a release keeps.
@@ -159,14 +171,23 @@ class VersionFilesTests(unittest.TestCase):
         for path, template in RELEASE_FILES.items():
             for line in template.splitlines(keepends=True):
                 if "{version}" in line:
-                    correct = line.format(version=RELEASE)
-                    edits += [(path, correct, line.format(version="1.0.0-a9")), (path, correct, "")]
+                    correct = fill(line, RELEASE)
+                    edits += [(path, correct, fill(line, "1.0.0-a9")), (path, correct, "")]
         with ThreadPoolExecutor(max_workers=8) as pool:
             results = pool.map(lambda edit: run_script((RELEASE, OWNER, REPO), RELEASE, RELEASE, edit=edit), edits)
             for (path, line, replacement), result in zip(edits, results, strict=True):
                 with self.subTest(path=path, line=line, replacement=replacement):
                     self.assert_exit(1, result)
                     self.assertIn(f"::error file={path}::", result.stdout)
+
+    def test_the_stage_in_words_is_the_one_of_the_version(self) -> None:
+        # The guide of the Web SDK is a part of the npm package, and nobody can correct a published version.
+        guides = [(f"sdk/{sdk}/README.md", ", an alpha.", ", a beta.") for sdk in ("web", "android", "ios")]
+        for edit in [*guides, ("README.md", "Alpha Release", "Beta Release")]:
+            with self.subTest(path=edit[0]):
+                result = run_script((RELEASE, OWNER, REPO), RELEASE, RELEASE, edit=edit)
+                self.assert_exit(1, result)
+                self.assertIn(f"::error file={edit[0]}::", result.stdout)
 
     def test_the_sentence_about_the_way_back_names_the_two_newest_releases(self) -> None:
         for sentence, expected in (("`0.9.0` does not work", 0), ("`0.8.0` works", 1)):
@@ -199,7 +220,7 @@ class VersionFilesTests(unittest.TestCase):
         for path, text in (("README.md", "NOTICE"), ("SECURITY.md", "pre-release phase")):
             line = next(line for line in RELEASE_FILES[path].splitlines(keepends=True) if text in line)
             with self.subTest(path=path):
-                edit = (path, line.format(version=release), "")
+                edit = (path, fill(line, release), "")
                 self.assert_exit(0, run_script((release, OWNER, REPO, source), source, release, edit=edit))
 
     def test_version_that_breaks_the_versioning_rule_is_a_usage_error(self) -> None:

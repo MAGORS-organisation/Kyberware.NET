@@ -1,30 +1,39 @@
 # @kyberware/web
 
-The web SDK for [Kyberware](../../README.md), the self-hosted deep-linking and attribution service.
-It runs in the browser and does five things:
+The web SDK for [Kyberware](https://github.com/MAGORS-organisation/Kyberware.NET#readme), the
+self-hosted deep-linking and attribution service. It runs in the browser and does five things:
 - asks which link brought a visitor;
 - records a login hint, so that an app installed later can be matched to the visit;
 - batches events, and drops any event tracked while analytics consent is missing;
 - keeps the visitor's consent decision;
 - optionally shows a smart banner that opens or installs your app.
 
-MIT-licensed. Version `1.0.0-b1-dev`, an alpha.
+MIT-licensed. Version `1.0.0-a3`, an alpha.
 
 ## Install
 
-The package is not on npm yet. Build it from this repository and install the tarball; `npm pack`
-builds it and writes `kyberware-web-1.0.0-b1-dev.tgz`:
+Each release from `1.0.0-b1` on has the package as a file. Download it into the folder of your project, and
+install it from there:
 
 ```sh
-cd sdk/web
-npm ci
-npm pack
-cd /path/to/your/app
-npm install /path/to/kyberware-web-1.0.0-b1-dev.tgz
+curl -fsSLO https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-web-1.0.0-a3.tgz
+npm install ./kyberware-web-1.0.0-a3.tgz
 ```
 
-The package ships an ES module, a CommonJS build and type declarations. It also ships
-`dist/kyberware.global.js`, a single-file build (under 10 kB gzipped) for sites without a bundler.
+In Windows PowerShell 5.1, write `curl.exe` instead of `curl`.
+
+Each computer that builds your site needs this file, so add it to your version control. If your `.gitignore`
+has the line `*.tgz`, add the line `!kyberware-web-*.tgz` below it.
+
+The package has an ES module, a CommonJS module, and the type declarations. It has no dependencies.
+
+For a site without a bundler, the package also has `dist/kyberware.global.js`, a single file (under 10 kB
+gzipped). Copy it from `node_modules/@kyberware/web` to your own server. If you do not use npm, unpack the
+package with `tar -xzf`: the file is then in `package/dist`.
+
+The release has a signature for the package.
+[SECURITY.md](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/SECURITY.md#verifying-releases)
+says how to verify it.
 
 ## Use
 
@@ -78,8 +87,9 @@ kyberware.track({ type: 'conversion', name: 'signup', value: 0 });
 
 ## Privacy
 
-The [consent rules](../../docs/sdk-consent.md) are the same in each SDK. They say what the SDK stores, sends,
-and deletes when the visitor gives or withdraws a consent.
+The [consent rules](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/sdk-consent.md)
+are the same in each SDK. They say what the SDK stores, sends, and deletes when the visitor gives or
+withdraws a consent.
 
 - **Consent:** analytics and attribution consent are separate and default to `false`. A stored
   decision wins over the `consent` passed to `createKyberware`. The SDK reads the stored decision before
@@ -128,3 +138,6 @@ and deletes when the visitor gives or withdraws a consent.
 npm ci
 npm run lint && npm run typecheck && npm test && npm run build && npm run size
 ```
+
+`npm pack` makes the package. `npm run consumer -- <package.tgz>` installs it in an empty project and
+compiles `consumer/consumer.ts` there, a file that uses each public name.

@@ -7,8 +7,9 @@
 #
 # Two manifests describe the same sources: sdk/ios/Package.swift, which the build and test steps
 # use, and Package.swift at the repository root, which is what consumers resolve when they add the
-# repository URL to Xcode or SwiftPM. The root manifest is parsed from the repository root as its
-# own step, so a broken path in it fails here rather than in a consumer's project.
+# repository URL to Xcode or SwiftPM. sdk/ios/Consumer is a package that does this: the last build step makes a git
+# repository with a version tag from the checkout, and builds the consumer, which gets the SDK from there. So a broken
+# path in the root manifest, or a public name that is gone, fails here rather than in a consumer's project.
 #
 # Sources are iOS-only in practice (UIKit / app-links behaviour), so the build targets the iOS
 # Simulator even though Package.swift also lists other platforms. The Sample/ directory is not a
@@ -92,12 +93,6 @@ jobs:
           swift --version
           swift package describe --type json > /dev/null && echo "Package.swift parses"
 
-      - name: Root package manifest (what consumers resolve)
-        # Package.swift at the repository root points at sdk/ios/Sources and sdk/ios/Tests by path.
-        # Describing it from the root checks that it parses and that every target path exists.
-        working-directory: ${{ github.workspace }}
-        run: swift package describe --type json > /dev/null && echo "root Package.swift parses"
-
       - name: Pick an available iPhone simulator
         # The set of simulators is a property of the runner image and changes without notice: the
         # image that shipped "iPhone 16" one day shipped only newer devices the next, and a device
@@ -168,6 +163,28 @@ jobs:
             -skipPackagePluginValidation \
             | tee test.log | grep -E 'Test Case|error:|failed|passed|TEST (EXECUTE )?(SUCCEEDED|FAILED)' || true
           grep -qE 'TEST (EXECUTE )?SUCCEEDED' test.log
+
+      - name: Build a package that gets the SDK by a version tag
+        # A test that failed does not hide the result, because the next free Mac can be hours away.
+        if: ${{ !cancelled() && steps.scheme.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          repository=/tmp/Kyberware.NET
+          mkdir "$repository"
+          git -C "$GITHUB_WORKSPACE" archive HEAD Package.swift sdk/ios | tar -x -C "$repository"
+          git -C "$repository" init --quiet
+          git -C "$repository" add --all
+          git -C "$repository" -c user.name=ci -c user.email=ci@example.com commit --quiet --message consumer
+          git -C "$repository" tag v0.0.1-b1
+          cd Consumer
+          xcodebuild build \
+            -scheme Consumer \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/derived-data-consumer" \
+            -skipPackagePluginValidation \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee ../build-consumer.log | grep -E 'error:|warning:|BUILD (SUCCEEDED|FAILED)' || true
+          grep -q 'BUILD SUCCEEDED' ../build-consumer.log
 
       - name: No compiler warnings in the package
         # Only the sources and tests of the package count. A warning of Xcode itself does not fail the check.

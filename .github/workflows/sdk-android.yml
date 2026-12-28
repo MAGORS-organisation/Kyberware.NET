@@ -1,9 +1,14 @@
 # =============================================================================
-# Android SDK (sdk/android) — :kyberware-sdk release AAR, its unit tests, and the :sample app.
+# Android SDK (sdk/android) — :kyberware-sdk release AAR, its unit tests, the :sample app, and the Maven package.
 #
 # This workflow is the SDK's build check: `:kyberware-sdk:assembleRelease`, the unit tests and the sample
 # app are compiled on every change to sdk/android, so a compile error or a failing test shows up
-# here, not in a consumer's build.
+# here, not in a consumer's build. Then .github/scripts/sdk-package.py checks the Maven package, and
+# sdk/android/consumer, an app of its own, is compiled against it.
+#
+# release.yml calls this file too, so a release has what is checked here: the artifact sdk-package-android becomes a
+# file of the GitHub release, and publish-sdks.yml gives the files in it to Maven Central. The output sha256 belongs to the
+# archive that passed the check, and the release accepts no other one.
 #
 # Gradle: sdk/android/gradle/wrapper/gradle-wrapper.properties exists but there is NO gradlew
 # script and NO gradle-wrapper.jar in the repository (a committed wrapper JAR is also a
@@ -11,8 +16,8 @@
 # gradle/actions/setup-gradle, so the properties file stays the single source of truth.
 #
 # Toolchain (from sdk/android/gradle/libs.versions.toml and the module build files):
-#   AGP 9.3.1 (built-in Kotlin), Kotlin 2.4.21, compileSdk 35 (:kyberware-sdk) / 37 (:sample),
-#   JDK 17 (JavaVersion.VERSION_17).
+#   AGP 9.5.3 (built-in Kotlin), Kotlin 2.5.0, compileSdk 35 (:kyberware-sdk) / 37 (:sample),
+#   JDK 17 (JavaVersion.VERSION_17). sdk/android/consumer uses Kotlin 2.4.0, the oldest that the SDK supports.
 # =============================================================================
 name: Android SDK
 
@@ -21,11 +26,24 @@ on:
     paths:
       - "sdk/android/**"
       - ".github/workflows/sdk-android.yml"
+      - ".github/scripts/sdk-package.py"
   push:
     branches: [develop, master]
     paths:
       - "sdk/android/**"
       - ".github/workflows/sdk-android.yml"
+      - ".github/scripts/sdk-package.py"
+  workflow_call:
+    inputs:
+      release:
+        description: Build the package of a release, without a cache.
+        type: boolean
+        required: false
+        default: false
+    outputs:
+      sha256:
+        description: SHA-256 of the archive that passed the check.
+        value: ${{ jobs.build.outputs.sha256 }}
 
 permissions:
   contents: read
@@ -39,6 +57,8 @@ jobs:
     name: Build and unit-test
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    outputs:
+      sha256: ${{ steps.package.outputs.sha256 }}
     env:
       GRADLE_OPTS: -Dorg.gradle.daemon=false
     steps:
@@ -57,7 +77,7 @@ jobs:
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           # AGP downloads anything else it needs once the licences are accepted; these are the
-          # components the modules declare (:kyberware-sdk compileSdk 35, :sample compileSdk 37; AGP 9.3
+          # components the modules declare (:kyberware-sdk compileSdk 35, :sample compileSdk 37; AGP 9
           # needs build-tools 36 or later).
           packages: platform-tools platforms;android-35 platforms;android-37.0 build-tools;37.0.0
           accept-android-sdk-licenses: true
@@ -78,6 +98,7 @@ jobs:
         uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: ${{ steps.wrapper.outputs.version }}
+          cache-disabled: ${{ inputs.release == true }}
           # Only develop/master write the dependency cache; PRs read it.
           cache-read-only: ${{ github.ref != 'refs/heads/develop' && github.ref != 'refs/heads/master' }}
 
@@ -86,14 +107,36 @@ jobs:
         # AGP 9 creates unit-test tasks for the tested build type (debug) only.
         run: gradle --no-daemon --stacktrace --warning-mode all :kyberware-sdk:assembleRelease :kyberware-sdk:testDebugUnitTest :sample:assembleDebug
 
-      - name: Upload AAR
-        if: ${{ success() }}
+      - name: Pack and check the package
+        id: package
+        working-directory: sdk/android
+        run: |
+          version="$(sed -n 's/^kyberware[.]sdk[.]version=//p' gradle.properties)"
+          archive="build/package/kyberware-sdk-android-$version-maven.zip"
+          gradle --no-daemon --stacktrace :kyberware-sdk:publishReleasePublicationToFolderRepository
+          mkdir -p build/package
+          python3 ../../.github/scripts/sdk-package.py android kyberware-sdk/build/maven --version "$version" --out "$archive"
+          sha256="$(sha256sum "$archive" | cut -d ' ' -f 1)"
+          { echo "version=$version"; echo "sha256=$sha256"; } >> "$GITHUB_OUTPUT"
+
+      # Before the app is compiled, because that build runs the code of Gradle plugins, which could change the archive.
+      - name: Upload the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kyberware-sdk-android-aar-${{ github.sha }}
-          path: sdk/android/kyberware-sdk/build/outputs/aar/*.aar
+          name: sdk-package-android
+          path: sdk/android/build/package/kyberware-sdk-android-${{ steps.package.outputs.version }}-maven.zip
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ inputs.release && 90 || 14 }}
+
+      - name: Compile an app against the package
+        # The app gets the package as README.md says: the archive, unpacked into a folder of its project.
+        working-directory: sdk/android
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+        run: |
+          mkdir -p consumer/libs # unzip makes only the last folder of a path
+          unzip -q "build/package/kyberware-sdk-android-$VERSION-maven.zip" -d consumer/libs/kyberware
+          gradle --no-daemon --stacktrace -p consumer compileReleaseKotlin compileReleaseJavaWithJavac "-Pkyberware.sdk.version=$VERSION"
 
       - name: Upload unit-test reports
         if: ${{ always() }}

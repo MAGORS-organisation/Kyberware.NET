@@ -216,7 +216,7 @@ public class KyberwareConfig private constructor(builder: Builder, public val en
  * @param sdkKey see [KyberwareConfig.sdkKey].
  * @param configure builder customisation.
  */
-public inline fun kyberwareConfig(
+public fun kyberwareConfig(
     endpoint: String,
     sdkKey: String,
     configure: KyberwareConfig.Builder.() -> Unit = {},

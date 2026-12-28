@@ -7,7 +7,7 @@ It does three things:
 - reports App Link opens;
 - batches events.
 
-MIT-licensed. Version `1.0.0-b1-dev`, an alpha. Requires Android 7.0 (API 24) or later, and Kotlin 2.4
+MIT-licensed. Version `1.0.0-a3`, an alpha. Requires Android 7.0 (API 24) or later, and Kotlin 2.4
 or later in your app. Android Gradle plugin 9.0 to 9.5 uses Kotlin 2.2.10 by default. With these
 versions, use a newer Kotlin version: raise the version of the Kotlin plugin that your app already
 applies (for example the Compose plugin), or add `org.jetbrains.kotlin:kotlin-gradle-plugin` to the
@@ -15,27 +15,46 @@ applies (for example the Compose plugin), or add `org.jetbrains.kotlin:kotlin-gr
 
 ## Install
 
-The library is not on Maven Central yet. Build it from this repository and publish it to your local
-Maven repository. You need:
-- JDK 17;
-- the Android SDK (`ANDROID_HOME`);
-- Gradle 9.9.4, the version `gradle/wrapper/gradle-wrapper.properties` names. The repository ships no
-  `gradlew`.
+The library is not on Maven Central yet. Each release from `1.0.0-b1` on has it as an archive in the
+layout of a Maven repository, with the sources and the documentation. Unpack the archive into a folder
+of your project. On Linux and macOS:
 
 ```sh
-cd sdk/android
-gradle :kyberware-sdk:publishToMavenLocal -Pkyberware.sdk.version=1.0.0-b1-dev
+curl -fsSLO https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-sdk-android-1.0.0-a3-maven.zip
+mkdir -p libs
+unzip kyberware-sdk-android-1.0.0-a3-maven.zip -d libs/kyberware
 ```
 
-Then add it to your app:
+On Windows, in PowerShell:
+
+```powershell
+Invoke-WebRequest https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-sdk-android-1.0.0-a3-maven.zip -OutFile kyberware-sdk-android-1.0.0-a3-maven.zip -UseBasicParsing
+Expand-Archive kyberware-sdk-android-1.0.0-a3-maven.zip -DestinationPath libs/kyberware
+```
+
+Then add the folder and the library to your build:
 
 ```kotlin
 // settings.gradle.kts
-dependencyResolutionManagement { repositories { mavenLocal(); google(); mavenCentral() } }
+dependencyResolutionManagement {
+    repositories {
+        maven { url = uri("libs/kyberware") }
+        google()
+        mavenCentral()
+    }
+}
 
 // app/build.gradle.kts
-dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-b1-dev") }
+dependencies { implementation("net.kyberware:kyberware-sdk:1.0.0-a3") }
 ```
+
+Each computer that builds your app needs the folder, so add it to your version control. With Git, first
+add the line `libs/kyberware/** -text` at the end of your `.gitattributes`. Without this line, Git for
+Windows changes the line ends of two files, and a build that verifies its dependencies stops. If your
+`.gitignore` has the line `*.aar` or `*.jar`, add the line `!libs/kyberware/**` below it.
+
+The release has a signature for the archive.
+[SECURITY.md](../../SECURITY.md#verifying-releases) says how to verify it.
 
 ## Use
 
@@ -153,6 +172,13 @@ and deletes when the user gives or withdraws a consent.
 
 ## Develop
 
+You need JDK 17, the Android SDK (`ANDROID_HOME`), and Gradle 9.9.4, the version that
+`gradle/wrapper/gradle-wrapper.properties` names. The repository ships no `gradlew`.
+
 ```sh
 gradle --no-daemon :kyberware-sdk:assembleRelease :kyberware-sdk:testDebugUnitTest :sample:assembleDebug
 ```
+
+`gradle :kyberware-sdk:publishReleasePublicationToFolderRepository` writes the library to
+`kyberware-sdk/build/maven`, in the layout of a Maven repository. The folder [consumer](consumer) has an
+app that uses each public name of this library.
