@@ -689,11 +689,14 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   attribution consent. It did this also when the domain of the short link had a stricter consent mode. Nothing used this
   hash.
   - A hash that an older version stored stays in the database until you erase the installation, or until a later release
-    removes the column. The migration does not delete it, because an update of a large table would hold back the requests.
+    removes the column. The migration does not delete it, because an update of a large table would hold back some requests.
   - If you want to delete these hashes now, wait until all containers or pods have the new version. Then open the database
-    as in [Erase an Old Installation ID](README.md#erase-an-old-installation-id), and run
+    as in [Erase an Old Installation ID](README.md#erase-an-old-installation-id). At a time with few requests, run
     `UPDATE installs SET login_key_hash = NULL WHERE login_key_hash IS NOT NULL;`. If you go back to `1.0.0-a3`, it stores
     such hashes again.
+  - With many installations, this statement can take some minutes. Until it ends, the erasure of an installation with such
+    a hash waits, and it can fail with HTTP `503`. The same is true for a request of an app that adds a value to such an
+    installation, for example the version of the app. The other requests continue.
 - **Android SDK and iOS SDK:** without the attribution consent, `resolve()` gives no match and stores none. It also
   sends no claim code and no login key. The log has a warning when your app gives one of them without the consent.
 - **All SDKs:** when the user withdraws the attribution consent while `resolve()` runs, it answers without a match, and
