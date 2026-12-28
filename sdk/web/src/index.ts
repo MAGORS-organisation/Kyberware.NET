@@ -219,6 +219,9 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
       // In a tab, the click of a short link that the visitor opened later is new evidence too.
       const evidence = trimmed(options.claimCode) ?? trimmed(options.loginKey) ?? trimmed(options.referrer);
       if ((evidence === undefined && !isNewClick) || isDeterministic(cached.result)) return cached.result;
+      // From now on, the control plane can have the match for this click, also when its answer does not arrive. The
+      // pages without this click must then ask again.
+      if (isNewClick) session.remove(RESOLVE_CACHE_KEY);
     }
 
     // Without the opt-in: no `signals` member at all — not an empty object.

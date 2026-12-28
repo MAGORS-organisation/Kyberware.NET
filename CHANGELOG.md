@@ -1005,9 +1005,12 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     the page was hidden. The SDK now deletes them.
   - When `resolve()` got no match, the SDK kept this answer until the visitor closed the tab. If the visitor then opened a
     short link in the same tab, the page did not get the match. Now a new click identifier (`dl_cid`) in the address of
-    the page causes a new request, one time for each click. An answer with a deterministic match stays. If your page calls
+    the page causes a new request. After an answer, the SDK does not ask again for this click. After an error, the next
+    call asks again, also on a page without this click. An answer with a deterministic match stays. If your page calls
     `resolve({ force: true })` for this reason, remove this call: by default, one installation can ask only 5 times in one
     hour.
+  - Two calls of `resolve()` at the same time sent two requests, for example `autoResolve` and a call of your page. Now
+    they share one request and its answer, if they have the same claim code, login key, and referrer.
   - When the storage of the browser was full, the SDK could forget a withdrawal at the next page load.
   - An open tab, and a page that the browser showed again from its back/forward cache, continued with the old decision.
     They now use the decision that a different page stored.

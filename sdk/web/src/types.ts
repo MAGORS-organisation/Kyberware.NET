@@ -270,7 +270,8 @@ export interface KyberwareClient {
    *
    * The SDK keeps the answer for the tab. New evidence causes a new request, unless this answer has a
    * deterministic match. New evidence is a claim code, a login key, a referrer, or a click identifier
-   * (`dl_cid`) that is new in the page URL.
+   * (`dl_cid`) that is new in the page URL. After an error, the next call asks again. Two calls at the
+   * same time with the same evidence share one request.
    */
   resolve(options?: ResolveOptions): Promise<ResolveResult>;
   /** Register an indexed S2 login hint for O(1) reconciliation after install. */

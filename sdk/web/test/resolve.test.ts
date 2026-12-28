@@ -13,9 +13,11 @@ const CLICK = 'aB3xK9pQ';
 describe('resolve() on the later pages of a tab', () => {
   const clients: KyberwareClient[] = [];
   let isOffline = false;
+  /** The control plane made the match, and the installation gets it also without the click. */
+  let hasMatch = false;
   const server = createFetchMock((call) => {
     if (isOffline) throw new TypeError('Failed to fetch');
-    return jsonResponse(200, String(call.body?.referrer).includes(CLICK) ? MATCH : NO_MATCH);
+    return jsonResponse(200, hasMatch || String(call.body?.referrer).includes(CLICK) ? MATCH : NO_MATCH);
   });
 
   /** The visitor opens a page of the site in the tab. */
@@ -41,6 +43,7 @@ describe('resolve() on the later pages of a tab', () => {
     sessionStorage.clear();
     server.calls.length = 0;
     isOffline = false;
+    hasMatch = false;
   });
 
   afterEach(() => {
@@ -113,14 +116,47 @@ describe('resolve() on the later pages of a tab', () => {
     expect(await isMatched(`/?dl_cid=${CLICK}`)).toBe(true);
   });
 
-  it('asks again after an error, and keeps the stored answer for the pages without a click', async () => {
+  it('asks again after an error', async () => {
     await isMatched('/');
     isOffline = true;
     await expect(isMatched(`/?dl_cid=${CLICK}`)).rejects.toMatchObject({ code: 'network' });
-    expect(await isMatched('/')).toBe(false);
     isOffline = false;
 
     expect(await isMatched(`/?dl_cid=${CLICK}`)).toBe(true);
+  });
+
+  it('gets the match on a page without the click too, when the answer for the click was lost', async () => {
+    await isMatched('/');
+    isOffline = true;
+    await expect(isMatched(`/?dl_cid=${CLICK}`)).rejects.toMatchObject({ code: 'network' });
+    isOffline = false;
+    hasMatch = true;
+
+    expect(await isMatched('/cart')).toBe(true);
+  });
+
+  it('gets the match on the next page when the visitor leaves the page of the click before the answer', async () => {
+    await isMatched('/');
+    void open(`/?dl_cid=${CLICK}`, { fetchImpl: () => new Promise(() => undefined) }).resolve();
+    hasMatch = true;
+
+    expect(await isMatched('/cart')).toBe(true);
+  });
+
+  it('keeps the stored answer when a request with a claim code fails', async () => {
+    await isMatched('/');
+    isOffline = true;
+    await expect(isMatched('/', {}, { claimCode: 'K7M2PX' })).rejects.toMatchObject({ code: 'network' });
+
+    expect(await isMatched('/')).toBe(false);
+  });
+
+  it('keeps a stored match when a forced request fails', async () => {
+    await isMatched(`/?dl_cid=${CLICK}`);
+    isOffline = true;
+    await expect(isMatched('/?dl_cid=second', {}, { force: true })).rejects.toMatchObject({ code: 'network' });
+
+    expect(await isMatched('/')).toBe(true);
   });
 
   describe('two calls at the same time', () => {
