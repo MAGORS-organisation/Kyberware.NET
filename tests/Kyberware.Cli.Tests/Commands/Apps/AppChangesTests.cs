@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 using Kyberware.Cli.Commands.Apps;
 using Kyberware.Domain.Contracts;
@@ -32,7 +33,9 @@ public sealed class AppChangesTests
     [Fact]
     public void Only_differing_members_are_sent_and_named_in_order()
     {
-        AppChanges changes = new(WorkspaceFixtures.Read<AppResponse>(WorkspaceFixtures.AndroidAppObject()));
+        JsonObject app = WorkspaceFixtures.AndroidAppObject();
+        app["play_signing_fingerprints"] = new JsonArray(WorkspaceFixtures.Fingerprint);
+        AppChanges changes = new(WorkspaceFixtures.Read<AppResponse>(app));
 
         changes.SetDomainIds([OtherDomainId]);
         changes.SetAppClip("x");

@@ -481,6 +481,10 @@ public sealed class DomainEditTests
     }
 
     /// <summary>Answers <c>PATCH /api/v1/domains/{id}</c> with the domain.</summary>
+    private static void AnswerPatch(CliHarness cli, JsonObject domain, string id = WorkspaceFixtures.DomainId) =>
+        cli.Answer(HttpMethod.Patch, WorkspaceFixtures.DomainPath(id), HttpStatusCode.OK, domain.ToJsonString());
+
+    /// <summary>A domain with default Open Graph metadata.</summary>
     private static JsonObject WithDefaultOg()
     {
         JsonObject domain = WorkspaceFixtures.DomainObject();
@@ -493,7 +497,4 @@ public sealed class DomainEditTests
 
         return domain;
     }
-
-    private static void AnswerPatch(CliHarness cli, JsonObject domain, string id = WorkspaceFixtures.DomainId) =>
-        cli.Answer(HttpMethod.Patch, WorkspaceFixtures.DomainPath(id), HttpStatusCode.OK, domain.ToJsonString());
 }

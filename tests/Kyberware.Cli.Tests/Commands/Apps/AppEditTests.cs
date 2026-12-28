@@ -271,7 +271,7 @@ public sealed class AppEditTests
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
-        WorkspaceFixtures.AnswerApps(cli, WorkspaceFixtures.AndroidAppObject());
+        WorkspaceFixtures.AnswerApps(cli, WithPlaySigning(WorkspaceFixtures.Fingerprint));
         cli.AnswerWith(
             HttpMethod.Patch,
             AndroidPath,
@@ -304,6 +304,30 @@ public sealed class AppEditTests
             "{\"play_signing_fingerprints\":[\"" + WorkspaceFixtures.Fingerprint + "\"]}",
             Assert.Single(cli.RequestsTo(HttpMethod.Patch, AndroidPath)));
         Assert.Equal(["✓ App com.example.shop updated.", "· Changed: Play signing fingerprints."], cli.StdoutLines);
+    }
+
+    [Fact]
+    public async Task Play_signing_fingerprints_that_the_app_has_are_not_saved_again()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        WorkspaceFixtures.AnswerApps(cli, WithPlaySigning(WorkspaceFixtures.Fingerprint, WorkspaceFixtures.OtherFingerprint));
+
+        int exit = await cli.RunAsync(
+            "apps", "edit", "com.example.shop", "--play-signing-fingerprints", WorkspaceFixtures.OtherFingerprint + "," + WorkspaceFixtures.FingerprintHex);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Empty(cli.RequestsTo(HttpMethod.Patch, AndroidPath));
+        Assert.Equal(["· App com.example.shop already has these values, so nothing was saved."], cli.StdoutLines);
+    }
+
+    /// <summary>The Android app with these Play signing fingerprints.</summary>
+    private static JsonObject WithPlaySigning(params string[] fingerprints)
+    {
+        JsonObject app = WorkspaceFixtures.AndroidAppObject();
+        app["play_signing_fingerprints"] = new JsonArray([.. fingerprints.Select(fingerprint => (JsonNode)fingerprint)]);
+
+        return app;
     }
 
     [Fact]

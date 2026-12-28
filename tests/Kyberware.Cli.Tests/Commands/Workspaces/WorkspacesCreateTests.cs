@@ -189,7 +189,7 @@ public sealed class WorkspacesCreateTests
     }
 
     [Fact]
-    public async Task A_self_service_server_allows_one_workspace()
+    public async Task A_server_in_single_workspace_mode_refuses_a_second_workspace()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
