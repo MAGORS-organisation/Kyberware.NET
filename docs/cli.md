@@ -1332,9 +1332,9 @@ kyberware export -o kyberware-export.zip
 
 - **The file has** the workspace, domains, apps, templates (as campaigns), short links, webhooks, API keys, installs,
   attributions, abuse reports, and the audit log.
-- **The file does not have** click events, SDK events, webhook deliveries, domain checks, or secrets. It also does not
-  have old versions of short links, short links in quarantine, revoked API keys, or SDK keys. `kyberware stats export`
-  saves the statistics.
+- **The file does not have** click events, SDK events, login hints, claim codes, webhook deliveries, domain checks, or
+  secrets. It also does not have old versions of short links, short links in quarantine, revoked API keys, or SDK keys.
+  `kyberware stats export` saves the statistics.
 - **Audit log in the file:** for a quarantine, its end, and a decision about an abuse report, it does not identify the key
   or the person of the instance operator.
 - **`-o`** names a file or a directory. In a directory, the file gets the name that the server gives.

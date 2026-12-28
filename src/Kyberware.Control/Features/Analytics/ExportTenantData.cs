@@ -248,13 +248,15 @@ public static class ExportTenantData
                 "sdk_keys: omitted entirely, for the same reason. Re-issue them from the API.",
                 "webhook_subscriptions.secret_encrypted: the shared signing secret is omitted. "
                     + "Rotate the subscription to obtain a new one.",
-                "installs.login_key_hash: the keyed account hash is omitted. It is a pseudonymous "
-                    + "identifier of an end user and is not part of a tenant's own data.",
+                "installs.login_key_hash: only a release before 1.0.0-b1 stored this hash of a login key. It is "
+                    + "omitted, because nothing uses it.",
                 "audit_log.actor_id: null for a quarantine, its end, and a decision about an abuse report. It "
                     + "identifies a key or a person of the instance operator and is not part of a tenant's own data.",
                 "click_events: the raw click stream is not in this archive. It is partitioned, it is "
                     + "subject to the configured retention policy, and it is exported through the "
                     + "analytics export endpoint in CSV or Parquet.",
+                "click_login_hints: the login hints are omitted, because they expire (after 24 hours by default).",
+                "claim_codes: the claim codes are omitted, because they expire (after 60 minutes by default).",
                 "signing_keys: engine key material, never a tenant's data.",
             ],
         };
@@ -471,8 +473,6 @@ public static class ExportTenantData
         writer.WriteString("platform", install.Platform);
         WriteNullableString(writer, "app_version", install.AppVersion);
         writer.WriteString("created_at", install.CreatedAt);
-
-        // login_key_hash is deliberately absent; see the manifest's omissions.
         writer.WriteEndObject();
     }
 

@@ -40,6 +40,8 @@ internal static class ExportWords
         ["webhook_subscriptions.secret_encrypted"] = "webhook signing secrets",
         ["installs.login_key_hash"] = "the account hashes of app users",
         ["audit_log.actor_id"] = "the instance operator's ids in the audit log",
+        ["click_login_hints"] = "login hints",
+        ["claim_codes"] = "claim codes",
         ["signing_keys"] = "signing keys",
         [RawClicks] = null,
         ["sdk_events"] = SdkEvents,

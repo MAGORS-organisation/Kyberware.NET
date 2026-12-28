@@ -568,6 +568,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
   - `actor_id` in `audit_log.ndjson` is `null` for a quarantine, its end, and a decision about an abuse report. The instance
     operator makes these decisions, and a tenant does not know the keys and the persons of the operator.
+  - The archive has no login hints and no claim codes, as before. `omissions` in `manifest.json` now names them, and so does
+    the output of `kyberware export`.
 - **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
   Before, it had the current time. The SDKs need no change.
 - **CLI client (`kyberware`), `apps add` and `apps edit`:** with a domain ID that the workspace does not have, the

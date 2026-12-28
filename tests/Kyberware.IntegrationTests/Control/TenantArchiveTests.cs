@@ -52,8 +52,18 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
 
         Dictionary<string, JsonObject[]> archive = await ReadAsync(fixture, client);
 
-        Assert.Equal("2.0", (string?)Assert.Single(archive["manifest.json"])["schema_version"]);
+        JsonObject manifest = Assert.Single(archive["manifest.json"]);
+        Assert.Equal("2.0", (string?)manifest["schema_version"]);
         Assert.False(Assert.Single(archive["apps.ndjson"]).ContainsKey("min_app_version"));
+        Assert.False(Assert.Single(archive["installs.ndjson"]).ContainsKey("login_key_hash"));
+
+        // The CLI client translates these names.
+        Assert.Equal(
+            [
+                "api_keys.hash", "sdk_keys", "webhook_subscriptions.secret_encrypted", "installs.login_key_hash", "audit_log.actor_id",
+                "click_events", "click_login_hints", "claim_codes", "signing_keys",
+            ],
+            manifest["omissions"]!.AsArray().Select(omission => ((string)omission!).Split(':')[0]));
 
         JsonObject link = Assert.Single(archive["links.ndjson"]);
         Assert.Equal("""{"utm_medium":"email"}""", link["utm"]?.ToJsonString());
@@ -449,6 +459,8 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
             Ct);
         _ = await Sql.ExecuteAsync(
             Database.DataSource, "UPDATE apps SET min_app_version = '2.0' WHERE id = $1", [appId], Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE installs SET login_key_hash = '\\x01' WHERE id = $1", [installId], Ct);
         KyberwareTestHost<KyberwareControlOptions> host = StartControl(configure);
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
 

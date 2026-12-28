@@ -5,7 +5,7 @@ namespace Kyberware.Cli.Tests.Exports;
 
 public sealed class ExportWordsTests
 {
-    /// <summary>The phrases of the server's seven omission sentences, the raw clicks left out.</summary>
+    /// <summary>The phrases of the server's nine omission sentences, the raw clicks left out.</summary>
     private static readonly string[] ServerPhrases =
     [
         "API key hashes",
@@ -13,6 +13,8 @@ public sealed class ExportWordsTests
         "webhook signing secrets",
         "the account hashes of app users",
         "the instance operator's ids in the audit log",
+        "login hints",
+        "claim codes",
         "signing keys",
     ];
 
@@ -105,10 +107,24 @@ public sealed class ExportWordsTests
     public void An_unknown_identifier_is_named_as_it_is_and_a_repeat_once()
     {
         IReadOnlyList<string> phrases = ExportWords.Omissions(
-            ["claim_codes: short-lived.", "claim_codes: said twice.", "sdk_keys: omitted.", "A sentence without a colon"],
+            ["push_tokens: short-lived.", "push_tokens: said twice.", "sdk_keys: omitted.", "A sentence without a colon"],
             "3.0");
 
-        Assert.Equal(["claim_codes", "SDK keys", "A sentence without a colon"], phrases);
+        Assert.Equal(["push_tokens", "SDK keys", "A sentence without a colon"], phrases);
+    }
+
+    /// <summary>A server up to 1.0.0-a3 gives a different reason, and a later one does not have this column anymore.</summary>
+    [Fact]
+    public void The_account_hashes_of_an_older_server_have_the_same_phrase()
+    {
+        IReadOnlyList<string> phrases = ExportWords.Omissions(
+            [
+                "installs.login_key_hash: the keyed account hash is omitted. It is a pseudonymous identifier of an end user and is"
+                    + " not part of a tenant's own data.",
+            ],
+            "1.0");
+
+        Assert.Equal(["the account hashes of app users"], phrases);
     }
 
     [Fact]
