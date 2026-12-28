@@ -135,7 +135,7 @@ struct ResolveRequestBody: Encodable, Sendable, Hashable {
     var loginKey: String?
     /// `signals`. `nil` means the member is absent from the body entirely.
     var signals: DeviceSignalsBody?
-    /// `consent`.
+    /// `consent`. `nil` when nobody made a decision, see ``ConsentState/decision``.
     var consent: ConsentBody?
 
     private enum CodingKeys: String, CodingKey {

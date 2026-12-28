@@ -1,17 +1,18 @@
 package net.kyberware.sdk.internal
 
 import android.content.Intent
-import android.net.Uri
 import net.kyberware.sdk.AppLinkOpen
 import net.kyberware.sdk.KyberwareEvent
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Turns an incoming `ACTION_VIEW` intent into a `link_open` report.
  *
  * A verified App Link opens the application straight from the operating system: no request ever
- * reaches the engine, so this report is the only evidence the click happened. Only `http` and
- * `https` data is reported; a custom scheme intent is ignored, because such links carry no
- * engine identifier and the SDK never transports anything over a custom scheme.
+ * reaches the engine, so this report is the only evidence the click happened. Only an `https` link
+ * on one of [linkHosts] is reported, because the links of other hosts are not the engine's business.
+ * A custom scheme intent is ignored, because such links carry no engine identifier and the SDK never
+ * transports anything over a custom scheme.
  *
  * What is sent is the scheme, host and path. The query string and fragment are stripped on the
  * device: the engine does not use them and they may carry personal data. The full
@@ -19,15 +20,18 @@ import net.kyberware.sdk.KyberwareEvent
  *
  * @param enqueue where the event goes. Returns `false` when the SDK does not run and nothing takes it.
  * @param log the SDK log.
- * @property linkHosts the hosts whose links are reported and returned. Empty: each host.
+ * @property linkHosts the hosts whose links are reported and returned, see [net.kyberware.sdk.KyberwareConfig.linkHosts].
+ * When it is empty, no link is, and the first web link gives a warning.
  */
 internal class AppLinkHandler(
     private val enqueue: (KyberwareEvent) -> Boolean,
     private val log: SdkLog,
     internal val linkHosts: Set<String>,
 ) {
+    private val hasWarned = AtomicBoolean()
+
     /**
-     * Reports the intent's link when it is an `http(s)` `ACTION_VIEW`.
+     * Reports the link of an `ACTION_VIEW` intent when it is a short link of the app, see [reportedUrl].
      *
      * The intent is marked once reported, so the same intent handed back by a configuration
      * change or by both `onCreate` and `onResume` produces one event, not several. An intent the
@@ -41,8 +45,8 @@ internal class AppLinkHandler(
         if (intent == null) return null
         return try {
             if (intent.action != Intent.ACTION_VIEW) return null
-            val data = intent.data ?: return null
-            val reported = reportedUrl(data, linkHosts) ?: return null
+            val data = intent.data?.takeIf { it.isHierarchical } ?: return null
+            val reported = reportedUrl(data.scheme, data.host, data.port, data.encodedPath) ?: return null
             val open = AppLinkOpen(url = data.toString(), reportedUrl = reported)
             if (intent.getBooleanExtra(EXTRA_REPORTED, false)) return open
             intent.putExtra(EXTRA_REPORTED, true)
@@ -59,6 +63,45 @@ internal class AppLinkHandler(
             log.warn("intent could not be inspected", e)
             null
         }
+    }
+
+    /**
+     * The reportable form of a link: `https://host[:port]/path`, or `null` when the link is not an `https` one on [linkHosts],
+     * or is oversized. It takes the parts of a `Uri`, so that a test needs no Android class.
+     */
+    fun reportedUrl(uriScheme: String?, uriHost: String?, port: Int, encodedPath: String?): String? {
+        val scheme = uriScheme?.lowercase()
+        if (scheme != "https" && scheme != "http") return null
+        if (linkHosts.isEmpty()) {
+            if (!hasWarned.getAndSet(true)) {
+                log.warn(
+                    "KyberwareConfig.linkHosts is empty, so the SDK neither reports nor returns an App Link; " +
+                        "set it to the hosts of your short links",
+                )
+            }
+            return null
+        }
+        val host = uriHost?.lowercase()?.trimEnd('.')
+        if (scheme != "https" || host == null || !isLinkHost(host)) {
+            log.debug("a link is not reported: it is not an https link on one of KyberwareConfig.linkHosts $linkHosts")
+            return null
+        }
+        val path = encodedPath?.takeIf { it.isNotEmpty() } ?: "/"
+        val out = StringBuilder("https://").append(host)
+        if (port > 0 && port != HTTPS_PORT) out.append(':').append(port)
+        out.append(if (path.startsWith("/")) path else "/$path")
+        if (out.length > MAX_URL_LENGTH) return null
+        return out.toString()
+    }
+
+    /**
+     * An entry `*.example.com` matches `go.example.com`, but neither `example.com` nor `a.go.example.com`. `Uri` has decoded
+     * the host, so its first label can have a `/` or a `#`, and the reported URL would then have a different host.
+     */
+    private fun isLinkHost(host: String): Boolean {
+        if (host in linkHosts) return true
+        val label = host.substringBefore('.')
+        return "*" + host.removePrefix(label) in linkHosts && LABEL.matches(label)
     }
 
     /**
@@ -81,30 +124,16 @@ internal class AppLinkHandler(
         /** The longest URL reported; anything longer is not a link a person clicked. */
         const val MAX_URL_LENGTH: Int = 2048
 
-        /**
-         * The reportable form of a URI: `scheme://host[:port]/path`, or `null` for a non http(s)
-         * scheme, a missing host, an unconfigured host (when [allowedHosts] is non-empty) or an
-         * oversized value.
-         */
-        fun reportedUrl(uri: Uri, allowedHosts: Set<String> = emptySet()): String? {
-            val scheme = uri.scheme?.lowercase() ?: return null
-            if (allowedHosts.isNotEmpty()) {
-                if (scheme != "https") return null
-            } else if (scheme != "https" && scheme != "http") {
-                return null
-            }
-            if (!uri.isHierarchical) return null
-            val host = uri.host?.lowercase()?.trimEnd('.')?.takeIf { it.isNotEmpty() } ?: return null
-            if (allowedHosts.isNotEmpty() && host !in allowedHosts) return null
-            val port = uri.port
-            val path = uri.encodedPath?.takeIf { it.isNotEmpty() } ?: "/"
-            val out = StringBuilder(scheme).append("://").append(host)
-            if (port > 0 && port != defaultPort(scheme)) out.append(':').append(port)
-            out.append(if (path.startsWith("/")) path else "/$path")
-            if (out.length > MAX_URL_LENGTH) return null
-            return out.toString()
-        }
+        private const val HTTPS_PORT = 443
 
-        private fun defaultPort(scheme: String): Int = if (scheme == "https") 443 else 80
+        /** A host name, also with letters that are not ASCII, and with `*.` before it for one level of subdomain. */
+        private val LINK_HOST = Regex("""(\*\.)?(?!-)[\p{L}\p{M}\p{N}\-]+(\.[\p{L}\p{M}\p{N}\-]+)*""")
+        private val LABEL = Regex("""[\p{L}\p{M}\p{N}_\-]+""")
+
+        /**
+         * The one form of an entry of [net.kyberware.sdk.KyberwareConfig.linkHosts], or `null` when it is not a host name.
+         * `KyberwareLinkPolicy` of the iOS SDK has the same rule.
+         */
+        fun normaliseLinkHost(raw: String): String? = raw.trim().lowercase().trimEnd('.').takeIf { LINK_HOST.matches(it) }
     }
 }

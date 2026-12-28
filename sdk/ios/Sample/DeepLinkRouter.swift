@@ -5,8 +5,8 @@ import KyberwareSDK
 /// Turns a URL or a deferred link path into a screen — and nothing that is not on the
 /// allowlist below becomes anything.
 ///
-/// A link path comes from outside the app: from a URL anyone can craft, or from a link a
-/// campaign manager typed into the console. It is validated against a fixed set of shapes and
+/// A link path comes from outside the app: from a URL anyone can craft, or from a short link whose
+/// path a person typed into the CLI client. It is validated against a fixed set of shapes and
 /// otherwise dropped; it is never interpolated into a query, a file path or a web view URL.
 @MainActor
 final class DeepLinkRouter: ObservableObject {
@@ -83,7 +83,8 @@ final class DeepLinkRouter: ObservableObject {
     }
 
     /// The once-per-installation resolve. Safe to call on every launch: after the first one the
-    /// SDK answers from its persisted state without a request. A match comes back on every launch,
+    /// SDK answers from its persisted state without a request. Call it again when the user gives the
+    /// attribution consent: the answer from before has no match. A match comes back on every launch,
     /// and also after the user withdraws the consent and agrees again, so the app keeps a note.
     func resolveDeferredLinkIfNeeded() async {
         guard let kyberware = try? Kyberware.shared else { return }
@@ -122,6 +123,9 @@ final class DeepLinkRouter: ObservableObject {
         resolveSummary = "matched=\(link.matched) type=\(link.matchType.rawValue) confidence=\(link.confidence)"
         guard link.matched, let path = link.deeplinkPath else { return }
         UserDefaults.standard.set(true, forKey: Self.matchHandledKey)
+        // With a direct open, the app has opened the screen of this link already. An installation keeps its first match, so
+        // a claim code can get this answer too.
+        guard link.matchType != .directOpen else { return }
         if link.isDeterministic {
             route(path: path)
         } else if link.isProbabilisticHint, let slug = Self.promoSlug(in: path) {

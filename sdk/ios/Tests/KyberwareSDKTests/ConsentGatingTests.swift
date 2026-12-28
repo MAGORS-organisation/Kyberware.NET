@@ -21,6 +21,7 @@ final class ConsentGatingTests: XCTestCase {
         let kyberware = try TestSupport.makeKyberware(
             transport: transport, storage: nil,
             consent: .denied(at: moment), strategies: [.claimCode, .login, .probabilistic])
+        kyberware.setConsent(.denied(at: moment))
 
         _ = try await kyberware.resolve()
 
@@ -74,6 +75,57 @@ final class ConsentGatingTests: XCTestCase {
         _ = try await kyberware.resolve()
 
         XCTAssertNotNil(try transport.requestBody()["signals"])
+    }
+
+    // MARK: - Which decision a resolve sends
+
+    private func assertSent(_ consent: KyberwareConsent, by server: FakeServer, _ message: String) throws {
+        let sent = try XCTUnwrap(try server.lastBody()["consent"] as? [String: Any], message)
+        XCTAssertEqual(sent["analytics"] as? Bool, consent.analytics, message)
+        XCTAssertEqual(sent["attribution"] as? Bool, consent.attribution, message)
+        XCTAssertEqual(sent["ts"] as? String, "2026-09-03T10:00:00+00:00", message)
+    }
+
+    func testResolveSendsNoConsentWhenNobodyDecided() async throws {
+        let server = FakeServer(answer: TestSupport.unmatchedResponse)
+
+        // The default of `KyberwareConfig`. A refusal that an app gives there looks the same.
+        _ = try await TestSupport.makeKyberware(transport: server, storage: nil, consent: .denied(at: moment)).resolve()
+
+        XCTAssertEqual(server.requestCount, 1)
+        XCTAssertNil(try server.lastBody()["consent"], "the server would take it for a refusal of the user")
+    }
+
+    func testResolveSendsAConsentOfTheConfiguration() async throws {
+        let attributionOnly = KyberwareConsent(analytics: false, attribution: true, timestamp: moment)
+        for consent in [KyberwareConsent.granted(at: moment), .analyticsOnly(at: moment), attributionOnly] {
+            let server = FakeServer(answer: TestSupport.unmatchedResponse)
+
+            _ = try await TestSupport.makeKyberware(transport: server, storage: nil, consent: consent).resolve()
+
+            try assertSent(consent, by: server, "\(consent)")
+        }
+    }
+
+    func testResolveSendsARefusalOfTheUserAlsoAfterASecondConfigureAndARelaunch() async throws {
+        let refusal = KyberwareConsent.denied(at: moment)
+        for later in ["the same instance", "a second configure", "a relaunch"] {
+            let server = FakeServer(answer: TestSupport.unmatchedResponse)
+            let storage = try TestSupport.makeStorage()
+            let keychain = MemoryKeychain()
+            let first = try TestSupport.makeKyberware(transport: server, storage: storage, keychain: keychain)
+            first.setConsent(refusal)
+            var kyberware = first
+            if later != "the same instance" {
+                kyberware = try TestSupport.makeKyberware(
+                    transport: server, storage: storage, keychain: keychain, replacing: later == "a second configure" ? first : nil)
+                first.shutdown()
+            }
+
+            _ = try await kyberware.resolve()
+
+            try assertSent(refusal, by: server, later)
+        }
     }
 
     func testBehaviouralEventsAreGatedOnAnalyticsConsent() throws {

@@ -2,7 +2,7 @@ import XCTest
 @testable import KyberwareSDK
 
 /// Direct opens: the URLs iOS hands the app become `link_open` events — only the
-/// `http(s)` ones on the configured hosts, and never a custom-scheme URL.
+/// `https` ones on the configured hosts, and never a custom-scheme URL.
 final class UniversalLinkTests: XCTestCase {
     func testHostPatternsAreNormalisedAndMatched() {
         XCTAssertEqual(KyberwareLinkPolicy.normalizeHostPattern(" Links.Example.SK. "), "links.example.sk")
@@ -56,6 +56,14 @@ final class UniversalLinkTests: XCTestCase {
     func testForeignHostIsReturnedButNotReported() throws {
         let kyberware = try TestSupport.makeKyberware(transport: StubTransport(), storage: nil)
         let url = URL(string: "https://other.example/x")!
+
+        XCTAssertEqual(kyberware.handle(url: url), url)
+        XCTAssertEqual(kyberware.pendingEventCount, 0)
+    }
+
+    func testHttpLinkOnAConfiguredHostIsReturnedButNotReported() throws {
+        let kyberware = try TestSupport.makeKyberware(transport: StubTransport(), storage: nil)
+        let url = URL(string: "http://links.example.test/aB3xK9pQ")!
 
         XCTAssertEqual(kyberware.handle(url: url), url)
         XCTAssertEqual(kyberware.pendingEventCount, 0)

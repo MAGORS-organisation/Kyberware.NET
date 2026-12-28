@@ -18,10 +18,13 @@ import net.kyberware.sdk.MatchType;
 import net.kyberware.sdk.ProblemDocument;
 import net.kyberware.sdk.ResolveOptions;
 
+import java.util.Collections;
+
 /** The part of the public API that has a form of its own in Java: static calls, and calls without the optional parameters. */
 final class JavaConsumer {
     static void use(Context context, Intent intent) {
         KyberwareConfig config = KyberwareConfig.builder("https://go.example.com", "kybsdk_x")
+            .linkHosts(Collections.singleton("go.example.com"))
             .consent(KyberwareConsent.denied())
             .logLevel(KyberwareLogLevel.INFO)
             .build();

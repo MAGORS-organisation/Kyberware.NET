@@ -213,9 +213,24 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **SDKs:** update the SDKs in your apps and on your website. The ones of `1.0.0-a1` to `1.0.0-a3` continue to work with
   this version, but only the new ones apply all [consent rules](docs/sdk-consent.md) on the device. The sections Changed
   and Fixed have the details.
+- **Android apps that do not set `linkHosts`:** do these steps when you update the SDK. `handleIntent()` of the new SDK
+  returns only an `https` link on one of the `linkHosts`. Without them, it returns `null`, and the log has a warning.
+  1. Call `linkHosts()` in the configuration with the hosts of your short links, for example `go.example.com`. Without this
+     call, your app opens no screen from a short link, and the SDK does not report the link.
+  2. If your app also opens screens from other links, for example of your website, read `intent.data` for them, and check it
+     with a `DeepLinkAllowlist`. Do not add their hosts to `linkHosts`, because the SDK reports each link on these hosts
+     without a consent.
+- **Android apps that set `linkHosts`:** each entry must be a host name, without `https://`, a port, or a path. With a wrong
+  entry, `build()` of the new SDK throws a `KyberwareException.Configuration`, and your app can end at its start.
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
+- **Privacy details of an iOS app:** the privacy report of Xcode now has the type User ID for the SDK. It also says that User
+  ID, Device ID, and Product Interaction are linked to the user. Compare the privacy details of your app in App Store
+  Connect with this report. If your app gives no login key to the SDK, the SDK collects no User ID.
+- **Apps with deferred deep links:** call `resolve()` again when the user gives the attribution consent. Without this call, a
+  deferred deep link opens only at the next start. Do not open a screen for a match with the type `direct_open`: your app
+  opened this screen already, when the user opened the short link. The sample apps now do both.
 - **Apps that act on a match:** when the user withdraws the attribution consent and agrees again, `resolve()` gives the
   same match one more time, now also in the Android SDK. If your app must not act two times on one match, keep a note of
   your own. Also keep the check of `cachedLink` (Android) or `deferredLink` (iOS) before `resolve()`. A match from an
@@ -662,6 +677,17 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   the SDK does not store the answer. This is also true when the user agrees again in the meantime. Before, the app or
   the page still got the match. In the Android SDK and the iOS SDK, the same is true when the user gives the consent
   while `resolve()` runs. Call `resolve()` again after the user agrees.
+- **Android SDK, `linkHosts`:** the SDK reports only an `https` link on one of these hosts, and `handleIntent()` returns only
+  such a link. With an empty set, the default, it reports and returns no link, and the log has a warning. The iOS SDK already
+  reported only such links. Its `handle(url:)` returns each URL.
+  - Before, the SDK without `linkHosts` sent the installation ID and the address of each `http` and `https` link, without its
+    query, to your control plane. It also did this for the links of other hosts, and after a refusal of each consent. The
+    control plane did not store the addresses of other hosts.
+  - If the old SDK could not send such a report, for example without a network, the new SDK still sends it at its first
+    start.
+  - An entry that is not a host name is an error now, for example `https://go.example.com` or `go.example.com:443`. Before,
+    it matched no link, and the log did not say so. An entry that starts with `*.` now matches one level of subdomain. The
+    iOS SDK already had both rules.
 - **Android SDK:** before `Kyberware.initialize()` and after `Kyberware.deleteLocalData()`, the SDK does not run.
   `Kyberware.track()` and `Kyberware.flush()` then do nothing, and a callback of `resolve()` or `resolveLink()` gets the
   exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first
@@ -1009,6 +1035,15 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   referrer. Before, it kept both, and `resolve()` continued to give the match.
 - **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on
   the device again.
+- **iOS SDK:** when your app gave no decision, neither to `setConsent(_:)` nor in the configuration, `resolve()` sent a
+  refusal with the time of the start. Now it sends no decision then, as the Android SDK does. The answer of the control
+  plane is the same. The SDK also does not send a refusal that is only in the configuration, because it looks like the
+  default. It still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
+- **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** it did not name the login key that your app can give to
+  `resolve(loginKey:)`. In the consent mode `full`, the control plane keeps a hash of this key until you erase the
+  installation. Thus Apple counts it as collected data, and the manifest now has the type User ID. The control plane
+  stores this hash with the installation ID, and the events have this ID too. Thus User ID, Device ID, and Product
+  Interaction are now linked to the user in the manifest.
 - **Android SDK and iOS SDK:**
   - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
     stayed for 30 days, and the install was not matched.
@@ -1050,6 +1085,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     page called `destroy()` before.
   - The SDK could send an event two times when the visitor went back to a page, and the next page had sent this event
     already.
+- **Sample apps of the Android SDK and the iOS SDK:** they now call `resolve()` again when the user gives the attribution
+  consent. Before, a deferred deep link opened only at the next start. They also open no screen for a match with the type
+  `direct_open`, because the app opened the screen of this link already. The answer to a claim code can have this type
+  too. If you copied this code into your app, make the same two changes.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 - **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own

@@ -19,13 +19,14 @@ import UIKit
 /// What it does, and only this:
 /// * **Resolve once.** The first call to ``resolve(claimCode:loginKey:)`` after an install
 ///   posts `POST /v1/resolve` with the installation id, `ios`, the app and OS versions and the
-///   consent record; the answer is persisted and every later call returns it without a request.
+///   consent decision, if there is one; the answer is persisted and every later call returns it
+///   without a request.
 ///   Without ``KyberwareConsent/attribution``, the answer is never a match, and the request has no
 ///   claim code, no login key and no device signals. Device signals also need
 ///   ``KyberwareDeferredStrategies/probabilistic``. A member that must not be sent is omitted from the
 ///   body, not sent empty.
 /// * **Report direct opens.** ``handle(_:)`` and ``handle(url:)`` queue a `link_open` for every
-///   Universal Link the operating system hands the app, because a direct open reaches no
+///   Universal Link on one of ``KyberwareConfig/linkHosts``, because a direct open reaches no
 ///   server and is otherwise invisible.
 /// * **Batch events.** ``track(_:)`` queues; the queue persists, batches at most 100 events per
 ///   request, retries with back-off, honours `Retry-After`, and flushes when the app enters the
@@ -245,6 +246,7 @@ public final class Kyberware: Sendable {
         stateStore.begin { stored in
             consentState.withLock { state in
                 state.consent = stored.consent ?? validated.consent
+                state.isRecorded = stored.consent != nil
                 return state.consent.attribution
             }
         }
@@ -422,7 +424,7 @@ public final class Kyberware: Sendable {
             claimCode: claimCode,
             loginKey: loginKey,
             signals: signals,
-            consent: start.consent)
+            consent: start.decision)
 
         let link = keep(try await api.resolve(body), start: start)
         KyberwareLog.info("resolved: matched=\(link.matched) match_type=\(link.matchType.rawValue) confidence=\(link.confidence)")
@@ -467,7 +469,7 @@ public final class Kyberware: Sendable {
     }
 
     /// Assembles the `ResolveRequestDto` body. `platform` is always this build's wire name;
-    /// `referrer` is never set on Apple platforms.
+    /// `referrer` is never set on Apple platforms, and `consent` is absent when it is `nil`.
     static func makeResolveBody(
         installId: String,
         appVersion: String?,
@@ -475,7 +477,7 @@ public final class Kyberware: Sendable {
         claimCode: String?,
         loginKey: String?,
         signals: DeviceSignalsBody?,
-        consent: KyberwareConsent
+        consent: KyberwareConsent?
     ) -> ResolveRequestBody {
         ResolveRequestBody(
             installId: installId,
@@ -486,7 +488,7 @@ public final class Kyberware: Sendable {
             claimCode: claimCode,
             loginKey: loginKey,
             signals: signals,
-            consent: ConsentBody(consent))
+            consent: consent.map { ConsentBody($0) })
     }
 
     // MARK: - Events
@@ -537,7 +539,7 @@ public final class Kyberware: Sendable {
     // MARK: - Links
 
     /// Handles a Universal Link continuation from `application(_:continue:restorationHandler:)`
-    /// or `scene(_:continue:)`: reports `link_open` and returns the URL to route.
+    /// or `scene(_:continue:)`: reports `link_open` as ``handle(url:)`` does, and returns the URL to route.
     ///
     /// - Returns: The web page URL, or `nil` when the activity is not a
     ///   `NSUserActivityTypeBrowsingWeb` continuation (return `false` to UIKit in that case).
@@ -547,7 +549,7 @@ public final class Kyberware: Sendable {
     }
 
     /// Handles a URL from SwiftUI's `.onOpenURL`, `scene(_:openURLContexts:)` or
-    /// `application(_:open:options:)`: reports `link_open` when it is an `http(s)` URL on one of
+    /// `application(_:open:options:)`: reports `link_open` when it is an `https` URL on one of
     /// ``KyberwareConfig/linkHosts``, and returns the URL to route. A custom-scheme URL is returned
     /// unreported and is never logged in full.
     ///
@@ -626,7 +628,10 @@ public final class Kyberware: Sendable {
         // state or the new one.
         let isStored = stateStore.update { s in
             let previous = consentState.withLock { state -> KyberwareConsent in
-                defer { state.consent = consent }
+                defer {
+                    state.consent = consent
+                    state.isRecorded = true
+                }
                 return state.consent
             }
             s.consent = consent
@@ -714,6 +719,16 @@ struct ConsentState: Sendable {
         didSet {
             if oldValue.attribution != consent.attribution { attributionChanges += 1 }
         }
+    }
+
+    /// `true` when ``consent`` comes from `setConsent`, also from an earlier start.
+    var isRecorded = false
+
+    /// The decision that the server gets, or `nil` when nobody made one: a default `{false, false}` would be
+    /// indistinguishable from an explicit refusal, so it is not sent at all. A consent in the configuration is a
+    /// decision, because an app sets one there only when the user gave it.
+    var decision: KyberwareConsent? {
+        isRecorded || consent.analytics || consent.attribution ? consent : nil
     }
 
     /// Grows when the attribution consent is given or withdrawn, and at the end of the instance.

@@ -674,23 +674,34 @@ class ConsentRulesTest {
         Unit
     }
 
-    /** Without them, [Kyberware.handleIntent] would give the app a link of any host as one of its own. */
+    /** Without them, [Kyberware.handleIntent] would return no link, and the app would open no screen. */
     @Test
     fun deleteLocalData_theHostsOfTheAppLinksStayInForce() {
         for (hosts in listOf(setOf("links.example.test"), setOf("go.example.test", "links.example.test"), emptySet())) {
             Kyberware.initialize(app, config(KyberwareConsent.denied()) { linkHosts(hosts) })
             Kyberware.deleteLocalData(app)
 
-            assertEquals(hosts, Kyberware.linkHandlerWithoutClient()?.linkHosts)
+            assertEquals(hosts, Kyberware.linkHandlerWithoutClient?.linkHosts)
         }
+    }
+
+    @Test
+    fun deleteLocalData_withoutLinkHosts_noLinkCountsEither() {
+        val logger = RecordingLogger()
+        Kyberware.initialize(app, config(KyberwareConsent.denied()) { logLevel(KyberwareLogLevel.WARN).logger(logger) })
+        Kyberware.deleteLocalData(app)
+
+        repeat(2) { assertNull(Kyberware.linkHandlerWithoutClient?.reportedUrl("https", "links.example.test", -1, "/aB3xK9pQ")) }
+
+        assertEquals(1, logger.lines.count { it.contains("linkHosts is empty") }, "${logger.lines}")
     }
 
     @Test
     fun beforeTheFirstConfigurationOfAProcess_noLinkCounts() {
         // Each test of this process can have been the first one.
-        Kyberware::class.java.getDeclaredField("linkHosts").apply { isAccessible = true }.set(null, null)
+        Kyberware::class.java.getDeclaredField("linkHandlerWithoutClient").apply { isAccessible = true }.set(null, null)
 
-        assertNull(Kyberware.linkHandlerWithoutClient())
+        assertNull(Kyberware.linkHandlerWithoutClient)
         assertNull(Kyberware.handleIntent(Intent()))
     }
 

@@ -8,15 +8,17 @@ import KyberwareSDK
 /// depends on the `KyberwareSDK` package (Xcode: Add Package Dependencies, Add Local, `sdk/ios`).
 /// This file declares `@main`, so remove or merge the target's own `App`. Then:
 ///
-/// 1. Register the app in the engine's console (Apps) with its Apple Team ID, bundle identifier
-///    and link host. The edge then serves `/.well-known/apple-app-site-association` on that host;
+/// 1. Register the app with the CLI client:
+///    `kyberware apps add ios <bundle-id> --team-id <team-id> --domain <your link host>`.
+///    The edge then serves `/.well-known/apple-app-site-association` on that host;
 ///    until Apple's CDN has fetched it, taps open Safari instead of the app.
 /// 2. Signing & Capabilities, + Capability, Associated Domains: add `applinks:<your link host>`
 ///    (here `applinks:link.example.com`). `applinks:<host>?mode=developer` bypasses Apple's CDN
 ///    during development and must be removed before App Store submission.
 /// 3. Below, replace the endpoint with your `kyberware-control` host, `kybsdk_replace_me` with the
-///    app's publishable SDK key (console, Apps, SDK keys), and list exactly the `applinks:`
-///    hosts in `linkHosts`.
+///    app's publishable SDK key (`kyberware apps sdk-keys create ios:<bundle-id>`), and list
+///    the hosts of your short links in `linkHosts`. Do not add your other `applinks:` hosts, for
+///    example the one of your website: the SDK reports each link on these hosts without a consent.
 @main
 struct KyberwareSampleApp: App {
     @StateObject private var router = DeepLinkRouter()
@@ -26,10 +28,10 @@ struct KyberwareSampleApp: App {
             try Kyberware.configure(KyberwareConfig(
                 endpoint: URL(string: "https://link.example.com")!,
                 sdkKey: "kybsdk_replace_me",
-                // Exactly the hosts of the `applinks:` entitlement. Only http(s) URLs on these
-                // hosts are reported as link_open; everything else is returned unreported.
+                // The hosts of your short links. Only https URLs on these hosts are reported as
+                // link_open; everything else is returned unreported.
                 linkHosts: ["link.example.com"],
-                // Consent starts denied. Replace with the outcome of your consent dialogue.
+                // Consent starts denied. Give each decision of the user to `setConsent(_:)`.
                 consent: .denied(),
                 // Deterministic strategies only. Probabilistic matching is opt-in:
                 // deferredStrategies: [.claimCode, .login, .probabilistic]
