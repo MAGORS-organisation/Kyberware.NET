@@ -16,6 +16,9 @@ namespace Kyberware.UnitTests.Control;
 /// </summary>
 public sealed class OidcClaimMappingTests
 {
+    private const string Person = "6f1f2f0c-5b0a-4f1c-9d6e-0c1f6d7a4b21";
+    private const string OtherPerson = "b7a1c9de-2f43-4c55-8a10-3e9d5f6b7c88";
+
     private static readonly KyberwareOidcOptions Oidc = new()
     {
         TenantClaim = "kyberware_tenant",
@@ -52,6 +55,34 @@ public sealed class OidcClaimMappingTests
         Assert.Equal("admin", caller.Role);
         Assert.Equal(subId, caller.ActorId);
         Assert.Equal(createdAt, caller.TenantCreatedAt);
+    }
+
+    /// <summary>In a token of Microsoft Entra ID, <c>sub</c> is not a UUID, and <c>oid</c> is the UUID of the person.</summary>
+    [Theory]
+    [InlineData("AAAAAAAAAAAAAAAAAAAAAIkzqFVrSaSaFHy782bbtaQ", Person, null, Person)]
+    [InlineData(Person, OtherPerson, OtherPerson, Person)]
+    [InlineData("someone@example.com", "someone", Person, Person)]
+    [InlineData("auth0|5f7c8ec7c33c6c004bbafe82", null, null, null)]
+    public async Task MapClaimsAsync_TheActorIsTheFirstIdentifierThatIsAUuid(
+        string sub, string? oid, string? nameIdentifier, string? actor)
+    {
+        Guid tenantId = Guid.NewGuid();
+        ClaimsPrincipal principal = Principal(
+            new Claim(ClaimTypes.NameIdentifier, nameIdentifier ?? string.Empty),
+            new Claim("oid", oid ?? string.Empty),
+            new Claim("sub", sub),
+            new Claim("kyberware_tenant", tenantId.ToString()));
+
+        await KyberwareOidcClaimMapper.MapClaimsAsync(
+            principal,
+            ServicesWithTenants(ActiveTenant(tenantId, "acme")),
+            Oidc,
+            TestContext.Current.CancellationToken);
+
+        KyberwareCaller? caller = principal.GetKyberwareCaller();
+        Assert.NotNull(caller);
+        Assert.Equal(actor, caller.ActorId?.ToString());
+        Assert.Equal(KyberwareCaller.UserActor, caller.ActorType);
     }
 
     [Fact]

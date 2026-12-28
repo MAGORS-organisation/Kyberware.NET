@@ -868,6 +868,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   end of a quarantine. Now each entry has the identifier of the key. A stored entry does not change.
   - The metric `kyberware_abuse_quarantines_total` counted such a quarantine with the label `actor="system"`. Now the label
     is `operator`. The value `system` is only for a quarantine that the control plane starts itself.
+  - **Single sign-on:** the control plane takes the first of the claims `sub` and `oid` that is a UUID. Before, it read `oid`
+    only in a token without `sub`. In a token of Microsoft Entra ID, `sub` is not a UUID, so no entry had an `actor_id` for
+    a person. The same was true for `changed_by` of a version of a short link. Each of these persons now also has a request
+    limit of their own. Before, all of them in one tenant shared one limit.
 - **Control plane (`kyberware-control`), check of the settings:** the control plane now checks the ranges of
   `Kyberware:Persistence`, and `TenantClaim` and `RoleClaim` of `Kyberware:Identity:Oidc`, at its start, as it does with the
   other settings. Before, it started with a value such as `Kyberware:Persistence:MaxPoolSize` = `0`, and then each request
