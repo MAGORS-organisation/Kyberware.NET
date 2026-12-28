@@ -35,7 +35,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The consent rules of docs/sdk-consent.md. Each SDK has the same cases, with the same numbers. After them come the
- * cases of storage that fails, of the logger, and of [Kyberware.deleteLocalData].
+ * cases of storage that fails, of the first start, of the logger, and of [Kyberware.deleteLocalData].
  */
 class ConsentRulesTest {
     @TempDir
@@ -447,6 +447,75 @@ class ConsentRulesTest {
     }
 
     // ---------------------------------------------------------------------------------------------
+    // The first start of an installation
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    fun aRestoreOfABackup_bringsNoDataOfTheOldDevice_alsoWhenTheFirstStartFails() {
+        // 0: the storage is full. 1 to 4: the process ends at one of the three deletions, or at the first write.
+        // 5: the preferences cannot be deleted.
+        for (failure in 0..5) {
+            app = FakeApp(File(dir, "$failure").apply { mkdirs() })
+            val old = client()
+            old.setConsent(KyberwareConsent.granted())
+            app.endProcess()
+            // A backup brings the preferences back, but no file of the folder without a backup.
+            app.noBackupFilesDir.listFiles()!!.forEach { it.deleteRecursively() }
+
+            var changes = 0
+            val step = { check(++changes != failure) { "the process ends" } }
+            app.beforeDelete = step
+            app.beforeWrite = step
+            app.isDiskFull = failure == 0
+            app.canDelete = failure != 5
+            val first = runCatching { client() }.getOrNull()
+            assertEquals(failure in 1..4, first == null, "failure $failure")
+            if (failure == 0) assertNotEquals(old.installId, first!!.installId)
+            app.beforeDelete = {}
+            app.beforeWrite = {}
+            app.isDiskFull = false
+            app.canDelete = true
+            app.endProcess()
+
+            val next = client()
+            assertNotEquals(old.installId, next.installId, "failure $failure")
+            assertFalse(next.consent.attribution, "failure $failure")
+            app.endProcess()
+            assertEquals(next.installId, client().installId, "failure $failure")
+        }
+    }
+
+    @Test
+    fun aDecisionStays_alsoWhenTheDiskWasFullAtTheFirstStart() {
+        app.isDiskFull = true
+        val client = client(KyberwareConsent.granted())
+        app.isDiskFull = false
+
+        client.setConsent(KyberwareConsent.denied())
+        app.endProcess()
+
+        assertFalse(client(KyberwareConsent.granted()).consent.attribution)
+    }
+
+    @Test
+    fun anUpdateOfTheSdkKeepsTheInstallation() {
+        // The names in 1.0.0-a1 to 1.0.0-a3. Without this marker, a start deletes everything.
+        assertTrue(File(dir, "net.kyberware.sdk.installed").createNewFile())
+        app.getSharedPreferences("net.kyberware.sdk.install.plain", Context.MODE_PRIVATE).edit().putString("install_id", "id").commit()
+
+        assertEquals("id", client().installId)
+    }
+
+    @Test
+    fun theInstallationIdStays_whenNoMarkerCanBeWritten() {
+        app = FakeApp(File(dir, "missing"))
+        val installId = client().installId
+        app.endProcess()
+
+        assertEquals(installId, client().installId)
+    }
+
+    // ---------------------------------------------------------------------------------------------
     // The caller of resolve
     // ---------------------------------------------------------------------------------------------
 
@@ -633,6 +702,21 @@ class ConsentRulesTest {
 
         assertNotEquals(client.installId, next.installId)
         assertEquals("", waiting, "an event of the old installation must not go out with the new ID")
+    }
+
+    @Test
+    fun deleteLocalData_afterAFirstStartThatFailed_leavesNothing() {
+        for (isFull in listOf(true, false)) {
+            app.isDiskFull = isFull
+            app.canDelete = isFull
+            client().close()
+            app.isDiskFull = false
+            app.canDelete = true
+
+            assertTrue(KyberwareClient.deleteLocalData(app))
+
+            assertEquals(emptyList<String>(), app.leftovers(), "full: $isFull")
+        }
     }
 
     @Test

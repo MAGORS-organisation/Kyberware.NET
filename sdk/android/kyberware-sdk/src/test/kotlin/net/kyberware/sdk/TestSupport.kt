@@ -171,6 +171,9 @@ internal class FakeApp(private val files: File) : Application() {
     @Volatile
     var beforeWrite: () -> Unit = {}
 
+    /** Runs before each deletion of preferences. */
+    var beforeDelete: () -> Unit = {}
+
     /** `false` when the preferences cannot be deleted. */
     var canDelete = true
 
@@ -193,6 +196,7 @@ internal class FakeApp(private val files: File) : Application() {
     }
 
     override fun deleteSharedPreferences(name: String): Boolean {
+        beforeDelete()
         if (!canDelete) return false
         open.remove(name)
         disk.remove(name)

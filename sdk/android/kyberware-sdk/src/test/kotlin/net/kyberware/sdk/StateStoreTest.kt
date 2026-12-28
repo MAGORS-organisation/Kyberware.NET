@@ -185,19 +185,4 @@ class StateStoreTest {
 
         assertNull(store.consent())
     }
-
-    @Test
-    fun clear_forgetsEverything() {
-        store.saveResolve(attributed, CONTRACT_MOMENT_MILLIS, withConsent = true)
-        store.saveReferrerOutcome(ReferrerOutcome(ReferrerStatus.OK, "dl_cid=x"))
-        store.isFirstOpenTracked = true
-        store.saveConsent(KyberwareConsent.granted(CONTRACT_MOMENT_MILLIS))
-
-        store.clear()
-
-        assertFalse(store.isResolveDone)
-        assertNull(store.referrerOutcome())
-        assertFalse(store.isFirstOpenTracked)
-        assertNull(store.consent())
-    }
 }

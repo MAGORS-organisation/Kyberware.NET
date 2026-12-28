@@ -716,6 +716,7 @@ public class KyberwareClient internal constructor(
         private const val MILLIS_PER_MINUTE = 60_000
         private const val QUEUE_DIRECTORY = "net.kyberware.sdk"
         private const val INSTALL_MARKER = "net.kyberware.sdk.installed"
+        private const val PENDING_MARKER = "$INSTALL_MARKER.new"
         private const val TRANSIENT_REFERRER_RETRY_SECONDS = 300
         private const val CLOSED = "Kyberware.deleteLocalData closed it: use the client of the next Kyberware.initialize"
 
@@ -742,23 +743,16 @@ public class KyberwareClient internal constructor(
             fun newScope() = CoroutineScope(
                 SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log.error("unhandled SDK failure", e) },
             )
+            // Before the stores are open, because they keep in memory what they find.
+            deleteDataOfAnotherInstallation(application, log)
             val installIdStore = InstallIdStore.open(application, log)
             val state = StateStore(application.getSharedPreferences(StateStore.FILE, Context.MODE_PRIVATE))
-            val queueDirectory = File(application.noBackupFilesDir, QUEUE_DIRECTORY)
-            if (claimInstallMarker(application, log)) {
-                // First process of this installation on this device. Auto Backup may have restored
-                // another installation's id, cached answer and consent; none of them belong here.
-                // The same is true for what a deletion left when the process ended in the middle of it.
-                installIdStore.clear()
-                state.clear()
-                queueDirectory.deleteRecursively()
-            }
             val appVersion = config.appVersion ?: readAppVersion(application)
             val api = KyberwareApi(config, signalsProvider = { collectSignals(application, clock) }, log = log)
             val installId = installIdStore.getOrCreate()
             val queue = EventQueue(
                 // Never backed up, so a restore cannot replay another installation's events.
-                directory = queueDirectory,
+                directory = File(application.noBackupFilesDir, QUEUE_DIRECTORY),
                 maxSize = config.maxQueueSize,
                 flushDelayMillis = config.flushDelayMillis,
                 sender = { batch ->
@@ -810,21 +804,30 @@ public class KyberwareClient internal constructor(
         }
 
         /**
-         * Creates the install marker and returns `true` when it was missing. The marker lives in
-         * `noBackupFilesDir`, which Auto Backup and device transfer never copy, so it is missing
-         * after a fresh install and after a restore, while the SharedPreferences holding the
-         * install id and the state may have been restored. A marker that cannot be written
-         * returns `false`, so a broken disk does not rotate the install id on every launch.
+         * Deletes what is left of another installation, at the first start of this one. Auto Backup can bring the id, the
+         * cached answer and the consent of a different device, and none of them belong here. The same is true for what a
+         * deletion left when the process ended in the middle of it.
+         *
+         * The first start is the one without the install marker. The marker lives in `noBackupFilesDir`, which Auto Backup
+         * and device transfer never copy, so it is missing after a fresh install and after a restore. It gets its name
+         * only after the deletion: when the process ends before that, the next start deletes the rest. When no marker can
+         * be written, nothing is deleted, so a broken disk does not rotate the install id on every launch.
          */
-        private fun claimInstallMarker(application: Context, log: SdkLog): Boolean = try {
+        private fun deleteDataOfAnotherInstallation(application: Context, log: SdkLog) {
             val marker = File(application.noBackupFilesDir, INSTALL_MARKER)
-            !marker.exists() && marker.createNewFile()
-        } catch (e: IOException) {
-            log.warn("install marker could not be written", e)
-            false
-        } catch (e: SecurityException) {
-            log.warn("install marker could not be written", e)
-            false
+            val pending = File(application.noBackupFilesDir, PENDING_MARKER)
+            try {
+                if (marker.exists()) return
+                // The result does not count: an earlier start or a different process can have made this file.
+                pending.createNewFile()
+            } catch (e: IOException) {
+                log.warn("install marker could not be written", e)
+                return
+            } catch (e: SecurityException) {
+                log.warn("install marker could not be written", e)
+                return
+            }
+            if (deleteData(application)) pending.renameTo(marker)
         }
 
         /**
@@ -835,8 +838,17 @@ public class KyberwareClient internal constructor(
          * @return whether everything is gone.
          */
         fun deleteLocalData(application: Context): Boolean {
-            val marker = File(application.noBackupFilesDir, INSTALL_MARKER)
-            var done = marker.delete() || !marker.exists()
+            var done = true
+            for (name in listOf(INSTALL_MARKER, PENDING_MARKER)) {
+                val marker = File(application.noBackupFilesDir, name)
+                done = (marker.delete() || !marker.exists()) && done
+            }
+            return deleteData(application) && done
+        }
+
+        /** Deletes the files. To empty them is not enough: on a full disk, they keep their content. */
+        private fun deleteData(application: Context): Boolean {
+            var done = true
             for (name in listOf(StateStore.FILE, InstallIdStore.PLAIN_FILE, InstallIdStore.ENCRYPTED_FILE)) {
                 done = application.deleteSharedPreferences(name) && done
             }
