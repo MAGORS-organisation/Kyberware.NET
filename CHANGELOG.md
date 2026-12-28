@@ -891,6 +891,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   app could end when its logger threw an exception that is not a `RuntimeException`, for example an `IOException`.
 - **Android SDK:** `resolve()` wrote its files on the thread of the caller, in most apps the main thread. It now writes
   them on a background thread.
+- **Match of a web page:** a page that called `resolve()` immediately after the redirect of a short link got no match, and
+  the Web SDK kept this answer until the visitor closed the tab. The edge node stores a click after the redirect, normally
+  in less than one second. `POST /v1/resolve` now waits for this click until it is two seconds old. You do not need a new
+  Web SDK.
 - **Web SDK:**
   - Some events could stay in the browser after the visitor withdrew the analytics consent, and the SDK sent them when
     the visitor agreed again. These were the events of an earlier page, and the events of a request that failed while

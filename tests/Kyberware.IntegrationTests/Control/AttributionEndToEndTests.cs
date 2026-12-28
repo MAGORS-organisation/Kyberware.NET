@@ -101,6 +101,30 @@ public sealed class AttributionEndToEndTests(KyberwareInfrastructureFixture infr
     }
 
     [RequiresDockerFact]
+    public async Task Resolve_BeforeTheClickIsStored_WaitsForIt()
+    {
+        // A web page asks for its match as soon as it is open. The edge node writes the click only after the redirect.
+        Fixture fixture = await SeedAsync();
+        IClickIdCodec codec = fixture.TestHost.Services.GetRequiredService<IClickIdCodec>();
+        string clickId = codec.New(DateTimeOffset.UtcNow.AddSeconds(1));
+        Assert.True(codec.TryDecode(clickId, out DateTimeOffset clickedAt, out _));
+        using HttpClient client = fixture.TestHost.CreateDirectClient();
+
+        Task<HttpResponseMessage> asked = fixture.SdkKey.PostRawAsync(
+            client,
+            "/v1/resolve",
+            $$"""{"install_id": "page-1", "platform": "desktop", {{ConsentGranted}}, "referrer": "dl_cid={{clickId}}"}""",
+            Ct);
+        await Task.Delay(TimeSpan.FromMilliseconds(500), Ct);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, fixture.LinkId, clickId, clickedAt, cancellationToken: Ct);
+
+        using HttpResponseMessage response = await asked;
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.True(document.RootElement.GetProperty("matched").GetBoolean(), document.RootElement.GetRawText());
+        Assert.Equal(clickId, document.RootElement.GetProperty("click_id").GetString());
+    }
+
+    [RequiresDockerFact]
     public async Task Resolve_WithAReferrerThatCarriesNoClickId_ReportsNoMatchAndIsNotAnError()
     {
         Fixture fixture = await SeedAsync();
