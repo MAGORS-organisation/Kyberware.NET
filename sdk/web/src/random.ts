@@ -6,21 +6,11 @@
  * device.
  */
 
-interface CryptoLike {
-  getRandomValues?: (array: Uint8Array) => Uint8Array;
-  randomUUID?: () => string;
-}
-
-export function cryptoObject(): CryptoLike | undefined {
-  return (globalThis as { crypto?: CryptoLike }).crypto;
-}
-
 /** `length` random bytes, never all zero. */
 export function randomBytes(length: number): Uint8Array {
   const bytes = new Uint8Array(length);
-  const c = cryptoObject();
   try {
-    if (typeof c?.getRandomValues === 'function') c.getRandomValues(bytes);
+    (globalThis as { crypto?: Partial<Crypto> }).crypto?.getRandomValues?.(bytes);
   } catch {
     /* fall through to the weaker source below */
   }

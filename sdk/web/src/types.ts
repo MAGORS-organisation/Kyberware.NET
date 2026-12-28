@@ -61,7 +61,10 @@ export interface KyberwareConsent {
   readonly analytics: boolean;
   /** Permission to link a click to this browser (persistent id, signals, link parameters). */
   readonly attribution: boolean;
-  /** ISO-8601 timestamp of the moment consent was captured. Set automatically. */
+  /**
+   * ISO-8601 timestamp of the moment consent was captured. Set automatically. A time without `Z` and
+   * without an offset is UTC.
+   */
   readonly ts?: string;
 }
 
@@ -76,7 +79,10 @@ export interface KyberwareEvent {
   readonly value?: number;
   /** ISO-4217 currency code, e.g. `EUR`. */
   readonly currency?: string;
-  /** ISO-8601 timestamp. Filled in at enqueue time when omitted. */
+  /**
+   * ISO-8601 timestamp. Filled in at enqueue time when omitted. A time without `Z` and without an
+   * offset is UTC. The control plane refuses an event that is more than 5 minutes in the future.
+   */
   readonly ts?: string;
   /** Flat string properties. Keep them free of personal data. */
   readonly properties?: Readonly<Record<string, string>>;
@@ -106,7 +112,10 @@ export interface ResolveResult {
   readonly link?: ResolveLink;
   /** Link parameters (utm_*, custom payload). Always a plain string map. */
   readonly params: Readonly<Record<string, string>>;
-  /** Seconds until this result stops being valid. `0` means "final, do not re-request". */
+  /**
+   * For how many seconds this result is valid. `0` means that it stays valid: only new evidence causes a
+   * new request, see {@link KyberwareClient.resolve}.
+   */
   readonly expiresIn: number;
 }
 
@@ -126,7 +135,10 @@ export interface ResolveOptions {
   readonly force?: boolean;
 }
 
-/** Strings rendered by the smart banner. Supply overrides to match your product voice. */
+/**
+ * Strings rendered by the smart banner. Supply overrides to match your product voice. A screen reader
+ * speaks your own strings in the language of the page, so set `lang` of `<html>`.
+ */
 export interface SmartBannerStrings {
   /** Accessible name of the banner landmark. */
   readonly regionLabel: string;
@@ -258,6 +270,11 @@ export interface KyberwareClient {
    * Ask the engine which link brought this browser here. Without attribution consent it answers at
    * once without a match and sends nothing: call it again after the visitor agrees. It also answers
    * without a match when the visitor withdraws this consent while the request runs.
+   *
+   * The SDK keeps the answer for the tab. New evidence causes a new request, unless this answer has a
+   * deterministic match. New evidence is a claim code, a login key, a referrer, or a click identifier
+   * (`dl_cid`) that is new in the page URL. After an error, the same call asks again. Two calls at the
+   * same time with the same evidence share one request.
    */
   resolve(options?: ResolveOptions): Promise<ResolveResult>;
   /** Register an indexed S2 login hint for O(1) reconciliation after install. */

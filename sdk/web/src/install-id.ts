@@ -1,6 +1,6 @@
 import type { Logger } from './log.js';
 import { redact } from './log.js';
-import { cryptoObject, hex, randomBytes } from './random.js';
+import { hex, randomBytes } from './random.js';
 import type { KeyValueStore } from './storage.js';
 
 /** Storage key, namespaced by {@link createStore}. */
@@ -16,15 +16,6 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
  * to be engineered around.
  */
 export function generateInstallId(): string {
-  const c = cryptoObject();
-  if (typeof c?.randomUUID === 'function') {
-    try {
-      const value = c.randomUUID();
-      if (UUID_V4.test(value)) return value;
-    } catch {
-      /* fall through */
-    }
-  }
   const b = randomBytes(16);
   // RFC 9562 §5.4: version 4, variant 10xx.
   b[6] = ((b[6] ?? 0) & 0x0f) | 0x40;

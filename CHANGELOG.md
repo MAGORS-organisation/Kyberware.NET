@@ -242,6 +242,12 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
   `storageNamespace` of its own. See [Start the SDK](sdk/ios/README.md#start-the-sdk).
+- **Times in the Web SDK:** if your page gives a `ts` to `track()`, `setConsent()`, or `createKyberware()`, write `Z` or an
+  offset before you update the SDK. A time without them is UTC now. Before, it was in the time zone of the browser. East
+  of UTC, for example in Europe, the local time of a new event is then in the future. The control plane refuses an event
+  that is more than 5 minutes in the future. So this event is lost, and the SDK does not report an error.
+- **Privacy notice of your website:** if it names the data that the Web SDK stores in the browser, correct it. The section
+  Changed has the new data ("Web SDK").
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
@@ -483,7 +489,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
   SDKs. Before, such a time in a body was in the time zone of the control plane. The containers have the time zone UTC.
-  So nothing changes if you do not set `TZ`.
+  So nothing changes in the control plane if you do not set `TZ`. The Web SDK now also reads the `ts` of an event and of a
+  consent as UTC. Before, it used the time zone of the browser, and sent this different time to the control plane.
 
 - **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
   member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.
@@ -693,8 +700,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first
   `initialize()` of a process. After `deleteLocalData()`, it returns a link of your `linkHosts` but does not report it.
   Before, these calls threw this exception, and could end the app. The other calls still throw it.
-- **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The SDK does not
-  write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
+- **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The entry
+  `kyberware.resolve` now also has the click identifiers (`dl_cid`) for which `resolve()` asked in this tab. The SDK does
+  not write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
   entries, correct it.
 
 <!-- sdk-packages -->
@@ -1076,6 +1084,14 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - Some events could stay in the browser after the visitor withdrew the analytics consent, and the SDK sent them when
     the visitor agreed again. These were the events of an earlier page, and the events of a request that failed while
     the page was hidden. The SDK now deletes them.
+  - When `resolve()` got no match, the SDK kept this answer until the visitor closed the tab. If the visitor then opened a
+    short link in the same tab, the page did not get the match. Now a new click identifier (`dl_cid`) in the address of
+    the page causes a new request. After an answer, the SDK does not ask again for this click. After an error, the next
+    call asks again, also on a page without this click. An answer with a deterministic match stays. If your page calls
+    `resolve({ force: true })` for this reason, remove this call: by default, one installation can ask only 5 times in one
+    hour.
+  - Two calls of `resolve()` at the same time sent two requests, for example `autoResolve` and a call of your page. Now
+    they share one request and its answer, if they have the same claim code, login key, and referrer.
   - When the storage of the browser was full, the SDK could forget a withdrawal at the next page load.
   - An open tab, and a page that the browser showed again from its back/forward cache, continued with the old decision.
     They now use the decision that a different page stored.
@@ -1085,6 +1101,12 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     page called `destroy()` before.
   - The SDK could send an event two times when the visitor went back to a page, and the next page had sent this event
     already.
+  - The smart banner also marked your own texts as English, so a screen reader spoke them with English sounds. Now your
+    own texts have the language of the page (`lang` of `<html>`). Set this attribute if your page does not have it. The
+    built-in texts stay English.
+- **Control plane (`kyberware-control`), `POST /v1/resolve`:** the OpenAPI document (`expires_in`) and the `detail` of
+  HTTP `429` said that an SDK asks only one time. Now they say that it asks again with new evidence, for example a claim
+  code.
 - **Sample apps of the Android SDK and the iOS SDK:** they now call `resolve()` again when the user gives the attribution
   consent. Before, a deferred deep link opened only at the next start. They also open no screen for a match with the type
   `direct_open`, because the app opened the screen of this link already. The answer to a claim code can have this type

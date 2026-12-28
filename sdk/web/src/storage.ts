@@ -26,31 +26,34 @@ export interface KeyValueStore {
 type WebStorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 
 /** The storage when it can be read. {@link wrap} handles each write that fails. */
-function probe(candidate: WebStorageLike | null | undefined): WebStorageLike | null {
+function pick(kind: 'localStorage' | 'sessionStorage'): WebStorageLike | null {
   try {
-    candidate?.getItem('');
-    return candidate ?? null;
+    // Merely touching the property throws in some hardened configurations.
+    const storage = (globalThis as Partial<Pick<Window, typeof kind>>)[kind];
+    storage?.getItem('');
+    return storage ?? null;
   } catch {
     return null;
   }
 }
 
-function memoryStore(namespace: string): KeyValueStore {
+/** A store that lives only for this page view. */
+export function createMemoryStore(): KeyValueStore {
   const map = new Map<string, string>();
   return {
-    get: (key) => map.get(`${namespace}.${key}`) ?? null,
+    get: (key) => map.get(key) ?? null,
     set: (key, value) => {
-      map.set(`${namespace}.${key}`, value);
+      map.set(key, value);
     },
     remove: (key) => {
-      map.delete(`${namespace}.${key}`);
+      map.delete(key);
     },
   };
 }
 
 function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
   const fullKey = (key: string): string => `${namespace}.${key}`;
-  const fallback = memoryStore(namespace);
+  const fallback = createMemoryStore();
   return {
     get: (key) => {
       try {
@@ -89,34 +92,12 @@ function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
   };
 }
 
-function pick(kind: 'local' | 'session'): WebStorageLike | null {
-  const scope = globalThis as { localStorage?: Storage; sessionStorage?: Storage };
-  try {
-    return probe(kind === 'local' ? scope.localStorage : scope.sessionStorage);
-  } catch {
-    // Merely touching the property throws in some hardened configurations.
-    return null;
-  }
-}
-
-/** Durable store backed by `localStorage`, with an in-memory fallback. */
-export function createStore(namespace = 'kyberware', backing?: WebStorageLike | null): KeyValueStore {
-  const resolved = backing === undefined ? pick('local') : probe(backing);
-  return resolved === null ? memoryStore(namespace) : wrap(resolved, namespace);
-}
-
-/** Per-tab store backed by `sessionStorage`, with an in-memory fallback. */
-export function createSessionStore(
-  namespace = 'kyberware',
-  backing?: WebStorageLike | null,
-): KeyValueStore {
-  const resolved = backing === undefined ? pick('session') : probe(backing);
-  return resolved === null ? memoryStore(namespace) : wrap(resolved, namespace);
-}
-
-/** Exported for tests and for hosts that need an explicit non-persistent store. */
-export function createMemoryStore(namespace = 'kyberware'): KeyValueStore {
-  return memoryStore(namespace);
+/**
+ * A store with an in-memory fallback: `localStorage` is the durable one, and `sessionStorage` is the one of this tab.
+ */
+export function createStore(kind: 'localStorage' | 'sessionStorage', namespace: string): KeyValueStore {
+  const backing = pick(kind);
+  return backing === null ? createMemoryStore() : wrap(backing, namespace);
 }
 
 /** Read and JSON-parse a key, returning `null` for missing or corrupt values. */

@@ -9,14 +9,15 @@ import {
   isKnownMatchType,
   parseResolveResponse,
 } from './api.js';
+import type { ResolveRequestWire } from './api.js';
 import { createConsent } from './consent.js';
 import { createInstallId } from './install-id.js';
 import { createLogger } from './log.js';
 import { detect } from './platform.js';
 import { createQueue, isValidEvent } from './queue.js';
 import { createSmartBanner } from './smart-banner.js';
-import { createStore, createSessionStore, readJson, writeJson } from './storage.js';
-import { isSafeWebUrl, referrerFromSearch } from './url.js';
+import { createStore, readJson, writeJson } from './storage.js';
+import { clickIdFromSearch, isSafeWebUrl, referrerFromSearch } from './url.js';
 import type {
   DevicePlatform,
   KyberwareClient,
@@ -59,10 +60,18 @@ const noMatch = (): ResolveResult => ({
   expiresIn: CONSENT_RETRY_SECONDS,
 });
 
+/** A text from the site without white space at its ends, or `undefined` when nothing is left. */
+function trimmed(value: unknown): string | undefined {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text === '' ? undefined : text;
+}
+
 interface ResolveCacheEntry {
   readonly install_id: string;
   readonly stored_at: number;
   readonly result: ResolveResult;
+  /** The click identifiers from the page URL that this answer knows. 1.0.0-a1 to 1.0.0-a3 did not store them. */
+  readonly click_ids?: readonly string[];
 }
 
 function validateConfig(config: KyberwareConfig): void {
@@ -86,8 +95,8 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
 
   const logger = createLogger(config.logLevel ?? 'warn');
   const namespace = config.storageNamespace ?? 'kyberware';
-  const store = createStore(namespace);
-  const session = createSessionStore(namespace);
+  const store = createStore('localStorage', namespace);
+  const session = createStore('sessionStorage', namespace);
   const timeoutMs = config.timeoutMs ?? 4000;
 
   const consent = createConsent({ initial: config.consent, store, logger });
@@ -167,19 +176,29 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
   const page = globalThis as Partial<Pick<Window, 'addEventListener' | 'removeEventListener'>>;
   page.addEventListener?.('pageshow', onPageShow);
 
-  const readCache = (id: string): ResolveResult | null => {
+  const readCache = (id: string): ResolveCacheEntry | null => {
     const entry = readJson<ResolveCacheEntry>(session, RESOLVE_CACHE_KEY);
     if (entry?.install_id !== id) return null;
-    const { expiresIn } = entry.result;
+    const { expiresIn, matchType } = entry.result;
     if (expiresIn > 0 && entry.stored_at + expiresIn * 1000 <= Date.now()) {
       session.remove(RESOLVE_CACHE_KEY);
       return null;
     }
     // A newer SDK on the same origin may have stored a match type this version does not know.
-    return isKnownMatchType(entry.result.matchType) ? entry.result : { ...entry.result, matchType: 'none' };
+    return isKnownMatchType(matchType) ? entry : { ...entry, result: { ...entry.result, matchType: 'none' } };
   };
 
+  /** The query string of the page URL, or an empty one when the SDK must not read it. */
+  const pageSearch = (): string =>
+    config.readUrlParams === false ? '' : ((globalThis as { location?: { search?: string } }).location?.search ?? '');
+
   const isDestroyed = (): boolean => destroyed;
+
+  /**
+   * The requests of {@link resolve} that run, by their question. `autoResolve` and a call of the page often come at the
+   * same time. They share one request, because by default an installation can send only 5 in one hour.
+   */
+  const running = new Map<string, Promise<ResolveResult>>();
 
   async function resolve(options: ResolveOptions = {}): Promise<ResolveResult> {
     if (isDestroyed()) throw new KyberwareError('config', 'client has been destroyed');
@@ -188,20 +207,22 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     // of this page view. So the answer is known here, and nothing leaves the browser.
     if (!consent.canPersistInstallId()) return noMatch();
     const id = installId.get();
-    const [, changes] = consent.changes();
-    if (options.force !== true) {
-      const cached = readCache(id);
+    const cached = readCache(id);
+    // An explicit referrer replaces the one of the page, so the request then does not name the click of the page.
+    const search = typeof options.referrer === 'string' ? '' : pageSearch();
+    const clickId = clickIdFromSearch(search);
+    const knownClicks = cached?.click_ids ?? [];
+    const isNewClick = clickId !== undefined && !knownClicks.includes(clickId);
+    if (cached !== null && options.force !== true) {
       // New evidence (a claim code, a login key, an explicit referrer) is worth a request
       // unless the cached answer is already deterministic, as in the iOS and Android SDKs.
-      const given = (value: string | undefined): boolean => value !== undefined && value.trim() !== '';
-      const evidence = given(options.claimCode) || given(options.loginKey) || given(options.referrer);
-      if (cached !== null && !(evidence && !isDeterministic(cached))) return cached;
+      // In a tab, the click of a short link that the visitor opened later is new evidence too.
+      const evidence = trimmed(options.claimCode) ?? trimmed(options.loginKey) ?? trimmed(options.referrer);
+      if ((evidence === undefined && !isNewClick) || isDeterministic(cached.result)) return cached.result;
+      // From now on, the control plane can have the match for this click, also when its answer does not arrive. The
+      // pages without this click must then ask again.
+      if (isNewClick) session.remove(RESOLVE_CACHE_KEY);
     }
-
-    const search = (globalThis as { location?: { search?: string } }).location?.search;
-    const referrer =
-      options.referrer ??
-      (config.readUrlParams !== false && typeof search === 'string' ? referrerFromSearch(search) : undefined);
 
     // Without the opt-in: no `signals` member at all — not an empty object.
     const signals = consent.canSendDeviceSignals(config.probabilisticSignals === true) ? collectSignals() : undefined;
@@ -211,13 +232,26 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
       platform: platformInfo.platform,
       appVersion: config.appVersion,
       osVersion: platformInfo.osVersion,
-      referrer,
+      referrer: options.referrer ?? referrerFromSearch(search),
       claimCode: options.claimCode,
       loginKey: options.loginKey,
       signals,
       consent: consent.toWire(),
     });
 
+    // A consent tool can repeat the decision between two calls. Then only the time of the consent is different, and the
+    // question is the same. After a withdrawal, the question has a new id.
+    const question = JSON.stringify({ ...body, consent: undefined });
+    const answer =
+      running.get(question) ??
+      ask(body, isNewClick ? [...knownClicks, clickId] : knownClicks).finally(() => running.delete(question));
+    running.set(question, answer);
+    return answer;
+  }
+
+  /** Send the request, and store its answer with the click identifiers that the answer knows. */
+  async function ask(body: ResolveRequestWire, clickIds: readonly string[]): Promise<ResolveResult> {
+    const [, changes] = consent.changes();
     const result = parseResolveResponse(await api.resolve(body), (raw) =>
       logger.warn(`unknown match_type '${raw}' from the engine, treated as none; update the SDK`),
     );
@@ -228,34 +262,25 @@ export function createKyberware(config: KyberwareConfig): KyberwareClient {
     sync();
     if (!consent.canPersistInstallId() || consent.changes()[1] !== changes) return noMatch();
     if (!isDestroyed()) {
-      const entry: ResolveCacheEntry = { install_id: id, stored_at: Date.now(), result };
+      const entry: ResolveCacheEntry = {
+        install_id: body.install_id,
+        stored_at: Date.now(),
+        result,
+        click_ids: clickIds,
+      };
       writeJson(session, RESOLVE_CACHE_KEY, entry);
     }
     logger.debug('resolved', result.matchType, result.confidence);
     return result;
   }
 
-  function clickIdFromLocation(): string | undefined {
-    const search = (globalThis as { location?: { search?: string } }).location?.search;
-    if (typeof search !== 'string' || search === '' || search === '?') return undefined;
-    try {
-      const cid = new URLSearchParams(search).get('dl_cid');
-      return cid !== null && cid !== '' ? cid : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-
   async function recordLoginHint(options: LoginHintOptions): Promise<LoginHintResult> {
     sync();
     if (destroyed || !consent.canReadLinkParams()) return { accepted: false };
-    const loginKey = typeof options.loginKey === 'string' ? options.loginKey.trim() : '';
-    if (loginKey === '' || loginKey.length > 256) return { accepted: false };
-    const explicitClickId =
-      typeof options.clickId === 'string' && options.clickId.trim() !== '' ? options.clickId.trim() : undefined;
-    const url = typeof options.url === 'string' && options.url.trim() !== '' ? options.url.trim() : undefined;
-    const clickId =
-      explicitClickId ?? (url === undefined && config.readUrlParams !== false ? clickIdFromLocation() : undefined);
+    const loginKey = trimmed(options.loginKey);
+    if (loginKey === undefined || loginKey.length > 256) return { accepted: false };
+    const url = trimmed(options.url);
+    const clickId = trimmed(options.clickId) ?? (url === undefined ? clickIdFromSearch(pageSearch()) : undefined);
     if (clickId === undefined && url === undefined) return { accepted: false };
     const res = await api.sendLoginHint(
       buildLoginHintRequest({

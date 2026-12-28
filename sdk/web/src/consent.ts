@@ -126,15 +126,8 @@ export function createConsent(options: ConsentOptions): ConsentManager {
     canReadLinkParams: () => state.attribution,
     canSendDeviceSignals: (probabilisticOptIn: boolean) => probabilisticOptIn && state.attribution,
 
-    toWire(): ConsentWire | undefined {
-      if (state.ts === undefined && !state.analytics && !state.attribution) {
-        // Nothing was ever recorded. Sending `{false,false}` would be indistinguishable
-        // from an explicit refusal; the engine must be able to tell the two apart.
-        return undefined;
-      }
-      return state.ts === undefined
-        ? { analytics: state.analytics, attribution: state.attribution }
-        : { analytics: state.analytics, attribution: state.attribution, ts: state.ts };
-    },
+    // Without a time and without a consent, nothing was ever recorded. Sending `{false,false}` would be
+    // indistinguishable from an explicit refusal; the engine must be able to tell the two apart.
+    toWire: () => (state.ts === undefined && !state.analytics && !state.attribution ? undefined : state),
   };
 }

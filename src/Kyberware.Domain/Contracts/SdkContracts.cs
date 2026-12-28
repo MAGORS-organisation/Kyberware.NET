@@ -128,9 +128,9 @@ public sealed record ResolveResponseDto
     public IReadOnlyDictionary<string, string> Params { get; init; } = ReadOnlyDictionary<string, string>.Empty;
 
     /// <summary>
-    /// For how many seconds the answer is valid. Zero says that it is final, and the SDK does not ask again. Without a
-    /// consent, it is the time that is left for the install referrer: the SDK asks again after it, or as soon as the
-    /// user has given the attribution consent.
+    /// For how many seconds the answer is valid. Zero says that it is final: an SDK asks again only with new evidence, for
+    /// example a claim code or a new click. Without a consent, it is the time that is left for the install referrer: the
+    /// SDK asks again after it, or as soon as the user has given the attribution consent.
     /// </summary>
     public int ExpiresIn { get; init; }
 }
