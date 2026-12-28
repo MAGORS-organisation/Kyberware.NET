@@ -17,6 +17,8 @@ You manage Kyberware with a CLI client or a REST API. Kyberware does not send cl
 | Understand Kyberware | [How Kyberware Works](#how-kyberware-works) |
 | Try it on your computer | [Quick Start](#quick-start-local-development), and then [First Configuration](#first-configuration) |
 | Install and operate it | The sections from [Prerequisites](#prerequisites) to [Decommission and Erase the Data](#decommission-and-erase-the-data), in this order |
+| Upgrade it, or go back | [Upgrade and Way Back](#upgrade-and-way-back) |
+| Correct a problem | [Troubleshooting](#troubleshooting) |
 | Decide which personal data it stores | [Privacy and Data Lifecycle](#privacy-and-data-lifecycle) |
 | Add it to an app or a website | [SDK Integration](#sdk-integration) |
 | Write a client of the API | [Management API Reference](#management-api-reference) |
@@ -155,6 +157,8 @@ For each installation, you need:
 | [Quick Start](#quick-start-local-development) | A test or development on your own computer |
 | [Option A](#option-a-single-server-docker-compose) | One server with all components |
 | [Option B](#option-b-kubernetes-helm) | A Kubernetes cluster, with a PostgreSQL server and a Valkey server of your own |
+
+The images and the Helm chart have signatures. [SECURITY.md](SECURITY.md#verifying-releases) says how to verify them.
 
 ### Quick Start (Local Development)
 
@@ -920,6 +924,8 @@ The backup also has the personal data that you erased later. Thus do each [erasu
 
 ## Upgrade and Way Back
 
+Only the newest release gets security fixes ([SECURITY.md](SECURITY.md)). Thus upgrade soon after each new release.
+
 ### Upgrade
 
 This procedure is for Docker Compose.
@@ -1091,9 +1097,11 @@ Kyberware never writes an IP address to the database. `KYBERWARE_IP_STORAGE` (`c
 
 | Value | A click event can have |
 |---|---|
-| `none` | Nothing from the IP address. |
+| `none` | No hash, and no network. |
 | `hash_only` (default) | A hash of the IP address. The salt of the hash changes each day. |
 | `prefix`, `full` | Also the network (`/24` or `/48`), but only in the consent mode `full` and with the attribution consent of the visitor. The two values have the same effect. |
+
+The country and the region of a click event also come from the IP address, through the GeoIP database. This setting does not change them. Without a GeoIP database, or in the consent mode `off`, a click event does not have them.
 
 #### Switch On the Probabilistic Match
 
@@ -1193,6 +1201,8 @@ After these procedures, your short links and your printed QR codes do not work a
 
 1. Run `helm uninstall kyberware`.
 2. Run `kubectl delete job,secret,serviceaccount,networkpolicy kyberware-migrate --ignore-not-found`. Helm does not delete these objects, and this Secret has all secrets of the installation.
+
+   > **WARNING — Irreversible Data Loss:** The volume claims of the bundled PostgreSQL have all data of Kyberware. Without a backup, you cannot get the data back after step 3.
 3. If you used the bundled PostgreSQL, delete its volume claims. Their names start with `data-kyberware-postgresql`.
 4. Delete your own Kubernetes Secret, and each TLS Secret with a name that starts with `kyberware-tls`.
 5. Delete `my-values.yaml`, and each backup that you do not need.
@@ -1243,7 +1253,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 - **Conventions and stability:** [docs/api-stability.md](docs/api-stability.md) has the rules for names, times, lists, changes, and errors. It also says how the API, the webhooks, the public routes of the edge node, the SDKs, and the configuration keys can change. They are stable from `1.0.0-b1`.
 - **Times:** Write a time as `2026-12-24T18:00:00Z`. A time without `Z` and without an offset is in UTC.
 - **Authentication:** Send an API key in the header `Authorization: Bearer kyberware_...`. The CLI client can also sign in through your identity provider ([docs/cli.md](docs/cli.md#single-sign-on)).
-- **Repeated requests:** With the header `Idempotency-Key` (1 to 255 characters), you can send a request again without a second effect. The OpenAPI document says which routes accept this header. The routes of short links, campaigns, domains, apps, tenants, and keys that create, change, or delete an object accept it.
+- **Repeated requests:** With the header `Idempotency-Key` (1 to 255 characters), you can send a request again within 24 hours without a second effect (`Kyberware:Persistence:IdempotencyRetentionHours`). The OpenAPI document says which routes accept this header. The routes of short links, campaigns, domains, apps, tenants, and keys that create, change, or delete an object accept it.
   - The header `Idempotency-Replayed: true` marks a stored answer. For a repeated bulk import, the answer is the summary of the first import.
   - The control plane shows a new key only one time, and stores only its Argon2id hash. Thus a repeated request for a new API key or SDK key returns HTTP `409` (`one_time_secret`).
 
