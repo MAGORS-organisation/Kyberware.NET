@@ -32,7 +32,7 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
   certificate. Without one, Android does not open your app with a short link.
 - **Endpoint:** the host that sends `/v1/*` to the control plane, for example `https://go.example.com`. With Docker
   Compose and with the default values of the Helm chart, it is the custom domain. With `values-production.yaml`, it is
-  `ingress.controlHost`.
+  the host in `ingress.controlHost`.
 - **Access:** the [CLI client](../../docs/cli.md) and an API key with the role `admin`. If you do not have them, give
   the steps below to the administrator of Kyberware.
 
@@ -216,8 +216,9 @@ The SDK reports each intent one time, also when your app gives it to `handleInte
 
 ## Deferred Deep Links
 
-A match is the connection between an installation and an earlier click on a short link. `resolve()` asks the control
-plane for it. A deferred deep link gets a match only when all of these are true:
+A match is the connection between an installation and an earlier click on a short link. The control plane stores it as
+an attribution. `resolve()` asks the control plane for the match. A deferred deep link gets one only when all of these
+are true:
 
 - The consent mode of the tenant is `full`, and your custom domain has no stricter consent mode.
 - The user gave the attribution consent for the click. The interstitial, the page before Google Play, asks for it. A
@@ -265,11 +266,10 @@ There are more methods for a match:
 - **Claim code:** a page of your own can show a claim code. Your own server gets the code with
   `POST /api/v1/claim-codes`. When the user types it into the app, call
   `Kyberware.resolve(ResolveOptions.claimCode(code))`.
-- **Probabilistic match:** the control plane compares the network, the version of the system, and the language with the
-  clicks of the last hour (default). This is a guess, so `isDeterministic` is `false`. The method works only at the
-  first `resolve()` of an installation, so make this first call after the attribution consent. It is off by default, and
-  the administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
-  `Kyberware:Attribution:Strategies`, and the value `prefix` for `Kyberware:Privacy:IpStorage`. With
+- **Probabilistic match:** the control plane compares the network, the version of the operating system, and the language
+  with the earlier clicks. This is a guess, so `isDeterministic` is `false`. The method works only at the first
+  `resolve()` of an installation, so make this first call after the attribution consent. It is off by default, and the
+  administrator of Kyberware must [switch it on](../../README.md#switch-on-the-probabilistic-match). With
   `probabilisticSignals(true)`, the SDK sends the language, the screen size, the UTC offset, and the device model. Of
   these signals, the control plane compares only the language.
 
@@ -456,8 +456,8 @@ From `1.0.0-b1` on, the public classes and functions of the SDK are a stable int
 
 3. Revoke the SDK key: `kyberware apps sdk-keys revoke <app> <key>`.
 
-   > **WARNING — Irreversible Data Loss:** Step 4 deletes the app, its installations, and their matches from the control
-   > plane. If you need these numbers, export the statistics first (`kyberware stats export`).
+   > **WARNING — Irreversible Data Loss:** Step 4 deletes the app, its installations, and their attributions from the
+   > control plane. If you need these numbers, export the statistics first (`kyberware stats export`).
 
 4. If you do not need the app in Kyberware anymore, run `kyberware apps remove <app>`. The control plane keeps the
    events until their retention time ends, 30 days by default.

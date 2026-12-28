@@ -20,6 +20,8 @@ You manage Kyberware with a CLI client or a REST API. Kyberware does not send cl
 | Upgrade it, or go back | [Upgrade and Way Back](#upgrade-and-way-back) |
 | Correct a problem | [Troubleshooting](#troubleshooting) |
 | Decide which personal data it stores | [Privacy and Data Lifecycle](#privacy-and-data-lifecycle) |
+| Manage short links in a terminal | [docs/cli.md](docs/cli.md) |
+| Move your links from Firebase Dynamic Links | [docs/cli.md](docs/cli.md#move-from-firebase-dynamic-links) |
 | Add it to an app or a website | [SDK Integration](#sdk-integration) |
 | Write a client of the API | [Management API Reference](#management-api-reference) |
 | Change its source | [Build and Test from Source](#build-and-test-from-source) |
@@ -34,11 +36,11 @@ You manage Kyberware with a CLI client or a REST API. Kyberware does not send cl
 
 ### From the Click to the App
 
-- **You create a short link** with the CLI client or the API. It has a slug and a web target. It can also have an app path, UTM parameters, Open Graph metadata, a validity window, and routing rules.
+- **You create a short link** with the CLI client or the API. It has a slug and a target URL. It can also have a deep link path, UTM parameters, Open Graph metadata, a validity window, and routing rules.
 - **A visitor opens the short link, and the device has the app.** The operating system opens the app directly, through Universal Links or App Links.
 - **A visitor opens the short link, and the device does not have the app.** An edge node answers:
-  - A desktop browser goes to the web target.
-  - With an app-or-store rule, a mobile browser gets an interstitial. This page has an app button and a link to the store.
+  - A desktop browser goes to the target URL.
+  - With an `app_or_store` rule, a mobile browser gets an interstitial. This page has an app button and a link to the store.
   - A known social crawler gets an Open Graph preview.
 - **The visitor opens the new app for the first time.** The SDK calls `POST /v1/resolve`, and the control plane connects the install with the earlier click. For this, it uses the Google Play install referrer, a six-character claim code (iOS), or a login hint from your website. As an option, it can also use a [probabilistic match](#switch-on-the-probabilistic-match) on device signals.
 - **You read the results** with `kyberware stats` and `kyberware watch`, or you export them as CSV or Parquet. Your backend gets webhooks, for example `link.created`, `link.updated`, and `attribution.created`.
@@ -310,14 +312,15 @@ On an empty database, the control plane creates the tenant `default`. It gives t
 3. Run `kyberware keys create --name <your-name> --role owner`. The command shows the new key only one time.
 4. Copy the new key to safe storage.
 5. Do steps 1 and 2 again with the new key.
+6. Run `kyberware whoami`. The output must show the name of the new key.
 
-   > **WARNING — Lost Access:** If you lose all owner keys, nobody can manage the tenant, and without single sign-on no command restores the access. Do step 6 only after you signed in with the new key. Make a second owner key, and keep it in safe storage.
-6. Run `kyberware keys revoke root-bootstrap`.
-7. **Verification:** Run `kyberware keys list`. The list must have your new key, but not `root-bootstrap`.
+   > **WARNING — Loss of Access:** If you lose all owner keys, nobody can manage the tenant, and without single sign-on no command restores the access. Do step 7 only if step 6 shows the new key and you saved it. Make a second owner key, and keep it in safe storage.
+7. Run `kyberware keys revoke root-bootstrap`.
+8. **Verification:** Run `kyberware keys list`. The list must have your new key, but not `root-bootstrap`.
 
 ### Create Your First Short Link
 
-As an alternative to this procedure and the next one, run `kyberware setup`. It asks you for each value.
+As an alternative to this procedure and the next one, run `kyberware setup`. It asks you for each value ([docs/cli.md](docs/cli.md#first-steps)).
 
 1. Run `kyberware domains add <your-domain>`.
 2. If the command shows a DNS TXT record, publish this record at your DNS provider.
@@ -343,7 +346,7 @@ As an alternative to this procedure and the next one, run `kyberware setup`. It 
 
 - **Your apps and websites:** Their developers continue with [SDK Integration](#sdk-integration).
 - **Other organizations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#instance-operator)).
-- **Single sign-on:** Your colleagues can sign in through your identity provider ([docs/cli.md](docs/cli.md#single-sign-on)).
+- **Single sign-on:** Your colleagues can sign in through your identity provider ([docs/cli.md](docs/cli.md#what-the-identity-provider-needs)).
 
 ---
 
@@ -413,7 +416,7 @@ This procedure is for Docker Compose. Do it regularly, to get the security fixes
 
 ### Add a Custom Domain
 
-Docker Compose and Helm configure TLS and routing for one domain. You configure each additional domain in the proxy yourself.
+Docker Compose and Helm configure TLS and routing for one domain. You configure each additional domain yourself in the proxy, which is Caddy or your Ingress controller.
 
 **Docker Compose:**
 
@@ -435,7 +438,7 @@ Docker Compose and Helm configure TLS and routing for one domain. You configure 
    }
    ```
 3. Run `docker compose restart caddy`. The short links do not answer for some seconds.
-4. Run `kyberware domains add go2.example.com`.
+4. Run `kyberware domains add go2.example.com`. If the command shows a DNS TXT record, publish this record.
 5. **Verification:** Run `kyberware domains verify go2.example.com`. Each check must pass.
 
 **Helm:**
@@ -444,7 +447,7 @@ Docker Compose and Helm configure TLS and routing for one domain. You configure 
 
    > **CAUTION — Refused Association Files:** Apple and Google refuse an association file that comes with a redirect. Do not redirect a path below `/.well-known`.
 2. Make Ingress objects of your own for the new domain, with the rules of [ingress.yaml](deploy/helm/kyberware/templates/ingress.yaml).
-3. Run `kyberware domains add go2.example.com`.
+3. Run `kyberware domains add go2.example.com`. If the command shows a DNS TXT record, publish this record.
 4. **Verification:** Run `kyberware domains verify go2.example.com`. Each check must pass.
 
 ### Database Roles
@@ -1122,7 +1125,7 @@ The probabilistic match is off by default. It compares the network, the version 
 
 | Data | Lifetime by default |
 |---|---|
-| Click events, and events of the SDKs | 30 days (`Kyberware:Privacy:Retention:RawDays`) |
+| Click events and SDK events | 30 days (`Kyberware:Privacy:Retention:RawDays`) |
 | Hourly and daily statistics | 730 days (`Kyberware:Privacy:Retention:AggregatedDays`) |
 | Claim codes | A claim code expires after 60 minutes. Kyberware deletes it about one day later. |
 | Login hints | A login hint expires after 24 hours. Kyberware deletes it about one day later. |
@@ -1135,7 +1138,7 @@ The probabilistic match is off by default. It compares the network, the version 
 Use this procedure when a person asks you to erase their data. You need the role `owner`.
 
 1. Get the installation ID (`install_id`) from the app or the website of the person. The SDKs can read it.
-2. Let the app or the website delete the data of its SDK ([docs/sdk-consent.md](docs/sdk-consent.md)). If it does not, the SDK sends the installation ID again.
+2. Let the app or the website delete the data of its SDK ([docs/sdk-consent.md](docs/sdk-consent.md#erase-the-data-of-an-installation)). If it does not, the SDK sends the installation ID again.
 
    > **WARNING — Irreversible Data Loss:** You cannot undo the erasure. Make sure that the installation ID belongs to the person who asks.
 3. Run `kyberware privacy erase <install-id>`.
@@ -1143,27 +1146,26 @@ Use this procedure when a person asks you to erase their data. You need the role
 5. Delete the copies outside of PostgreSQL. Your webhook endpoints, a ClickHouse server, and earlier exports can have them.
 6. **Verification:** Do steps 3 and 4 again. The command must say `No installs, attributions or SDK events are stored for install id`.
 
-- The command deletes the app installation, its attributions, and its SDK events. In the stored webhook deliveries, it replaces the `install_id` with `[erased]`.
-- It does not delete claim codes, login hints, and click events, because they have no `install_id`.
+- The command erases the app installation, its attributions, and its SDK events. [docs/cli.md](docs/cli.md#privacy) says which data stays, and why.
 - A backup has the data until you delete this backup.
-- The API has the same function: `DELETE /api/v1/privacy/installs/{install_id}`.
+- A server of your own can erase the data through the API ([docs/sdk-consent.md](docs/sdk-consent.md#erase-the-data-of-an-installation)).
 
 ### Erase an Old Installation ID
 
-Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent. The API and the CLI client cannot erase an identifier with white space, a control character, or a slash, or the identifiers `.` and `..`. The SDKs send a UUID, so such an identifier comes only from a client of your own. The operator erases it in the database.
+Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent. The API and the CLI client cannot erase an ID with white space, a control character, or a slash, or the IDs `.` and `..`. The SDKs send a UUID, so such an ID comes only from a client of your own. You can erase it only in the database.
 
 **Prerequisites:** the stack runs, and you have a shell on the server in the `deploy` directory. With Helm, run the SQL statements on your PostgreSQL server.
 
 1. Open the database: `docker compose exec postgres psql -U kyberware -d kyberware`.
-2. List the old identifiers. The list shows a line break as `\n` and a tab as `\t`.
+2. List the old installation IDs. The list shows a line break as `\n` and a tab as `\t`.
 
    ```sql
    SELECT id, tenant_id, to_json(install_id) AS install_id FROM installs
    WHERE install_id ~ '[\u0001-\u0020\u007f-\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000/]' OR install_id IN ('.', '..');
    ```
 
-   > **WARNING — Irreversible Data Loss:** Step 3 deletes all data of one identifier in one tenant. Without a backup, you cannot get the data back. First compare `tenant_id` and `install_id` in the list with the request of the person.
-3. Erase one identifier. Write its `id` from the list in place of `<id>`. The last `DELETE` also removes the attributions. These statements write no entry to the audit log.
+   > **WARNING — Irreversible Data Loss:** Step 3 deletes all data of one installation ID in one tenant. Without a backup, you cannot get the data back. First compare `tenant_id` and `install_id` in the list with the request of the person.
+3. Erase one installation ID. Write the `id` of its row in place of `<id>`. The last `DELETE` also removes the attributions. These statements write no entry to the audit log.
 
    ```sql
    BEGIN;
@@ -1174,11 +1176,11 @@ Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent
    DELETE FROM installs i USING erased e WHERE i.tenant_id = e.tenant_id AND i.install_id = e.install_id;
    COMMIT;
    ```
-4. **Verification:** Run the statement of step 2 again. The list must not have the identifier.
+4. **Verification:** Run the statement of step 2 again. The list must not have the installation ID.
 
 ### Export the Data of a Tenant
 
-An owner runs `kyberware export -o kyberware-export.zip` (`GET /api/v1/exports/tenant`). The ZIP archive has the configuration of the tenant, its app installations, attributions, abuse reports, and audit log. It does not have the click events and the events of the SDKs. The output of the command says what else the archive does not have.
+An owner runs `kyberware export -o kyberware-export.zip` (`GET /api/v1/exports/tenant`). [docs/cli.md](docs/cli.md#export) says what the ZIP file has, and what it does not have.
 
 ---
 
@@ -1238,7 +1240,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 | **iOS** | `KyberwareSDK` (SwiftPM) | iOS 15.0, Swift 6 | [sdk/ios/README.md](sdk/ios/README.md) |
 
 - **SDK key:** Give each app an SDK key of its own (`kybsdk_...`). An SDK key can call only `/v1/resolve`, `/v1/resolve-link`, `/v1/events`, and `/v1/login-hints`, so you can publish it with your app.
-- **Address:** Set the address of the SDK to the host that sends `/v1/*` to the control plane. By default, this is your custom domain. With `values-production.yaml`, it is the host in `ingress.controlHost`.
+- **Endpoint:** Set the endpoint of the SDK to the host that sends `/v1/*` to the control plane. By default, this is your custom domain. With `values-production.yaml`, it is the host in `ingress.controlHost`.
 - **Consent:** Give each decision of the user to the SDK ([docs/sdk-consent.md](docs/sdk-consent.md)).
 - **Stability:** From `1.0.0-b1`, the public classes and functions of the three SDKs change only by the rules in [docs/api-stability.md](docs/api-stability.md).
 
@@ -1262,17 +1264,16 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 ## Known Limitations
 
 - **Beta Pre-Release:** The behavior can change before `1.0.0-RC1`. From `1.0.0-b1`, the API, the SDKs, and the configuration keys change only by the rules in [docs/api-stability.md](docs/api-stability.md). Kyberware uses the final releases of .NET 11, Entity Framework Core 11.0.1, and Npgsql 11.0.0.
-- **Unsigned CLI Binaries:** The release binaries have no Authenticode signature and no Apple notarization. Windows SmartScreen and macOS Gatekeeper show a warning at the first start. Verify the Sigstore signatures as [docs/cli.md](docs/cli.md#verify-the-download) describes.
+- **Unsigned CLI Programs:** The programs of the CLI client have no signature of Apple or Microsoft, so macOS and Windows can block the first start. [docs/cli.md](docs/cli.md#if-your-system-blocks-the-program) says what to do.
 - **SDK Registry Distribution:** The Web SDK is not on npm yet. Each release from `1.0.0-b1` has the Web SDK and the Android SDK as signed files on its release page. SwiftPM gets `KyberwareSDK` from this repository. CocoaPods trunk is read-only, so the project does not use it.
 - **Single-Domain TLS/Ingress:** Docker Compose and Helm configure TLS and routing for one custom domain. Until version `1.1`, you must configure each additional domain yourself ([Add a Custom Domain](#add-a-custom-domain)).
 - **Helm Without Valkey:** Each pod protects the consent form (`POST /_dl/consent`) against a repeated token only for itself. A change does not reach the caches of the other pods.
 - **ClickHouse Provider:** The provider is experimental and only reads. Kyberware writes all events to PostgreSQL, and you operate the replication to ClickHouse yourself.
 - **Key Rotation:** The control plane replaces only the webhook signing key. The key of the consent token on the edge nodes changes only when you change `KYBERWARE_EDGE_SECRET`. No command replaces a key immediately ([Webhook Signing Keys](#webhook-signing-keys)).
-- **Deferred Deep Links Without an Interstitial:** A deferred deep link needs an `app_or_store` rule without `interstitial: never`. A `store_only` rule always goes to the store, without the consent form and without a claim code. An `app_or_store` rule with `interstitial: never` does the same, except in an in-app browser. The import from Firebase makes such a rule for iOS when a link has a forced redirect and goes to the App Store.
-- **Firebase Dynamic Links Import:** The import does not use the iPad settings and the minimum app versions of a link. A short link with a path before the slug (`/share/abcd`) needs a redirect in your proxy. If two slugs differ only in upper and lower case, you can keep only one of them ([docs/cli.md](docs/cli.md#move-from-firebase-dynamic-links)).
+- **Deferred Deep Links Without an Interstitial:** A deferred deep link needs an `app_or_store` rule without `interstitial: never`. A `store_only` rule always goes to the store, without the consent form and without a claim code. An `app_or_store` rule with `interstitial: never` does the same, except in an in-app browser.
+- **Firebase Dynamic Links Import:** The import does not use all values of a link, and you must correct some links yourself. [docs/cli.md](docs/cli.md#limits-of-the-import) has the limits.
 - **Languages of the Pages:** No setting adds a language, changes a text, or gives a short link a fixed language. The words that Kyberware adds to an Open Graph preview or a QR code are only in English, and so are the JSON errors. An Open Graph preview shows your title and your description without a change.
-- **Web Smart Banner Icon:** In `data-banner`, `iconUrl` must be an absolute `https://` URL. The Web SDK ignores a relative path.
-- **Web SDK Without Attribution Consent:** When a visitor gives only the analytics consent, the events have a temporary `install_id` that changes at each page load. The statistics then count each page load with events as one install.
+- **Web SDK Without Attribution Consent:** When a visitor gives only the analytics consent, the statistics count each page load with events as one install. The [guide of the Web SDK](sdk/web/README.md#what-the-sdk-stores-and-sends) has the reason.
 
 ---
 

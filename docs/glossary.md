@@ -1,6 +1,6 @@
 # Kyberware Glossary
 
-**Target audience:** Software Developers, System Administrators, Technical Writers, and AI Agents (MCP)  
+**Audience:** software developers, system administrators, technical writers, and AI agents (MCP).  
 **Standards compliance:** STN ISO 704, ASD-STE100, STN EN IEC/IEEE 82079-1, and STN 01 6910  
 
 This document defines the approved technical terms for Kyberware. Contributors and AI agents must use these exact terms in all code, CLI help texts, MCP tool schemas, and user documentation. Do not use deprecated synonyms.
@@ -41,6 +41,8 @@ This document defines the approved technical terms for Kyberware. Contributors a
 | Approved Term (EN) | Slovak Equivalent (SK) | Definition (ASD-STE100 & ISO 704) | Deprecated Synonyms |
 | :--- | :--- | :--- | :--- |
 | **Attribution** | Atribúcia | The process that connects a mobile app install or conversion event to the specific short link click that preceded it. | Install tracking, conversion matching |
+| **App installation** | Inštalácia aplikácie | One copy of a mobile app on one device, or one browser that uses the Web SDK. The statistics and the CLI client call it an install. | App instance |
+| **Match** | Zhoda | The connection that the control plane finds between one app installation and one earlier click on a short link. The control plane stores it as an attribution. | Hit |
 | **Claim code** | Nárokovací kód | A short-lived alphanumeric token on an iOS interstitial that deterministically links a click to a post-install app session. | Match token, iOS pin |
 | **Install referrer** | Odkazovač inštalácie | A signed metadata string from Google Play that deterministically identifies the click that initiated an Android app install. | Play referrer, store token |
 | **Login hint** | Prihlasovacia nápoveda | A temporary identifier recorded by the web SDK before user registration that matches a web click to a subsequent app sign-in. | Auth hint, user match key |

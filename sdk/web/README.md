@@ -32,7 +32,7 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 
 - **Endpoint:** the host that sends `/v1/*` to the control plane, for example `https://go.example.com`. With Docker
   Compose and with the default values of the Helm chart, it is the custom domain of your short links. With
-  `values-production.yaml`, it is `ingress.controlHost`.
+  `values-production.yaml`, it is the host in `ingress.controlHost`.
 - **Access:** the [CLI client](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/cli.md) and an API
   key with the role `admin`. If you do not have them, give the steps below to the administrator of Kyberware.
 
@@ -164,9 +164,9 @@ the short link leads to the app store.
 
 ### Find the Short Link of a Visitor
 
-A match is the connection between an installation and an earlier click on a short link. On a website, the installation
-is the browser of the visitor. `resolve()` asks the control plane for the match. The answer has one only when all of
-these are true:
+A match is the connection between an installation and an earlier click on a short link. The control plane stores it as
+an attribution. On a website, the installation is the browser of the visitor. `resolve()` asks the control plane for the
+match. The answer has one only when all of these are true:
 
 - The consent mode of the tenant is `full`, and the custom domain of the short link has no stricter consent mode.
 - The visitor gave the attribution consent for the click. A short link that goes directly to a web page does not ask for
@@ -209,12 +209,12 @@ The SDK keeps each answer for the tab. `resolve({ force: true })` asks the contr
 the first match of an installation. Thus `resolve()` gives this match again at each later visit, also after a click on a
 different short link.
 
-Without `dl_cid`, a probabilistic match is possible. The control plane compares the network, the version of the system,
-and the language with the clicks of the last hour (default). This is a guess, so `isDeterministic()` is `false`. The
-method works only at the first `resolve()` of an installation. It is off by default, and the administrator must switch
-it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`, `Kyberware:Attribution:Strategies`, and the value
-`prefix` for `Kyberware:Privacy:IpStorage`. With the option `probabilisticSignals: true`, the SDK sends the language,
-the screen size, and the UTC offset. Of these signals, the control plane compares only the language.
+Without `dl_cid`, a probabilistic match is possible. The control plane compares the network, the version of the
+operating system, and the language with the earlier clicks. This is a guess, so `isDeterministic()` is `false`. The
+method works only at the first `resolve()` of an installation. It is off by default, and the administrator of Kyberware
+must [switch it on](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/README.md#switch-on-the-probabilistic-match).
+With the option `probabilisticSignals: true`, the SDK sends the language, the screen size, and the UTC offset. Of these
+signals, the control plane compares only the language.
 
 ### Record a Login Hint
 
@@ -318,7 +318,7 @@ The SDK sends this data to the control plane:
 | Events | Only with the analytics consent: the events, the installation ID, and the platform. If your page uses it, also `appVersion`. |
 
 With the analytics consent alone, the events have a temporary installation ID that the SDK does not store. It changes at
-each page load. Thus the statistics count each page load with events as one installation.
+each page load. Thus the statistics count each page load with events as one install.
 
 ## Verify on a Device
 
@@ -395,7 +395,7 @@ they can change.
 4. **Verification:** Run `kyberware apps sdk-keys list <app>`. The list must show the key as `revoked`.
 
 The control plane deletes the events of your website when their retention time ends, 30 days by default. It keeps the
-installations and their matches until you
+installations and their attributions until you
 [erase them](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/docs/sdk-consent.md#erase-the-data-of-an-installation)
 or remove the app.
 

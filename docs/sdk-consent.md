@@ -1,6 +1,6 @@
 # Kyberware SDK Consent Rules
 
-**Audience:** developers that add an SDK to an app or to a website, and persons that write its privacy notice.
+**Audience:** developers who add an SDK to an app or to a website, and persons who write its privacy notice.
 **Purpose:** this file says what the SDKs store, send, and delete when the user gives or withdraws a consent. The rules
 are the same for the Web SDK, the Android SDK, and the iOS SDK. Section 4 gives the differences.
 
@@ -46,7 +46,7 @@ After a withdrawal, the SDK works as for a user that never agreed.
 6. **Consent after a refusal or a withdrawal:** an answer from a time without the consent does not count anymore. The
    next `resolve()` asks the control plane, and the SDK stores the new answer. The control plane keeps a match until you
    erase it. Thus an app gets the same match one more time after a withdrawal and a new consent. A page does not
-   (section 4). If your app must act only one time on a match, keep a note of your own. The note needs no click
+   (section 4). If your app must act only one time on a match, store a note of your own. The note needs no click
    identifier, so it can stay after a withdrawal.
 
 `resolveLink()` in the Android SDK and the iOS SDK is not part of these rules. It asks the control plane which screen a
@@ -117,17 +117,16 @@ SDK key in an app or a page. Your server erases the data.
 3. Delete the data on the device. In an app, call `deleteLocalData()`. In a page, withdraw both consents. If you do not
    do this, the SDK sends the installation ID again, and the control plane stores it again.
 
-   > **WARNING — Irreversible Data Loss:** Step 4 deletes the installation, its matches, and its events. You cannot get
-   > them back. First make sure that the installation ID belongs to this user.
+   > **WARNING — Irreversible Data Loss:** Step 4 deletes the installation, its attributions, and its events. You
+   > cannot get them back. First make sure that the installation ID belongs to this user.
 
 4. Send `DELETE /api/v1/privacy/installs/{install_id}` from your server to the control plane, with the API key. The CLI
    client has the command [`privacy erase`](cli.md#privacy) for this.
 5. **Verification:** Send the same request again. `erased_installs`, `erased_attributions`, and `erased_sdk_events` in
    the answer must be `0`.
 
-The erasure does not delete click events, claim codes, and login hints, because they have no installation ID. The
-control plane deletes them when their retention time ends. The erasure also does not reach copies outside PostgreSQL,
-for example in your webhook endpoints. [`privacy`](cli.md#privacy) has the details.
+Some data stays, because it has no installation ID, or because it is a copy outside PostgreSQL, for example in your
+webhook endpoints. [`privacy`](cli.md#privacy) has the list.
 
 ## 6. Older SDKs
 

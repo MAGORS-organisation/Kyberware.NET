@@ -1,6 +1,6 @@
 # Kyberware CLI
 
-**Target audience:** Persons who manage short links in a terminal, authors of scripts, and system administrators
+**Audience:** persons who manage short links in a terminal, authors of scripts, and system administrators.
 
 The CLI client `kyberware` manages a Kyberware server through the management API (`/api/v1/*`). It runs on Windows,
 Linux, and macOS. Its only language is English.
@@ -11,19 +11,20 @@ Linux, and macOS. Its only language is English.
 - An API key, or an account for [single sign-on](#single-sign-on).
 - A CLI client of the same release as the server ([Upgrade](#upgrade)).
 
-**Terms:** the commands and the messages use three words of their own. This manual uses them too:
+**Terms:** the commands and the messages use four words of their own. This manual uses them too:
 
 | Word | Meaning |
 |---|---|
 | server | One Kyberware installation: the control plane and its edge nodes. |
 | workspace | A tenant: a separate part of the server with its own domains, apps, short links, and API keys. |
 | template | A campaign: a named set of values that the server copies into a new short link. |
+| install | An app installation: one copy of an app on one device, or one browser that uses the Web SDK. |
 
 **Contents:**
 
 - [Install](#install) and [Verify the Download](#verify-the-download)
 - [Sign In](#sign-in) and [Single Sign-On](#single-sign-on)
-- [First Steps](#first-steps): from an empty server to a short link
+- [First Steps](#first-steps): from a new server to a short link
 - [Profiles and Credentials](#profiles-and-credentials): several servers, credential stores, environment variables
 - [Move from Firebase Dynamic Links](#move-from-firebase-dynamic-links)
 - [Commands](#commands): each command, with examples
@@ -222,7 +223,7 @@ Some commands do not notice the difference, for example `keys create`. Thus alwa
 - **Get the same bytes as the release:** use the same SDK, the same runtime pack, and the same `SOURCE_DATE_EPOCH`. See
   [CONTRIBUTING.md](../CONTRIBUTING.md).
 
-**Licence:** the CLI client is a part of the Kyberware engine. Its licence is the GNU AGPL v3.0 only. The source of each
+**License:** the CLI client is a part of the Kyberware engine. Its license is the GNU AGPL v3.0 only. The source of each
 program is the Git tag of its release.
 
 ## Verify the Download
@@ -317,8 +318,8 @@ the credential with the server, and then stores it ([Profiles and Credentials](#
 
 | Installation | Address |
 |---|---|
-| Docker Compose | The link domain, for example `https://go.example.com`. |
-| Helm with `ingress.exposeControlOnHost: true` (the default) | The link domain. |
+| Docker Compose | The custom domain, for example `https://go.example.com`. |
+| Helm with `ingress.exposeControlOnHost: true` (the default) | The custom domain. |
 | Helm with `ingress.controlHost`, for example with `values-production.yaml` | This host. |
 | Local stack for development | `http://localhost:8081`. The port 8080 belongs to the edge node. |
 
@@ -407,7 +408,7 @@ A sign-in makes these connections. Your computer must reach the identity provide
 
 ### What the Identity Provider Needs
 
-**Target audience:** Administrators of the identity provider and of the server
+**Audience:** administrators of the identity provider and of the server.
 
 - **Client:** a public client without a client secret (also called a native application). Its ID is the `ClientId` of
   the server. The server publishes one client ID, and each interactive client uses it.
@@ -446,57 +447,40 @@ The server has these settings below `Kyberware:Identity:Oidc`:
 | `DefaultTenant` | The workspace for a token without a claim for the workspace. | — | — |
 
 - **A setting without a variable or a Helm value:** set it in the environment of the control plane, for example
-  `Kyberware__Identity__Oidc__TenantClaim=org`. Use a Compose override file, or `control.extraEnv` with Helm.
+  `Kyberware__Identity__Oidc__TenantClaim` ([Change a Setting](../README.md#change-a-setting)).
 - **More scopes:** an entry in `Scopes` adds a scope, and you cannot remove the three defaults. For example,
   `Kyberware__Identity__Oidc__Scopes__0=api://kyberware` gives `openid profile email api://kyberware`.
 - **Network policy:** if the Helm value `networkPolicy.control.restrictEgress` is `true`, the control plane needs an
   entry for the identity provider in `networkPolicy.control.extraEgress`.
 - **First owner:** single sign-on does not create a workspace. The first owner signs in with the bootstrap owner key
-  ([First Steps](#first-steps)).
+  ([Replace the Bootstrap Owner Key](../README.md#replace-the-bootstrap-owner-key)).
 
 **Verification:** Run `kyberware login --sso`, and then `kyberware whoami`. The output must show the account, the
 workspace, and the role.
 
 ## First Steps
 
-This procedure starts with an empty server and ends with a short link.
+This procedure starts with a new server and ends with a short link.
 
 **Prerequisites:**
 
-- A server that runs ([README.md](../README.md)), and the CLI client on your computer.
-- The bootstrap owner key of the server. With Docker Compose, this is `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY` in
-  `deploy/.env`. With Helm, it is `secrets.bootstrapOwnerKey`.
-- A DNS record that points your link domain to the server. Without it, the short links and the association files do not
-  answer.
+- A server that runs ([Installation](../README.md#installation)), and the CLI client on your computer.
+- An owner key of your own. A new server has only the bootstrap owner key, so first do
+  [Replace the Bootstrap Owner Key](../README.md#replace-the-bootstrap-owner-key).
+- A DNS record that points your custom domain to the server. Without it, the short links and the association files do
+  not answer.
 
-1. Sign in with the bootstrap owner key:
+1. Sign in with your owner key:
 
    ```sh
    kyberware login --server https://kyberware.example.com
    ```
-2. Create an owner key for yourself. The command shows the secret of this key only one time:
-
-   ```sh
-   kyberware keys create --name <name> --role owner
-   ```
-3. Save the secret in a safe place, for example in a password manager.
-4. Sign in with the new key: `kyberware login`.
-5. Run `kyberware whoami`. The output must show the name of the new key.
-
-   > **WARNING — Loss of Access:** If your profile still uses the bootstrap owner key, it does not work after step 6.
-   > Without the secret of the new key, you then lose the access to your workspace. Do step 6 only if step 5 shows the
-   > new key and you saved its secret.
-6. Revoke the bootstrap owner key:
-
-   ```sh
-   kyberware keys revoke root-bootstrap
-   ```
-7. Run `kyberware setup`. It asks you for the domain, the app, and the target URL of a short link. It also checks the
+2. Run `kyberware setup`. It asks you for the domain, the app, and the target URL of a short link. It also checks the
    domain, and can create an SDK key.
-8. **Verification:** Run `kyberware status`. The steps `Domain`, `DNS check`, and `First link` must have the sign `✓`.
+3. **Verification:** Run `kyberware status`. The steps `Domain`, `DNS check`, and `First link` must have the sign `✓`.
    Open the short link in a browser. It must show the page of the target URL.
 
-These commands do the work of step 7 without questions:
+These commands do the work of step 2 without questions:
 
 ```sh
 kyberware domains add go.example.com --default
@@ -521,7 +505,7 @@ A profile is a server with its credential. `kyberware login` creates it.
 | Linux | `$XDG_CONFIG_HOME/kyberware`, or `~/.config/kyberware` |
 
 The variable `KYBERWARE_CONFIG_DIR` sets a different directory. The file `config.json` in it has the profiles, but no
-secret. You need no backup of this directory: if you lose it, sign in again. Keep your API key in a safe place for this,
+secret. You need no backup of this directory: if you lose it, sign in again. Keep your API key in safe storage for this,
 because no command shows it again.
 
 ### Several Servers
@@ -577,7 +561,7 @@ A session of single sign-on has the entries `<profile>.oidc` and `<profile>.oidc
 
 ## Move from Firebase Dynamic Links
 
-**Target audience:** Persons who manage the links, and the developers of the apps that open them
+**Audience:** persons who manage the links, and the developers of the apps that open them.
 
 Google ends Firebase Dynamic Links on January 11, 2027. After this date, each Dynamic Link answers HTTP `404`, also on a
 custom domain. `kyberware links import <file> --from firebase` creates your links again from the export of Google
@@ -607,7 +591,7 @@ Do these procedures in this order, and complete them before January 11, 2027:
 ### Limits of the Import
 
 - **Path before the slug:** `https://links.example.com/share/abcd` becomes `https://links.example.com/abcd`. Redirect
-  the old address in your reverse proxy. An installed app that opens the old address gets no deep link.
+  the old address in your proxy. An installed app that opens the old address gets no deep link.
 - **Same slug:** Kyberware ignores upper and lower case, and the path before the slug. If two rows then have the same
   slug, the command refuses both. Keep one of them in the file.
 - **Deferred deep links:** they need the [consent mode](#workspace-and-workspaces) `full` and the consent of the
@@ -711,13 +695,13 @@ Do this procedure for each CSV file. For steps 1 to 5 alone, an API key with the
    and the [Android SDK](../sdk/android/README.md).
 3. Release this version of your app. A version with only the Firebase SDK cannot read the new short links.
 4. Wait until your users have the new version, but not longer than January 10, 2027.
-5. Configure your reverse proxy for the custom domain ([README.md](../README.md#known-limitations), "Single-Domain
-   TLS/Ingress"). Without a custom domain, omit steps 5 to 7.
+5. Configure your proxy for the custom domain ([Add a Custom Domain](../README.md#add-a-custom-domain)). Do not change
+   the DNS record yet. Without a custom domain, omit steps 5 to 7.
 
    > **WARNING — Links Offline:** After step 6, Firebase does not answer on the custom domain anymore. Do step 6 only
-   > after you imported all files of this domain, and only if the reverse proxy serves the domain.
+   > after you imported all files of this domain, and only if the proxy serves the domain.
 6. Point the DNS record of the custom domain to Kyberware.
-7. Restart the reverse proxy, if it gets its certificates automatically, for example Caddy with
+7. Restart the proxy, if it gets its certificates automatically, for example Caddy with
    `docker compose restart caddy`. Caddy can get the certificate only after step 6. Without a restart, it can wait for
    up to one day before it tries again.
 8. Replace each `page.link` address with the new address from the report, for example on web pages and in QR codes.
@@ -790,7 +774,8 @@ Each command accepts these options:
 > With `--yes`, such a command does not ask you first. Use `--yes` only in a script that you tested.
 
 **Times:** an option accepts a date or an ISO 8601 time, for example `2026-12-31T23:59`. A time without `Z` and without
-an offset is in the time zone of your computer. Only `--from` and `--to` of `links rules add` need `Z` or an offset.
+an offset is in the time zone of your computer. This is different from the API, which reads such a time as UTC. Only
+`--from` and `--to` of `links rules add` need `Z` or an offset.
 
 ### Names of Objects
 
@@ -826,7 +811,7 @@ uses single sign-on has only a role. The scopes of a row are sufficient for each
 | Show apps and SDK keys | `viewer` | `apps:read` |
 | Change apps and SDK keys | `admin` | `apps:read`, `apps:write` |
 | Show API keys, webhooks, and deliveries | `admin` | `keys:read` |
-| Create API keys, export the workspace, erase the data of an installation | `owner` | `keys:write` |
+| Create API keys, export the workspace, erase the data of an install | `owner` | `keys:write` |
 | Revoke API keys; add, test, and remove webhooks; send deliveries again | `owner` | `keys:read`, `keys:write` |
 | Show statistics | `viewer` | `analytics:read` |
 | Show the workspace | `viewer` | `tenants:read` |
@@ -1080,7 +1065,7 @@ the DNS TXT record, you can prove that the host is yours:
 | `kyberware apps list` | Shows the apps of the workspace. |
 | `kyberware apps get <app>` | Shows one app. |
 | `kyberware apps add ios <bundle-id> --team-id <id>` | Registers an iOS app with the ID of your Apple team. |
-| `kyberware apps add android <package-name> --fingerprint <sha256>` | Registers an Android app with the fingerprint of its certificate. |
+| `kyberware apps add android <package> --fingerprint <sha256>` | Registers an Android app with the fingerprint of its certificate. |
 | `kyberware apps edit <app>` | Changes only the values that you name. |
 | `kyberware apps remove <app>` | Removes an app with its SDK keys, its installs, and their attributions. It asks you to type the bundle ID. |
 | `kyberware apps sdk-keys list <app>` | Shows the SDK keys of an app. |
@@ -1258,12 +1243,10 @@ kyberware workspaces edit acme --suspend
 - **New workspace:** it has no API key, and you cannot create one from a different workspace. Its people use single
   sign-on.
 - **Workspace of the instance operator:** nobody can suspend or delete it.
-- **Consent mode `full`:** the server connects a click with an install if the visitor agrees. Deferred deep links need
-  this mode.
-- **Consent mode `off`:** the server stores no installs and no events of your apps, so `stats` counts none. A change to
-  `off` does not delete the older data.
+- **Consent mode:** [Consent Modes](../README.md#consent-modes) says what the server stores in each one. Deferred deep
+  links need `full`. With `off`, `stats` counts no installs and no conversions.
 
-**Consent mode for other organisations:** each owner of a workspace can make its consent mode wider, and no setting of
+**Consent mode for other organizations:** each owner of a workspace can make its consent mode wider, and no setting of
 the server prevents this. If this decision must stay with you, sign in to each workspace as an owner, and do these
 steps:
 
@@ -1273,7 +1256,7 @@ steps:
    ```sh
    kyberware keys create --name <name> --role owner --scope links:read,links:write,domains:read,domains:write,apps:read,apps:write,tenants:read,keys:read,keys:write,analytics:read
    ```
-2. Save the secrets of the two keys in a safe place. The command shows each secret only one time.
+2. Save the secrets of the two keys in safe storage. The command shows each secret only one time.
 3. Sign in with one of these keys: `kyberware login`.
 
    > **WARNING — Loss of Access:** A revoked key does not work anymore. Do step 4 only if `kyberware whoami` shows one
@@ -1287,32 +1270,28 @@ owner, for example API keys, webhooks, and the export.
 
 ### `privacy`
 
-`kyberware privacy erase <install-id>` erases the data of one installation, for example after the request of a person.
+`kyberware privacy erase <install-id>` erases the data of one install, for example after the request of a person. It
+asks you to type the installation ID. This command is only one step of the procedure
+[Erase the Data of an App Installation](../README.md#erase-the-data-of-an-app-installation). Do its other steps too.
 
-1. Let the app or the web page delete the data of its SDK ([docs/sdk-consent.md](sdk-consent.md)). If it does not, the
-   SDK sends the installation ID again, and the server stores it again.
+> **WARNING — Irreversible Data Loss:** You cannot recover the erased data. Compare the installation ID with the request
+> before you run the command.
 
-   > **WARNING — Irreversible Data Loss:** You cannot recover the erased data. Compare the installation ID with the
-   > request before you do step 2.
-2. Erase the data. The command asks you to type the installation ID:
+```sh
+kyberware privacy erase 3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13
+```
 
-   ```sh
-   kyberware privacy erase 3f9c2a7e-51d0-4c8e-9a61-0b7d2e4f8c13
-   ```
-3. **Verification:** Run the command again. It must show that the server has no data for this installation ID.
-
-- **The command erases** the installs, the attributions, and the SDK events with this `install_id` in PostgreSQL. In the
-  stored webhook deliveries, it replaces the `install_id` with `[erased]`.
+- **The command erases** the install, its attributions, and its SDK events in PostgreSQL. In the stored webhook
+  deliveries, it replaces the `install_id` with `[erased]`.
 - **The command does not erase** the `click_id` of a stored delivery, the deliveries that your endpoint received, your
-  earlier exports, and a copy in ClickHouse. It also leaves claim codes, login hints, and click events, because they
-  have no `install_id`.
-- **The server deletes** a claim code and a login hint within three days, and a click event after 30 days. These are the
-  defaults.
-- **Refused IDs:** the command refuses an ID with white space, a control character, or `/`, and the IDs `.` and `..`. A
-  server before `1.0.0-b1` accepted such IDs. The administrator of the server can erase them
-  ([README.md](../README.md#erase-an-old-installation-id)).
+  earlier exports, and a copy in ClickHouse.
+- **Claim codes, login hints, and click events** have no `install_id`, so the command leaves them. The server deletes
+  them at the end of their [lifetime](../README.md#lifetime-of-the-data).
+- **Refused IDs:** the command refuses an ID with white space, a control character, or `/`, and the IDs `.` and `..`.
+  The database can have such an ID from before `1.0.0-b1`
+  ([Erase an Old Installation ID](../README.md#erase-an-old-installation-id)).
 
-For a copy of the data, use [`export`](#export).
+For a copy of the data, first use [`export`](#export).
 
 ### `export`
 
@@ -1328,7 +1307,7 @@ kyberware export -o kyberware-export.zip
   have old versions of short links, short links in quarantine, revoked API keys, or SDK keys. `kyberware stats export`
   saves the statistics.
 - **`-o`** names a file or a directory. In a directory, the file gets the name that the server gives.
-- **Protection:** the file has installation IDs. Keep it in a safe place, and delete it when you do not need it anymore.
+- **Protection:** the file has installation IDs. Keep it in safe storage, and delete it when you do not need it anymore.
 
 ### `completion`
 
@@ -1485,6 +1464,7 @@ it. WSL is Linux, so install the program for Linux there.
 | A command ends with exit code 4, although you signed in. | This session does not reach the keyring, or your role is not sufficient. | Read the message. See [Credential Stores](#credential-stores) and [Roles and Scopes](#roles-and-scopes). |
 | Single sign-on fails. | The redirect address, its port, the audience, or a claim is not correct. | Compare the settings with [What the Identity Provider Needs](#what-the-identity-provider-needs). In an SSH session, use `--no-browser` or `--device`. |
 | `kyberware links rules edit <link>` shows `The editor returned at once.` | The editor opens the file in a window that is already open, for example Notepad of Windows 11. | Close this window, or set `KYBERWARE_EDITOR` to an editor that waits, for example `code --wait`. |
+| In Git Bash on Windows, `--deeplink-path /promo/autumn` fails with `The deep link path must not contain control characters or whitespace.` | Git Bash changes a value that starts with `/`. | Write `MSYS_NO_PATHCONV=1` before the command. |
 | Windows PowerShell 5.1 shows `Required argument missing for option:`. | This shell does not pass the empty value `""`. | Write `'""'` in place of `""`. |
 | Windows PowerShell 5.1 shows one empty row, or a file is damaged. | `ConvertFrom-Json` gives the list as one object. `>` changes the content of a file. | Use the parentheses of the [example](#output-formats-and-scripting), and `-o <file>` in place of `>`. |
 | Windows shows boxes or question marks in place of `✓` and `✗`, or simple charts. | The font of the old console window does not have these characters. | Use Windows Terminal. Each sign also has a text, so you lose no information. |
