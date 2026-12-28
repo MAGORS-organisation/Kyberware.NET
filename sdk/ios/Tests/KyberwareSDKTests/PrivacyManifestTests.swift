@@ -17,10 +17,10 @@ final class PrivacyManifestTests: XCTestCase {
             XCTAssertEqual((entry["NSPrivacyCollectedDataTypePurposes"] as? [String])?.isEmpty, false, type)
         }
 
+        // The login key has no entry, because the server compares it and does not store it.
         XCTAssertEqual(isLinked, [
-            // The login key. The server keeps a hash of it with the installation, and thus it is linked to the installation
-            // id and to the events too.
-            "NSPrivacyCollectedDataTypeUserID": true,
+            // The installation id identifies one installation for a long time, and each event has it. Thus both are personal
+            // data, and Apple counts personal data as linked to the user.
             "NSPrivacyCollectedDataTypeDeviceID": true,
             "NSPrivacyCollectedDataTypeProductInteraction": true,
             // The device signals. The server does not store them.

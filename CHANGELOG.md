@@ -225,9 +225,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
-- **Privacy details of an iOS app:** the privacy report of Xcode now has the type User ID for the SDK. It also says that User
-  ID, Device ID, and Product Interaction are linked to the user. Compare the privacy details of your app in App Store
-  Connect with this report. If your app gives no login key to the SDK, the SDK collects no User ID.
+- **Privacy details of an iOS app:** the privacy report of Xcode now says that Device ID and Product Interaction of the SDK
+  are linked to the user. Compare the privacy details of your app in App Store Connect with this report. If your app gives
+  a login key to the SDK, update the control plane before the app. An older control plane stores a hash of this key, and
+  the privacy report does not name it.
 - **Apps with deferred deep links:** call `resolve()` again when the user gives the attribution consent. Without this call, a
   deferred deep link opens only at the next start. Do not open a screen for a match with the type `direct_open`: your app
   opened this screen already, when the user opened the short link. The sample apps now do both.
@@ -1058,11 +1059,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   refusal with the time of the start. Now it sends no decision then, as the Android SDK does. The answer of the control
   plane is the same. The SDK also does not send a refusal that is only in the configuration, because it looks like the
   default. It still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
-- **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** it did not name the login key that your app can give to
-  `resolve(loginKey:)`. In the consent mode `full`, the control plane keeps a hash of this key until you erase the
-  installation. Thus Apple counts it as collected data, and the manifest now has the type User ID. The control plane
-  stores this hash with the installation ID, and the events have this ID too. Thus User ID, Device ID, and Product
-  Interaction are now linked to the user in the manifest.
+- **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** Device ID and Product Interaction are linked to the user now. The
+  installation ID identifies one installation for a long time, and each event has it. Thus both are personal data, and
+  Apple counts personal data as linked to the user. The manifest does not name the login key of `resolve(loginKey:)`,
+  because the control plane does not store it anymore (see "login key of `POST /v1/resolve`" in the section Changed).
 - **Android SDK and iOS SDK:**
   - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
     stayed for 30 days, and the install was not matched.
