@@ -16,6 +16,7 @@
 | Webhooks: the event types, the payloads, and the headers `Kyberware-Signature`, `Kyberware-Alg`, and `Kyberware-Event` | [JSON schemas](../tests/Kyberware.ContractTests/Contracts) |
 | Public routes of the edge node: `/{slug}`, `/{slug}/qr`, and the association files, with the query parameters below | [docs/arch.md](arch.md) |
 | Configuration: the variables of `deploy/.env.example`, the values of the Helm chart, the keys in the `appsettings.json` file of each service, and the keys that `README.md` or `docs/cli.md` tells you to set | These files |
+| Public classes and functions of the SDKs | The guides of the [Web SDK](../sdk/web/README.md), the [Android SDK](../sdk/android/README.md), and the [iOS SDK](../sdk/ios/README.md) |
 
 The folder [Contracts/released](../tests/Kyberware.ContractTests/Contracts/released) has these interfaces for programs, for
 example the statuses of the edge node in `edge.json`, and each setting with its default in `settings.json`. In the Git tag of
@@ -45,11 +46,12 @@ These parts can change in each release:
 - a header that the OpenAPI document does not have;
 - the text in `detail` of a step in the `trace` of a simulation. Use `reason`;
 - the commands, the options, the environment variables, and the output of the CLI client. `CHANGELOG.md` names each change.
-  In a script, use `--output json` and the [exit codes](cli.md#exit-codes).
+  In a script, use `--output json` and the [exit codes](cli.md#exit-codes);
+- in the SDKs, the log messages, `BuildConfig` of the Android SDK, and the HTML of the smart banner of the Web SDK.
 
-This document makes no promise yet for other parts. Examples are the metrics, the classes and the functions of the SDKs, and
-the names of the operations and the schemas in the OpenAPI document. A generated client gets the names of its methods and
-types from them. `CHANGELOG.md` names each change of these parts.
+This document makes no promise yet for other parts. Examples are the metrics, and the names of the operations and the
+schemas in the OpenAPI document. A generated client gets the names of its methods and types from them. `CHANGELOG.md` names
+each change of these parts.
 
 ## 2. Rules
 
@@ -84,9 +86,20 @@ name it:
   that uses the route.
 - **Parameter or member:** it has `deprecated: true` in the OpenAPI document or in the JSON schema.
 - **Configuration key:** the service uses its value, and writes a warning to its log at each start.
+- **Name in an SDK:** the compiler or the editor shows a warning with the new name.
 
 The only exception is the correction of a vulnerability, if no compatible correction is possible. `CHANGELOG.md` then has the
 number of the advisory.
+
+**SDKs:** the source code of your app or your page continues to compile and to work with each later SDK of the same major
+version. These changes do not break it, and each release can have them:
+
+- a new class, function, or member, and a new parameter with a default;
+- a new value of an enumeration, or of a type with a list of texts in TypeScript. Write an `else` branch in Kotlin, and a
+  `default` branch in Swift and in TypeScript;
+- a different constructor of a type that the SDK gives you, for example of `DeferredLink`. In Kotlin, the same is true for
+  its functions `copy` and `componentN`;
+- a newer minimum version of Android, iOS, Xcode, or Kotlin. `CHANGELOG.md` names it.
 
 ## 3. Conventions
 
@@ -153,7 +166,10 @@ Each route follows these conventions.
 
 ## 4. Deprecated Interfaces
 
-There is none.
+| Interface | Use | Deprecated since |
+| :--- | :--- | :--- |
+| Android SDK: `trackEvent(event)` | `track(event)` | `1.0.0-b1` |
+| iOS SDK: `updateConsent(_:)` | `setConsent(_:)` | `1.0.0-b1` |
 
 ## 5. Decisions to Keep an Interface
 

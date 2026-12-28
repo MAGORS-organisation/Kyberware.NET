@@ -572,9 +572,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `Kyberware:Edge:BotDetection:VerificationTimeoutMilliseconds` replace the old names (see the steps for the upgrade). The
   meaning and the defaults did not change.
 
-- **Stable interfaces:** from this version, the API, the webhooks, the public routes of the edge node, and the configuration
-  keys change only by the rules in [docs/api-stability.md](docs/api-stability.md). An interface that must go works until the
-  next major version.
+- **Stable interfaces:** from this version, the API, the webhooks, the public routes of the edge node, the configuration
+  keys, and the public classes and functions of the SDKs change only by the rules in
+  [docs/api-stability.md](docs/api-stability.md). An interface that must go works until the next major version.
 
 - **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
   more passwords are required. Without them, `migrate` ends with an error that names the role, and the two
