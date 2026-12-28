@@ -26,9 +26,9 @@
 #            ├─ release CLI archives checked (collect) → checksum list → SDK packages checked → cosign sign-blob
 #            │          SBOM/CBOM/chart/CLI/SDKs → verify the signatures of CLI and SDKs → GitHub release with CLI,
 #            │          SDKs, SBOM, CBOM, chart, digests
-#            └─ publish-sdks  starts publish-sdks.yml, which gives the SDK packages of the release to npm and Maven
-#                       Central after an approval. Skipped while the repository variable KYBERWARE_SDK_REGISTRIES
-#                       is not set; publish-sdks.yml has the set-up
+#            └─ publish-sdks  starts publish-sdks.yml, which gives the Web SDK of the release to npm after an
+#                       approval. Skipped while the repository variable KYBERWARE_PUBLISH_NPM is not true;
+#                       publish-sdks.yml has the set-up
 #
 # CLI on Arm64: the cli-smoke job starts linux-arm64 on ubuntu-24.04-arm and win-arm64 on windows-11-arm only
 # when the repository variable KYBERWARE_ARM64_SMOKE is true. Set it only when the repository can use those
@@ -1179,11 +1179,11 @@ jobs:
 
   # ---------------------------------------------------------------------------------------------
   publish-sdks:
-    name: Start the publication of the SDKs
+    name: Start the publication of the Web SDK
     needs: [release]
     # !cancelled(), because promote is skipped for a pre-release tag, and a job that is skipped anywhere before this
-    # one skips it too. Without the variable, there is no registry to publish to.
-    if: ${{ !cancelled() && needs.release.result == 'success' && vars.KYBERWARE_SDK_REGISTRIES != '' }}
+    # one skips it too. Without the variable, npm is not set up.
+    if: ${{ !cancelled() && needs.release.result == 'success' && vars.KYBERWARE_PUBLISH_NPM == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
