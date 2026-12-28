@@ -112,6 +112,24 @@ public sealed partial class ShippedNamesTests
             select (image.Groups["service"].Value, image.Groups["variable"].Value, image.Groups["default"].Value);
     }
 
+    /// <summary>
+    /// The script tells the reader to run <c>./setup-dev.sh</c>. A file from Windows does not have the mode for this, so set it in
+    /// the index: <c>git update-index --chmod=+x</c>.
+    /// </summary>
+    [Fact]
+    public void TheSetupScript_CanStartDirectlyAfterAClone()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows has no mode of a file.");
+        }
+        else
+        {
+            UnixFileMode mode = File.GetUnixFileMode(Path.Combine(RepositoryLayout.Root, "deploy/setup-dev.sh"));
+            Assert.True(mode.HasFlag(UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute), mode.ToString());
+        }
+    }
+
     [Fact]
     public void AServiceWithAnOldName_DoesNotStart_AndNamesTheNewOne()
     {
