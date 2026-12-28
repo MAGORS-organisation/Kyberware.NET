@@ -67,7 +67,8 @@ public struct DeferredLink: Sendable, Hashable, Codable {
     /// Parameters handed to the application, typically the link's UTM set plus custom data.
     /// Keys keep their original spelling.
     public let params: [String: String]
-    /// Seconds this result stays valid. `0` means it is final and must not be re-requested.
+    /// Seconds this result stays valid. `0` means that it is final: the SDK asks again only with new evidence, for
+    /// example a claim code.
     public let expiresIn: Int
 
     /// Creates a result by hand (tests, previews).
@@ -115,7 +116,8 @@ public struct DeferredLink: Sendable, Hashable, Codable {
         link?.deeplinkPath
     }
 
-    /// `true` when the engine said this result will not change (`expires_in == 0`).
+    /// `true` when the engine said that this result is final (`expires_in == 0`). It changes only with new evidence, for
+    /// example a claim code.
     public var isFinal: Bool {
         expiresIn == 0
     }
