@@ -33,7 +33,7 @@ Out of scope:
 - findings that require a deployment to ignore the documented setup, for example running with `KYBERWARE_TLS=internal` on the internet, or publishing PostgreSQL, Valkey or `/metrics` without authentication;
 - denial of service by volume alone;
 - vulnerabilities in third-party dependencies that do not affect Kyberware's use of them (report those upstream);
-- the warnings macOS and Windows show for the unsigned CLI programs (see [docs/cli.md](docs/cli.md#verify-the-download)).
+- the warnings macOS and Windows show for the unsigned CLI programs (see [docs/cli.md](docs/cli.md#if-your-system-blocks-the-program)).
 
 ### Verifying releases
 

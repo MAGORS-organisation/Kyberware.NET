@@ -84,7 +84,7 @@ Two thresholds apply to coverage:
 - `Kyberware.Domain` and `Kyberware.Crypto` keep at least 90 % line coverage.
 - The product as a whole keeps at least 70 %, measured over all five test suites.
 
-A change in behaviour comes with a test that fails without it.
+A change in behavior comes with a test that fails without it.
 
 A redirect must not become slower. When your pull request changes what a visit of a short link goes
 through, the workflow `Load test` compares it with the previous release (`tests/load/compare.sh`): it
@@ -294,9 +294,9 @@ Every external contributor must sign the [Kyberware Contributor License Agreemen
 pull request can be merged. The `CLA` status check is required on `develop` and `master`:
 
 - Outbound open-source licensing stays unchanged: the GNU AGPL v3.0 only (`AGPL-3.0-only`) for the
-  engine, and the MIT licence (`MIT`) for the SDKs in `sdk/` and the root `Package.swift`.
+  engine, and the MIT license (`MIT`) for the SDKs in `sdk/` and the root `Package.swift`.
 - You keep ownership of your copyright while granting **MAGØRS, organisation.** a license to
-  distribute your contribution under both those open-source licences and commercial or open-core
+  distribute your contribution under both those open-source licenses and commercial or open-core
   terms (see [CLA.md](CLA.md) for the full text).
 - To sign on your first pull request, read [CLA.md](CLA.md) and post a comment on the pull request
   with the exact line:

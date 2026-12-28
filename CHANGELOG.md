@@ -122,8 +122,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- load-gate -->
 
-<!-- manuals -->
-
 **During the upgrade:**
 
 - **Helm:** while the pods of the control plane change, the old release and the new one answer at the same time. Stop
@@ -163,8 +161,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 **After the upgrade:**
 
@@ -223,13 +219,13 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   same match one more time, now also in the Android SDK. If your app must not act two times on one match, keep a note of
   your own. Also keep the check of `cachedLink` (Android) or `deferredLink` (iOS) before `resolve()`. A match from an
   older SDK is stored already and has no note, and without this check the app would act on it again after the update. The
-  guides of the [Android SDK](sdk/android/README.md#use) and of the [iOS SDK](sdk/ios/README.md#use) name this case, and
-  their sample apps show it.
+  guides of the [Android SDK](sdk/android/README.md#deferred-deep-links) and of the
+  [iOS SDK](sdk/ios/README.md#deferred-deep-links) name this case, and their sample apps show it.
 - **Android apps with more than one process:** start the SDK only in the main process. Each process has its own copy of
-  the consent decision. See [Use](sdk/android/README.md#use).
+  the consent decision. See [Start the SDK](sdk/android/README.md#start-the-sdk).
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
-  `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
+  `storageNamespace` of its own. See [Start the SDK](sdk/ios/README.md#start-the-sdk).
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
@@ -240,8 +236,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 **If you go back to `1.0.0-a3`:**
 
@@ -289,8 +283,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   gave each service a database role of its own. A test upgrades an installation of each of these releases,
   goes back, and upgrades it again. Then it gives the services their roles, and goes back one more time. Use
   the procedure [Go Back to the Previous Release](README.md#go-back-to-the-previous-release).
-
-<!-- manuals -->
 
 ### Added
 
@@ -378,8 +370,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   then go back from there. The installations have test data, and the tests use the procedures of `README.md`
   word by word. You do not have to do anything. `CONTRIBUTING.md` says how to run the tests, and it has the
   rules for a database migration.
-
-<!-- manuals -->
 
 ### Changed
 
@@ -684,7 +674,36 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 <!-- upgrade-tests -->
 
-<!-- manuals -->
+- **Manuals:** `README.md`, `docs/cli.md`, `docs/sdk-consent.md`, and the guides of the three SDKs have a new order and
+  shorter sentences. A procedure ends with a verification, and a warning is directly before its step.
+  ([#25](https://github.com/MAGORS-organisation/Kyberware.NET/issues/25))
+  - `README.md` follows the life of an installation: prerequisites, installation, first configuration, operation,
+    backup, upgrade, troubleshooting, privacy, and end of use. A new table has all rate limits. These procedures are
+    new:
+    - change a setting, add a custom domain, and update PostgreSQL, Valkey, and Caddy;
+    - change the password of the database role that owns the tables;
+    - switch on the probabilistic match;
+    - restore the database with Helm;
+    - remove a Helm installation, or the database on an external server.
+  - `docs/cli.md` says which role and which scopes a command needs. The guides of the SDKs have one structure.
+  - **Your own signing key:** when you remove the variables of an old key, run `docker compose up -d` or `helm upgrade`
+    one more time. The old procedure did not say this, and the old key then stayed in `/.well-known/jwks.json`.
+  - **Slugs that do not exist:** a network that opens too many of them gets HTTP `404` for each short link for 15
+    minutes. The old manual did not say that this includes the short links that exist. The limit did not change.
+  - **Metric `kyberware_attribution_rejected_total`:** with the label `outcome="network_rate_limited"`, it also counts
+    each call of `/v1/resolve`, `/v1/resolve-link`, and `/v1/events` that the limit of its network refused. The old
+    manual named only the batches of events without a `direct_open` attribution.
+  - **IP addresses:** Kyberware never writes an IP address to the database, whatever value `KYBERWARE_IP_STORAGE` has.
+    But the country and the region of a click also come from the address, and this setting does not remove them. If you
+    use a GeoIP database, compare your privacy notice with this. The old manual did not say it. The behavior did not
+    change.
+  - **Check of a backup:** the old check (`pg_restore --list`) also accepts a file without its end. `README.md` has a
+    second command, which reads the complete file. If a script of yours checks the backups, add this command.
+  - **Login hints of the Web SDK:** a click counts for one installation only, and a browser is an installation too. If
+    your page also calls `resolve()`, your app gets no match for the click in `dl_cid`. Then give the address of the
+    short link to `recordLoginHint()` in `url`. The old guide did not say it.
+  - **Option `linkHosts` of the Android SDK:** without it, the SDK reports each `http(s)` link that opens the app, also
+    of other domains and without a consent. Set it to your custom domain. The old guide did not say it.
 
 ### Deprecated
 
@@ -707,8 +726,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 ### Removed
 
@@ -751,8 +768,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 ### Fixed
 
@@ -1034,8 +1049,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   do the steps of the releases between. The way back to `1.0.0-a1` now has the same warning as the one to
   `1.0.0-a2`: the `migrate` service waits only 30 seconds for a running backup.
 
-<!-- manuals -->
-
 ### Security
 
 <!-- api-conventions -->
@@ -1055,8 +1068,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 <!-- load-gate -->
 
 <!-- upgrade-tests -->
-
-<!-- manuals -->
 
 ## [1.0.0-a3] - 2026-12-26
 
