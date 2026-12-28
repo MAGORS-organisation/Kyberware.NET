@@ -26,7 +26,7 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
   version of the Kotlin plugin that your app already applies, for example the Compose plugin. Without such a plugin, add
   `org.jetbrains.kotlin:kotlin-gradle-plugin` to the `buildscript` classpath of the top-level build file.
 
-**Your Kyberware server:**
+**Kyberware:**
 
 - **Custom domain:** the host of your short links, for example `go.example.com`. It must have a publicly trusted
   certificate. Without one, Android does not open your app with a short link.
@@ -261,9 +261,10 @@ There are more methods for a match:
 
 - **Login:** when the user signs in, call `Kyberware.resolve(ResolveOptions.loginKey(key))`. This finds the click when
   your website recorded a [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the
-  account from your server. Never use an e-mail address or a user ID.
-- **Claim code:** a page of your own can show a claim code. Your server gets the code with `POST /api/v1/claim-codes`.
-  When the user types it into the app, call `Kyberware.resolve(ResolveOptions.claimCode(code))`.
+  account from your own server. Never use an e-mail address or a user ID.
+- **Claim code:** a page of your own can show a claim code. Your own server gets the code with
+  `POST /api/v1/claim-codes`. When the user types it into the app, call
+  `Kyberware.resolve(ResolveOptions.claimCode(code))`.
 - **Probabilistic match:** the control plane compares the network, the version of the system, and the language with the
   clicks of the last hour (default). This is a guess, so `isDeterministic` is `false`. The method is off by default, and
   the administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
@@ -351,10 +352,10 @@ short link and not the user.
 Do these steps only if you need a consent for the installation ID or for `link_open`:
 
 1. Call `Kyberware.initialize()` only after the user agrees. Until then, the SDK stores nothing and sends nothing.
-2. After `initialize()`, give the intent that started the app to the SDK, as in [Deep Links](#deep-links). The SDK then
+2. Give the intent that started the app to the SDK after `initialize()`, as in [Deep Links](#deep-links). The SDK then
    reports the short link and finds its screen.
-3. When the user withdraws this consent, send `Kyberware.installId` to your server for the
-   [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
+3. Send `Kyberware.installId` to your own server for the
+   [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation) when the user withdraws this consent.
 
    > **WARNING — Lost Installation ID:** Step 4 deletes the installation ID. Without the ID, nobody can erase the data
    > of this installation in the control plane. Do step 3 first.

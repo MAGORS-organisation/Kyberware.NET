@@ -28,7 +28,7 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 - If your pages have a Content Security Policy, `connect-src` must permit the endpoint. For the smart banner,
   `style-src` must permit `'unsafe-inline'`, and `img-src` must permit the address of the icon.
 
-**Your Kyberware server:**
+**Kyberware:**
 
 - **Endpoint:** the host that sends `/v1/*` to the control plane, for example `https://go.example.com`. With Docker
   Compose and with the default values of the Helm chart, it is the custom domain of your short links. With
@@ -224,8 +224,8 @@ with it.
 > **CAUTION — Personal Data:** The SDK sends the login key to the control plane. Do not use an e-mail address or a user
 > ID as the key. Use a hash that only your server can calculate, for example an HMAC of the user ID.
 
-1. Calculate the login key of the account on your server. Your app needs the same key later.
-2. When the visitor signs in, record the login hint:
+1. Calculate the login key of the account on your own server. Your app needs the same key later.
+2. Record the login hint when the visitor signs in:
 
    ```ts
    const { accepted } = await kyberware.recordLoginHint({ loginKey });
@@ -278,6 +278,10 @@ rules of all SDKs, and what the control plane stores.
      if (attribution) void findShortLink();
    }
    ```
+
+   > **WARNING — Lost Installation ID:** When the visitor withdraws the attribution consent, step 2 deletes the
+   > installation ID. Without the ID, nobody can erase the data of this installation in the control plane. If you must
+   > erase it, first send `kyberware.getInstallId()` to your own server.
 
 2. Give each withdrawal to `setConsent()` too. When this call returns, the data of this consent is not in the browser
    anymore.

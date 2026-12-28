@@ -25,7 +25,7 @@ The SDK sends its requests to the control plane, the part of Kyberware with the 
 - Xcode 16.4 or later (Swift 6). The App Store accepts only apps that use the iOS 26 SDK or later. Thus use Xcode 26 or
   later for your releases.
 
-**Your Kyberware server:**
+**Kyberware:**
 
 - **Custom domain:** the host of your short links, for example `go.example.com`. It must have a publicly trusted
   certificate. Without one, iOS does not open your app with a short link.
@@ -206,7 +206,7 @@ In each other case, your app starts as usual.
 
 2. Call the function without a code at the first start. The control plane then counts the installation.
 3. Call it again when the user gives the attribution consent.
-4. After the consent, show a text field for the claim code. Call the function with the text of this field.
+4. Show a text field for the claim code after the consent. Call the function with the text of this field.
 5. If your app must act only one time on a match, also store a note of your own. The [sample app](Sample) shows this.
 6. **Verification:** Do the [test of a deferred deep link](#test-a-deferred-deep-link).
 
@@ -226,7 +226,7 @@ a new code.
 There are more methods for a match:
 
 - **Login:** when the user signs in, call `resolve(loginKey: key)`. This finds the click when your website recorded a
-  [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the account from your
+  [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the account from your own
   server. Never use an e-mail address or a user ID.
 - **Probabilistic match:** the control plane compares the network, the version of the system, and the language with the
   clicks of the last hour (default). This is a guess, so `isDeterministic` is `false`. The method is off by default, and
@@ -321,8 +321,8 @@ Do these steps only if you need a consent for the installation ID or for `link_o
 1. Call `Kyberware.configure(_:)` only after the user agrees. Until then, the SDK stores nothing and sends nothing.
 2. Keep the URL that started the app, and give it to the SDK after `configure(_:)`, as in [Deep Links](#deep-links). The
    SDK then reports the short link and finds its screen.
-3. When the user withdraws this consent, send `installId` to your server for the
-   [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation).
+3. Send `installId` to your own server for the [erasure](../../docs/sdk-consent.md#erase-the-data-of-an-installation)
+   when the user withdraws this consent.
 
    > **WARNING — Lost Installation ID:** Step 4 deletes the installation ID. Without the ID, nobody can erase the data
    > of this installation in the control plane. Do step 3 first.

@@ -111,8 +111,8 @@ SDK key in an app or a page. Your server erases the data.
 1. Read the installation ID in the app or the page. Use `getInstallId()` in the Web SDK, and `installId` in the others.
 2. Send the installation ID to your server.
 
-   > **CAUTION — Lost Installation ID:** Step 3 deletes the installation ID on the device. Without the ID, nobody can
-   > find the data in the control plane. Do step 2 first.
+   > **WARNING — Lost Installation ID:** Step 3 deletes the installation ID on the device. Without the ID, nobody can
+   > erase the data of this installation in the control plane. Do step 2 first.
 
 3. Delete the data on the device. In an app, call `deleteLocalData()`. In a page, withdraw both consents. If you do not
    do this, the SDK sends the installation ID again, and the control plane stores it again.
