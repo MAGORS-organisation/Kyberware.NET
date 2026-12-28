@@ -782,6 +782,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **CLI client (`kyberware`), full disk:** when a command could not write its result to a file, it ended with an error of
   .NET. An example is `kyberware links list --json > links.json` on a full disk. Now a message gives the reason, and the exit
   code is `1`. The file is then not complete.
+  - A message that the command cannot write to standard error, for example with `--verbose 2> log.txt`, does not stop the
+    command anymore. It does not change the exit code.
 - **CLI client (`kyberware`), end of a command** (#69): a command could hang after its output. This was possible when the
   server offered HTTP/3, as Caddy does, and a network interface came or went at this moment, for example because Docker
   started a container. The CLI client does not use HTTP/3 anymore. If a script of yours uses an older CLI client, set

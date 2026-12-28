@@ -37,8 +37,8 @@ namespace Kyberware.Cli.Output;
 /// </para>
 /// <para>
 /// A write to standard output that fails, for example because the disk is full, ends the command with
-/// <see cref="LocalFiles.StandardOutputFailed"/>, as in an export. A message for standard error that cannot be
-/// written is left out: the exit code still says how the command ended.
+/// <see cref="LocalFiles.StandardOutputFailed"/>, as in an export. <see cref="CliContext.Stderr"/> handles its own
+/// failures.
 /// </para>
 /// </remarks>
 internal sealed class OutputWriter : IOutputWriter
@@ -80,7 +80,7 @@ internal sealed class OutputWriter : IOutputWriter
     private readonly StandardStream _stdout;
 
     /// <summary>Standard error.</summary>
-    private readonly StandardStream _stderr;
+    private readonly IAnsiConsole _stderr;
 
     /// <summary>Whether every CSV field passes <see cref="TerminalText.CsvField(string)"/>.</summary>
     private readonly bool _terminalCsv;
@@ -109,7 +109,7 @@ internal sealed class OutputWriter : IOutputWriter
         }
 
         _stdout = new StandardStream(stdout, static cause => throw LocalFiles.StandardOutputFailed("result", cause));
-        _stderr = new StandardStream(stderr, static _ => { });
+        _stderr = stderr;
         Format = format;
         _terminalCsv = terminalCsv;
     }
@@ -121,7 +121,7 @@ internal sealed class OutputWriter : IOutputWriter
     /// Where success and information lines go: standard output for a table, standard error for the
     /// machine formats.
     /// </summary>
-    private StandardStream StatusConsole => Format == OutputFormat.Table ? _stdout : _stderr;
+    private IAnsiConsole StatusConsole => Format == OutputFormat.Table ? _stdout : _stderr;
 
     /// <inheritdoc/>
     public void WriteList<T>(IReadOnlyList<T> items, IReadOnlyList<Column<T>> columns, string? emptyMessage = null)
@@ -699,56 +699,6 @@ internal sealed class OutputWriter : IOutputWriter
             if (raised)
             {
                 profile.Width = width;
-            }
-        }
-    }
-
-    /// <summary>Standard output or standard error: a console whose writes can fail.</summary>
-    /// <param name="console">The console.</param>
-    /// <param name="failed">What a failed write does.</param>
-    private sealed class StandardStream(IAnsiConsole console, Action<IOException> failed) : IAnsiConsole
-    {
-        /// <inheritdoc/>
-        public Profile Profile => console.Profile;
-
-        /// <inheritdoc/>
-        public IAnsiConsoleCursor Cursor => console.Cursor;
-
-        /// <inheritdoc/>
-        public IAnsiConsoleInput Input => console.Input;
-
-        /// <inheritdoc/>
-        public IExclusivityMode ExclusivityMode => console.ExclusivityMode;
-
-        /// <inheritdoc/>
-        public RenderPipeline Pipeline => console.Pipeline;
-
-        /// <inheritdoc/>
-        public void Clear(bool home) => Guard(() => console.Clear(home));
-
-        /// <inheritdoc/>
-        public void Write(IRenderable renderable) => Guard(() => console.Write(renderable));
-
-        /// <inheritdoc/>
-        public void WriteAnsi(Action<AnsiWriter> action) => Guard(() => console.WriteAnsi(action));
-
-        /// <summary>Writes a machine-readable document past Spectre's rendering and wrapping.</summary>
-        /// <param name="text">The complete document.</param>
-        public void WriteRaw(string text) => Guard(() =>
-        {
-            Profile.Out.Writer.Write(text);
-            Profile.Out.Writer.Flush();
-        });
-
-        private void Guard(Action write)
-        {
-            try
-            {
-                write();
-            }
-            catch (IOException cause)
-            {
-                failed(cause);
             }
         }
     }
