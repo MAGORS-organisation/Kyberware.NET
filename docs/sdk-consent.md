@@ -92,7 +92,7 @@ the SDK sends. A custom domain can have a stricter consent mode than its tenant.
 | Consent mode | Data of the SDK in the control plane |
 | :--- | :--- |
 | `off` | None in the database. The rate limits keep the installation ID and the network of the request, for one hour at most by default. |
-| `aggregate_only` (default) | The installation ID, the platform, the version of the app, the time of the first request, and the events. After a `link_open`, also which short link opened the app. |
+| `aggregate_only` (default) | The installation ID, the platform, the version of the app, the time of the first request, and the events. Also that there is no match, or which short link opened the app after a `link_open`. |
 | `full` | The same as in `aggregate_only`. With the attribution consent, also the match, the install referrer, and each login hint. The control plane stores only a hash of a login key. |
 
 If only the custom domain has the consent mode `off`, the control plane does not store a `link_open` with a URL on this
@@ -123,6 +123,10 @@ SDK key in an app or a page. Your server erases the data.
    [`privacy erase`](cli.md#privacy) for this.
 5. **Verification:** Send the same request again. `erased_installs`, `erased_attributions`, and `erased_sdk_events` in
    the answer must be `0`.
+
+The erasure does not delete click events, claim codes, and login hints, because they have no installation ID. The control
+plane deletes them when their retention time ends. The erasure also does not reach copies outside PostgreSQL, for example
+in your webhook endpoints. [`privacy`](cli.md#privacy) has the details.
 
 ## 6. Older SDKs
 

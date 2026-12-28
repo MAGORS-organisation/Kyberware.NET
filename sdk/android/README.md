@@ -15,7 +15,7 @@ domain, for example `https://go.example.com/aB3xK9pQ`. The SDK connects your app
 - **Events:** your app reports sessions, conversions, and events of its own. The SDK sends them in batches.
 
 The SDK sends its requests to the control plane, the part of Kyberware with the API. The
-[glossary](../../docs/glossary.md) defines the terms. The [sample app](sample) shows all parts of this guide.
+[glossary](../../docs/glossary.md) defines the terms. The [sample app](sample) shows these three parts and the consent.
 
 ## Prerequisites
 
@@ -215,15 +215,15 @@ The SDK reports each intent one time, also when your app gives it to `handleInte
 ## Deferred Deep Links
 
 A match is the connection between an installation and an earlier click on a short link. `resolve()` asks the control
-plane for it. The answer has a match only when all of these are true:
+plane for it. A deferred deep link gets a match only when all of these are true:
 
 - The consent mode of the tenant is `full`, and your custom domain has no stricter consent mode.
 - The user gave the attribution consent for the click. The interstitial, the page before Google Play, asks for it. A
-  short link has this page when its routing rule for Android is `app_or_store`.
+  short link has this page when its routing rule for Android is `app_or_store` without `interstitial: never`.
 - The user gave the attribution consent in your app, and your app gave it to the SDK
   ([Consent and Privacy](#consent-and-privacy)).
 
-In each other case, the answer has no match, and your app starts as usual.
+In each other case, your app starts as usual.
 
 1. Add this function to the first activity of your app:
 
@@ -233,7 +233,8 @@ In each other case, the answer has no match, and your app starts as usual.
            try {
                val isOld = Kyberware.shared.cachedLink?.matched == true
                val answer = Kyberware.resolve()
-               if (answer.isDeterministic && !isOld) openScreen(answer)
+               val isDeferred = answer.isDeterministic && answer.matchType != MatchType.DIRECT_OPEN
+               if (isDeferred && !isOld) openScreen(answer)
            } catch (e: KyberwareException) {
                // No answer, for example without a network. The next start asks again.
            }
@@ -250,6 +251,10 @@ the same screen at each start. The note of step 3 is for a different case: the u
 and agrees again. `resolve()` then gives the match one more time, and `cachedLink` is `null` before it. Do not use the
 note alone: after an update from an older SDK, the match is on the device, but there is no note.
 
+The control plane keeps only the first match of an installation. If a short link opened the installed app before, this
+match can have the type `DIRECT_OPEN`. Your app opened its screen then ([Deep Links](#deep-links)), so the example ignores
+it.
+
 There are more methods for a match:
 
 - **Login:** when the user signs in, call `Kyberware.resolve(ResolveOptions.loginKey(key))`. This finds the click when
@@ -257,10 +262,12 @@ There are more methods for a match:
   account from your server. Never use an e-mail address or a user ID.
 - **Claim code:** a page of your own can show a claim code. When the user types it into the app, call
   `Kyberware.resolve(ResolveOptions.claimCode(code))`.
-- **Probabilistic match:** the control plane compares the language, the screen size, the UTC offset, and the device
-  model with the last clicks. This is a guess, so `isDeterministic` is `false`. The method is off by default. To use it,
-  set `probabilisticSignals(true)`. The administrator must also switch it on in the control plane
-  (`Kyberware:Attribution:Probabilistic:Enabled` and `Kyberware:Attribution:Strategies`).
+- **Probabilistic match:** the control plane compares the network, the version of the system, and the language with the
+  clicks of the last hour. This is a guess, so `isDeterministic` is `false`. The method is off by default, and the
+  administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
+  `Kyberware:Attribution:Strategies`, and the value `prefix` for `Kyberware:Privacy:IpStorage`. With
+  `probabilisticSignals(true)`, the SDK sends the language, the screen size, the UTC offset, and the device model. The
+  control plane compares only the language of them.
 
 ## Events
 
@@ -319,6 +326,7 @@ The SDK keeps this data in the private storage of the app:
 | Answer of `resolve()` | After `resolve()`. Without the attribution consent, it never has a match. |
 | Install referrer | After `resolve()` with the attribution consent |
 | Events | Until the SDK sends them |
+| Two notes without an identifier | After the first start, and after the event `first_open` |
 
 The SDK sends this data to the control plane:
 
@@ -385,7 +393,7 @@ there.
 
 1. Remove the app from the device.
 2. Open the short link in the browser of the device. The interstitial must open.
-3. Tap `Allow attribution for this link`. The page then continues to Google Play.
+3. Tap `Allow attribution for this link`, in the language of the browser. The page then continues to Google Play.
 4. Install the app from Google Play.
 5. Start the app, and give the attribution consent. The app must open the correct screen.
 6. **Verification:** Run `kyberware stats quality --last 1h`. The table `By method` must have your installation.
@@ -412,7 +420,7 @@ The log has the tag `Kyberware`.
 | `resolve()` gives no match. | One of the conditions in [Deferred Deep Links](#deferred-deep-links) is not true. Or the click is older than 30 days, it already has a match with a different installation, or the browser refuses each consent (`Sec-GPC: 1`). | Do the [test of a deferred deep link](#test-a-deferred-deep-link) with a new click. |
 | HTTP `401` | The SDK key is wrong or revoked. | Run `kyberware apps sdk-keys list android:<package>`. |
 | HTTP `404` for each request | The endpoint is not the host of the control plane. | Correct the endpoint. |
-| HTTP `429` | The installation or its network sent too many requests. One installation can call `resolve()` 5 times in one hour. | Wait. For a test, `Kyberware.deleteLocalData(context)` makes a new installation. |
+| HTTP `429` | The installation or its network sent too many requests. One installation can send 5 requests to `/v1/resolve` in one hour. | Wait for up to one hour. For a test, `Kyberware.deleteLocalData(context)` makes a new installation. |
 | `KyberwareException.Configuration` at the start | A value of the configuration is not valid. | Read the message. It names the value. |
 
 ## Update the SDK
@@ -436,7 +444,8 @@ The log has the tag `Kyberware`.
    > **WARNING — Irreversible Data Loss:** Step 4 deletes the app, its installations, and their matches from the control
    > plane. If you need these numbers, export the statistics first (`kyberware stats export`).
 
-4. If you do not need the app in Kyberware anymore, run `kyberware apps remove <app>`.
+4. If you do not need the app in Kyberware anymore, run `kyberware apps remove <app>`. The control plane keeps the
+   events until their retention time ends, 30 days by default.
 5. **Verification:** Run `kyberware apps list`. The list must not have the app.
 
 ## Develop the SDK

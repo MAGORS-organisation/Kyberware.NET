@@ -41,7 +41,10 @@ The endpoint must start with `https://`. Only `localhost` permits `http://`. For
 ### Prepare Kyberware
 
 1. Find the app that belongs to your website: `kyberware apps list`. Each SDK key belongs to an iOS app or an Android
-   app. The statistics count the installations and the events of your website for this app.
+   app. The statistics count the installations and the events of your website for this app. If the list does not have
+   your app, register it first
+   ([Android](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/sdk/android/README.md#prepare-kyberware),
+   [iOS](https://github.com/MAGORS-organisation/Kyberware.NET/blob/master/sdk/ios/README.md#prepare-kyberware)).
 2. Create an SDK key of its own for the website: `kyberware apps sdk-keys create <app>`. Kyberware shows the key only
    one time.
 3. If you need deferred deep links, run `kyberware workspace edit --consent-mode full`. This command needs the role
@@ -119,6 +122,8 @@ The SDK sends nothing to Kyberware before the visitor gives a consent.
    </script>
    ```
 
+   The object `Kyberware` also has the names that the examples import, for example `Kyberware.isDeterministic()`.
+
 2. **Verification:** Open a page. The console of the browser must have no error of Kyberware.
 
 ## Deep Links
@@ -148,7 +153,7 @@ the short link leads to the app store.
   `data-banner='{"appName":"Example","openUrl":"https://go.example.com/aB3xK9pQ"}'`.
 - The smart banner is only for iOS and Android. After the visitor closes it, it does not open again for 7 days. The type
   `SmartBannerOptions` has options for this, and for the texts and the colors.
-- `iconUrl` must start with `https://`. The browser loads the icon also without a consent.
+- `iconUrl` must start with `https://` or `data:image/`. The browser loads the icon also without a consent.
 - If the visitor gave both consents on your page, add `?dl_consent=all` to `openUrl`. The interstitial, the page before
   the app store, then does not ask for the consent again.
 
@@ -176,6 +181,7 @@ from it.
    import { kyberware } from './kyberware';
 
    export async function findShortLink(): Promise<void> {
+     await new Promise((done) => setTimeout(done, 1000));
      try {
        const answer = await kyberware.resolve();
        if (isDeterministic(answer)) {
@@ -193,14 +199,19 @@ from it.
 4. If your page must act only one time on a match, store a note of your own.
 5. **Verification:** Do the [test of a deferred deep link](#test-a-deferred-deep-link).
 
-The SDK keeps the answer for the tab. `resolve({ force: true })` asks the control plane again. The control plane keeps
+The function waits for one second, because the edge node stores a click some time after the redirect. Normally, this takes
+less than one second. If `resolve()` comes earlier, the answer has no match.
+
+The SDK keeps each answer for the tab. `resolve({ force: true })` asks the control plane again. The control plane keeps
 the first match of an installation. Thus `resolve()` gives this match again at each later visit, also after a click on a
 different short link.
 
-The option `probabilisticSignals: true` permits a guess when there is no `dl_cid`. The control plane then compares the
-language, the screen size, and the UTC offset of the browser with the last clicks. For such a match, `isDeterministic()`
-is `false`. The administrator must also switch this method on in the control plane
-(`Kyberware:Attribution:Probabilistic:Enabled` and `Kyberware:Attribution:Strategies`).
+Without `dl_cid`, a probabilistic match is possible. The control plane compares the network, the version of the system,
+and the language with the clicks of the last hour. This is a guess, so `isDeterministic()` is `false`. The method is off
+by default, and the administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
+`Kyberware:Attribution:Strategies`, and the value `prefix` for `Kyberware:Privacy:IpStorage`. With the option
+`probabilisticSignals: true`, the SDK sends the language, the screen size, and the UTC offset. The control plane compares
+only the language of them.
 
 ### Record a Login Hint
 
@@ -293,8 +304,8 @@ The SDK sends this data to the control plane:
 | Request | Data |
 |---|---|
 | `resolve()` | Only with the attribution consent: the installation ID, the platform, the version of the system, and the consent decision. Also `dl_cid` and the UTM parameters of the address. If your page uses them, also `appVersion`, a login key, a claim code, and the signals for a probabilistic match. |
-| `recordLoginHint()` | Only with the attribution consent: the login key, `dl_cid` or the short link, and the consent decision |
-| Events | Only with the analytics consent: the events, the installation ID, and the platform |
+| `recordLoginHint()` | Only with the attribution consent: the login key, `dl_cid` or the short link, and the consent decision. If your page uses it, also `deeplinkPath`. |
+| Events | Only with the analytics consent: the events, the installation ID, and the platform. If your page uses it, also `appVersion`. |
 
 With the analytics consent alone, the events have a temporary installation ID that the SDK does not store. It changes at
 each page load. Thus the statistics count each page load with events as one installation.
@@ -328,8 +339,8 @@ You need a phone with your app for the first test, and a browser with developer 
 ## Troubleshooting
 
 A failed call throws a `KyberwareError`. Its `code` is `config`, `network`, `timeout`, `http`, or `malformed`. If
-`retriable` is `true`, the same call can work later. An error with the code `http` also has `status`, `problem`, and
-`retryAfterMs`.
+`retriable` is `true`, the same call can work later. An error with the code `http` also has `status` and `problem`.
+It has `retryAfterMs` only if your page and the endpoint have the same origin.
 
 | Symptom | Cause | Remedy |
 |---|---|---|
@@ -338,7 +349,7 @@ A failed call throws a `KyberwareError`. Its `code` is `config`, `network`, `tim
 | `resolve()` gives no match. | One of the conditions in [Find the Short Link of a Visitor](#find-the-short-link-of-a-visitor) is not true. Or the click is older than 30 days, it already has a match with a different installation, or the browser refuses each consent (`Sec-GPC: 1`). | Do the [test of a deferred deep link](#test-a-deferred-deep-link) with a new click. |
 | The smart banner does not open. | The browser is not on iOS or Android, the visitor closed the smart banner before, or a value is not valid. | Read the console. Delete the entry `kyberware.banner.dismissed_until`. |
 | HTTP `401` | The SDK key is wrong or revoked. | Run `kyberware apps sdk-keys list <app>`. |
-| HTTP `429` | The installation or its network sent too many requests. One installation can call `/v1/resolve` 5 times in one hour. | Wait for the time in `retryAfterMs`. |
+| HTTP `429` | The installation or its network sent too many requests. One installation can send 5 requests to `/v1/resolve` in one hour. | Wait for up to one hour. For a test, open a new private window. It is a new installation. |
 
 ## Update the SDK
 
