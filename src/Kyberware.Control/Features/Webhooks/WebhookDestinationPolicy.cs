@@ -73,6 +73,13 @@ public static class WebhookDestinationPolicy
             return WebhookDestinationVerdict.Reject("The destination must be an absolute http or https URL.");
         }
 
+        if (url.Length > TargetUrlPolicy.MaxUrlLength)
+        {
+            return WebhookDestinationVerdict.Reject(string.Create(
+                CultureInfo.InvariantCulture,
+                $"The destination is longer than the permitted {TargetUrlPolicy.MaxUrlLength} characters."));
+        }
+
         if (allowPrivate)
         {
             // The switch is read before the address rules rather than after them. Read after, it
