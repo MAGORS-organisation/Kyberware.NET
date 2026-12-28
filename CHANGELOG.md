@@ -684,6 +684,13 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     But the country and the region of a click also come from the address, and this setting does not remove them. If you
     use a GeoIP database, compare your privacy notice with this. The old manual did not say it. The behavior did not
     change.
+  - **Check of a backup:** the old check (`pg_restore --list`) also accepts a file without its end. `README.md` has a
+    second command, which reads the complete file. If a script of yours checks the backups, add this command.
+  - **Login hints of the Web SDK:** a click counts for one installation only, and a browser is an installation too. If
+    your page also calls `resolve()`, your app gets no match for the click in `dl_cid`. Then give the address of the
+    short link to `recordLoginHint()` in `url`. The old guide did not say it.
+  - **Option `linkHosts` of the Android SDK:** without it, the SDK reports each `http(s)` link that opens the app, also
+    of other domains and without a consent. Set it to your custom domain. The old guide did not say it.
 
 ### Deprecated
 
