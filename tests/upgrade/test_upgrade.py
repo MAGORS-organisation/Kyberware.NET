@@ -1186,6 +1186,22 @@ services:
         self.assertEqual(self.statements[:-1], self.DATABASE + self.SERVICES)
         self.assertEqual((self.connections(), found.own_roles), (self.ROLES, True))
 
+    def test_the_checks_start_only_when_the_proxy_reaches_the_control_plane(self) -> None:
+        """The edge node answers /healthz, and a pod is ready before the network of the cluster has its address."""
+        compose, helm = self.compose(), self.helm()
+        helm.pods = lambda: []  # type: ignore[method-assign]
+        for name, found, start in (
+            ("the first start with Compose", compose, lambda: compose.install(installation.tree_version())),
+            ("the first start with Helm", helm, lambda: helm.install("9.9.9")),
+            ("a move with Helm", helm, helm._wait_until_ready),
+            ("a restart with Helm", helm, helm.restart_control),
+        ):
+            asked: list[str] = []
+            found.status = lambda path, asked=asked: asked.append(path) or 200  # type: ignore[method-assign]
+            with self.subTest(name=name), mock.patch("installation.wait_for", lambda read, *_: read()):
+                start()
+                self.assertEqual(asked[-1:], ["/api/v1/auth/config"])
+
     def test_a_first_start_with_helm_takes_the_working_tree(self) -> None:
         """Nobody has published its chart, and its tag does not exist."""
         version = installation.tree_version()
