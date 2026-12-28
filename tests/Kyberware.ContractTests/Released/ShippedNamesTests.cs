@@ -114,7 +114,7 @@ public sealed partial class ShippedNamesTests
 
     /// <summary>
     /// The script tells the reader to run <c>./setup-dev.sh</c>. A file from Windows does not have the mode for this, so set it in
-    /// the index: <c>git update-index --chmod=+x</c>.
+    /// the index: <c>git update-index --chmod=+x</c>. The umask of a clone can remove the right of the group and of all others.
     /// </summary>
     [Fact]
     public void TheSetupScript_CanStartDirectlyAfterAClone()
@@ -126,7 +126,7 @@ public sealed partial class ShippedNamesTests
         else
         {
             UnixFileMode mode = File.GetUnixFileMode(Path.Combine(RepositoryLayout.Root, "deploy/setup-dev.sh"));
-            Assert.True(mode.HasFlag(UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute), mode.ToString());
+            Assert.True(mode.HasFlag(UnixFileMode.UserExecute), mode.ToString());
         }
     }
 
