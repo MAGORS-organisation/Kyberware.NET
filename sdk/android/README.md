@@ -266,7 +266,8 @@ There are more methods for a match:
   `POST /api/v1/claim-codes`. When the user types it into the app, call
   `Kyberware.resolve(ResolveOptions.claimCode(code))`.
 - **Probabilistic match:** the control plane compares the network, the version of the system, and the language with the
-  clicks of the last hour (default). This is a guess, so `isDeterministic` is `false`. The method is off by default, and
+  clicks of the last hour (default). This is a guess, so `isDeterministic` is `false`. The method works only at the
+  first `resolve()` of an installation, so make this first call after the attribution consent. It is off by default, and
   the administrator must switch it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`,
   `Kyberware:Attribution:Strategies`, and the value `prefix` for `Kyberware:Privacy:IpStorage`. With
   `probabilisticSignals(true)`, the SDK sends the language, the screen size, the UTC offset, and the device model. Of

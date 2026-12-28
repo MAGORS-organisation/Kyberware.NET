@@ -211,10 +211,10 @@ different short link.
 
 Without `dl_cid`, a probabilistic match is possible. The control plane compares the network, the version of the system,
 and the language with the clicks of the last hour (default). This is a guess, so `isDeterministic()` is `false`. The
-method is off by default, and the administrator must switch it on. This needs
-`Kyberware:Attribution:Probabilistic:Enabled`, `Kyberware:Attribution:Strategies`, and the value `prefix` for
-`Kyberware:Privacy:IpStorage`. With the option `probabilisticSignals: true`, the SDK sends the language, the screen
-size, and the UTC offset. Of these signals, the control plane compares only the language.
+method works only at the first `resolve()` of an installation. It is off by default, and the administrator must switch
+it on. This needs `Kyberware:Attribution:Probabilistic:Enabled`, `Kyberware:Attribution:Strategies`, and the value
+`prefix` for `Kyberware:Privacy:IpStorage`. With the option `probabilisticSignals: true`, the SDK sends the language,
+the screen size, and the UTC offset. Of these signals, the control plane compares only the language.
 
 ### Record a Login Hint
 
