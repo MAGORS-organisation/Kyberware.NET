@@ -20,8 +20,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * @param enqueue where the event goes. Returns `false` when the SDK does not run and nothing takes it.
  * @param log the SDK log.
- * @property linkHosts the hosts whose links are reported and returned. When it is empty, no link is, and the first web link
- * gives a warning.
+ * @property linkHosts the hosts whose links are reported and returned, see [net.kyberware.sdk.KyberwareConfig.linkHosts].
+ * When it is empty, no link is, and the first web link gives a warning.
  */
 internal class AppLinkHandler(
     private val enqueue: (KyberwareEvent) -> Boolean,
@@ -31,7 +31,7 @@ internal class AppLinkHandler(
     private val hasWarned = AtomicBoolean()
 
     /**
-     * Reports the link of an `ACTION_VIEW` intent when it is an App Link of the app, see [reportedUrl].
+     * Reports the link of an `ACTION_VIEW` intent when it is a short link of the app, see [reportedUrl].
      *
      * The intent is marked once reported, so the same intent handed back by a configuration
      * change or by both `onCreate` and `onResume` produces one event, not several. An intent the
@@ -71,20 +71,37 @@ internal class AppLinkHandler(
      */
     fun reportedUrl(uriScheme: String?, uriHost: String?, port: Int, encodedPath: String?): String? {
         val scheme = uriScheme?.lowercase()
-        if (linkHosts.isEmpty() && (scheme == "https" || scheme == "http") && !hasWarned.getAndSet(true)) {
-            log.warn(
-                "KyberwareConfig.linkHosts is empty, so the SDK neither reports nor returns an App Link; " +
-                    "set it to the hosts of your short links",
-            )
+        if (scheme != "https" && scheme != "http") return null
+        if (linkHosts.isEmpty()) {
+            if (!hasWarned.getAndSet(true)) {
+                log.warn(
+                    "KyberwareConfig.linkHosts is empty, so the SDK neither reports nor returns an App Link; " +
+                        "set it to the hosts of your short links",
+                )
+            }
+            return null
         }
         val host = uriHost?.lowercase()?.trimEnd('.')
-        if (scheme != "https" || host !in linkHosts) return null
+        if (scheme != "https" || host == null || !isLinkHost(host)) {
+            log.debug("a link is not reported: it is not an https link on one of KyberwareConfig.linkHosts $linkHosts")
+            return null
+        }
         val path = encodedPath?.takeIf { it.isNotEmpty() } ?: "/"
         val out = StringBuilder("https://").append(host)
         if (port > 0 && port != HTTPS_PORT) out.append(':').append(port)
         out.append(if (path.startsWith("/")) path else "/$path")
         if (out.length > MAX_URL_LENGTH) return null
         return out.toString()
+    }
+
+    /**
+     * An entry `*.example.com` matches `go.example.com`, but neither `example.com` nor `a.go.example.com`. `Uri` has decoded
+     * the host, so its first label can have a `/` or a `#`, and the reported URL would then have a different host.
+     */
+    private fun isLinkHost(host: String): Boolean {
+        if (host in linkHosts) return true
+        val label = host.substringBefore('.')
+        return "*" + host.removePrefix(label) in linkHosts && LABEL.matches(label)
     }
 
     /**
@@ -108,5 +125,15 @@ internal class AppLinkHandler(
         const val MAX_URL_LENGTH: Int = 2048
 
         private const val HTTPS_PORT = 443
+
+        /** A host name, also with letters that are not ASCII, and with `*.` before it for one level of subdomain. */
+        private val LINK_HOST = Regex("""(\*\.)?(?!-)[\p{L}\p{M}\p{N}\-]+(\.[\p{L}\p{M}\p{N}\-]+)*""")
+        private val LABEL = Regex("""[\p{L}\p{M}\p{N}_\-]+""")
+
+        /**
+         * The one form of an entry of [net.kyberware.sdk.KyberwareConfig.linkHosts], or `null` when it is not a host name.
+         * `KyberwareLinkPolicy` of the iOS SDK has the same rule.
+         */
+        fun normaliseLinkHost(raw: String): String? = raw.trim().lowercase().trimEnd('.').takeIf { LINK_HOST.matches(it) }
     }
 }

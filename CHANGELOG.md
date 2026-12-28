@@ -216,9 +216,15 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **SDKs:** update the SDKs in your apps and on your website. The ones of `1.0.0-a1` to `1.0.0-a3` continue to work with
   this version, but only the new ones apply all [consent rules](docs/sdk-consent.md) on the device. The sections Changed
   and Fixed have the details.
-- **Android apps that do not set `linkHosts`:** if your app does not call `linkHosts()` in the configuration, add this
-  call with the hosts of your short links when you update the SDK. Without it, the new SDK reports no short link that opens
-  the app, and `handleIntent()` returns `null`. Your app then opens no screen from a short link, and the log has a warning.
+- **Android apps that do not set `linkHosts`:** do these steps when you update the SDK. `handleIntent()` of the new SDK
+  returns only an `https` link on one of the `linkHosts`. Without them, it returns `null`, and the log has a warning.
+  1. Call `linkHosts()` in the configuration with the hosts of your short links, for example `go.example.com`. Without this
+     call, your app opens no screen from a short link, and the SDK does not report the link.
+  2. If your app also opens screens from other links, for example of your website, read `intent.data` for them, and check it
+     with a `DeepLinkAllowlist`. Do not add their hosts to `linkHosts`, because the SDK reports each link on these hosts
+     without a consent.
+- **Android apps that set `linkHosts`:** each entry must be a host name, without `https://`, a port, or a path. With a wrong
+  entry, `build()` of the new SDK throws a `KyberwareException.Configuration`, and your app can end at its start.
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
@@ -677,10 +683,15 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   while `resolve()` runs. Call `resolve()` again after the user agrees.
 - **Android SDK, `linkHosts`:** the SDK reports only an `https` link on one of these hosts, and `handleIntent()` returns only
   such a link. With an empty set, the default, it reports and returns no link, and the log has a warning. The iOS SDK already
-  had this rule.
-  - Before, the SDK without `linkHosts` sent the installation ID and the address of each `http` and `https` link to your
-    control plane. It also did this for the links of other hosts, and after a refusal of each consent. The control plane
-    did not store the addresses of other hosts.
+  reported only such links. Its `handle(url:)` returns each URL.
+  - Before, the SDK without `linkHosts` sent the installation ID and the address of each `http` and `https` link, without its
+    query, to your control plane. It also did this for the links of other hosts, and after a refusal of each consent. The
+    control plane did not store the addresses of other hosts.
+  - If the old SDK could not send such a report, for example without a network, the new SDK still sends it at its first
+    start.
+  - An entry that is not a host name is an error now, for example `https://go.example.com` or `go.example.com:443`. Before,
+    it matched no link, and the log did not say so. An entry that starts with `*.` now matches one level of subdomain. The
+    iOS SDK already had both rules.
 - **Android SDK:** before `Kyberware.initialize()` and after `Kyberware.deleteLocalData()`, the SDK does not run.
   `Kyberware.track()` and `Kyberware.flush()` then do nothing, and a callback of `resolve()` or `resolveLink()` gets the
   exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first

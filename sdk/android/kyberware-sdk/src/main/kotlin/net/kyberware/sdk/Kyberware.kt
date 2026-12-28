@@ -510,14 +510,14 @@ public class KyberwareClient internal constructor(
      * in any case call `setIntent(intent)` in `onNewIntent` so the resumed activity carries the
      * new link. Each intent is reported once however often it is handed in.
      *
-     * Only an `https` link on one of the hosts in [KyberwareConfig.linkHosts] is an App Link of your app. The SDK neither
-     * reports nor returns another link.
+     * The SDK reports and returns only an `https` link on one of the hosts in [KyberwareConfig.linkHosts]. If your app also
+     * opens other links, for example of your website, read `intent.data` for them, and check it with a [DeepLinkAllowlist].
      *
      * The returned [AppLinkOpen.url] is untrusted input even though the operating system
      * delivered it: validate it with a [DeepLinkAllowlist] before navigating.
      *
      * @param intent the activity's intent, or `null`.
-     * @return the open, or `null` when the intent does not carry an App Link of your app.
+     * @return the open, or `null` when the intent does not carry such a link.
      */
     public fun handleIntent(intent: Intent?): AppLinkOpen? = appLinkHandler.handle(intent)
 
