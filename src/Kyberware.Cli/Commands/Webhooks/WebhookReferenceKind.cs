@@ -14,7 +14,7 @@ internal enum WebhookReferenceKind
 
     /// <summary>
     /// An address without a scheme, as sentences show it (<c>hooks.example.com/kyberware</c>), or a bare
-    /// host (<c>hooks.example.com</c>, <c>hooks.example.com:8443</c>).
+    /// host (<c>hooks.example.com</c>, <c>hooks.example.com:8443</c>, <c>n8n</c>).
     /// </summary>
     Address,
 }

@@ -13,6 +13,9 @@ public sealed class WebhookReferenceTests
     [InlineData("hooks.example.com", "Address")]
     [InlineData("hooks:8443", "Address")]
     [InlineData("localhost/x", "Address")]
+    [InlineData("localhost", "Address")]
+    [InlineData("n8n", "Address")]
+    [InlineData("my_service", "Address")]
     [InlineData("1c4b7a90", "Short")]
     [InlineData("1C4B7A90", "Short")]
     [InlineData("6e8d-1c4b7a90", "Short")]
@@ -61,10 +64,10 @@ public sealed class WebhookReferenceTests
     [Fact]
     public void Anything_else_is_neither_an_id_nor_a_url()
     {
-        CliException ex = Assert.Throws<CliException>(() => WebhookReference.Parse("my-webhook"));
+        CliException ex = Assert.Throws<CliException>(() => WebhookReference.Parse("my webhook"));
 
         Assert.Equal(ExitCodes.Usage, ex.ExitCode);
-        Assert.Equal("\"my-webhook\" is not a webhook id or URL.", ex.Message);
+        Assert.Equal("\"my webhook\" is not a webhook id or URL.", ex.Message);
         Assert.Equal("`kyberware webhooks list` shows the ids and URLs.", ex.Hint);
     }
 
@@ -80,15 +83,15 @@ public sealed class WebhookReferenceTests
     [Fact]
     public void Invisible_characters_are_made_visible_in_the_echo()
     {
-        CliException ex = Assert.Throws<CliException>(() => WebhookReference.Parse("hook\u202Eone"));
+        CliException ex = Assert.Throws<CliException>(() => WebhookReference.Parse("hook \u202Eone"));
 
-        Assert.Equal("\"hook\uFFFDone\" is not a webhook id or URL.", ex.Message);
+        Assert.Equal("\"hook \uFFFDone\" is not a webhook id or URL.", ex.Message);
     }
 
     [Theory]
     [InlineData("", "✗ Name the webhook by its id or its URL, for example https://hooks.example.com/kyberware.")]
     [InlineData("1c4b", "✗ Name the webhook by its id or at least the last 8 characters of it.")]
-    [InlineData("my-webhook", "✗ \"my-webhook\" is not a webhook id or URL.")]
+    [InlineData("my webhook", "✗ \"my webhook\" is not a webhook id or URL.")]
     public async Task A_usage_error_needs_neither_a_profile_nor_a_request(string text, string error)
     {
         using CliHarness cli = new();
