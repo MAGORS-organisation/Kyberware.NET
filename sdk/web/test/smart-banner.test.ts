@@ -97,21 +97,25 @@ describe('smart banner (WCAG 2.2 AA)', () => {
     expect(show().handle!.shadowRoot.querySelector('.b')!.className).toBe('b auto');
   });
 
+  const OWN = {
+    regionLabel: 'Aplikácia',
+    tagline: 'V aplikácii je to rýchlejšie',
+    open: 'Otvoriť',
+    dismiss: 'Zavrieť',
+    inAppHint: 'Ťuknite na Otvoriť.',
+  };
+
   it('accepts a custom tagline and string overrides', () => {
-    const root = show({ tagline: 'Deals inside', strings: { open: 'Get app' } }).handle!.shadowRoot;
+    const root = show({ tagline: 'Deals inside', strings: OWN }, IOS_INSTAGRAM).handle!.shadowRoot;
     expect(root.querySelector('.s')!.textContent).toBe('Deals inside');
-    expect(root.querySelector('a.cta')!.textContent).toBe('Get app');
+    expect(root.querySelector('.h')!.textContent).toBe(OWN.inAppHint);
+    expect(root.querySelector('a.cta')!.textContent).toBe(OWN.open);
+    const labels = [...root.querySelectorAll('[aria-label]')].map((node) => node.getAttribute('aria-label'));
+    expect(labels).toEqual([OWN.regionLabel, `${OWN.open}: Zak`, OWN.dismiss]);
+    expect(show({ strings: OWN }).handle!.shadowRoot.querySelector('.s')!.textContent).toBe(OWN.tagline);
   });
 
   describe('a screen reader speaks each text in its language', () => {
-    const OWN = {
-      regionLabel: 'Aplikácia',
-      tagline: 'V aplikácii je to rýchlejšie',
-      open: 'Otvoriť',
-      dismiss: 'Zavrieť',
-      inAppHint: 'Ťuknite na Otvoriť.',
-    };
-
     /** The language that the page gives to each text of the banner. */
     function languages(page: string, options: Partial<SmartBannerOptions>) {
       document.documentElement.lang = page;
@@ -135,6 +139,12 @@ describe('smart banner (WCAG 2.2 AA)', () => {
       expect(languages('sk', { strings: OWN })).toEqual(all('sk'));
       expect(languages('sk', { tagline: OWN.tagline })).toEqual({ ...all('en'), tagline: 'sk' });
       expect(languages('sk', { strings: { open: OWN.open } })).toEqual({ ...all('en'), open: 'sk' });
+    });
+
+    it('a text of the site has the language of the page, also when it is equal to a built-in one', () => {
+      // `Open` is the usual text in Dutch too.
+      expect(languages('nl', { strings: { open: 'Open' } })).toEqual({ ...all('en'), open: 'nl' });
+      expect(languages('nl', { tagline: 'Faster in the app' })).toEqual({ ...all('en'), tagline: 'nl' });
     });
 
     it('a text of the site has no language when the page has none', () => {
