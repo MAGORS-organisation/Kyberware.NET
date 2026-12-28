@@ -341,7 +341,8 @@ store it. Only the login hint of your website has a hash of the account, for abo
 identifier connects this login hint with the installation.
 
 A control plane before `1.0.0-b1` stores a hash of the login key with the installation. Thus update the control plane
-before your app.
+before your app. The update does not delete the hashes that are stored already. [CHANGELOG.md](../../CHANGELOG.md) has
+the SQL statement that deletes them.
 
 ### Start Only After a Consent
 

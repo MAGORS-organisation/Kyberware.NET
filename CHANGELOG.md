@@ -228,7 +228,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Privacy details of an iOS app:** the privacy report of Xcode now says that Device ID and Product Interaction of the SDK
   are linked to the user. Compare the privacy details of your app in App Store Connect with this report. If your app gives
   a login key to the SDK, update the control plane before the app. An older control plane stores a hash of this key, and
-  the privacy report does not name it.
+  the privacy report does not name it. The update does not delete the hashes that are stored already. To delete them, see
+  "login key of `POST /v1/resolve`" in the section Changed.
 - **Apps with deferred deep links:** call `resolve()` again when the user gives the attribution consent. Without this call, a
   deferred deep link opens only at the next start. Do not open a screen for a match with the type `direct_open`: your app
   opened this screen already, when the user opened the short link. The sample apps now do both.
