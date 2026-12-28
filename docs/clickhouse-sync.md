@@ -36,7 +36,7 @@ Choose **Option A** for simple deployments without external brokers (up to rough
 
 ### Option A: Zero-Broker Sync with ClickHouse Refreshable Materialized Views
 
-This option uses read-only projection views in PostgreSQL (which normalize types, cast `bytea`/`inet`/`jsonb`, map `event_type` → `type`, and hide non-analytical columns such as `target_url` and `login_key_hash`) together with ClickHouse's built-in `postgresql(...)` table function and Refreshable Materialized Views. Because each refresh atomically swaps the target table, deletions from `kyberware privacy erase <install-id>` propagate automatically on the next refresh cycle.
+This option uses read-only projection views in PostgreSQL (which normalize types, cast `bytea`/`inet`/`jsonb`, map `event_type` → `type`, and hide non-analytical columns such as `target_url` and `raw_referrer`) together with ClickHouse's built-in `postgresql(...)` table function and Refreshable Materialized Views. Because each refresh atomically swaps the target table, deletions from `kyberware privacy erase <install-id>` propagate automatically on the next refresh cycle.
 
 #### Step A1: Create Read-Only Projection Views in PostgreSQL
 

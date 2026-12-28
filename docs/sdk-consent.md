@@ -98,7 +98,7 @@ the SDK sends. A custom domain can have a stricter consent mode than its tenant.
 | :--- | :--- |
 | `off` | None in the database. The rate limits keep the installation ID and the network of the request, for one hour at most by default. |
 | `aggregate_only` (default) | The installation ID, the platform, the version of the app, the time of the first request, and the events. Also that there is no match, or which short link opened the app after a `link_open`. |
-| `full` | The same as in `aggregate_only`. With the attribution consent, also the match, the install referrer, and each login hint. A website has no install referrer: the control plane stores `dl_cid` and the UTM parameters of the address in its place. It stores only a hash of a login key. |
+| `full` | The same as in `aggregate_only`. With the attribution consent, also the match, the install referrer, and each login hint. A website has no install referrer: the control plane stores `dl_cid` and the UTM parameters of the address in its place. A login hint has only a hash of the login key, for [about two days](../README.md#lifetime-of-the-data). The control plane does not store the login key of `resolve()`, and also no hash of it. |
 
 **Probabilistic match:** in the consent mode `full`, the administrator can switch on a comparison with earlier clicks.
 The control plane then compares the network, the version of the operating system, and the language, but only with the
