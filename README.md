@@ -6,7 +6,7 @@ Kyberware is a self-hosted engine for deep links and attribution. It uses .NET 1
 - **Association files:** Kyberware publishes the files that iOS Universal Links and Android App Links require.
 - **Deferred deep links:** A newly installed app learns which short link brought the visitor in.
 - **Attribution:** Kyberware counts clicks, installs, and conversions, and sends signed webhooks to your backend.
-- **Tenants:** More than one organisation can use one installation. Each tenant has its own custom domains, keys, and consent mode.
+- **Tenants:** More than one organization can use one installation. Each tenant has its own custom domains, keys, and consent mode.
 
 You manage Kyberware with a CLI client or a REST API. Kyberware does not send click data to third-party vendors, so you keep full ownership of your infrastructure and your visitor data. It replaces link services that come to an end, for example Firebase Dynamic Links (January 11, 2027).
 
@@ -338,7 +338,7 @@ As an alternative to this procedure and the next one, run `kyberware setup`. It 
 **Next steps:**
 
 - **Your apps and websites:** Their developers continue with [SDK Integration](#sdk-integration).
-- **Other organisations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#instance-operator)).
+- **Other organizations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#instance-operator)).
 - **Single sign-on:** Your colleagues can sign in through your identity provider ([docs/cli.md](docs/cli.md#single-sign-on)).
 
 ---
@@ -544,7 +544,7 @@ A new installation has the three roles from the start. An installation from befo
 
 **The role `kyberware`, with the PostgreSQL of the Compose file:**
 
-1. Run `docker compose exec -T postgres psql -U kyberware -d kyberware -c "ALTER ROLE kyberware PASSWORD '<new-password>'"`. PostgreSQL reads `POSTGRES_PASSWORD` only at its first start.
+1. Run `docker compose exec -T postgres psql -U kyberware -d kyberware -c "ALTER ROLE kyberware PASSWORD '<new-password>'"`. Use letters and digits. PostgreSQL reads `POSTGRES_PASSWORD` only at its first start.
 2. In `deploy/.env`, set `POSTGRES_PASSWORD` to the new password.
 3. Run `docker compose up -d`. PostgreSQL starts again. For some seconds, the API and the short links that are not in a cache do not answer.
 4. **Verification:** Run `docker compose ps -a`. The service `migrate` must show `Exited (0)`.
@@ -606,7 +606,7 @@ Country rules and country statistics need a GeoIP database in the MaxMind format
 
 Each edge node looks at the file every 5 minutes, and loads a new file without a restart. If the new file is not correct, the edge node keeps its data. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file. The settings are `KYBERWARE_EDGE_MEMORY`, and `edge.resources.limits.memory` with Helm.
 
-> **NOTICE — Licence of the Data:** You use the data under the licence of its provider, for example the [GeoLite licence](https://www.maxmind.com/en/geolite2/eula). This licence asks you to name the source. An example is "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com". It also asks you to delete an old database within 30 days after a newer one is available.
+> **NOTICE — License of the Data:** You use the data under the license of its provider, for example the [GeoLite license](https://www.maxmind.com/en/geolite2/eula). This license asks you to name the source. An example is "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com". It also asks you to delete an old database within 30 days after a newer one is available.
 
 #### Supply the File Yourself
 
@@ -630,7 +630,7 @@ If you have no such volume, omit `existingClaim`. Mount the file with `edge.extr
 
 **Prerequisites:**
 
-- A MaxMind account with a licence key. The [GeoLite account](https://www.maxmind.com/en/geolite2/signup) is free.
+- A MaxMind account with a license key. The [GeoLite account](https://www.maxmind.com/en/geolite2/signup) is free.
 - The control plane can open `443/TCP` connections to `download.maxmind.com` and to `*.r2.cloudflarestorage.com`, where MaxMind redirects each download. It does not use an HTTP proxy.
 - For Helm: a storage class with the access mode `ReadWriteMany`, for example on NFS. The user ID `1654` must be able to write to its volumes.
 
@@ -641,7 +641,7 @@ If you have no such volume, omit `existingClaim`. Mount the file with `edge.extr
    KYBERWARE_GEOIP_PATH=/var/lib/kyberware/geoip/geoip.mmdb
    KYBERWARE_GEOIP_UPDATE_ENABLED=true
    KYBERWARE_GEOIP_ACCOUNT_ID=<account ID>
-   KYBERWARE_GEOIP_LICENSE_KEY=<licence key>
+   KYBERWARE_GEOIP_LICENSE_KEY=<license key>
    ```
 
    > **CAUTION — Stop of the Control Plane:** If one of these settings is absent or not valid, for example a relative path, `kyberware-control` does not start. The API, the CLI client, and the SDK routes then do not work until you correct the setting. The short links continue to work.
@@ -658,7 +658,7 @@ If you have no such volume, omit `existingClaim`. Mount the file with `edge.extr
      persistence:
        storageClassName: "<storage class with ReadWriteMany>"
    ```
-2. Set `secrets.geoIpLicenseKey` to the licence key. With a Kubernetes Secret of your own, put this value into that Secret, under the key `geoip-license-key`.
+2. Set `secrets.geoIpLicenseKey` to the license key. With a Kubernetes Secret of your own, put this value into that Secret, under the key `geoip-license-key`.
 
    > **CAUTION — Volume Without `ReadWriteMany`:** The volume claim then stays `Pending`, the new pods do not start, and `helm upgrade` ends with an error. The old pods continue. To go back, set `geoIpUpdate.enabled` to `false`, and run `helm upgrade` again. Then supply the file yourself.
 3. Run `helm upgrade` ([Upgrade a Helm Installation](#upgrade-a-helm-installation)).
@@ -679,7 +679,7 @@ If you have no such volume, omit `existingClaim`. Mount the file with `edge.extr
 
 #### Switch the Refresh Off
 
-**Docker Compose:** The licence of the data also applies to the last file. Thus delete it, or supply new files yourself.
+**Docker Compose:** The license of the data also applies to the last file. Thus delete it, or supply new files yourself.
 
 1. In `deploy/.env`, set `KYBERWARE_GEOIP_UPDATE_ENABLED=false` and an empty `KYBERWARE_GEOIP_PATH`. If the path is not empty, the edge nodes continue to use the last file.
 2. Run `docker compose up -d`.
@@ -907,6 +907,8 @@ Then delete `kyberware.dump` on the server.
    - Open `https://<your-domain>/healthz`. The response must be HTTP `200`.
    - Run `kyberware links list`. The list must show the short links from the backup.
 
+The backup also has the personal data that you erased later. Thus do each [erasure](#erase-the-data-of-an-app-installation) again that is newer than the backup.
+
 **Helm:**
 
 1. Restore the backup into an empty database on your PostgreSQL server, with your own tools. All tables must belong to the role `kyberware`.
@@ -1021,7 +1023,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | `migrate` | `password authentication failed for user "kyberware"` | `POSTGRES_PASSWORD` is not the password in PostgreSQL ([Change a Password](#change-a-password)). |
 | `migrate` | `WARNING: The role` | [Warnings of the Migration](#warnings-of-the-migration) |
 | Control plane | `Kyberware:Workers:GeoIpUpdate` | A setting of the GeoIP refresh is absent or not valid. The text after it names the setting: `DatabasePath` is `KYBERWARE_GEOIP_PATH`. Correct it, and then run `docker compose up -d` or `helm upgrade`. |
-| Control plane | `answered 401` | The account ID or the licence key of the GeoIP source is wrong. |
+| Control plane | `answered 401` | The account ID or the license key of the GeoIP source is wrong. |
 | Control plane | `cannot write to` | The path of the GeoIP database is not in the volume `geoip_data`. |
 | Control plane | `permitted target` | The GeoIP source has an internal address. For your own mirror, set `KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE=true`. |
 
@@ -1042,9 +1044,9 @@ The log names the key and the setting. Look for one of these mistakes, and then 
 - **Index:** Each variable needs the index of the key, for example `Kyberware__Crypto__Keys__0__Kid`.
 - **`PublicKey`:** Remove it. The service calculates the public key, and does not start when the two keys do not belong together.
 
-### If the Tables Do Not Help
+### Report a Problem
 
-Open an issue in the [GitHub repository](https://github.com/MAGORS-organisation/Kyberware.NET/issues). Name the release, your steps, and the messages in the log. First remove each secret and all personal data, because everybody can read an issue. Report a vulnerability only privately ([SECURITY.md](SECURITY.md)).
+If these tables do not help, open an issue in the [GitHub repository](https://github.com/MAGORS-organisation/Kyberware.NET/issues). Name the release, your steps, and the messages in the log. First remove each secret and all personal data, because everybody can read an issue. Report a vulnerability only privately ([SECURITY.md](SECURITY.md)).
 
 ---
 
@@ -1069,7 +1071,7 @@ The rate limits work in each consent mode. They use the network or the IP addres
 
 **How to set the consent mode:**
 
-- **Your own tenant:** An owner runs `kyberware workspace edit --consent-mode full`. No setting of the server prevents this. If you operate a server for other organisations, read [docs/cli.md](docs/cli.md#workspace-and-workspaces).
+- **Your own tenant:** An owner runs `kyberware workspace edit --consent-mode full`. No setting of the server prevents this. If you operate a server for other organizations, read [docs/cli.md](docs/cli.md#workspace-and-workspaces).
 - **A different tenant:** The instance operator runs `kyberware workspaces edit <workspace> --consent-mode full` ([docs/cli.md](docs/cli.md#instance-operator)).
 - **A new tenant:** `KYBERWARE_CONSENT_MODE` is the consent mode of the first tenant, and of each later tenant without a consent mode of its own. It does not change a tenant that exists.
 - **A custom domain:** A domain can have a stricter consent mode than its tenant: `kyberware domains edit <domain> --consent-mode off`. A new domain has the consent mode of its tenant. If each domain of a tenant has `off`, no click event has data about the visitor. Kyberware then stores the data of the SDKs, but no `link_open` event with a URL on one of these domains.
@@ -1095,14 +1097,15 @@ Kyberware never writes an IP address to the database. `KYBERWARE_IP_STORAGE` (`c
 
 #### Switch On the Probabilistic Match
 
-The probabilistic match is off by default. It compares the network, the version of the operating system, and the language of a new app installation with the earlier clicks. It can select a wrong click, so each match has a confidence, which goes down with the time after the click. With the default values, a match is possible for up to about 19 minutes.
+The probabilistic match is off by default. It compares the network, the version of the operating system, and the language of a new app installation with the earlier clicks. It can select a wrong click, so each match has a confidence, which goes down with the time after the click. With the default values, a match is possible until about 19 minutes after the click.
 
 1. Set `KYBERWARE_IP_STORAGE` to `prefix`. With Helm, this is `config.privacy.ipStorage`. Without the network, the confidence is too low for a match.
 2. Set these variables for `kyberware-control` ([Change a Setting](#change-a-setting)):
    ```yaml
    Kyberware__Attribution__Probabilistic__Enabled: "true"
-   Kyberware__Attribution__Strategies__3: probabilistic
+   Kyberware__Attribution__Strategies__<index>: probabilistic
    ```
+   Write the next free index of the list in place of `<index>`. With the default list, this is `3`.
 3. Run `docker compose up -d` or `helm upgrade`.
 4. Let each app send its device signals ([SDK Integration](#sdk-integration)).
 5. **Verification:** After the first installs, run `kyberware stats quality`. The row `Estimated` must have installs.
@@ -1134,6 +1137,7 @@ Use this procedure when a person asks you to erase their data. You need the role
 
 - The command deletes the app installation, its attributions, and its SDK events. In the stored webhook deliveries, it replaces the `install_id` with `[erased]`.
 - It does not delete claim codes, login hints, and click events, because they have no `install_id`.
+- A backup has the data until you delete this backup.
 - The API has the same function: `DELETE /api/v1/privacy/installs/{install_id}`.
 
 ### Erase an Old Installation ID
