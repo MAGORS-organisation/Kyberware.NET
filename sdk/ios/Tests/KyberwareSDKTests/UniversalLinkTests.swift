@@ -61,6 +61,14 @@ final class UniversalLinkTests: XCTestCase {
         XCTAssertEqual(kyberware.pendingEventCount, 0)
     }
 
+    func testHttpLinkOnAConfiguredHostIsReturnedButNotReported() throws {
+        let kyberware = try TestSupport.makeKyberware(transport: StubTransport(), storage: nil)
+        let url = URL(string: "http://links.example.test/aB3xK9pQ")!
+
+        XCTAssertEqual(kyberware.handle(url: url), url)
+        XCTAssertEqual(kyberware.pendingEventCount, 0)
+    }
+
     func testEmptyLinkHostsReportsNothing() throws {
         let kyberware = try TestSupport.makeKyberware(transport: StubTransport(), storage: nil, linkHosts: [])
         _ = kyberware.handle(url: URL(string: "https://links.example.test/aB3xK9pQ")!)
