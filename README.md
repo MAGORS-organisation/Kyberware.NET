@@ -6,9 +6,9 @@ Kyberware is a self-hosted engine for deep links and attribution. It uses .NET 1
 - **Association files:** Kyberware publishes the files that iOS Universal Links and Android App Links require.
 - **Deferred deep links:** A newly installed app learns which short link brought the visitor in.
 - **Attribution:** Kyberware counts clicks, installs, and conversions, and sends signed webhooks to your backend.
-- **Tenants:** More than one organisation can use one server. Each tenant has its own custom domains, keys, and consent mode.
+- **Tenants:** More than one organisation can use one installation. Each tenant has its own custom domains, keys, and consent mode.
 
-You manage Kyberware with a CLI client or a REST API. It does not send click data to third-party vendors, so you keep full ownership of your infrastructure and your visitor data. It replaces link services that come to an end, for example Firebase Dynamic Links (January 11, 2027).
+You manage Kyberware with a CLI client or a REST API. Kyberware does not send click data to third-party vendors, so you keep full ownership of your infrastructure and your visitor data. It replaces link services that come to an end, for example Firebase Dynamic Links (January 11, 2027).
 
 > **NOTICE — Alpha Release (`1.0.0-a3`):** This release is an early preview. Automated pipelines build and test the containers, the CLI client, and the SDKs. The API and the configuration can change before `1.0.0-b1`, and the behavior before `1.0.0-RC1`. Read [Known Limitations](#known-limitations) before you deploy this release.
 
@@ -41,11 +41,13 @@ You manage Kyberware with a CLI client or a REST API. It does not send click dat
 - **The visitor opens the new app for the first time.** The SDK calls `POST /v1/resolve`, and the control plane connects the install with the earlier click. For this, it uses the Google Play install referrer, a six-character claim code (iOS), or a login hint from your website. As an option, it can also use a probabilistic match on device signals.
 - **You read the results** with `kyberware stats` and `kyberware watch`, or you export them as CSV or Parquet. Your backend gets webhooks, for example `link.created`, `link.updated`, and `attribution.created`.
 
-The control plane matches an install to a click only in the consent mode `full`, and only with the attribution consent of the visitor ([Privacy and Data Lifecycle](#privacy-and-data-lifecycle)).
+The control plane matches an install to a click only in the consent mode `full`, and only with the attribution consent. [Consent Modes](#consent-modes) has the rules.
 
 The interstitial and the error pages are in English, Slovak, Czech, or German. The `Accept-Language` header of the browser selects the language. The default is English.
 
 ### Components
+
+Kyberware has two services: the edge node (`kyberware-edge`) and the control plane (`kyberware-control`).
 
 ```text
   Visitors                   Apps and websites (SDKs)     Operators (CLI client, REST API)
@@ -95,7 +97,7 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 | **L2** | Valkey, in memory | All edge nodes | 10 minutes (`L2Minutes`) |
 | **L3** | PostgreSQL, on disk | The complete installation | No end |
 
-- **Other lifetimes:** An association file stays in the caches for 15 minutes, and a slug that does not exist for 15 seconds. A network that asks for too many of these slugs gets no answer for some time ([Rate Limits](#rate-limits)).
+- **Other lifetimes:** An association file stays in the caches for 15 minutes, and a slug that does not exist for 15 seconds. A network that asks for too many of these slugs gets HTTP `404` for each short link for 15 minutes ([Rate Limits](#rate-limits)).
 - **Changes:** When you change a short link or a custom domain, the control plane first writes the change to PostgreSQL. Then it deletes the entries in Valkey, and tells all edge nodes to delete their own entries (channel `kyberware:cache:invalidation`).
 - **Read replica of PostgreSQL** (`ConnectionStrings__PostgresRead`): A replica gets each change a little later. Thus the edge nodes delete the entries a second time, 3 to 6 seconds later. If the replica is more than 3 seconds behind, an old value can stay in use for up to 10 minutes.
 - **Clicks:** A redirect never waits for the statistics. An edge node keeps up to 100,000 click events in memory. It writes them to PostgreSQL when it has 5,000 events, or after 250 ms. If the process stops abnormally, it loses the events in memory.
@@ -133,14 +135,15 @@ For each installation, you need:
 | | Option A: Docker Compose | Option B: Helm |
 |---|---|---|
 | Computers | A Linux server with 2 CPUs, 4 GB of memory, and 20 GB of disk space | A cluster with Kubernetes 1.29 or later. By default, the pods request 1.2 CPUs and 1.1 GB of memory in total. |
-| Tools | Docker Engine 24 or later with Docker Compose v2, and `openssl` | Helm 3.14 or later, `kubectl`, and `openssl` |
+| Tools | Docker Engine 24 or later with Docker Compose v2, `git`, and `openssl` | Helm 3.14 or later, `kubectl`, and `openssl` |
 | Rights | The user `root`, or a user that can run `docker` | An account that can create objects in one namespace, for example Deployments, Secrets, and NetworkPolicies |
 | Databases | The Compose file has them. | PostgreSQL 16 or later, with an administrator that can create roles. The server must permit the extension `citext`. Valkey 8. |
 | Inbound ports | `80/TCP`, `443/TCP`, and `443/UDP` from the internet | The ports of your Ingress controller |
 | Outbound ports | `443/TCP` to the internet, and DNS | The same |
 
 - **Docker Engine:** Use 29.8.2 or later if you can. It fixes CVE-2026-92543, which concerns the download of images.
-- **Kubernetes 1.29:** Switch on the feature gate `PodLifecycleSleepAction`, or set `edge.preStopSleepSeconds` and `control.preStopSleepSeconds` to `0`.
+- **Kubernetes 1.29:** Switch on the feature gate `PodLifecycleSleepAction`, or set `edge.preStopSleepSeconds` and `control.preStopSleepSeconds` to `0`. Later versions do not need this.
+- **Automatic scaling:** By default, the chart runs 3 to 20 edge pods, and their CPU load decides the number. For this, the cluster needs a metrics server (`metrics.k8s.io`).
 - **Outbound connections:** The images come from `ghcr.io` and `docker.io`. Caddy asks a certificate authority. The control plane sends webhooks and checks your custom domains. The edge nodes only ask DNS, to check whether a search crawler is real.
 
 ---
@@ -171,7 +174,7 @@ For each installation, you need:
    The script makes `deploy/.env` with random secrets, `KYBERWARE_DOMAIN=localhost`, and `KYBERWARE_TLS=internal`. Then it builds the images and starts the stack. The file `docker-compose.dev.yml` binds the ports of the services to `127.0.0.1`.
 3. **Verification:** Run `curl -i http://localhost:8080/healthz` and `curl -i http://localhost:8081/healthz`. Both services must return HTTP `200`.
 
-Continue with [First Configuration](#first-configuration). To remove the stack with its data, run `docker compose down --volumes` in the `deploy` directory.
+Continue with [First Configuration](#first-configuration). After a change in `deploy/.env`, run the script again with `--up` (Windows: `-Up`). To remove the stack with its data, run `docker compose down --volumes` in the `deploy` directory.
 
 ### Option A: Single Server (Docker Compose)
 
@@ -190,7 +193,7 @@ In addition to the [Prerequisites](#prerequisites), you need:
 | `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY` | The bootstrap owner key, for the first start. Its comment in `.env.example` has the command that makes it. |
 
 1. Open the `deploy` directory.
-2. Copy `.env.example` to `.env`, and run `chmod 600 .env`. Only you can then read the secrets.
+2. Copy `.env.example` to `.env`. Then run `chmod 600 .env`, so that only you can read the secrets.
 
    > **WARNING — Data Loss:** If you set `POSTGRES_IMAGE` to PostgreSQL 16 or 17, you lose all data at the next `docker compose down`. The Compose file mounts the data path of PostgreSQL 18 and later. Keep `postgres:19`, or use an external server ([Database Roles](#database-roles)).
 
@@ -264,11 +267,11 @@ Continue with [First Configuration](#first-configuration).
 
 #### Use a Kubernetes Secret of Your Own
 
-The chart then reads all secrets and connection strings from this Secret.
+With a Secret of your own, the chart reads all secrets and connection strings from it. Do these steps in place of step 4 of the installation.
 
 1. Get the file `deploy/helm/kyberware/values-production.yaml` from the Git tag of the release (`v<release>`).
 2. Create a Kubernetes Secret with all secrets and connection strings. The comment above `secrets` in this file lists its keys.
-3. Change each part of the file that has the comment `CHANGE ME`.
+3. Change each part of the file that has the comment `CHANGE ME`. The host in `ingress.controlHost` needs a DNS record too.
 
    > **WARNING — Too Many Rights:** If you omit the next step, both services use the role that owns the tables. A person who takes control of an edge node can then read and change all data.
 4. Remove the comment signs in front of `keys` and of the two key names, below `secrets`.
@@ -322,16 +325,21 @@ As an alternative to this procedure and the next one, run `kyberware setup`. It 
 
 1. Run `kyberware apps add ios <bundle-id> --team-id <team-id> --store-id <store-id>` for an iOS app.
 2. Run `kyberware apps add android <package> --fingerprint <sha256>` for an Android app.
-3. Run `kyberware apps sdk-keys create <app>` for each app. Copy each key, because the command shows it only one time.
-4. Run `kyberware links create https://example.com/welcome --app <app>`. Repeat `--app` if the two apps have different names.
-5. If you need deferred deep links, run `kyberware workspace edit --consent-mode full`. First read [Privacy and Data Lifecycle](#privacy-and-data-lifecycle).
-6. **Verification:** Do these two checks:
+3. Run `kyberware apps sdk-keys create <app>` for each app. If both apps have the same name, write `ios:<bundle-id>` and `android:<package>`.
+4. Copy each SDK key, because the command shows it only one time.
+5. Run `kyberware links create https://example.com/welcome --app <app>`. Repeat `--app` if the two apps have different names.
+6. If you need deferred deep links, run `kyberware workspace edit --consent-mode full`. First read [Privacy and Data Lifecycle](#privacy-and-data-lifecycle).
+7. **Verification:** Do these two checks:
    - Run `kyberware links test <link> --preset iphone-safari`, or use the preset `android-chrome`. The result must be the interstitial.
    - Open `https://<your-domain>/.well-known/apple-app-site-association` (iOS) or `https://<your-domain>/.well-known/assetlinks.json` (Android). The response must be HTTP `200` with the content type `application/json`.
 
 > **NOTICE — Old Association Files:** After a change of an app or a domain, a device can keep the old association file for up to 7 days.
 
-The developers of your apps continue with [SDK Integration](#sdk-integration).
+**Next steps:**
+
+- **Your apps and websites:** Their developers continue with [SDK Integration](#sdk-integration).
+- **Other organisations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#instance-operator)).
+- **Single sign-on:** Your colleagues can sign in through your identity provider ([docs/cli.md](docs/cli.md#single-sign-on)).
 
 ---
 
@@ -342,19 +350,20 @@ These rules apply to all procedures from here on:
 - Run each `docker compose` command in the `deploy` directory on the server.
 - If you changed `POSTGRES_USER` or `POSTGRES_DB`, write your values in place of `kyberware` in each `psql`, `pg_dump`, and `pg_restore` command.
 - With Helm and an external PostgreSQL server, run each SQL statement on your server.
-- `docker compose up -d` and `helm upgrade` also start the database migration. It waits until a backup (`pg_dump`) ends. With Docker Compose, a service with a changed setting does not run during this time. Thus do not use these commands while a backup runs.
+- `docker compose up -d` and `helm upgrade` also start the database migration, and the migration waits until no backup (`pg_dump`) runs. With Docker Compose, a service with a changed setting does not run during this time. Thus do not use these commands while a backup runs.
 
 ### Check the State
 
 | You want to see | Docker Compose | Helm |
 |---|---|---|
 | The state of the services | `docker compose ps -a` | `kubectl get pods` |
-| The log of the edge nodes | `docker compose logs kyberware-edge` | `kubectl logs -l app.kubernetes.io/component=edge` |
-| The log of the control plane | `docker compose logs kyberware-control` | `kubectl logs -l app.kubernetes.io/component=control` |
+| The log of the edge nodes | `docker compose logs kyberware-edge` | `kubectl logs -l app.kubernetes.io/component=edge --tail=-1` |
+| The log of the control plane | `docker compose logs kyberware-control` | `kubectl logs -l app.kubernetes.io/component=control --tail=-1` |
 | The log of the database migration | `docker compose logs migrate` | `kubectl logs job/kyberware-migrate`, for 10 minutes after its end |
 
+- **`--tail=-1`:** Without this option, `kubectl` shows only the last 10 lines of each pod.
 - **`https://<your-domain>/healthz`** returns HTTP `200` when an edge node runs. This check does not look at PostgreSQL.
-- **`https://<your-domain>/readyz`** always returns HTTP `200`, and has one line for each check of an edge node:
+- **`https://<your-domain>/readyz`** has one line for each check of an edge node. It also returns HTTP `200` when a line shows `Degraded`:
   - `database: Degraded` means that the edge node cannot read the short links in PostgreSQL.
   - `resolve: Degraded` means that the edge node does not have the GeoIP database that you configured, or that it lost click events since its start.
 - **`kyberware status`** shows what you did not set up yet, and what needs your attention.
@@ -416,7 +425,13 @@ Docker Compose and Helm configure TLS and routing for one domain. You configure 
 4. Run `kyberware domains add go2.example.com`.
 5. **Verification:** Run `kyberware domains verify go2.example.com`. Each check must pass.
 
-**Helm:** Make Ingress objects of your own for the new domain, with the rules of [ingress.yaml](deploy/helm/kyberware/templates/ingress.yaml). Never redirect a path below `/.well-known`, because Apple and Google refuse a redirected association file. Then do steps 4 and 5.
+**Helm:**
+
+1. Add a DNS record that points the new domain to your Ingress controller.
+
+   > **CAUTION — Refused Association Files:** Apple and Google refuse an association file that comes with a redirect. Do not redirect a path below `/.well-known`.
+2. Make Ingress objects of your own for the new domain, with the rules of [ingress.yaml](deploy/helm/kyberware/templates/ingress.yaml).
+3. Do steps 4 and 5 for Docker Compose.
 
 ### Database Roles
 
@@ -426,7 +441,7 @@ Kyberware signs in to PostgreSQL with three roles:
 |---|---|---|
 | `kyberware` | The database migration, and you for a backup or an SQL command | It owns the tables. With Docker Compose, this is `POSTGRES_USER`, a superuser of the database server. |
 | `kyberware_control` | The control plane | It reads and writes the data. It cannot change the schema, and it cannot change or delete an entry of the audit log. |
-| `kyberware_edge` | The edge nodes | It reads short links, domains, apps, and tenants, and it writes clicks and claim codes. It cannot read a key, an installation, or a click. |
+| `kyberware_edge` | The edge nodes | It reads short links, domains, apps, and tenants, and it writes clicks and claim codes. It cannot read a key, an app installation, or a click. |
 
 Each run of the database migration gives the two services their rights again. Thus a new release needs no `GRANT` from you. [docs/arch.md](docs/arch.md#5-deployment) has more information.
 
@@ -473,7 +488,7 @@ A new installation has the three roles from the start. An installation from befo
    - If more than one Kyberware installation uses this server, give each one roles with names of its own.
 3. Set the three roles in your configuration:
    - **Helm:** set `externalPostgres.connectionString`, `externalPostgres.controlConnectionString`, and `externalPostgres.edgeConnectionString`.
-   - **Helm with a Kubernetes Secret of your own:** add one key for the connection string of the control plane, and one for the edge nodes. Write the names of these keys into `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString`.
+   - **Helm with a Kubernetes Secret of your own:** add two keys, each with the connection string of one service. Write their names into `secrets.keys.postgresControlConnectionString` and `secrets.keys.postgresEdgeConnectionString`.
    - **Docker Compose:** set the four variables above in `deploy/.env` to the two roles and their passwords. In `deploy/docker-compose.override.yml`, give each service its role:
      ```yaml
      services:
@@ -492,7 +507,7 @@ A new installation has the three roles from the start. An installation from befo
    > **WARNING — Too Many Rights:** If the edge nodes read from a replica and you omit step 4, they keep the password of the role `kyberware`. This role can change all data.
 4. If the edge nodes read from a replica, use the role `kyberware_edge` for the replica too:
    - **Helm:** set `externalPostgres.readConnectionString`.
-   - **Helm with a Kubernetes Secret of your own:** add a third key, for example `postgres-edge-read-connection-string`. Write its name into `secrets.keys.postgresReadConnectionString`. Do not change a key that the pods use now, because the new role has no rights before step 5. An edge pod that starts before this step answers HTTP `503` for each short link that is not in a cache.
+   - **Helm with a Kubernetes Secret of your own:** add a third key, for example `postgres-edge-read-connection-string`. Write its name into `secrets.keys.postgresReadConnectionString`. Do not change a key that the pods use now, because the new role has no rights before step 5. An edge pod that starts earlier answers HTTP `503` for each short link that is not in a cache.
    - **Docker Compose:** set `ConnectionStrings__PostgresRead` of `kyberware-edge` in `deploy/docker-compose.override.yml`.
 5. Apply the configuration:
    - **Helm:** run `helm upgrade` (step 4 of [Upgrade a Helm Installation](#upgrade-a-helm-installation)). Within 10 minutes, run `kubectl logs job/kyberware-migrate | grep -E 'uses the role|WARNING: The role'`. The output must have the role of each service. If it has `WARNING`, do the steps of [Warnings of the Migration](#warnings-of-the-migration).
@@ -520,7 +535,7 @@ A new installation has the three roles from the start. An installation from befo
 
 1. Run `docker compose exec -T postgres psql -U kyberware -d kyberware -c "ALTER ROLE kyberware PASSWORD '<new-password>'"`. PostgreSQL reads `POSTGRES_PASSWORD` only at its first start.
 2. In `deploy/.env`, set `POSTGRES_PASSWORD` to the new password.
-3. Run `docker compose up -d`.
+3. Run `docker compose up -d`. PostgreSQL starts again, so the API does not answer for some seconds.
 4. **Verification:** Run `docker compose ps -a`. The service `migrate` must show `Exited (0)`.
 
 **A role on an external server:**
@@ -578,15 +593,15 @@ A line with `WARNING: The role` names a right that a service does not need. The 
 
 Country rules and country statistics need a GeoIP database in the MaxMind format, a City or a Country edition. Rules and statistics for regions need a City edition. Kyberware does not include such a database. You can supply the file yourself, or the control plane downloads it and refreshes it every 7 days.
 
-Each edge node looks at the file every 5 minutes, and loads a new file without a restart. If the new file is not correct, the edge node keeps its data. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file.
+Each edge node looks at the file every 5 minutes, and loads a new file without a restart. If the new file is not correct, the edge node keeps its data. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file. The settings are `KYBERWARE_EDGE_MEMORY`, and `edge.resources.limits.memory` with Helm.
 
-> **NOTICE — Licence of the Data:** You use the data under the licence of its provider, for example the [GeoLite licence](https://www.maxmind.com/en/geolite2/eula). This licence asks you to name the source, for example with "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com". It also asks you to delete an old database within 30 days after a newer one is available.
+> **NOTICE — Licence of the Data:** You use the data under the licence of its provider, for example the [GeoLite licence](https://www.maxmind.com/en/geolite2/eula). This licence asks you to name the source. An example is "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com". It also asks you to delete an old database within 30 days after a newer one is available.
 
 #### Supply the File Yourself
 
 **Docker Compose:**
 
-1. Put the file into the directory `deploy/geoip`. To use a different directory, set `KYBERWARE_GEOIP_DIR` in `deploy/.env`.
+1. Put the file into the directory `deploy/geoip`. The user ID `1654` must be able to read it. To use a different directory, set `KYBERWARE_GEOIP_DIR` in `deploy/.env`.
 2. In `deploy/.env`, set `KYBERWARE_GEOIP_PATH` to `/geoip/<file name>`.
 3. Run `docker compose up -d`.
 4. **Verification:** Run `docker compose logs kyberware-edge`. The log of each edge node must have the line `Geographic database /geoip/<file name> loaded`.
@@ -653,12 +668,18 @@ If you have no such volume, omit `existingClaim`. Mount the file with `edge.extr
 
 #### Switch the Refresh Off
 
-Helm: set `geoIpUpdate.enabled` to `false`, and run `helm upgrade`. Helm then deletes the volume claim of the chart. With Docker Compose, the edge nodes continue to use the last file. The licence of the data still applies to this file, so supply new files yourself, or delete it:
+**Docker Compose:** The licence of the data also applies to the last file. Thus delete it, or supply new files yourself.
 
-1. In `deploy/.env`, set `KYBERWARE_GEOIP_UPDATE_ENABLED=false` and an empty `KYBERWARE_GEOIP_PATH`.
+1. In `deploy/.env`, set `KYBERWARE_GEOIP_UPDATE_ENABLED=false` and an empty `KYBERWARE_GEOIP_PATH`. If the path is not empty, the edge nodes continue to use the last file.
 2. Run `docker compose up -d`.
 3. Run `docker compose exec kyberware-control rm /var/lib/kyberware/geoip/geoip.mmdb`.
 4. **Verification:** Run `docker compose exec kyberware-control ls /var/lib/kyberware/geoip/geoip.mmdb`. The answer must be `No such file or directory`.
+
+**Helm:**
+
+1. Set `geoIpUpdate.enabled` to `false`.
+2. Run `helm upgrade` ([Upgrade a Helm Installation](#upgrade-a-helm-installation)). Helm deletes the volume claim of the chart, and the file with it.
+3. **Verification:** Run `kubectl get pvc`. The list must not have a claim that ends with `-geoip`.
 
 ### Metrics
 
@@ -696,7 +717,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 | `kyberware_geoip_available` | The value is `0` when an edge node has no GeoIP database. |
 | `kyberware_geoip_build_timestamp_seconds` | The time at which the provider built the GeoIP database. An alert rule for an old database is `time() - kyberware_geoip_build_timestamp_seconds > 30 * 86400`. |
 | `kyberware_worker_runs_total` with `outcome="failed"` | The background jobs that failed. The refresh of the GeoIP database has the label `job="kyberware.worker.geoip-update"`. In Prometheus, this label is `exported_job`, because Prometheus uses `job` for its own target. |
-| `kyberware_attribution_rejected_total` with `outcome="network_rate_limited"` | The batches of events that made no attribution, because their network named too many slugs that do not exist ([Rate Limits](#rate-limits)). |
+| `kyberware_attribution_rejected_total` with `outcome="network_rate_limited"` | The requests of SDKs that a limit of their network refused. It also counts each batch of events that made no `direct_open` attribution, because its network named too many slugs that do not exist ([Rate Limits](#rate-limits)). |
 
 ### Rate Limits
 
@@ -706,29 +727,35 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 |---|---|---|
 | **Edge nodes** | | |
 | Visits, for each network | 600 per minute | `Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow` |
-| Visits of slugs that do not exist, for each network | 40 at once, and then 20 per minute. Above this limit, the network gets HTTP `429` one time, and then `404` for 15 minutes. | `Kyberware:RateLimits:Edge:NotFound` |
+| Visits of slugs that do not exist, for each network | 40 at once, and then 20 per minute | `Kyberware:RateLimits:Edge:NotFound` |
 | QR codes, for each address | 30 per minute | `Kyberware:RateLimits:Edge:Qr` |
 | **Management API** | | |
 | New short links, for each API key | 60 per minute, but 10 per minute in the first 7 days of a tenant | `Kyberware:RateLimits:LinkCreatePerMinute`, `Kyberware:RateLimits:NewTenantLinkCreatePerMinute` |
 | Requests that read, for each API key | 600 per minute | `Kyberware:RateLimits:ReadPerMinute` |
 | Other changes, for each API key | 120 per minute | `Kyberware:RateLimits:WritePerMinute` |
 | Bulk imports at the same time, for each tenant | 2 | `Kyberware:RateLimits:BulkConcurrentBatches` |
+| Statistics streams at the same time, for each tenant | 10 | None |
+| Checks of an API key or an SDK key, for each network and key | 10 at once, and then 10 per minute | `Kyberware:RateLimits:AuthAttemptBurst`, `Kyberware:RateLimits:AuthAttemptsPerMinute` |
 | Abuse reports, for each address | 5 per hour | `Kyberware:Abuse:ReportsPerHourPerIp` |
-| **SDK routes, for each tenant** | | |
-| `/v1/resolve`, for each `install_id` | 5 per hour | In `Kyberware:RateLimits` |
-| `/v1/events`, for each `install_id` | 120 events at once, and then 60 events per minute | In `Kyberware:RateLimits` |
-| `/v1/resolve-link`, for each `install_id` | 60 at once, and then 30 per minute | In `Kyberware:RateLimits` |
-| `/v1/resolve-link` without an `install_id`, for each network | 30 per minute | In `Kyberware:RateLimits` |
-| `/v1/login-hints`, for each network | 60 per minute | In `Kyberware:RateLimits` |
+| **SDK routes and claim codes, for each tenant** | | |
+| `/v1/resolve`, for each `install_id` | 5 per hour | See below |
+| `/v1/events`, for each `install_id` | 120 events at once, and then 60 events per minute | See below |
+| `/v1/resolve-link`, for each `install_id` | 60 at once, and then 30 per minute | See below |
+| `/v1/resolve-link` without an `install_id`, for each network | 30 per minute | See below |
+| `/v1/login-hints`, for each network | 60 per minute | See below |
+| Wrong claim codes, for each network | 10 per minute | See below |
+| New claim codes (`POST /api/v1/claim-codes`) | 60 per minute | See below |
 | `/v1/resolve`, for each network | 600 per minute | `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE` |
 | `/v1/resolve-link`, for each network | 600 per minute | `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE` |
 | `/v1/events`, for each network | 6,000 events per minute | `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` |
 
-- **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off.
+- **"See below":** The setting is in the section `Kyberware:RateLimits` of the control plane. [AttributionOptions.cs](src/Kyberware.Control/Features/Attribution/AttributionOptions.cs) has its name. A new release can change these names.
+- **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
+- **Slugs that do not exist, on the edge nodes:** Above the limit, the network gets HTTP `429` one time. Then it gets HTTP `404` for each short link for 15 minutes, also for a short link that exists.
+- **Checks of a key:** Above the limit, the request gets HTTP `401`, also with a correct key.
 - **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
   - Each call of `/v1/resolve-link` gets HTTP `429`.
   - `/v1/events` stores each `link_open` as usual, but makes no `direct_open` attribution from it. The statistics count a direct open only by its attribution, so they do not have these opens.
-- **Limit of `/v1/resolve-link` switched off:** Each person who has an SDK key can then test any number of slugs.
 - **Proxy:** The services must see the real address of each client. Configure the forwarded headers of each proxy in front of them. Without these headers, all clients share the network of the proxy.
 - **Your own server that relays the calls of the SDKs:** All its users share one network. Raise the last three limits together.
 - **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports and of statistics streams always apply to each replica.
@@ -739,7 +766,7 @@ The control plane signs each webhook delivery with an Ed25519 key (`v2` in the `
 
 The control plane replaces the key every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `deploy/.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
 
-To stop the rotation, set `Kyberware__Workers__KeyRotation__Enabled` to `"false"` for `kyberware-control` ([Change a Setting](#change-a-setting)). A new key that is already in the document still replaces the old one. Thus set the variable before that.
+To stop the rotation, set `Kyberware__Workers__KeyRotation__Enabled` to `"false"` for `kyberware-control` ([Change a Setting](#change-a-setting)). Do this before a new key is in the document, because such a key still replaces the old one.
 
 **Rules for a receiver:**
 
@@ -783,19 +810,21 @@ The `Kid` is a name of 1 to 64 letters, digits, `-`, or `_`. Give each key a new
 1. Add the new key with a free index (`Keys__1`), a new `Kid`, and a variable of its own in `deploy/.env`. With more than one control plane pod, also set its `NotBefore`.
 2. Set `IsCurrent` of the new key to `true`, and remove `IsCurrent` from the old key.
 3. Run `docker compose up -d` or `helm upgrade`.
-4. Seven days after the new key starts to sign, remove the old key.
-5. **Verification:** Open `https://<your-domain>/.well-known/jwks.json`. The document must have the `Kid` of the new key, but not the `Kid` of the old key.
+4. Seven days after the new key starts to sign, remove the variables of the old key.
+5. Do step 3 again. The old key stays in the document until you do this.
+6. **Verification:** Open `https://<your-domain>/.well-known/jwks.json`. The document must have the `Kid` of the new key, but not the `Kid` of the old key.
 
 #### Go Back to the Rotation
 
-1. Make sure that the rotation is on.
-2. Set `NotAfter` of your key to a time at least two days later, and run `docker compose up -d` or `helm upgrade`. Before the end of your key, the control plane publishes a new key, which signs after it.
+1. Make sure that `Kyberware__Workers__KeyRotation__Enabled` is not `"false"`.
+2. Set `NotAfter` of your key to a time at least two days later.
+3. Run `docker compose up -d` or `helm upgrade`. Before the end of your key, the control plane publishes a new key, which signs after it.
 
-   > **CAUTION — Key Without an End:** If you remove a key without `NotAfter`, the first key of Kyberware signs again until the next replacement. This key comes from `KYBERWARE_MASTER_SECRET`, and it signs again also when it leaked before. With more than one control plane pod, receivers can refuse deliveries during the rollout. Do not omit step 2.
-3. Seven days after the end of your key, remove its variables.
-4. **Verification:** Open `https://<your-domain>/.well-known/jwks.json`. The document must have a `kid` that starts with `whk-`, but not the `Kid` of your key.
+   > **CAUTION — Key Without an End:** If you remove a key without `NotAfter`, the first key of Kyberware signs again until the next replacement. This key comes from `KYBERWARE_MASTER_SECRET`, and it signs again also when it leaked before. With more than one control plane pod, receivers can refuse deliveries during the rollout. Do not omit steps 2 and 3.
+4. Seven days after the end of your key, remove its variables, and do step 3 again.
+5. **Verification:** Open `https://<your-domain>/.well-known/jwks.json`. The document must have a `kid` that starts with `whk-`, but not the `Kid` of your key.
 
-#### Replace a Key That Leaked
+#### If a Signing Key Leaks
 
 1. Set your own key without `NotBefore` (steps 1 and 2 of [Use Your Own Key](#use-your-own-key)). If your own key leaked, write the new key in its place. Do not keep the leaked key for 7 days.
 2. Run `docker compose up -d`, or `helm upgrade` with `--wait`. All control plane pods must have the new key before the next step.
@@ -858,7 +887,7 @@ Then delete `kyberware.dump` on the server.
 
    > **WARNING — Data Loss:** With `--clean`, `pg_restore` deletes the objects that the database already has. Restore only into a new installation.
 3. Restore the dump: `docker compose exec -T postgres pg_restore -U kyberware -d kyberware --clean --if-exists --no-owner --no-privileges < kyberware.dump`.
-   - If the command ends with a connection error, wait some seconds and run it again. On a slow server, step 2 can end before the first start of PostgreSQL is complete.
+   - On a slow server, step 2 can end before the first start of PostgreSQL is complete. If step 3 then ends with a connection error, wait some seconds and do step 3 again.
    - If you made PostgreSQL roles of your own, for example for [ClickHouse](docs/clickhouse-sync.md), create them again, and give them their rights.
 4. Set the storage parameter of the `links` table again, because a dump can omit it: `docker compose exec -T postgres psql -U kyberware -d kyberware -c "ALTER TABLE links SET (autovacuum_vacuum_scale_factor = 0.02);"`.
 5. Start the stack: `docker compose up -d`. The service `migrate` gives the two services their rights again.
@@ -868,9 +897,9 @@ Then delete `kyberware.dump` on the server.
 
 **Helm:**
 
-1. Restore the database on your PostgreSQL server with your own tools. All tables must belong to the role `kyberware`.
-2. Run the SQL statement of step 4 above on this server.
-3. Run `helm upgrade` with the release and the two secrets of the backup. The migration job gives the two services their rights again.
+1. Restore the backup into an empty database on your PostgreSQL server, with your own tools. All tables must belong to the role `kyberware`.
+2. Run the SQL statement of step 4 above in this database.
+3. Run `helm install` or `helm upgrade` with the release, the values file, and the two secrets of the backup. The migration job gives the two services their rights again.
 4. **Verification:** Do step 5 of [Upgrade a Helm Installation](#upgrade-a-helm-installation).
 
 ---
@@ -906,7 +935,7 @@ This procedure is for Docker Compose.
 1. Back up your external PostgreSQL server with your own tools.
 
    > **CAUTION — Old Images:** An image tag in a values file has priority over the version of the chart. With an old tag, `helm upgrade` ends without an error, but the pods stay on the old release.
-2. In every values file that has them, set `image.edge.tag` and `image.control.tag` to the new release, or to an empty text (`""`). An empty tag selects the release of the chart. The file `values-production.yaml` has both tags.
+2. In every values file that has them, set `image.edge.tag` and `image.control.tag` to the new release, or to `""`. An empty tag selects the release of the chart. The file `values-production.yaml` has both tags.
 
    > **WARNING — Key Loss:** With a different `master_secret` or `edge_secret`, the new values do not agree with the stored values from before ([Data That Kyberware Keeps](#data-that-kyberware-keeps)). Use the two values from the installation.
 3. Set the shell variables `master_secret` and `edge_secret` to the two values from your safe storage. If your values file sets `secrets.existingSecret`, omit this step and the two `--set` options of step 4.
@@ -920,7 +949,7 @@ This procedure is for Docker Compose.
    ```
    - Repeat every values file and every `--set` option of the installation, except `secrets.bootstrapOwnerKey`. Helm does not keep a value that you do not repeat.
    - Do not use `--reuse-values`. This option also keeps the default values of the old chart, so a new value has no default. The command can then end with an error of the values schema.
-   - The migration job changes the database before the new pods start. With `--wait`, the command ends when the new pods are ready, or with an error when one operation takes longer than `--timeout`.
+   - The migration job changes the database before the new pods start. With `--wait`, the command ends when the new pods are ready. If one operation takes longer than `--timeout`, it ends with an error.
    - The chart can warn that `secrets.bootstrapOwnerKey` is empty. Ignore this warning, because the control plane uses this key only for a database without a tenant.
 5. **Verification:** Do these checks:
    - Run `kubectl get pods --output=custom-columns="NAME:.metadata.name,IMAGE:.spec.containers[*].image"` in the same namespace. The image tag of each `edge` and `control` pod must be the new release. A pod that still stops can show the old release for up to one minute.
@@ -936,7 +965,7 @@ The same section says what the old release does differently, and which steps you
 
 **Docker Compose:**
 
-1. Wait until no backup (`pg_dump`) runs. The migration waits for it, and the short links do not answer during this time. The service `migrate` of `1.0.0-a1` and `1.0.0-a2` waits only 30 seconds, and then ends with an error. In this case, run `docker compose up -d` again after the backup.
+1. Wait until no backup (`pg_dump`) runs. The migration waits for it, and the short links do not answer during this time. The migration of an old release can also end with an error. In this case, run `docker compose up -d` again after the backup.
 2. Replace `deploy/docker-compose.yml` with the file from the Git tag of the previous release (`v<release>`). Keep your `docker-compose.override.yml`.
 3. In `deploy/.env`, set `KYBERWARE_VERSION` to the previous release.
 4. Run `docker compose pull`, and then `docker compose up -d`.
@@ -962,6 +991,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | `docker compose up -d` ends with an error, `migrate` shows `Exited (1)`, and the short links do not answer. | The log of `migrate` has the reason. Often a backup or an open transaction locks a table that the migration changes. | End the backup or the transaction, and then run `docker compose up -d` again. |
 | The API and the short links that are not in a cache return HTTP `503`. `/readyz` shows `database: Degraded`. | PostgreSQL does not answer, or the role of the edge nodes has no rights. | Run `docker compose logs postgres`, and then `docker compose up -d postgres`. If the log of the edge nodes has `permission denied`, see the next table. |
 | Country rules do not match, and `/readyz` shows `resolve: Degraded`. | An edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Look for `Geographic database` in the log of the edge nodes. If the control plane downloads the file, look for `geoip-update` in its log. |
+| All short links return HTTP `404`, but only for some visitors. | Their network opened too many slugs that do not exist ([Rate Limits](#rate-limits)). | Wait 15 minutes. If this occurs frequently, make sure that the edge nodes see the real address of each visitor. |
 | The consent form of the interstitial (`POST /_dl/consent`) fails. | Valkey does not answer. | Run `docker compose logs valkey`, and then `docker compose up -d valkey`. |
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
 | SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server. | See the last points of [Rate Limits](#rate-limits). |
@@ -1014,10 +1044,12 @@ Each tenant has a consent mode. It decides what Kyberware stores about visitors 
 |---|---|---|---|
 | **A click event has** | The time, the short link, the channel, and the decision of the routing. It has no data about the visitor. | Also a click identifier, a hash of the IP address, the browser, the operating system, and the device class. It has the country, the region, the language, and the host of the referrer too. | The same data. With the attribution consent of the visitor, it can also have the network of the visitor. |
 | **Data of the SDKs** | Kyberware stores none. | The app installations, and the events that an app sends. | The same data. |
-| **Match of an install to an earlier click** | Never. | Never. | Only with the attribution consent of the visitor, from the interstitial or from the query parameter `dl_consent`. |
-| **A short link opens an installed app** | The app opens the correct screen. Kyberware stores nothing about it. | The app opens the correct screen and reports it. Kyberware stores which installation opened which short link (`direct_open`). | The same as `aggregate_only`. |
+| **Match of an install to an earlier click** | Never. | Never. | Only with the attribution consent. The visitor gives it on the interstitial, or the query parameter `dl_consent` has it. The app must also send the consent of its user. |
+| **A short link opens an installed app** | The app opens the correct screen. Kyberware stores nothing about it. | The app opens the correct screen and reports it. Kyberware stores which app installation opened which short link (`direct_open`). | The same as `aggregate_only`. |
 
-[docs/arch.md](docs/arch.md#3-main-data-flows) has the full list of the data. In each consent mode, the rate limits use the network or the IP address of a request, its `install_id`, and a slug that does not exist. They keep these values only in memory or in Valkey, for one hour at most by default.
+[docs/arch.md](docs/arch.md#3-main-data-flows) has the full list of the data.
+
+The rate limits work in each consent mode. They use the network or the IP address of a request, its `install_id`, and the slugs that do not exist. They keep these values only in memory or in Valkey, for one hour at most by default.
 
 **How to set the consent mode:**
 
@@ -1028,10 +1060,10 @@ Each tenant has a consent mode. It decides what Kyberware stores about visitors 
 
 **After a change of the consent mode:**
 
-- The new consent mode applies to the next click and to the next request of an SDK. Without Valkey, an edge node can use the old one for up to 30 seconds. If Valkey does not answer during the change, this time is up to 10 minutes.
+- The new consent mode applies to the next click and to the next request of an SDK. Without Valkey, an edge node can use the old consent mode for up to 30 seconds. If Valkey does not answer during the change, this time is up to 10 minutes.
 - With a read replica of PostgreSQL, the old consent mode can stay in use for about 6 seconds. If the replica is more than 3 seconds behind, this time is up to 10 minutes.
 - The change does not delete stored data.
-- After a change from `off`, the statistics count each app installation as a new install at its first request.
+- After a change from `off`, the statistics count each app installation that Kyberware does not know yet as a new install at its first request.
 
 [docs/sdk-consent.md](docs/sdk-consent.md) says what each SDK stores on the device, sends, and deletes when the user gives or withdraws a consent. The iOS and Android SDKs create an installation ID (`install_id`) at their first start, in each consent mode.
 
@@ -1064,11 +1096,13 @@ Use this procedure when a person asks you to erase their data. You need the role
 > **WARNING — Irreversible Data Loss:** You cannot undo the erasure. Make sure that the installation ID belongs to the person who asks.
 
 1. Get the installation ID (`install_id`) from the app or the website of the person. The SDKs can read it.
-2. Run `kyberware privacy erase <install-id>`, and type the installation ID when the command asks for it.
-3. Delete the copies outside of PostgreSQL. Your webhook endpoints, a ClickHouse server, and earlier exports can have them.
-4. **Verification:** Run the command of step 2 again. It must say `No installs, attributions or SDK events are stored for install id`.
+2. Let the app or the website delete the data of its SDK ([docs/sdk-consent.md](docs/sdk-consent.md)). If it does not, the SDK sends the installation ID again.
+3. Run `kyberware privacy erase <install-id>`.
+4. Type the installation ID when the command asks for it.
+5. Delete the copies outside of PostgreSQL. Your webhook endpoints, a ClickHouse server, and earlier exports can have them.
+6. **Verification:** Do steps 3 and 4 again. The command must say `No installs, attributions or SDK events are stored for install id`.
 
-- The command deletes the installation, its attributions, and its SDK events. In the stored webhook deliveries, it replaces the `install_id` with `[erased]`.
+- The command deletes the app installation, its attributions, and its SDK events. In the stored webhook deliveries, it replaces the `install_id` with `[erased]`.
 - It does not delete claim codes, login hints, and click events, because they have no `install_id`.
 - The API has the same function: `DELETE /api/v1/privacy/installs/{install_id}`.
 
@@ -1102,7 +1136,7 @@ Before `1.0.0-b1`, the control plane stored each `install_id` that a client sent
 
 ### Export the Data of a Tenant
 
-An owner runs `kyberware export -o kyberware-export.zip` (`GET /api/v1/exports/tenant`). The ZIP archive has the configuration of the tenant, its app installations, attributions, abuse reports, and audit log. It does not have the click events and the events of the SDKs.
+An owner runs `kyberware export -o kyberware-export.zip` (`GET /api/v1/exports/tenant`). The ZIP archive has the configuration of the tenant, its app installations, attributions, abuse reports, and audit log. It does not have the click events and the events of the SDKs. The output of the command says what else the archive does not have.
 
 ---
 
@@ -1126,7 +1160,7 @@ After these procedures, your short links and your printed QR codes do not work a
 1. Run `helm uninstall kyberware`.
 2. Run `kubectl delete job,secret,serviceaccount,networkpolicy kyberware-migrate --ignore-not-found`. Helm does not delete these objects, and this Secret has all secrets of the installation.
 3. If you used the bundled PostgreSQL, delete its volume claims. Their names start with `data-kyberware-postgresql`.
-4. Delete your own Kubernetes Secret, `my-values.yaml`, and each backup that you do not need.
+4. Delete the TLS Secret `kyberware-tls`, your own Kubernetes Secret, `my-values.yaml`, and each backup that you do not need.
 5. Remove the DNS records that point your domains to the Ingress controller.
 6. **Verification:** Run `kubectl get deployment,job,secret,pvc`. The list must not have an object of Kyberware.
 
