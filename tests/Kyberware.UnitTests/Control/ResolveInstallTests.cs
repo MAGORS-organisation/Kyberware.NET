@@ -184,6 +184,54 @@ public sealed class ResolveInstallTests : IDisposable
     }
 
     /// <summary>
+    /// The edge node writes the clicks in batches after the redirect. A web page that asks for its match immediately must
+    /// not get the final answer that there is none.
+    /// </summary>
+    [Fact]
+    public async Task Resolve_AClickThatIsStoredAMomentLater_IsAMatch()
+    {
+        DateTimeOffset clickedAt = Now.AddMilliseconds(-300);
+        string clickId = _clickIds.New(clickedAt);
+        ImpatientClock clock = new();
+        _clicks.AddAfter(lookups: 2, Click(clickId, clickedAt));
+        _store.AddLink(Link());
+
+        ResolveOutcome outcome = await ResolveAsync(Request(platform: "other", referrer: Referrer(clickId)), clock);
+
+        Assert.True(outcome.Response!.Matched);
+        Assert.Equal(clickId, outcome.Response.ClickId);
+        Assert.Equal(3, _clicks.ClickIdLookups);
+        Assert.InRange(clock.Waited, TimeSpan.FromMilliseconds(1), TimeSpan.FromSeconds(1));
+    }
+
+    [Theory]
+    [InlineData(-300)]
+    [InlineData(0)]
+    [InlineData(60_000)] // The clock of the edge node can be ahead.
+    public async Task Resolve_AClickThatIsNeverStored_IsWaitedForUntilItIsTwoSecondsOld(int clickedAt)
+    {
+        string clickId = _clickIds.New(Now.AddMilliseconds(clickedAt));
+        ImpatientClock clock = new();
+
+        ResolveOutcome outcome = await ResolveAsync(Request(platform: "other", referrer: Referrer(clickId)), clock);
+
+        Assert.False(outcome.Response!.Matched);
+        Assert.InRange(clock.Waited, TimeSpan.FromMilliseconds(1_500), TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task Resolve_AnOlderClickThatIsNotStored_IsNotWaitedFor()
+    {
+        string clickId = _clickIds.New(Now.AddSeconds(-3));
+        ImpatientClock clock = new();
+
+        ResolveOutcome outcome = await ResolveAsync(Request(platform: "other", referrer: Referrer(clickId)), clock);
+
+        Assert.False(outcome.Response!.Matched);
+        Assert.Equal((1, TimeSpan.Zero), (_clicks.ClickIdLookups, clock.Waited));
+    }
+
+    /// <summary>
     /// A mutated click identifier fails its integrity check, is never matched, and is
     /// recorded as tampered rather than as an ordinary miss.
     /// </summary>
@@ -1052,14 +1100,14 @@ public sealed class ResolveInstallTests : IDisposable
         await Assert.ThrowsAsync<ArgumentNullException>(
             async () => await UseCase().ExecuteAsync(null!, Caller, null, TestContext.Current.CancellationToken));
 
-    private async Task<ResolveOutcome> ResolveAsync(ResolveRequestDto request) =>
-        await UseCase().ExecuteAsync(
+    private async Task<ResolveOutcome> ResolveAsync(ResolveRequestDto request, TimeProvider? clock = null) =>
+        await UseCase(clock).ExecuteAsync(
             request,
             Caller,
             IPAddress.Parse("203.0.113.42"),
             TestContext.Current.CancellationToken);
 
-    private ResolveInstall UseCase()
+    private ResolveInstall UseCase(TimeProvider? clock = null)
     {
         IOptions<AttributionOptions> options = Options.Create(_options);
 
@@ -1078,10 +1126,18 @@ public sealed class ResolveInstallTests : IDisposable
             loginKeys,
             new IpHasher("unit-test-ip-hash-secret-0123456789"u8.ToArray(), TimeSpan.FromHours(24)),
             _metrics.Instruments,
-            _clock,
+            clock ?? _clock,
             options,
             NullLogger<ResolveInstall>.Instance);
     }
+
+    private static AttributedLink Link() => new(
+        77,
+        Tenant,
+        "/summer",
+        "summer-2026",
+        "Summer sale",
+        new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.Ordinal)));
 
     private static string Referrer(string clickId) =>
         "utm_source=google-play&utm_medium=cpc&" + InstallReferrerParser.ClickIdKey + "=" + clickId;
@@ -1167,5 +1223,19 @@ public sealed class ResolveInstallTests : IDisposable
         Assert.NotNull(values);
 
         return values;
+    }
+
+    /// <summary>A clock on which each wait ends immediately. It remembers how long the waits were.</summary>
+    private sealed class ImpatientClock : TimeProvider
+    {
+        internal TimeSpan Waited { get; private set; }
+
+        public override DateTimeOffset GetUtcNow() => Now + Waited;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Waited += dueTime;
+            return base.CreateTimer(callback, state, TimeSpan.Zero, period);
+        }
     }
 }
