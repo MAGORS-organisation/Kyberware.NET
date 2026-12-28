@@ -165,7 +165,7 @@ internal static class AdministrativeAudit
     {
         ArgumentNullException.ThrowIfNull(caller);
 
-        return Entry(new RequestActor(caller.ActorType, caller.ActorId), action, subjectType, subjectId, metadata);
+        return Entry(RequestActor.Of(caller), action, subjectType, subjectId, metadata);
     }
 
     /// <summary>Describes an operation of an operator, or of the engine itself.</summary>

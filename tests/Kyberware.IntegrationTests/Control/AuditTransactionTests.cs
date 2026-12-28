@@ -529,6 +529,34 @@ public sealed class AuditTransactionTests(AuditedControlPlane control) : IClassF
             entry);
     }
 
+    /// <summary>
+    /// Each call has the same API key, and its entry must name this key. Only the public form for abuse reports has no operator.
+    /// </summary>
+    [RequiresDockerTheory]
+    [MemberData(nameof(Names))]
+    public async Task AnEntry_NamesTheKeyThatMadeTheChange(string name)
+    {
+        Operation operation = Operations[name];
+
+        using HttpResponseMessage response = await control.SendAsync(await operation.Prepare(control), Ct);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(Ct));
+
+        Assert.Equal(
+            name == "a link is reported" ? "system" : "api_key integration-tests",
+            await Sql.ScalarAsync<string>(
+                control.Database.DataSource,
+                """
+                SELECT concat_ws(' ', e.actor_type, k.name)
+                FROM audit_log e
+                LEFT JOIN api_keys k ON k.id = e.actor_id AND k.tenant_id = $2
+                WHERE e.action = $1
+                ORDER BY e.occurred_at DESC, e.id DESC
+                LIMIT 1
+                """,
+                [operation.Action, control.TenantId],
+                Ct));
+    }
+
     [RequiresDockerFact]
     public async Task ABulkImport_RecordsEveryLinkAndTheBatch()
     {

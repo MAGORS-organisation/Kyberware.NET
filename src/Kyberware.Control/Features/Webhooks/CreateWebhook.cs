@@ -119,7 +119,7 @@ public static class CreateWebhook
             stored => stored is null
                 ? null
                 : AdministrativeAudit.Entry(
-                    RequestActor.FromPrincipal(context.User),
+                    caller,
                     AuditAction,
                     AuditActions.WebhookSubject,
                     stored.Id.ToString(),

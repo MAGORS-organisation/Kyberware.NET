@@ -208,8 +208,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   that are not in its cache do not answer.
 
 - **Alerts:** check the ones that use the metrics `kyberware_resolve_duration` or `aspnetcore.rate_limiting`. Their
-  values change (see "exact rate limits" in the section Changed). For revoked keys, the control plane has the
-  new log events 5904 and 5905 (see the section Fixed).
+  values change (see "exact rate limits" in the section Changed). The label `actor` of
+  `kyberware_abuse_quarantines_total` changes too (see "actor in the audit log" in the section Fixed). For revoked keys,
+  the control plane has the new log events 5904 and 5905 (see the section Fixed).
 
 <!-- bootstrap -->
 
@@ -862,6 +863,11 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Management API, abuse reports:** `resolved_at` is the time at which the report was closed, so only a report that is
   `rejected` or `resolved` has it. Before, each decision wrote a time, also `triaged` and `confirmed`. This is also true for
   the archive of a tenant.
+- **Control plane (`kyberware-control`), actor in the audit log:** the entries of some changes had no `actor_id` when an API
+  key made the change. These changes are a new or removed webhook, the decision about an abuse report, and the start or the
+  end of a quarantine. Now each entry has the identifier of the key. A stored entry does not change.
+  - The metric `kyberware_abuse_quarantines_total` counted such a quarantine with the label `actor="system"`. Now the label
+    is `operator`. The value `system` is only for a quarantine that the control plane starts itself.
 - **Control plane (`kyberware-control`), check of the settings:** the control plane now checks the ranges of
   `Kyberware:Persistence`, and `TenantClaim` and `RoleClaim` of `Kyberware:Identity:Oidc`, at its start, as it does with the
   other settings. Before, it started with a value such as `Kyberware:Persistence:MaxPoolSize` = `0`, and then each request

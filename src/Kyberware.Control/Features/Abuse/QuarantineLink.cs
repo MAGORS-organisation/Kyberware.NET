@@ -1,6 +1,5 @@
-using System.Security.Claims;
-
 using Kyberware.Control.Features.Shared;
+using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
 
 using Microsoft.AspNetCore.Http;
@@ -24,7 +23,7 @@ public static class QuarantineLink
     /// <summary>Withdraws a link from service.</summary>
     /// <param name="linkId">The link identifier, as text because identifiers are 64 bit.</param>
     /// <param name="request">The stated reason.</param>
-    /// <param name="user">The operator taking the decision.</param>
+    /// <param name="http">The request, for the operator taking the decision.</param>
     /// <param name="locator">Locates the link across tenants.</param>
     /// <param name="quarantine">Enforcement service.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -32,12 +31,13 @@ public static class QuarantineLink
     public static async Task<IResult> QuarantineAsync(
         [FromRoute(Name = "link_id")] string linkId,
         QuarantineDecisionRequest request,
-        ClaimsPrincipal user,
+        HttpContext http,
         AbuseLinkLocator locator,
         LinkQuarantineService quarantine,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(locator);
         ArgumentNullException.ThrowIfNull(quarantine);
 
@@ -65,7 +65,7 @@ public static class QuarantineLink
         await quarantine.QuarantineAsync(
             link,
             request.Reason.Trim(),
-            RequestActor.FromPrincipal(user),
+            RequestActor.Of(http.RequireKyberwareCaller()),
             cancellationToken);
 
         // 204 whether or not this call was the one that changed the state: the caller asked for the
@@ -76,7 +76,7 @@ public static class QuarantineLink
     /// <summary>Returns a withdrawn link to service after a successful appeal.</summary>
     /// <param name="linkId">The link identifier.</param>
     /// <param name="request">The stated reason.</param>
-    /// <param name="user">The operator taking the decision.</param>
+    /// <param name="http">The request, for the operator taking the decision.</param>
     /// <param name="locator">Locates the link across tenants.</param>
     /// <param name="quarantine">Enforcement service.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -84,12 +84,13 @@ public static class QuarantineLink
     public static async Task<IResult> ReleaseAsync(
         [FromRoute(Name = "link_id")] string linkId,
         QuarantineDecisionRequest request,
-        ClaimsPrincipal user,
+        HttpContext http,
         AbuseLinkLocator locator,
         LinkQuarantineService quarantine,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(locator);
         ArgumentNullException.ThrowIfNull(quarantine);
 
@@ -117,7 +118,7 @@ public static class QuarantineLink
         await quarantine.ReleaseAsync(
             link,
             request.Reason.Trim(),
-            RequestActor.FromPrincipal(user),
+            RequestActor.Of(http.RequireKyberwareCaller()),
             cancellationToken);
 
         return TypedResults.NoContent();
