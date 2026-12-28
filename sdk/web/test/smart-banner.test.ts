@@ -41,7 +41,7 @@ describe('smart banner (WCAG 2.2 AA)', () => {
   }
 
   beforeEach(() => {
-    store = createMemoryStore('t');
+    store = createMemoryStore();
     document.body.innerHTML = '';
   });
 

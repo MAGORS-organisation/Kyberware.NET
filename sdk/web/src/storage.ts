@@ -37,22 +37,23 @@ function pick(kind: 'localStorage' | 'sessionStorage'): WebStorageLike | null {
   }
 }
 
-function memoryStore(namespace: string): KeyValueStore {
+/** A store that lives only for this page view. */
+export function createMemoryStore(): KeyValueStore {
   const map = new Map<string, string>();
   return {
-    get: (key) => map.get(`${namespace}.${key}`) ?? null,
+    get: (key) => map.get(key) ?? null,
     set: (key, value) => {
-      map.set(`${namespace}.${key}`, value);
+      map.set(key, value);
     },
     remove: (key) => {
-      map.delete(`${namespace}.${key}`);
+      map.delete(key);
     },
   };
 }
 
 function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
   const fullKey = (key: string): string => `${namespace}.${key}`;
-  const fallback = memoryStore(namespace);
+  const fallback = createMemoryStore();
   return {
     get: (key) => {
       try {
@@ -96,12 +97,7 @@ function wrap(backing: WebStorageLike, namespace: string): KeyValueStore {
  */
 export function createStore(kind: 'localStorage' | 'sessionStorage', namespace: string): KeyValueStore {
   const backing = pick(kind);
-  return backing === null ? memoryStore(namespace) : wrap(backing, namespace);
-}
-
-/** Exported for tests and for hosts that need an explicit non-persistent store. */
-export function createMemoryStore(namespace = 'kyberware'): KeyValueStore {
-  return memoryStore(namespace);
+  return backing === null ? createMemoryStore() : wrap(backing, namespace);
 }
 
 /** Read and JSON-parse a key, returning `null` for missing or corrupt values. */

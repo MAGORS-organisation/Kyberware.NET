@@ -13,7 +13,7 @@ interface Sent {
 }
 
 function harness(
-  store: KeyValueStore = createMemoryStore('t'),
+  store: KeyValueStore = createMemoryStore(),
   responder: (call: Sent, index: number) => Promise<void> = () => Promise.resolve(),
   extra: Partial<Parameters<typeof createQueue>[0]> = {},
 ) {
@@ -211,7 +211,7 @@ describe('offline event queue', () => {
   });
 
   it('restores a persisted queue on the next load and flushes it', async () => {
-    const store = createMemoryStore('t');
+    const store = createMemoryStore();
     const first = harness(store);
     first.queue.enqueue({ type: 'conversion', name: 'purchase', value: 24.9, currency: 'EUR' });
     first.queue.destroy();
@@ -224,7 +224,7 @@ describe('offline event queue', () => {
   });
 
   it('prunes events the server would reject as stale (30 days) and garbage', () => {
-    const store = createMemoryStore('t');
+    const store = createMemoryStore();
     store.set(
       QUEUE_KEY,
       JSON.stringify([
