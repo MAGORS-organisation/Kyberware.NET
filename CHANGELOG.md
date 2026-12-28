@@ -1045,8 +1045,9 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Development stack (`deploy/setup-dev.sh`, `deploy/docker-compose.dev.yml`):**
   - The images that Docker builds from the source had the name of the last release, for example
     `ghcr.io/magors-organisation/kyberware-edge:1.0.0-a3`. When the same computer got an installation of this release later,
-    Docker used these images and did not say so. Now their names are `kyberware-edge:dev` and `kyberware-control:dev`, if you
-    do not set `KYBERWARE_EDGE_IMAGE` and `KYBERWARE_CONTROL_IMAGE`. If an older version of the stack ran on a computer, run
+    Docker used these images and did not say so. Now their names are `kyberware-edge:dev` and `kyberware-control:dev`.
+    `KYBERWARE_VERSION` does not select the images of this stack anymore. To start it with other images, set
+    `KYBERWARE_EDGE_IMAGE` and `KYBERWARE_CONTROL_IMAGE`. If an older version of the stack ran on a computer, run
     `docker compose pull` before you install a release there.
   - After a clone on Linux or macOS, `./setup-dev.sh` ended with `Permission denied`. Now it starts.
 - **Documentation (`README.md`), upgrade with Docker Compose:** the procedure now moves your changes from
