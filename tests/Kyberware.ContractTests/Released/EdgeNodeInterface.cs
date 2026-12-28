@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Kyberware.ContractTests.Released;
 
@@ -171,7 +172,7 @@ internal static partial class EdgeNodeInterface
     {
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
-            builder.UseContentRoot(AppContext.BaseDirectory);
+            builder.UseContentRoot(RepositoryLayout.FolderOf<EdgeOptions>()).UseEnvironment(Environments.Production);
             builder.UseSetting("ConnectionStrings:Postgres", ControlApiFactory.Settings["ConnectionStrings:Postgres"]);
             builder.UseSetting("Kyberware:Crypto:MasterSecret", ControlApiFactory.Settings["Kyberware:Crypto:MasterSecret"]);
             builder.UseSetting("Logging:LogLevel:Default", "Error");

@@ -6,6 +6,7 @@ using Kyberware.Persistence.Fast.Configuration;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Hosting;
 
 namespace Kyberware.ContractTests.Released;
 
@@ -155,7 +156,7 @@ public sealed partial class ShippedNamesTests
         where TService : class =>
         shipped.WithWebHostBuilder(host =>
         {
-            _ = host.UseContentRoot(AppContext.BaseDirectory);
+            _ = host.UseContentRoot(RepositoryLayout.FolderOf<TService>()).UseEnvironment(Environments.Production);
 
             foreach ((string name, string? text) in ControlApiFactory.Settings)
             {

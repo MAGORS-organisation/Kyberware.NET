@@ -220,17 +220,17 @@ public sealed class SettingRulesTests
             Merge(Quiet, SettingsInterface.Necessary[service].ToDictionary(key => key, key => ControlApiFactory.Settings[key], StringComparer.Ordinal)),
             settings);
 
-        return service == Edge ? RefusalOf<EdgeOptions>("Kyberware.Edge", all) : RefusalOf<KyberwareControlOptions>("Kyberware.Control", all);
+        return service == Edge ? RefusalOf<EdgeOptions>(all) : RefusalOf<KyberwareControlOptions>(all);
     }
 
-    private static string? RefusalOf<TService>(string project, Dictionary<string, string?> settings)
+    private static string? RefusalOf<TService>(Dictionary<string, string?> settings)
         where TService : class
     {
         using WebApplicationFactory<TService> shipped = new();
         using WebApplicationFactory<TService> service = shipped.WithWebHostBuilder(host =>
         {
             // Its own appsettings.json, and not the one for a developer.
-            _ = host.UseContentRoot(Path.Combine(RepositoryLayout.Root, "src", project)).UseEnvironment(Environments.Production);
+            _ = host.UseContentRoot(RepositoryLayout.FolderOf<TService>()).UseEnvironment(Environments.Production);
 
             foreach ((string key, string? value) in settings.Where(setting => setting.Value is not null))
             {
