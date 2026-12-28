@@ -18,6 +18,7 @@ import net.kyberware.sdk.Kyberware
 import net.kyberware.sdk.KyberwareConsent
 import net.kyberware.sdk.KyberwareEvent
 import net.kyberware.sdk.KyberwareException
+import net.kyberware.sdk.MatchType
 import net.kyberware.sdk.SafeDeepLink
 import net.kyberware.sdk.kyberwareConfig
 import java.io.File
@@ -34,8 +35,8 @@ import java.io.IOException
  *   can craft `https://link.example.sk/anything?x=y`, and it will reach `onCreate` or
  *   `onNewIntent` here. The activity never routes on the raw `intent.data`; it routes on the
  *   [SafeDeepLink] the allowlist returns, or not at all (MASTG-TEST-0028).
- * - The same discipline applies to the `deeplink_path` the engine returns: it was typed by an
- *   operator in the console, so it goes through [DeepLinkAllowlist.parsePath] first.
+ * - The same discipline applies to the `deeplink_path` the engine returns: a person typed it, for
+ *   example into the CLI client, so it goes through [DeepLinkAllowlist.parsePath] first.
  * - "Dirty Stream" (Microsoft, 2024): an exported activity that receives a `content://` URI in an
  *   `ACTION_VIEW` or `ACTION_SEND` intent and copies the stream to a path taken from the
  *   provider's reported file name lets a malicious application overwrite files in the app's own
@@ -84,7 +85,9 @@ class MainActivity : ComponentActivity() {
                 val isStored = Kyberware.shared.cachedLink?.matched == true
                 val link = Kyberware.resolve()
                 // Only a deterministic match may drive navigation; a probabilistic one is a hint at most.
-                showDeferred(link, navigate = link.isDeterministic && isFirstMatch() && !isStored)
+                // With a direct open, showOpen has opened the screen of this link already.
+                val isDeferred = link.isDeterministic && link.matchType != MatchType.DIRECT_OPEN
+                showDeferred(link, navigate = isDeferred && isFirstMatch() && !isStored)
             } catch (e: KyberwareException) {
                 deferredView.text = getString(R.string.status_resolve_failed, "${e.javaClass.simpleName}: ${e.message}")
             }
@@ -174,7 +177,12 @@ class MainActivity : ComponentActivity() {
         openView = TextView(this).apply { setTextIsSelectable(true) }
         val grant = Button(this).apply {
             text = "Grant consent"
-            setOnClickListener { Kyberware.setConsent(KyberwareConsent.granted()) }
+            setOnClickListener {
+                Kyberware.setConsent(KyberwareConsent.granted())
+                // An answer from before the consent has no match. Without this call, a deferred deep link opens only at the
+                // next start.
+                resolve()
+            }
         }
         val deny = Button(this).apply {
             text = "Deny consent"

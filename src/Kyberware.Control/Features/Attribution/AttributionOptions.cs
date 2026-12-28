@@ -164,9 +164,8 @@ public sealed class ClaimCodeOptions
 /// Rate limits of the SDK endpoints, bound from <c>Kyberware:RateLimits</c>.
 /// </summary>
 /// <remarks>
-/// The resolve limit looks brutally low until you
-/// notice that a correct SDK calls it once in the lifetime of an installation; five per hour is
-/// already four retries of headroom.
+/// The resolve limit looks low, but an SDK keeps the answer and asks again only with new evidence. The Web SDK needs the
+/// most: one request for each tab, and one for each short link that the visitor then opens in this tab.
 /// </remarks>
 public sealed class AttributionRateLimitOptions
 {
@@ -280,7 +279,7 @@ public sealed class AttributionRateLimitOptions
     /// The per-installation limit is keyed on <c>install_id</c>, which the caller chooses: a client
     /// that sends a fresh one with every call is not bounded by it at all, and each call writes an
     /// installation row. This is the bound on that client. It is sized for carrier-grade NAT, where
-    /// one <c>/24</c> carries many real devices, and a correct SDK calls resolve once per installation,
+    /// one <c>/24</c> carries many real devices, and an SDK keeps the answer of a resolve,
     /// so six hundred a minute from one network is a launch-day peak rather than a normal one.
     /// </remarks>
     [Range(0, 1_000_000)]

@@ -20,7 +20,10 @@ The SDK never asks the user. Both consents are `false` until you give the decisi
 
 - **With `setConsent()`:** the SDK stores the decision. After a restart, it is in force again, and it wins over the
   configuration.
-- **In the configuration:** the SDK does not store the decision, so give it at each start.
+- **In the configuration:** the SDK does not store the decision, so give it at each start. The iOS SDK does not send a
+  refusal from the configuration to the control plane, because this refusal looks like the default. The Android SDK sends
+  it only with a time (`timestampMillis`). Thus give a refusal of the user to `setConsent()`. For the control plane, a
+  missing decision is the same as a refusal.
 
 If the SDK cannot store a withdrawal, for example because the storage of the device is full, it deletes the stored
 decision. The next start then uses the configuration. Thus set a consent in the configuration only when the user gave
@@ -38,7 +41,7 @@ After a withdrawal, the SDK works as for a user that never agreed.
 2. **No evidence without the consent:** the SDK sends no install referrer, claim code, login key, device signals, or
    login hint.
 3. **Withdrawal:** the SDK deletes the stored match and the install referrer before `setConsent()` returns. The Web SDK
-   also deletes the installation ID and each stored answer.
+   also deletes the installation ID, and each stored answer with its click identifiers.
 4. **Change during a request:** the user can give or withdraw the consent while `resolve()` waits for the control plane.
    `resolve()` then answers without a match, and the SDK does not store the answer. Call it again after the user agrees.
 5. **Start without the consent:** the SDK also deletes the data of rule 3 at its start. Thus the rules also apply when
@@ -76,9 +79,9 @@ event, the SDK does not send it later. In these cases, the SDK can send it a sec
 | Installation ID | It exists only with the attribution consent. A withdrawal deletes it, and the next consent makes a new one. | The SDK creates it at its first start, also after a refusal. A withdrawal does not change it. |
 | Events with the analytics consent alone | They have a temporary installation ID that the SDK does not store. If the visitor gives the attribution consent on the same page, this ID becomes the installation ID. | They have the installation ID. |
 | Match after a withdrawal and a new consent | The page has a new installation ID, and a click counts for one installation only. Thus `resolve()` does not give the match of this click again. | `resolve()` gives the same match one more time. |
-| `resolve()` without the attribution consent | It sends no request. | It sends the installation ID, the platform, the versions of the app and of the system, and the decision. Usually it does this at most once in 30 days. Before the first decision, the iOS SDK sends a refusal with the current time, and the Android SDK sends no decision. |
+| `resolve()` without the attribution consent | It sends no request. | It sends the installation ID, the platform, the versions of the app and of the system, and the decision, if `setConsent()` recorded it or if it gives the analytics consent. Usually it does this at most once in 30 days. |
 | `link_open` | Rule 7 applies to it. | Rule 7 does not apply to it, because it measures your own short link and not the user. The SDK also sends it without the analytics consent. It has the installation ID. |
-| Links of other domains | The SDK reports no link itself. | Without `linkHosts` in the configuration, the Android SDK reports each `http(s)` link that opens the app, and the iOS SDK reports none. Set `linkHosts` to your custom domain in both. |
+| Links of other domains | The SDK reports no link itself. | The SDK reports only an `https` link on one of the `linkHosts` in the configuration. Without `linkHosts`, it reports no link. Write only your custom domain there, because the SDK sends these reports without a consent. |
 | Several pages or processes | Before each use, the SDK reads the decision that `setConsent()` stored. Thus an open tab uses the decision of a different page from its next call on. With this call, it also deletes its own copy of the answer of `resolve()`. This is also true for a page from the back/forward cache of the browser. | Each process has its own copy of the decision, and it does not see a withdrawal in a different process. |
 | What you must do for this | Use `setConsent()`. If you give the decision only in the configuration, load the page again when the event `pageshow` has `persisted: true`. | Start the Android SDK only in the main process. Give an app extension its own `storageNamespace`, and pass each decision to the app and to the extension. |
 | Deletion of all data | Withdraw both consents. The decision stays, and the note that the visitor closed the smart banner. They have no identifier. | Call `Kyberware.deleteLocalData()`. It stops the SDK, and it deletes the installation ID, the decision, and all other data of the SDK on the device. |
@@ -147,6 +150,7 @@ From `1.0.0-b1` on, `POST /v1/resolve` gives a stored match only to a request wi
 of `1.0.0-a1` to `1.0.0-a3` also gets no match from the control plane after a withdrawal. But the match can still be on
 the device. Only an update of the SDK in the app deletes it:
 
-- **Android SDK of `1.0.0-a1` to `1.0.0-a3`:** it keeps the match after each withdrawal.
+- **Android SDK of `1.0.0-a1` to `1.0.0-a3`:** it keeps the match after each withdrawal. Without `linkHosts` in the
+  configuration, it also reports each `http(s)` link that opens the app, also of other domains and without a consent.
 - **iOS SDK of `1.0.0-a1` to `1.0.0-a3`:** it keeps the match when the app gives the decision only in the configuration.
   It deletes the match when the app gives the withdrawal to `setConsent(_:)` or `updateConsent(_:)`.

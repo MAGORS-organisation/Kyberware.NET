@@ -9,20 +9,20 @@ namespace Kyberware.Cli.Commands.Webhooks;
 /// </summary>
 internal static class WebhookArgument
 {
-    /// <summary>The help text of the <c>&lt;webhook&gt;</c> argument.</summary>
-    public const string Description = "The webhook: its id, the last 8 characters of its id, or its URL.";
+    /// <summary>What names a webhook.</summary>
+    private const string Names = ": its id, the last 8 characters of its id, its URL, or the host of its URL.";
 
     /// <summary>Creates the <c>&lt;webhook&gt;</c> argument.</summary>
     /// <returns>The argument; exactly one value.</returns>
     public static Argument<string> Create() =>
         new("webhook")
         {
-            Description = Description,
+            Description = "The webhook" + Names,
             Arity = ArgumentArity.ExactlyOne,
         };
 
     /// <summary>Creates the <c>--webhook &lt;webhook&gt;</c> option.</summary>
-    /// <param name="description">The help text of the option in its command.</param>
+    /// <param name="description">What the option does in its command, up to the words "this webhook".</param>
     /// <returns>The option; exactly one value when given.</returns>
     public static Option<string?> CreateOption(string description)
     {
@@ -30,7 +30,7 @@ internal static class WebhookArgument
 
         return new Option<string?>("--webhook")
         {
-            Description = description,
+            Description = description + Names,
             HelpName = "webhook",
             Arity = ArgumentArity.ExactlyOne,
         };

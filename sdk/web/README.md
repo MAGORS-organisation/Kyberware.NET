@@ -165,7 +165,8 @@ the short link leads to the app store.
 - Without a bundler, you can use an attribute of the first script in place of step 2:
   `data-banner='{"appName":"Example","openUrl":"https://go.example.com/aB3xK9pQ"}'`.
 - The smart banner is only for iOS and Android. After the visitor closes it, it does not open again for 7 days. The type
-  `SmartBannerOptions` has options for this, and for the texts and the colors.
+  `SmartBannerOptions` has options for this, and for the texts and the colors. A screen reader speaks your own texts in
+  the language of the page, so set `lang` of `<html>`.
 - `iconUrl` must start with `https://` or `data:image/`. The browser loads the icon also without a consent.
 - If the visitor gave both consents on your page, add `?dl_consent=all` to `openUrl`. The interstitial, the page before
   the app store, then does not ask for the consent again.
@@ -195,10 +196,7 @@ from it.
 
    export async function findShortLink(): Promise<void> {
      try {
-       let answer = await kyberware.resolve();
-       if (!answer.matched && location.search.includes('dl_cid=')) {
-         answer = await kyberware.resolve({ force: true });
-       }
+       const answer = await kyberware.resolve();
        if (isDeterministic(answer)) {
          // Use answer.link?.deeplinkPath, answer.link?.campaign, and answer.params (the UTM parameters).
        }
@@ -217,8 +215,10 @@ from it.
 The answer can take up to two seconds. The edge node stores a click only after the redirect, and the control plane waits
 for it.
 
-The SDK keeps each answer for the tab, also an answer without a match. A new `dl_cid` in the address does not change
-this. Thus the function asks the control plane again with `force: true`.
+The SDK keeps each answer for the tab, also an answer without a match. A new `dl_cid` in the address causes a new
+request, if the stored answer has no deterministic match. After an answer, the SDK does not ask again for this click,
+also when the visitor loads the page again. After an error, the next call asks again, also on a page without `dl_cid`.
+Two equal calls at the same time share one request.
 
 The control plane keeps the first match of an installation. Thus `resolve()` gives this match again at each later visit,
 also after a click on a different short link.
@@ -335,7 +335,7 @@ names.
 |---|---|---|
 | `kyberware.consent` | `localStorage` | After `setConsent()`: the decision, its time, and how often each consent changed |
 | `kyberware.install_id` | `localStorage` | With the attribution consent: a random installation ID |
-| `kyberware.resolve` | `sessionStorage` | With the attribution consent: the last answer of `resolve()` |
+| `kyberware.resolve` | `sessionStorage` | With the attribution consent: the last answer of `resolve()`, and the click identifiers (`dl_cid`) for which the SDK asked in this tab |
 | `kyberware.queue` | `localStorage` | With the analytics consent: the events, until the SDK sends them |
 | `kyberware.banner.dismissed_until` | `localStorage` | After the visitor closes the smart banner |
 

@@ -204,17 +204,33 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   that are not in its cache do not answer.
 
 - **Alerts:** check the ones that use the metrics `kyberware_resolve_duration` or `aspnetcore.rate_limiting`. Their
-  values change (see "exact rate limits" in the section Changed). For revoked keys, the control plane has the
-  new log events 5904 and 5905 (see the section Fixed).
+  values change (see "exact rate limits" in the section Changed). The label `actor` of
+  `kyberware_abuse_quarantines_total` changes too (see "actor in the audit log" in the section Fixed). For revoked keys,
+  the control plane has the new log events 5904 and 5905 (see the section Fixed).
 
 <!-- bootstrap -->
 
 - **SDKs:** update the SDKs in your apps and on your website. The ones of `1.0.0-a1` to `1.0.0-a3` continue to work with
   this version, but only the new ones apply all [consent rules](docs/sdk-consent.md) on the device. The sections Changed
   and Fixed have the details.
+- **Android apps that do not set `linkHosts`:** do these steps when you update the SDK. `handleIntent()` of the new SDK
+  returns only an `https` link on one of the `linkHosts`. Without them, it returns `null`, and the log has a warning.
+  1. Call `linkHosts()` in the configuration with the hosts of your short links, for example `go.example.com`. Without this
+     call, your app opens no screen from a short link, and the SDK does not report the link.
+  2. If your app also opens screens from other links, for example of your website, read `intent.data` for them, and check it
+     with a `DeepLinkAllowlist`. Do not add their hosts to `linkHosts`, because the SDK reports each link on these hosts
+     without a consent.
+- **Android apps that set `linkHosts`:** each entry must be a host name, without `https://`, a port, or a path. With a wrong
+  entry, `build()` of the new SDK throws a `KyberwareException.Configuration`, and your app can end at its start.
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
+- **Privacy details of an iOS app:** the privacy report of Xcode now has the type User ID for the SDK. It also says that User
+  ID, Device ID, and Product Interaction are linked to the user. Compare the privacy details of your app in App Store
+  Connect with this report. If your app gives no login key to the SDK, the SDK collects no User ID.
+- **Apps with deferred deep links:** call `resolve()` again when the user gives the attribution consent. Without this call, a
+  deferred deep link opens only at the next start. Do not open a screen for a match with the type `direct_open`: your app
+  opened this screen already, when the user opened the short link. The sample apps now do both.
 - **Apps that act on a match:** when the user withdraws the attribution consent and agrees again, `resolve()` gives the
   same match one more time, now also in the Android SDK. If your app must not act two times on one match, keep a note of
   your own. Also keep the check of `cachedLink` (Android) or `deferredLink` (iOS) before `resolve()`. A match from an
@@ -226,6 +242,12 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
   `storageNamespace` of its own. See [Start the SDK](sdk/ios/README.md#start-the-sdk).
+- **Times in the Web SDK:** if your page gives a `ts` to `track()`, `setConsent()`, or `createKyberware()`, write `Z` or an
+  offset before you update the SDK. A time without them is UTC now. Before, it was in the time zone of the browser. East
+  of UTC, for example in Europe, the local time of a new event is then in the future. The control plane refuses an event
+  that is more than 5 minutes in the future. So this event is lost, and the SDK does not report an error.
+- **Privacy notice of your website:** if it names the data that the Web SDK stores in the browser, correct it. The section
+  Changed has the new data ("Web SDK").
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
@@ -467,7 +489,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 
 - **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
   SDKs. Before, such a time in a body was in the time zone of the control plane. The containers have the time zone UTC.
-  So nothing changes if you do not set `TZ`.
+  So nothing changes in the control plane if you do not set `TZ`. The Web SDK now also reads the `ts` of an event and of a
+  consent as UTC. Before, it used the time zone of the browser, and sent this different time to the control plane.
 
 - **Management API, `PATCH`:** each resource has the same rule. An absent member does not change. `null` clears the
   member. Another value replaces it, also a full list or object. The OpenAPI document says which members permit `null`.
@@ -543,6 +566,8 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - `target_url` in `links.ndjson` is `null` when only the routing rules have a target. Before, it was an empty text.
     `link_id` and `window_seconds` in `attributions.ndjson` are `null` without a value. Before, they were absent.
   - A UTM parameter without a value is not in the archive, and `apps.ndjson` has no `min_app_version`.
+  - `actor_id` in `audit_log.ndjson` is `null` for a quarantine, its end, and a decision about an abuse report. The instance
+    operator makes these decisions, and a tenant does not know the keys and the persons of the operator.
 - **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
   Before, it had the current time. The SDKs need no change.
 - **CLI client (`kyberware`), `apps add` and `apps edit`:** with a domain ID that the workspace does not have, the
@@ -659,13 +684,25 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   the SDK does not store the answer. This is also true when the user agrees again in the meantime. Before, the app or
   the page still got the match. In the Android SDK and the iOS SDK, the same is true when the user gives the consent
   while `resolve()` runs. Call `resolve()` again after the user agrees.
+- **Android SDK, `linkHosts`:** the SDK reports only an `https` link on one of these hosts, and `handleIntent()` returns only
+  such a link. With an empty set, the default, it reports and returns no link, and the log has a warning. The iOS SDK already
+  reported only such links. Its `handle(url:)` returns each URL.
+  - Before, the SDK without `linkHosts` sent the installation ID and the address of each `http` and `https` link, without its
+    query, to your control plane. It also did this for the links of other hosts, and after a refusal of each consent. The
+    control plane did not store the addresses of other hosts.
+  - If the old SDK could not send such a report, for example without a network, the new SDK still sends it at its first
+    start.
+  - An entry that is not a host name is an error now, for example `https://go.example.com` or `go.example.com:443`. Before,
+    it matched no link, and the log did not say so. An entry that starts with `*.` now matches one level of subdomain. The
+    iOS SDK already had both rules.
 - **Android SDK:** before `Kyberware.initialize()` and after `Kyberware.deleteLocalData()`, the SDK does not run.
   `Kyberware.track()` and `Kyberware.flush()` then do nothing, and a callback of `resolve()` or `resolveLink()` gets the
   exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first
   `initialize()` of a process. After `deleteLocalData()`, it returns a link of your `linkHosts` but does not report it.
   Before, these calls threw this exception, and could end the app. The other calls still throw it.
-- **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The SDK does not
-  write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
+- **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The entry
+  `kyberware.resolve` now also has the click identifiers (`dl_cid`) for which `resolve()` asked in this tab. The SDK does
+  not write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
   entries, correct it.
 
 <!-- sdk-packages -->
@@ -702,8 +739,6 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - **Login hints of the Web SDK:** a click counts for one installation only, and a browser is an installation too. If
     your page also calls `resolve()`, your app gets no match for the click in `dl_cid`. Then give the address of the
     short link to `recordLoginHint()` in `url`. The old guide did not say it.
-  - **Option `linkHosts` of the Android SDK:** without it, the SDK reports each `http(s)` link that opens the app, also
-    of other domains and without a consent. Set it to your custom domain. The old guide did not say it.
 
 ### Deprecated
 
@@ -793,10 +828,26 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   `unknown`.
 - **CLI client (`kyberware`), `links import`:** a row with only half of an emoji in a text ended the command with an
   error of .NET and without a report. Now only this row is `invalid`.
+- **CLI client (`kyberware`), full disk:** when a command could not write its result to a file, it ended with an error of
+  .NET. An example is `kyberware links list --json > links.json` on a full disk. Now a message gives the reason, and the exit
+  code is `1`. The file is then not complete. A change that the command made before stays.
+  - `links import` ended after its first batch of rows and wrote no report. Now it sends all rows and writes the report. The
+    exit code is `1` here too.
+  - A message that the command cannot write to standard error, for example with `--verbose 2> log.txt`, does not stop the
+    command anymore. It does not change the exit code.
 - **CLI client (`kyberware`), end of a command** (#69): a command could hang after its output. This was possible when the
   server offered HTTP/3, as Caddy does, and a network interface came or went at this moment, for example because Docker
   started a container. The CLI client does not use HTTP/3 anymore. If a script of yours uses an older CLI client, set
   `DOTNET_SYSTEM_NET_HTTP_SOCKETSHTTPHANDLER_HTTP3SUPPORT=false` for it.
+- **CLI client (`kyberware`), help texts:** some texts were not complete or not true.
+  - `webhooks test`, `webhooks remove`, and the option `--webhook` say that you can also write the host of the URL. A host
+    without a dot, for example `n8n` or `localhost`, now works too. Before, the CLI client refused it.
+  - Only the `edit` commands say that an empty value removes the old one. `links create` and `links templates create` said
+    it too.
+  - `links qr --size` names its default (`512`), and says that a PNG can be smaller.
+  - `watch --stop-after` names its limits, 10 seconds and 30 days. `watch --country` and `watch --platform` say which numbers
+    they change.
+  - `apps remove` says that the attributions of the app go too.
 - **Database:** the list of the abuse reports of one tenant has an index of its own. Before, it read the reports of
   all tenants. The migration makes this index in less than one second.
 
@@ -877,6 +928,16 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
 - **Management API, abuse reports:** `resolved_at` is the time at which the report was closed, so only a report that is
   `rejected` or `resolved` has it. Before, each decision wrote a time, also `triaged` and `confirmed`. This is also true for
   the archive of a tenant.
+- **Control plane (`kyberware-control`), actor in the audit log:** the entries of some changes had no `actor_id` when an API
+  key made the change. These changes are a new or removed webhook, the decision about an abuse report, and the start or the
+  end of a quarantine. Now each entry has the identifier of the key. A stored entry does not change. The archive of a
+  tenant does not have the identifiers of the instance operator (see "archive of a tenant" in the section Changed).
+  - The metric `kyberware_abuse_quarantines_total` counted such a quarantine with the label `actor="system"`. Now the label
+    is `operator`. The value `system` is only for a quarantine that the control plane starts itself.
+  - **Single sign-on:** the control plane takes the first of the claims `sub` and `oid` that is a UUID. Before, it read `oid`
+    only in a token without `sub`. In a token of Microsoft Entra ID, `sub` is not a UUID, so no entry had an `actor_id` for
+    a person. The same was true for `changed_by` of a version of a short link. Each of these persons now also has a request
+    limit of their own. Before, all of them in one tenant shared one limit.
 - **Control plane (`kyberware-control`), check of the settings:** the control plane now checks the ranges of
   `Kyberware:Persistence`, and `TenantClaim` and `RoleClaim` of `Kyberware:Identity:Oidc`, at its start, as it does with the
   other settings. Before, it started with a value such as `Kyberware:Persistence:MaxPoolSize` = `0`, and then each request
@@ -980,6 +1041,15 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   referrer. Before, it kept both, and `resolve()` continued to give the match.
 - **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on
   the device again.
+- **iOS SDK:** when your app gave no decision, neither to `setConsent(_:)` nor in the configuration, `resolve()` sent a
+  refusal with the time of the start. Now it sends no decision then, as the Android SDK does. The answer of the control
+  plane is the same. The SDK also does not send a refusal that is only in the configuration, because it looks like the
+  default. It still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
+- **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** it did not name the login key that your app can give to
+  `resolve(loginKey:)`. In the consent mode `full`, the control plane keeps a hash of this key until you erase the
+  installation. Thus Apple counts it as collected data, and the manifest now has the type User ID. The control plane
+  stores this hash with the installation ID, and the events have this ID too. Thus User ID, Device ID, and Product
+  Interaction are now linked to the user in the manifest.
 - **Android SDK and iOS SDK:**
   - When the user gave the attribution consent while the first `resolve()` was running, the answer without a match
     stayed for 30 days, and the install was not matched.
@@ -1012,6 +1082,14 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   - Some events could stay in the browser after the visitor withdrew the analytics consent, and the SDK sent them when
     the visitor agreed again. These were the events of an earlier page, and the events of a request that failed while
     the page was hidden. The SDK now deletes them.
+  - When `resolve()` got no match, the SDK kept this answer until the visitor closed the tab. If the visitor then opened a
+    short link in the same tab, the page did not get the match. Now a new click identifier (`dl_cid`) in the address of
+    the page causes a new request. After an answer, the SDK does not ask again for this click. After an error, the next
+    call asks again, also on a page without this click. An answer with a deterministic match stays. If your page calls
+    `resolve({ force: true })` for this reason, remove this call: by default, one installation can ask only 5 times in one
+    hour.
+  - Two calls of `resolve()` at the same time sent two requests, for example `autoResolve` and a call of your page. Now
+    they share one request and its answer, if they have the same claim code, login key, and referrer.
   - When the storage of the browser was full, the SDK could forget a withdrawal at the next page load.
   - An open tab, and a page that the browser showed again from its back/forward cache, continued with the old decision.
     They now use the decision that a different page stored.
@@ -1021,6 +1099,16 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     page called `destroy()` before.
   - The SDK could send an event two times when the visitor went back to a page, and the next page had sent this event
     already.
+  - The smart banner also marked your own texts as English, so a screen reader spoke them with English sounds. Now your
+    own texts have the language of the page (`lang` of `<html>`). Set this attribute if your page does not have it. The
+    built-in texts stay English.
+- **Control plane (`kyberware-control`), `POST /v1/resolve`:** the OpenAPI document (`expires_in`) and the `detail` of
+  HTTP `429` said that an SDK asks only one time. Now they say that it asks again with new evidence, for example a claim
+  code.
+- **Sample apps of the Android SDK and the iOS SDK:** they now call `resolve()` again when the user gives the attribution
+  consent. Before, a deferred deep link opened only at the next start. They also open no screen for a match with the type
+  `direct_open`, because the app opened the screen of this link already. The answer to a claim code can have this type
+  too. If you copied this code into your app, make the same two changes.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 - **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own
@@ -1036,6 +1124,14 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   control plane signed each webhook with one key and published another one, so no receiver could check the `v2`
   signature. Now the control plane and the edge node do not start with such a key, and the log names it.
 
+- **Development stack (`deploy/setup-dev.sh`, `deploy/docker-compose.dev.yml`):**
+  - The images that Docker builds from the source had the name of the last release, for example
+    `ghcr.io/magors-organisation/kyberware-edge:1.0.0-a3`. When the same computer got an installation of this release later,
+    Docker used these images and did not say so. Now their names are `kyberware-edge:dev` and `kyberware-control:dev`.
+    `KYBERWARE_VERSION` does not select the images of this stack anymore. To start it with other images, set
+    `KYBERWARE_EDGE_IMAGE` and `KYBERWARE_CONTROL_IMAGE`. If an older version of the stack ran on a computer, run
+    `docker compose pull` before you install a release there.
+  - After a clone on Linux or macOS, `./setup-dev.sh` ended with `Permission denied`. Now it starts.
 - **Documentation (`README.md`), upgrade with Docker Compose:** the procedure now moves your changes from
   `docker-compose.yml` to `docker-compose.override.yml` first, and then makes the backup. Before, the
   backup was the first step, and it did not have these changes. An installation that you restored from it

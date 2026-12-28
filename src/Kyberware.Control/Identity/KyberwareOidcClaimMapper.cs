@@ -65,9 +65,10 @@ public static class KyberwareOidcClaimMapper
             .OrderByDescending(KyberwareRoles.Rank)
             .FirstOrDefault();
 
-        Claim? subject = identity.FindFirst("sub")
-            ?? identity.FindFirst("oid")
-            ?? identity.FindFirst(ClaimTypes.NameIdentifier);
+        // In a token of Microsoft Entra ID, `sub` is not a UUID, and `oid` is the UUID of the person.
+        string? actor = new[] { "sub", "oid", ClaimTypes.NameIdentifier }
+            .Select(type => identity.FindFirst(type)?.Value)
+            .FirstOrDefault(static id => Guid.TryParse(id, CultureInfo.InvariantCulture, out _));
 
         // Internal claim types are ours to issue. Whatever the token brought under those names is
         // dropped before anything is mapped.
@@ -95,10 +96,10 @@ public static class KyberwareOidcClaimMapper
             identity.AddClaim(new Claim(KyberwareClaimTypes.Role, role.ToLowerInvariant()));
         }
 
-        // 3. Actor (sub / oid), recorded in the audit log when it is a UUID.
-        if (subject is not null && Guid.TryParse(subject.Value, CultureInfo.InvariantCulture, out Guid actor))
+        // 3. Actor, recorded in the audit log. A person without a UUID has only the actor type.
+        if (actor is not null)
         {
-            identity.AddClaim(new Claim(KyberwareClaimTypes.ActorId, actor.ToString()));
+            identity.AddClaim(new Claim(KyberwareClaimTypes.ActorId, actor));
         }
 
         // 4. Actor type.

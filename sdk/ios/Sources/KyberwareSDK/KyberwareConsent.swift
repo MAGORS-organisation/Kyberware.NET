@@ -13,6 +13,9 @@ import Foundation
 ///
 /// The SDK never infers consent. If you do not call ``Kyberware/setConsent(_:)``, the value from
 /// ``KyberwareConfig/consent`` is used, and its default is *denied*.
+///
+/// `resolve` sends the decision to the server. It sends a refusal only when your app gave it to
+/// ``Kyberware/setConsent(_:)``: the default in the configuration is not a decision of the user.
 public struct KyberwareConsent: Sendable, Hashable, Codable {
     /// The user agreed to measurement of in-app behaviour.
     public var analytics: Bool

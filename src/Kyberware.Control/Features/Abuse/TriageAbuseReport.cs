@@ -1,7 +1,7 @@
 using System.Globalization;
-using System.Security.Claims;
 
 using Kyberware.Control.Features.Shared;
+using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
 using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
@@ -30,6 +30,9 @@ namespace Kyberware.Control.Features.Abuse;
 /// </remarks>
 public static class TriageAbuseReport
 {
+    /// <summary>Audit action recorded when a report is decided.</summary>
+    public const string AuditAction = "abuse_report.decided";
+
     /// <summary>Log category of this use case.</summary>
     private const string LogCategory = "Kyberware.Control.Features.Abuse.TriageAbuseReport";
 
@@ -39,7 +42,7 @@ public static class TriageAbuseReport
     /// <summary>Records a decision on one report.</summary>
     /// <param name="reportId">The report.</param>
     /// <param name="request">The decision.</param>
-    /// <param name="user">The operator taking the decision.</param>
+    /// <param name="http">The request, for the operator taking the decision.</param>
     /// <param name="reports">Report storage.</param>
     /// <param name="locator">Used to find the tenant the report belongs to, for the audit entry.</param>
     /// <param name="audit">Audit trail.</param>
@@ -50,7 +53,7 @@ public static class TriageAbuseReport
     public static async Task<IResult> HandleAsync(
         [FromRoute(Name = "report_id")] Guid reportId,
         TriageDecisionRequest request,
-        ClaimsPrincipal user,
+        HttpContext http,
         AbuseRepository reports,
         AbuseLinkLocator locator,
         AuditLogWriter audit,
@@ -59,12 +62,14 @@ public static class TriageAbuseReport
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(reports);
         ArgumentNullException.ThrowIfNull(locator);
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(tenantContext);
         ArgumentNullException.ThrowIfNull(loggerFactory);
 
+        KyberwareCaller caller = http.RequireKyberwareCaller();
         ILogger logger = loggerFactory.CreateLogger(LogCategory);
 
         if (!AbuseReasonNames.TryNormalizeClosingStatus(request.Status, out string status))
@@ -117,8 +122,8 @@ public static class TriageAbuseReport
                     token => reports.ResolveReportAsync(reportId, status, trimmedNote, token),
                     done => done
                         ? AdministrativeAudit.Entry(
-                            RequestActor.FromPrincipal(user),
-                            "abuse_report.decided",
+                            caller,
+                            AuditAction,
                             "abuse_report",
                             reportId.ToString("D", CultureInfo.InvariantCulture),
                             new Dictionary<string, string>(StringComparer.Ordinal)

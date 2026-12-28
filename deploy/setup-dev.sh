@@ -24,7 +24,7 @@ for arg in "$@"; do
       echo "Usage: $0 [--check] [--build] [--up] [--aspire]"
       echo "  --check   Validate prerequisites and configuration only"
       echo "  --build   Build from source and start docker compose stack"
-      echo "  --up      Start docker compose stack without rebuilding"
+      echo "  --up      Start docker compose stack; build only an image that does not exist"
       echo "  --aspire  Launch local services via .NET Aspire AppHost"
       exit 0
       ;;

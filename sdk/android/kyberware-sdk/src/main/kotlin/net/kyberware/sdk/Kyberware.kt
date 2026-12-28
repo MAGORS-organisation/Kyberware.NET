@@ -45,7 +45,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * ```
  * // Application.onCreate
- * Kyberware.initialize(this, kyberwareConfig("https://links.example.sk", "kybsdk_…"))
+ * Kyberware.initialize(this, kyberwareConfig("https://links.example.sk", "kybsdk_…") {
+ *     linkHosts(setOf("links.example.sk"))
+ * })
  *
  * // First screen. Every later launch gets the stored answer back, so route on a match once.
  * lifecycleScope.launch {
@@ -74,9 +76,13 @@ public object Kyberware {
     @Volatile
     private var log = SdkLog(KyberwareLogLevel.WARN, AndroidKyberwareLogger)
 
-    /** The hosts of the App Links in the newest configuration. `null` before the first one of this process. */
+    /**
+     * For [handleIntent] while the SDK does not run: it knows the hosts of the newest configuration, and it reports nothing.
+     * `null` before the first configuration of this process.
+     */
     @Volatile
-    private var linkHosts: Set<String>? = null
+    internal var linkHandlerWithoutClient: AppLinkHandler? = null
+        private set
 
     private val hasWarned = AtomicBoolean()
 
@@ -113,7 +119,7 @@ public object Kyberware {
             val created = KyberwareClient.create(context.applicationContext, config)
             client = created
             log = created.log
-            linkHosts = config.linkHosts
+            linkHandlerWithoutClient = AppLinkHandler(enqueue = { false }, log = created.log, linkHosts = config.linkHosts)
             hasWarned.set(false)
             return created
         }
@@ -177,13 +183,9 @@ public object Kyberware {
      */
     @JvmStatic
     public fun handleIntent(intent: Intent?): AppLinkOpen? {
-        val running = clientOrWarning() ?: return linkHandlerWithoutClient()?.handle(intent)
+        val running = clientOrWarning() ?: return linkHandlerWithoutClient?.handle(intent)
         return running.handleIntent(intent)
     }
-
-    /** For [handleIntent] while the SDK does not run: the application takes each link that it gets for one of its own. */
-    internal fun linkHandlerWithoutClient(): AppLinkHandler? =
-        linkHosts?.let { hosts -> AppLinkHandler(enqueue = { false }, log = log, linkHosts = hosts) }
 
     /** See [KyberwareClient.resolveLink]. */
     public suspend fun resolveLink(open: AppLinkOpen): DeferredLink = shared.resolveLink(open)
@@ -508,11 +510,14 @@ public class KyberwareClient internal constructor(
      * in any case call `setIntent(intent)` in `onNewIntent` so the resumed activity carries the
      * new link. Each intent is reported once however often it is handed in.
      *
+     * The SDK reports and returns only an `https` link on one of the hosts in [KyberwareConfig.linkHosts]. If your app also
+     * opens other links, for example of your website, read `intent.data` for them, and check it with a [DeepLinkAllowlist].
+     *
      * The returned [AppLinkOpen.url] is untrusted input even though the operating system
      * delivered it: validate it with a [DeepLinkAllowlist] before navigating.
      *
      * @param intent the activity's intent, or `null`.
-     * @return the open, or `null` when the intent does not carry an `http(s)` link.
+     * @return the open, or `null` when the intent does not carry such a link.
      */
     public fun handleIntent(intent: Intent?): AppLinkOpen? = appLinkHandler.handle(intent)
 

@@ -218,6 +218,8 @@ Each route follows these conventions.
     `verification_log` of a domain, and the files with the installations, the attributions, and the audit log.
   - `install_row_id` in `attributions.ndjson` is the `id` of a line in `installs.ndjson`. In the API, `install_id` is the
     identifier that the SDK made, and `installs.ndjson` has it with this name.
+  - In `audit_log.ndjson`, `actor_id` is `null` for `link.quarantined`, `link.released`, and `abuse_report.decided`. The
+    instance operator makes these decisions, and the identifier of its key or its person is not data of the tenant.
 - No setting changes the limits of a list or of a report, because each client must know them.
 - The edge node reads `KYBERWARE_EDGE_SECRET` from the key `Kyberware:Crypto:MasterSecret`. Docker Compose and Helm set
   this key.

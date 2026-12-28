@@ -5,13 +5,14 @@ namespace Kyberware.Cli.Tests.Exports;
 
 public sealed class ExportWordsTests
 {
-    /// <summary>The phrases of the server's six omission sentences, the raw clicks left out.</summary>
+    /// <summary>The phrases of the server's seven omission sentences, the raw clicks left out.</summary>
     private static readonly string[] ServerPhrases =
     [
         "API key hashes",
         "SDK keys",
         "webhook signing secrets",
         "the account hashes of app users",
+        "the instance operator's ids in the audit log",
         "signing keys",
     ];
 

@@ -1,10 +1,15 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Abuse;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
+
+using Microsoft.Extensions.DependencyInjection;
 
 using StackExchange.Redis;
 
@@ -313,6 +318,43 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
 
         using HttpResponseMessage unknown = await fixture.Key.PostRawAsync(client, "/api/v1/admin/links/999999999999/quarantine", """{"reason": "x"}""", Ct);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    /// <summary>
+    /// A person can have no identifier, because not each identity provider has a UUID for its users. The decision is still the
+    /// one of an operator.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task TheMetricOfTheQuarantine_SaysWhetherAnOperatorDecided()
+    {
+        Fixture fixture = await SeedAsync("abuse-counted", asOperator: true);
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "counted", "https://example.com/", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string path = string.Create(CultureInfo.InvariantCulture, $"/api/v1/admin/links/{linkId}/quarantine");
+        List<string> counted = [];
+        using MeterListener listener = new();
+        listener.InstrumentPublished = (instrument, meters) =>
+        {
+            if (instrument.Meter.Name == AbuseMetrics.MeterName && instrument.Name == "kyberware.abuse.quarantines")
+            {
+                meters.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            counted.Add(string.Join(' ', tags.ToArray().Select(static tag => tag.Value))));
+        listener.Start();
+
+        using HttpResponseMessage quarantined = await fixture.Key.PostRawAsync(client, path, """{"reason": "Phishing."}""", Ct);
+        using HttpResponseMessage released = await fixture.Key.PostRawAsync(client, path + "/release", """{"reason": "Appeal upheld."}""", Ct);
+
+        await using AsyncServiceScope scope = fixture.Host.Services.CreateAsyncScope();
+        LinkQuarantineService quarantine = scope.ServiceProvider.GetRequiredService<LinkQuarantineService>();
+        LocatedLink? link = await scope.ServiceProvider.GetRequiredService<AbuseLinkLocator>().FindByIdAsync(linkId, Ct);
+        Assert.NotNull(link);
+        Assert.True(await quarantine.QuarantineAsync(link, "Phishing.", new RequestActor(KyberwareCaller.UserActor, null), Ct));
+        Assert.True(await quarantine.ReleaseAsync(link, "Appeal upheld.", RequestActor.System, Ct));
+
+        Assert.Equal(["quarantine operator", "release operator", "quarantine operator", "release system"], counted);
     }
 
     [RequiresDockerFact]

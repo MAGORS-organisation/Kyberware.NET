@@ -22,24 +22,22 @@ export function isSafeWebUrl(raw: string, allowInsecureHttp = false): boolean {
   return false;
 }
 
+/** The click identifier (`dl_cid`) in the query string of a page URL. */
+export function clickIdFromSearch(search: string): string | undefined {
+  const clickId = new URLSearchParams(search).get('dl_cid');
+  return clickId === null || clickId === '' ? undefined : clickId;
+}
+
 /**
  * Build the Install-Referrer-shaped referrer from the page URL: `dl_cid` plus `utm_*`,
  * percent-encoded like the Android referrer (`dl_cid%3D…%26utm_source%3D…`). Nothing else
  * from the query string is read, and nothing at all unless a `dl_cid` is present.
  */
 export function referrerFromSearch(search: string): string | undefined {
-  if (search === '' || search === '?') return undefined;
-  let params: URLSearchParams;
-  try {
-    params = new URLSearchParams(search);
-  } catch {
-    return undefined;
-  }
-  const clickId = params.get('dl_cid');
-  if (clickId === null || clickId === '') return undefined;
-  const picked = new URLSearchParams();
-  picked.set('dl_cid', clickId);
-  for (const [key, value] of params) {
+  const clickId = clickIdFromSearch(search);
+  if (clickId === undefined) return undefined;
+  const picked = new URLSearchParams({ dl_cid: clickId });
+  for (const [key, value] of new URLSearchParams(search)) {
     if (/^utm_[a-z0-9_]+$/i.test(key) && !picked.has(key)) picked.set(key, value);
   }
   return encodeURIComponent(picked.toString());

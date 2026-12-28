@@ -6,6 +6,7 @@ using Kyberware.Persistence.Fast.Configuration;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.Hosting;
 
 namespace Kyberware.ContractTests.Released;
 
@@ -89,6 +90,47 @@ public sealed partial class ShippedNamesTests
             select $"{file}: {name}");
     }
 
+    /// <summary>
+    /// The development stack builds its images. With the name of a release, Docker would take them for this release when the same
+    /// computer gets an installation.
+    /// </summary>
+    [Fact]
+    public void TheDevelopmentStack_GivesEachImageThatItBuildsANameOfItsOwn()
+    {
+        Assert.Equal(
+            [
+                "kyberware-edge KYBERWARE_EDGE_IMAGE kyberware-edge:dev",
+                "kyberware-control KYBERWARE_CONTROL_IMAGE kyberware-control:dev",
+                "migrate KYBERWARE_CONTROL_IMAGE kyberware-control:dev",
+            ],
+            Images("deploy/docker-compose.dev.yml").Select(image => $"{image.Service} {image.Variable} {image.Default}"));
+        Assert.Equal(
+            Images("deploy/docker-compose.yml").Select(image => (image.Service, image.Variable)),
+            Images("deploy/docker-compose.dev.yml").Select(image => (image.Service, image.Variable)));
+
+        static IEnumerable<(string Service, string Variable, string Default)> Images(string file) =>
+            from Match image in Image().Matches(RepositoryLayout.Read(file))
+            select (image.Groups["service"].Value, image.Groups["variable"].Value, image.Groups["default"].Value);
+    }
+
+    /// <summary>
+    /// The script tells the reader to run <c>./setup-dev.sh</c>. A file from Windows does not have the mode for this, so set it in
+    /// the index: <c>git update-index --chmod=+x</c>. The umask of a clone can remove the right of the group and of all others.
+    /// </summary>
+    [Fact]
+    public void TheSetupScript_CanStartDirectlyAfterAClone()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Skip("Windows has no mode of a file.");
+        }
+        else
+        {
+            UnixFileMode mode = File.GetUnixFileMode(Path.Combine(RepositoryLayout.Root, "deploy/setup-dev.sh"));
+            Assert.True(mode.HasFlag(UnixFileMode.UserExecute), mode.ToString());
+        }
+    }
+
     [Fact]
     public void AServiceWithAnOldName_DoesNotStart_AndNamesTheNewOne()
     {
@@ -155,7 +197,7 @@ public sealed partial class ShippedNamesTests
         where TService : class =>
         shipped.WithWebHostBuilder(host =>
         {
-            _ = host.UseContentRoot(AppContext.BaseDirectory);
+            _ = host.UseContentRoot(RepositoryLayout.FolderOf<TService>()).UseEnvironment(Environments.Production);
 
             foreach ((string name, string? text) in ControlApiFactory.Settings)
             {
@@ -174,6 +216,12 @@ public sealed partial class ShippedNamesTests
     /// <summary>A line that is not a comment and uses a variable.</summary>
     [GeneratedRegex("^(?! *#).*[$][{].*$", RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex Line();
+
+    /// <summary>A service of a Compose file, and the variable that names its image, with its default.</summary>
+    [GeneratedRegex(
+        "^  (?<service>[a-z-]+):\n(?:(?!  [a-z]).*\n)*?    image: [$][{](?<variable>KYBERWARE_[A-Z]+_IMAGE):-(?<default>.+)[}]$",
+        RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex Image();
 
     [GeneratedRegex("[$][{](?<name>[A-Z][A-Z0-9_]+)(?::-(?<default>[^{}$]*)[}])?", RegexOptions.CultureInvariant)]
     private static partial Regex Use();

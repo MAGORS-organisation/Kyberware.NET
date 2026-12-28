@@ -158,6 +158,22 @@ public sealed class WebhookLookupTests
         Assert.Equal(WebhookFixtures.ActiveId, await ResolveAsync(lookup, text));
     }
 
+    /// <summary>For example a service in the same Docker network. <c>webhooks remove</c> asks the user to type this host.</summary>
+    [Theory]
+    [InlineData("n8n")]
+    [InlineData("localhost")]
+    [InlineData("my_service")]
+    public async Task A_host_without_a_dot_names_its_webhook_too(string host)
+    {
+        using CliHarness cli = new();
+        WebhookLookup lookup = await LookupAsync(
+            cli,
+            WebhookFixtures.WebhookObject(WebhookFixtures.OtherId, OtherPathUrl),
+            WebhookFixtures.WebhookObject(WebhookFixtures.ActiveId, "http://" + host + ":5678/webhook/kyberware"));
+
+        Assert.Equal(WebhookFixtures.ActiveId, await ResolveAsync(lookup, host));
+    }
+
     [Fact]
     public async Task The_host_with_a_port_names_the_webhook_on_that_port()
     {

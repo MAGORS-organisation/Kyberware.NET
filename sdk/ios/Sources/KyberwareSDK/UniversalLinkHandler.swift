@@ -6,8 +6,8 @@ import UIKit
 
 // MARK: - Link policy
 
-/// Decides which incoming URLs are the engine's links: `http(s)` on one of the hosts the app
-/// lists in its `applinks:` entitlement (``KyberwareConfig/linkHosts``).
+/// Decides which incoming URLs are the engine's links: `https` on one of the hosts of the app's
+/// short links (``KyberwareConfig/linkHosts``).
 ///
 /// The policy exists so the SDK never sends a URL of an arbitrary host to the engine. A URL that
 /// the operating system hands the app can come from anywhere — a `mailto:`, a custom scheme, a
@@ -147,7 +147,7 @@ enum KyberwareUniversalLink {
 /// successful campaigns are the ones most under-counted without it.
 ///
 /// Every method returns the URL for the host app to route and never routes itself. Only
-/// `http(s)` URLs on the configured ``KyberwareConfig/linkHosts`` are reported; a custom-scheme URL
+/// `https` URLs on the configured ``KyberwareConfig/linkHosts`` are reported; a custom-scheme URL
 /// is returned unreported and is never logged in full, because a custom-scheme URL is exactly
 /// where a careless integration would put a token.
 ///

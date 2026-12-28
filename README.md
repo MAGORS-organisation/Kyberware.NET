@@ -183,7 +183,7 @@ The images and the Helm chart have signatures. [SECURITY.md](SECURITY.md#verifyi
 
 Continue with [First Configuration](#first-configuration). After a change in `deploy/.env`, run the script again with `--up` in place of `--build` (Windows: `-Up`).
 
-To remove the stack with its data, run `docker compose down --volumes` in the `deploy` directory. The images that you built have the name of a release. Before you install a release on the same computer, run `docker compose pull`.
+To remove the stack with its data, run `docker compose down --volumes` in the `deploy` directory. The images that you built have the names `kyberware-edge:dev` and `kyberware-control:dev`. To remove them too, run `docker image rm kyberware-edge:dev kyberware-control:dev`.
 
 ### Option A: Single Server (Docker Compose)
 

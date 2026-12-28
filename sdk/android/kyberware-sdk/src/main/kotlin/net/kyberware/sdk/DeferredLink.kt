@@ -17,8 +17,8 @@ package net.kyberware.sdk
  * @property link the matched link, when there is one.
  * @property params parameters handed to the application: the UTM set of the link plus custom
  * data. Keys keep their original spelling.
- * @property expiresIn seconds this result stays valid. Zero means it is final and the SDK never
- * asks again for this installation.
+ * @property expiresIn seconds this result stays valid. Zero means that it is final: the SDK asks
+ * again only with new evidence, for example a claim code.
  */
 public data class DeferredLink(
     public val matched: Boolean,
@@ -36,7 +36,7 @@ public data class DeferredLink(
     public val isDeterministic: Boolean
         get() = matched && matchType.isDeterministic && confidence >= 1.0
 
-    /** `true` when this result is final and must not be re-requested. */
+    /** `true` when this result is final. The SDK asks again only with new evidence, for example a claim code. */
     public val isFinal: Boolean
         get() = expiresIn <= 0
 

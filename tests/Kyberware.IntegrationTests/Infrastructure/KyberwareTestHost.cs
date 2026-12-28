@@ -67,10 +67,9 @@ public class KyberwareTestHost<TEntryPoint> : WebApplicationFactory<TEntryPoint>
         // developer-facing behaviour that no test should be asserting against.
         builder.UseEnvironment(Environments.Staging);
 
-        // The test binary's own directory. Note that the shipped appsettings.json of the referenced
-        // hosts IS copied beside the test binary by the build, so it is loaded as a base layer; every
-        // key the tests care about is overridden below.
-        builder.UseContentRoot(AppContext.BaseDirectory);
+        // The source folder of the service, so that its shipped appsettings.json is the base layer; every key the tests care about
+        // is overridden below. Not the directory of the test binary: the build puts the file of only one of the two services there.
+        builder.UseContentRoot(Path.Combine(DocumentedAnswers.Root, "src", typeof(TEntryPoint).Assembly.GetName().Name!));
 
         // UseSetting, not ConfigureAppConfiguration + AddInMemoryCollection. For a host built with
         // WebApplication.CreateBuilder the factory applies ConfigureAppConfiguration only when the

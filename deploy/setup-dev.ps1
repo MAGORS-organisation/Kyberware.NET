@@ -13,7 +13,7 @@
     Build container images from source and start Docker Compose stack in the background.
 
 .PARAMETER Up
-    Start existing container images in the background via Docker Compose.
+    Start Docker Compose stack in the background. Docker builds only an image that does not exist.
 
 .PARAMETER Aspire
     Launch local developer topology via .NET Aspire AppHost instead of Docker Compose.

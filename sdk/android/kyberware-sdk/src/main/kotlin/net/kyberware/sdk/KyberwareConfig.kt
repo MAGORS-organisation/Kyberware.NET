@@ -1,5 +1,6 @@
 package net.kyberware.sdk
 
+import net.kyberware.sdk.internal.AppLinkHandler
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 
@@ -42,10 +43,17 @@ import okhttp3.OkHttpClient
  * own instance from it with redirects disabled and its timeouts applied. Default: a private
  * client. Certificate pinning is the place to configure here, and it is deliberately optional:
  * pinning without a rotation plan is an outage fixed by an app release.
- * @property linkHosts the hosts of your App Links, in lower case. With an empty set, the default, the SDK reports each
- * `http(s)` link that opens the app. If the app also handles links of other hosts, name yours here.
+ * @property linkHosts the hosts of your short links, for example `go.example.com`. An entry that starts with `*.` matches
+ * one level of subdomain. The SDK reports only an `https` link on one of these hosts, and [KyberwareClient.handleIntent]
+ * returns only such a link. The SDK sends these reports without a consent, because they measure your own short links. So do
+ * not add other hosts, for example the one of your website. With an empty set, the default, the SDK reports and returns no
+ * link, and the first one gives a warning in the log.
  */
-public class KyberwareConfig private constructor(builder: Builder, public val endpoint: String) {
+public class KyberwareConfig private constructor(
+    builder: Builder,
+    public val endpoint: String,
+    public val linkHosts: Set<String>,
+) {
     public val sdkKey: String = builder.sdkKey.trim()
     public val consent: KyberwareConsent = builder.consent
     public val autoReportOpens: Boolean = builder.autoReportOpens
@@ -60,7 +68,6 @@ public class KyberwareConfig private constructor(builder: Builder, public val en
     public val logger: KyberwareLogger? = builder.logger
     public val appVersion: String? = builder.appVersion
     public val okHttpClient: OkHttpClient? = builder.okHttpClient
-    public val linkHosts: Set<String> = builder.linkHosts.toSet()
 
     override fun toString(): String =
         "KyberwareConfig(endpoint=$endpoint, sdkKey=<redacted>, autoReportOpens=$autoReportOpens, " +
@@ -131,10 +138,8 @@ public class KyberwareConfig private constructor(builder: Builder, public val en
         /** See [KyberwareConfig.okHttpClient]. */
         public fun okHttpClient(value: OkHttpClient?): Builder = apply { okHttpClient = value }
 
-        /** Restricts automatic `link_open` reporting to the specified App Link hosts (lowercase, exact). */
-        public fun linkHosts(value: Set<String>): Builder = apply {
-            linkHosts = value.map { it.trim().lowercase().trimEnd('.') }.filter { it.isNotEmpty() }.toSet()
-        }
+        /** See [KyberwareConfig.linkHosts]. */
+        public fun linkHosts(value: Set<String>): Builder = apply { linkHosts = value }
 
         /**
          * Validates and builds.
@@ -153,7 +158,12 @@ public class KyberwareConfig private constructor(builder: Builder, public val en
             if (referrerTimeoutMillis < 0) throw KyberwareException.Configuration("referrerTimeoutMillis must not be negative")
             if (flushDelayMillis < 0) throw KyberwareException.Configuration("flushDelayMillis must not be negative")
             if (maxQueueSize < 1) throw KyberwareException.Configuration("maxQueueSize must be at least 1")
-            return KyberwareConfig(this, normalisedEndpoint)
+            val hosts = linkHosts.map { entry ->
+                // Such an entry would match no link, and nothing would say so.
+                AppLinkHandler.normaliseLinkHost(entry)
+                    ?: throw KyberwareException.Configuration("linkHosts entry '$entry' is not a bare host name")
+            }
+            return KyberwareConfig(this, normalisedEndpoint, hosts.toSet())
         }
 
         private fun normaliseEndpoint(raw: String): String {
@@ -207,6 +217,7 @@ public class KyberwareConfig private constructor(builder: Builder, public val en
  *
  * ```
  * Kyberware.initialize(this, kyberwareConfig("https://links.example.sk", "kybsdk_…") {
+ *     linkHosts(setOf("links.example.sk"))
  *     consent(KyberwareConsent.denied())
  *     logLevel(KyberwareLogLevel.INFO)
  * })

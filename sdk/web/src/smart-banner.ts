@@ -16,7 +16,7 @@ import type {
  *
  * Accessibility (WCAG 2.2 AA): a labelled region landmark, a real `<a>` for the
  * call-to-action and a real `<button>` for dismissal, 44 px targets, AA contrast in both
- * colour schemes, a visible focus ring, `Escape` to dismiss, `lang` on the banner, no focus
+ * colour schemes, a visible focus ring, `Escape` to dismiss, `lang` on each text, no focus
  * stealing on appearance and no focus loss on dismissal. Motion only under
  * `prefers-reduced-motion: no-preference`; colours follow `prefers-color-scheme`.
  *
@@ -122,10 +122,23 @@ export function createSmartBanner(options: SmartBannerOptions, context: BannerCo
   if (platform.isCrawler || !(options.showOn ?? DEFAULT_SHOW_ON).includes(platform.platform)) return null;
   if (isBannerDismissed(store, now())) return null;
 
-  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] => {
+  /** The language for a screen reader. A text of the site has the language of the page, and a built-in text is English. */
+  const langOf = (own: string | undefined): string => (own === undefined ? 'en' : doc.documentElement.lang);
+
+  /** An element, with the text of the site or else with the built-in one. */
+  const el = <K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    className: string,
+    own?: string,
+    builtIn?: string,
+  ): HTMLElementTagNameMap[K] => {
     const node = doc.createElement(tag);
     node.className = className;
-    if (text !== undefined) node.textContent = text;
+    const text = own ?? builtIn;
+    if (text !== undefined) {
+      node.textContent = text;
+      node.lang = langOf(own);
+    }
     return node;
   };
 
@@ -135,9 +148,8 @@ export function createSmartBanner(options: SmartBannerOptions, context: BannerCo
     return null;
   }
 
-  const strings: SmartBannerStrings = { ...BANNER_STRINGS, ...options.strings };
+  const strings = options.strings ?? {};
   const position = options.position ?? 'bottom';
-  const tagline = options.tagline;
 
   host.setAttribute('data-kyberware-banner', '');
   host.setAttribute('data-pos', position);
@@ -147,8 +159,8 @@ export function createSmartBanner(options: SmartBannerOptions, context: BannerCo
   const banner = el('div', `b ${options.theme === 'dark' ? 'dark' : options.theme === 'light' ? 'light' : 'auto'}`);
   banner.setAttribute('data-pos', position);
   banner.setAttribute('role', 'region');
-  banner.setAttribute('aria-label', strings.regionLabel);
-  banner.setAttribute('lang', 'en');
+  banner.setAttribute('aria-label', strings.regionLabel ?? BANNER_STRINGS.regionLabel);
+  banner.lang = langOf(strings.regionLabel);
 
   const icon = options.iconUrl;
   if (icon !== undefined && isSafeIconUrl(icon)) {
@@ -163,19 +175,20 @@ export function createSmartBanner(options: SmartBannerOptions, context: BannerCo
   const text = el('div', 't');
   text.append(
     el('span', 'n', options.appName),
-    el('span', 's', tagline ?? strings.tagline),
+    el('span', 's', options.tagline ?? strings.tagline, BANNER_STRINGS.tagline),
   );
-  if (platform.isInAppWebView) text.appendChild(el('span', 'h', strings.inAppHint));
+  if (platform.isInAppWebView) text.appendChild(el('span', 'h', strings.inAppHint, BANNER_STRINGS.inAppHint));
 
   // A genuine user tap, which the OS needs. Plain anchor, same tab, no handler that cancels navigation.
-  const cta = el('a', 'cta', strings.open);
+  const cta = el('a', 'cta', strings.open, BANNER_STRINGS.open);
   cta.href = options.openUrl;
   cta.rel = 'noopener';
-  cta.setAttribute('aria-label', `${strings.open}: ${options.appName}`);
+  cta.setAttribute('aria-label', `${cta.text}: ${options.appName}`);
 
   const close = el('button', 'x', '×');
   close.type = 'button';
-  close.setAttribute('aria-label', strings.dismiss);
+  close.setAttribute('aria-label', strings.dismiss ?? BANNER_STRINGS.dismiss);
+  close.lang = langOf(strings.dismiss);
 
   banner.append(text, cta, close);
   root.append(el('style', ''), banner);

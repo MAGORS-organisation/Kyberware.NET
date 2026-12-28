@@ -139,7 +139,8 @@ the screen with `resolveLink(_:)`. This works in each consent mode, also without
 
 1. Add the capability **Associated Domains** to your app target (Xcode › Signing & Capabilities).
 2. Add the entry `applinks:go.example.com` with your custom domain. `linkHosts` in the configuration must have the same
-   hosts.
+   domain. Do not add other hosts there, for example of your website, because the SDK reports each link on the
+   `linkHosts` without a consent.
 
    > **WARNING — Untrusted Links:** Each web page and each app can open your app with a link of its own. Open a screen
    > only when a list of your own has its path.
@@ -321,15 +322,19 @@ The SDK sends this data to the control plane:
 
 | Request | Data |
 |---|---|
-| `resolve()` | The installation ID, the platform, the versions of the app and of iOS, and the consent decision. Before the first decision, this is a refusal with the current time. With the attribution consent, also the claim code, the login key, and the device signals. |
+| `resolve()` | The installation ID, the platform, the versions of the app and of iOS, and the consent decision if there is one. The SDK does not send a refusal that is only in the configuration. With the attribution consent, also the claim code, the login key, and the device signals. |
 | `resolveLink(_:)` | The short link without its query, the installation ID, the platform, and the version of the app |
 | Events | The events, the installation ID, the platform, and the version of the app |
 
 `link_open` has the short link without its query, and the installation ID. The SDK sends it also after a refusal,
-because it measures your own short link and not the user.
+because it measures your own short link and not the user. The SDK sends it only for an `https` link on one of the
+`linkHosts`.
 
-The package has a privacy manifest for the App Store (`PrivacyInfo.xcprivacy`). It names this data, but not the login
-key. If your app uses `resolve(loginKey:)`, declare the type **User ID** in the privacy manifest of your app.
+The package has a privacy manifest for the App Store (`PrivacyInfo.xcprivacy`). It names this data, and Xcode puts it
+into the privacy report of your app. A login key has the type **User ID** there: in the consent mode `full`, the
+control plane keeps a hash of it with the installation. Thus **User ID**, **Device ID**, and **Product Interaction** are
+linked to the user. Compare the privacy details of your app in App Store Connect with this report. If your app gives no
+login key to the SDK, the SDK collects no User ID.
 
 ### Start Only After a Consent
 

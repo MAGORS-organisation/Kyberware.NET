@@ -52,13 +52,13 @@ public sealed class WebhooksModuleTests
             "An event to send: attribution.created, link.created, link.updated, link.quarantined, link.released,"
                 + " domain.verification_failed or webhook.test. Repeat the option or separate events with commas. Required.",
             OptionOf(add, "--event").Description);
-        Assert.Equal("The webhook: its id, the last 8 characters of its id, or its URL.", Find(cli, "webhooks", "remove").Arguments.Single().Description);
-        Assert.Equal("The webhook: its id, the last 8 characters of its id, or its URL.", Find(cli, "webhooks", "test").Arguments.Single().Description);
+        Assert.Equal("The webhook: its id, the last 8 characters of its id, its URL, or the host of its URL.", Find(cli, "webhooks", "remove").Arguments.Single().Description);
+        Assert.Equal("The webhook: its id, the last 8 characters of its id, its URL, or the host of its URL.", Find(cli, "webhooks", "test").Arguments.Single().Description);
         Assert.Equal("Include removed webhooks.", OptionOf(Find(cli, "webhooks", "list"), "--all").Description);
 
         Command list = Find(cli, "webhooks", "deliveries", "list");
         Assert.Equal(
-            "Show only the deliveries of this webhook: its id, the last 8 characters of its id, or its URL.",
+            "Show only the deliveries of this webhook: its id, the last 8 characters of its id, its URL, or the host of its URL.",
             OptionOf(list, "--webhook").Description);
         Assert.Equal(
             "Show only the deliveries in this state: failed (given up or retrying), given-up, retrying, waiting or delivered.",
@@ -75,7 +75,9 @@ public sealed class WebhooksModuleTests
             "The delivery: its id or the last 8 characters of its id.",
             Find(cli, "webhooks", "deliveries", "replay").Arguments.Single().Description);
         Command replayDead = Find(cli, "webhooks", "deliveries", "replay-dead");
-        Assert.Equal("Send again only the given-up deliveries of this webhook.", OptionOf(replayDead, "--webhook").Description);
+        Assert.Equal(
+            "Send again only the given-up deliveries of this webhook: its id, the last 8 characters of its id, its URL, or the host of its URL.",
+            OptionOf(replayDead, "--webhook").Description);
         Assert.Equal(
             "Send at most this many deliveries again, from 1 to 10000, newest first. Default: 10000.",
             OptionOf(replayDead, "--limit").Description);

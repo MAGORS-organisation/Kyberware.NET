@@ -162,7 +162,7 @@ internal sealed class BulkImporter
             }
 
             int created = batch.Take(processed).Count(row => row.Status == ImportRowResult.Created);
-            _context.Output.Info(string.Create(
+            WriteProgress(string.Create(
                 CultureInfo.InvariantCulture,
                 $"Batch {number} of {total}: {Rows(processed)}, {created} created, {processed - created} failed."));
 
@@ -364,6 +364,23 @@ internal sealed class BulkImporter
         }
     }
 
+    /// <summary>
+    /// Writes a progress line. When standard output cannot be written, for example because the disk is full, the line goes to
+    /// standard error, and the import continues: the links of the earlier batches exist, and a second import would make them again.
+    /// </summary>
+    /// <param name="line">The line.</param>
+    private void WriteProgress(string line)
+    {
+        try
+        {
+            _context.Output.Info(line);
+        }
+        catch (CliException)
+        {
+            _context.Output.Warning(line);
+        }
+    }
+
     /// <summary>Sends one batch, trying again before the answer streams when the server asks for it.</summary>
     /// <param name="batch">The rows of the batch.</param>
     /// <param name="number">The 1-based number of the batch, for messages.</param>
@@ -405,7 +422,7 @@ internal sealed class BulkImporter
                     throw new CliException(error.Message, error.ExitCode, error.Hint, ex);
                 }
 
-                _context.Output.Info(ex.StatusCode == (int)HttpStatusCode.TooManyRequests
+                WriteProgress(ex.StatusCode == (int)HttpStatusCode.TooManyRequests
                     ? "The server is busy with other imports. Trying batch " + number.ToString(CultureInfo.InvariantCulture)
                         + " again in " + Seconds(delay) + " seconds."
                     : "An earlier attempt of batch " + number.ToString(CultureInfo.InvariantCulture)

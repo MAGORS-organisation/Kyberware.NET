@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   KyberwareError,
@@ -7,6 +7,7 @@ import {
   createTraceparent,
   parseRetryAfter,
   problemCodeOf,
+  toIsoTimestamp,
 } from '../src/api';
 import { createKyberware } from '../src/index';
 import type { Logger } from '../src/log';
@@ -221,6 +222,10 @@ describe('api client', () => {
     const now = Date.parse('2026-09-03T10:00:00Z');
     expect(parseRetryAfter('Thu, 03 Sep 2026 10:00:10 GMT', now)).toBe(10_000);
     expect(parseRetryAfter('Thu, 03 Sep 2026 09:00:00 GMT', now)).toBe(0);
+    // At most five minutes, also for a number that JavaScript reads as Infinity.
+    expect(parseRetryAfter('Thu, 03 Sep 2026 11:00:00 GMT', now)).toBe(300_000);
+    expect(parseRetryAfter('3600')).toBe(300_000);
+    expect(parseRetryAfter('9'.repeat(400))).toBe(300_000);
   });
 
   it('posts login hints to /v1/login-hints via sendLoginHint', async () => {
@@ -286,6 +291,47 @@ describe('api client', () => {
     const refused = await kyberware.recordLoginHint({ loginKey: 'usr_1', clickId: 'clk_123' });
     expect(calls).toHaveLength(1);
     expect(refused).toStrictEqual({ accepted: false, expiresAt: undefined });
+    kyberware.destroy();
+  });
+});
+
+describe('a time without Z and without an offset is UTC, as in the control plane', () => {
+  beforeEach(() => {
+    vi.stubEnv('TZ', 'America/New_York');
+    expect(new Date(2026, 11, 24).getTimezoneOffset(), 'the browser is not in UTC').toBe(300);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    ['2026-12-24T18:00:00', '2026-12-24T18:00:00.000Z'],
+    ['2026-12-24T18:00', '2026-12-24T18:00:00.000Z'],
+    ['2026-12-24T18:00:00.123456', '2026-12-24T18:00:00.123Z'],
+    ['2026-12-24t18:00:00', '2026-12-24T18:00:00.000Z'],
+    ['2026-12-24 18:00:00', '2026-12-24T18:00:00.000Z'],
+    // In New York, the clocks skip this time.
+    ['2026-03-08T02:30:00', '2026-03-08T02:30:00.000Z'],
+    ['2026-12-24', '2026-12-24T00:00:00.000Z'],
+    ['2026-12-24T18:00:00Z', '2026-12-24T18:00:00.000Z'],
+    ['2026-12-24T18:00:00+02:00', '2026-12-24T16:00:00.000Z'],
+    ['2026-12-24T18:00-05:00', '2026-12-24T23:00:00.000Z'],
+    ['Thu Dec 24 2026 18:00:00 GMT+0100 (Central European Standard Time)', '2026-12-24T17:00:00.000Z'],
+    ['2026-12-24T25:00:00', undefined],
+  ])('%s', (value, instant) => {
+    expect(toIsoTimestamp(value)).toBe(instant);
+  });
+
+  it('in the ts of a consent and of an event', async () => {
+    const { fetch, calls } = createFetchMock(() => jsonResponse(202, { accepted: 1, rejected: 0 }));
+    const kyberware = createKyberware({ endpoint: 'https://links.example.sk', sdkKey: SDK_KEY, fetchImpl: fetch });
+
+    expect(kyberware.setConsent({ analytics: true, ts: '2026-12-24T18:00:00' }).ts).toBe('2026-12-24T18:00:00.000Z');
+    kyberware.track({ type: 'session', ts: '2026-12-24T18:00:00' });
+    await kyberware.flush();
+
+    expect(calls[0]!.body!.events).toEqual([{ type: 'session', ts: '2026-12-24T18:00:00.000Z' }]);
     kyberware.destroy();
   });
 });

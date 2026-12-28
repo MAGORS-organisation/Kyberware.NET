@@ -398,7 +398,14 @@ internal sealed class LinkImportCommand
             reportPath = stop is not null || anyUnknown ? await WriteDefaultReportAsync(context, rows) : null;
         }
 
-        WriteOutput(context, rows, dryRun: false, resumeFindsLinks: firebase is not null, reportPath);
+        try
+        {
+            WriteOutput(context, rows, dryRun: false, resumeFindsLinks: firebase is not null, reportPath);
+        }
+        catch (CliException) when (stop is not null)
+        {
+            // Standard output cannot be written. The message below is more important: it says how to continue the import.
+        }
 
         if (stop is not null)
         {

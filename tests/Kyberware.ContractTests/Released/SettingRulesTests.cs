@@ -220,25 +220,41 @@ public sealed class SettingRulesTests
             Merge(Quiet, SettingsInterface.Necessary[service].ToDictionary(key => key, key => ControlApiFactory.Settings[key], StringComparer.Ordinal)),
             settings);
 
-        return service == Edge ? RefusalOf<EdgeOptions>("Kyberware.Edge", all) : RefusalOf<KyberwareControlOptions>("Kyberware.Control", all);
+        return service == Edge ? RefusalOf<EdgeOptions>(all) : RefusalOf<KyberwareControlOptions>(all);
     }
 
-    private static string? RefusalOf<TService>(string project, Dictionary<string, string?> settings)
+    private static string? RefusalOf<TService>(Dictionary<string, string?> settings)
         where TService : class
     {
-        using WebApplicationFactory<TService> shipped = new();
-        using WebApplicationFactory<TService> service = shipped.WithWebHostBuilder(host =>
+        // The service runs on a thread of its own. A service that refuses a setting disposes its services, and the test host reads
+        // one of them at the same moment. When the service is faster, the test hears only that this object is disposed, and not
+        // the reason. With few processors, this is one start in ten, so the service then starts again.
+        for (int attempt = 1; ; attempt++)
         {
-            // Its own appsettings.json, and not the one for a developer.
-            _ = host.UseContentRoot(Path.Combine(RepositoryLayout.Root, "src", project)).UseEnvironment(Environments.Production);
+            Exception? refusal = Start();
 
-            foreach ((string key, string? value) in settings.Where(setting => setting.Value is not null))
+            if (refusal is not ObjectDisposedException || attempt == 20)
             {
-                _ = host.UseSetting(key, value);
+                return refusal?.Message;
             }
-        });
+        }
 
-        // A service checks its settings before it has a logger, or when it starts. Each refusal is one of these exceptions.
-        return Record.Exception(() => service.Services)?.Message;
+        Exception? Start()
+        {
+            using WebApplicationFactory<TService> shipped = new();
+            using WebApplicationFactory<TService> service = shipped.WithWebHostBuilder(host =>
+            {
+                // Its own appsettings.json, and not the one for a developer.
+                _ = host.UseContentRoot(RepositoryLayout.FolderOf<TService>()).UseEnvironment(Environments.Production);
+
+                foreach ((string key, string? value) in settings.Where(setting => setting.Value is not null))
+                {
+                    _ = host.UseSetting(key, value);
+                }
+            });
+
+            // A service checks its settings before it has a logger, or when it starts. Each refusal is one of these exceptions.
+            return Record.Exception(() => service.Services);
+        }
     }
 }

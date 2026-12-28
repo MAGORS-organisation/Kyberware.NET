@@ -25,7 +25,8 @@ internal sealed class DocumentedAnswers : DelegatingHandler
     /// <summary>The headers that an answer has only when the document says so. It can have others without a word about them.</summary>
     private static readonly string[] Announced = ["Idempotency-Replayed", "Kyberware-Api-Version", "Retry-After"];
 
-    private static readonly string Root = FindRoot();
+    /// <summary>The root of the source tree.</summary>
+    internal static readonly string Root = FindRoot();
 
     private static readonly JsonObject Document = ReadDocument();
 

@@ -108,7 +108,7 @@ public sealed class LinkResolver
     /// <param name="metrics">Edge instruments.</param>
     /// <param name="cacheOptions">Cache expiry policy.</param>
     /// <param name="options">Edge options; supply the preview switch.</param>
-    /// <param name="privacy">Deployment-wide ceiling on what may be derived from an address.</param>
+    /// <param name="privacy">Deployment-wide ceiling on the hash and the network prefix of an address.</param>
     /// <param name="interstitial">Page options; supply whether a claim code would be shown at all.</param>
     /// <param name="claimCodeOptions">Whether the interstitial issues claim codes, and for how long they live.</param>
     /// <param name="timeProvider">Clock.</param>
@@ -1100,10 +1100,11 @@ public sealed class LinkResolver
     /// it is why this is <c>TryWrite</c> and not an <c>await</c>.
     /// </para>
     /// <para>
-    /// What is written is the intersection of two independent ceilings: the deployment's
+    /// Two independent ceilings limit the hash and the network prefix of the address: the deployment's
     /// <c>Kyberware:Privacy:IpStorage</c> and the per-request consent decision. Neither widens the other, so
-    /// an operator who configured <c>none</c> stores nothing even for a fully consenting visitor, and a
-    /// visitor who refused attribution has no prefix stored however permissive the deployment is.
+    /// an operator who configured <c>none</c> stores neither even for a fully consenting visitor, and a
+    /// visitor who refused attribution has no prefix stored however permissive the deployment is. Only the
+    /// consent mode decides about the country and the region.
     /// </para>
     /// </remarks>
     private void WriteClickEvent(

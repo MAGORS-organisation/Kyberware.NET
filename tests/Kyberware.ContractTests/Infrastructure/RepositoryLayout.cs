@@ -29,6 +29,15 @@ public static class RepositoryLayout
     /// <returns>The file's text with line endings normalized to <c>\n</c>.</returns>
     public static string ReadContract(string fileName) => Read("tests/Kyberware.ContractTests/Contracts/" + fileName);
 
+    /// <summary>The source folder of a service, with the <c>appsettings.json</c> that it ships with.</summary>
+    /// <typeparam name="TService">A type of the service.</typeparam>
+    /// <returns>The folder. It is the content root of a service that a test starts.</returns>
+    /// <remarks>
+    /// The folder of the test binary is no content root: each service has a file with this name, and the build keeps the one with
+    /// the later time. So a service can get the settings of the other one there.
+    /// </remarks>
+    public static string FolderOf<TService>() => Path.Combine(Root, "src", typeof(TService).Assembly.GetName().Name!);
+
     private static string FindRoot()
     {
         DirectoryInfo? directory = new(AppContext.BaseDirectory);

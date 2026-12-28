@@ -25,8 +25,8 @@ namespace Kyberware.Control.Features.Attribution;
 /// </para>
 /// <para>
 /// Resolve is a fixed window of five per hour per installation,
-/// because a correct SDK calls it once in the lifetime of an installation and five leaves room for
-/// four retries. Events is a token bucket of sixty a minute with a burst of a hundred and twenty,
+/// because an SDK keeps the answer and asks again only with new evidence, and five leaves room for
+/// retries. Events is a token bucket of sixty a minute with a burst of a hundred and twenty,
 /// which lets an application that was offline flush its queue in one go and then settle. Wrong
 /// claim codes are limited per tenant and network prefix rather than per installation, because
 /// <c>install_id</c> is chosen by the caller and a guesser simply sends a new one each time.
