@@ -1025,6 +1025,10 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
     page called `destroy()` before.
   - The SDK could send an event two times when the visitor went back to a page, and the next page had sent this event
     already.
+- **Sample apps of the Android SDK and the iOS SDK:** they now call `resolve()` again when the user gives the attribution
+  consent. Before, a deferred deep link opened only at the next start. They also ignore a match with the type
+  `direct_open`, because the app opened the screen of this link already. If you copied this code into your app, make the
+  same two changes.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 - **Android SDK:** an app that calls `okHttpClient()` of `KyberwareConfig.Builder` could not be compiled without its own

@@ -56,7 +56,12 @@ struct ContentView: View {
                     Toggle("Attribution", isOn: $attributionConsent)
                 }
                 .onChange(of: analyticsConsent) { _ in applyConsent() }
-                .onChange(of: attributionConsent) { _ in applyConsent() }
+                .onChange(of: attributionConsent) { isGiven in
+                    applyConsent()
+                    // An answer from before the consent has no match. Without this call, a deferred deep link opens only at
+                    // the next start.
+                    if isGiven { Task { await router.resolveDeferredLinkIfNeeded() } }
+                }
 
                 Section("Installation") {
                     row("Install id", (try? Kyberware.shared.installId) ?? "not configured")
