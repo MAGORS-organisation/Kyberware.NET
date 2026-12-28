@@ -216,13 +216,13 @@ If you upgrade from `1.0.0-a1`, also do the steps of `1.0.0-a2`. Where such a st
   same match one more time, now also in the Android SDK. If your app must not act two times on one match, keep a note of
   your own. Also keep the check of `cachedLink` (Android) or `deferredLink` (iOS) before `resolve()`. A match from an
   older SDK is stored already and has no note, and without this check the app would act on it again after the update. The
-  guides of the [Android SDK](sdk/android/README.md#use) and of the [iOS SDK](sdk/ios/README.md#use) name this case, and
-  their sample apps show it.
+  guides of the [Android SDK](sdk/android/README.md#deferred-deep-links) and of the
+  [iOS SDK](sdk/ios/README.md#deferred-deep-links) name this case, and their sample apps show it.
 - **Android apps with more than one process:** start the SDK only in the main process. Each process has its own copy of
-  the consent decision. See [Use](sdk/android/README.md#use).
+  the consent decision. See [Start the SDK](sdk/android/README.md#start-the-sdk).
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
-  `storageNamespace` of its own. See [Use](sdk/ios/README.md#use).
+  `storageNamespace` of its own. See [Start the SDK](sdk/ios/README.md#start-the-sdk).
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 
