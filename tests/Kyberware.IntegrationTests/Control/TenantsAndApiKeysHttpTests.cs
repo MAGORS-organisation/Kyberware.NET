@@ -232,10 +232,22 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using JsonDocument problem = JsonDocument.Parse(await second.Content.ReadAsStringAsync(Ct));
         Assert.Equal(ProblemCodes.SingleTenantLimit, problem.RootElement.GetProperty("type").GetString());
 
+        // Without this tenant, no key and no sign-in would work, and nobody could make it active again.
+        await AssertTheOwnTenantStaysAsync(fixture, client);
+
         // As soon as there are two tenants, the setting makes nobody the operator.
         _ = await TestSeed.TenantAsync(Database, "single-tenant-other", cancellationToken: Ct);
         using HttpResponseMessage refused = await fixture.Key.GetAsync(client, "/api/v1/tenants", Ct);
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+    }
+
+    [RequiresDockerFact]
+    public async Task TheTenantOfTheInstanceOperator_CannotBeSuspendedOrDeleted()
+    {
+        Fixture fixture = await SeedAsync("tenants-own-operator", asOperator: true);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        await AssertTheOwnTenantStaysAsync(fixture, client);
     }
 
     [RequiresDockerFact]
@@ -734,6 +746,24 @@ public sealed class TenantsAndApiKeysHttpTests(KyberwareInfrastructureFixture in
         using JsonDocument issued = JsonDocument.Parse(await created.Content.ReadAsStringAsync(Ct));
 
         return ControlCredentials.FromToken(issued.RootElement.GetProperty("secret").GetString()!, fixture.TenantId);
+    }
+
+    /// <summary>The tenant of the instance operator can neither suspend nor delete itself, and it stays active.</summary>
+    private async Task AssertTheOwnTenantStaysAsync(Fixture fixture, HttpClient client)
+    {
+        string path = "/api/v1/tenants/" + fixture.TenantId.ToString();
+
+        using HttpResponseMessage suspended = await fixture.Key.PatchRawAsync(client, path, """{"status": "suspended"}""", Ct);
+        using HttpResponseMessage deleted = await fixture.Key.DeleteAsync(client, path, Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[suspended, deleted])
+        {
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(ProblemCodes.WriteConflict, problem.RootElement.GetProperty("type").GetString());
+        }
+
+        Assert.EndsWith("|active", await TenantAsync(fixture.TenantId), StringComparison.Ordinal);
     }
 
     /// <summary>The slug, the name, the consent mode and the status of a tenant as they are stored.</summary>
