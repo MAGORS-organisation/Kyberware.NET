@@ -361,7 +361,8 @@ internal static partial class SettingsInterface
     /// <summary>A value without the release and without the digest of an image: they change with each update, so they are no facts of a setting.</summary>
     private static string Shown(string value) => Digest().Replace(DownloadedRelease.Replace(value, "<release>"), "<digest>");
 
-    private static JsonObject Json(string path) => JsonNode.Parse(
+    /// <summary>A JSON file of the repository. It can have comments.</summary>
+    internal static JsonObject Json(string path) => JsonNode.Parse(
         RepositoryLayout.Read(path),
         documentOptions: new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip })!.AsObject();
 

@@ -33,8 +33,9 @@ The edge node has these query parameters:
   `utm_content`, `gclid`, `fbclid`, `ttclid`, `msclkid`, `twclid`, `li_fat_id`, `igshid`, and `ref`. It does not copy
   other parameters, and it does not change a parameter that the target URL already has.
 - With `_dl=preview`, `/{slug}` stores no click event.
-- `/{slug}/qr` reads `format` (`svg` or `png`), `size` (64 to 2048 pixels), `ecc` (`L`, `M`, `Q`, or `H`), and `logo`
-  (`1` or `0`). A `size` outside this range gives the nearest permitted size.
+- `/{slug}/qr` reads `format` (`svg` or `png`; default: `svg`), `size` (64 to 2048 pixels; default: `512`), `ecc` (`L`,
+  `M`, `Q`, or `H`; default: `M`), and `logo` (`1`, `0`, `true`, or `false`; default: `1`). A `size` outside its range gives
+  the nearest permitted size. Each other value is an error (`400`).
 - The edge node adds `dl_cid`, the click identifier, to the target URL, the deep link, and the install referrer, if the
   consent permits it.
 

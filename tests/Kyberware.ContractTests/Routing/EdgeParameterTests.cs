@@ -37,34 +37,55 @@ public sealed partial class EdgeParameterTests
     }
 
     [Fact]
-    public void TheDocument_NamesTheParametersOfAQrCode()
+    public void TheDocument_NamesTheParametersOfAQrCode_WithTheirValues()
     {
-        JsonArray parameters = EdgeNodeInterface.Build()["paths"]!["/{slug}/qr"]!["get"]!["parameters"]!.AsArray();
+        string line = Document[Document.IndexOf("- `/{slug}/qr` reads ", StringComparison.Ordinal)..];
 
-        Assert.Equal(["ecc", "format", "logo", "size"], parameters.Select(parameter => (string)parameter!["name"]!));
-        Assert.Superset(
-            parameters.SelectMany(parameter => (parameter!["schema"]!["examples"] as JsonArray ?? []).Select(value => (string)value!).Append((string)parameter["name"]!)).ToHashSet(),
-            NamesInTheSection());
+        Assert.Equal(
+            Parameters("/{slug}/qr", "query").Select(parameter => $"{parameter["name"]}: {Facts(parameter["schema"]!)}"),
+            NamedParameters().Matches(line[..line.IndexOf("\n- ", StringComparison.Ordinal)])
+                .Select(match => $"{match.Groups["name"].Value}: {Values(match.Groups["values"].Value)}")
+                .Order(StringComparer.Ordinal));
+
+        static string Facts(JsonNode schema) => schema["enum"] is JsonArray values
+            ? $"{string.Join(", ", values)}; default {schema["default"]}"
+            : $"{schema["minimum"]} to {schema["maximum"]} pixels; default {schema["default"]}";
+
+        // "`svg` or `png`; default: `svg`" is the list and the default of the contract in words.
+        static string Values(string text)
+        {
+            string[] parts = text.Split("; default: ");
+            string standard = parts[1].Trim('`');
+
+            return parts[0].EndsWith("pixels", StringComparison.Ordinal)
+                ? $"{parts[0]}; default {standard}"
+                : $"{string.Join(", ", NamesInBackticks(parts[0]))}; default {standard}";
+        }
     }
 
     [Fact]
     public void TheDocument_NamesTheParametersThatTheEdgeNodeReads()
     {
-        EdgeOptions options = new();
+        // The contract has the copied parameters without values.
+        IEnumerable<string> read =
+            from parameter in Parameters("/{slug}", "query")
+            let name = (string)parameter["name"]!
+            where parameter["schema"]!["examples"] is not null
+            from value in parameter["schema"]!["examples"]!.AsArray()
+            select name.StartsWith('_') ? $"{name}={value}" : (string)value!;
 
         Assert.Superset(
-            new HashSet<string>(
+            read.Concat(
             [
                 ConsentSignalReader.ConsentQueryKey,
-                ConsentSignalReader.ConsentAll,
-                ConsentSignalReader.ConsentAnalytics,
-                ConsentSignalReader.ConsentNone,
                 ConsentSignalReader.GdprAppliesQueryKey,
                 ConsentSignalReader.GlobalPrivacyControlHeader + ": 1",
-                options.PreviewQueryKey + "=" + options.PreviewQueryValue,
-            ]),
+            ]).ToHashSet(StringComparer.Ordinal),
             NamesInTheSection());
     }
+
+    private static IEnumerable<JsonNode> Parameters(string path, string place) =>
+        EdgeNodeInterface.Build()["paths"]![path]!["get"]!["parameters"]!.AsArray().Select(parameter => parameter!).Where(parameter => (string?)parameter["in"] == place);
 
     private static HashSet<string> NamesInTheSection()
     {
@@ -78,6 +99,10 @@ public sealed partial class EdgeParameterTests
 
     [GeneratedRegex(@"copies these parameters to the target URL: ([^.]+)\.", RegexOptions.CultureInvariant)]
     private static partial Regex CopiedParameters();
+
+    /// <summary>A parameter with its values, for example <c>`format` (`svg` or `png`; default: `svg`)</c>.</summary>
+    [GeneratedRegex(@"`(?<name>[a-z]+)`\s+\((?<values>[^)]+)\)", RegexOptions.CultureInvariant)]
+    private static partial Regex NamedParameters();
 
     [GeneratedRegex("`([^`]+)`", RegexOptions.CultureInvariant)]
     private static partial Regex InBackticks();
