@@ -29,3 +29,8 @@ DO UPDATE SET campaign_id      = EXCLUDED.campaign_id,
               conversions      = EXCLUDED.conversions,
               conversion_value = EXCLUDED.conversion_value,
               updated_at       = EXCLUDED.updated_at;
+
+-- The hourly pass deletes the rows of a key that has no installation anymore, and the day must not keep them. Retention
+-- deletes the hourly and the daily rows of a day together, so no day loses a row that the hours do not have anymore.
+DELETE FROM install_rollup_daily
+WHERE bucket >= @from AND bucket < @to AND updated_at < @now;

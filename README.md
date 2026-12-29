@@ -119,9 +119,13 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 
 **PostgreSQL does not answer:**
 
-- The edge nodes serve each short link that is in L1 or L2, until its entry expires. All other short links get HTTP `503`.
+- The edge nodes serve each short link that is in L1 or L2, until its entry expires.
+- All other short links get HTTP `503`. If PostgreSQL hangs, a visitor waits between 5 and 16 seconds for this answer.
 - The edge nodes lose the click events of this time.
-- The API and the SDK routes answer with HTTP `503`.
+- The API and the SDK routes answer with HTTP `503`. If PostgreSQL hangs, this can take about two minutes.
+- The control plane keeps a checked key in memory for 60 seconds at most. After that, it must check the key again, and this is not possible now. A network that sends more than 10 requests with this key in one minute then gets HTTP `429` for the further ones. This applies to an API key and to an SDK key, also to a correct one.
+- After a `503` or a `429`, the SDKs keep their events and send them later.
+- When PostgreSQL answers again, the first query of an edge node can still fail, because its connection is old. One visitor then gets HTTP `503`, or the edge node loses the click events of up to 250 ms.
 
 ---
 
@@ -790,13 +794,14 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 - **"See below":** The setting is in the section `Kyberware:RateLimits` of the control plane. [AttributionOptions.cs](src/Kyberware.Control/Features/Attribution/AttributionOptions.cs) has its name. A new release can change these names.
 - **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
 - **Slugs that do not exist, on the edge nodes:** Above the limit, the network gets HTTP `429` one time. Then it gets HTTP `404` for each short link for 15 minutes, also for a short link that exists.
-- **Checks of a key:** Above the limit, the request gets HTTP `401`, also with a correct key. After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`).
+- **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
 - **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
   - Each call of `/v1/resolve-link` gets HTTP `429`.
   - `/v1/events` stores each `link_open` as usual, but makes no `direct_open` attribution from it. The statistics count a direct open only by its attribution, so they do not have these opens.
+- **Large requests of the SDKs:** A request with many events can have a body of up to 1 MiB. For the limit of a network, it counts as at least one event for each 10 KiB. A replica takes at most 32 requests with a body of more than 128 KiB at the same time, because they need much memory. From one network with a public address, it takes at most 4 of them. The next ones get HTTP `429`, and the SDKs send them again some seconds later. A normal request is much smaller.
 - **Proxy:** The services must see the real address of each client. Configure the forwarded headers of each proxy in front of them. Without these headers, all clients share the network of the proxy. With Helm, `edge.config.network.forwardLimit` is the number of these proxies, and the Ingress controller is one of them.
-- **Your own server that relays the calls of the SDKs:** All its users share one network. Raise the last three limits together.
-- **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports and of statistics streams always apply to each replica.
+- **Your own server that relays the calls of the SDKs:** All its users share one network. Raise the last three limits together. The limit for the checks of a key can stay: every 60 seconds, each replica checks the SDK key again, and one check is enough for all users. But each request with a revoked SDK key needs a check. If many users still have a version of your app with such a key, also raise `Kyberware:RateLimits:AuthAttemptBurst` and `Kyberware:RateLimits:AuthAttemptsPerMinute`.
+- **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports, of statistics streams, and of large requests always apply to each replica.
 
 ### Webhook Signing Keys
 
@@ -1043,6 +1048,7 @@ First find the service that does not work, and read its log ([Check the State](#
 |---|---|---|
 | The bootstrap owner key does not sign in after a new installation. | The database is not ready, or the control plane does not accept the key. | [The Bootstrap Owner Key Does Not Sign In](#the-bootstrap-owner-key-does-not-sign-in) |
 | `docker compose up -d` ends with an error, `migrate` shows `Exited (1)`, and the short links do not answer. | The log of `migrate` has the reason. Often a backup or an open transaction locks a table that the migration changes. | End the backup or the transaction, and then run `docker compose up -d` again. |
+| `docker compose up -d` ends with `dependency failed to start`, and `caddy` shows `Created`. | A service needed too long for its start, for example on a slow server. | Wait until `docker compose ps -a` shows `healthy` for the edge nodes and the control plane, and then run `docker compose up -d` again. If a service does not become healthy, read its log. |
 | No domain answers, and `docker compose ps -a` shows that `caddy` starts again and again. | `deploy/Caddyfile` has a mistake. | Do steps 3 and 4 for Docker Compose in [Add a Custom Domain](#add-a-custom-domain). Step 3 names the mistake. |
 | The API and the short links that are not in a cache return HTTP `503`. `/readyz` shows `database: Degraded`. | PostgreSQL does not answer, or the role of the edge nodes has no rights. | Run `docker compose logs postgres`, and then `docker compose up -d postgres`. If the log of the edge nodes has `permission denied`, see the next table. |
 | Country rules do not match, and `/readyz` shows `resolve: Degraded`. | An edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Look for `Geographic database` in the log of the edge nodes. If the control plane downloads the file, look for `geoip-update` in its log. |
@@ -1289,6 +1295,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 - **Authentication:** Send an API key in the header `Authorization: Bearer kyberware_...`. The CLI client can also sign in through your identity provider ([docs/cli.md](docs/cli.md#single-sign-on)).
 - **Repeated requests:** With the header `Idempotency-Key` (1 to 255 characters), you can send a request again within 24 hours without a second effect (`Kyberware:Persistence:IdempotencyRetentionHours`). The OpenAPI document says which routes accept this header. The routes of short links, campaigns, domains, apps, tenants, and keys that create, change, or delete an object accept it.
   - The header `Idempotency-Replayed: true` marks a stored answer. For a repeated bulk import, the answer is the summary of the first import.
+  - If the control plane stops abnormally during the first request, each repeated request gets HTTP `409` (`in_progress`) until the 24 hours are over. Look for the object. If it does not exist, send the request with a new key.
   - The control plane shows a new key only one time, and stores only its Argon2id hash. Thus a repeated request for a new API key or SDK key returns HTTP `409` (`one_time_secret`).
 
 ---
@@ -1301,11 +1308,14 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 - **Single-Domain TLS/Ingress:** Docker Compose and Helm configure TLS and routing for one custom domain. Until version `1.1`, you must configure each additional domain yourself ([Add a Custom Domain](#add-a-custom-domain)).
 - **Helm Without Valkey:** Each pod protects the consent form (`POST /_dl/consent`) against a repeated token only for itself. A change does not reach the caches of the other pods.
 - **ClickHouse Provider:** The provider is experimental and only reads. Kyberware writes all events to PostgreSQL, and you operate the replication to ClickHouse yourself.
+- **Late Events in the Statistics:** The control plane adds up the installs and the conversions of an hour until about three hours after its end. A conversion or a match can come later, for example after an offline period of the device. It can be missing in a report for whole days in UTC, and in a time series for whole hours. It can also be missing in each report that starts more than 30 days ago. The other reports count the single events, so they have it.
 - **Key Rotation:** The control plane replaces only the webhook signing key. The key of the consent token on the edge nodes changes only when you change `KYBERWARE_EDGE_SECRET`. No command replaces a key immediately ([Webhook Signing Keys](#webhook-signing-keys)).
 - **Deferred Deep Links Without an Interstitial:** A deferred deep link needs an `app_or_store` rule without `interstitial: never`. A `store_only` rule always goes to the store, without the consent form and without a claim code. An `app_or_store` rule with `interstitial: never` does the same, except in an in-app browser. On Android, these rules also work when the address of the short link already has the consent of the user (`dl_consent=all`).
 - **Firebase Dynamic Links Import:** The import does not use all values of a link, and you must correct some links yourself. [docs/cli.md](docs/cli.md#limits-of-the-import) has the limits.
 - **Languages of the Pages:** No setting adds a language, changes a text, or gives a short link a fixed language. The words that Kyberware adds to an Open Graph preview or a QR code are only in English, and so are the JSON errors. An Open Graph preview shows your title and your description without a change.
 - **Web SDK Without Attribution Consent:** When a visitor gives only the analytics consent, the statistics count each page load with events as one install. The [guide of the Web SDK](sdk/web/README.md#what-the-sdk-stores-and-sends) has the reason.
+- **Refused Events:** The control plane refuses an event that is not valid, for example one with a time more than 5 minutes in the future or more than 30 days in the past, and stores the other events of the request. The SDKs do not report a refused event to your app or your page.
+- **Probabilistic Match:** This method is off by default. It works only at the first `resolve()` of an installation, so it finds no match when an app makes this call before the user gives the attribution consent. It also needs `KYBERWARE_IP_STORAGE=prefix` or `full`, and not the default `hash_only` ([Switch On the Probabilistic Match](#switch-on-the-probabilistic-match)).
 
 ---
 

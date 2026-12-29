@@ -119,7 +119,7 @@ final class WireContractTests: XCTestCase {
     func testUnmatchedResponseHasNoContextAndIsNotMalformed() throws {
         let link = try TestSupport.decode(DeferredLink.self, TestSupport.unmatchedResponse)
         XCTAssertFalse(link.matched)
-        XCTAssertEqual(link.matchType, KyberwareMatchType.none)
+        XCTAssertEqual(link.matchType, KyberwareMatchType.noMatch)
         XCTAssertEqual(link.confidence, 0)
         XCTAssertNil(link.clickId)
         XCTAssertNil(link.link)
@@ -150,7 +150,7 @@ final class WireContractTests: XCTestCase {
 
     func testEveryMatchTypeDecodesFromItsWireName() throws {
         let wire: [KyberwareMatchType: String] = [
-            KyberwareMatchType.none: "none",
+            KyberwareMatchType.noMatch: "none",
             .installReferrer: "install_referrer",
             .login: "login",
             .claimCode: "claim_code",
@@ -166,7 +166,7 @@ final class WireContractTests: XCTestCase {
         }
         let unknown = try TestSupport.decode(
             DeferredLink.self, #"{"matched":true,"match_type":"telepathy","confidence":1,"expires_in":0}"#)
-        XCTAssertEqual(unknown.matchType, KyberwareMatchType.none, "an unknown strategy is 'not attributed', never 'attributed somehow'")
+        XCTAssertEqual(unknown.matchType, KyberwareMatchType.noMatch, "an unknown strategy is 'not attributed', never 'attributed somehow'")
     }
 
     func testDeferredLinkRoundTripsThroughPersistence() throws {

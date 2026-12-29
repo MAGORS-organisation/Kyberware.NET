@@ -20,8 +20,8 @@
       * Product Interaction: the events of POST /v1/events (link_open, first_open, session,
         conversion, custom) with the timestamps and properties the host app supplies.
       * Other Usage Data: the four coarse device signals of POST /v1/resolve (UI language,
-        screen size, UTC offset, hardware model). Sent only when the host app enabled the
-        probabilistic strategy AND the user granted attribution consent; otherwise the SDK
+        screen size, UTC offset, hardware model). Sent only when deferredStrategies of the host
+        app has .probabilistic AND the user granted attribution consent; otherwise the SDK
         omits them entirely. The control plane compares them with the clicks and does not store
         their values. But a probabilistic match keeps which of them agreed with the click.
   - The login key is not collected data. It is a hash of an account that the host app can give to
@@ -32,9 +32,10 @@
     until the control plane deletes the hint, after about two days. A control plane before
     1.0.0-b1 stores a hash of the key with the installation. Thus update the control plane before
     the app.
-  - Device ID and Product Interaction are linked to the user. The installation UUID identifies
-    one installation for a long time, and each event has it. Thus both are personal data, and
-    Apple counts personal data as linked to the user.
+  - All three types are linked to the user. The installation UUID identifies one installation
+    for a long time. Each event has it, and a probabilistic match keeps with it which device
+    signals agreed. Thus all three are personal data, and Apple counts personal data as linked
+    to the user.
 -->
 <plist version="1.0">
 <dict>
@@ -75,7 +76,7 @@
             <key>NSPrivacyCollectedDataType</key>
             <string>NSPrivacyCollectedDataTypeOtherUsageData</string>
             <key>NSPrivacyCollectedDataTypeLinked</key>
-            <false/>
+            <true/>
             <key>NSPrivacyCollectedDataTypeTracking</key>
             <false/>
             <key>NSPrivacyCollectedDataTypePurposes</key>

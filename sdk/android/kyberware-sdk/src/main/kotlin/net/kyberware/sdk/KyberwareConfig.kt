@@ -20,9 +20,11 @@ import okhttp3.OkHttpClient
  * @property autoReportOpens whether the SDK observes activity lifecycle callbacks and reports
  * App Link opens on its own. Default `true`. With `false`, call
  * [KyberwareClient.handleIntent] from `onCreate` and `onNewIntent` yourself.
- * @property probabilisticSignals opt in to sending coarse device signals (language, screen size,
- * UTC offset, device model) so the engine may attempt a probabilistic match. Off by default,
- * and additionally gated on [KyberwareConsent.attribution] at call time. Never a fingerprint hash.
+ * @property probabilisticSignals whether the SDK sends coarse device signals (language, screen size,
+ * UTC offset, device model) for the probabilistic match of the engine. Default `false`, and
+ * additionally gated on [KyberwareConsent.attribution] at call time. Never a fingerprint hash. Only
+ * the administrator of Kyberware switches the match itself on or off: without this option, the
+ * engine can still compare the network and the version of Android.
  * @property requireAnalyticsConsentForEvents whether behavioural events are dropped without
  * [KyberwareConsent.analytics]. Default `true`.
  * @property connectTimeoutMillis TCP connect timeout. Default 5000.

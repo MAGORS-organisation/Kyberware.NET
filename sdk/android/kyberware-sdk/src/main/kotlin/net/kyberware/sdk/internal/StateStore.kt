@@ -270,9 +270,6 @@ internal class StateStore(
             cachedResolve()?.link?.let { it.matched || it.isFinal } == true
         }
 
-    /** Forgets everything. Used by tests and when a backup restored another installation's state. */
-    fun clear() = write { clear() }
-
     internal companion object {
         const val FILE: String = "net.kyberware.sdk.state"
         const val KEY_RESOLVE_DONE: String = "resolve_done"

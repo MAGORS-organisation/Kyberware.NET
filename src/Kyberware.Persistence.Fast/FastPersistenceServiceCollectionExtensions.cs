@@ -135,7 +135,7 @@ public static class FastPersistenceServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Registers the bounded sink, the two <c>COPY</c> writers and the background drain loop.
+    /// Registers the bounded sink, the writers of the click events and of the SDK events, and the background drain loop.
     /// </summary>
     /// <remarks>
     /// The sink is registered twice on purpose: once by its concrete type, which the drain loop needs
@@ -247,7 +247,7 @@ public static class FastPersistenceServiceCollectionExtensions
         string applicationName,
         int commandTimeoutSeconds)
     {
-        // These four settings are owned by Kyberware:Persistence:Fast rather than by the connection string,
+        // These settings are owned by Kyberware:Persistence:Fast rather than by the connection string,
         // so that there is exactly one place that decides them. Anything else in the connection string
         // is left untouched.
         var connection = new NpgsqlConnectionStringBuilder(connectionString)
@@ -256,6 +256,7 @@ public static class FastPersistenceServiceCollectionExtensions
             MaxPoolSize = options.MaxPoolSize,
             MinPoolSize = options.MinPoolSize,
             CommandTimeout = commandTimeoutSeconds,
+            Timeout = options.CommandTimeoutSeconds,
             Pooling = true,
         };
 

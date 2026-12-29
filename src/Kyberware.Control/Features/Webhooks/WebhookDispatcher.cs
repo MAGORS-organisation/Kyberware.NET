@@ -307,7 +307,10 @@ public sealed class WebhookDispatcher
         _ => (int)status >= 500,
     };
 
-    /// <summary>Truncates an error so a hostile endpoint cannot grow the delivery row.</summary>
+    /// <summary>
+    /// Truncates an error so a hostile endpoint cannot grow the delivery row, and takes out the character U+0000. The answer
+    /// of the endpoint can have it, and PostgreSQL refuses it: the pass would end there, for all tenants.
+    /// </summary>
     private static string Clip(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -315,7 +318,7 @@ public sealed class WebhookDispatcher
             return "The delivery failed.";
         }
 
-        string trimmed = value.Trim();
+        string trimmed = value.Replace('\0', ' ').Trim();
 
         return trimmed.Length <= MaxErrorLength ? trimmed : trimmed[..MaxErrorLength];
     }

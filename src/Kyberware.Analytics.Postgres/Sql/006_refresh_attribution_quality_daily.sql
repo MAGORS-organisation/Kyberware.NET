@@ -33,3 +33,8 @@ ON CONFLICT (bucket, tenant_id, link_id, match_type)
 DO UPDATE SET matches        = EXCLUDED.matches,
               confidence_sum = EXCLUDED.confidence_sum,
               updated_at     = EXCLUDED.updated_at;
+
+-- An installation can get its match after an earlier pass. Nothing above writes its row with the match type 'none' again.
+-- Retention never deletes an installation, so each row that is still true was just written.
+DELETE FROM attribution_quality_daily
+WHERE bucket >= @from AND bucket < @to AND updated_at < @now;

@@ -154,7 +154,7 @@ public sealed class ValkeyRateLimitStoreTests
     public async Task NotFoundEnumerationGuard_SharesTokenBucketAndShadowBanAcrossReplicas()
     {
         var clock = new CryptoTestClock(Now);
-        (IConnectionMultiplexer redis, _) = MockRedis.Create();
+        (IConnectionMultiplexer redis, MockRedisState state) = MockRedis.Create();
         var store = new ValkeyRateLimitStore(clock, NullLogger<ValkeyRateLimitStore>.Instance, redis);
 
         IOptions<EdgeRateLimitOptions> options = Options.Create(new EdgeRateLimitOptions
@@ -171,6 +171,7 @@ public sealed class ValkeyRateLimitStoreTests
         using var metrics = new EdgeMetrics(meterFactory: null, new DomainVerificationFailureRegistry());
         using var replica1 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
         using var replica2 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
+        using var replica3 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
 
         const string attacker = "203.0.113.0/24";
 
@@ -183,6 +184,17 @@ public sealed class ValkeyRateLimitStoreTests
         // Replica2 immediately sees the distributed ban in Valkey.
         Assert.True(await replica2.IsShadowBannedAsync(new DefaultHttpContext(), attacker, TestContext.Current.CancellationToken));
         Assert.False(await replica2.IsShadowBannedAsync(new DefaultHttpContext(), "198.51.100.0/24", TestContext.Current.CancellationToken));
+
+        // The key in Valkey ends after 15 minutes, and the ban ends with it on each replica, also on one that first saw it shortly before.
+        clock.Now = Now.AddMinutes(14);
+        Assert.True(await replica3.IsShadowBannedAsync(new DefaultHttpContext(), attacker, TestContext.Current.CancellationToken));
+        clock.Now = Now.AddMinutes(15);
+        state.Strings.Clear();
+
+        foreach (NotFoundEnumerationGuard replica in new[] { replica1, replica2, replica3 })
+        {
+            Assert.False(await replica.IsShadowBannedAsync(new DefaultHttpContext(), attacker, TestContext.Current.CancellationToken));
+        }
     }
 
     [Fact]

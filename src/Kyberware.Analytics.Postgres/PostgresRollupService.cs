@@ -41,8 +41,12 @@ public sealed partial class PostgresRollupService : IRollupService
     private const string AttributionQualityState = "attribution_quality_daily";
     private const string DomainFirstClickState = "domain_first_click";
 
+    /// <summary>After a stop, a pass counts a complete window, and this can take longer than a report.</summary>
+    private const int MinimumTimeoutSeconds = 600;
+
     private readonly IAnalyticsConnectionFactory _connections;
     private readonly IOptionsMonitor<AnalyticsOptions> _options;
+    private readonly IOptionsMonitor<AnalyticsRetentionOptions> _retention;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<PostgresRollupService> _logger;
     private long _lastPartitionMaintenanceTicks;
@@ -50,21 +54,25 @@ public sealed partial class PostgresRollupService : IRollupService
     /// <summary>Creates the service.</summary>
     /// <param name="connections">Factory for analytics database connections.</param>
     /// <param name="options">Monitor over the analytics options.</param>
+    /// <param name="retention">Monitor over the retention options, which say how old an event can be.</param>
     /// <param name="timeProvider">Clock. Never <see cref="DateTime.UtcNow"/>.</param>
     /// <param name="logger">Logger for the job's own audit trail.</param>
     public PostgresRollupService(
         IAnalyticsConnectionFactory connections,
         IOptionsMonitor<AnalyticsOptions> options,
+        IOptionsMonitor<AnalyticsRetentionOptions> retention,
         TimeProvider timeProvider,
         ILogger<PostgresRollupService> logger)
     {
         ArgumentNullException.ThrowIfNull(connections);
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(retention);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
 
         _connections = connections;
         _options = options;
+        _retention = retention;
         _timeProvider = timeProvider;
         _logger = logger;
     }
@@ -92,12 +100,19 @@ public sealed partial class PostgresRollupService : IRollupService
         // span that was never aggregated answers with zeros rather than with the truth. A job that
         // never ran starts at the first raw event for the same reason: retention drops the events
         // behind the watermark, also those that no pass has read.
+        //
+        // A window is always longer than the part that the pass counts again, for the hours and for the days. Otherwise
+        // each pass would end where the one before it ended.
+        int windowHours = Math.Max(options.RollupMaxWindowHours, options.RollupOverlapHours + 1);
         DateTimeOffset previousHourly = Earliest(state, ClickHourlyState, InstallHourlyState);
         DateTimeOffset hourlyFrom = previousHourly == DateTimeOffset.MinValue
-            ? await FirstWindowStartAsync(connection, hourlyTarget.AddHours(-options.RollupMaxWindowHours), ct)
-            : TruncateHour(previousHourly.AddHours(-options.RollupOverlapHours));
+            ? await FirstWindowStartAsync(connection, hourlyTarget.AddHours(-windowHours), ct)
+            : OverlapStart(
+                previousHourly,
+                options.RollupOverlapHours,
+                TruncateDay(startedAt.AddDays(-_retention.CurrentValue.RawDays)));
         DateTimeOffset hourlyThrough = Earlier(
-            hourlyFrom.AddHours(options.RollupMaxWindowHours),
+            hourlyFrom.AddHours(windowHours),
             hourlyTarget);
 
         if (hourlyThrough <= hourlyFrom)
@@ -112,7 +127,7 @@ public sealed partial class PostgresRollupService : IRollupService
             ? Earlier(hourlyFrom, markedThrough.AddHours(-options.RollupOverlapHours))
             : DateTimeOffset.UnixEpoch;
 
-        int dailyWindowDays = Math.Max(1, options.RollupMaxWindowHours / 24);
+        int dailyWindowDays = Math.Max(2, windowHours / 24);
         DateTimeOffset dailyTarget = TruncateDay(hourlyThrough);
         DateTimeOffset previousDaily =
             Earliest(state, ClickDailyState, InstallDailyState, AttributionQualityState);
@@ -249,6 +264,19 @@ public sealed partial class PostgresRollupService : IRollupService
         return new DateTimeOffset(new DateTime(utc.Year, utc.Month, utc.Day, 0, 0, 0, DateTimeKind.Utc));
     }
 
+    /// <summary>Where the overlap of a pass starts: some hours before the watermark, but not on a day without its events.</summary>
+    /// <remarks>
+    /// Retention deletes the days that are older than <paramref name="rawCutoff"/> and behind the watermark. The overlap can
+    /// reach into such a day when this job stood still for weeks. A second count would then find the installs, which stay, but
+    /// not their conversions.
+    /// </remarks>
+    private static DateTimeOffset OverlapStart(DateTimeOffset watermark, int overlapHours, DateTimeOffset rawCutoff)
+    {
+        DateTimeOffset start = TruncateHour(watermark.AddHours(-overlapHours));
+        DateTimeOffset firstDayWithEvents = Earlier(TruncateDay(watermark), rawCutoff);
+
+        return start >= firstDayWithEvents ? start : firstDayWithEvents;
+    }
 
     private static DateTimeOffset Earlier(DateTimeOffset left, DateTimeOffset right) =>
         left <= right ? left : right;
@@ -348,7 +376,7 @@ public sealed partial class PostgresRollupService : IRollupService
                 now = now.UtcDateTime,
             },
             transaction,
-            commandTimeout: _connections.CommandTimeoutSeconds,
+            commandTimeout: Math.Max(_connections.CommandTimeoutSeconds, MinimumTimeoutSeconds),
             cancellationToken: ct);
 
         return await connection.ExecuteAsync(command);

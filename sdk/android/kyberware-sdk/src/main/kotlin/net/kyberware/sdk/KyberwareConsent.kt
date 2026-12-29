@@ -39,8 +39,8 @@ public data class KyberwareConsent(
 
     /**
      * Whether coarse device signals may be collected and transmitted at all. Signals are
-     * additionally gated on [KyberwareConfig.probabilisticSignals]: consent alone does not switch
-     * probabilistic matching on.
+     * additionally gated on [KyberwareConfig.probabilisticSignals]: the consent alone does not send
+     * them.
      */
     public val allowsDeviceSignals: Boolean
         get() = attribution

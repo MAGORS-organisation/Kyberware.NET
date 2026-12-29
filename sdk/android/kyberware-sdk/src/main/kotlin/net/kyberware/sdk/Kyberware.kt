@@ -683,6 +683,9 @@ public class KyberwareClient internal constructor(
             closed = true
             attributionChanges++
             queue.close()
+            // Android does the write of markAnswerDelivered a moment later. This call waits for it, because it would bring back
+            // the file that deleteLocalData deletes.
+            state.rewrite()
         }
         (application as? Application)?.unregisterActivityLifecycleCallbacks(openReporter)
     }
@@ -742,23 +745,16 @@ public class KyberwareClient internal constructor(
             fun newScope() = CoroutineScope(
                 SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log.error("unhandled SDK failure", e) },
             )
+            // Before the stores are open, because they keep in memory what they find.
+            deleteDataOfAnotherInstallation(application, log)
             val installIdStore = InstallIdStore.open(application, log)
             val state = StateStore(application.getSharedPreferences(StateStore.FILE, Context.MODE_PRIVATE))
-            val queueDirectory = File(application.noBackupFilesDir, QUEUE_DIRECTORY)
-            if (claimInstallMarker(application, log)) {
-                // First process of this installation on this device. Auto Backup may have restored
-                // another installation's id, cached answer and consent; none of them belong here.
-                // The same is true for what a deletion left when the process ended in the middle of it.
-                installIdStore.clear()
-                state.clear()
-                queueDirectory.deleteRecursively()
-            }
             val appVersion = config.appVersion ?: readAppVersion(application)
             val api = KyberwareApi(config, signalsProvider = { collectSignals(application, clock) }, log = log)
             val installId = installIdStore.getOrCreate()
             val queue = EventQueue(
                 // Never backed up, so a restore cannot replay another installation's events.
-                directory = queueDirectory,
+                directory = File(application.noBackupFilesDir, QUEUE_DIRECTORY),
                 maxSize = config.maxQueueSize,
                 flushDelayMillis = config.flushDelayMillis,
                 sender = { batch ->
@@ -791,8 +787,8 @@ public class KyberwareClient internal constructor(
         /**
          * Coarse device signals for `DeviceSignalsDto`: the UI language, the screen size in
          * pixels, the UTC offset in minutes and the model name. Each is shared by millions of
-         * devices; nothing is hashed or combined. Invoked by [KyberwareApi] only when the operator and
-         * the user both opted in.
+         * devices; nothing is hashed or combined. Invoked by [KyberwareApi] only with
+         * [KyberwareConfig.probabilisticSignals] and the attribution consent.
          */
         fun collectSignals(application: Context, clock: Clock): SignalsWire {
             val metrics = try {
@@ -810,21 +806,28 @@ public class KyberwareClient internal constructor(
         }
 
         /**
-         * Creates the install marker and returns `true` when it was missing. The marker lives in
-         * `noBackupFilesDir`, which Auto Backup and device transfer never copy, so it is missing
-         * after a fresh install and after a restore, while the SharedPreferences holding the
-         * install id and the state may have been restored. A marker that cannot be written
-         * returns `false`, so a broken disk does not rotate the install id on every launch.
+         * Deletes what is left of another installation, at the first start of this one. Auto Backup can bring the id, the
+         * cached answer and the consent of a different device, and none of them belong here. The same is true for what a
+         * deletion left when the process ended in the middle of it.
+         *
+         * The first start is the one without the install marker. The marker lives in `noBackupFilesDir`, which Auto Backup
+         * and device transfer never copy, so it is missing after a fresh install and after a restore. It comes after the
+         * deletion: when the process ends before that, the next start deletes the rest, and on a full disk, the deletion
+         * makes room for it. Without access to its folder, nothing is deleted: otherwise, each launch would be a first
+         * start, and rotate the install id.
          */
-        private fun claimInstallMarker(application: Context, log: SdkLog): Boolean = try {
-            val marker = File(application.noBackupFilesDir, INSTALL_MARKER)
-            !marker.exists() && marker.createNewFile()
-        } catch (e: IOException) {
-            log.warn("install marker could not be written", e)
-            false
-        } catch (e: SecurityException) {
-            log.warn("install marker could not be written", e)
-            false
+        private fun deleteDataOfAnotherInstallation(application: Context, log: SdkLog) {
+            val folder = application.noBackupFilesDir
+            val marker = File(folder, INSTALL_MARKER)
+            try {
+                if (marker.exists()) return
+                if (!folder.canWrite()) return log.warn("install marker could not be written, no access to its folder")
+                if (deleteData(application)) marker.createNewFile()
+            } catch (e: IOException) {
+                log.warn("install marker could not be written", e)
+            } catch (e: SecurityException) {
+                log.warn("install marker could not be written", e)
+            }
         }
 
         /**
@@ -836,7 +839,13 @@ public class KyberwareClient internal constructor(
          */
         fun deleteLocalData(application: Context): Boolean {
             val marker = File(application.noBackupFilesDir, INSTALL_MARKER)
-            var done = marker.delete() || !marker.exists()
+            val done = marker.delete() || !marker.exists()
+            return deleteData(application) && done
+        }
+
+        /** Deletes the files. To empty them is not enough: on a full disk, they keep their content. */
+        private fun deleteData(application: Context): Boolean {
+            var done = true
             for (name in listOf(StateStore.FILE, InstallIdStore.PLAIN_FILE, InstallIdStore.ENCRYPTED_FILE)) {
                 done = application.deleteSharedPreferences(name) && done
             }

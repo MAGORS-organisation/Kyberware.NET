@@ -52,9 +52,8 @@ public struct KyberwareConsent: Sendable, Hashable, Codable {
 
     /// Whether device signals may be collected and transmitted at all.
     ///
-    /// Signals are additionally gated on the probabilistic strategy being switched on in
-    /// ``KyberwareConfig/deferredStrategies`` — consent alone does not turn fingerprint-adjacent
-    /// collection on.
+    /// Signals are additionally gated on ``KyberwareDeferredStrategies/probabilistic`` in
+    /// ``KyberwareConfig/deferredStrategies``: the consent alone does not send them.
     public var allowsDeviceSignals: Bool { attribution }
 
     private enum CodingKeys: String, CodingKey {

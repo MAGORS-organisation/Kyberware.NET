@@ -43,16 +43,16 @@ public sealed record RollupRunResult
     /// <summary>Rows written or updated in the hourly click rollup.</summary>
     public int ClickRowsHourly { get; init; }
 
-    /// <summary>Rows written or updated in the hourly install and conversion rollup.</summary>
+    /// <summary>Rows written, updated or deleted in the hourly install and conversion rollup.</summary>
     public int InstallRowsHourly { get; init; }
 
     /// <summary>Rows written or updated in the daily click rollup.</summary>
     public int ClickRowsDaily { get; init; }
 
-    /// <summary>Rows written or updated in the daily install and conversion rollup.</summary>
+    /// <summary>Rows written, updated or deleted in the daily install and conversion rollup.</summary>
     public int InstallRowsDaily { get; init; }
 
-    /// <summary>Rows written or updated in the attribution quality rollup.</summary>
+    /// <summary>Rows written, updated or deleted in the attribution quality rollup.</summary>
     public int AttributionQualityRows { get; init; }
 
     /// <summary>Whether the pass aggregated anything at all.</summary>

@@ -149,6 +149,17 @@ public sealed class KeyRingTests
         Assert.Contains("\"not_after\":\"2026-03-31T17:00:00+00:00\"", document, StringComparison.Ordinal);
     }
 
+    /// <summary>Two replicas start at different times. The document must not depend on it, and a restart must not change it.</summary>
+    [Fact]
+    public void GetJwks_OfTheDerivedKey_IsTheSameOnEachReplica()
+    {
+        JwksDocument first = Create(OptionsFor(SignatureAlgorithms.Ed25519), new CryptoTestClock(Now)).GetJwks();
+        JwksDocument second = Create(OptionsFor(SignatureAlgorithms.Ed25519), new CryptoTestClock(Now.AddMinutes(7))).GetJwks();
+
+        Assert.Null(Assert.Single(first.Keys).NotBefore);
+        Assert.Equal(first.Keys, second.Keys);
+    }
+
     // ------------------------------------------------------------------ keys of the operator
 
     [Fact]

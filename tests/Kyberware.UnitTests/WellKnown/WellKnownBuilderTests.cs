@@ -244,22 +244,42 @@ public sealed class WellKnownBuilderTests
     }
 
     [Fact]
-    public void BuildAasa_SeveralApplications_ProducesOneDetailEntryEach()
+    public void BuildAasa_SeveralApplications_ShareOneEntry_UnlessOneHasItsOwnComponents()
     {
         AasaAppEntry[] apps =
         [
             IosApp,
+            new AasaAppEntry { AppId = "ABCDE12345.sk.zakaznik.shop", Components = [new AasaComponent { Path = "/shop/*" }] },
             new AasaAppEntry { AppId = "ABCDE12345.sk.zakaznik.other" },
         ];
 
         WellKnownDocument document = Require(WellKnownBuilder.BuildAasa(apps));
 
         using JsonDocument parsed = JsonDocument.Parse(document.Json);
-        JsonElement details = parsed.RootElement.GetProperty("applinks").GetProperty("details");
+        JsonElement[] details = [.. parsed.RootElement.GetProperty("applinks").GetProperty("details").EnumerateArray()];
 
-        Assert.Equal(2, details.GetArrayLength());
-        Assert.Equal("ABCDE12345.sk.zakaznik.app", details[0].GetProperty("appIDs")[0].GetString());
-        Assert.Equal("ABCDE12345.sk.zakaznik.other", details[1].GetProperty("appIDs")[0].GetString());
+        Assert.Equal(
+            ["ABCDE12345.sk.zakaznik.app ABCDE12345.sk.zakaznik.other", "ABCDE12345.sk.zakaznik.shop"],
+            details.Select(detail => string.Join(' ', detail.GetProperty("appIDs").EnumerateArray().Select(id => id.GetString()))));
+        Assert.Equal(
+            [WellKnownBuilder.DefaultComponents.Count, 1],
+            details.Select(detail => detail.GetProperty("components").GetArrayLength()));
+    }
+
+    /// <summary>Apple refuses a larger file, and then no Universal Link of the host opens an application.</summary>
+    [Fact]
+    public void BuildAasa_AHundredApplications_FitIntoTheFileOfApple()
+    {
+        AasaAppEntry[] apps =
+        [
+            .. Enumerable.Range(0, 100).Select(number => new AasaAppEntry
+            {
+                AppId = $"ABCDE12345.{new string('a', 255 - 3)}{number:000}",
+                AppClipAppId = $"ABCDE12345.{new string('a', 255 - 8)}{number:000}.Clip",
+            }),
+        ];
+
+        Assert.InRange(Require(WellKnownBuilder.BuildAasa(apps)).Json.Length, 1, 128_000);
     }
 
     [Fact]

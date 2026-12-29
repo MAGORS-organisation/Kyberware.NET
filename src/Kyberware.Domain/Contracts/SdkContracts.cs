@@ -206,7 +206,7 @@ public sealed record EventDto
 /// <summary>How many events of a batch the control plane stored.</summary>
 public sealed record EventBatchAcceptedDto
 {
-    /// <summary>The number of the events that the control plane stored.</summary>
+    /// <summary>The number of the events that are stored. An event that an earlier request stored counts too.</summary>
     public required int Accepted { get; init; }
 
     /// <summary>

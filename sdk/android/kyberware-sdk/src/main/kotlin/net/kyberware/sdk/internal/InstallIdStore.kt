@@ -15,7 +15,7 @@ import java.util.UUID
  *
  * It is random, never derived from a hardware identifier, the advertising identifier or anything
  * else about the device. Uninstalling the application discards it, and a backup restore
- * does not bring it back: [net.kyberware.sdk.KyberwareClient] clears it when its no-backup install marker
+ * does not bring it back: [net.kyberware.sdk.KyberwareClient] deletes it when its no-backup install marker
  * is missing.
  *
  * @param prefs the backing store. See [open] for how it is chosen.
@@ -31,12 +31,6 @@ internal class InstallIdStore(private val prefs: SharedPreferences) {
         return minted
     }
 
-    /** Drops the identifier; the next [getOrCreate] mints a new one. */
-    @Synchronized
-    fun clear() {
-        prefs.edit().remove(KEY_INSTALL_ID).commit()
-    }
-
     internal companion object {
         const val KEY_INSTALL_ID: String = "install_id"
         const val ENCRYPTED_FILE: String = "net.kyberware.sdk.install"
@@ -45,8 +39,8 @@ internal class InstallIdStore(private val prefs: SharedPreferences) {
         /**
          * Opens the store. `androidx.security:security-crypto` is `compileOnly` in the SDK: when the
          * host application ships it and the Android Keystore is usable, the identifier lives in
-         * [EncryptedSharedPreferences]; otherwise (library absent, keystore broken or corrupted,
-         * for example after a backup restore) plain [SharedPreferences] are used.
+         * [EncryptedSharedPreferences]; otherwise (library absent, keystore broken or corrupted)
+         * plain [SharedPreferences] are used.
          * The fallback is chosen once per process; the two files are distinct, so a device that
          * flips between them mints a new identifier, which merely looks like a reinstall.
          */
