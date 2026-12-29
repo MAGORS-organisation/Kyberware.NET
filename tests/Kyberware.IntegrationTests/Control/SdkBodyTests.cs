@@ -6,6 +6,7 @@ using System.Text;
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Contracts;
 
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -67,21 +68,34 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
     {
         Installation installation = await InstallAsync();
         string batch = BatchOf(2_000);
-        using TcpClient phone = new();
-        await phone.ConnectAsync(installation.Address.Host, installation.Address.Port, Ct);
-        await using NetworkStream connection = phone.GetStream();
-        await connection.WriteAsync(
-            Encoding.ASCII.GetBytes(
-                $"POST /v1/events HTTP/1.1\r\nHost: localhost\r\nX-Kyberware-Sdk-Key: {installation.Key}\r\n"
-                + $"Content-Type: application/json\r\nContent-Length: {batch.Length}\r\n\r\n{batch[..^500]}"),
-            Ct);
 
-        using StreamReader answer = new(connection);
-        Assert.Equal("HTTP/1.1 408 Request Timeout", await answer.ReadLineAsync(Ct));
-        string rest = await answer.ReadToEndAsync(Ct);
-        Assert.Contains("Content-Type: application/problem+json", rest, StringComparison.Ordinal);
-        Assert.Contains("\"type\":\"about:blank\"", rest, StringComparison.Ordinal);
+        AssertRequestTimeout(await installation.SendPartAsync(batch, batch.Length - 500));
         Assert.Equal((HttpStatusCode.Accepted, null), await installation.SendAsync("/v1/events", batch));
+    }
+
+    /// <summary>
+    /// The server ends only a body that arrives with less than 240 bytes in one second. A large body has a place, and one client
+    /// must not keep all places of its network.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ALargeBodyThatDoesNotEnd_GivesItsPlaceBackAfterOneMinute()
+    {
+        Installation installation = await InstallAsync(new FastMinute());
+        string batch = BatchOf(LimitOfABatch);
+
+        foreach (string answer in await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => installation.SendPartAsync(batch, batch.Length / 2))))
+        {
+            AssertRequestTimeout(answer);
+        }
+
+        Assert.Equal((HttpStatusCode.Accepted, null), await installation.SendAsync("/v1/events", batch));
+    }
+
+    private static void AssertRequestTimeout(string answer)
+    {
+        Assert.StartsWith("HTTP/1.1 408 Request Timeout\r\n", answer, StringComparison.Ordinal);
+        Assert.Contains("\r\nContent-Type: application/problem+json\r\n", answer, StringComparison.Ordinal);
+        Assert.Contains("\"type\":\"about:blank\"", answer, StringComparison.Ordinal);
     }
 
     private static string BatchOf(int size) =>
@@ -89,13 +103,16 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
 
     private static string Filled(string start, int size, string end) => start + new string('x', size - start.Length - end.Length) + end;
 
-    private async Task<Installation> InstallAsync()
+    private async Task<Installation> InstallAsync(TimeProvider? clock = null)
     {
         KyberwareTestHost<KyberwareControlOptions> host = StartControl(
-            replaceServices: static services => services.Configure<KestrelServerOptions>(
+            replaceServices: services => services
+                .AddSingleton<IStartupFilter>(new AddressOfTheRequest())
+                .AddSingleton(clock ?? TimeProvider.System)
+                .Configure<KestrelServerOptions>(
 
-                // The default is 5 seconds.
-                static server => server.Limits.MinRequestBodyDataRate = new MinDataRate(240, TimeSpan.FromSeconds(2))));
+                    // The default is 5 seconds.
+                    static server => server.Limits.MinRequestBodyDataRate = new MinDataRate(240, TimeSpan.FromSeconds(2))));
         host.UseKestrel(0);
         host.StartServer();
         Guid tenantId = await TestSeed.TenantAsync(Database, "sdk-body", "full", Ct);
@@ -112,17 +129,40 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
         return new Installation(client, await ControlCredentials.IssueSdkKeyAsync(host, Database, tenantId, appId, Ct));
     }
 
+    /// <summary>A clock on which a wait of one minute ends after one second.</summary>
+    private sealed class FastMinute : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            base.CreateTimer(callback, state, dueTime == TimeSpan.FromMinutes(1) ? TimeSpan.FromSeconds(1) : dueTime, period);
+    }
+
     private sealed class Installation(HttpClient client, ControlCredentials key)
     {
-        internal Uri Address { get; } = client.BaseAddress!;
+        /// <summary>A public address, so that the network has its limits.</summary>
+        private const string Address = "8.8.8.8";
 
-        internal string Key { get; } = key.Token;
+        /// <summary>Sends only the start of a batch, waits for the end of the connection, and gives what the server sent.</summary>
+        internal async Task<string> SendPartAsync(string batch, int sent)
+        {
+            using TcpClient phone = new();
+            await phone.ConnectAsync(client.BaseAddress!.Host, client.BaseAddress.Port, Ct);
+            await using NetworkStream connection = phone.GetStream();
+            await connection.WriteAsync(
+                Encoding.ASCII.GetBytes(
+                    $"POST /v1/events HTTP/1.1\r\nHost: localhost\r\nX-Kyberware-Sdk-Key: {key.Token}\r\n{AddressOfTheRequest.Header}: {Address}\r\n"
+                    + $"Content-Type: application/json\r\nContent-Length: {batch.Length}\r\n\r\n{batch[..sent]}"),
+                Ct);
+            using StreamReader answer = new(connection);
+
+            return await answer.ReadToEndAsync(Ct);
+        }
 
         /// <summary>Sends a body, and gives the status and the type of the problem.</summary>
         internal async Task<(HttpStatusCode Status, string? Problem)> SendAsync(string path, string body, bool isChunked = false)
         {
             using HttpRequestMessage request = new(HttpMethod.Post, new Uri(path, UriKind.Relative));
-            request.Headers.Add("X-Kyberware-Sdk-Key", Key);
+            request.Headers.Add("X-Kyberware-Sdk-Key", key.Token);
+            request.Headers.Add(AddressOfTheRequest.Header, Address);
             request.Headers.TransferEncodingChunked = isChunked;
             request.Headers.ExpectContinue = !isChunked;
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");

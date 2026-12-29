@@ -245,31 +245,6 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         }
     }
 
-    /// <summary>A place is there again after one minute, also when the client continues to send.</summary>
-    [RequiresDockerFact]
-    public async Task ALargeBodyThatDoesNotEnd_GivesItsPlaceBack()
-    {
-        Installation installation = await InstallAsync(new FastMinute());
-        string large = LargeEvent();
-        byte[] body = Encoding.UTF8.GetBytes(Installation.BatchOf(large));
-        Pipe[] uploads = [.. Enumerable.Range(0, 4).Select(static _ => new Pipe(new PipeOptions(pauseWriterThreshold: 0)))];
-        Task<HttpResponseMessage>[] answers = [.. uploads.Select(upload => installation.PostAsync(upload.Reader, "8.8.8.7"))];
-
-        foreach (Pipe upload in uploads)
-        {
-            _ = await upload.Writer.WriteAsync(body.AsMemory(..^1), Ct);
-        }
-
-        foreach (Task<HttpResponseMessage> answer in answers)
-        {
-            using HttpResponseMessage refused = await answer;
-            Assert.Equal(HttpStatusCode.RequestTimeout, refused.StatusCode);
-        }
-
-        using HttpResponseMessage accepted = await installation.PostFromAsync("8.8.8.7", large);
-        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
-    }
-
     /// <summary>A phone with a slow network can need a minute for a large batch.</summary>
     [RequiresDockerFact]
     public async Task LargeBatchesThatArriveSlowly_DoNotHoldUpTheOthers()
@@ -312,7 +287,7 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         "SELECT concat(event_type, ' ', count(*), ' ', sum(event_value)) FROM sdk_events GROUP BY event_type ORDER BY event_type",
         cancellationToken: Ct);
 
-    private async Task<Installation> InstallAsync(TimeProvider? clock = null)
+    private async Task<Installation> InstallAsync()
     {
         string host = TestSeed.UniqueHost("repeat");
         Guid tenantId = await TestSeed.TenantAsync(Database, "repeat", "full", Ct);
@@ -331,22 +306,13 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         // Each test sends more events than an installation may send in one minute.
         KyberwareTestHost<KyberwareControlOptions> control = StartControl(
             static settings => settings["Kyberware:RateLimits:EventsBurstLimit"] = "10000",
-            replaceServices: services => services
-                .AddSingleton<IStartupFilter>(new AddressOfTheRequest())
-                .AddSingleton(clock ?? TimeProvider.System));
+            replaceServices: static services => services.AddSingleton<IStartupFilter>(new AddressOfTheRequest()));
 
         return new Installation(
             control.CreateDirectClient(),
             host,
             await ControlCredentials.IssueSdkKeyAsync(control, Database, tenantId, appId, Ct),
             await ControlCredentials.IssueApiKeyAsync(control, Database, tenantId, "owner", Ct));
-    }
-
-    /// <summary>A clock on which a wait of one minute ends after one second.</summary>
-    private sealed class FastMinute : TimeProvider
-    {
-        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
-            base.CreateTimer(callback, state, dueTime == TimeSpan.FromMinutes(1) ? TimeSpan.FromSeconds(1) : dueTime, period);
     }
 
     private sealed class Installation(HttpClient client, string host, ControlCredentials sdkKey, ControlCredentials apiKey)
