@@ -162,6 +162,7 @@ public sealed class AssociationFileMemoryTests
 
         node.Store.Failure = new InvalidOperationException("PostgreSQL does not answer.");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await node.AskAsync("unknown.example.test"));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await node.AskAsync("late.example.test"));
         Assert.True(failures.IsFailing("unknown.example.test"));
 
         node.Store.Failure = null;
@@ -169,11 +170,16 @@ public sealed class AssociationFileMemoryTests
         Assert.False(failures.IsFailing("unknown.example.test"));
 
         Task<string>[] files = await TakeAllPlacesAsync(node);
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, await node.AskAsync("late.example.test"));
-        Assert.False(failures.IsFailing("late.example.test"));
+        Assert.Equal(
+            [HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable],
+            await Task.WhenAll(node.AskAsync("late.example.test"), node.AskAsync("other.example.test")));
+        Assert.True(failures.IsFailing("late.example.test"));
+        Assert.False(failures.IsFailing("other.example.test"));
 
         node.Store.Hold!.SetResult();
         Assert.All(await Task.WhenAll(files), Assert.NotEmpty);
+        Assert.Equal(HttpStatusCode.OK, await node.AskAsync("late.example.test"));
+        Assert.False(failures.IsFailing("late.example.test"));
     }
 
     /// <summary>Asks for the files of four domains, and holds their builds until the test sets the result of the store.</summary>

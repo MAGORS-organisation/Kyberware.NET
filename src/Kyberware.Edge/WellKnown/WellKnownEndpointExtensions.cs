@@ -143,8 +143,12 @@ public static class WellKnownEndpointExtensions
         }
         catch (Exception exception)
         {
-            // Without a place, nobody looked at the domain.
-            failures.Report(host, failed: exception is not TimeoutException);
+            // Without a free place, the node did not try to make the file.
+            if (exception is not TimeoutException)
+            {
+                failures.Report(host, failed: true);
+            }
+
             EdgeLog.WellKnownUnavailable(Logger(loggerFactory), AasaDocumentName, host, exception);
             return Unavailable(AasaDocumentName);
         }
@@ -186,8 +190,12 @@ public static class WellKnownEndpointExtensions
         }
         catch (Exception exception)
         {
-            // Without a place, nobody looked at the domain.
-            failures.Report(host, failed: exception is not TimeoutException);
+            // Without a free place, the node did not try to make the file.
+            if (exception is not TimeoutException)
+            {
+                failures.Report(host, failed: true);
+            }
+
             EdgeLog.WellKnownUnavailable(Logger(loggerFactory), AssetLinksDocumentName, host, exception);
             return Unavailable(AssetLinksDocumentName);
         }
