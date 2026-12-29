@@ -299,7 +299,8 @@ export function buildEventBatch(
  *
  * Three values, each of which millions of devices share: the UI language, the physical
  * screen size and the UTC offset. Nothing is hashed, nothing is combined, and the caller
- * only invokes this when the operator opted in AND the user granted attribution consent.
+ * only invokes this when the site has the option `probabilisticSignals` AND the user granted
+ * attribution consent.
  * `tz_offset` is the offset *from* UTC in minutes (UTC+2 → 120), which is the negation of
  * `Date.prototype.getTimezoneOffset()`.
  */

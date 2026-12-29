@@ -53,7 +53,7 @@ func useTheLeast(url: URL) async throws {
         KyberwareEvent.self, .linkOpen(url: url), .session(), .conversion(name: "purchase"), .custom(name: "x"),
         KyberwareEvent(type: .session))
     // For the tests and the previews of an app.
-    expect(DeferredLink.self, DeferredLink(matched: false, matchType: .none, confidence: 0))
+    expect(DeferredLink.self, DeferredLink(matched: false, matchType: .noMatch, confidence: 0))
     expect(DeferredLink.Link.self, DeferredLink.Link(id: "1"))
     expect(KyberwareProblem.self, KyberwareProblem())
     Kyberware.deleteLocalData()
@@ -137,7 +137,7 @@ func inspect(_ answer: DeferredLink) {
 
     let type: KyberwareMatchType = answer.matchType
     expect(Bool.self, type.isDeterministic)
-    expect(KyberwareMatchType.self, .none, .installReferrer, .login, .claimCode, .probabilistic, .directOpen)
+    expect(KyberwareMatchType.self, .noMatch, .installReferrer, .login, .claimCode, .probabilistic, .directOpen)
 }
 
 func inspect(_ error: KyberwareError) {

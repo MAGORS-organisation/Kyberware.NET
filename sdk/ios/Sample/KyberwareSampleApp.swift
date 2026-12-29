@@ -33,7 +33,7 @@ struct KyberwareSampleApp: App {
                 linkHosts: ["link.example.com"],
                 // Consent starts denied. Give each decision of the user to `setConsent(_:)`.
                 consent: .denied(),
-                // Deterministic strategies only. Probabilistic matching is opt-in:
+                // The SDK sends no device signals. To send them for the probabilistic match, use this line:
                 // deferredStrategies: [.claimCode, .login, .probabilistic]
                 deferredStrategies: .deterministic,
                 logLevel: .info))

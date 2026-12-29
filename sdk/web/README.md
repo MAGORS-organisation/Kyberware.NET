@@ -261,7 +261,10 @@ link with it.
    `kyberware stats quality --last 1h`. The table `By method` must have the method `login`.
 
 The SDK needs the attribution consent for this. If your page never calls `resolve()`, you can omit `url`. The SDK then
-reads the click from `dl_cid` in the address of the page.
+reads the click from `dl_cid` in the address of the page. But always give `url` when your page records the login hint
+immediately after it opens, for example for a visitor who is signed in already. The edge node stores the click only after
+the redirect. Until then, the control plane refuses a login hint without `url` if one of your custom domains has a
+stricter consent mode.
 
 A login hint is valid for 24 hours by default. If `accepted` is `false`, the control plane did not store the login hint,
 and the answer has no `expiresAt`.
@@ -281,7 +284,9 @@ The SDK sends no event itself. Your page sends each event:
 
 - **Consent:** without the analytics consent, the SDK drops each event.
 - **Delivery:** the SDK sends the events some seconds later, or when the visitor leaves the page. Without a network, it
-  keeps up to 200 events for up to 30 days.
+  keeps up to 200 events for up to 30 days. When the SDK gets no answer, it can send an event again, and a control plane
+  from `1.0.0-b1` on counts it one time. With the analytics consent alone, this is true only on the same page. Each page
+  load then has a different installation ID, so an event that a later page sends again counts one more time.
 - **Limit (default):** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the
   other events later.
 

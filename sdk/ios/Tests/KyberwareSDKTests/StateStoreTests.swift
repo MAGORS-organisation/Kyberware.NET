@@ -51,7 +51,7 @@ final class StateStoreTests: XCTestCase {
 
     func testAnAnswerIsAskedForAgainOnlyWhenItIsOneWithoutTheConsent() throws {
         let match = try TestSupport.decode(DeferredLink.self, TestSupport.matchedClaimCodeResponse)
-        let notFinal = DeferredLink(matched: false, matchType: .none, confidence: 0, expiresIn: 3600)
+        let notFinal = DeferredLink(matched: false, matchType: .noMatch, confidence: 0, expiresIn: 3600)
         // 1.0.0-a1 to 1.0.0-a3 did not note whether they had the consent.
         let cases: [(answer: DeferredLink, hadConsent: Bool?, stays: Bool)] = [
             (notFinal, true, true), (notFinal, false, false), (.unmatched, false, false),

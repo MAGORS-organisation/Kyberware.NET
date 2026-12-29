@@ -22,7 +22,7 @@ class SampleApplication : Application() {
                 linkHosts(setOf("link.example.sk"))
                 // Nothing is consented until the person decides. The sample asks on its first screen.
                 consent(KyberwareConsent.denied())
-                // Off by default in the SDK too; shown here so the choice is visible.
+                // The SDK sends no device signals. This is also its default; it is here so that the choice is visible.
                 probabilisticSignals(false)
                 logLevel(if (BuildConfig.DEBUG) KyberwareLogLevel.DEBUG else KyberwareLogLevel.WARN)
             },
