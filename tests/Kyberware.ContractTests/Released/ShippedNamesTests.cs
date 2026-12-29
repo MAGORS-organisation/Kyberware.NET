@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Identity;
 using Kyberware.Edge.Configuration;
 using Kyberware.Persistence.Fast.Configuration;
 
@@ -156,6 +157,22 @@ public sealed partial class ShippedNamesTests
     }
 
     /// <summary>
+    /// Caddy writes the headers of a request into its log when a service does not answer, and it hides only <c>Authorization</c>
+    /// itself. The workflow <c>security.yml</c> looks into the log of a real Caddy.
+    /// </summary>
+    [Fact]
+    public void NoLogOfTheProxy_HasAHeaderWithAKey()
+    {
+        string[] filters = [.. LogFilter().Matches(RepositoryLayout.Read("deploy/Caddyfile")).Select(filter => filter.Value)];
+
+        // The log of Caddy itself, and the access log that a comment shows.
+        Assert.Equal(2, filters.Length);
+        Assert.All(filters, filter => Assert.All(
+            (string[])[KyberwareKeyAuthenticationOptions.ApiKeyHeader, KyberwareKeyAuthenticationOptions.SdkKeyHeader],
+            header => Assert.Contains($"request>headers>{header} delete", filter, StringComparison.Ordinal)));
+    }
+
+    /// <summary>
     /// The script tells the reader to run <c>./setup-dev.sh</c>. A file from Windows does not have the mode for this, so set it in
     /// the index: <c>git update-index --chmod=+x</c>. The umask of a clone can remove the right of the group and of all others.
     /// </summary>
@@ -270,6 +287,10 @@ public sealed partial class ShippedNamesTests
         "^  kyberware-(?<service>[a-z]+):\n(?:(?!  [a-z]).*\n)*?      start_period: (?<seconds>[0-9]+)s$",
         RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex StartPeriod();
+
+    /// <summary>The filter of a log in the Caddyfile.</summary>
+    [GeneratedRegex("format filter {[^}]*}", RegexOptions.CultureInvariant)]
+    private static partial Regex LogFilter();
 
     [GeneratedRegex("^helm (?<value>(?<service>edge|control)[.]probes[.][a-z]+[.][A-Za-z]+)$", RegexOptions.CultureInvariant)]
     private static partial Regex ProbeTime();
