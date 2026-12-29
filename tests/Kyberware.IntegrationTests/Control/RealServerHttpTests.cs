@@ -1,8 +1,10 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Contracts;
 
 using Microsoft.AspNetCore.Http.Metadata;
@@ -25,6 +27,12 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
 {
     /// <summary>The most bytes of a body of the management API.</summary>
     private const int Limit = 1024 * 1024;
+
+    /// <summary>The most bytes of a bulk import.</summary>
+    private const int LimitOfAnImport = 64 * 1024 * 1024;
+
+    private const string Import = "/api/v1/links/bulk";
+    private const string LinesOfJson = "application/x-ndjson";
 
     /// <summary>The routes with a smaller limit of their own.</summary>
     private static readonly Dictionary<string, int> SmallerLimits = new(StringComparer.Ordinal)
@@ -134,31 +142,99 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     }
 
     /// <summary>
-    /// An import has a limit for the number of its rows and one for the length of a row. The server has one for the full body,
-    /// 30,000,000 bytes, and it would end the import after some of its short links exist.
+    /// With a length, the control plane knows the size before it creates a short link. For chunks, the server also counts the line
+    /// before each chunk, so its own limit would refuse the second import here.
     /// </summary>
     [RequiresDockerTheory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task ABulkImport_CanBeLargerThanEachOtherBody(bool isChunked)
+    public async Task ABulkImport_CanHaveExactlyItsLimit(bool isChunked)
     {
-        const int rows = 125;
         KyberwareTestHost<KyberwareControlOptions> host = StartServer();
         using HttpClient client = ClientOf(host);
         ControlCredentials credentials = await IssueOwnerKeyAsync(host);
-        Guid domainId = await TestSeed.DomainAsync(Database, credentials.TenantId, TestSeed.UniqueHost("real-server"), cancellationToken: Ct);
-        string row = $$$"""{"link": {"domain_id": "{{{domainId}}}", "target_url": "https://example.com/"}}""".PadRight(256 * 1024);
-        string batch = string.Join('\n', Enumerable.Repeat(row, rows));
-        Assert.True(batch.Length > 30_000_000, "The body is not larger than the limit of the server.");
+        string row = await RowAsync(credentials);
+        string blankLine = new string(' ', 65_535) + "\n";
+        string batch = row.PadRight(65_535) + "\n" + string.Concat(Enumerable.Repeat(blankLine, (LimitOfAnImport / 65_536) - 1));
+        Assert.Equal(LimitOfAnImport, batch.Length);
 
-        using HttpResponseMessage response = await SendAsync(
-            client, credentials, HttpMethod.Post, "/api/v1/links/bulk", batch, key: null, isChunked, "application/x-ndjson");
-        string[] results = (await response.Content.ReadAsStringAsync(Ct)).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        // The end is longer than the buffers of the network, so the client can only send it when the server reads it.
+        using HttpResponseMessage tooLarge = await SendAsync(
+            client, credentials, HttpMethod.Post, Import, batch + batch[^(16 * Limit)..], "too-large", isChunked, LinesOfJson);
 
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(rows, results.Length);
-        Assert.All(results, result => Assert.Contains("\"ok\":true", result, StringComparison.Ordinal));
-        Assert.Equal((long)rows, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links", cancellationToken: Ct));
+        if (isChunked)
+        {
+            // This client reads the answer only after it has sent the full body.
+            string[] ended = await LinesAsync(tooLarge);
+            Assert.Equal(2, ended.Length);
+            Assert.Contains("\"ok\":true", ended[0], StringComparison.Ordinal);
+            Assert.Contains(ProblemCodes.PayloadTooLarge, ended[1], StringComparison.Ordinal);
+        }
+        else
+        {
+            _ = await AssertProblemAsync(tooLarge, HttpStatusCode.RequestEntityTooLarge, ProblemCodes.PayloadTooLarge);
+        }
+
+        long before = await LinksAsync();
+        Assert.Equal(isChunked ? 1 : 0, before);
+
+        // An import that is refused does not use its key.
+        string key = isChunked ? "at-the-limit" : "too-large";
+        using HttpResponseMessage atTheLimit =
+            await SendAsync(client, credentials, HttpMethod.Post, Import, batch, key, isChunked, LinesOfJson);
+
+        Assert.Equal(HttpStatusCode.OK, atTheLimit.StatusCode);
+        Assert.False(atTheLimit.Headers.Contains("Idempotency-Replayed"));
+        Assert.Contains("\"ok\":true", Assert.Single(await LinesAsync(atTheLimit)), StringComparison.Ordinal);
+        Assert.Equal(before + 1, await LinksAsync());
+    }
+
+    /// <summary>
+    /// Without a length, the first short links exist before the control plane knows the size. The client reads the answer while it
+    /// sends, and it sends until the connection ends.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("blank lines", 1)]
+    [InlineData("a line without an end", 1)]
+    [InlineData("rows", 269)]
+    public async Task ABulkImportWithoutALength_EndsAtItsLimit_WithAnAnswerToItsEnd(string body, int created)
+    {
+        KyberwareTestHost<KyberwareControlOptions> host = StartServer();
+        using HttpClient client = ClientOf(host);
+        ControlCredentials credentials = await IssueOwnerKeyAsync(host);
+        string row = await RowAsync(credentials);
+        string rest = body switch
+        {
+            // They do not count as rows.
+            "blank lines" => new string(' ', 65_535) + "\n",
+            "a line without an end" => new string('x', 65_536),
+
+            // The limit is between the end of a short link and the end of its row.
+            _ => row.PadRight(250_000) + "\n",
+        };
+
+        string[] results = Lines(await ImportWithoutAnEndAsync(host.ClientOptions.BaseAddress, credentials, "import", row + "\n", rest));
+
+        Assert.Equal(created + 1, results.Length);
+        Assert.All(results[..^1], result => Assert.Contains("\"ok\":true", result, StringComparison.Ordinal));
+        BulkLinkResult last = JsonSerializer.Deserialize<BulkLinkResult>(results[^1], WireJson.Options)!;
+        Assert.Equal((null, false, ProblemCodes.PayloadTooLarge), (last.Ref, last.Ok, last.Error));
+        Assert.Contains("64 MiB", last.Detail, StringComparison.Ordinal);
+        Assert.Equal(created, await LinksAsync());
+
+        // The import has ended as each other one: its key has the summary, and the audit log has its entry.
+        using HttpResponseMessage repeated =
+            await SendAsync(client, credentials, HttpMethod.Post, Import, row, "import", mediaType: LinesOfJson);
+        Assert.Equal(
+            string.Create(CultureInfo.InvariantCulture, $$"""{"created":{{created}},"failed":1}"""),
+            await repeated.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(
+            [string.Create(CultureInfo.InvariantCulture, $"{created} 1")],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                "SELECT concat_ws(' ', metadata->>'created', metadata->>'failed') FROM audit_log WHERE action = $1",
+                [AuditActions.LinkBulkImported],
+                Ct));
     }
 
     [RequiresDockerFact]
@@ -188,6 +264,88 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
 
         Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links", cancellationToken: Ct));
     }
+
+    /// <summary>
+    /// Sends an import without a length and without an end, and reads its answer at the same time. An HttpClient reads the answer
+    /// only after it has sent the full body.
+    /// </summary>
+    /// <returns>The body of the answer.</returns>
+    private static async Task<string> ImportWithoutAnEndAsync(
+        Uri server, ControlCredentials credentials, string key, string start, string rest)
+    {
+        using CancellationTokenSource patience = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        patience.CancelAfter(TimeSpan.FromMinutes(1));
+        using TcpClient tcp = new();
+        await tcp.ConnectAsync(server.Host, server.Port, patience.Token);
+        await using NetworkStream connection = tcp.GetStream();
+        Task sending = SendAsync();
+        string answer = await ReadAsync();
+        Assert.False(sending.IsCompleted, "The control plane closed the connection before the client had the answer.");
+        tcp.Close();
+        _ = await Assert.ThrowsAnyAsync<Exception>(() => sending);
+
+        return answer;
+
+        async Task SendAsync()
+        {
+            await connection.WriteAsync(
+                Encoding.ASCII.GetBytes(
+                    $"POST {Import} HTTP/1.1\r\nHost: {server.Authority}\r\nX-Api-Key: {credentials.Token}\r\n"
+                    + $"Idempotency-Key: {key}\r\nContent-Type: {LinesOfJson}\r\nTransfer-Encoding: chunked\r\n\r\n"),
+                patience.Token);
+            await connection.WriteAsync(Chunk(start), patience.Token);
+            byte[] next = Chunk(rest);
+
+            while (true)
+            {
+                await connection.WriteAsync(next, patience.Token);
+            }
+        }
+
+        async Task<string> ReadAsync()
+        {
+            using StreamReader reader = new(connection, Encoding.UTF8, leaveOpen: true);
+            Assert.Equal("HTTP/1.1 200 OK", await reader.ReadLineAsync(patience.Token));
+
+            while (!string.IsNullOrEmpty(await reader.ReadLineAsync(patience.Token)))
+            {
+                // A header.
+            }
+
+            StringBuilder text = new();
+
+            while (int.Parse((await reader.ReadLineAsync(patience.Token))!, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is > 0 and int size)
+            {
+                char[] chunk = new char[size];
+                Assert.Equal(size, await reader.ReadBlockAsync(chunk, patience.Token));
+                Assert.Equal(string.Empty, await reader.ReadLineAsync(patience.Token));
+                _ = text.Append(chunk);
+            }
+
+            return text.ToString();
+        }
+
+        static byte[] Chunk(string content)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(content);
+
+            return [.. Encoding.ASCII.GetBytes(bytes.Length.ToString("X", CultureInfo.InvariantCulture) + "\r\n"), .. bytes, .. "\r\n"u8];
+        }
+    }
+
+    /// <summary>A row of an import that creates a short link.</summary>
+    private async Task<string> RowAsync(ControlCredentials credentials)
+    {
+        Guid domainId = await TestSeed.DomainAsync(Database, credentials.TenantId, TestSeed.UniqueHost("real-server"), cancellationToken: Ct);
+
+        return $$$"""{"link": {"domain_id": "{{{domainId}}}", "target_url": "https://example.com/"}}""";
+    }
+
+    private static async Task<string[]> LinesAsync(HttpResponseMessage response) => Lines(await response.Content.ReadAsStringAsync(Ct));
+
+    private static string[] Lines(string text) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    private Task<long> LinksAsync() => Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links", cancellationToken: Ct);
 
     private KyberwareTestHost<KyberwareControlOptions> StartServer(Action<Dictionary<string, string?>>? configure = null)
     {

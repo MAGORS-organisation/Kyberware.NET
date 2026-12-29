@@ -152,23 +152,22 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
             StringComparison.Ordinal);
 
         Dictionary<string, JsonObject> operations = OpenApiComparison.Operations(api.Document);
-        string[] smaller =
+        string[] own =
         [
             .. from operation in operations
-               let text = (string?)operation.Value["description"] ?? string.Empty
-               where text.Contains("The body can have at most 32 KiB.", StringComparison.Ordinal)
-               select operation.Key,
+               let limit = OwnLimit().Match((string?)operation.Value["description"] ?? string.Empty)
+               where limit.Success
+               select $"{operation.Key}: {limit.Groups[1].Value}",
         ];
-        Assert.Equal(["POST /api/v1/claim-codes", "POST /api/v1/webhooks"], smaller.Order(StringComparer.Ordinal));
+        Assert.Equal(
+            ["POST /api/v1/claim-codes: 32 KiB", "POST /api/v1/links/bulk: 64 MiB", "POST /api/v1/webhooks: 32 KiB"],
+            own.Order(StringComparer.Ordinal));
 
-        // The rows of an import have limits, and the body has none, so 413 is no answer of this route.
-        JsonObject import = operations["POST /api/v1/links/bulk"];
         Assert.Contains(
             BulkCreateLinks.MaxLineLength.ToString("N0", CultureInfo.InvariantCulture),
-            Numbers().Matches((string)import["description"]!).Select(number => number.Value));
-        Assert.Null(import["responses"]!["413"]);
+            Numbers().Matches((string)operations["POST /api/v1/links/bulk"]["description"]!).Select(number => number.Value));
         Assert.All(
-            operations.Where(operation => operation.Value["requestBody"] is not null && operation.Value != import),
+            operations.Where(operation => operation.Value["requestBody"] is not null),
             operation => Assert.True(operation.Value["responses"]!["413"] is not null, operation.Key));
     }
 
@@ -209,6 +208,9 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
 
     [GeneratedRegex("[0-9][0-9,]*", RegexOptions.CultureInvariant)]
     private static partial Regex Numbers();
+
+    [GeneratedRegex(@"The body can have at most ([0-9]+ [KM]iB)\.", RegexOptions.CultureInvariant)]
+    private static partial Regex OwnLimit();
 
     [GeneratedRegex("at most [0-9,]+ characters", RegexOptions.CultureInvariant)]
     private static partial Regex AtMost();

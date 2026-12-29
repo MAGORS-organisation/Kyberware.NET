@@ -45,7 +45,7 @@ internal sealed partial class DocumentContractTransformer : IOpenApiDocumentTran
         (403, "The credential does not have the necessary scope or role."),
         (404, "The resource does not exist in the tenant of the credential."),
         (409, "The request does not agree with the present state of the resource, or the `Idempotency-Key` was used before."),
-        (413, $"The body of the request is too large. On `/api/v1/*`, it can have at most {BodyLimitMiddleware.MaxBytes / (1024 * 1024)} MiB, or less when the text of the route says so."),
+        (413, $"The body of the request is too large. On `/api/v1/*`, it can have at most {BodyLimitMiddleware.MaxBytes / (1024 * 1024)} MiB if the text of the route has no other size."),
         (415, "The `Content-Type` of the request is not supported."),
         (422, "The target URL is not safe, or the short link is too large."),
         (429, "A rate limit is exceeded."),

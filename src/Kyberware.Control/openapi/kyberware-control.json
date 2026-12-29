@@ -214,7 +214,7 @@
           "Links"
         ],
         "summary": "Creates many short links in one request.",
-        "description": "Each line of the body is one JSON object: `link` is the body of `POST /api/v1/links`, and `ref` is a value of your own. The answer has one line for each row, in the same order, as soon as the row is processed. A row that fails does not stop the import. A tenant can run two imports at the same time (`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows (`Kyberware:Control:BulkMaxRows`). A line has at most 262,144 characters. The body has no other limit.\n\nA repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first import, as `application/json`. The control plane does not compare the rows, so use a new key for each import.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "Each line of the body is one JSON object: `link` is the body of `POST /api/v1/links`, and `ref` is a value of your own. The answer has one line for each row, in the same order, as soon as the row is processed. A row that fails does not stop the import. A tenant can run two imports at the same time (`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows (`Kyberware:Control:BulkMaxRows`). A line has at most 262,144 characters.\n\nAn import with more rows or with a larger body ends at the limit. The last line of the answer then has the error `payload-too-large` and no `ref`. The short links of the rows before it exist, and you can send the other rows in a new import. If the `Content-Length` is above the limit, the answer is `413`, and no short link exists.\n\nA repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first import, as `application/json`. The control plane does not compare the rows, so use a new key for each import. The body can have at most 64 MiB.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "BulkCreateLinks",
         "parameters": [
           {
@@ -266,6 +266,9 @@
           },
           "409": {
             "$ref": "#/components/responses/Conflict"
+          },
+          "413": {
+            "$ref": "#/components/responses/RequestEntityTooLarge"
           },
           "415": {
             "$ref": "#/components/responses/UnsupportedMediaType"
@@ -9540,7 +9543,7 @@
         }
       },
       "RequestEntityTooLarge": {
-        "description": "The body of the request is too large. On `/api/v1/*`, it can have at most 1 MiB, or less when the text of the route says so.",
+        "description": "The body of the request is too large. On `/api/v1/*`, it can have at most 1 MiB if the text of the route has no other size.",
         "headers": {
           "Kyberware-Api-Version": {
             "description": "The major version of the management API. Each answer of `/api/v1/*` has it.",

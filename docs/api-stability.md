@@ -165,10 +165,11 @@ Each route follows these conventions.
   items. The form of a cursor is not a part of the API, and a new release can refuse an old cursor. Then read the list
   from the start. A report of `/api/v1/analytics/*` is not a list: it has no pages, and its `limit` has a range of its own.
 - **Limits of a request:** the OpenAPI document says how long a text can be, and how many items a list can have. An emoji can
-  count as two or more characters. A body of `/api/v1/*` can have at most 1 MiB, or less when the text of the route says so.
-  A larger one gets `413` with the type `payload-too-large`. Only the body of `POST /api/v1/links/bulk` has no limit, but the
-  number of its rows and the length of each line have one. An answer can have a longer value than a request, because an older
-  release stored it.
+  count as two or more characters. A body of `/api/v1/*` can have at most 1 MiB if the text of the route has no other size.
+  A larger one gets `413` with the type `payload-too-large`. The body of `POST /api/v1/links/bulk` can have 64 MiB. A larger
+  import without a `Content-Length` ends at this limit: the last line of the answer has the error `payload-too-large`, and
+  the short links of the rows before it exist. An answer can have a longer value than a request, because an older release
+  stored it.
 - **Errors:** an error of the control plane is a problem document (RFC 9457). Use its `type`, not its `title` or its
   `detail`. One cause has one type, and `about:blank` is the type of an error that has no type of its own.
   `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It can
