@@ -152,6 +152,7 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
            request>client_ip delete
            request>uri regexp "\?.*" ""
            request>headers delete
+           error regexp "->\S+" "->hidden:"
          }
        }
      ```
@@ -1303,6 +1304,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Edge node (`kyberware-edge`), many iOS applications of one domain:** in `apple-app-site-association`, each application had
   an entry of its own, always with the same rules for the paths. With about 30 applications, the file was larger than 128 KB,
   and Apple refuses such a file. Then no short link of the domain opened an app on iOS. Now all applications share one entry.
+- **Edge node (`kyberware-edge`), metric `kyberware_edge_domain_verification_failures`:** while PostgreSQL did not
+  answer, each host in a request counted as a domain with a broken association file, also a host that nobody has. It
+  counted until the next start of the edge node. Now only a registered domain counts, until the edge node can make its
+  file again.
 - **Edge node (`kyberware-edge`), PostgreSQL that hangs:** a visitor of a short link that is not in a cache could wait
   for more than 30 seconds for the HTTP `503`. Now the edge node waits for a connection for at most 5 seconds
   (`Kyberware:Persistence:Fast:CommandTimeoutSeconds`). A `Timeout` in its connection string has no effect anymore. In

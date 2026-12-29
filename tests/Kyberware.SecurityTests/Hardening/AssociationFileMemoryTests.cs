@@ -139,8 +139,8 @@ public sealed class AssociationFileMemoryTests
         await using Node node = new(apps: 1, fingerprints: 1);
         Task<string>[] files = await TakeAllPlacesAsync(node);
 
-        // Shorter than the wait for a place.
-        Assert.Equal(HttpStatusCode.NotFound, await node.AskAsync("unknown.example.test").WaitAsync(TimeSpan.FromSeconds(4), Ct));
+        // A request that waits in vain for a place gets 503.
+        Assert.Equal(HttpStatusCode.NotFound, await node.AskAsync("unknown.example.test"));
         Assert.Equal(files.Length, node.Store.Builds);
 
         node.Store.Hold!.SetResult();
@@ -153,33 +153,39 @@ public sealed class AssociationFileMemoryTests
             node.Valkey.Lifetimes.Single(entry => entry.Key.Contains("0.example.test", StringComparison.Ordinal)).Value);
     }
 
-    /// <summary>The metric names the domains whose file cannot be made. A node with too much work says nothing about a domain.</summary>
+    /// <summary>A file that the node cannot make is invisible from outside, so an operator can have an alert for this metric.</summary>
     [Fact]
-    public async Task AFailedDomain_IsCounted_UntilTheNodeKnowsItsAnswerAgain()
+    public async Task TheMetric_CountsADomain_UntilItsFileWorksAgain()
     {
         await using Node node = new(apps: 1, fingerprints: 1);
         DomainVerificationFailureRegistry failures = node.Services.GetRequiredService<DomainVerificationFailureRegistry>();
 
+        // While PostgreSQL does not answer, the node does not know whether somebody has the host. Each visitor can invent one.
         node.Store.Failure = new InvalidOperationException("PostgreSQL does not answer.");
         Assert.Equal(HttpStatusCode.ServiceUnavailable, await node.AskAsync("unknown.example.test"));
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, await node.AskAsync("late.example.test"));
-        Assert.True(failures.IsFailing("unknown.example.test"));
+        Assert.Equal(0, failures.Count);
 
         node.Store.Failure = null;
-        Assert.Equal(HttpStatusCode.NotFound, await node.AskAsync("unknown.example.test"));
-        Assert.False(failures.IsFailing("unknown.example.test"));
+        node.Store.BuildFailure = new InvalidOperationException("An application has a wrong value.");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await node.AskAsync("broken.example.test"));
+        Assert.Equal(1, failures.Count);
 
+        // The domain has no iOS application.
+        Assert.Equal(HttpStatusCode.NotFound, await node.AskAsync("broken.example.test", WellKnownPaths.AppleAppSiteAssociation));
+        Assert.Equal(1, failures.Count);
+
+        // Without a free place, the node does not try to make a file.
+        node.Store.BuildFailure = null;
         Task<string>[] files = await TakeAllPlacesAsync(node);
         Assert.Equal(
             [HttpStatusCode.ServiceUnavailable, HttpStatusCode.ServiceUnavailable],
-            await Task.WhenAll(node.AskAsync("late.example.test"), node.AskAsync("other.example.test")));
-        Assert.True(failures.IsFailing("late.example.test"));
-        Assert.False(failures.IsFailing("other.example.test"));
+            await Task.WhenAll(node.AskAsync("broken.example.test"), node.AskAsync("other.example.test")));
+        Assert.Equal(1, failures.Count);
 
         node.Store.Hold!.SetResult();
         Assert.All(await Task.WhenAll(files), Assert.NotEmpty);
-        Assert.Equal(HttpStatusCode.OK, await node.AskAsync("late.example.test"));
-        Assert.False(failures.IsFailing("late.example.test"));
+        Assert.Equal(HttpStatusCode.OK, await node.AskAsync("broken.example.test"));
+        Assert.Equal(0, failures.Count);
     }
 
     /// <summary>Asks for the files of four domains, and holds their builds until the test sets the result of the store.</summary>
@@ -188,9 +194,12 @@ public sealed class AssociationFileMemoryTests
         node.Store.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<string>[] files = [.. Enumerable.Range(0, 4).Select(number => node.GetAsync($"{number}.example.test"))];
 
-        while (node.Store.Builds < files.Length)
+        using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(60));
+
+        while (node.Store.Now < files.Length)
         {
-            await Task.Delay(5, Ct);
+            await Task.Delay(5, limit.Token);
         }
 
         return files;
@@ -255,10 +264,10 @@ public sealed class AssociationFileMemoryTests
 
         internal IEnumerable<CapturedLog> Logs => _factory.Logs.Entries;
 
-        internal async Task<HttpStatusCode> AskAsync(string host)
+        internal async Task<HttpStatusCode> AskAsync(string host, string path = WellKnownPaths.AssetLinks)
         {
             using HttpClient client = _node.CreateClient();
-            using HttpResponseMessage response = await client.GetAsync(new Uri($"http://{host}{WellKnownPaths.AssetLinks}"), Ct);
+            using HttpResponseMessage response = await client.GetAsync(new Uri($"http://{host}{path}"), Ct);
 
             return response.StatusCode;
         }
@@ -283,17 +292,21 @@ public sealed class AssociationFileMemoryTests
     private sealed class Store(int apps, int fingerprints) : IDomainConfigStore
     {
         private readonly Lock _gate = new();
-        private int _now;
 
         internal int Builds { get; private set; }
+
+        internal int Now { get; private set; }
 
         internal int MostAtOnce { get; private set; }
 
         /// <summary>Each build waits for it.</summary>
         internal TaskCompletionSource? Hold { get; set; }
 
-        /// <summary>What the database answers in place of a result.</summary>
+        /// <summary>What the database answers in place of a domain.</summary>
         internal Exception? Failure { get; set; }
+
+        /// <summary>What a build ends with.</summary>
+        internal Exception? BuildFailure { get; set; }
 
         internal static WellKnownDocument Build(int apps, int fingerprints) => WellKnownBuilder.BuildAssetLinks(
         [
@@ -308,10 +321,15 @@ public sealed class AssociationFileMemoryTests
 
         public async ValueTask<WellKnownDocument?> BuildAssetLinksAsync(string host, CancellationToken ct)
         {
+            if (BuildFailure is not null)
+            {
+                throw BuildFailure;
+            }
+
             lock (_gate)
             {
                 Builds++;
-                MostAtOnce = Math.Max(MostAtOnce, ++_now);
+                MostAtOnce = Math.Max(MostAtOnce, ++Now);
             }
 
             await Task.Delay(20, ct);
@@ -319,7 +337,7 @@ public sealed class AssociationFileMemoryTests
 
             lock (_gate)
             {
-                _now--;
+                Now--;
             }
 
             return host == "unknown.example.test" ? null : Build(apps, fingerprints);

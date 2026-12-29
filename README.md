@@ -759,6 +759,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 | `kyberware_click_events_dropped_total` | The click events that an edge node lost. The label `reason` is `channel_full`, `write_failed`, or `stopping`. The metric does not count the events in the memory of a process that stops abnormally. |
 | `kyberware_geoip_available` | The value is `0` when an edge node has no GeoIP database. |
 | `kyberware_geoip_build_timestamp_seconds` | The time at which the provider built the GeoIP database. An alert rule for an old database is `time() - kyberware_geoip_build_timestamp_seconds > 30 * 86400`. |
+| `kyberware_edge_domain_verification_failures` | The registered domains whose association file an edge node could not make at its last try. Without this file, a short link of the domain opens the website and not the app. |
 | `kyberware_worker_runs_total` with `outcome="failed"` | The background jobs that failed. The refresh of the GeoIP database has the label `job="kyberware.worker.geoip-update"`. In Prometheus, this label is `exported_job`, because Prometheus uses `job` for its own target. |
 | `kyberware_attribution_rejected_total` with `outcome="network_rate_limited"` | The requests of SDKs that one of the last three limits in [Rate Limits](#rate-limits) refused. It also counts the requests of a network that named too many slugs that do not exist. The statistics then do not have the direct opens of this network, and no other metric shows this. |
 

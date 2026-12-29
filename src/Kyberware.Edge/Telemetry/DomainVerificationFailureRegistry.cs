@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace Kyberware.Edge.Telemetry;
 
 /// <summary>
-/// Hosts whose Apple or Android association file currently fails to build or validate, behind the
+/// Domains whose Apple or Android association file this node could not make at its last try, behind the
 /// <c>kyberware_edge_domain_verification_failures</c> gauge.
 /// </summary>
 /// <remarks>
@@ -14,47 +14,38 @@ namespace Kyberware.Edge.Telemetry;
 /// needs something to count.
 /// </para>
 /// <para>
-/// The registry is a set rather than a counter so that a host failing on every request is counted
-/// once, and so that a host that starts working again removes itself. It is written by whatever
-/// serves <c>/.well-known/*</c> and read only by the metric.
+/// The registry is a set rather than a counter so that a domain failing on every request is counted
+/// once, and so that a domain that starts working again removes itself. It is written by whatever
+/// serves <c>/.well-known/*</c> and read only by the metric. Only a registered domain belongs here: each
+/// visitor can invent a host, and nobody would ask for it again and so remove it.
 /// </para>
 /// </remarks>
 public sealed class DomainVerificationFailureRegistry
 {
-    /// <summary>
-    /// The most hosts in the registry. While PostgreSQL does not answer, a request for a host that nobody has fails too, and each
-    /// visitor can name many of them.
-    /// </summary>
-    private const int MaxHosts = 1_000;
+    private readonly ConcurrentDictionary<(string Host, string Document), byte> _failing = new();
 
-    private readonly ConcurrentDictionary<string, byte> _failing =
-        new(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>Number of hosts currently in a failed state.</summary>
-    public int Count => _failing.Count;
+    /// <summary>Number of domains with at least one file in a failed state.</summary>
+    public int Count => _failing.Keys.Select(file => file.Host).Distinct(StringComparer.Ordinal).Count();
 
     /// <summary>
-    /// Records the current verification state of one host.
+    /// Records the current state of one association file.
     /// </summary>
-    /// <param name="host">Normalized host.</param>
-    /// <param name="failed"><see langword="true"/> when the association file cannot be made.</param>
-    /// <exception cref="ArgumentException"><paramref name="host"/> is null or blank.</exception>
-    public void Report(string host, bool failed)
+    /// <param name="host">Normalized host of a registered domain.</param>
+    /// <param name="document">Name of the file. The two files of a domain fail and work independently.</param>
+    /// <param name="failed"><see langword="true"/> when the node could not make the file.</param>
+    /// <exception cref="ArgumentException"><paramref name="host"/> or <paramref name="document"/> is null or blank.</exception>
+    public void Report(string host, string document, bool failed)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        ArgumentException.ThrowIfNullOrWhiteSpace(document);
 
-        if (!failed)
+        if (failed)
         {
-            _ = _failing.TryRemove(host, out _);
+            _failing[(host, document)] = 0;
         }
-        else if (_failing.Count < MaxHosts)
+        else
         {
-            _failing[host] = 0;
+            _ = _failing.TryRemove((host, document), out _);
         }
     }
-
-    /// <summary>Whether a host is currently recorded as failing.</summary>
-    /// <param name="host">Normalized host.</param>
-    /// <returns><see langword="true"/> when the host is in a failed state.</returns>
-    public bool IsFailing(string host) => host is not null && _failing.ContainsKey(host);
 }

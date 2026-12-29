@@ -5,23 +5,24 @@ namespace Kyberware.UnitTests.Edge;
 
 public sealed class DomainVerificationFailureRegistryTests
 {
-    /// <summary>While PostgreSQL does not answer, a request for a host that nobody has fails too, and each visitor can name many.</summary>
+    /// <summary>A domain has two association files, and each of them can fail on its own.</summary>
     [Fact]
-    public void TheRegistry_KeepsOnlySomeHosts_AndHasPlaceAgainWhenOneOfThemWorks()
+    public void ADomain_CountsOnce_UntilBothOfItsFilesWork()
     {
+        const string Ios = "apple-app-site-association";
+        const string Android = "assetlinks.json";
         DomainVerificationFailureRegistry registry = new();
 
-        for (int i = 0; i < 1_500; i++)
-        {
-            registry.Report($"{i}.example.test", failed: true);
-        }
+        registry.Report("go.example.com", Android, failed: true);
+        registry.Report("go.example.com", Android, failed: true);
+        registry.Report("go.example.com", Ios, failed: true);
+        Assert.Equal(1, registry.Count);
 
-        Assert.Equal(1_000, registry.Count);
+        registry.Report("go.example.com", Ios, failed: false);
+        registry.Report("app.example.com", Android, failed: false);
+        Assert.Equal(1, registry.Count);
 
-        registry.Report("0.example.test", failed: false);
-        registry.Report("late.example.test", failed: true);
-
-        Assert.Equal(1_000, registry.Count);
-        Assert.True(registry.IsFailing("late.example.test"));
+        registry.Report("go.example.com", Android, failed: false);
+        Assert.Equal(0, registry.Count);
     }
 }

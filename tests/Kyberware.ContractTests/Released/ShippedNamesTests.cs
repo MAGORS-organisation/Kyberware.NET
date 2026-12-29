@@ -162,13 +162,23 @@ public sealed partial class ShippedNamesTests
     [Fact]
     public void NoLogOfTheProxy_HasAKeyOrAnAddressOfAVisitor()
     {
-        string[] filters = [.. LogFilter().Matches(RepositoryLayout.Read("deploy/Caddyfile")).Select(filter => filter.Value)];
+        string[] lines =
+        [
+            "request>remote_ip delete",
+            "request>client_ip delete",
+            "request>uri regexp \"\\?.*\" \"\"",
+            "request>headers delete",
+        ];
+        string[][] filters =
+        [
+            .. LogFilter().Matches(RepositoryLayout.Read("deploy/Caddyfile"))
+                .Select(filter => filter.Value.Split('\n', StringSplitOptions.TrimEntries)),
+        ];
 
         // The log of Caddy itself, and the access log that a comment shows.
         Assert.Equal(2, filters.Length);
-        Assert.All(filters, filter => Assert.All(
-            (string[])["request>remote_ip delete", "request>client_ip delete", "request>uri regexp \"\\?.*\" \"\"", "request>headers delete"],
-            line => Assert.Contains(line, filter, StringComparison.Ordinal)));
+        Assert.All([.. lines, "error regexp \"->\\S+\" \"->hidden:\""], line => Assert.Contains(line, filters[0]));
+        Assert.All(lines, line => Assert.Contains($"#\t\t\t{line}", filters[1]));
     }
 
     /// <summary>
