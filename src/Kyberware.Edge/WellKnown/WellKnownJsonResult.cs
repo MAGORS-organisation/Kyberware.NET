@@ -33,7 +33,8 @@ namespace Kyberware.Edge.WellKnown;
 internal sealed class WellKnownJsonResult : IResult
 {
     /// <summary>
-    /// The bytes of one write. The server has a copy of each write until the client reads it, and only then takes the next one.
+    /// The bytes of one write. The server keeps a copy of a write until the client has read it, and it does not take the next one
+    /// while 64 KiB wait.
     /// </summary>
     private const int PartLength = 64 * 1024;
 
