@@ -652,15 +652,13 @@ public static class AttributionEndpointExtensions
             }
         }
 
+        // Not a token for the read: the server could not read the rest of the body anymore, and would log an error.
         using CancellationTokenSource tooSlow = new(AttributionRateLimiters.LongestArrival, timeProvider);
-        using CancellationTokenSource end = CancellationTokenSource.CreateLinkedTokenSource(tooSlow.Token, cancellationToken);
+        using CancellationTokenRegistration end = tooSlow.Token.Register(body.CancelPendingRead);
+        ReadResult whole = await body.ReadAtLeastAsync(maxBytes + 1, cancellationToken);
+        body.AdvanceTo(whole.Buffer.Start, whole.Buffer.End);
 
-        try
-        {
-            ReadResult whole = await body.ReadAtLeastAsync(maxBytes + 1, end.Token);
-            body.AdvanceTo(whole.Buffer.Start, whole.Buffer.End);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        if (whole.IsCanceled)
         {
             return KyberwareProblem.ForStatus(StatusCodes.Status408RequestTimeout);
         }

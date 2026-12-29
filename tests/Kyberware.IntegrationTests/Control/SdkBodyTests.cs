@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Net.Sockets;
@@ -9,6 +10,8 @@ using Kyberware.Domain.Contracts;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -75,12 +78,13 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
 
     /// <summary>
     /// The server ends only a body that arrives with less than 240 bytes in one second. A large body has a place, and one client
-    /// must not keep all places of its network.
+    /// must not keep all places of its network. Such a body is no error of the server.
     /// </summary>
     [RequiresDockerFact]
     public async Task ALargeBodyThatDoesNotEnd_GivesItsPlaceBackAfterOneMinute()
     {
-        Installation installation = await InstallAsync(new FastMinute());
+        using ServerErrors errors = new();
+        Installation installation = await InstallAsync(new FastMinute(), errors);
         string batch = BatchOf(LimitOfABatch);
 
         foreach (string answer in await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => installation.SendPartAsync(batch, batch.Length / 2))))
@@ -89,6 +93,7 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
         }
 
         Assert.Equal((HttpStatusCode.Accepted, null), await installation.SendAsync("/v1/events", batch));
+        Assert.Empty(errors.Lines);
     }
 
     private static void AssertRequestTimeout(string answer)
@@ -103,10 +108,11 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
 
     private static string Filled(string start, int size, string end) => start + new string('x', size - start.Length - end.Length) + end;
 
-    private async Task<Installation> InstallAsync(TimeProvider? clock = null)
+    private async Task<Installation> InstallAsync(TimeProvider? clock = null, ServerErrors? errors = null)
     {
         KyberwareTestHost<KyberwareControlOptions> host = StartControl(
             replaceServices: services => services
+                .AddLogging(logging => logging.AddProvider(errors ?? new ServerErrors()))
                 .AddSingleton<IStartupFilter>(new AddressOfTheRequest())
                 .AddSingleton(clock ?? TimeProvider.System)
                 .Configure<KestrelServerOptions>(
@@ -136,12 +142,40 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
             base.CreateTimer(callback, state, dueTime == TimeSpan.FromMinutes(1) ? TimeSpan.FromSeconds(1) : dueTime, period);
     }
 
+    /// <summary>Keeps the errors that the server writes to its log.</summary>
+    private sealed class ServerErrors : ILoggerProvider, ILogger
+    {
+        private readonly ConcurrentQueue<string> _lines = new();
+
+        internal IReadOnlyCollection<string> Lines => _lines;
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName.StartsWith("Microsoft.AspNetCore.Server.", StringComparison.Ordinal) ? this : NullLogger.Instance;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+            {
+                _lines.Enqueue($"{formatter(state, exception)} {exception?.Message}");
+            }
+        }
+
+        public void Dispose()
+        {
+        }
+    }
+
     private sealed class Installation(HttpClient client, ControlCredentials key)
     {
         /// <summary>A public address, so that the network has its limits.</summary>
         private const string Address = "8.8.8.8";
 
-        /// <summary>Sends only the start of a batch, waits for the end of the connection, and gives what the server sent.</summary>
+        /// <summary>Sends only the start of a batch, and gives the answer, which has chunks.</summary>
         internal async Task<string> SendPartAsync(string batch, int sent)
         {
             using TcpClient phone = new();
@@ -152,9 +186,16 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
                     $"POST /v1/events HTTP/1.1\r\nHost: localhost\r\nX-Kyberware-Sdk-Key: {key.Token}\r\n{AddressOfTheRequest.Header}: {Address}\r\n"
                     + $"Content-Type: application/json\r\nContent-Length: {batch.Length}\r\n\r\n{batch[..sent]}"),
                 Ct);
-            using StreamReader answer = new(connection);
+            using StreamReader reader = new(connection);
+            char[] part = new char[4096];
+            string answer = string.Empty;
 
-            return await answer.ReadToEndAsync(Ct);
+            while (!answer.EndsWith("\r\n0\r\n\r\n", StringComparison.Ordinal) && await reader.ReadAsync(part, Ct) is > 0 and int read)
+            {
+                answer += new string(part, 0, read);
+            }
+
+            return answer;
         }
 
         /// <summary>Sends a body, and gives the status and the type of the problem.</summary>
