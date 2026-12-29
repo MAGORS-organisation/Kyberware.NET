@@ -206,7 +206,8 @@ Each route follows these conventions.
   default rule. Thus you can store a campaign that is not complete. The control plane checks these values when a new short
   link gets them. The answer to this request then has the error, with the name of the member of the short link. When you
   store a campaign, the control plane checks the form of the request, `name`, and `og`. It also checks each limit for the
-  length of a text and for the number of items. These limits are the same as for a short link.
+  length of a text and for the number of items. These limits are the same as for a short link. Only a text in a routing rule
+  has no limit of its own in a campaign.
 - The archive of `GET /api/v1/exports/tenant` has a layout with a version of its own, which is in `manifest.json`. A member
   that the API has too has the same name and the same value in the archive. These differences stay:
   - A member without a value is `null`, so each line of a file has the same members.

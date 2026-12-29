@@ -132,6 +132,28 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
         }
     }
 
+    /// <summary>The OpenAPI document says that only the number and the size of the rules have a limit here.</summary>
+    [RequiresDockerFact]
+    public async Task ALongTextInARoutingRule_IsStored_ButNoLinkGetsIt()
+    {
+        Fixture fixture = await SeedAsync("campaigns-long-text-in-a-rule");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string template = new('t', RoutingRuleValidator.MaxReferrerTemplateLength + 1);
+        string rule = $$$"""{"id": "default", "then": {"action": "store_only", "store_url": "https://example.com/", "referrer_template": "{{{template}}}"}}""";
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, Campaigns, $$"""{"name": "Long", "target_url": "https://example.com/", "routing_rules": [{{rule}}]}""", Ct);
+        JsonObject campaign = await ReadAsync(created);
+        Assert.True(created.StatusCode == HttpStatusCode.Created, campaign.ToJsonString());
+        Assert.Equal(template, (string?)campaign["routing_rules"]?[0]?["then"]?["referrer_template"]);
+
+        using HttpResponseMessage refused = await fixture.Key.PostRawAsync(
+            client, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "", "campaign_id": "{{(string?)campaign["id"]}}"}""", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(
+            "routing_rules[0].then.referrer_template", Assert.Single((await ReadAsync(refused))["errors"]!.AsObject()).Key);
+    }
+
     [RequiresDockerFact]
     public async Task AViewer_ReadsCampaigns_AndCannotChangeThem()
     {

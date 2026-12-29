@@ -826,7 +826,7 @@
           "Campaigns"
         ],
         "summary": "Creates a campaign.",
-        "description": "A campaign is a named set of values. When a new short link names it in `campaign_id`, the short link gets the UTM parameters, the routing rules, the tags, and the defaults that the request does not have. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, and a wrong deep link path are thus stored here, and each new link that gets them is refused. The error then names the member of the link. The limits for the length of a text and for the number of items are here the same as for a link.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "A campaign is a named set of values. When a new short link names it in `campaign_id`, the short link gets the UTM parameters, the routing rules, the tags, and the defaults that the request does not have. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, and a wrong deep link path are thus stored here, and each new link that gets them is refused. The error then names the member of the link. The limits for the length of a text and for the number of items are here the same as for a link. Only a text in a routing rule has no limit of its own here.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "CreateCampaign",
         "parameters": [
           {
@@ -967,7 +967,7 @@
           "Campaigns"
         ],
         "summary": "Changes a campaign.",
-        "description": "An absent member does not change, `null` clears the member, and another value replaces it. Short links that were created from the campaign keep their values. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, and a wrong deep link path are thus stored here, and each new link that gets them is refused. The error then names the member of the link. The limits for the length of a text and for the number of items are here the same as for a link.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
+        "description": "An absent member does not change, `null` clears the member, and another value replaces it. Short links that were created from the campaign keep their values. A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target URL, routing rules that are not valid, and a wrong deep link path are thus stored here, and each new link that gets them is refused. The error then names the member of the link. The limits for the length of a text and for the number of items are here the same as for a link. Only a text in a routing rule has no limit of its own here.\n\nNeeds the role `editor` or a higher one. A key that has scopes also needs the scope `links:write`.",
         "operationId": "UpdateCampaign",
         "parameters": [
           {
