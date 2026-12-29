@@ -123,7 +123,7 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 - All other short links get HTTP `503`. If PostgreSQL hangs, a visitor waits between 5 and 16 seconds for this answer.
 - The edge nodes lose the click events of this time.
 - The API and the SDK routes answer with HTTP `503`. If PostgreSQL hangs, this can take about two minutes.
-- The control plane keeps a checked key in memory for 60 seconds at most. After that, it cannot check the key, and a network with more than 10 requests in one minute gets HTTP `429`. This applies to an API key and to an SDK key, also to a correct one.
+- The control plane keeps a checked key in memory for 60 seconds at most. After that, it must check the key again, and this is not possible now. A network that sends more than 10 requests with this key in one minute then gets HTTP `429` for the further ones. This applies to an API key and to an SDK key, also to a correct one.
 - After a `503` or a `429`, the SDKs keep their events and send them later.
 - When PostgreSQL answers again, the first query of an edge node can still fail, because its connection is old. One visitor then gets HTTP `503`, or the edge node loses the click events of up to 250 ms.
 
