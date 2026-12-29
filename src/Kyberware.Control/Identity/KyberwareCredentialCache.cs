@@ -39,6 +39,12 @@ public sealed partial class KyberwareCredentialCache : IDisposable
     /// <summary>How many verified decisions the cache holds before evicting the least recent.</summary>
     private const long Capacity = 10_000;
 
+    /// <summary>
+    /// Longest wait for the check of another request. A check needs less than one second, but one with a dead connection to the
+    /// database can hang for more than one minute. The Web SDK waits 4 seconds for an answer.
+    /// </summary>
+    private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(2);
+
     /// <summary>Pub/Sub channel carrying key, tenant, and app credential invalidation events.</summary>
     public const string InvalidationChannel = "kyberware:credential:invalidation";
 
@@ -49,6 +55,7 @@ public sealed partial class KyberwareCredentialCache : IDisposable
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _keyFingerprints = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _tenantFingerprints = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _appFingerprints = new();
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<object?>> _runningChecks = new(StringComparer.Ordinal);
     private readonly TimeSpan _lifetime;
     private readonly TimeProvider _timeProvider;
     private readonly IConnectionMultiplexer? _redis;
@@ -96,6 +103,104 @@ public sealed partial class KyberwareCredentialCache : IDisposable
     /// </summary>
     /// <returns>The current invalidation generation token.</returns>
     public long CaptureGeneration() => Volatile.Read(ref _generation);
+
+    /// <summary>How many checks run at this moment.</summary>
+    internal int RunningChecks => _runningChecks.Count;
+
+    /// <summary>
+    /// Checks a key and remembers a success. The requests that arrive with the same key during the check wait for its result.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Many phones share one network, and a network has only a few attempts. When their SDK key is not in the cache anymore, their
+    /// requests come at the same moment. If each of them started a check, a correct key would be refused.
+    /// </para>
+    /// <para>
+    /// The other requests take only a success. A different end can have its reason in the first request, for example no attempt
+    /// left for its network. Thus each of them then checks the key itself, also when the check hangs.
+    /// </para>
+    /// </remarks>
+    /// <typeparam name="TCandidate">Type of the row behind the key.</typeparam>
+    /// <param name="scheme">Authentication scheme.</param>
+    /// <param name="presentedKey">The key as received. Never stored.</param>
+    /// <param name="check">Gives the row behind the key, or <see langword="null"/> for a key that is refused.</param>
+    /// <param name="cancellationToken">Ends when the client of this request hangs up.</param>
+    /// <returns>The row behind the key, or <see langword="null"/> for a key that is refused.</returns>
+    public async Task<TCandidate?> CheckOnceAsync<TCandidate>(
+        string scheme,
+        string presentedKey,
+        Func<CancellationToken, Task<TCandidate?>> check,
+        CancellationToken cancellationToken)
+        where TCandidate : class, IKeyCandidate
+    {
+        ArgumentNullException.ThrowIfNull(check);
+
+        string fingerprint = Fingerprint(scheme, presentedKey);
+        TaskCompletionSource<object?> own = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<object?> running = _runningChecks.GetOrAdd(fingerprint, own);
+
+        if (running != own)
+        {
+            try
+            {
+                if (await running.Task.WaitAsync(LongestWait, _timeProvider, cancellationToken) is TCandidate shared)
+                {
+                    return shared;
+                }
+            }
+            catch (TimeoutException)
+            {
+            }
+
+            return await CheckAsync(CaptureGeneration(), cancellationToken);
+        }
+
+        TCandidate? candidate = null;
+        long generation = CaptureGeneration();
+
+        try
+        {
+            // Others can wait for this check, so it does not end when the client of this request hangs up.
+            candidate = await CheckAsync(generation, CancellationToken.None);
+
+            return candidate;
+        }
+        finally
+        {
+            // In this order: a request that comes after a revocation must not find the check from before it.
+            _ = _runningChecks.TryRemove(fingerprint, out _);
+            own.SetResult(
+                candidate is null || WasInvalidatedAfter(candidate.KeyId, candidate.TenantId, candidate.OwnerApp, generation)
+                    ? null
+                    : candidate);
+        }
+
+        async Task<TCandidate?> CheckAsync(long snapshotGeneration, CancellationToken token)
+        {
+            // Another check can have ended after this request looked into the cache.
+            if (TryGet(scheme, presentedKey, out TCandidate? known))
+            {
+                return known;
+            }
+
+            TCandidate? result = await check(token);
+
+            if (result is not null)
+            {
+                Set(
+                    scheme,
+                    presentedKey,
+                    result,
+                    result.KeyId,
+                    result.TenantId,
+                    result.ExpiresAt,
+                    result.OwnerApp,
+                    snapshotGeneration);
+            }
+
+            return result;
+        }
+    }
 
     /// <summary>Looks up a previously verified decision.</summary>
     /// <typeparam name="TValue">Type of the cached identity.</typeparam>

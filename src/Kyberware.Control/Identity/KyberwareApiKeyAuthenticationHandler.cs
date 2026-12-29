@@ -22,9 +22,10 @@ namespace Kyberware.Control.Identity;
 /// inside <see cref="Argon2PasswordHasher"/> — never in an <c>==</c>.
 /// </para>
 /// <para>
-/// Every refusal is the same refusal. An unknown prefix, a wrong secret, an expired key, a suspended
-/// tenant and an exhausted attempt budget all produce one message and one status, because telling
-/// them apart would turn the endpoint into an oracle for which keys exist.
+/// Every refusal of a checked key is the same refusal. An unknown prefix, a wrong secret, an expired key and a
+/// suspended tenant all produce one message and one status, because telling them apart would turn the endpoint
+/// into an oracle for which keys exist. When the attempts are used up, nobody checks the key, so the answer
+/// (<see cref="KyberwareUncheckedKeyResultHandler"/>) is the same for each key too.
 /// </para>
 /// <para>
 /// Nothing here logs the presented value, the <c>Authorization</c> header or the caller's address.
@@ -109,19 +110,35 @@ public sealed class KyberwareApiKeyAuthenticationHandler
             _cache.InvalidateKey(cached.KeyId);
         }
 
+        ApiKeyCandidate? candidate = await _cache.CheckOnceAsync(
+            Scheme.Name,
+            presented,
+            cancellationToken => CheckAsync(presented, prefix, cancellationToken),
+            Context.RequestAborted);
+
+        return candidate is null ? AuthenticateResult.Fail(Refused) : Success(candidate, prefix);
+    }
+
+    /// <summary>Checks a key that is not in the cache.</summary>
+    /// <param name="presented">The key as received.</param>
+    /// <param name="prefix">Its non-secret prefix.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The row behind the key, or <see langword="null"/> when the key is refused.</returns>
+    private async Task<ApiKeyCandidate?> CheckAsync(string presented, string prefix, CancellationToken cancellationToken)
+    {
         if (!await _limiter.TryAcquireAsync(
                 KyberwareKeyCredentialReader.AddressPrefix(Context.Connection.RemoteIpAddress),
                 prefix,
-                Context.RequestAborted))
+                cancellationToken))
         {
             Logger.LogWarning(
                 "Authentication attempts exhausted for key prefix {KeyPrefix}.", prefix);
 
-            return AuthenticateResult.Fail(Refused);
+            Context.Features.Set(new KyberwareUncheckedKey(Scheme.Name));
+            return null;
         }
 
-        long snapshotGeneration = _cache.CaptureGeneration();
-        ApiKeyCandidate? candidate = await _store.FindApiKeyAsync(prefix, Context.RequestAborted);
+        ApiKeyCandidate? candidate = await _store.FindApiKeyAsync(prefix, cancellationToken);
 
         // The verification runs even when the prefix is unknown, against a hash that cannot match,
         // so that a present key and an absent one take the same time to refuse.
@@ -129,7 +146,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
 
         if (candidate is null || !verified)
         {
-            return AuthenticateResult.Fail(Refused);
+            return null;
         }
 
         DateTimeOffset now = _timeProvider.GetUtcNow();
@@ -141,7 +158,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
                 Logger.LogInformation("Expired API key presented, prefix {KeyPrefix}.", prefix);
             }
 
-            return AuthenticateResult.Fail(Refused);
+            return null;
         }
 
         if (!string.Equals(candidate.TenantStatus, TenantStatuses.Active, StringComparison.Ordinal))
@@ -152,7 +169,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
                     "API key {KeyPrefix} belongs to a tenant that is not active.", prefix);
             }
 
-            return AuthenticateResult.Fail(Refused);
+            return null;
         }
 
         if (!KyberwareRoles.IsKnown(candidate.Role))
@@ -162,20 +179,12 @@ public sealed class KyberwareApiKeyAuthenticationHandler
             Logger.LogWarning(
                 "API key {KeyPrefix} carries the unknown role {Role}.", prefix, candidate.Role);
 
-            return AuthenticateResult.Fail(Refused);
+            return null;
         }
 
-        _cache.Set(
-            Scheme.Name,
-            presented,
-            candidate,
-            candidate.KeyId,
-            candidate.TenantId,
-            candidate.ExpiresAt,
-            snapshotGeneration: snapshotGeneration);
-        await _store.TouchApiKeyAsync(candidate.KeyId, now, Context.RequestAborted);
+        await _store.TouchApiKeyAsync(candidate.KeyId, now, cancellationToken);
 
-        return Success(candidate, prefix);
+        return candidate;
     }
 
     /// <inheritdoc />
