@@ -523,20 +523,16 @@ class ConsentRulesTest {
     fun resolveWritesNoFileOnTheThreadOfTheCaller() {
         val writers = CopyOnWriteArrayList<Thread>()
         val client = client(KyberwareConsent.granted())
-        app.beforeWrite = { if (!isMarkingTheAnswer()) writers += Thread.currentThread() }
+        app.beforeWrite = { writers += Thread.currentThread() }
 
         runBlocking { client.resolve() }
 
         assertEquals(3, writers.size, "the referrer, the answer, and the note about first_open")
         assertFalse(Thread.currentThread() in writers, "an app calls resolve() on its main thread")
 
-        app.beforeWrite = { writers += Thread.currentThread() }
         runBlocking { client.resolve() }
         assertEquals(3, writers.size, "a later call writes nothing")
     }
-
-    /** This one does not wait for the file, see [StateStore.markAnswerDelivered]. */
-    private fun isMarkingTheAnswer() = Throwable().stackTrace.any { it.methodName == "markAnswerDelivered" }
 
     @Test
     fun aMatchIsNotLost_whenTheCallerWasCancelledWhileItWasWritten() = runBlocking {

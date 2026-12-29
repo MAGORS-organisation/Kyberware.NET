@@ -83,6 +83,15 @@ internal class FakeSharedPreferences(
 ) : SharedPreferences {
     private val values = HashMap(stored)
 
+    /** `true` while the file does not have the values of the last `apply()`. */
+    private var isWaiting = false
+
+    /** As in Android, the file gets the values of `apply()` a moment later, and nobody hears of a failure. */
+    fun writeWhatWaits() {
+        if (isWaiting) write(HashMap(values))
+        isWaiting = false
+    }
+
     override fun getAll(): MutableMap<String, *> = HashMap(values)
 
     override fun getString(key: String, defValue: String?): String? = values[key] as? String ?: defValue
@@ -128,19 +137,24 @@ internal class FakeSharedPreferences(
 
         override fun clear(): SharedPreferences.Editor = apply { clearFirst = true }
 
-        /** Android writes the file a moment later, and reports no failure. */
         override fun apply() {
-            commit()
+            changeMemory()
+            isWaiting = true
         }
 
         override fun commit(): Boolean {
+            changeMemory()
+            isWaiting = false
+            return write(HashMap(values))
+        }
+
+        private fun changeMemory() {
             if (clearFirst) values.clear()
             for ((key, value) in pending) {
                 if (value === REMOVE || value == null) values.remove(key) else values[key] = value
             }
             pending.clear()
             clearFirst = false
-            return write(HashMap(values))
         }
     }
 
@@ -157,6 +171,9 @@ internal class FakeSharedPreferences(
 internal class FakeApp(private val files: File) : Application() {
     private val disk = HashMap<String, Map<String, Any?>>()
     private val open = HashMap<String, FakeSharedPreferences>()
+
+    /** All preferences of this process. A deleted file is not open anymore, but a write of it can still wait. */
+    private val used = ArrayList<FakeSharedPreferences>()
 
     /** Who watches the activities. */
     val watchers = ArrayList<ActivityLifecycleCallbacks>()
@@ -192,7 +209,7 @@ internal class FakeApp(private val files: File) : Application() {
             beforeWrite()
             if (!isDiskFull && writesLeft-- > 0) disk[name] = values
             !isDiskFull
-        }
+        }.also { used += it }
     }
 
     override fun deleteSharedPreferences(name: String): Boolean {
@@ -206,12 +223,18 @@ internal class FakeApp(private val files: File) : Application() {
     override fun getNoBackupFilesDir(): File = files
 
     /** The process ends. Only the files stay. */
-    fun endProcess() = open.clear()
+    fun endProcess() {
+        used.forEach { it.writeWhatWaits() }
+        used.clear()
+        open.clear()
+    }
 
     /** The file as the next process finds it. */
     fun onDisk(name: String): SharedPreferences = FakeSharedPreferences(disk[name].orEmpty())
 
-    /** Everything that is left on the device: each stored value, and each file. */
-    fun leftovers(): List<String> =
-        disk.values.flatMap { it.keys } + files.walk().filter { it != files }.map { it.name }
+    /** Everything that is left on the device a moment later: each stored value, and each file. */
+    fun leftovers(): List<String> {
+        used.forEach { it.writeWhatWaits() }
+        return disk.values.flatMap { it.keys } + files.walk().filter { it != files }.map { it.name }
+    }
 }

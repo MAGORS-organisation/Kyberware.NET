@@ -683,6 +683,9 @@ public class KyberwareClient internal constructor(
             closed = true
             attributionChanges++
             queue.close()
+            // Android does the write of markAnswerDelivered a moment later. This call waits for it, because it would bring back
+            // the file that deleteLocalData deletes.
+            state.rewrite()
         }
         (application as? Application)?.unregisterActivityLifecycleCallbacks(openReporter)
     }
