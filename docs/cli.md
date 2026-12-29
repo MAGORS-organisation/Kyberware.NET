@@ -610,7 +610,8 @@ Do these procedures in this order, and complete them before January 11, 2027:
   The visitor sees a claim code only in an in-app browser.
 - **Android:** a visitor without the app sees the interstitial before Google Play.
 - **Dry run:** it does not find a slug that is in use, a host without a DNS record, or a link with too much data (about
-  2.7 kB). The import then reports this row as `failed`, creates the other links, and ends with exit code 5.
+  2.7 kB). It also does not find a title or an Open Graph text above 2,048 characters, a description above 4,000, or a UTM
+  parameter above 255. The import then reports this row as `failed`, creates the other links, and ends with exit code 5.
 
 ### Export the Links from Google
 
