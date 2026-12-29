@@ -6035,7 +6035,7 @@
         "type": "object",
         "properties": {
           "url": {
-            "maxLength": 8192,
+            "maxLength": 8500,
             "minLength": 1,
             "type": "string",
             "description": "The URL of the reported short link."

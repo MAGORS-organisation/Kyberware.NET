@@ -6,6 +6,7 @@ using System.Text.Json;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Contracts;
+using Kyberware.Edge.Configuration;
 
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Routing;
@@ -158,7 +159,7 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
         _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "reported", "https://example.com/", cancellationToken: Ct);
         string report = $$"""
             {
-              "url": "{{$"https://{domain}/reported?".PadRight(8_192, 'a')}}",
+              "url": "{{$"https://{domain}/reported?".PadRight(8_500, 'a')}}",
               "reason": "copyright",
               "details": "{{string.Concat(Enumerable.Repeat("\\u017e", 20_000))}}",
               "reporter_email": "{{"@example.com".PadLeft(320, 'a')}}"
@@ -183,6 +184,41 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
             request.Headers.ExpectContinue = !isChunked;
 
             return await client.SendAsync(request, Ct);
+        }
+    }
+
+    /// <summary>The limit of an edge node is for the request line, which does not have the scheme and the host of the address.</summary>
+    [RequiresDockerFact]
+    public async Task AnAbuseReport_CanHaveTheLongestAddressThatAnEdgeNodeAnswers()
+    {
+        string domain = string.Join('.', new string('a', 63), new string('b', 63), new string('c', 63), new string('d', 56), "test");
+        string address = $"https://{domain}/reported?".PadRight("https://".Length + domain.Length + 8_192 - "GET  HTTP/1.1\r\n".Length, 'q');
+        Guid tenantId = await TestSeed.TenantAsync(Database, "real-server", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, domain, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "reported", "https://example.com/", cancellationToken: Ct);
+        KyberwareTestHost<EdgeOptions> edge = StartEdge();
+        edge.UseKestrel(0);
+        edge.StartServer();
+        using HttpClient client = new(new SocketsHttpHandler { AllowAutoRedirect = false });
+
+        Assert.Equal(HttpStatusCode.Redirect, await VisitAsync(address));
+        Assert.Equal(HttpStatusCode.RequestUriTooLong, await VisitAsync(address + "q"));
+
+        using HttpClient control = ClientOf(StartServer());
+        using StringContent report = new($$"""{"url": "{{address}}", "reason": "spam"}""", Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await control.PostAsync(new Uri("/abuse-reports", UriKind.Relative), report, Ct);
+
+        Assert.True(response.StatusCode == HttpStatusCode.Accepted, await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(1L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM abuse_reports", cancellationToken: Ct));
+
+        async Task<HttpStatusCode> VisitAsync(string address)
+        {
+            string path = address[$"https://{domain}".Length..];
+            using HttpRequestMessage request = new(HttpMethod.Get, new Uri(edge.ClientOptions.BaseAddress, path)) { Headers = { Host = domain } };
+            request.Headers.TryAddWithoutValidation("User-Agent", UserAgents.DesktopChrome);
+            using HttpResponseMessage answer = await client.SendAsync(request, Ct);
+
+            return answer.StatusCode;
         }
     }
 
