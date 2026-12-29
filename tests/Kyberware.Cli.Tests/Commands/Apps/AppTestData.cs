@@ -18,6 +18,17 @@ internal static class AppTestData
 
     public const string WhoamiHint = "  `kyberware whoami` shows the key in use.";
 
+    private const string DomainFullDetail =
+        "The domain go.example.com already has 100 applications. Remove the domain from one of them, or use a different domain.";
+
+    /// <summary>What standard error has after <see cref="DomainFull"/>.</summary>
+    public static readonly string[] DomainFullError =
+    [
+        "✗ A quota on the server was reached, so the request was refused.",
+        "  " + DomainFullDetail,
+        "  `kyberware apps edit <app> --remove-domain <host>` removes a domain from an app.",
+    ];
+
     /// <summary>The app list of a workspace with an Android and an iOS app of the same bundle id, as the server orders it.</summary>
     public static JsonObject[] BothPlatforms() => [WorkspaceFixtures.AndroidAppObject(), WorkspaceFixtures.IosAppObject()];
 
@@ -64,6 +75,10 @@ internal static class AppTestData
                 line => line.StartsWith("  The server answered " + verboseRequest + " with HTTP 403", StringComparison.Ordinal));
         }
     }
+
+    /// <summary>The answer to a request with a domain that has the most apps already.</summary>
+    public static HttpResponseMessage DomainFull() =>
+        CliHarness.ProblemResponse(HttpStatusCode.Conflict, "quota-exceeded", DomainFullDetail);
 
     /// <summary>The answer to a request with a domain that the workspace does not have.</summary>
     /// <param name="place">The place of the domain in <c>domain_ids</c>.</param>

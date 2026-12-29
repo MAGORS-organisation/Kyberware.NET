@@ -204,6 +204,37 @@ public static class TestSeed
         return appId;
     }
 
+    /// <summary>Inserts many Android applications and associates each one with the same domain.</summary>
+    /// <param name="database">The test database.</param>
+    /// <param name="tenantId">Owning tenant.</param>
+    /// <param name="domainId">Domain to associate.</param>
+    /// <param name="count">The number of the applications.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The application identifiers.</returns>
+    public static async Task<IReadOnlyList<Guid>> AppsAsync(
+        TestDatabase database,
+        Guid tenantId,
+        Guid domainId,
+        int count,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+
+        IReadOnlyList<string> ids = await Sql.StringsAsync(
+            database.DataSource,
+            """
+            WITH added AS (
+                INSERT INTO apps (tenant_id, platform, bundle_id)
+                SELECT $1, 'android', 'com.example.app' || number FROM generate_series(1, $3) number
+                RETURNING id)
+            INSERT INTO app_domains (app_id, domain_id) SELECT id, $2 FROM added RETURNING app_id::text
+            """,
+            [tenantId, domainId, count],
+            cancellationToken);
+
+        return [.. ids.Select(Guid.Parse)];
+    }
+
     /// <summary>Inserts an installation.</summary>
     /// <param name="database">The test database.</param>
     /// <param name="tenantId">Owning tenant.</param>

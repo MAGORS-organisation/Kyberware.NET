@@ -192,6 +192,10 @@ public static class ManageApps
                 "An application with this platform and bundle identifier already exists in this "
                 + "tenant. Update that registration instead of adding a second one.");
         }
+        catch (DomainFullException full)
+        {
+            return TooManyApps(full);
+        }
 
         await InvalidatePairedHostsAsync(pairings, cache, attached);
 
@@ -268,25 +272,32 @@ public static class ManageApps
         IReadOnlyList<Guid> previouslyAttached = [];
         IReadOnlyList<Guid> attached = [];
 
-        app = await audit.RecordAsync(
-            async token =>
-            {
-                AppEntity? changed = await apps.ChangeAsync(id, Apply, token);
+        try
+        {
+            app = await audit.RecordAsync(
+                async token =>
+                {
+                    AppEntity? changed = await apps.ChangeAsync(id, Apply, token);
 
-                // Read before the replacement: a host the application is being detached from has to
-                // drop its cached association file too, or it keeps advertising the app until the
-                // entry expires.
-                previouslyAttached = await pairings.ForAppAsync(id, token);
-                attached = changed is not null && request.DomainIds.IsGiven
-                    ? await pairings.ReplaceAsync(id, request.DomainIds.Value ?? [], token)
-                    : previouslyAttached;
+                    // Read before the replacement: a host the application is being detached from has to
+                    // drop its cached association file too, or it keeps advertising the app until the
+                    // entry expires.
+                    previouslyAttached = await pairings.ForAppAsync(id, token);
+                    attached = changed is not null && request.DomainIds.IsGiven
+                        ? await pairings.ReplaceAsync(id, request.DomainIds.Value ?? [], token)
+                        : previouslyAttached;
 
-                return changed;
-            },
-            changed => changed is null
-                ? null
-                : Describe(caller, AuditActions.AppUpdated, changed, new() { ["fields"] = AdministrativeAudit.Fields(request) }),
-            cancellationToken);
+                    return changed;
+                },
+                changed => changed is null
+                    ? null
+                    : Describe(caller, AuditActions.AppUpdated, changed, new() { ["fields"] = AdministrativeAudit.Fields(request) }),
+                cancellationToken);
+        }
+        catch (DomainFullException full)
+        {
+            return TooManyApps(full);
+        }
 
         if (app is null)
         {
@@ -359,6 +370,15 @@ public static class ManageApps
 
         return TypedResults.NoContent();
     }
+
+    /// <summary>The answer to a request that would give a domain too many applications.</summary>
+    /// <param name="full">What the store said. It names the host and the number.</param>
+    /// <returns>409. Nothing of the request is stored.</returns>
+    private static IResult TooManyApps(DomainFullException full) =>
+        KyberwareProblem.Conflict(
+            ProblemCodes.QuotaExceeded,
+            "The domain has too many applications.",
+            full.Message + " Remove the domain from one of them, or use a different domain.");
 
     /// <summary>Describes a write of an application for the audit trail.</summary>
     /// <param name="caller">The authenticated caller.</param>

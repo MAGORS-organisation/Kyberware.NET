@@ -17,6 +17,12 @@ public sealed class AppRepository
     /// <summary>Stored platform value for an Android application.</summary>
     public const string AndroidPlatform = "android";
 
+    /// <summary>
+    /// The most applications that one domain can have. An edge node builds the association files of a domain from all of them, and
+    /// all tenants share its memory.
+    /// </summary>
+    public const int MaxAppsPerDomain = 100;
+
     private readonly KyberwareDbContext _db;
 
     /// <summary>Creates the repository.</summary>
@@ -105,6 +111,7 @@ public sealed class AppRepository
     /// <returns><see langword="true"/> when the pairing was created, <see langword="false"/> when
     /// it already existed.</returns>
     /// <exception cref="InvalidOperationException">Either side belongs to another tenant.</exception>
+    /// <exception cref="DomainFullException">The domain has <see cref="MaxAppsPerDomain"/> applications or more.</exception>
     /// <remarks>
     /// <c>app_domains</c> carries no tenant column, so both ends are loaded through the tenant
     /// filter first. That check is not decoration: it is the only thing standing between a caller
@@ -137,6 +144,18 @@ public sealed class AppRepository
         if (exists)
         {
             return false;
+        }
+
+        // Two requests at the same moment would each count without the other one. The lock on the tenant makes them take turns. A
+        // lock on the domain could let two requests with several domains wait for each other.
+        _ = await _db.Tenants
+            .FromSql($"SELECT * FROM tenants WHERE id = {_db.TenantFilterValue} FOR NO KEY UPDATE")
+            .Select(t => t.Id)
+            .ToListAsync(cancellationToken);
+
+        if (await _db.AppDomains.CountAsync(ad => ad.DomainId == domainId, cancellationToken) >= MaxAppsPerDomain)
+        {
+            throw new DomainFullException(domain.Host);
         }
 
         _db.AppDomains.Add(new AppDomainEntity { AppId = appId, DomainId = domainId });

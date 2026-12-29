@@ -1787,7 +1787,7 @@
           "Applications"
         ],
         "summary": "Registers an application.",
-        "description": "An iOS application needs `team_id`. An Android application needs the SHA-256 fingerprints of its signing certificates: `play_signing_fingerprints` for the ones from the Play Console, and `cert_fingerprints` for the others. The association file has both. With only the fingerprint of your upload certificate, the App Links work in a build from your computer, but not in an installation from Google Play. `warnings` of the answer says what can go wrong.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `apps:write`.",
+        "description": "An iOS application needs `team_id`. An Android application needs the SHA-256 fingerprints of its signing certificates: `play_signing_fingerprints` for the ones from the Play Console, and `cert_fingerprints` for the others. The association file has both. With only the fingerprint of your upload certificate, the App Links work in a build from your computer, but not in an installation from Google Play. `warnings` of the answer says what can go wrong.\n\nA domain can have at most 100 applications. If a domain of `domain_ids` already has them, the answer is `409` with the type `quota-exceeded`, and nothing changes. Apple accepts an `apple-app-site-association` file of at most 128 KB, and with about 30 iOS applications the file of a domain reaches this size.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `apps:write`.",
         "operationId": "CreateApp",
         "parameters": [
           {
@@ -1928,7 +1928,7 @@
           "Applications"
         ],
         "summary": "Changes an application.",
-        "description": "An absent member does not change, `null` clears the member, and another value replaces it. A list is replaced as a whole. The platform and the bundle identifier cannot change.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `apps:write`.",
+        "description": "An absent member does not change, `null` clears the member, and another value replaces it. A list is replaced as a whole. The platform and the bundle identifier cannot change.\n\nA domain can have at most 100 applications. If a domain of `domain_ids` already has them, the answer is `409` with the type `quota-exceeded`, and nothing changes. Apple accepts an `apple-app-site-association` file of at most 128 KB, and with about 30 iOS applications the file of a domain reaches this size.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `apps:write`.",
         "operationId": "UpdateApp",
         "parameters": [
           {
