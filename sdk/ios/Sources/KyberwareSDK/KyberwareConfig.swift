@@ -2,7 +2,7 @@ import Foundation
 
 /// What the SDK offers to the engine for a deferred deep link.
 ///
-/// Every strategy is executed by the engine, and only the administrator of Kyberware switches one on or off.
+/// Every strategy is executed by the engine; this set switches none of them on or off there.
 /// `claimCode` and `login` are deterministic and cost nothing until the host app calls
 /// ``Kyberware/submitClaimCode(_:)`` or ``Kyberware/reconcileLogin(loginKey:)``. `probabilistic` is the one
 /// that matters for privacy: while it is absent — the default — the SDK never collects device
