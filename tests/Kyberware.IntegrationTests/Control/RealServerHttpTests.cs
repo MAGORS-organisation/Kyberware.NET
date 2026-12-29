@@ -142,6 +142,51 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     }
 
     /// <summary>
+    /// Each person can send a report without a key, so each person could take the memory that all tenants share. The longest
+    /// details that a setting permits still fit, although their JSON has six bytes for each character here.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAbuseReport_HasALimitOfItsOwn_AndTheLongestOneFits(bool isChunked)
+    {
+        KyberwareTestHost<KyberwareControlOptions> host = StartServer(static settings => settings["Kyberware:Abuse:MaxDetailsLength"] = "20000");
+        using HttpClient client = ClientOf(host);
+        string domain = TestSeed.UniqueHost("real-server");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "real-server", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, domain, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "reported", "https://example.com/", cancellationToken: Ct);
+        string report = $$"""
+            {
+              "url": "{{$"https://{domain}/reported?".PadRight(8_192, 'a')}}",
+              "reason": "copyright",
+              "details": "{{string.Concat(Enumerable.Repeat("\\u017e", 20_000))}}",
+              "reporter_email": "{{"@example.com".PadLeft(320, 'a')}}"
+            }
+            """;
+
+        using HttpResponseMessage longest = await SendAsync(report);
+        using HttpResponseMessage tooLarge = await SendAsync(report.PadRight((128 * 1024) + 1));
+
+        Assert.True(longest.StatusCode == HttpStatusCode.Accepted, await longest.Content.ReadAsStringAsync(Ct));
+        _ = await AssertProblemAsync(tooLarge, HttpStatusCode.RequestEntityTooLarge, ProblemCodes.PayloadTooLarge);
+        Assert.Equal(
+            ["20000"], await Sql.StringsAsync(Database.DataSource, "SELECT length(details)::text FROM abuse_reports", cancellationToken: Ct));
+
+        async Task<HttpResponseMessage> SendAsync(string body)
+        {
+            using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/abuse-reports", UriKind.Relative))
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json"),
+            };
+            request.Headers.TransferEncodingChunked = isChunked;
+            request.Headers.ExpectContinue = !isChunked;
+
+            return await client.SendAsync(request, Ct);
+        }
+    }
+
+    /// <summary>
     /// With a length, the control plane knows the size before it creates a short link. For chunks, the server also counts the line
     /// before each chunk, so its own limit would refuse the second import here.
     /// </summary>

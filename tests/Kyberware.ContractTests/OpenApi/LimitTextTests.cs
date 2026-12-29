@@ -160,7 +160,9 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
                select $"{operation.Key}: {limit.Groups[1].Value}",
         ];
         Assert.Equal(
-            ["POST /api/v1/claim-codes: 32 KiB", "POST /api/v1/links/bulk: 64 MiB", "POST /api/v1/webhooks: 32 KiB"],
+            [
+                "POST /abuse-reports: 128 KiB", "POST /api/v1/claim-codes: 32 KiB", "POST /api/v1/links/bulk: 64 MiB", "POST /api/v1/webhooks: 32 KiB",
+            ],
             own.Order(StringComparer.Ordinal));
 
         Assert.Contains(

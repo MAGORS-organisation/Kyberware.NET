@@ -4319,7 +4319,7 @@
           "Abuse"
         ],
         "summary": "Reports the abuse of a short link.",
-        "description": "Each person can send a report, without a credential. The answer is the same when the short link does not exist, so nobody can use this route to find short links.",
+        "description": "Each person can send a report, without a credential. The answer is the same when the short link does not exist, so nobody can use this route to find short links. The body can have at most 128 KiB.",
         "operationId": "SubmitAbuseReport",
         "requestBody": {
           "description": "The report.",
@@ -6035,6 +6035,7 @@
         "type": "object",
         "properties": {
           "url": {
+            "maxLength": 8192,
             "minLength": 1,
             "type": "string",
             "description": "The URL of the reported short link."
@@ -6059,6 +6060,7 @@
             "description": "A text about the report. By default, it has at most 4,000 characters (`Kyberware:Abuse:MaxDetailsLength`)."
           },
           "reporter_email": {
+            "maxLength": 320,
             "type": [
               "null",
               "string"
