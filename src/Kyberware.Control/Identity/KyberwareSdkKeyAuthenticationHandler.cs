@@ -96,39 +96,38 @@ public sealed class KyberwareSdkKeyAuthenticationHandler
             _cache.InvalidateKey(cached.KeyId);
         }
 
+        SdkKeyCandidate? candidate = await _cache.CheckOnceAsync(
+            Scheme.Name,
+            presented,
+            cancellationToken => CheckAsync(presented, prefix, cancellationToken),
+            Context.RequestAborted);
+
+        return candidate is null ? AuthenticateResult.Fail(Refused) : Success(candidate, prefix);
+    }
+
+    /// <summary>Checks a key that is not in the cache.</summary>
+    /// <param name="presented">The key as received.</param>
+    /// <param name="prefix">Its non-secret prefix.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The row behind the key, or <see langword="null"/> when the key is refused.</returns>
+    private async Task<SdkKeyCandidate?> CheckAsync(string presented, string prefix, CancellationToken cancellationToken)
+    {
         if (!await _limiter.TryAcquireAsync(
                 KyberwareKeyCredentialReader.AddressPrefix(Context.Connection.RemoteIpAddress),
                 prefix,
-                Context.RequestAborted))
+                cancellationToken))
         {
-            return AuthenticateResult.Fail(Refused);
+            Context.Features.Set(new KyberwareUncheckedKey(Scheme.Name));
+            return null;
         }
 
-        long snapshotGeneration = _cache.CaptureGeneration();
-        SdkKeyCandidate? candidate = await _store.FindSdkKeyAsync(prefix, Context.RequestAborted);
+        SdkKeyCandidate? candidate = await _store.FindSdkKeyAsync(prefix, cancellationToken);
 
         bool verified = ApiKeyHasher.Verify(presented, candidate?.Hash ?? _decoy.Hash);
 
-        if (candidate is null || !verified)
-        {
-            return AuthenticateResult.Fail(Refused);
-        }
-
-        if (!string.Equals(candidate.TenantStatus, TenantStatuses.Active, StringComparison.Ordinal))
-        {
-            return AuthenticateResult.Fail(Refused);
-        }
-
-        _cache.Set(
-            Scheme.Name,
-            presented,
-            candidate,
-            candidate.KeyId,
-            candidate.TenantId,
-            appId: candidate.AppId,
-            snapshotGeneration: snapshotGeneration);
-
-        return Success(candidate, prefix);
+        return verified && string.Equals(candidate?.TenantStatus, TenantStatuses.Active, StringComparison.Ordinal)
+            ? candidate
+            : null;
     }
 
     /// <inheritdoc />

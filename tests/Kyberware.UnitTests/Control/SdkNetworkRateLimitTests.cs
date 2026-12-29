@@ -214,6 +214,20 @@ public sealed class SdkNetworkRateLimitTests
         Assert.Contains("PerNetworkPerMinute", result.FailureMessage, StringComparison.Ordinal);
     }
 
+    /// <summary>The SDKs for Android and iOS never make a batch smaller, so an app with a full one could not send anything anymore.</summary>
+    [Theory]
+    [InlineData(99, false)]
+    [InlineData(100, true)]
+    public void ABurstLimitBelowAFullBatch_IsRefusedAtStartup(int burst, bool starts)
+    {
+        ValidateOptionsResult result = new AttributionOptionsValidator().Validate(null, new AttributionRateLimitOptions { EventsBurstLimit = burst });
+
+        Assert.Equal(starts, result.Succeeded);
+        Assert.Equal(
+            starts ? null : "Kyberware:RateLimits:EventsBurstLimit must be between 100 and 100000; it is 99.",
+            result.FailureMessage);
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private static ReportedLink Link(string slug) => new("go.example.com", slug);

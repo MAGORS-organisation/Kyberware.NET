@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Reflection;
 
+using Kyberware.Domain.Contracts;
+
 using Microsoft.Extensions.Options;
 
 namespace Kyberware.Control.Features.Attribution;
@@ -76,9 +78,15 @@ public sealed class AttributionOptions
     [Range(1, 720)]
     public int LoginWindowHours { get; set; } = 24;
 
-    /// <summary>Largest request body accepted by the SDK endpoints, in bytes.</summary>
+    /// <summary>
+    /// Largest body of <c>POST /v1/events</c>, in bytes. A full batch of events with many properties must fit, because an SDK
+    /// drops all its events after a <c>413</c>. <see cref="AttributionRateLimiters.LargeBodies"/> bounds the memory.
+    /// </summary>
     [Range(1024, 4 * 1024 * 1024)]
-    public int MaxRequestBytes { get; set; } = 128 * 1024;
+    public int MaxRequestBytes { get; set; } = 1024 * 1024;
+
+    /// <summary>Largest body of the other SDK routes, in bytes. They have only some short texts.</summary>
+    internal int MaxSmallRequestBytes => Math.Min(MaxRequestBytes, AttributionRateLimiters.LargeBodyBytes);
 
     /// <summary>Longest accepted installation identifier, in characters: at most <see cref="InstallIdentifier.MaxLength"/>.</summary>
     [Range(8, InstallIdentifier.MaxLength)]
@@ -180,8 +188,11 @@ public sealed class AttributionRateLimitOptions
     [Range(1, 1440)]
     public int ResolveWindowMinutes { get; set; } = 60;
 
-    /// <summary>Bucket size for <c>POST /v1/events</c>: the burst an installation may spend at once.</summary>
-    [Range(1, 100_000)]
+    /// <summary>
+    /// Bucket size for <c>POST /v1/events</c>: the burst an installation may spend at once. The SDKs for Android and iOS
+    /// never send a smaller batch after a refusal, so one full batch must fit.
+    /// </summary>
+    [Range(EventBatchDto.MaxEventsPerBatch, 100_000)]
     public int EventsBurstLimit { get; set; } = 120;
 
     /// <summary>Tokens added to the event bucket each replenishment period.</summary>

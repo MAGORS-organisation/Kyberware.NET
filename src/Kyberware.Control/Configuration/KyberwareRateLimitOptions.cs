@@ -46,8 +46,8 @@ public sealed class KyberwareRateLimitOptions
     /// <summary>Authentication attempts per minute for one caller.</summary>
     /// <remarks>
     /// Keyed on the remote address together with the presented key prefix, so one noisy client
-    /// cannot lock another out, and the verification itself stays constant time whether or not the
-    /// limit has been reached.
+    /// cannot lock another out. A request that waits for the running check of the same key uses no
+    /// attempt when this check is a success.
     /// </remarks>
     [Range(1, 10_000)]
     public int AuthAttemptsPerMinute { get; set; } = 10;

@@ -20,7 +20,8 @@ public sealed class KyberwareIdentityOptions
     /// paying it on every request would put tens of milliseconds on every call. The cache holds
     /// only the fact that a given presented value verified against a given key row, never the key
     /// itself, and the window is short enough that a revocation takes effect within it. Zero
-    /// disables the cache and pays the full cost per request.
+    /// disables the cache. Then only the requests that arrive during a check of the same key share
+    /// its cost.
     /// </remarks>
     [Range(0, 3600)]
     public int CredentialCacheSeconds { get; set; } = 60;

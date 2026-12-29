@@ -39,13 +39,36 @@ namespace Kyberware.Control.Features.Attribution;
 /// behind one prefix. They apply only to public caller addresses (<see cref="LimitsNetworkOf"/>).
 /// </para>
 /// <para>
-/// Every limiter has <c>QueueLimit = 0</c>. A queued SDK request is a request the device is waiting
+/// Every limit of a caller has <c>QueueLimit = 0</c>. A queued SDK request is a request the device is waiting
 /// on; refusing immediately with <c>Retry-After</c> is both cheaper and more honest than holding the
 /// connection open.
+/// </para>
+/// <para>
+/// A body of more than <see cref="LargeBodyBytes"/> also needs one of <see cref="LargeBodies"/> places, because it needs much
+/// memory of this replica. A network gets only some of them. A complete body waits for its turn: the work for one needs less
+/// than a second.
 /// </para>
 /// </remarks>
 public sealed class AttributionRateLimiters : IDisposable
 {
+    /// <summary>The largest body that needs no place, in bytes. A batch is normally much smaller.</summary>
+    internal const int LargeBodyBytes = 128 * 1024;
+
+    /// <summary>How many larger bodies this replica receives at the same time.</summary>
+    internal const int LargeBodies = 32;
+
+    /// <summary>How many of them one network can send. Each person who has the app can send bodies that never end.</summary>
+    internal const int LargeBodiesOfANetwork = 4;
+
+    /// <summary>
+    /// How many of them it handles at the same time. The events of a body of 1 MiB can need 30 MiB of memory, and each person who
+    /// has an SDK key can send many of them at once.
+    /// </summary>
+    internal const int LargeBodiesAtWork = 4;
+
+    /// <summary>How long a larger body can need until it is complete. By default, no SDK waits longer than 20 seconds for an answer.</summary>
+    internal static readonly TimeSpan LongestArrival = TimeSpan.FromMinutes(1);
+
     private const string ClaimCodeFailurePrefix = "attr:ccf:";
     private const string UnknownSlugPrefix = "attr:lrmiss:";
 
@@ -63,6 +86,13 @@ public sealed class AttributionRateLimiters : IDisposable
     private readonly PartitionedRateLimiter<string> _linkResolveNetwork;
     private readonly int _unknownSlugLimit;
     private readonly MemoryCache _unknownSlugs = new(new MemoryCacheOptions());
+    private readonly ConcurrencyLimiter _largeBodies = new(new ConcurrencyLimiterOptions { PermitLimit = LargeBodies });
+    private readonly PartitionedRateLimiter<string> _largeBodiesOfANetwork = PartitionedRateLimiter.Create<string, string>(
+        static key => RateLimitPartition.GetConcurrencyLimiter(
+            key,
+            static _ => new ConcurrencyLimiterOptions { PermitLimit = LargeBodiesOfANetwork }));
+    private readonly ConcurrencyLimiter _largeBodiesAtWork = new(
+        new ConcurrencyLimiterOptions { PermitLimit = LargeBodiesAtWork, QueueLimit = LargeBodies });
     private readonly int _eventsNetworkLimit;
     private readonly ValkeyRateLimitStore? _distributedStore;
     private bool _disposed;
@@ -180,6 +210,26 @@ public sealed class AttributionRateLimiters : IDisposable
 
         return canonical is null || !TargetUrlPolicy.IsForbiddenAddress(canonical);
     }
+
+    /// <summary>Takes a place for a body of more than <see cref="LargeBodyBytes"/>, before its rest arrives.</summary>
+    /// <param name="callerKey">Tenant and truncated network prefix of the caller, or <see langword="null"/> for an address that
+    /// has no network limits.</param>
+    /// <returns>The leases, one after the other. The request keeps them until its end, and takes no more after a refusal.</returns>
+    public IEnumerable<RateLimitLease> AcquireLargeBody(string? callerKey)
+    {
+        if (callerKey is not null)
+        {
+            yield return _largeBodiesOfANetwork.AttemptAcquire(callerKey);
+        }
+
+        yield return _largeBodies.AttemptAcquire();
+    }
+
+    /// <summary>Waits until this replica can handle a large body that is complete.</summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The lease. The request keeps it until its end.</returns>
+    public ValueTask<RateLimitLease> WaitForLargeBodyAsync(CancellationToken cancellationToken) =>
+        _largeBodiesAtWork.AcquireAsync(1, cancellationToken);
 
     /// <summary>Takes one permit from the resolve limit of a caller network.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
@@ -426,5 +476,8 @@ public sealed class AttributionRateLimiters : IDisposable
         _eventsNetwork.Dispose();
         _linkResolveNetwork.Dispose();
         _unknownSlugs.Dispose();
+        _largeBodies.Dispose();
+        _largeBodiesOfANetwork.Dispose();
+        _largeBodiesAtWork.Dispose();
     }
 }
