@@ -41,6 +41,9 @@ public sealed partial class PostgresRollupService : IRollupService
     private const string AttributionQualityState = "attribution_quality_daily";
     private const string DomainFirstClickState = "domain_first_click";
 
+    /// <summary>After a stop, a pass counts a complete window, and this can take longer than a report.</summary>
+    private const int MinimumTimeoutSeconds = 600;
+
     private readonly IAnalyticsConnectionFactory _connections;
     private readonly IOptionsMonitor<AnalyticsOptions> _options;
     private readonly IOptionsMonitor<AnalyticsRetentionOptions> _retention;
@@ -369,7 +372,7 @@ public sealed partial class PostgresRollupService : IRollupService
                 now = now.UtcDateTime,
             },
             transaction,
-            commandTimeout: _connections.CommandTimeoutSeconds,
+            commandTimeout: Math.Max(_connections.CommandTimeoutSeconds, MinimumTimeoutSeconds),
             cancellationToken: ct);
 
         return await connection.ExecuteAsync(command);

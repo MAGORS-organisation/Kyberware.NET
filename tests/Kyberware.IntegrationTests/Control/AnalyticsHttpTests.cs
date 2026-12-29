@@ -709,6 +709,30 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
             cancellationToken: Ct);
     }
 
+    /// <summary>
+    /// After a stop of some weeks, a pass counts a complete week. For 50 million clicks per month, this took 135 seconds with
+    /// the limits of the Compose file. With the time limit of a report, no such pass ends, and each one starts at the same hour.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ARollupPass_CanTakeLongerThanAReport()
+    {
+        Fixture fixture = await SeedAsync("analytics-slow", settings => settings["Kyberware:Analytics:CommandTimeoutSeconds"] = "1");
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "slow", "https://example.com/", cancellationToken: Ct);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, "slow", DateTimeOffset.UtcNow.AddHours(-5), cancellationToken: Ct);
+        Task<RollupRunResult> pass;
+
+        await using (NpgsqlConnection other = await Database.OpenAsync(Ct))
+        await using (NpgsqlTransaction transaction = await other.BeginTransactionAsync(Ct))
+        {
+            await using NpgsqlCommand holdBack = new("LOCK TABLE click_rollup_hourly IN SHARE MODE", other, transaction);
+            _ = await holdBack.ExecuteNonQueryAsync(Ct);
+            pass = fixture.Host.Services.GetRequiredService<IRollupService>().RunAsync(Ct);
+            _ = await Task.WhenAny(pass, Task.Delay(TimeSpan.FromSeconds(4), Ct));
+        }
+
+        Assert.Equal(1, (await pass).ClickRowsHourly);
+    }
+
     [RequiresDockerFact]
     public async Task Retention_ForgetsIpPrefixes_DropsExpiredDays_AndKeepsALedger()
     {
