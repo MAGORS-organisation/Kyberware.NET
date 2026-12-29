@@ -1,7 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Pipelines;
 using System.Net;
+using System.Net.Http.Headers;
+using System.Text;
 
 using Kyberware.Control.Configuration;
+using Kyberware.Domain.Contracts;
+
+using Npgsql;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -126,6 +132,103 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         }
     }
 
+    /// <summary>
+    /// Each SDK permits 100 events, and the one for Android 32 properties for each of them. After a <c>413</c>, an SDK drops them all.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AFullBatchWithManyProperties_IsNotTooLarge()
+    {
+        Installation installation = await InstallAsync();
+        string properties = string.Join(", ", Enumerable.Range(0, 32).Select(static i => $"\"property_{i:00}\": \"{new string('v', 200)}\""));
+        string view = $$$"""{"type": "custom", "name": "view", "ts": "{{{Time(DateTimeOffset.UtcNow)}}}", "properties": {{{{properties}}}}}""";
+
+        Assert.Equal(100, await installation.SendAsync([.. Enumerable.Repeat(view, EventBatchDto.MaxEventsPerBatch)]));
+        Assert.Equal(["custom 100 "], await StoredAsync());
+    }
+
+    /// <summary>
+    /// The events of a body of 1 MiB can need 30 MiB of memory. So a replica handles only 4 large batches at the same time, 28 more wait,
+    /// and an SDK sends the others again. A normal request needs no place.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ManyLargeBatchesAtTheSameTime_DoNotUseUpTheMemory()
+    {
+        Installation installation = await InstallAsync();
+        string large = LargeEvent();
+        await using NpgsqlConnection connection = await Database.DataSource.OpenConnectionAsync(Ct);
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(Ct);
+        await using NpgsqlCommand hold = new("LOCK TABLE sdk_events IN SHARE MODE", connection, transaction);
+        _ = await hold.ExecuteNonQueryAsync(Ct);
+
+        List<Task<HttpResponseMessage>> running = [.. Enumerable.Range(0, 36).Select(_ => installation.PostAsync(large))];
+
+        for (int i = 0; i < 4; i++)
+        {
+            Task<HttpResponseMessage> first = await Task.WhenAny(running);
+            _ = running.Remove(first);
+            using HttpResponseMessage refused = await first;
+            using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+            Assert.Equal(TimeSpan.FromSeconds(5), refused.Headers.RetryAfter?.Delta);
+            Assert.Equal(ProblemCodes.RateLimited, problem.RootElement.GetProperty("type").GetString());
+        }
+
+        await Eventually.TrueAsync(async () => await WritersAsync() == 4, "four large batches to be written", Ct, TimeSpan.FromMinutes(1));
+        Assert.Equal(HttpStatusCode.OK, await installation.AskForTheLinkAsync());
+        Assert.Equal(4, await WritersAsync());
+
+        await transaction.CommitAsync(Ct);
+
+        foreach (Task<HttpResponseMessage> answer in running)
+        {
+            using HttpResponseMessage accepted = await answer;
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        }
+
+        // Each request gave its place back.
+        Assert.Equal(1, await installation.SendAsync(large));
+        Assert.Equal(["custom 1 "], await StoredAsync());
+
+        Task<long> WritersAsync() => Sql.ScalarAsync<long>(
+            Database.DataSource,
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            cancellationToken: Ct);
+    }
+
+    /// <summary>A phone with a slow network can need a minute for a large batch.</summary>
+    [RequiresDockerFact]
+    public async Task LargeBatchesThatArriveSlowly_DoNotHoldUpTheOthers()
+    {
+        Installation installation = await InstallAsync();
+        string large = LargeEvent();
+        byte[] body = Encoding.UTF8.GetBytes(Installation.BatchOf(large));
+        Pipe[] uploads = [.. Enumerable.Range(0, 8).Select(static _ => new Pipe(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1)))];
+        Task<HttpResponseMessage>[] answers = [.. uploads.Select(upload => installation.PostAsync(upload.Reader))];
+
+        // With this threshold, a write ends when the server took the bytes.
+        foreach (Pipe upload in uploads)
+        {
+            _ = await upload.Writer.WriteAsync(body.AsMemory(..^1), Ct);
+        }
+
+        Assert.Equal(1, await installation.SendAsync(large));
+
+        foreach (Pipe upload in uploads)
+        {
+            _ = await upload.Writer.WriteAsync(body.AsMemory(^1..), Ct);
+            await upload.Writer.CompleteAsync();
+        }
+
+        foreach (Task<HttpResponseMessage> answer in answers)
+        {
+            using HttpResponseMessage accepted = await answer;
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        }
+    }
+
+    private static string LargeEvent() =>
+        $$$"""{"type": "custom", "ts": "{{{Time(DateTimeOffset.UtcNow)}}}", "properties": {"text": "{{{new string('v', 256 * 1024)}}}"}}""";
+
     private static string Time(DateTimeOffset at) => at.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);
 
     /// <summary>For each type, the number of the events and the sum of their values.</summary>
@@ -176,8 +279,28 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
             return counters.RootElement.GetProperty("accepted").GetInt32();
         }
 
-        internal Task<HttpResponseMessage> PostAsync(params string[] events) => sdkKey.PostRawAsync(
-            client, "/v1/events", $$"""{"install_id": "{{Install}}", "platform": "ios", "events": [{{string.Join(", ", events)}}]}""", Ct);
+        internal Task<HttpResponseMessage> PostAsync(params string[] events) => sdkKey.PostRawAsync(client, "/v1/events", BatchOf(events), Ct);
+
+        internal async Task<HttpResponseMessage> PostAsync(PipeReader body)
+        {
+            using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/v1/events", UriKind.Relative));
+            request.Headers.Add("X-Kyberware-Sdk-Key", sdkKey.Token);
+            request.Content = new StreamContent(body.AsStream());
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+
+            return await client.SendAsync(request, Ct);
+        }
+
+        internal static string BatchOf(params string[] events) =>
+            $$"""{"install_id": "{{Install}}", "platform": "ios", "events": [{{string.Join(", ", events)}}]}""";
+
+        internal async Task<HttpStatusCode> AskForTheLinkAsync()
+        {
+            using HttpResponseMessage response = await sdkKey.PostRawAsync(
+                client, "/v1/resolve-link", $$"""{"url": "https://{{Host}}/open", "install_id": "{{Install}}"}""", Ct);
+
+            return response.StatusCode;
+        }
 
         internal Task<HttpResponseMessage> EraseAsync() => apiKey.DeleteAsync(client, "/api/v1/privacy/installs/" + Install, Ct);
     }

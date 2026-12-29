@@ -76,9 +76,12 @@ public sealed class AttributionOptions
     [Range(1, 720)]
     public int LoginWindowHours { get; set; } = 24;
 
-    /// <summary>Largest request body accepted by the SDK endpoints, in bytes.</summary>
+    /// <summary>
+    /// Largest request body accepted by the SDK endpoints, in bytes. A full batch of events with many properties must fit,
+    /// because an SDK drops all its events after a <c>413</c>. <see cref="AttributionRateLimiters.LargeBodies"/> bounds the memory.
+    /// </summary>
     [Range(1024, 4 * 1024 * 1024)]
-    public int MaxRequestBytes { get; set; } = 128 * 1024;
+    public int MaxRequestBytes { get; set; } = 1024 * 1024;
 
     /// <summary>Longest accepted installation identifier, in characters: at most <see cref="InstallIdentifier.MaxLength"/>.</summary>
     [Range(8, InstallIdentifier.MaxLength)]

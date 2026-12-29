@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.IO.Pipelines;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 
@@ -119,7 +120,9 @@ public static class AttributionEndpointExtensions
             .WithName("RecordSdkEvents")
             .WithSummary("Stores a batch of events of an app or a web page.")
             .WithDescription(
-                string.Create(CultureInfo.InvariantCulture, $"A batch has at most {EventBatchDto.MaxEventsPerBatch} events. ")
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"A batch has at most {EventBatchDto.MaxEventsPerBatch} events, and its body has at most {new AttributionOptions().MaxRequestBytes / (1024 * 1024)} MiB. ")
                 + "If you get no answer, `429`, or `503`, send the batch again with the same `ts`. When an installation sends an "
                 + "event with the same `ts` and the same content again, the control plane does not store it a second time. "
                 + "`accepted` counts it too. An event without `ts` is a new one in each request. Equal events in one batch are "
@@ -146,7 +149,10 @@ public static class AttributionEndpointExtensions
                 + "is only for public addresses. The users of a server that relays the events from one address share it, so "
                 + "raise it or switch it off. A `link_open` with a slug that does not exist counts for the limit of "
                 + "`/v1/resolve-link`. When a network has named too many of them, its `link_open` events make no attribution "
-                + "until the minute is over. The control plane stores these events as usual, and the answer does not change.")
+                + "until the minute is over. The control plane stores these events as usual, and the answer does not change.\n\n"
+                + string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"A batch of more than {AttributionRateLimiters.LargeBodyBytes / 1024} KiB gets `429` when the control plane handles too many such batches at the same moment."))
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
@@ -229,6 +235,8 @@ public static class AttributionEndpointExtensions
             context,
             current.MaxRequestBytes,
             AttributionJsonContext.Default.ResolveRequestDto,
+            limiters,
+            metrics,
             cancellationToken);
 
         if (body.Problem is { } problem)
@@ -348,6 +356,8 @@ public static class AttributionEndpointExtensions
             context,
             current.MaxRequestBytes,
             EventConverter.Batch,
+            limiters,
+            metrics,
             cancellationToken);
 
         if (body.Problem is { } problem)
@@ -548,17 +558,28 @@ public static class AttributionEndpointExtensions
     /// <param name="context">The request.</param>
     /// <param name="maxBytes">Largest body accepted, from configuration.</param>
     /// <param name="typeInfo">Source generated metadata for <typeparamref name="T"/>.</param>
+    /// <param name="limiters">Has the places for large bodies.</param>
+    /// <param name="metrics">Instruments.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The body, or a problem document.</returns>
     /// <remarks>
+    /// <para>
     /// The limit is applied twice: once against <c>Content-Length</c>, which refuses an oversized
     /// body before a byte of it is read, and once on the request body feature, which catches a
     /// chunked body that lied about its size. Neither check trusts the other.
+    /// </para>
+    /// <para>
+    /// The start of the body says whether it is a large one, because a proxy can remove <c>Content-Length</c>. A large body
+    /// is parsed only when it is complete, so a slow client does not hold up the others. It keeps its place until the request
+    /// ends: the parsed events need more memory than the body.
+    /// </para>
     /// </remarks>
     private static async Task<BodyResult<T>> ReadBodyAsync<T>(
         HttpContext context,
         int maxBytes,
         System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo,
+        AttributionRateLimiters limiters,
+        AttributionMetrics metrics,
         CancellationToken cancellationToken)
     {
         if (context.Request.ContentLength is { } declared && declared > maxBytes)
@@ -575,10 +596,33 @@ public static class AttributionEndpointExtensions
 
         try
         {
-            T? value = await JsonSerializer.DeserializeAsync(
-                context.Request.Body,
-                typeInfo,
-                cancellationToken);
+            PipeReader body = context.Request.BodyReader;
+            ReadResult start = await body.ReadAtLeastAsync(AttributionRateLimiters.LargeBodyBytes + 1, cancellationToken);
+            bool isLarge = start.Buffer.Length > AttributionRateLimiters.LargeBodyBytes;
+            body.AdvanceTo(start.Buffer.Start, start.Buffer.End);
+
+            if (isLarge)
+            {
+                RateLimitLease place = limiters.AcquireLargeBody();
+                context.Response.RegisterForDispose(place);
+
+                if (!place.IsAcquired)
+                {
+                    metrics.Rejected("rate_limited");
+
+                    return new BodyResult<T>(
+                        default,
+                        AttributionProblem.RateLimited(
+                            TimeSpan.FromSeconds(5),
+                            "The control plane handles too many large requests at this moment. Send the request again, or send fewer events in one batch."));
+                }
+
+                ReadResult whole = await body.ReadAtLeastAsync(maxBytes + 1, cancellationToken);
+                body.AdvanceTo(whole.Buffer.Start, whole.Buffer.End);
+                context.Response.RegisterForDispose(await limiters.WaitForLargeBodyAsync(cancellationToken));
+            }
+
+            T? value = await JsonSerializer.DeserializeAsync(body, typeInfo, cancellationToken);
 
             return value is null
                 ? new BodyResult<T>(default, AttributionProblem.Validation("A JSON object is required."))
@@ -690,6 +734,8 @@ public static class AttributionEndpointExtensions
             context,
             current.MaxRequestBytes,
             AttributionJsonContext.Default.ResolveLinkRequestDto,
+            limiters,
+            metrics,
             cancellationToken);
 
         if (body.Problem is { } problem)
@@ -910,6 +956,8 @@ public static class AttributionEndpointExtensions
             context,
             current.MaxRequestBytes,
             AttributionJsonContext.Default.LoginHintRequestDto,
+            limiters,
+            metrics,
             cancellationToken);
 
         if (body.Problem is { } problem)
