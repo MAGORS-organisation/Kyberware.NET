@@ -257,6 +257,11 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Install commands of the SDKs:** you do not have to build a package of an SDK from the source anymore. The guides have
   the new commands: [Web](sdk/web/README.md#install), [Android](sdk/android/README.md#install), and
   [iOS](sdk/ios/README.md#install). In your Android project, replace `mavenLocal()` with the folder that the guide names.
+- **iOS apps that use `KyberwareMatchType.none`:** write `KyberwareMatchType.noMatch` when you update the SDK. Look for
+  `.none` in your source code, because the compiler does not stop at each place:
+  - `answer.matchType == .none` is always `false` now. The compiler gives only a warning.
+  - `deferredLink?.matchType == .none` compares with `nil`, before and after the update. It is `true` only while there is no
+    answer. The compiler does not give a warning anymore.
 - **Names in the SDKs:** when the build of your website or your app does not find a name of the SDK anymore, see the
   section Removed. When the build stops at a deprecated name, see the section Deprecated.
 - **Android apps that do not set `linkHosts`:** do these steps when you update the SDK. `handleIntent()` of the new SDK
@@ -282,11 +287,12 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   older SDK is stored already and has no note, and without this check the app would act on it again after the update. The
   guides of the [Android SDK](sdk/android/README.md#deferred-deep-links) and of the
   [iOS SDK](sdk/ios/README.md#deferred-deep-links) name this case, and their sample apps show it.
-- **Privacy details of an iOS app:** the privacy report of Xcode now says that Device ID and Product Interaction of the SDK
-  are linked to the user. Compare the privacy details of your app in App Store Connect with this report. If your app gives
-  a login key to the SDK, update the control plane before the app. An older control plane stores a hash of this key, and
-  the privacy report does not name it. The update does not delete the hashes that are stored already. To delete them, see
-  "login key of `POST /v1/resolve`" in the section Changed.
+- **Privacy details of an iOS app:** the privacy report of Xcode now says that Device ID, Product Interaction, and Other
+  Usage Data of the SDK are linked to the user. Compare the privacy details of your app in App Store Connect with this
+  report. Other Usage Data is the device signals, and the SDK sends them only with `.probabilistic` in
+  `deferredStrategies`. If your app gives a login key to the SDK, update the control plane before the app. An older control
+  plane stores a hash of this key, and the privacy report does not name it. The update does not delete the hashes that are
+  stored already. To delete them, see "login key of `POST /v1/resolve`" in the section Changed.
 - **iOS apps that iOS can start before the first unlock after a restart of the device**, for example for a VoIP push:
   call `Kyberware.configure(_:)` again after the unlock. If an app extension uses the SDK too, give it a
   `storageNamespace` of its own. See [Start the SDK](sdk/ios/README.md#start-the-sdk).
@@ -302,7 +308,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   Changed has the new data ("Web SDK").
 - **Websites with login hints:** if your page also calls `resolve()`, give the address of the short link to
   `recordLoginHint()` in `url`. A click counts for one installation only, and the browser is an installation too.
-  Without `url`, your app gets no match for the click in `dl_cid`.
+  Without `url`, your app gets no match for the click in `dl_cid`. Also give `url` when your page records the login hint
+  immediately after it opens, and one of your custom domains has a stricter consent mode. The edge node stores the click
+  only after the redirect. Until then, the control plane refuses a login hint without `url`.
 - **Websites that call `resolve({ force: true })`** to find a later click in the same tab: remove this call. The new SDK
   asks for such a click itself, and by default one installation can ask only 5 times in one hour.
 - **Websites with their own texts in the smart banner:** set the attribute `lang` of `<html>`. The new SDK marks these
@@ -682,6 +690,8 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   exception `KyberwareException.Configuration`. `Kyberware.handleIntent()` returns `null` before the first
   `initialize()` of a process. After `deleteLocalData()`, it returns a link of your `linkHosts` but does not report it.
   Before, these calls threw this exception, and could end the app. The other calls still throw it.
+- **iOS SDK, answer without a match:** `KyberwareMatchType.none` is `KyberwareMatchType.noMatch` now. In Swift, `.none` after
+  an optional value means `nil`, and not this case. The value that the control plane sends is still `none`.
 - **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The entry
   `kyberware.resolve` now also has the click identifiers (`dl_cid`) for which `resolve()` asked in this tab. The SDK does
   not write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
@@ -1024,14 +1034,19 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   Gradle plugin, or with an older version ("Cannot inline bytecode built with JVM target 17"). The function is not
   `inline` anymore. Thus a `return` in its block cannot leave the surrounding function, and the block cannot call a
   `suspend` function.
+- **Android SDK, first start after a restore of a backup:** the app could go on with the installation ID and the consent of
+  the old device. This was possible when the process ended in the middle of this start, or when the storage of the device
+  was full. Now the SDK deletes the restored data at each start until all of it is gone. An app that already has the old ID
+  keeps it, because the SDK cannot see this anymore.
 - **iOS SDK:** after a withdrawal, the next `resolve()` got the stored match from the control plane, and stored it on
   the device again.
 - **iOS SDK:** when your app gave no decision, neither to `setConsent(_:)` nor in the configuration, `resolve()` sent a
   refusal with the time of the start. Now it sends no decision then, as the Android SDK does. The answer of the control
   plane is the same. The SDK also does not send a refusal that is only in the configuration, because it looks like the
   default. It still sends a consent from there. Give each refusal of a user to `setConsent(_:)`.
-- **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** Device ID and Product Interaction are linked to the user now. The
-  installation ID identifies one installation for a long time, and each event has it. Thus both are personal data, and
+- **iOS SDK, privacy manifest (`PrivacyInfo.xcprivacy`):** Device ID, Product Interaction, and Other Usage Data (the device
+  signals) are linked to the user now. The installation ID identifies one installation for a long time. Each event has it,
+  and a probabilistic match keeps with it which device signals agreed with the click. Thus all three are personal data, and
   Apple counts personal data as linked to the user. The manifest does not name the login key of `resolve(loginKey:)`,
   because the control plane does not store it anymore. See "login key of `POST /v1/resolve`" in the section Changed.
 - **iOS SDK:** when an app called `configure(_:)` again, a request of the first instance could store the old consent
@@ -1047,6 +1062,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   of the SDK.
 - **iOS SDK:** an app could hang when the storage of the device was full, and the log sink of the app
   (`KyberwareLog.setSink(_:)`) read the state of the SDK.
+- **SDKs, comments in the source code:** they said that your app must switch the probabilistic match on, and that the default
+  of the iOS SDK excludes it. In fact, only the administrator of Kyberware switches this method on or off. The options
+  `probabilisticSignals` (Android and Web) and `.probabilistic` (iOS) only decide whether the SDK sends device signals. If
+  your app acts on each match, check `isDeterministic` first.
 - **SDKs:** the name of the copyright holder in the licence files of the SDKs is now the same as in `NOTICE`.
 
 #### CLI client
