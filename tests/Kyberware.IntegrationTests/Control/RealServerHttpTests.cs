@@ -258,7 +258,8 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
             _ => row.PadRight(250_000) + "\n",
         };
 
-        string[] results = Lines(await ImportWithoutAnEndAsync(host.ClientOptions.BaseAddress, credentials, "import", row + "\n", rest));
+        string[] results = Lines(
+            await ImportWithoutAnEndAsync(host.ClientOptions.BaseAddress, credentials, "import", Chunk(row + "\n"), Chunk(rest)));
 
         Assert.Equal(created + 1, results.Length);
         Assert.All(results[..^1], result => Assert.Contains("\"ok\":true", result, StringComparison.Ordinal));
@@ -280,6 +281,31 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
                 "SELECT concat_ws(' ', metadata->>'created', metadata->>'failed') FROM audit_log WHERE action = $1",
                 [AuditActions.LinkBulkImported],
                 Ct));
+    }
+
+    /// <summary>
+    /// Only the server sees the frame of a chunk. Without a limit there, a chunk with an extension without an end would hold one of
+    /// the two imports of the tenant for hours.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ABulkImport_EndsAlsoInTheFrameOfAChunk()
+    {
+        KyberwareTestHost<KyberwareControlOptions> host = StartServer();
+        ControlCredentials credentials = await IssueOwnerKeyAsync(host);
+
+        // The server ends a slow body too. After these blank lines, the average is fast enough for some minutes.
+        byte[] start = [.. Chunk(await RowAsync(credentials) + "\n"), .. Chunk(new string('\n', 65_536)), .. "1;"u8];
+
+        Exception? end = await Record.ExceptionAsync(() => ImportWithoutAnEndAsync(
+            host.ClientOptions.BaseAddress, credentials, "import", start, Encoding.ASCII.GetBytes(new string('x', 65_536))));
+
+        Assert.IsType<IOException>(end);
+
+        // The import did not finish, so the client can send it again with the same key.
+        await Eventually.TrueAsync(
+            async () => await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM idempotency_records", cancellationToken: Ct) == 0,
+            "the import to give its key back",
+            Ct);
     }
 
     [RequiresDockerFact]
@@ -314,9 +340,15 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     /// Sends an import without a length and without an end, and reads its answer at the same time. An HttpClient reads the answer
     /// only after it has sent the full body.
     /// </summary>
+    /// <param name="server">The address of the server.</param>
+    /// <param name="credentials">The API key.</param>
+    /// <param name="key">The idempotency key.</param>
+    /// <param name="start">The first bytes after the headers.</param>
+    /// <param name="rest">The bytes that the client then sends again and again, until the connection ends.</param>
     /// <returns>The body of the answer.</returns>
+    /// <exception cref="IOException">The connection ended before the answer did.</exception>
     private static async Task<string> ImportWithoutAnEndAsync(
-        Uri server, ControlCredentials credentials, string key, string start, string rest)
+        Uri server, ControlCredentials credentials, string key, byte[] start, byte[] rest)
     {
         using CancellationTokenSource patience = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         patience.CancelAfter(TimeSpan.FromMinutes(1));
@@ -324,12 +356,16 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
         await tcp.ConnectAsync(server.Host, server.Port, patience.Token);
         await using NetworkStream connection = tcp.GetStream();
         Task sending = SendAsync();
-        string answer = await ReadAsync();
-        Assert.False(sending.IsCompleted, "The control plane closed the connection before the client had the answer.");
-        tcp.Close();
-        _ = await Assert.ThrowsAnyAsync<Exception>(() => sending);
 
-        return answer;
+        try
+        {
+            return await ReadAsync();
+        }
+        finally
+        {
+            tcp.Close();
+            _ = await Record.ExceptionAsync(() => sending);
+        }
 
         async Task SendAsync()
         {
@@ -338,44 +374,45 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
                     $"POST {Import} HTTP/1.1\r\nHost: {server.Authority}\r\nX-Api-Key: {credentials.Token}\r\n"
                     + $"Idempotency-Key: {key}\r\nContent-Type: {LinesOfJson}\r\nTransfer-Encoding: chunked\r\n\r\n"),
                 patience.Token);
-            await connection.WriteAsync(Chunk(start), patience.Token);
-            byte[] next = Chunk(rest);
+            await connection.WriteAsync(start, patience.Token);
 
             while (true)
             {
-                await connection.WriteAsync(next, patience.Token);
+                await connection.WriteAsync(rest, patience.Token);
             }
         }
 
         async Task<string> ReadAsync()
         {
             using StreamReader reader = new(connection, Encoding.UTF8, leaveOpen: true);
-            Assert.Equal("HTTP/1.1 200 OK", await reader.ReadLineAsync(patience.Token));
+            Assert.Equal("HTTP/1.1 200 OK", await LineAsync());
 
-            while (!string.IsNullOrEmpty(await reader.ReadLineAsync(patience.Token)))
+            while (await LineAsync() is not "")
             {
                 // A header.
             }
 
             StringBuilder text = new();
 
-            while (int.Parse((await reader.ReadLineAsync(patience.Token))!, NumberStyles.HexNumber, CultureInfo.InvariantCulture) is > 0 and int size)
+            while (int.Parse(await LineAsync(), NumberStyles.HexNumber, CultureInfo.InvariantCulture) is > 0 and int size)
             {
                 char[] chunk = new char[size];
                 Assert.Equal(size, await reader.ReadBlockAsync(chunk, patience.Token));
-                Assert.Equal(string.Empty, await reader.ReadLineAsync(patience.Token));
+                Assert.Empty(await LineAsync());
                 _ = text.Append(chunk);
             }
 
             return text.ToString();
-        }
 
-        static byte[] Chunk(string content)
-        {
-            byte[] bytes = Encoding.UTF8.GetBytes(content);
-
-            return [.. Encoding.ASCII.GetBytes(bytes.Length.ToString("X", CultureInfo.InvariantCulture) + "\r\n"), .. bytes, .. "\r\n"u8];
+            async Task<string> LineAsync() => await reader.ReadLineAsync(patience.Token) ?? throw new IOException("The connection is closed.");
         }
+    }
+
+    private static byte[] Chunk(string content)
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes(content);
+
+        return [.. Encoding.ASCII.GetBytes(bytes.Length.ToString("X", CultureInfo.InvariantCulture) + "\r\n"), .. bytes, .. "\r\n"u8];
     }
 
     /// <summary>A row of an import that creates a short link.</summary>

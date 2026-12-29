@@ -83,12 +83,12 @@ public static class BulkCreateLinks
         ArgumentNullException.ThrowIfNull(jsonOptions);
         ArgumentNullException.ThrowIfNull(controlOptions);
 
-        // At a limit of its own, the server closes the connection at once, and a client that still sends loses the answer. It also
-        // counts the line before each chunk. So LimitedBody counts the body, and the server reads on for up to 5 seconds after the
-        // end of the answer.
-        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size)
+        // At its limit, the server closes the connection at once, and a client that still sends loses the answer. So LimitedBody ends
+        // the import before that, and the server reads on for up to 5 seconds after the end of the answer. LimitedBody does not see
+        // the frames of the chunks: a chunk of one byte has six with its frame, and an extension can be without an end.
+        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } server)
         {
-            size.MaxRequestBodySize = null;
+            server.MaxRequestBodySize = 6L * MaxBodyBytes;
         }
 
         if (http.Request.ContentLength > MaxBodyBytes)
