@@ -639,8 +639,8 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
     }
 
     /// <summary>
-    /// The middle row is refused by the database itself, not by validation: its incompressible Open
-    /// Graph description makes the resolve index entry exceed the btree limit (SQLSTATE 54000). No
+    /// The middle row is refused by the database itself, not by validation: each of its incompressible Open
+    /// Graph texts is within its limit, but together they exceed the one of the resolve index (SQLSTATE 54000). No
     /// delivery may exist for it, which only holds when the delivery is written in the same
     /// transaction as the link, and the refused row must leave nothing tracked behind that would
     /// fail the rows after it.
@@ -651,13 +651,12 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         Fixture fixture = await SeedAsync("webhooks-link-db-refused");
         using HttpClient client = fixture.Host.CreateDirectClient();
         Guid subscription = await CreateSubscriptionAsync(fixture, client, Destination, "link.created");
-        string incompressible = Convert.ToBase64String(RandomNumberGenerator.GetBytes(6000));
         string batch = string.Join(
             "\n",
             BulkRow("before", fixture.DomainId, "db-refused-before"),
             string.Create(
                 CultureInfo.InvariantCulture,
-                $$$$"""{"ref": "too-large", "link": {"domain_id": "{{{{fixture.DomainId}}}}", "slug": "db-refused-big", "target_url": "https://example.com/landing", "og": {"description": "{{{{incompressible}}}}"}}}"""),
+                $$$$"""{"ref": "too-large", "link": {"domain_id": "{{{{fixture.DomainId}}}}", "slug": "db-refused-big", "target_url": "https://example.com/landing", "og": {"title": "{{{{Incompressible()}}}}", "description": "{{{{Incompressible()}}}}", "site_name": "{{{{Incompressible()}}}}"}}}"""),
             BulkRow("after", fixture.DomainId, "db-refused-after"));
 
         using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/api/v1/links/bulk", UriKind.Relative));
@@ -701,6 +700,9 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
         }
 
         Assert.Equal(createdIds.Values.Order(StringComparer.Ordinal), announced.Order(StringComparer.Ordinal));
+
+        // 2,048 characters, the most of such a text.
+        static string Incompressible() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(1_536));
     }
 
     [RequiresDockerFact]
