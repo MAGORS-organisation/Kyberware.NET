@@ -583,6 +583,9 @@ public sealed class ProblemTranslatorTests
         Assert.Equal(
             new[] { "A quota on the server was reached, so the request was refused.", "This tenant has the configured maximum of 20 webhooks." },
             error.Message.Split(Environment.NewLine));
+
+        // The server operator can raise only some of the quotas.
+        Assert.Equal("Remove something this workspace no longer needs, then run the command again.", error.Hint);
         Assert.Equal(ExitCodes.InvalidData, error.ExitCode);
     }
 

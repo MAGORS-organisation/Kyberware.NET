@@ -22,7 +22,8 @@ internal static class KnownLimits
     /// <summary>The least and the most characters of a text, or items of a list.</summary>
     internal static readonly IReadOnlyList<(Type Schema, string Member, int? Least, int? Most)> Members =
     [
-        (typeof(CreateAbuseReportRequest), nameof(CreateAbuseReportRequest.Url), 1, null),
+        (typeof(CreateAbuseReportRequest), nameof(CreateAbuseReportRequest.Url), 1, SubmitAbuseReport.MaxUrlLength),
+        (typeof(CreateAbuseReportRequest), nameof(CreateAbuseReportRequest.ReporterEmail), null, SubmitAbuseReport.MaxReporterEmailLength),
         (typeof(CreateApiKeyRequest), nameof(CreateApiKeyRequest.Name), 1, DisplayName.MaxLength),
         (typeof(CreateAppRequest), nameof(CreateAppRequest.BundleId), null, AppIdentifiers.MaxLength),
         (typeof(CreateAppRequest), nameof(CreateAppRequest.TeamId), AppIdentifiers.TeamIdLength, AppIdentifiers.TeamIdLength),

@@ -25,10 +25,20 @@ namespace Kyberware.Edge.WellKnown;
 /// only on the host, which is part of the authority rather than the representation, so no
 /// <c>Vary</c> header is emitted.
 /// </para>
+/// <para>
+/// A document can have 2 MB, and each person can ask for it many times at once. All requests share its bytes, and the server
+/// holds only a part of them for each client.
+/// </para>
 /// </remarks>
 internal sealed class WellKnownJsonResult : IResult
 {
-    private readonly byte[] _payload;
+    /// <summary>
+    /// The bytes of one write. The server keeps a copy of a write until the client has read it, and it does not take the next one
+    /// while 64 KiB wait.
+    /// </summary>
+    private const int PartLength = 64 * 1024;
+
+    private readonly ReadOnlyMemory<byte> _payload;
     private readonly string _contentType;
     private readonly string _etag;
     private readonly EntityTagHeaderValue? _parsedETag;
@@ -41,7 +51,7 @@ internal sealed class WellKnownJsonResult : IResult
     {
         ArgumentNullException.ThrowIfNull(document);
 
-        _payload = Encoding.UTF8.GetBytes(document.Json);
+        _payload = document.Utf8;
         _contentType = document.ContentType;
         _etag = document.ETag;
         _parsedETag = EntityTagHeaderValue.TryParse(document.ETag, out EntityTagHeaderValue? parsed) ? parsed : null;
@@ -51,7 +61,7 @@ internal sealed class WellKnownJsonResult : IResult
     }
 
     /// <inheritdoc />
-    public Task ExecuteAsync(HttpContext httpContext)
+    public async Task ExecuteAsync(HttpContext httpContext)
     {
         ArgumentNullException.ThrowIfNull(httpContext);
 
@@ -65,7 +75,7 @@ internal sealed class WellKnownJsonResult : IResult
         if (IsNotModified(httpContext.Request))
         {
             response.StatusCode = StatusCodes.Status304NotModified;
-            return Task.CompletedTask;
+            return;
         }
 
         response.StatusCode = StatusCodes.Status200OK;
@@ -75,7 +85,10 @@ internal sealed class WellKnownJsonResult : IResult
         response.ContentLength = _payload.Length;
 
         // Kestrel drops the body of a HEAD response on its own, so the same path serves both verbs.
-        return response.Body.WriteAsync(_payload.AsMemory(), httpContext.RequestAborted).AsTask();
+        for (ReadOnlyMemory<byte> rest = _payload; !rest.IsEmpty; rest = rest[Math.Min(rest.Length, PartLength)..])
+        {
+            await response.Body.WriteAsync(rest[..Math.Min(rest.Length, PartLength)], httpContext.RequestAborted);
+        }
     }
 
     private bool IsNotModified(HttpRequest request)

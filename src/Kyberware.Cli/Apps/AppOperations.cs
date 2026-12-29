@@ -29,8 +29,8 @@ internal static class AppOperations
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The registered app.</returns>
     /// <exception cref="CliException">
-    /// The key may not change apps (<c>AccessDenied.ChangeApps</c>, exit code 4), or the workspace does not have one of the
-    /// domains (<see cref="NoDomain"/>).
+    /// The key may not change apps (<c>AccessDenied.ChangeApps</c>, exit code 4), the workspace does not have one of the
+    /// domains (<see cref="NoDomain"/>), or one of them is full (<see cref="DomainFull"/>).
     /// </exception>
     /// <exception cref="KyberwareApiException">
     /// Any other refusal, for example 409 <c>app-taken</c>, which the caller turns into its concrete hint.
@@ -60,6 +60,10 @@ internal static class AppOperations
         {
             throw unknown;
         }
+        catch (KyberwareApiException ex) when (DomainFull(ex) is { } full)
+        {
+            throw full;
+        }
     }
 
     /// <summary>The failure for a domain id that the workspace does not have.</summary>
@@ -83,6 +87,18 @@ internal static class AppOperations
         }
 
         return null;
+    }
+
+    /// <summary>The failure for a domain that has as many apps as it can have (409 <c>quota-exceeded</c>).</summary>
+    /// <param name="refusal">The refusal of the server. Its detail names the domain and the number.</param>
+    /// <returns>The failure, or <see langword="null"/> when the server refused the request for another reason.</returns>
+    public static CliException? DomainFull(KyberwareApiException refusal)
+    {
+        ArgumentNullException.ThrowIfNull(refusal);
+
+        return string.Equals(refusal.Problem?.Type, ProblemCodes.QuotaExceeded, StringComparison.Ordinal)
+            ? ProblemTranslator.WithHint(refusal, "`kyberware apps edit <app> --remove-domain <host>` removes a domain from an app.")
+            : null;
     }
 
     /// <summary>

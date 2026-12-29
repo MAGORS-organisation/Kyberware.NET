@@ -12,6 +12,12 @@ namespace Microsoft.AspNetCore.Builder;
 /// </summary>
 public static class AppEndpointExtensions
 {
+    /// <summary>The limit of a domain, for the two routes that pair an application with one.</summary>
+    private static readonly string AppsOfADomain = string.Create(
+        CultureInfo.InvariantCulture,
+        $"A domain can have at most {AppRepository.MaxAppsPerDomain} applications. If a domain of `domain_ids` already has them, the "
+        + $"answer is `409` with the type `quota-exceeded`, and nothing changes.");
+
     /// <summary>Maps <c>/api/v1/apps</c> and everything beneath it.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same builder, for chaining.</returns>
@@ -49,7 +55,8 @@ public static class AppEndpointExtensions
                 + "certificates: `play_signing_fingerprints` for the ones from the Play Console, and `cert_fingerprints` for the "
                 + "others. The association file has both. With only the fingerprint of your upload certificate, the App Links "
                 + "work in a build from your computer, but not in an installation from Google Play. `warnings` of the answer says "
-                + "what can go wrong.")
+                + "what can go wrong.\n\n"
+                + AppsOfADomain)
             .Produces<AppResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
@@ -61,9 +68,11 @@ public static class AppEndpointExtensions
             .WithSummary("Changes an application.")
             .WithDescription(
                 "An absent member does not change, `null` clears the member, and another value replaces it. A list is "
-                + "replaced as a whole. The platform and the bundle identifier cannot change.")
+                + "replaced as a whole. The platform and the bundle identifier cannot change.\n\n"
+                + AppsOfADomain)
             .Produces<AppResponse>()
-            .ProducesProblem(StatusCodes.Status404NotFound);
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
 
         apps.MapDelete("/{id:guid}", ManageApps.DeleteAsync)
             .RequireAuthorization(KyberwarePolicies.AppsWrite)

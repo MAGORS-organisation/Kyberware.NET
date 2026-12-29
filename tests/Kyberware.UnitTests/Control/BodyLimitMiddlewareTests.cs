@@ -24,7 +24,6 @@ public sealed class BodyLimitMiddlewareTests
     [InlineData("/api/v1/links", null, OfTheManagementApi)]
     [InlineData("/api/v1/links", 1000L, 1000L)] // The operator permits less.
     [InlineData("/v1/events", OfTheServer, OfTheServer)] // An SDK route has a setting of its own.
-    [InlineData("/abuse-reports", OfTheServer, OfTheServer)]
     public async Task ARouteWithoutALimitOfItsOwn_GetsTheOneOfTheManagementApi(string path, long? before, long? expected) =>
         Assert.Equal(expected, await LimitAsync(path, before));
 

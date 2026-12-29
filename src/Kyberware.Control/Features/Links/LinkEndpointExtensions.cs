@@ -82,15 +82,17 @@ public static class LinkEndpointExtensions
                 + "row that fails does not stop the import. A tenant can run two imports at the same time "
                 + "(`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows "
                 + "(`Kyberware:Control:BulkMaxRows`). "
-                + string.Create(CultureInfo.InvariantCulture, $"A line has at most {BulkCreateLinks.MaxLineLength:N0} characters. ")
-                + "The body has no other limit.\n\n"
+                + string.Create(CultureInfo.InvariantCulture, $"A line has at most {BulkCreateLinks.MaxLineLength:N0} characters.\n\n")
+                + "An import with more rows or with a larger body ends at the limit. The last line of the answer then has the error "
+                + "`payload-too-large` and no `ref`. The short links of the rows before it exist, and you can send the other rows in "
+                + "a new import. If the `Content-Length` is above the limit, the answer is `413`, and no short link exists.\n\n"
+                + "Through a proxy, send a `Content-Length` or use HTTP/2. Without them, some proxies, for example Caddy, end a large "
+                + "import soon after the first line of the answer.\n\n"
                 + "A repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first "
                 + "import, as `application/json`. The control plane does not compare the rows, so use a new key for each import.")
             // The handler itself reserves the key, because the filter would keep the whole body in memory.
             .WithMetadata(new IdempotencyMetadata(IdempotentReplay.StoredResponse))
-
-            // The handler has its own limits. The one of the server would end an import in the middle.
-            .WithMetadata(new DisableRequestSizeLimitAttribute())
+            .WithMetadata(new RequestSizeLimitAttribute(BulkCreateLinks.MaxBodyBytes))
             .Accepts<BulkLinkItem>(BulkCreateLinks.ContentType)
             .Produces<BulkLinkResult>(StatusCodes.Status200OK, BulkCreateLinks.ContentType)
             .Produces<BulkImportSummary>(StatusCodes.Status200OK, "application/json");

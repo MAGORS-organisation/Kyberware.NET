@@ -96,7 +96,7 @@ public static class ProblemCodes
     /// </summary>
     public const string AppTaken = Base + "app-taken";
 
-    /// <summary>The tenant already has as many of these resources as it can have.</summary>
+    /// <summary>The tenant already has as many of these resources as it can have, or one of its domains has as many applications.</summary>
     public const string QuotaExceeded = Base + "quota-exceeded";
 
     /// <summary>

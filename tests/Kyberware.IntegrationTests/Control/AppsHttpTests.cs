@@ -5,6 +5,7 @@ using System.Text.Json;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Identity;
 using Kyberware.Domain.Contracts;
+using Kyberware.Persistence.Repositories;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -397,6 +398,94 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
         Assert.Equal(
             0L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM audit_log WHERE action LIKE 'app.%'", cancellationToken: Ct));
+    }
+
+    /// <summary>
+    /// The association files of a domain have all of its applications, and all tenants share the edge nodes that build these files.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ADomainWithTheMostApplications_GetsNoFurtherOne_AndNothingChanges()
+    {
+        Fixture fixture = await SeedAsync("apps-full");
+        string host = (await Sql.ScalarAsync<string>(Database.DataSource, "SELECT host::text FROM domains", cancellationToken: Ct))!;
+        Guid other = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("apps-full-other"), cancellationToken: Ct);
+        Guid id = await TestSeed.AppAsync(Database, fixture.TenantId, null, "android", "sk.example.known", cancellationToken: Ct);
+        _ = await TestSeed.AppsAsync(Database, fixture.TenantId, fixture.DomainId, AppRepository.MaxAppsPerDomain - 1, Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        using HttpResponseMessage last = await CreateAsync("sk.example.last", fixture.DomainId);
+        using HttpResponseMessage created = await CreateAsync("sk.example.further", other, fixture.DomainId);
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+            client,
+            "/api/v1/apps/" + id.ToString(),
+            $$"""{"store_id": "id1", "domain_ids": ["{{other}}", "{{fixture.DomainId}}"]}""",
+            Ct);
+
+        Assert.Equal(HttpStatusCode.Created, last.StatusCode);
+
+        foreach (HttpResponseMessage refused in (HttpResponseMessage[])[created, changed])
+        {
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(ProblemCodes.QuotaExceeded, problem.RootElement.GetProperty("type").GetString());
+            Assert.StartsWith(
+                $"The domain {host} already has 100 applications, and a domain can have at most 100.",
+                problem.RootElement.GetProperty("detail").GetString(),
+                StringComparison.Ordinal);
+        }
+
+        Assert.Equal(
+            ["sk.example.known", "sk.example.last " + fixture.DomainId],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                """
+                SELECT concat_ws(' ', bundle_id, store_id, (SELECT string_agg(domain_id::text, ' ') FROM app_domains WHERE app_id = apps.id))
+                FROM apps WHERE bundle_id LIKE 'sk.%' ORDER BY bundle_id
+                """,
+                cancellationToken: Ct));
+        Assert.Equal(
+            ["app.created"],
+            await Sql.StringsAsync(Database.DataSource, "SELECT action FROM audit_log WHERE action LIKE 'app.%'", cancellationToken: Ct));
+
+        Task<HttpResponseMessage> CreateAsync(string bundleId, params Guid[] domains) => fixture.Key.PostRawAsync(
+            client,
+            "/api/v1/apps",
+            $$"""{"platform": "android", "bundle_id": "{{bundleId}}", "domain_ids": [{{string.Join(", ", domains.Select(domain => $"\"{domain}\""))}}]}""",
+            Ct);
+    }
+
+    /// <summary><c>1.0.0-a3</c> had no limit.</summary>
+    [RequiresDockerFact]
+    public async Task ADomainWithTooManyApplicationsOfAnOlderRelease_KeepsThem()
+    {
+        Fixture fixture = await SeedAsync("apps-too-many");
+        Guid other = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("apps-too-many-other"), cancellationToken: Ct);
+        IReadOnlyList<Guid> ids = await TestSeed.AppsAsync(Database, fixture.TenantId, fixture.DomainId, AppRepository.MaxAppsPerDomain + 2, Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        // A change of another member, the same list again, a further domain, and the end of the pairing.
+        Assert.StartsWith("OK ", await ChangeAsync("""{"store_id": "id1"}"""), StringComparison.Ordinal);
+        Assert.StartsWith("OK ", await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}"""), StringComparison.Ordinal);
+        Assert.StartsWith("OK ", await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}", "{{other}}"]}"""), StringComparison.Ordinal);
+        Assert.StartsWith("OK ", await ChangeAsync("""{"domain_ids": []}"""), StringComparison.Ordinal);
+
+        foreach ((int number, Guid id) in ((int, Guid)[])[(101, ids[1]), (100, ids[2])])
+        {
+            string refusal = await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}""");
+            Assert.StartsWith("Conflict ", refusal, StringComparison.Ordinal);
+            Assert.Contains($"already has {number} applications, and a domain can have at most 100.", refusal, StringComparison.Ordinal);
+            using HttpResponseMessage deleted = await fixture.Key.DeleteAsync(client, "/api/v1/apps/" + id.ToString(), Ct);
+            Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        }
+
+        Assert.StartsWith("OK ", await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}"""), StringComparison.Ordinal);
+
+        async Task<string> ChangeAsync(string body)
+        {
+            using HttpResponseMessage response = await fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + ids[0].ToString(), body, Ct);
+
+            return $"{response.StatusCode} {await response.Content.ReadAsStringAsync(Ct)}";
+        }
     }
 
     [RequiresDockerFact]

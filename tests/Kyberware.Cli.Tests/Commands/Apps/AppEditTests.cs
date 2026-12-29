@@ -459,6 +459,21 @@ public sealed class AppEditTests
     }
 
     [Fact]
+    public async Task A_domain_that_is_full_shows_the_detail_of_the_server_and_the_command_that_makes_room()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        WorkspaceFixtures.AnswerApps(cli, WorkspaceFixtures.IosAppObject(domainIds: []));
+        cli.AnswerWith(HttpMethod.Patch, IosPath, _ => AppTestData.DomainFull());
+
+        int exit = await cli.RunAsync("apps", "edit", "com.example.shop", "--add-domain", WorkspaceFixtures.DomainId);
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal(AppTestData.DomainFullError, cli.StderrLines);
+        Assert.Empty(cli.Stdout);
+    }
+
+    [Fact]
     public async Task A_domain_host_needs_a_key_that_may_read_domains()
     {
         using CliHarness cli = new();

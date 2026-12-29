@@ -1104,6 +1104,8 @@ kyberware apps sdk-keys create ios:com.example.shop
   in Protected with Play › Play app signing.
 - **Domain:** without `--domain`, `apps add` pairs the app with the default domain. For this, a key with scopes also
   needs `domains:read`.
+- **Apps of one domain:** a domain can have at most 100 apps. For a further app, `apps add` and `apps edit` end with exit
+  code 5 and change nothing.
 
 ### `webhooks` and `webhooks deliveries`
 

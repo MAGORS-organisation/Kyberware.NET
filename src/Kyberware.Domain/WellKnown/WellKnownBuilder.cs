@@ -105,7 +105,7 @@ public static class WellKnownBuilder
             AppClips = appClips.Count == 0 ? null : new AasaAppClips { Apps = appClips },
         };
 
-        return Package(JsonSerializer.Serialize(document, KyberwareJson.WellKnown));
+        return Package(JsonSerializer.SerializeToUtf8Bytes(document, KyberwareJson.WellKnown));
     }
 
     /// <summary>
@@ -178,7 +178,7 @@ public static class WellKnownBuilder
             return null;
         }
 
-        return Package(JsonSerializer.Serialize(statements, KyberwareJson.WellKnown));
+        return Package(JsonSerializer.SerializeToUtf8Bytes(statements, KyberwareJson.WellKnown));
     }
 
     /// <summary>
@@ -299,14 +299,11 @@ public static class WellKnownBuilder
         return builder.ToString();
     }
 
-    private static WellKnownDocument Package(string json) =>
-        new(json, ComputeETag(json), WellKnownDocument.JsonContentType);
+    private static WellKnownDocument Package(byte[] utf8) =>
+        new(utf8, ComputeETag(utf8), WellKnownDocument.JsonContentType);
 
-    private static string ComputeETag(string json)
-    {
-        byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(json));
-        return string.Concat("\"", Base64Url.EncodeToString(hash), "\"");
-    }
+    private static string ComputeETag(byte[] utf8) =>
+        string.Concat("\"", Base64Url.EncodeToString(SHA256.HashData(utf8)), "\"");
 
     // ------------------------------------------------------------------ wire shapes
     //

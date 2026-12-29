@@ -9,6 +9,7 @@ using Kyberware.Persistence.Fast.Telemetry;
 using Kyberware.Persistence.Fast.WellKnown;
 
 using Microsoft.Extensions.Caching.Hybrid;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -164,6 +165,9 @@ public static class FastPersistenceServiceCollectionExtensions
         });
 
         _ = cache.AddSerializerFactory<SourceGeneratedHybridCacheSerializerFactory>();
+
+        // The memory of the process holds the first cache level, and the visitors decide what it has. Each entry has a size.
+        services.Configure<MemoryCacheOptions>(static memory => memory.SizeLimit = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 4);
 
         if (cacheConnectionString is not null)
         {

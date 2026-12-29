@@ -244,6 +244,10 @@ internal sealed class AppEditCommand
         {
             throw unknown;
         }
+        catch (KyberwareApiException ex) when (AppOperations.DomainFull(ex) is { } full)
+        {
+            throw full;
+        }
 
         WriteDocument(context, updated, hosts);
         context.Output.Success("App " + AppDisplay.Reference(updated, all) + " updated.");

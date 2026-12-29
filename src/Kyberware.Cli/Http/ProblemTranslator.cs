@@ -240,9 +240,10 @@ internal static class ProblemTranslator
             case ProblemCodes.RateLimited:
                 return Explain("The server's rate limit was reached. " + TryAgain(retryAfter, "Try again in a minute."), null, false);
 
+            // The server's detail names what is full, and the number. The server operator can raise only some of the quotas.
             case ProblemCodes.QuotaExceeded:
                 return Explain("A quota on the server was reached, so the request was refused.",
-                    "Remove something this workspace no longer needs, or ask the server operator to raise the limit.",
+                    "Remove something this workspace no longer needs, then run the command again.",
                     true);
 
             // The server's fixed detail of both rule types restates the sentence and the field errors.

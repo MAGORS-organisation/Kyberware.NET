@@ -375,6 +375,21 @@ public sealed class AppAddTests
     }
 
     [Fact]
+    public async Task A_domain_that_is_full_shows_the_detail_of_the_server_and_the_command_that_makes_room()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        WorkspaceFixtures.AnswerDomains(cli, WorkspaceFixtures.DomainObject());
+        cli.AnswerWith(HttpMethod.Post, WorkspaceFixtures.AppsPath, _ => AppTestData.DomainFull());
+
+        int exit = await cli.RunAsync("apps", "add", "ios", "com.example.shop", "--team-id", "ABCDE12345");
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal(AppTestData.DomainFullError, cli.StderrLines);
+        Assert.Empty(cli.Stdout);
+    }
+
+    [Fact]
     public async Task A_key_that_may_not_change_apps_is_refused()
     {
         using CliHarness cli = new();

@@ -35,6 +35,15 @@ public static class SubmitAbuseReport
     /// <summary>Log category of this use case.</summary>
     private const string LogCategory = "Kyberware.Control.Features.Abuse.SubmitAbuseReport";
 
+    /// <summary>
+    /// The most characters of a reported URL. No address that an edge node answers is longer: its request line has at most 8,192
+    /// bytes, and the scheme and the host are not a part of this line.
+    /// </summary>
+    internal const int MaxUrlLength = 8_500;
+
+    /// <summary>The most characters of an e-mail address: 64 before the @, and 255 after it.</summary>
+    internal const int MaxReporterEmailLength = 320;
+
     /// <summary>Handles a submission.</summary>
     /// <param name="request">The report.</param>
     /// <param name="locator">Resolves the reported URL to a link.</param>
@@ -81,6 +90,9 @@ public static class SubmitAbuseReport
         {
             errors["url"] = ["The reported URL is required."];
         }
+
+        TextLimit.Check(request.Url, MaxUrlLength, "url", errors);
+        TextLimit.Check(request.ReporterEmail, MaxReporterEmailLength, "reporter_email", errors);
 
         if (!AbuseReasonNames.TryNormalizeReason(request.Reason, out string reason))
         {

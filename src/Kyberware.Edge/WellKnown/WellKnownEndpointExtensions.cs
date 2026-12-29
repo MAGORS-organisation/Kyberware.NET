@@ -49,6 +49,21 @@ public static class WellKnownEndpointExtensions
     private const int MaxAgeSeconds = CacheMinutes * 60;
 
     /// <summary>
+    /// The most bytes of a document that the edge nodes share through Valkey. Its entry there is JSON, which can need six bytes for
+    /// one. So it always fits into the limit of <see cref="HybridCache"/>, 1 MiB, and few domains cannot fill Valkey.
+    /// </summary>
+    private const int MaxSharedBytes = 128 * 1024;
+
+    /// <summary>
+    /// The most documents that this node builds at the same time. The largest one has 2 MB, and its build needs several times this
+    /// memory. A request for a further document waits.
+    /// </summary>
+    private static readonly SemaphoreSlim Builds = new(4);
+
+    /// <summary>How long a request waits for its build: as long as one statement of PostgreSQL can take by default.</summary>
+    private static readonly TimeSpan MaxWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>
     /// Maps <c>GET /.well-known/apple-app-site-association</c> and
     /// <c>GET /.well-known/assetlinks.json</c>, both generated per host from
     /// <see cref="IDomainConfigStore"/>.
@@ -111,7 +126,7 @@ public static class WellKnownEndpointExtensions
             WellKnownDocument? document = await cache.GetOrCreateAsync(
                 LinkCacheKeys.Aasa(host),
                 (Store: store, Host: host),
-                static (state, token) => state.Store.BuildAasaAsync(state.Host, token),
+                static (state, entry, token) => BuildAsync(state.Store.BuildAasaAsync, state.Host, entry, token),
                 EntryOptions,
                 tags: [LinkCacheKeys.HostTag(host)],
                 cancellationToken: cancellationToken);
@@ -154,7 +169,7 @@ public static class WellKnownEndpointExtensions
             WellKnownDocument? document = await cache.GetOrCreateAsync(
                 LinkCacheKeys.AssetLinks(host),
                 (Store: store, Host: host),
-                static (state, token) => state.Store.BuildAssetLinksAsync(state.Host, token),
+                static (state, entry, token) => BuildAsync(state.Store.BuildAssetLinksAsync, state.Host, entry, token),
                 EntryOptions,
                 tags: [LinkCacheKeys.HostTag(host)],
                 cancellationToken: cancellationToken);
@@ -176,6 +191,38 @@ public static class WellKnownEndpointExtensions
             EdgeLog.WellKnownUnavailable(Logger(loggerFactory), AssetLinksDocumentName, host, exception);
             return Unavailable(AssetLinksDocumentName);
         }
+    }
+
+    /// <summary>Builds a document. A large one stays only in the memory of this node.</summary>
+    private static async ValueTask<WellKnownDocument?> BuildAsync(
+        Func<string, CancellationToken, ValueTask<WellKnownDocument?>> build,
+        string host,
+        HybridCacheEntryContext entry,
+        CancellationToken cancellationToken)
+    {
+        if (!await Builds.WaitAsync(MaxWait, cancellationToken))
+        {
+            throw new TimeoutException("The node builds too many association files at the same time.");
+        }
+
+        WellKnownDocument? document;
+
+        try
+        {
+            document = await build(host, cancellationToken);
+        }
+        finally
+        {
+            _ = Builds.Release();
+        }
+
+        if (document is { Utf8.Length: > MaxSharedBytes and int size })
+        {
+            entry.Flags = HybridCacheEntryFlags.DisableDistributedCacheWrite;
+            entry.LocalSize = size;
+        }
+
+        return document;
     }
 
     /// <summary>

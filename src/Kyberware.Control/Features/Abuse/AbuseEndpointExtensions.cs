@@ -2,6 +2,7 @@ using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Abuse;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 
 namespace Microsoft.AspNetCore.Builder;
@@ -26,6 +27,12 @@ namespace Microsoft.AspNetCore.Builder;
 /// </remarks>
 public static class AbuseEndpointExtensions
 {
+    /// <summary>
+    /// The most bytes of a report. Each person can send one without a key, and many at once from different addresses. The longest
+    /// details that <see cref="AbuseOptions.MaxDetailsLength"/> permits fit, also with six bytes of JSON for each character.
+    /// </summary>
+    private const int MaxReportBytes = 128 * 1024;
+
     /// <summary>Maps the public abuse form and the operator's triage routes.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same builder, for chaining.</returns>
@@ -43,6 +50,7 @@ public static class AbuseEndpointExtensions
             .WithDescription(
                 "Each person can send a report, without a credential. The answer is the same when the short link does not "
                 + "exist, so nobody can use this route to find short links.")
+            .WithMetadata(new RequestSizeLimitAttribute(MaxReportBytes))
             .Produces<AbuseReportResponse>(StatusCodes.Status202Accepted);
 
         RouteGroupBuilder tenant = app.MapGroup("/api/v1/abuse-reports").WithTags("Abuse");

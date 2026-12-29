@@ -101,6 +101,7 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 | **L2** | Valkey, in memory | All edge nodes | 10 minutes (`L2Minutes`) |
 | **L3** | PostgreSQL, on disk | The complete installation | No end |
 
+- **Size of L1:** L1 takes at most a quarter of the memory limit of an edge node. When it is full, the edge node first deletes the entries that it did not use for the longest time.
 - **Other lifetimes:** An association file stays in the caches for 15 minutes, and a slug that does not exist for 15 seconds. A network that asks for too many of these slugs gets HTTP `404` for each short link for 15 minutes ([Rate Limits](#rate-limits)).
 - **Changes:** When you change a short link or a custom domain, the control plane first writes the change to PostgreSQL. Then it deletes the entries of this short link or domain in Valkey, and tells all edge nodes to delete their own copies (channel `kyberware:cache:invalidation`).
 - **Read replica of PostgreSQL** (`ConnectionStrings__PostgresRead`): A replica gets each change a little later. Thus the edge nodes delete the entries a second time, 3 to 6 seconds later. If the replica is more than 3 seconds behind, an old value can stay in use for up to 10 minutes.
@@ -253,6 +254,7 @@ Helm stores the values of an installation in the cluster, also the secrets. For 
    ```
    - **Without cert-manager:** omit `tls`, and put your certificate into the Kubernetes TLS Secret `kyberware-tls`.
    - **Ingress controller:** the example is for ingress-nginx in the namespace `ingress-nginx`. For a different one, change `ingress.className`, and also set `ingress.controller` and `networkPolicy.ingressController`.
+   - **Large bulk imports:** an import can have 64 MiB. If your Ingress controller or a proxy in front of it limits the size of a request, permit this size for the path `/api/v1/links/bulk`. For ingress-nginx, the chart does this with an Ingress of its own. By default, Traefik ends a request when its body needs more than 60 seconds (`respondingTimeouts.readTimeout`). An API client of your own must send a `Content-Length` or use HTTP/2, because some proxies end a large import without them.
    - **Valkey:** keep the connection string in this file. Helm divides a value of `--set` at each comma.
    - **Network policy:** the edge nodes and the migration job can connect only to the servers in `networkPolicy`. If a server does not use the port `5432` or `6379`, also set `networkPolicy.postgres.port` or `networkPolicy.valkey.port`.
 3. Generate a bootstrap owner key and two secrets:

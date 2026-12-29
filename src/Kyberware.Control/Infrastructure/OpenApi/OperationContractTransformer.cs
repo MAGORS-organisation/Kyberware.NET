@@ -46,7 +46,8 @@ internal sealed class OperationContractTransformer(IAuthorizationPolicyProvider 
         // The shared answer 413 has the limit of each other route.
         if (OwnBodyLimit(endpoint) is { MaxRequestBodySize: { } most })
         {
-            operation.Description = $"{operation.Description} The body can have at most {most / 1024} KiB.".TrimStart();
+            string size = most >= 1024 * 1024 ? $"{most / (1024 * 1024)} MiB" : $"{most / 1024} KiB";
+            operation.Description = $"{operation.Description} The body can have at most {size}.".TrimStart();
         }
 
         await DescribeCredentialAsync(operation, context, endpoint, problems);
@@ -118,9 +119,8 @@ internal sealed class OperationContractTransformer(IAuthorizationPolicyProvider 
             _ = problems.Add(StatusCodes.Status415UnsupportedMediaType);
         }
 
-        // With a key, a body above the limit is refused also when the route reads no body. Only the bulk import has no limit.
-        if ((operation.RequestBody is not null || endpoint.OfType<IdempotencyMetadata>().Any())
-            && OwnBodyLimit(endpoint) is not { MaxRequestBodySize: null })
+        // With a key, a body above the limit is refused also when the route reads no body.
+        if (operation.RequestBody is not null || endpoint.OfType<IdempotencyMetadata>().Any())
         {
             _ = problems.Add(StatusCodes.Status413PayloadTooLarge);
         }

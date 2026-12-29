@@ -277,6 +277,70 @@ jobs:
             fi
           done
 
+      - name: Only the path of the bulk import permits a large body
+        # ingress-nginx refuses a body above 1 MiB by default, and an import can have 64 MiB. The size must not apply to a complete
+        # host: each visitor can send a body, and ingress-nginx writes it to its disk before a service can refuse it.
+        run: |
+          set -euo pipefail
+          size=nginx.ingress.kubernetes.io/proxy-body-size
+          printf 'ingress:\n  annotations: {%s: 8m}\n' "$size" > own-annotations.yaml
+          printf 'ingress:\n  mainAnnotations: {%s: 8m}\n' "$size" > own-main-annotations.yaml
+          printf 'commonAnnotations: {%s: 8m}\n' "$size" > own-common-annotations.yaml
+          # The Ingress objects must be the ones of the first argument, each with its size. "default" is the one of ingress-nginx.
+          check() {
+            local expected="$1" found; shift
+            helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+              --set ingress.host="$RENDER_HOST" --set ingress.controlHost="control.$RENDER_HOST" \
+              --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
+              --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
+              --set externalPostgres.connectionString='Host=pg-primary.db;Database=kyberware;Username=kyberware;Password=render-only' "$@" \
+              > rendered-ingress.yaml
+            found="$(awk '
+              BEGIN { RS = "\n---" }
+              /\nkind: Ingress\n/ {
+                match($0, /\n  name: kyberware[a-z-]*/); name = substr($0, RSTART + 9, RLENGTH - 9)
+                size = "default"
+                if (match($0, /proxy-body-size: [^\n]+/)) size = substr($0, RSTART + 17, RLENGTH - 17)
+                print name "=" size
+              }' rendered-ingress.yaml | LC_ALL=C sort | paste -sd' ' -)"
+            [ "$found" = "$expected" ] || { echo "::error::$*: the sizes are \"$found\", expected \"$expected\""; exit 1; }
+          }
+          both="kyberware-bulk-import=64m kyberware-control-bulk-import=64m kyberware-control=default kyberware-well-known=default kyberware=default"
+          control="kyberware-control-bulk-import=64m kyberware-control=default kyberware-well-known=default kyberware=default"
+          check "$both"
+          for path in /api/ /api/v1 /api/v1/links/bulk; do check "$both" --set-json "ingress.controlPaths=[\"/v1\", \"$path\"]"; done
+          # An operator can take the API off the link host. The path of the import must then not come back.
+          check "$control" --set ingress.exposeControlOnHost=false
+          for path in /abuse-reports /ap /api/v1/links/bulk2; do check "$control" --set-json "ingress.controlPaths=[\"/v1\", \"$path\"]"; done
+          check "kyberware-bulk-import=64m kyberware-well-known=default kyberware=default" --set ingress.controlHost=
+          # A size of the operator has priority.
+          check "kyberware-bulk-import=8m kyberware-control-bulk-import=8m kyberware-control=8m kyberware-well-known=8m kyberware=8m" -f own-annotations.yaml
+          check "kyberware-bulk-import=8m kyberware-control-bulk-import=8m kyberware-control=8m kyberware-well-known=default kyberware=8m" -f own-main-annotations.yaml
+          check "kyberware-bulk-import=8m kyberware-control-bulk-import=8m kyberware-control=8m kyberware-well-known=8m kyberware=8m" -f own-common-annotations.yaml
+          # The other controllers have no such limit by default.
+          check "kyberware-control=default kyberware-well-known-http=default kyberware-well-known=default kyberware=default" \
+            --set ingress.controller=traefik
+          check "kyberware-control=default kyberware-well-known=default kyberware=default" --set ingress.controller=none
+          check "" --set ingress.enabled=false
+          # The Ingress of an import has the host, the certificate, the class, and the rules of the one that it completes. Only that one
+          # asks cert-manager for the certificate: two of them would compete for the same Secret.
+          check "$both" --set ingress.className=nginx --set ingress.tls.certManager.clusterIssuer=letsencrypt \
+            --set-json 'ingress.mainAnnotations={"nginx.ingress.kubernetes.io/whitelist-source-range": "10.0.0.0/8", "cert-manager.io/issue-temporary-certificate": "true"}'
+          ingress() { awk -v name="$1" 'BEGIN { RS = "\n---" } index($0, "\nkind: Ingress\n") && index($0, "\n  name: " name "\n")' rendered-ingress.yaml; }
+          for name in kyberware kyberware-control; do
+            ingress "$name" > whole-host.yaml
+            ingress "$name-bulk-import" > one-path.yaml
+            for line in ' - host: ' ' secretName: ' ' ingressClassName: ' '/whitelist-source-range: '; do
+              expected="$(grep -F -- "$line" whole-host.yaml)"
+              [ "$(grep -F -- "$line" one-path.yaml)" = "$expected" ] || { echo "::error::$name-bulk-import does not have$expected"; exit 1; }
+            done
+            [ "$(grep -E ' (path|pathType|name): ' one-path.yaml | tail -n +2 | xargs)" = \
+              "- path: /api/v1/links/bulk pathType: Exact name: kyberware-control name: http" ] ||
+              { echo "::error::$name-bulk-import has more than the path of the import"; exit 1; }
+            grep -q 'cert-manager.io/' whole-host.yaml || { echo "::error::$name does not ask for its certificate"; exit 1; }
+            if grep -q 'cert-manager.io/' one-path.yaml; then echo "::error::$name-bulk-import also asks for the certificate"; exit 1; fi
+          done
+
       - name: Render the ServiceMonitor profile
         # The Ingress forwards /metrics, so it must never be anonymous: without a scrape token the
         # chart refuses to render, and with one the ServiceMonitor sends it and both pods require it.
