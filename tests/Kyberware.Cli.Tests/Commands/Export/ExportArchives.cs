@@ -28,10 +28,10 @@ internal static class ExportArchives
     [
         "api_keys.hash: the Argon2id hash of every control plane key is omitted. A key is replaced, never recovered.",
         "sdk_keys: omitted entirely, for the same reason. Re-issue them from the API.",
-        "api_keys.revoked_at: the revoked keys are omitted. The API lists them with include_revoked=true.",
+        "api_keys.revoked_at: the revoked keys are omitted. The API lists them at /api/v1/api-keys?include_revoked=true.",
         "webhook_subscriptions.secret_encrypted: the shared signing secret is omitted. Rotate the subscription to obtain a new one.",
         "webhook_deliveries: the deliveries are omitted. The API lists them at /api/v1/webhooks/deliveries.",
-        "links.quarantined_at: the links in quarantine are omitted. The API lists them with include_quarantined=true.",
+        "links.quarantined_at: the links in quarantine are omitted. The API lists them at /api/v1/links?include_quarantined=true.",
         "link_versions: the older versions of a link are omitted. The API lists them at /api/v1/links/{id}/versions.",
         "domain_verifications: the results of the domain checks are omitted. The API lists them at"
             + " /api/v1/domains/{id}/verifications.",
