@@ -100,15 +100,19 @@ public sealed partial class PostgresRollupService : IRollupService
         // span that was never aggregated answers with zeros rather than with the truth. A job that
         // never ran starts at the first raw event for the same reason: retention drops the events
         // behind the watermark, also those that no pass has read.
+        //
+        // A window is always longer than the part that the pass counts again, for the hours and for the days. Otherwise
+        // each pass would end where the one before it ended.
+        int windowHours = Math.Max(options.RollupMaxWindowHours, options.RollupOverlapHours + 1);
         DateTimeOffset previousHourly = Earliest(state, ClickHourlyState, InstallHourlyState);
         DateTimeOffset hourlyFrom = previousHourly == DateTimeOffset.MinValue
-            ? await FirstWindowStartAsync(connection, hourlyTarget.AddHours(-options.RollupMaxWindowHours), ct)
+            ? await FirstWindowStartAsync(connection, hourlyTarget.AddHours(-windowHours), ct)
             : OverlapStart(
                 previousHourly,
                 options.RollupOverlapHours,
                 TruncateDay(startedAt.AddDays(-_retention.CurrentValue.RawDays)));
         DateTimeOffset hourlyThrough = Earlier(
-            hourlyFrom.AddHours(options.RollupMaxWindowHours),
+            hourlyFrom.AddHours(windowHours),
             hourlyTarget);
 
         if (hourlyThrough <= hourlyFrom)
@@ -123,7 +127,7 @@ public sealed partial class PostgresRollupService : IRollupService
             ? Earlier(hourlyFrom, markedThrough.AddHours(-options.RollupOverlapHours))
             : DateTimeOffset.UnixEpoch;
 
-        int dailyWindowDays = Math.Max(1, options.RollupMaxWindowHours / 24);
+        int dailyWindowDays = Math.Max(2, windowHours / 24);
         DateTimeOffset dailyTarget = TruncateDay(hourlyThrough);
         DateTimeOffset previousDaily =
             Earliest(state, ClickDailyState, InstallDailyState, AttributionQualityState);

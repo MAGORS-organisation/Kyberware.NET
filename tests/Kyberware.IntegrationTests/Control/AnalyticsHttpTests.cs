@@ -733,6 +733,43 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(1, (await pass).ClickRowsHourly);
     }
 
+    /// <summary>
+    /// An operator can make the window smaller or the overlap longer. Each pass must still end later than the one before it.
+    /// Otherwise the statistics end there, and retention keeps each later event.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(24, 3)]
+    [InlineData(2, 3)]
+    [InlineData(168, 168)]
+    public async Task Rollups_ReachThePresent_WithAShortWindowAndWithALongOverlap(int windowHours, int overlapHours)
+    {
+        DateTimeOffset today = new(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+        MovableClock clock = new(today.AddDays(-3).AddHours(1.25));
+        Fixture fixture = await SeedAsync(
+            "analytics-window",
+            settings =>
+            {
+                settings["Kyberware:Analytics:RollupMaxWindowHours"] = windowHours.ToString(CultureInfo.InvariantCulture);
+                settings["Kyberware:Analytics:RollupOverlapHours"] = overlapHours.ToString(CultureInfo.InvariantCulture);
+            },
+            clock);
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "window", "https://example.com/", cancellationToken: Ct);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, "window", today.AddDays(-1).AddHours(9), cancellationToken: Ct);
+        IRollupService rollups = fixture.Host.Services.GetRequiredService<IRollupService>();
+        RollupRunResult pass = await rollups.RunAsync(Ct);
+        clock.Now = today.AddHours(1.25);
+        (DateTimeOffset, DateTimeOffset) present = (today.AddHours(1), today);
+
+        // Three days are missing, and each pass does at least one hour more.
+        for (int more = 0; (pass.HourlyThrough, pass.DailyThrough) != present && more < 3 * 24; more++)
+        {
+            pass = await rollups.RunAsync(Ct);
+        }
+
+        Assert.Equal(present, (pass.HourlyThrough, pass.DailyThrough));
+        Assert.Equal(1L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT sum(clicks)::bigint FROM click_rollup_daily", cancellationToken: Ct));
+    }
+
     [RequiresDockerFact]
     public async Task Retention_ForgetsIpPrefixes_DropsExpiredDays_AndKeepsALedger()
     {
