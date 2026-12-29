@@ -1306,6 +1306,8 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 - **Firebase Dynamic Links Import:** The import does not use all values of a link, and you must correct some links yourself. [docs/cli.md](docs/cli.md#limits-of-the-import) has the limits.
 - **Languages of the Pages:** No setting adds a language, changes a text, or gives a short link a fixed language. The words that Kyberware adds to an Open Graph preview or a QR code are only in English, and so are the JSON errors. An Open Graph preview shows your title and your description without a change.
 - **Web SDK Without Attribution Consent:** When a visitor gives only the analytics consent, the statistics count each page load with events as one install. The [guide of the Web SDK](sdk/web/README.md#what-the-sdk-stores-and-sends) has the reason.
+- **Refused Events:** The control plane refuses an event that is not valid, for example one with a time more than 5 minutes in the future or more than 30 days in the past, and stores the other events of the request. The SDKs do not report a refused event to your app or your page.
+- **Probabilistic Match:** This method is off by default. It works only at the first `resolve()` of an installation, so it finds no match when an app makes this call before the user gives the attribution consent. It also needs `KYBERWARE_IP_STORAGE=prefix` or `full`, and not the default `hash_only` ([Switch On the Probabilistic Match](#switch-on-the-probabilistic-match)).
 
 ---
 
