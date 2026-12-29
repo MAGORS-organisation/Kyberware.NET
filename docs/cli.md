@@ -610,7 +610,8 @@ Do these procedures in this order, and complete them before January 11, 2027:
   The visitor sees a claim code only in an in-app browser.
 - **Android:** a visitor without the app sees the interstitial before Google Play.
 - **Dry run:** it does not find a slug that is in use, a host without a DNS record, or a link with too much data (about
-  2.7 kB). The import then reports this row as `failed`, creates the other links, and ends with exit code 5.
+  2.7 kB). It also does not find a title or an Open Graph text above 2,048 characters, a description above 4,000, or a UTM
+  parameter above 255. The import then reports this row as `failed`, creates the other links, and ends with exit code 5.
 
 ### Export the Links from Google
 
@@ -1100,9 +1101,11 @@ kyberware apps sdk-keys create ios:com.example.shop
 ```
 
 - **Fingerprint:** use the SHA-256 fingerprint of the app signing key, and not of the upload key. In Play Console, it is
-  in Test and release › App integrity.
+  in Protected with Play › Play app signing.
 - **Domain:** without `--domain`, `apps add` pairs the app with the default domain. For this, a key with scopes also
   needs `domains:read`.
+- **Apps of one domain:** a domain can have at most 100 apps. For a further app, `apps add` and `apps edit` end with exit
+  code 5 and change nothing.
 
 ### `webhooks` and `webhooks deliveries`
 
@@ -1114,7 +1117,7 @@ A webhook sends the events of your workspace to your own HTTPS endpoint.
 | `kyberware webhooks add <url> --event <event>` | Adds a webhook for one or more events. It shows the signing secret only one time. |
 | `kyberware webhooks test <webhook>` | Sends a signed test event now, and shows the answer of the endpoint. If the endpoint does not accept it, the exit code is 5. |
 | `kyberware webhooks remove <webhook>` | Switches a webhook off. You cannot switch it on again. It asks you to type the host. |
-| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000. `--status <status>` selects from these deliveries, and `--payload` shows their bodies. |
+| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000. `--status <status>` and `--webhook <webhook>` select from these deliveries. `--payload` shows their bodies, and `--all` also shows the deliveries of removed webhooks. |
 | `kyberware webhooks deliveries replay <delivery>` | Sends a failed delivery again. A short ID finds only the newest 1,000 deliveries. |
 | `kyberware webhooks deliveries replay-dead` | Sends the deliveries with the status `given-up` again, at most 10,000. `--limit <n>` sets a smaller number. |
 
@@ -1130,7 +1133,7 @@ kyberware webhooks deliveries replay-dead --limit 100
 - **Events:** `attribution.created`, `link.created`, `link.updated`, `link.quarantined`, `link.released`,
   `domain.verification_failed`, and `webhook.test`. Only `kyberware webhooks test <webhook>` sends `webhook.test`.
 - **`link.created` and `link.updated`:** they have `link_id`, `domain_id`, `slug`, and `version`. The server sends them
-  when you create, import, change, or archive a short link.
+  when you create, import, change, or archive a short link. The deletion of a short link sends no event.
 - **Status of a delivery:** `waiting`, `retrying`, `given-up`, or `delivered`. The value `failed` selects `retrying` and
   `given-up`.
 - **Signature:** `webhooks add` also names the key that signs `v2` now. The server replaces this key regularly. Thus
@@ -1163,6 +1166,9 @@ kyberware stats export --format parquet -o clicks.parquet
 - **Older data:** if the period starts more than 30 days ago, the command counts whole days in UTC. Some numbers can
   then be too low, and a warning names them. An export of such a period ends at 00:00 UTC of the current day at the
   latest.
+- **Late events:** after an offline period, a device can send its events more than about three hours late. A conversion or
+  a match from them can then be missing in a period of whole hours or whole days. If the period starts in the last 30 days,
+  you can count the single events: end it some seconds earlier, for example with `--to 2026-11-30T23:59:50Z`.
 - **Dimensions:** `country`, `region`, `platform`, `os-family`, `device-class`, `channel`, `language`, `referrer-host`,
   `decision`, `link`, `template`, and `ab-bucket`.
 - **`--link` and `--template`:** all numbers are only for these short links. Installs count only if the server
@@ -1332,9 +1338,9 @@ kyberware export -o kyberware-export.zip
 
 - **The file has** the workspace, domains, apps, templates (as campaigns), short links, webhooks, API keys, installs,
   attributions, abuse reports, and the audit log.
-- **The file does not have** click events, SDK events, webhook deliveries, domain checks, or secrets. It also does not
-  have old versions of short links, short links in quarantine, revoked API keys, or SDK keys. `kyberware stats export`
-  saves the statistics.
+- **The file does not have** click events, SDK events, login hints, claim codes, webhook deliveries, domain checks, or
+  secrets. It also does not have old versions of short links, short links in quarantine, revoked API keys, or SDK keys.
+  `kyberware stats export` saves the statistics.
 - **Audit log in the file:** for a quarantine, its end, and a decision about an abuse report, it does not identify the key
   or the person of the instance operator.
 - **`-o`** names a file or a directory. In a directory, the file gets the name that the server gives.

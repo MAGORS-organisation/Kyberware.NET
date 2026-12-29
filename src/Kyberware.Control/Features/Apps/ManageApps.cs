@@ -138,13 +138,15 @@ public static class ManageApps
             ];
         }
 
-        ValidateAppleIdentifiers(platform, request.TeamId, request.AppClipBundleId, errors);
+        ValidateAppleIdentifiers(request.TeamId, request.AppClipBundleId, errors);
 
         List<string> fingerprints = NormalizeFingerprints("cert_fingerprints", request.CertFingerprints, errors);
         List<string> playSigningFingerprints =
             NormalizeFingerprints("play_signing_fingerprints", request.PlaySigningFingerprints ?? [], errors);
 
         ValidateStoreUrl(request.StoreUrl, errors);
+        TextLimit.Check(Trim(request.StoreId), AppIdentifiers.MaxLength, "store_id", errors);
+        TextLimit.Check(Trim(request.CustomScheme), AppIdentifiers.MaxLength, "custom_scheme", errors);
         await pairings.ValidateAsync(request.DomainIds, errors, cancellationToken);
 
         if (errors.Count > 0)
@@ -189,6 +191,10 @@ public static class ManageApps
                 "The application is already registered.",
                 "An application with this platform and bundle identifier already exists in this "
                 + "tenant. Update that registration instead of adding a second one.");
+        }
+        catch (DomainFullException full)
+        {
+            return TooManyApps(full);
         }
 
         await InvalidatePairedHostsAsync(pairings, cache, attached);
@@ -251,9 +257,11 @@ public static class ManageApps
             ];
         }
 
-        ValidateAppleIdentifiers(app.Platform, request.TeamId.Value, request.AppClipBundleId.Value, errors);
+        ValidateAppleIdentifiers(request.TeamId.Value, request.AppClipBundleId.Value, errors);
 
         ValidateStoreUrl(request.StoreUrl.Value, errors);
+        TextLimit.Check(Trim(request.StoreId.Value), AppIdentifiers.MaxLength, "store_id", errors);
+        TextLimit.Check(Trim(request.CustomScheme.Value), AppIdentifiers.MaxLength, "custom_scheme", errors);
         await pairings.ValidateAsync(request.DomainIds.Value ?? [], errors, cancellationToken);
 
         if (errors.Count > 0)
@@ -264,25 +272,32 @@ public static class ManageApps
         IReadOnlyList<Guid> previouslyAttached = [];
         IReadOnlyList<Guid> attached = [];
 
-        app = await audit.RecordAsync(
-            async token =>
-            {
-                AppEntity? changed = await apps.ChangeAsync(id, Apply, token);
+        try
+        {
+            app = await audit.RecordAsync(
+                async token =>
+                {
+                    AppEntity? changed = await apps.ChangeAsync(id, Apply, token);
 
-                // Read before the replacement: a host the application is being detached from has to
-                // drop its cached association file too, or it keeps advertising the app until the
-                // entry expires.
-                previouslyAttached = await pairings.ForAppAsync(id, token);
-                attached = changed is not null && request.DomainIds.IsGiven
-                    ? await pairings.ReplaceAsync(id, request.DomainIds.Value ?? [], token)
-                    : previouslyAttached;
+                    // Read before the replacement: a host the application is being detached from has to
+                    // drop its cached association file too, or it keeps advertising the app until the
+                    // entry expires.
+                    previouslyAttached = await pairings.ForAppAsync(id, token);
+                    attached = changed is not null && request.DomainIds.IsGiven
+                        ? await pairings.ReplaceAsync(id, request.DomainIds.Value ?? [], token)
+                        : previouslyAttached;
 
-                return changed;
-            },
-            changed => changed is null
-                ? null
-                : Describe(caller, AuditActions.AppUpdated, changed, new() { ["fields"] = AdministrativeAudit.Fields(request) }),
-            cancellationToken);
+                    return changed;
+                },
+                changed => changed is null
+                    ? null
+                    : Describe(caller, AuditActions.AppUpdated, changed, new() { ["fields"] = AdministrativeAudit.Fields(request) }),
+                cancellationToken);
+        }
+        catch (DomainFullException full)
+        {
+            return TooManyApps(full);
+        }
 
         if (app is null)
         {
@@ -355,6 +370,15 @@ public static class ManageApps
 
         return TypedResults.NoContent();
     }
+
+    /// <summary>The answer to a request that would give a domain too many applications.</summary>
+    /// <param name="full">What the store said. It names the host and the number.</param>
+    /// <returns>409. Nothing of the request is stored.</returns>
+    private static IResult TooManyApps(DomainFullException full) =>
+        KyberwareProblem.Conflict(
+            ProblemCodes.QuotaExceeded,
+            "The domain has too many applications.",
+            full.Message + " Remove the domain from other applications, or use a different domain.");
 
     /// <summary>Describes a write of an application for the audit trail.</summary>
     /// <param name="caller">The authenticated caller.</param>
@@ -442,8 +466,8 @@ public static class ManageApps
                     + "coming from Play App Signing. If this is the upload certificate from your "
                     + "local keystore, app links will verify in a debug build and silently fail for "
                     + "every install from the Play Store. Copy the SHA-256 from Play Console under "
-                    + "Setup, App signing, App signing key certificate, and record it as a Play "
-                    + "signing fingerprint.");
+                    + "Protected with Play, Play app signing, App signing key, and record it as a "
+                    + "Play signing fingerprint.");
 
                 break;
             }
@@ -506,6 +530,16 @@ public static class ManageApps
         IReadOnlyList<string> fingerprints,
         Dictionary<string, string[]> errors)
     {
+        if (fingerprints.Count > AppIdentifiers.MaxFingerprints)
+        {
+            errors[member] =
+            [
+                string.Create(CultureInfo.InvariantCulture, $"The list can have at most {AppIdentifiers.MaxFingerprints} fingerprints."),
+            ];
+
+            return [];
+        }
+
         List<string> normalized = new(fingerprints.Count);
 
         foreach (string? raw in fingerprints)
@@ -569,21 +603,18 @@ public static class ManageApps
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>Checks the identifiers that the association file of an iOS application has, apart from its bundle identifier.</summary>
-    /// <param name="platform">The platform. Nobody reads these identifiers for an Android application.</param>
     /// <param name="teamId">The team identifier of the request, if any.</param>
     /// <param name="appClipBundleId">The App Clip bundle identifier of the request, if any.</param>
     /// <param name="errors">Field errors collected so far.</param>
+    /// <remarks>
+    /// Nobody reads these identifiers for an Android application. But an answer has them, and the OpenAPI document gives them one
+    /// form for both platforms.
+    /// </remarks>
     private static void ValidateAppleIdentifiers(
-        string platform,
         string? teamId,
         string? appClipBundleId,
         Dictionary<string, string[]> errors)
     {
-        if (!string.Equals(platform, IosPlatform, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
         if (Trim(teamId) is { } team && !AppIdentifiers.IsTeamId(team))
         {
             errors["team_id"] = [AppIdentifiers.TeamIdRule];

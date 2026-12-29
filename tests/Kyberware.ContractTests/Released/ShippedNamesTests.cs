@@ -114,6 +114,74 @@ public sealed partial class ShippedNamesTests
     }
 
     /// <summary>
+    /// A busy or slow server can need more than a minute for the start of a service. Without this time, Docker Compose does not
+    /// start Caddy, and Kubernetes starts the container again and again.
+    /// </summary>
+    [Fact]
+    public void AServiceHasTwoMinutesForItsStart_WithDockerComposeAndWithHelm()
+    {
+        JsonObject settings = SettingsInterface.Build([])["properties"]!.AsObject();
+        Dictionary<string, int> compose = StartPeriod().Matches(RepositoryLayout.Read("deploy/docker-compose.yml"))
+            .ToDictionary(service => service.Groups["service"].Value, service => Number(service.Groups["seconds"].Value), StringComparer.Ordinal);
+
+        foreach (string service in (string[])["edge", "control"])
+        {
+            Assert.Equal(120, compose[service]);
+            Assert.Equal(120, Startup(service, "failureThreshold") * Startup(service, "periodSeconds"));
+        }
+
+        int Startup(string service, string value) => Number(settings[$"helm {service}.probes.startup.{value}"]!["default"]!.ToString());
+
+        static int Number(string text) => int.Parse(text, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// The schema of the chart permits each of these values. A value that no template reads has no effect, and nobody notices: the
+    /// start-up probe then waited only one second for an answer, the default of Kubernetes.
+    /// </summary>
+    [Fact]
+    public void EachTimeOfAProbe_ReachesThePod()
+    {
+        string[] unused =
+        [
+            .. from setting in SettingsInterface.Build([])["properties"]!.AsObject()
+               let time = ProbeTime().Match(setting.Key)
+               where time.Success
+                   && !RepositoryLayout.Read($"deploy/helm/kyberware/templates/{time.Groups["service"].Value}-deployment.yaml")
+                       .Contains($"{{{{ .Values.{time.Groups["value"].Value} }}}}", StringComparison.Ordinal)
+               select setting.Key,
+        ];
+
+        Assert.Empty(unused);
+    }
+
+    /// <summary>
+    /// Caddy writes a request into its log when a service does not answer: the address of the visitor, the query string, and each
+    /// header, also one with a key. The workflow <c>security.yml</c> looks into the log of a real Caddy.
+    /// </summary>
+    [Fact]
+    public void NoLogOfTheProxy_HasAKeyOrAnAddressOfAVisitor()
+    {
+        string[] lines =
+        [
+            "request>remote_ip delete",
+            "request>client_ip delete",
+            "request>uri regexp \"\\?.*\" \"\"",
+            "request>headers delete",
+        ];
+        string[][] filters =
+        [
+            .. LogFilter().Matches(RepositoryLayout.Read("deploy/Caddyfile"))
+                .Select(filter => filter.Value.Split('\n', StringSplitOptions.TrimEntries)),
+        ];
+
+        // The log of Caddy itself, and the access log that a comment shows.
+        Assert.Equal(2, filters.Length);
+        Assert.All([.. lines, "error regexp \"->\\S+\" \"->hidden:\""], line => Assert.Contains(line, filters[0]));
+        Assert.All(lines, line => Assert.Contains($"#\t\t\t{line}", filters[1]));
+    }
+
+    /// <summary>
     /// The script tells the reader to run <c>./setup-dev.sh</c>. A file from Windows does not have the mode for this, so set it in
     /// the index: <c>git update-index --chmod=+x</c>. The umask of a clone can remove the right of the group and of all others.
     /// </summary>
@@ -222,6 +290,19 @@ public sealed partial class ShippedNamesTests
         "^  (?<service>[a-z-]+):\n(?:(?!  [a-z]).*\n)*?    image: [$][{](?<variable>KYBERWARE_[A-Z]+_IMAGE):-(?<default>.+)[}]$",
         RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex Image();
+
+    /// <summary>A service of Kyberware in a Compose file, and the time in which a failed health check does not count.</summary>
+    [GeneratedRegex(
+        "^  kyberware-(?<service>[a-z]+):\n(?:(?!  [a-z]).*\n)*?      start_period: (?<seconds>[0-9]+)s$",
+        RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex StartPeriod();
+
+    /// <summary>The filter of a log in the Caddyfile.</summary>
+    [GeneratedRegex("format filter {[^}]*}", RegexOptions.CultureInvariant)]
+    private static partial Regex LogFilter();
+
+    [GeneratedRegex("^helm (?<value>(?<service>edge|control)[.]probes[.][a-z]+[.][A-Za-z]+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex ProbeTime();
 
     [GeneratedRegex("[$][{](?<name>[A-Z][A-Z0-9_]+)(?::-(?<default>[^{}$]*)[}])?", RegexOptions.CultureInvariant)]
     private static partial Regex Use();

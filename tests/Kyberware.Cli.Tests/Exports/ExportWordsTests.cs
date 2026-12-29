@@ -5,18 +5,26 @@ namespace Kyberware.Cli.Tests.Exports;
 
 public sealed class ExportWordsTests
 {
-    /// <summary>The phrases of the server's seven omission sentences, the raw clicks left out.</summary>
+    /// <summary>The phrases of the server's omission sentences, the raw clicks left out.</summary>
     private static readonly string[] ServerPhrases =
     [
         "API key hashes",
         "SDK keys",
+        "revoked API keys",
         "webhook signing secrets",
+        "webhook delivery history",
+        "quarantined links",
+        "link version history",
+        "domain check history",
         "the account hashes of app users",
         "the instance operator's ids in the audit log",
+        "SDK events (conversions and other app events)",
+        "login hints",
+        "claim codes",
         "signing keys",
     ];
 
-    /// <summary>What export layout 2.0 leaves out without a word, in the order the line names it.</summary>
+    /// <summary>What a server can leave out without a word, in the order the line names it.</summary>
     private static readonly string[] UnnamedPhrases =
     [
         "quarantined links",
@@ -24,7 +32,11 @@ public sealed class ExportWordsTests
         "SDK events (conversions and other app events)",
         "webhook delivery history",
         "link version history",
+        "domain check history",
     ];
+
+    /// <summary>The phrases of <see cref="ExportArchives.FewerOmissions"/>.</summary>
+    private static readonly string[] FewerPhrases = [.. ServerPhrases.Except(UnnamedPhrases)];
 
     [Theory]
     [InlineData("tenant.ndjson", "Workspace")]
@@ -67,11 +79,15 @@ public sealed class ExportWordsTests
     }
 
     [Fact]
-    public void Layout_2_0_names_the_server_s_omissions_then_what_it_leaves_out_without_a_word()
+    public void Layout_2_0_names_each_omission_of_the_server_once()
     {
-        IReadOnlyList<string> phrases = ExportWords.Omissions(ExportArchives.ServerOmissions, "2.0");
+        Assert.Equal(ServerPhrases, ExportWords.Omissions(ExportArchives.ServerOmissions, "2.0"));
+    }
 
-        Assert.Equal([.. ServerPhrases, .. UnnamedPhrases], phrases);
+    [Fact]
+    public void Layout_2_0_names_what_the_server_leaves_out_without_a_word_after_its_omissions()
+    {
+        Assert.Equal([.. FewerPhrases, .. UnnamedPhrases], ExportWords.Omissions(ExportArchives.FewerOmissions, "2.0"));
     }
 
     [Fact]
@@ -92,23 +108,40 @@ public sealed class ExportWordsTests
     [InlineData("sdk_events: the app events are not exported.", "SDK events (conversions and other app events)")]
     [InlineData("webhook_deliveries: the history is not exported.", "webhook delivery history")]
     [InlineData("link_versions: the history is not exported.", "link version history")]
-    public void A_gap_the_manifest_names_one_day_is_named_once_in_the_manifest_s_place(string omission, string phrase)
+    [InlineData("links.quarantined_at: the links are not exported.", "quarantined links")]
+    [InlineData("api_keys.revoked_at: the keys are not exported.", "revoked API keys")]
+    [InlineData("domain_verifications: the history is not exported.", "domain check history")]
+    public void A_gap_that_the_manifest_names_is_named_once_in_the_manifest_s_place(string omission, string phrase)
     {
-        IReadOnlyList<string> phrases = ExportWords.Omissions([.. ExportArchives.ServerOmissions, omission], "2.0");
+        IReadOnlyList<string> phrases = ExportWords.Omissions([.. ExportArchives.FewerOmissions, omission], "2.0");
 
         Assert.Single(phrases, candidate => candidate == phrase);
-        Assert.Equal(phrase, phrases[ServerPhrases.Length]);
-        Assert.Equal(ServerPhrases.Length + UnnamedPhrases.Length, phrases.Count);
+        Assert.Equal(phrase, phrases[FewerPhrases.Length]);
+        Assert.Equal(FewerPhrases.Length + UnnamedPhrases.Length, phrases.Count);
     }
 
     [Fact]
     public void An_unknown_identifier_is_named_as_it_is_and_a_repeat_once()
     {
         IReadOnlyList<string> phrases = ExportWords.Omissions(
-            ["claim_codes: short-lived.", "claim_codes: said twice.", "sdk_keys: omitted.", "A sentence without a colon"],
+            ["push_tokens: short-lived.", "push_tokens: said twice.", "sdk_keys: omitted.", "A sentence without a colon"],
             "3.0");
 
-        Assert.Equal(["claim_codes", "SDK keys", "A sentence without a colon"], phrases);
+        Assert.Equal(["push_tokens", "SDK keys", "A sentence without a colon"], phrases);
+    }
+
+    /// <summary>A server up to 1.0.0-a3 gives a different reason, and a later one does not have this column anymore.</summary>
+    [Fact]
+    public void The_account_hashes_of_an_older_server_have_the_same_phrase()
+    {
+        IReadOnlyList<string> phrases = ExportWords.Omissions(
+            [
+                "installs.login_key_hash: the keyed account hash is omitted. It is a pseudonymous identifier of an end user and is"
+                    + " not part of a tenant's own data.",
+            ],
+            "1.0");
+
+        Assert.Equal(["the account hashes of app users"], phrases);
     }
 
     [Fact]

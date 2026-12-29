@@ -15,9 +15,9 @@ namespace Kyberware.Persistence.Fast.Configuration;
 /// <c>ConnectionStrings:PostgresRead</c> for the read replica.
 /// </para>
 /// <para>
-/// The four pool and timeout settings are owned by this section, not by the connection string: they
+/// The pool and timeout settings are owned by this section, not by the connection string: they
 /// are written onto the connection string when the data source is built, so a value for
-/// <c>Maximum Pool Size</c>, <c>Minimum Pool Size</c>, <c>Command Timeout</c> or
+/// <c>Maximum Pool Size</c>, <c>Minimum Pool Size</c>, <c>Command Timeout</c>, <c>Timeout</c> or
 /// <c>Application Name</c> inside the connection string is overwritten. Having one place that decides
 /// them is worth more than the flexibility of having two.
 /// </para>
@@ -73,7 +73,7 @@ public sealed class FastPersistenceOptions
     /// <summary>
     /// Command timeout in seconds for the read path. Deliberately short: the resolve budget
     /// is eight milliseconds, so a lookup that has been running for seconds has already failed its
-    /// caller and is only holding a connection hostage.
+    /// caller and is only holding a connection hostage. It is also the longest wait for a connection.
     /// </summary>
     [Range(1, 600)]
     public int CommandTimeoutSeconds { get; init; } = 5;

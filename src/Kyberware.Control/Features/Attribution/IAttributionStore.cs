@@ -88,13 +88,6 @@ public interface IAttributionStore
     /// makes the call idempotent.</returns>
     Task<Install> GetOrCreateInstallAsync(Install candidate, CancellationToken cancellationToken);
 
-    /// <summary>Records the account hash reported after a sign-in, for later reconciliation.</summary>
-    /// <param name="installRowId">Primary key of the installation row.</param>
-    /// <param name="loginKeyHash">Keyed hash of the account identifier.</param>
-    /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A task that completes when the value is stored.</returns>
-    Task RecordLoginKeyAsync(Guid installRowId, byte[] loginKeyHash, CancellationToken cancellationToken);
-
     /// <summary>
     /// Backfills missing installation metadata (<c>platform</c>, <c>app_version</c>, consented
     /// <c>raw_referrer</c>) when an install row was created earlier without them.

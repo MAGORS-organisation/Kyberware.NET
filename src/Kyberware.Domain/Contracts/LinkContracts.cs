@@ -30,7 +30,10 @@ public sealed record CreateLinkRequest
     /// <summary>Path handed to the application, for example <c>/product/123</c>.</summary>
     public string? DeeplinkPath { get; init; }
 
-    /// <summary>Routing rules. Must contain exactly one default rule and it must be last.</summary>
+    /// <summary>
+    /// Routing rules. Must contain exactly one default rule and it must be last. All rules together can have at most 64 KiB of
+    /// JSON.
+    /// </summary>
     [AllowNull]
     public IReadOnlyList<RoutingRule> RoutingRules { get; init => field = value ?? []; } = [];
 
@@ -40,7 +43,9 @@ public sealed record CreateLinkRequest
     /// </summary>
     public OgMeta? Og { get; init; }
 
-    /// <summary>UTM parameters appended to the web target.</summary>
+    /// <summary>
+    /// UTM parameters appended to the web target. With <c>campaign_id</c>, the ones of the campaign count for the limit too.
+    /// </summary>
     [AllowNull]
     public IReadOnlyDictionary<string, string> Utm { get; init => field = value ?? ReadOnlyDictionary<string, string>.Empty; } =
         ReadOnlyDictionary<string, string>.Empty;
@@ -95,7 +100,7 @@ public sealed record UpdateLinkRequest
 
     /// <summary>
     /// Replacement routing rule set. Validated as a whole, not merged. Without rules, each client gets
-    /// the web fallback target.
+    /// the web fallback target. All rules together can have at most 64 KiB of JSON.
     /// </summary>
     public Change<IReadOnlyList<RoutingRule>?> RoutingRules { get; init; }
 

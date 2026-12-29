@@ -22,15 +22,26 @@ internal static class KnownLimits
     /// <summary>The least and the most characters of a text, or items of a list.</summary>
     internal static readonly IReadOnlyList<(Type Schema, string Member, int? Least, int? Most)> Members =
     [
-        (typeof(CreateAbuseReportRequest), nameof(CreateAbuseReportRequest.Url), 1, null),
+        (typeof(CreateAbuseReportRequest), nameof(CreateAbuseReportRequest.Url), 1, SubmitAbuseReport.MaxUrlLength),
+        (typeof(CreateAbuseReportRequest), nameof(CreateAbuseReportRequest.ReporterEmail), null, SubmitAbuseReport.MaxReporterEmailLength),
         (typeof(CreateApiKeyRequest), nameof(CreateApiKeyRequest.Name), 1, DisplayName.MaxLength),
         (typeof(CreateAppRequest), nameof(CreateAppRequest.BundleId), null, AppIdentifiers.MaxLength),
         (typeof(CreateAppRequest), nameof(CreateAppRequest.TeamId), AppIdentifiers.TeamIdLength, AppIdentifiers.TeamIdLength),
+        (typeof(CreateAppRequest), nameof(CreateAppRequest.CertFingerprints), null, AppIdentifiers.MaxFingerprints),
+        (typeof(CreateAppRequest), nameof(CreateAppRequest.PlaySigningFingerprints), null, AppIdentifiers.MaxFingerprints),
+        (typeof(CreateAppRequest), nameof(CreateAppRequest.StoreId), null, AppIdentifiers.MaxLength),
         (typeof(CreateAppRequest), nameof(CreateAppRequest.StoreUrl), null, TargetUrlPolicy.MaxUrlLength),
+        (typeof(CreateAppRequest), nameof(CreateAppRequest.CustomScheme), null, AppIdentifiers.MaxLength),
         (typeof(CreateAppRequest), nameof(CreateAppRequest.AppClipBundleId), null, AppIdentifiers.MaxLength),
         (typeof(CreateCampaignRequest), nameof(CreateCampaignRequest.Name), 1, DisplayName.MaxLength),
+        (typeof(CreateCampaignRequest), nameof(CreateCampaignRequest.RoutingRules), null, RoutingRuleValidator.MaxRules),
+        (typeof(CreateCampaignRequest), nameof(CreateCampaignRequest.TargetUrl), null, TargetUrlPolicy.MaxUrlLength),
+        (typeof(CreateCampaignRequest), nameof(CreateCampaignRequest.DeeplinkPath), null, RoutingRuleValidator.MaxDeeplinkPathLength),
+        (typeof(CreateCampaignRequest), nameof(CreateCampaignRequest.Tags), null, LinkWriteService.MaxTags),
         (typeof(CreateDomainRequest), nameof(CreateDomainRequest.Host), 1, HostNormalizer.MaxLength),
         (typeof(CreateLinkRequest), nameof(CreateLinkRequest.Slug), SlugPolicy.MinCustomLength, SlugPolicy.MaxLength),
+        (typeof(CreateLinkRequest), nameof(CreateLinkRequest.Title), null, LinkWriteService.MaxTitleLength),
+        (typeof(CreateLinkRequest), nameof(CreateLinkRequest.Description), null, LinkWriteService.MaxNoteLength),
         (typeof(CreateLinkRequest), nameof(CreateLinkRequest.TargetUrl), null, TargetUrlPolicy.MaxUrlLength),
         (typeof(CreateLinkRequest), nameof(CreateLinkRequest.DeeplinkPath), null, RoutingRuleValidator.MaxDeeplinkPathLength),
         (typeof(CreateLinkRequest), nameof(CreateLinkRequest.RoutingRules), null, RoutingRuleValidator.MaxRules),
@@ -52,23 +63,45 @@ internal static class KnownLimits
         (typeof(ResolveRequestDto), nameof(ResolveRequestDto.InstallId), 1, null),
         (typeof(TriageDecisionRequest), nameof(TriageDecisionRequest.ResolutionNote), 1, TriageAbuseReport.MaxNoteLength),
         (typeof(UpdateAppRequest), nameof(UpdateAppRequest.TeamId), null, AppIdentifiers.TeamIdLength),
+        (typeof(UpdateAppRequest), nameof(UpdateAppRequest.CertFingerprints), null, AppIdentifiers.MaxFingerprints),
+        (typeof(UpdateAppRequest), nameof(UpdateAppRequest.PlaySigningFingerprints), null, AppIdentifiers.MaxFingerprints),
+        (typeof(UpdateAppRequest), nameof(UpdateAppRequest.StoreId), null, AppIdentifiers.MaxLength),
         (typeof(UpdateAppRequest), nameof(UpdateAppRequest.StoreUrl), null, TargetUrlPolicy.MaxUrlLength),
+        (typeof(UpdateAppRequest), nameof(UpdateAppRequest.CustomScheme), null, AppIdentifiers.MaxLength),
         (typeof(UpdateAppRequest), nameof(UpdateAppRequest.AppClipBundleId), null, AppIdentifiers.MaxLength),
         (typeof(UpdateCampaignRequest), nameof(UpdateCampaignRequest.Name), 1, DisplayName.MaxLength),
+        (typeof(UpdateCampaignRequest), nameof(UpdateCampaignRequest.RoutingRules), null, RoutingRuleValidator.MaxRules),
+        (typeof(UpdateCampaignRequest), nameof(UpdateCampaignRequest.TargetUrl), null, TargetUrlPolicy.MaxUrlLength),
+        (typeof(UpdateCampaignRequest), nameof(UpdateCampaignRequest.DeeplinkPath), null, RoutingRuleValidator.MaxDeeplinkPathLength),
+        (typeof(UpdateCampaignRequest), nameof(UpdateCampaignRequest.Tags), null, LinkWriteService.MaxTags),
+        (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.Title), null, LinkWriteService.MaxTitleLength),
+        (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.Description), null, LinkWriteService.MaxNoteLength),
         (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.TargetUrl), null, TargetUrlPolicy.MaxUrlLength),
         (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.DeeplinkPath), null, RoutingRuleValidator.MaxDeeplinkPathLength),
         (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.RoutingRules), null, RoutingRuleValidator.MaxRules),
         (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.Tags), null, LinkWriteService.MaxTags),
         (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.ExpiredUrl), null, TargetUrlPolicy.MaxUrlLength),
+        (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.ChangeNote), null, LinkWriteService.MaxNoteLength),
         (typeof(UpdateOwnTenantRequest), nameof(UpdateOwnTenantRequest.Name), 1, DisplayName.MaxLength),
         (typeof(UpdateTenantRequest), nameof(UpdateTenantRequest.Name), 1, DisplayName.MaxLength),
     ];
 
     /// <summary>The least and the most characters of each text in a list.</summary>
-    internal static readonly IReadOnlyList<(Type Schema, string Member, int Least, int Most)> Items =
+    internal static readonly IReadOnlyList<(Type Schema, string Member, int? Least, int Most)> Items =
     [
+        (typeof(CreateCampaignRequest), nameof(CreateCampaignRequest.Tags), null, LinkWriteService.MaxTagLength),
         (typeof(CreateLinkRequest), nameof(CreateLinkRequest.Tags), 1, LinkWriteService.MaxTagLength),
+        (typeof(UpdateCampaignRequest), nameof(UpdateCampaignRequest.Tags), null, LinkWriteService.MaxTagLength),
         (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.Tags), 1, LinkWriteService.MaxTagLength),
+    ];
+
+    /// <summary>For an object with names that a client chooses: its most members, and the most characters of a name and of a value.</summary>
+    internal static readonly IReadOnlyList<(Type Schema, string Member, int Most, int MostOfAName, int MostOfAValue)> Maps =
+    [
+        (typeof(CreateCampaignRequest), nameof(CreateCampaignRequest.Utm), ControlJson.MaxUtmParameters, ControlJson.MaxUtmLength, ControlJson.MaxUtmLength),
+        (typeof(CreateLinkRequest), nameof(CreateLinkRequest.Utm), ControlJson.MaxUtmParameters, ControlJson.MaxUtmLength, ControlJson.MaxUtmLength),
+        (typeof(UpdateCampaignRequest), nameof(UpdateCampaignRequest.Utm), ControlJson.MaxUtmParameters, ControlJson.MaxUtmLength, ControlJson.MaxUtmLength),
+        (typeof(UpdateLinkRequest), nameof(UpdateLinkRequest.Utm), ControlJson.MaxUtmParameters, ControlJson.MaxUtmLength, ControlJson.MaxUtmLength),
     ];
 
     /// <summary>The least and the most characters of a path parameter.</summary>

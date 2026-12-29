@@ -142,9 +142,12 @@ public static class ManageDomains
             return consentFailure!;
         }
 
-        if (!ControlJson.TryValidateOgMeta(request.DefaultOg, out string? ogError))
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+        ControlJson.ValidateOgMeta(request.DefaultOg, "default_og", errors);
+
+        if (errors.Count > 0)
         {
-            return KyberwareProblem.Validation("default_og.image_url", ogError);
+            return KyberwareProblem.Validation(errors);
         }
 
         LinkDomain domain = new()
@@ -322,9 +325,12 @@ public static class ManageDomains
                 + $"and call POST /api/v1/domains/{domain.Id}/verify-ownership before activating.");
         }
 
-        if (!ControlJson.TryValidateOgMeta(request.DefaultOg.Value, out string? ogError))
+        Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
+        ControlJson.ValidateOgMeta(request.DefaultOg.Value, "default_og", errors);
+
+        if (errors.Count > 0)
         {
-            return KyberwareProblem.Validation("default_og.image_url", ogError);
+            return KyberwareProblem.Validation(errors);
         }
 
         // Assigned again when the transaction is repeated, because another change can be stored in between.

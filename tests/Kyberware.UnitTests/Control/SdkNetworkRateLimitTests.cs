@@ -159,6 +159,18 @@ public sealed class SdkNetworkRateLimitTests
         Assert.False(third.IsAcquired);
     }
 
+    [Theory]
+    [InlineData(1, 300, 1)]
+    [InlineData(1, 10_485, 1)]
+    [InlineData(1, 20_970, 2)]
+    [InlineData(1, 1024 * 1024, 100)]
+    [InlineData(100, 30_000, 100)]
+    [InlineData(100, 1024 * 1024, 100)]
+    public void ABatch_CostsItsNetworkItsEvents_OrItsSize(int events, long bytes, int cost)
+    {
+        Assert.Equal(cost, AttributionRateLimiters.CostOf(events, bytes));
+    }
+
     [Fact]
     public async Task ABatchLargerThanTheNetworkLimit_IsCappedRatherThanThrowing()
     {
@@ -212,6 +224,20 @@ public sealed class SdkNetworkRateLimitTests
 
         Assert.True(result.Failed);
         Assert.Contains("PerNetworkPerMinute", result.FailureMessage, StringComparison.Ordinal);
+    }
+
+    /// <summary>The SDKs for Android and iOS never make a batch smaller, so an app with a full one could not send anything anymore.</summary>
+    [Theory]
+    [InlineData(99, false)]
+    [InlineData(100, true)]
+    public void ABurstLimitBelowAFullBatch_IsRefusedAtStartup(int burst, bool starts)
+    {
+        ValidateOptionsResult result = new AttributionOptionsValidator().Validate(null, new AttributionRateLimitOptions { EventsBurstLimit = burst });
+
+        Assert.Equal(starts, result.Succeeded);
+        Assert.Equal(
+            starts ? null : "Kyberware:RateLimits:EventsBurstLimit must be between 100 and 100000; it is 99.",
+            result.FailureMessage);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

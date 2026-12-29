@@ -272,7 +272,8 @@ The SDK sends the first two events itself. Your app sends the others:
   `gateEventsOnAnalyticsConsent: false` in the configuration switches this rule off. Do this only if you do not need the
   consent for your events.
 - **Delivery:** the SDK sends the events some seconds later. Without a network, it keeps up to 200 events for up to 30
-  days.
+  days. When the SDK gets no answer, it can send an event again, and a control plane from `1.0.0-b1` on counts it one
+  time.
 - **Limit (default):** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the
   other events later.
 
@@ -330,11 +331,25 @@ The SDK sends this data to the control plane:
 because it measures your own short link and not the user. The SDK sends it only for an `https` link on one of the
 `linkHosts`.
 
-The package has a privacy manifest for the App Store (`PrivacyInfo.xcprivacy`). It names this data, and Xcode puts it
-into the privacy report of your app. A login key has the type **User ID** there: in the consent mode `full`, the
-control plane keeps a hash of it with the installation. Thus **User ID**, **Device ID**, and **Product Interaction** are
-linked to the user. Compare the privacy details of your app in App Store Connect with this report. If your app gives no
-login key to the SDK, the SDK collects no User ID.
+The package has a privacy manifest for the App Store (`PrivacyInfo.xcprivacy`), and Xcode puts it into the privacy report
+of your app. The manifest names three types of data, and each of them is linked to the user:
+
+- **Device ID:** the installation ID. It identifies one installation for a long time.
+- **Product Interaction:** the events. Each event has the installation ID.
+- **Other Usage Data:** the device signals. The SDK sends them only with `.probabilistic` in `deferredStrategies` and with
+  the attribution consent. The control plane does not store their values. But a probabilistic match keeps, together with
+  the installation ID, which of them agreed with the click.
+
+Thus all three are personal data, and Apple counts personal data as linked to the user. Compare the privacy details of
+your app in App Store Connect with this report.
+
+The manifest does not name the login key, because the control plane compares this key with the login hints and does not
+store it. Only the login hint of your website has a hash of the account, for about two days. After a match, the click
+identifier connects this login hint with the installation.
+
+A control plane before `1.0.0-b1` stores a hash of the login key with the installation. Thus update the control plane
+before your app. The update does not delete the hashes that are stored already. [CHANGELOG.md](../../CHANGELOG.md) has
+the SQL statement that deletes them.
 
 ### Start Only After a Consent
 

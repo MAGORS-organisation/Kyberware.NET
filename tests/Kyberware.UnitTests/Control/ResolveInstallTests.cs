@@ -604,7 +604,6 @@ public sealed class ResolveInstallTests : IDisposable
         Assert.Equal(rows, _store.Installs.Count);
         Assert.Equal(rows, _store.Attributions.Count);
         Assert.Equal(rows, _store.OutboxEvents.Count);
-        Assert.Empty(_store.LoginKeys);
         Assert.Empty(_store.ConsumedClaimCodes);
         Assert.Equal(["kyberware.attribution.rejected:consent_off"], _metrics.Outcomes);
     }

@@ -14,13 +14,14 @@ SELECT date_trunc('day', h.bucket, 'UTC') AS bucket,
        h.platform,
        h.channel,
        h.is_bot,
-       h.campaign_id,
+       -- Not a part of the group: a short link can change or lose its campaign during a day. No report reads this column.
+       max(h.campaign_id::text)::uuid     AS campaign_id,
        sum(h.clicks)::bigint              AS clicks,
        @now                               AS updated_at
 FROM click_rollup_hourly AS h
 WHERE h.bucket >= @from
   AND h.bucket <  @to
-GROUP BY 1, 2, 3, 4, 5, 6, 7, 8
+GROUP BY 1, 2, 3, 4, 5, 6, 7
 ON CONFLICT (bucket, tenant_id, link_id, country, platform, channel, is_bot)
 DO UPDATE SET clicks      = EXCLUDED.clicks,
               campaign_id = EXCLUDED.campaign_id,

@@ -385,7 +385,7 @@ public sealed class ProblemTranslatorTests
             Type = ProblemCodes.LinkTooLarge,
             Status = 422,
             Title = "The link is too large for the resolve index.",
-            Detail = "The link's resolve-time fields (target URL, expired URL, title, UTM set, routing rules, "
+            Detail = "The link's resolve-time fields (target URL, deep link path, expired URL, title, UTM set, routing rules, "
                 + "Open Graph metadata) are together too large for the resolve index. Shorten them; the "
                 + "limit is roughly 2.7 kB after compression.",
         };
@@ -583,6 +583,9 @@ public sealed class ProblemTranslatorTests
         Assert.Equal(
             new[] { "A quota on the server was reached, so the request was refused.", "This tenant has the configured maximum of 20 webhooks." },
             error.Message.Split(Environment.NewLine));
+
+        // The server operator can raise only some of the quotas.
+        Assert.Equal("Remove something this workspace no longer needs, then run the command again.", error.Hint);
         Assert.Equal(ExitCodes.InvalidData, error.ExitCode);
     }
 

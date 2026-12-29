@@ -19,9 +19,9 @@ public sealed class ExportCommandTests
         "  Run `kyberware export` again. If the check fails again, the server's log for this export names the cause.";
 
     private const string NotInTheArchive =
-        "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users,"
-        + " the instance operator's ids in the audit log, signing keys, quarantined links, revoked API keys, SDK events (conversions"
-        + " and other app events), webhook delivery history and link version history.";
+        "· Not in the archive: API key hashes, SDK keys, revoked API keys, webhook signing secrets, webhook delivery history,"
+        + " quarantined links, link version history, domain check history, the account hashes of app users, the instance operator's"
+        + " ids in the audit log, SDK events (conversions and other app events), login hints, claim codes and signing keys.";
 
     private const string RawClicks =
         "· The raw clicks are not in it either; `kyberware stats export` saves reports of them as CSV.";
@@ -364,20 +364,19 @@ public sealed class ExportCommandTests
             [
                 Saved(Path.Combine(folder, ExportArchives.SuggestedName), body),
                 .. Summary,
-                "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users, the instance"
-                    + " operator's ids in the audit log and signing keys.",
+                NotInTheArchive,
                 RawClicks,
             ],
             cli.StdoutLines);
     }
 
     [Fact]
-    public async Task A_gap_the_manifest_names_itself_is_named_once()
+    public async Task A_gap_that_the_manifest_does_not_name_is_named_too()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
         byte[] body = ExportArchives.Server(
-            omissions: [.. ExportArchives.ServerOmissions, "sdk_events: the app events the SDKs report are not exported."]);
+            omissions: [.. ExportArchives.FewerOmissions, "sdk_events: the app events the SDKs report are not exported."]);
         cli.AnswerDownload(ExportArchives.ExportPath, body, ZipMediaType, ExportArchives.SuggestedName);
 
         int exit = await cli.RunAsync("export", "-o", Folder(cli));
@@ -385,8 +384,9 @@ public sealed class ExportCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Contains(
             "· Not in the archive: API key hashes, SDK keys, webhook signing secrets, the account hashes of app users,"
-                + " the instance operator's ids in the audit log, signing keys, SDK events (conversions and other app events),"
-                + " quarantined links, revoked API keys, webhook delivery history and link version history.",
+                + " the instance operator's ids in the audit log, login hints, claim codes, signing keys, SDK events (conversions and"
+                + " other app events), quarantined links, revoked API keys, webhook delivery history, link version history and domain"
+                + " check history.",
             cli.StdoutLines);
     }
 

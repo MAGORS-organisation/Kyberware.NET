@@ -103,7 +103,7 @@ public sealed record DomainVerificationResponse
     /// <summary>The result of each check.</summary>
     public IReadOnlyList<VerificationCheckResult> Checks { get; init; } = [];
 
-    /// <summary>A reminder for a person: a device can keep an old association file for up to seven days.</summary>
+    /// <summary>A reminder for a person: how long a device can keep an old association file.</summary>
     public string? PropagationNotice { get; init; }
 }
 

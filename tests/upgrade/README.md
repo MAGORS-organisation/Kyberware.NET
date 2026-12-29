@@ -63,6 +63,7 @@ reason. A reviewer then sees it.
 | `REMOVED` (`rows.py`) | A release removes this table or this column. The release before must not use it anymore. |
 | `REMOVED_VARIABLES` (`installation.py`) | This setting of the Compose file does not use this variable of `deploy/.env` anymore, and `CHANGELOG.md` says what the operator must do. |
 | `MOVING` (`rows.py`) | The services change this column themselves, also without an upgrade: always, or only until the row meets the condition. |
+| `GOING` (`rows.py`) | The services also delete a row of this table themselves, but only until the row meets the condition. |
 | `NO_NEW_ROW` (`rows.py`) | No request makes a row in this table, so the test does not expect one after a move. |
 | `REWRITES` (`size.py`) | This migration writes a whole table again, and nobody waits for it. |
 | `ONLY_WITH_THE_BACKUP` (`upgrade.py`) | This release cannot use the new database, and `CHANGELOG.md` says so. The way back is the backup. The newest release never belongs here: in Kubernetes, its pods serve while the migration runs. |
@@ -85,8 +86,9 @@ When you change a check, show one time that it can fail. Two examples for a temp
    services, the expected answers (`before.json`), and the state of the containers or of the cluster.
 3. Run the same test on your computer with `--keep`. The installation then continues to run at `https://localhost:18443`. The
    last lines of the log say how to remove it.
-4. Make sure that the computer is not the reason. On a very busy computer, an edge node can need one minute to start. Then
-   `docker compose up -d` ends with `is unhealthy`, or the check `a visitor waits` fails. The log of the edge node has the time
+4. Make sure that the computer is not the reason. On a very busy computer, an edge node can need one minute to start. Then the
+   check `a visitor waits` fails, or `docker compose up -d` of a release before `1.0.0-b1` ends with `is unhealthy`. From
+   `1.0.0-b1`, a service has two minutes for its start. The log of the edge node has the time
    in the line with `compiled its expressions in`. The normal time is less than 10 seconds (10000 ms). If it is much longer,
    run the test again when the computer has less work.
 

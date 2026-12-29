@@ -7,7 +7,7 @@ namespace Kyberware.Cli.Tests.Commands.Apps;
 public sealed class AppEditTests
 {
     private const string FingerprintNote =
-        "· The fingerprint must belong to the app signing key from Play Console (Test and release, App integrity), not to your upload key.";
+        "· The fingerprint must belong to the app signing key from Play Console (Protected with Play, Play app signing), not to your upload key.";
 
     private const string UnknownDomainId = "0193a7c2-0000-7000-8000-00000000d0ff";
 
@@ -455,6 +455,21 @@ public sealed class AppEditTests
         Assert.Equal(
             ["✗ There is no domain with the id " + UnknownDomainId + ".", "  `kyberware domains list` shows the domains."],
             cli.StderrLines);
+        Assert.Empty(cli.Stdout);
+    }
+
+    [Fact]
+    public async Task A_domain_that_is_full_shows_the_detail_of_the_server_and_the_command_that_makes_room()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        WorkspaceFixtures.AnswerApps(cli, WorkspaceFixtures.IosAppObject(domainIds: []));
+        cli.AnswerWith(HttpMethod.Patch, IosPath, _ => AppTestData.DomainFull());
+
+        int exit = await cli.RunAsync("apps", "edit", "com.example.shop", "--add-domain", WorkspaceFixtures.DomainId);
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal(AppTestData.DomainFullError, cli.StderrLines);
         Assert.Empty(cli.Stdout);
     }
 

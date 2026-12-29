@@ -9,9 +9,10 @@
 /**
  * How an attribution was established. Mirrors `ResolveResponseDto.match_type`.
  *
- * `probabilistic` is NEVER presented as certain: it is opt-in, consent-gated, and always
- * carried together with a `confidence` below 1.0. A value from a newer engine that this SDK
- * version does not know arrives as `none` — "not attributed", never "attributed somehow".
+ * `probabilistic` is NEVER presented as certain: it is consent-gated, and always carried
+ * together with a `confidence` below 1.0. The administrator of Kyberware switches it on, and no
+ * option of the SDK switches it off. A value from a newer engine that this SDK version does not
+ * know arrives as `none` — "not attributed", never "attributed somehow".
  */
 export type MatchType =
   | 'none'
@@ -223,9 +224,11 @@ export interface KyberwareConfig {
   /** Initial consent state. Anything omitted is `false`. A stored decision wins over this. */
   readonly consent?: Partial<KyberwareConsent>;
   /**
-   * Opt in to sending coarse device signals (language, screen, timezone offset) so the
-   * engine may attempt a probabilistic match. Off by default, and additionally gated on
-   * `consent.attribution` at call time. Never a fingerprint hash.
+   * Whether the SDK sends coarse device signals (language, screen, timezone offset) for the
+   * probabilistic match of the engine. Default `false`, and additionally gated on
+   * `consent.attribution` at call time. Never a fingerprint hash. Only the administrator of
+   * Kyberware switches the match itself on or off: without this option, the engine can still
+   * compare the network and the version of the operating system.
    */
   readonly probabilisticSignals?: boolean;
   /**

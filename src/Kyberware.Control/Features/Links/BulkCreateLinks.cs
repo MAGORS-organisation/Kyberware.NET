@@ -7,6 +7,7 @@ using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Options;
 
 namespace Kyberware.Control.Features.Links;
@@ -29,8 +30,9 @@ namespace Kyberware.Control.Features.Links;
 /// could be used to bypass, and a bulk import is precisely how somebody would try.
 /// </para>
 /// <para>
-/// Concurrency is bounded to two batches per tenant by the <c>kyberware-bulk</c> limiter and the row count
-/// by <c>Kyberware:Control:BulkMaxRows</c>, which are the two limits for this endpoint.
+/// Concurrency is bounded to two batches per tenant by the <c>kyberware-bulk</c> limiter, the row count
+/// by <c>Kyberware:Control:BulkMaxRows</c>, a row by <see cref="MaxLineLength"/>, and the body by
+/// <see cref="MaxBodyBytes"/>. A blank line does not count as a row, and the rest of a row that is too long is read too.
 /// </para>
 /// </remarks>
 public static class BulkCreateLinks
@@ -42,7 +44,10 @@ public static class BulkCreateLinks
     private const int FlushEvery = 50;
 
     /// <summary>Longest single line accepted, so one malformed row cannot exhaust memory.</summary>
-    private const int MaxLineLength = 256 * 1024;
+    internal const int MaxLineLength = 256 * 1024;
+
+    /// <summary>The most bytes of the body.</summary>
+    internal const int MaxBodyBytes = 64 * 1024 * 1024;
 
     /// <summary>Streams a batch of link creations.</summary>
     /// <param name="http">The request, which is read and written as it is processed.</param>
@@ -78,6 +83,19 @@ public static class BulkCreateLinks
         ArgumentNullException.ThrowIfNull(jsonOptions);
         ArgumentNullException.ThrowIfNull(controlOptions);
 
+        // At its limit, the server closes the connection at once, and a client that still sends loses the answer. So LimitedBody ends
+        // the import before that. LimitedBody does not see the frames of the chunks: a chunk of one byte has six with its frame, and
+        // an extension can be without an end.
+        if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } server)
+        {
+            server.MaxRequestBodySize = 6L * MaxBodyBytes;
+        }
+
+        if (http.Request.ContentLength > MaxBodyBytes)
+        {
+            return KyberwareProblem.ForStatus(StatusCodes.Status413PayloadTooLarge);
+        }
+
         KyberwareCaller caller = http.RequireKyberwareCaller();
         JsonSerializerOptions json = jsonOptions.Value.SerializerOptions;
         int maxRows = controlOptions.Value.BulkMaxRows;
@@ -101,11 +119,13 @@ public static class BulkCreateLinks
         int created = 0;
         int failed = 0;
         int line = 0;
+        bool isAtALimit = false;
         HashSet<string> hosts = new(StringComparer.Ordinal);
         BoundedLineState lineState = new();
+        await using LimitedBody body = new(http.Request.Body, MaxBodyBytes);
 
         using StreamReader reader = new(
-            http.Request.Body,
+            body,
             Encoding.UTF8,
             detectEncodingFromByteOrderMarks: false,
             bufferSize: 8192,
@@ -113,8 +133,36 @@ public static class BulkCreateLinks
 
         try
         {
-            while (await ReadBoundedLineAsync(reader, lineState, MaxLineLength, cancellationToken) is BoundedLine entry)
+            while (true)
             {
+                BoundedLine? next = await ReadBoundedLineAsync(reader, lineState, MaxLineLength, cancellationToken);
+
+                // The limit can divide a row, so this row is not complete, although its JSON can be valid.
+                if (body.IsTooLarge && next is not { HasEnd: true })
+                {
+                    await WriteLineAsync(
+                        http,
+                        json,
+                        new BulkLinkResult
+                        {
+                            Ok = false,
+                            Error = ProblemCodes.PayloadTooLarge,
+                            Detail = $"The body is larger than {MaxBodyBytes / (1024 * 1024)} MiB, so the import ends here. "
+                                + "The short links of the rows before this line exist. Send the other rows in a new import with a "
+                                + "new Idempotency-Key.",
+                        },
+                        cancellationToken);
+
+                    failed++;
+                    isAtALimit = true;
+                    break;
+                }
+
+                if (next is not BoundedLine entry)
+                {
+                    break;
+                }
+
                 if (!entry.TooLong && string.IsNullOrWhiteSpace(entry.Text))
                 {
                     continue;
@@ -140,6 +188,7 @@ public static class BulkCreateLinks
                         cancellationToken);
 
                     failed++;
+                    isAtALimit = true;
                     break;
                 }
 
@@ -245,8 +294,8 @@ public static class BulkCreateLinks
         }
         catch
         {
-            // The batch ended early: the client hung up, the body broke off or was too large, or the
-            // store failed part way. Everything already written was created and the client saw it.
+            // The batch ended early: the client hung up, the body broke off, or the store failed part
+            // way. Everything already written was created and the client saw it.
             // The reservation is released whatever the cause, so the same key can carry the retry
             // instead of answering "still in progress" until it expires, and the hosts that gained
             // links still drop the negative entries the edge may hold for them.
@@ -290,10 +339,44 @@ public static class BulkCreateLinks
             cleanup.Token);
         await http.Response.Body.FlushAsync(cancellationToken);
 
+        if (isAtALimit)
+        {
+            await http.Response.CompleteAsync();
+            await ReadToTheEndAsync(http.Request.Body, cancellationToken);
+        }
+
         return Results.Empty;
     }
 
-    private readonly record struct BoundedLine(string Text, bool TooLong);
+    /// <summary>
+    /// Reads the rest of a body and drops it. Most clients read the answer only after they have sent everything, and the server itself
+    /// closes the connection 5 seconds after the end of the answer.
+    /// </summary>
+    private static async Task ReadToTheEndAsync(Stream body, CancellationToken cancellationToken)
+    {
+        // The import has one of the two places of the tenant until the end. A client that sends nothing anymore must not keep it.
+        using CancellationTokenSource silence = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        byte[] rest = new byte[8192];
+
+        try
+        {
+            do
+            {
+                silence.CancelAfter(TimeSpan.FromSeconds(30));
+            }
+            while (await body.ReadAsync(rest, silence.Token) > 0);
+        }
+        catch (Exception end) when (end is IOException or OperationCanceledException)
+        {
+            // The client is gone or silent, or it sends more than the server permits. The answer is complete.
+        }
+    }
+
+    /// <summary>A line of the body.</summary>
+    /// <param name="Text">The line, or an empty text when it is too long.</param>
+    /// <param name="TooLong">Whether it is too long.</param>
+    /// <param name="HasEnd">Whether a line break ends it. The last line of a body can do without one.</param>
+    private readonly record struct BoundedLine(string Text, bool TooLong, bool HasEnd);
 
     private sealed class BoundedLineState
     {
@@ -314,6 +397,7 @@ public static class BulkCreateLinks
         char[] chunk = new char[1];
         bool sawAny = false;
         bool tooLong = false;
+        bool hasEnd = false;
 
         while (await reader.ReadAsync(chunk.AsMemory(0, 1), cancellationToken) > 0)
         {
@@ -332,12 +416,14 @@ public static class BulkCreateLinks
 
             if (ch == '\n')
             {
+                hasEnd = true;
                 break;
             }
 
             if (ch == '\r')
             {
                 state.SkipLeadingLineFeed = true;
+                hasEnd = true;
                 break;
             }
 
@@ -351,7 +437,7 @@ public static class BulkCreateLinks
             }
         }
 
-        return sawAny ? new BoundedLine(tooLong ? string.Empty : builder.ToString(), tooLong) : null;
+        return sawAny ? new BoundedLine(tooLong ? string.Empty : builder.ToString(), tooLong, hasEnd) : null;
     }
 
     /// <summary>

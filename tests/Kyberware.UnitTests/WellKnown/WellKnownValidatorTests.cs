@@ -155,6 +155,34 @@ public sealed class WellKnownValidatorTests
         Assert.Contains(issues, i => i.Code == WellKnownValidator.ErrMalformed && i.IsError);
     }
 
+    /// <summary>
+    /// An emoji has two halves. A file can have only one of them: as an escape, or at its end, when the file is larger than the
+    /// part that the control plane reads.
+    /// </summary>
+    [Fact]
+    public void AFileWithHalfOfAnEmoji_IsAFatalError()
+    {
+        const string Escaped = "\\ud83d";
+        const char Half = '\ud83d';
+
+        foreach (string body in (string[])[ValidAasa.Replace(AppId, Escaped, StringComparison.Ordinal), ValidAasa + Half])
+        {
+            AssertMalformed(WellKnownValidator.ValidateAasa(body, "application/json", 200, 0, [AppId]));
+        }
+
+        foreach (string body in (string[])[ValidAssetLinks.Replace("android_app", Escaped, StringComparison.Ordinal), ValidAssetLinks + Half])
+        {
+            AssertMalformed(WellKnownValidator.ValidateAssetLinks(body, "application/json", 200, 0, [Fingerprint]));
+        }
+
+        static void AssertMalformed(IReadOnlyList<WellKnownValidationIssue> issues)
+        {
+            WellKnownValidationIssue issue = Assert.Single(issues);
+            Assert.Equal(WellKnownValidator.ErrMalformed, issue.Code);
+            Assert.True(issue.IsError);
+        }
+    }
+
     // ================================================================ identity mismatch
 
     [Fact]

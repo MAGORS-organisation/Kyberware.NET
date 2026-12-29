@@ -26,9 +26,9 @@ namespace Kyberware.Control.Identity;
 /// against any one key from any one place.
 /// </para>
 /// <para>
-/// A refused attempt costs the same as an accepted one from the caller's point of view: the handler
-/// still reports "the credential was refused" and never distinguishes "unknown key" from "too many
-/// attempts" in the time it takes to answer.
+/// The refusal of an attempt does not depend on whether the key exists, because it comes before the look-up.
+/// The answer is <c>429</c> and not <c>401</c> (<see cref="KyberwareUncheckedKeyResultHandler"/>), because
+/// nobody checked the key.
 /// </para>
 /// </remarks>
 public sealed class KyberwareAuthAttemptLimiter : IDisposable

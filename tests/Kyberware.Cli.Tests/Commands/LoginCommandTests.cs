@@ -128,6 +128,25 @@ public sealed class LoginCommandTests
         cli.AssertNoSecretLeaked();
     }
 
+    /// <summary>When a network used up its checks of keys, nobody checked this key, and it can be correct.</summary>
+    [Fact]
+    public async Task A_key_that_the_server_cannot_check_now_is_not_called_wrong()
+    {
+        using CliHarness cli = new();
+        cli.AnswerWith(
+            HttpMethod.Get,
+            AuthCommands.TenantPath,
+            _ => CliHarness.ProblemResponse(HttpStatusCode.TooManyRequests, "rate-limited", retryAfter: TimeSpan.FromMinutes(1)));
+        cli.StandardInput = CliHarness.ApiKey;
+
+        int exit = await cli.RunAsync("login", "--server", CliHarness.Server, "--with-token");
+
+        Assert.Equal(ExitCodes.ServerError, exit);
+        Assert.Equal("✗ The server's rate limit was reached. Try again in 60 seconds.", cli.Stderr.Trim());
+        Assert.Equal(0, cli.Store.Count);
+        Assert.False(cli.ConfigExists);
+    }
+
     [Fact]
     public async Task Verbose_output_names_the_request_and_the_trace_id_but_never_the_key()
     {

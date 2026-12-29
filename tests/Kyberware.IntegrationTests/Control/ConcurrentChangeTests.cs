@@ -410,6 +410,44 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
             fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + app.ToString(), body, Ct);
     }
 
+    /// <summary>One of the two requests is permitted. Both of them would exceed the limit of the domain.</summary>
+    [RequiresDockerTheory]
+    [InlineData("POST", "POST")]
+    [InlineData("POST", "PATCH")]
+    [InlineData("PATCH", "PATCH")]
+    public async Task TwoApplicationsForTheLastPlaceOfADomain_KeepTheLimit(string first, string second)
+    {
+        Fixture fixture = await SeedAsync("race-last-place");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid domain = await TestSeed.DomainAsync(Database, fixture.TenantId, TestSeed.UniqueHost("race-last-place-full"), cancellationToken: Ct);
+        _ = await TestSeed.AppsAsync(Database, fixture.TenantId, domain, AppRepository.MaxAppsPerDomain - 1, Ct);
+        Guid[] unpaired =
+        [
+            await TestSeed.AppAsync(Database, fixture.TenantId, null, "android", "com.example.raced1", cancellationToken: Ct),
+            await TestSeed.AppAsync(Database, fixture.TenantId, null, "android", "com.example.raced2", cancellationToken: Ct),
+        ];
+
+        HttpStatusCode[] answers = await BehindAsync(
+            HoldBackAuditEntries,
+            [],
+            () => PairAsync(first, 0),
+            () => PairAsync(second, 1));
+
+        Assert.Equal([first == "POST" ? HttpStatusCode.Created : HttpStatusCode.OK, HttpStatusCode.Conflict], answers);
+        Assert.Equal(
+            (long)AppRepository.MaxAppsPerDomain,
+            await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM app_domains", cancellationToken: Ct));
+        Assert.Equal(1L, await EntriesAsync("app.created") + await EntriesAsync("app.updated"));
+
+        Task<HttpResponseMessage> PairAsync(string method, int number) => method == "POST"
+            ? fixture.Key.PostRawAsync(
+                client,
+                "/api/v1/apps",
+                $$"""{"platform": "android", "bundle_id": "com.example.new{{number}}", "domain_ids": ["{{domain}}"]}""",
+                Ct)
+            : fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + unpaired[number].ToString(), $$"""{"domain_ids": ["{{domain}}"]}""", Ct);
+    }
+
     /// <summary>
     /// The pairs of a domain go with it. An application that gets or loses this domain at the same moment is stored as if the domain
     /// went a moment later.

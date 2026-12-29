@@ -410,6 +410,22 @@ jobs:
           fail_action: ${{ github.event_name != 'pull_request' }}
           artifact_name: zap-baseline-edge
 
+      - name: Caddy writes no key and no address into its log
+        # Caddy logs a request with its headers when a service does not answer. The scan is over, so the control plane can stop.
+        run: |
+          set -euo pipefail
+          docker compose $COMPOSE_FILES stop kyberware-control
+          for header in X-Api-Key X-Kyberware-Sdk-Key; do
+            curl -sk -o /dev/null -w '%{http_code}\n' -H "$header: a-key-that-no-log-can-have" 'https://localhost:8443/api/v1/links?query=a-key-that-no-log-can-have'
+          done
+          log="$(docker compose $COMPOSE_FILES logs --no-log-prefix caddy)"
+          test "$(grep -c '"uri":"/api/v1/links"' <<< "$log")" -ge 2 || { echo "::error::the log does not have the two requests"; exit 1; }
+          if grep -q a-key-that-no-log-can-have <<< "$log"; then echo "::error::Caddy writes a key into its log"; exit 1; fi
+          if grep '"uri":"/api/v1/links"' <<< "$log" | grep -qE '"(remote_ip|client_ip|headers)"'; then
+            echo "::error::Caddy writes the address or the headers of a visitor into its log"
+            exit 1
+          fi
+
       - name: Stack logs (on failure)
         if: ${{ failure() }}
         run: docker compose $COMPOSE_FILES logs --no-color --tail 300

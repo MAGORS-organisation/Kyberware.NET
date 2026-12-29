@@ -8,7 +8,7 @@ namespace Kyberware.Cli.Tests.Commands.Export;
 
 /// <summary>
 /// Workspace export archives as ZIP bytes, built with <c>System.IO.Compression</c> in the server's layout
-/// (eleven <c>.ndjson</c> entries, <c>manifest.json</c> last with the row counts and the six omission
+/// (eleven <c>.ndjson</c> entries, <c>manifest.json</c> last with the row counts and the omission
 /// sentences), and every broken variant the archive check refuses.
 /// </summary>
 internal static class ExportArchives
@@ -23,19 +23,36 @@ internal static class ExportArchives
 
     public const string TenantId = "0193b114-8e2f-7a10-b3c4-4e7f0a31c9d2";
 
-    /// <summary>The seven omission sentences of export layout 2.0, as the server writes them.</summary>
+    /// <summary>The omission sentences of export layout 2.0, as the server writes them.</summary>
     public static readonly string[] ServerOmissions =
     [
         "api_keys.hash: the Argon2id hash of every control plane key is omitted. A key is replaced, never recovered.",
         "sdk_keys: omitted entirely, for the same reason. Re-issue them from the API.",
+        "api_keys.revoked_at: the revoked keys are omitted. The API lists them at /api/v1/api-keys?include_revoked=true.",
         "webhook_subscriptions.secret_encrypted: the shared signing secret is omitted. Rotate the subscription to obtain a new one.",
-        "installs.login_key_hash: the keyed account hash is omitted. It is a pseudonymous identifier of an end user and is not part"
-            + " of a tenant's own data.",
+        "webhook_deliveries: the deliveries are omitted. The API lists them at /api/v1/webhooks/deliveries.",
+        "links.quarantined_at: the links in quarantine are omitted. The API lists them at /api/v1/links?include_quarantined=true.",
+        "link_versions: the older versions of a link are omitted. The API lists them at /api/v1/links/{id}/versions.",
+        "domain_verifications: the results of the domain checks are omitted. The API lists them at"
+            + " /api/v1/domains/{id}/verifications.",
+        "installs.login_key_hash: only a release before 1.0.0-b1 stored this hash of a login key. It is omitted, because nothing"
+            + " uses it.",
         "audit_log.actor_id: null for a quarantine, its end, and a decision about an abuse report. It identifies a key or a person"
             + " of the instance operator and is not part of a tenant's own data.",
-        "click_events: the raw click stream is not in this archive. It is partitioned, it is subject to the configured retention"
-            + " policy, and it is exported through the analytics export endpoint in CSV or Parquet.",
+        "click_events: the raw click stream is not in this archive. It is partitioned, and it is subject to the configured"
+            + " retention policy. The analytics export endpoint has only reports of it, in CSV or Parquet.",
+        "sdk_events: the raw events of the SDKs are not in this archive, for the same reasons. The reports have the number and the"
+            + " value of the conversions.",
+        "click_login_hints: the login hints are omitted, because they expire (after 24 hours by default).",
+        "claim_codes: the claim codes are omitted, because they expire (after 60 minutes by default).",
         "signing_keys: engine key material, never a tenant's data.",
+    ];
+
+    /// <summary>The sentences of a server that does not name each omission.</summary>
+    public static readonly string[] FewerOmissions =
+    [
+        .. ServerOmissions.Where(omission => omission.Split(':')[0] is not ("api_keys.revoked_at" or "webhook_deliveries"
+            or "links.quarantined_at" or "link_versions" or "domain_verifications" or "sdk_events")),
     ];
 
     /// <summary>The entries of the server's layout with the rows of the summary example, in archive order.</summary>

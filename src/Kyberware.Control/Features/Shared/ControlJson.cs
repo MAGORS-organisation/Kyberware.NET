@@ -36,6 +36,12 @@ internal static class ControlJson
     /// <summary>An empty JSON array, the default of the routing rule column.</summary>
     internal const string EmptyArray = "[]";
 
+    /// <summary>The most UTM parameters of a short link or a campaign.</summary>
+    internal const int MaxUtmParameters = 32;
+
+    /// <summary>The most characters of the name of a UTM parameter, and of its value.</summary>
+    internal const int MaxUtmLength = 255;
+
     private const string NotNull = "The value cannot be null. Leave it out.";
 
     /// <summary>
@@ -109,31 +115,37 @@ internal static class ControlJson
     /// Validates Open Graph metadata before persisting it to a link, domain, or campaign.
     /// </summary>
     /// <param name="og">Metadata supplied on write, or <see langword="null"/>.</param>
-    /// <param name="error">Reason the image URL was refused.</param>
-    /// <returns><see langword="true"/> when absent or safe to render.</returns>
-    internal static bool TryValidateOgMeta(OgMeta? og, [NotNullWhen(false)] out string? error)
+    /// <param name="member">The name of the metadata in the request: <c>og</c> or <c>default_og</c>.</param>
+    /// <param name="errors">The errors of the request. Each value that a preview page cannot have adds one.</param>
+    internal static void ValidateOgMeta(OgMeta? og, string member, Dictionary<string, string[]> errors)
     {
-        if (og is null || string.IsNullOrWhiteSpace(og.ImageUrl))
+        ArgumentNullException.ThrowIfNull(errors);
+
+        if (og is null)
         {
-            error = null;
-            return true;
+            return;
         }
 
-        UrlSafetyVerdict verdict = TargetUrlPolicy.ValidateSyntax(og.ImageUrl);
+        TextLimit.Check(og.Title, OgMeta.MaxTextLength, member + ".title", errors);
+        TextLimit.Check(og.Description, OgMeta.MaxTextLength, member + ".description", errors);
+        TextLimit.Check(og.SiteName, OgMeta.MaxTextLength, member + ".site_name", errors);
+        TextLimit.Check(og.Type, OgMeta.MaxTextLength, member + ".type", errors);
+        TextLimit.Check(og.TwitterCard, OgMeta.MaxTextLength, member + ".twitter_card", errors);
 
-        if (verdict.Level != UrlSafetyLevel.Safe)
+        // White space alone is the same as no image, but it is stored too.
+        TextLimit.Check(og.ImageUrl, TargetUrlPolicy.MaxUrlLength, member + ".image_url", errors);
+
+        if (!string.IsNullOrWhiteSpace(og.ImageUrl)
+            && TargetUrlPolicy.ValidateSyntax(og.ImageUrl) is { Level: not UrlSafetyLevel.Safe } verdict)
         {
-            error = verdict.Reason ?? "The Open Graph image URL must be an absolute public http or https URL.";
-            return false;
+            errors[member + ".image_url"] =
+                [verdict.Reason ?? "The Open Graph image URL must be an absolute public http or https URL."];
         }
-
-        error = null;
-        return true;
     }
 
-    /// <summary>Names each UTM parameter of a request whose value is <c>null</c>.</summary>
+    /// <summary>Limits the UTM parameters of a request, and names each one whose value is <c>null</c>.</summary>
     /// <param name="utm">The parameters, or <see langword="null"/>.</param>
-    /// <param name="errors">The errors of the request. A parameter without a value adds one.</param>
+    /// <param name="errors">The errors of the request. A parameter that is too long or has no value adds one.</param>
     /// <remarks>
     /// Only the compiler knows that the values of the map cannot be <see langword="null"/>. The JSON reader accepts it, and an
     /// answer would then have a member without a value.
@@ -142,11 +154,28 @@ internal static class ControlJson
     {
         ArgumentNullException.ThrowIfNull(errors);
 
+        if (utm?.Count > MaxUtmParameters)
+        {
+            errors["utm"] = [string.Create(CultureInfo.InvariantCulture, $"There can be at most {MaxUtmParameters} UTM parameters.")];
+
+            return;
+        }
+
         foreach ((string name, string? value) in utm ?? ReadOnlyDictionary<string, string>.Empty)
         {
-            if (value is null)
+            if (name.Length > MaxUtmLength)
+            {
+                // The error does not have the name, because then it would be as long as the request.
+                errors["utm"] =
+                    [string.Create(CultureInfo.InvariantCulture, $"The name of a UTM parameter can have at most {MaxUtmLength} characters.")];
+            }
+            else if (value is null)
             {
                 errors["utm." + name] = [NotNull];
+            }
+            else
+            {
+                TextLimit.Check(value, MaxUtmLength, "utm." + name, errors);
             }
         }
     }

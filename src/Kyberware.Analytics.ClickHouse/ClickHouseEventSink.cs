@@ -11,22 +11,16 @@ namespace Kyberware.Analytics.ClickHouse;
 /// </summary>
 /// <remarks>
 /// <para>
-/// This is one of the two supported ways to fill the ClickHouse tables. The
-/// other is <b>logical replication from PostgreSQL</b>: the engine keeps writing the partitioned
-/// PostgreSQL click stream and a change-data-capture pipeline mirrors it here. Replication is the
-/// safer path for an installation that is migrating, because PostgreSQL stays the system of
-/// record throughout; this sink is the path for an installation that has already decided
-/// ClickHouse is where analytics live. The mirror tables in the embedded DDL are
-/// <c>ReplacingMergeTree</c> with a version column, so a replication stream may re-deliver a row
-/// without duplicating it.
+/// <b>No service of Kyberware uses it.</b> ClickHouse is read-only for Kyberware: PostgreSQL is the
+/// system of record, and a replication that the operator runs copies the rows into ClickHouse. The
+/// mirror tables in the embedded DDL are <c>ReplacingMergeTree</c> with a version column, so a
+/// replication stream may re-deliver a row without duplicating it.
 /// </para>
 /// <para>
 /// Both ports are implemented on one type so that the same connection settings and the same batch
-/// size govern both streams. Registering it does not displace another writer: when
-/// <c>AddKyberwareAnalytics</c> selects the ClickHouse provider it registers this sink for
-/// <see cref="IClickEventWriter"/> and <see cref="ISdkEventWriter"/> in addition to whatever the
-/// persistence module registered, so a host that resolves <c>IEnumerable&lt;IClickEventWriter&gt;</c>
-/// gets a dual write and a host that resolves the single service gets ClickHouse.
+/// size govern both streams. <c>AddKyberwareAnalytics</c> registers only the concrete type. Never
+/// register it for <see cref="IClickEventWriter"/> or <see cref="ISdkEventWriter"/>: a host that
+/// resolves the single service would then write the events to ClickHouse and not to PostgreSQL.
 /// </para>
 /// <para>
 /// Nothing here connects until a batch actually arrives, which is what keeps the assembly inert

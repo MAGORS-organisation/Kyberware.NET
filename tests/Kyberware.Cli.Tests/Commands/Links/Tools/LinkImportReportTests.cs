@@ -363,7 +363,7 @@ public sealed class LinkImportReportTests
         Assert.Equal("The expiry must be later than the activation instant.", (string?)results[4]["detail"]);
         Assert.StartsWith("The routing rules are not valid: ", (string?)results[5]["detail"], StringComparison.Ordinal);
         Assert.StartsWith("The row is not a valid link: ", (string?)results[6]["detail"], StringComparison.Ordinal);
-        Assert.Equal("The slug contains characters that are not allowed. Use letters, digits and hyphens.", (string?)results[7]["detail"]);
+        Assert.Equal("The slug contains characters that are not allowed. Use letters, digits, hyphens, and underscores.", (string?)results[7]["detail"]);
         Assert.Single(cli.RequestsTo(HttpMethod.Get, ToolTestSupport.TemplatePath));
     }
 

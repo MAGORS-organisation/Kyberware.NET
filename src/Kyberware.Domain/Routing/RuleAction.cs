@@ -33,9 +33,9 @@ public sealed record RuleAction
     public string? StoreUrl { get; init; }
 
     /// <summary>
-    /// Only for Android: the template of the text for the Play Install Referrer. It has the form of a URL query, with
-    /// an ampersand between two pairs, for example <c>dl_cid={click_id}</c> and <c>utm_source={utm_source}</c>. The
-    /// placeholders are <c>{click_id}</c>, <c>{utm_source}</c>, <c>{utm_medium}</c>, <c>{utm_campaign}</c>,
+    /// Only for Android: the template of the text for the Play Install Referrer, with at most 2,048 characters. It has the form
+    /// of a URL query, with an ampersand between two pairs, for example <c>dl_cid={click_id}</c> and
+    /// <c>utm_source={utm_source}</c>. The placeholders are <c>{click_id}</c>, <c>{utm_source}</c>, <c>{utm_medium}</c>, <c>{utm_campaign}</c>,
     /// <c>{utm_term}</c>, <c>{utm_content}</c> and <c>{link_id}</c>. When the encoded text has more than 500 characters, the
     /// edge node leaves out the last pairs, but never the one with the click identifier.
     /// </summary>

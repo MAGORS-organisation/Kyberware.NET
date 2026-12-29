@@ -40,11 +40,11 @@
               with the CLI client: "kyberware apps add android" needs its package name and the
               SHA-256 fingerprint of its signing certificate; kyberware-edge publishes both in
               assetlinks.json. With Play App Signing that is the certificate Google Play signs the
-              release with (Play Console > Test and release > App integrity > App signing key
-              certificate), not the upload keystore's. Add the upload or debug certificate as well
+              release with (Play Console > Protected with Play > Play app signing > App signing key),
+              not the upload keystore's. Add the upload or debug certificate as well
               for builds Google does not sign. On a device, "adb shell pm get-app-links <package>"
-              must report "verified"; after a change to the fingerprints, devices can take up to
-              seven days to agree.
+              must report "verified". After a change to the fingerprints, this can take up to seven days,
+              and Android 14 and older reads them again only when the app is installed or updated.
             -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

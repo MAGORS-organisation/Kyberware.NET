@@ -90,7 +90,7 @@ public sealed class EdgeMetrics : IDisposable, IHybridCacheReadObserver
             "kyberware.edge.domain_verification.failures",
             () => new Measurement<long>(_domainVerification.Count),
             unit: "{domain}",
-            description: "Edge-observed hosts whose Apple or Android association file currently fails validation.");
+            description: "Domains whose Apple or Android association file this node could not make at its last try.");
 
         _ = _meter.CreateObservableGauge(
             "kyberware.geoip.available",

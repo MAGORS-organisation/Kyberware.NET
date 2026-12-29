@@ -22,7 +22,7 @@ internal static class AppOptions
 {
     /// <summary>The help text of <c>--fingerprint</c>.</summary>
     public const string FingerprintDescription =
-        "SHA-256 of the app signing key certificate, from Play Console under Test and release, App integrity; not your upload key.";
+        "SHA-256 of the app signing key certificate, from Play Console under Protected with Play, Play app signing; not your upload key.";
 
     /// <summary>The help text of <c>--play-signing-fingerprints</c>.</summary>
     public const string PlaySigningDescription =

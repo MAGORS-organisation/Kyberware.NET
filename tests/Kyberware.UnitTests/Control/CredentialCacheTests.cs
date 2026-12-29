@@ -96,6 +96,206 @@ public sealed class CredentialCacheTests
         Assert.True(cache.TryGet<string>("api", "later", out _));
     }
 
+    /// <summary>
+    /// The requests of many phones arrive at the same moment, and their network has only a few attempts. Without the cache, a
+    /// request also uses the check that runs, but not one that ended before.
+    /// </summary>
+    [Theory]
+    [InlineData(60, 1)]
+    [InlineData(0, 2)]
+    public async Task TheRequestsThatArriveDuringACheck_ShareIt(int cacheSeconds, int checksWithOneMoreRequest)
+    {
+        using KyberwareCredentialCache cache = CreateCache(new StepClock(), cacheSeconds: cacheSeconds);
+        ObservedCheck check = new(cache);
+
+        Task<SdkKeyCandidate?>[] requests = [.. Enumerable.Range(0, 40).Select(_ => check.RequestAsync())];
+        Assert.Equal((1, 1), (check.Count, cache.RunningChecks));
+        check.EndWith(check.Key);
+
+        Assert.All(await Task.WhenAll(requests), found => Assert.Same(check.Key, found));
+        Assert.Equal((1, 0), (check.Count, cache.RunningChecks));
+
+        // This request looked into the cache before the check ended, and comes here only now.
+        Task<SdkKeyCandidate?> late = check.RequestAsync();
+        check.EndWith(check.Key);
+        Assert.Same(check.Key, await late);
+        Assert.Equal((checksWithOneMoreRequest, 0), (check.Count, cache.RunningChecks));
+    }
+
+    /// <summary>The reason can be the first request, for example no attempt left for its network, or no answer of the database.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACheckWithoutASuccess_IsOnlyForTheRequestThatStartedIt(bool isError)
+    {
+        using KyberwareCredentialCache cache = CreateCache(new StepClock());
+        ObservedCheck check = new(cache);
+
+        Task<SdkKeyCandidate?> first = check.RequestAsync();
+        Task<SdkKeyCandidate?>[] others = [.. Enumerable.Range(0, 5).Select(_ => check.RequestAsync())];
+        Assert.Equal(1, check.Count);
+
+        if (isError)
+        {
+            check.EndWith(new InvalidOperationException("The database did not answer."));
+            _ = await Assert.ThrowsAsync<InvalidOperationException>(() => first);
+        }
+        else
+        {
+            check.EndWith(result: null);
+            Assert.Null(await first);
+        }
+
+        await check.StartedAsync(6);
+        check.EndWith(check.Key);
+
+        Assert.All(await Task.WhenAll(others), found => Assert.Same(check.Key, found));
+        Assert.Equal((6, 0), (check.Count, cache.RunningChecks));
+    }
+
+    [Fact]
+    public async Task TheClientThatHangsUp_EndsNeitherTheCheckNorTheOtherRequests()
+    {
+        using KyberwareCredentialCache cache = CreateCache(new StepClock());
+        ObservedCheck check = new(cache);
+        using CancellationTokenSource first = new();
+        using CancellationTokenSource second = new();
+
+        Task<SdkKeyCandidate?> started = check.RequestFromAsync(first.Token);
+        Task<SdkKeyCandidate?> waited = check.RequestFromAsync(second.Token);
+        Task<SdkKeyCandidate?> stayed = check.RequestAsync();
+        await first.CancelAsync();
+        await second.CancelAsync();
+
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => waited.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.False(check.Token.CanBeCanceled);
+        check.EndWith(check.Key);
+
+        Assert.Same(check.Key, await stayed);
+        Assert.Same(check.Key, await started);
+        Assert.Equal((1, 0), (check.Count, cache.RunningChecks));
+    }
+
+    /// <summary>
+    /// A dead connection to the database can hold the first check for more than one minute. The other requests wait two seconds
+    /// for it, and then one check of their own is enough again.
+    /// </summary>
+    [Fact]
+    public async Task ACheckThatHangs_DoesNotHoldTheOtherRequests()
+    {
+        StepClock clock = new();
+        using KyberwareCredentialCache cache = CreateCache(clock);
+        ObservedCheck check = new(cache);
+
+        Task<SdkKeyCandidate?> first = check.RequestAsync();
+        check.Hang();
+        Task<SdkKeyCandidate?> second = check.RequestAsync();
+        Task<SdkKeyCandidate?> third = check.RequestAsync();
+        Assert.Equal(1, check.Count);
+
+        Assert.Equal(2, Assert.Single(await clock.EndWaitsAsync(1)));
+        await check.StartedAsync(2);
+        check.EndWith(check.Key);
+        Assert.Same(check.Key, await second);
+
+        Assert.Equal(2, Assert.Single(await clock.EndWaitsAsync(1)));
+        Assert.Same(check.Key, await third.WaitAsync(StepClock.Patience, TestContext.Current.CancellationToken));
+        Assert.Equal(2, check.Count);
+        Assert.False(first.IsCompleted);
+    }
+
+    /// <summary>
+    /// The phones of one network arrive at the same moment, so their two seconds also end at the same moment. If each of them started
+    /// a check then, they would use up the attempts of the network, and a correct key would be refused.
+    /// </summary>
+    [Fact]
+    public async Task ACheckThatHangs_GetsOneReplacement_AlsoWhenManyRequestsWait()
+    {
+        StepClock clock = new();
+        using KyberwareCredentialCache cache = CreateCache(clock);
+        ObservedCheck check = new(cache);
+
+        Task<SdkKeyCandidate?> first = check.RequestAsync();
+        check.Hang();
+        Task<SdkKeyCandidate?>[] others = [.. Enumerable.Range(0, 39).Select(_ => check.RequestAsync())];
+        Assert.All(await clock.EndWaitsAsync(39), static seconds => Assert.Equal(2, seconds));
+        await check.StartedAsync(2);
+        await clock.WaitedForAsync();
+        check.EndWith(check.Key);
+
+        Assert.All(await Task.WhenAll(others).WaitAsync(StepClock.Patience, TestContext.Current.CancellationToken), found => Assert.Same(check.Key, found));
+        Assert.Equal((2, 0), (check.Count, cache.RunningChecks));
+        Assert.False(first.IsCompleted);
+    }
+
+    /// <summary>The database does not answer anymore. No request waits for the others without an end.</summary>
+    [Fact]
+    public async Task WhenTheReplacementHangsToo_EachRequestChecksTheKeyItself()
+    {
+        StepClock clock = new();
+        using KyberwareCredentialCache cache = CreateCache(clock);
+        ObservedCheck check = new(cache);
+
+        _ = check.RequestAsync();
+        Task<SdkKeyCandidate?>[] others = [.. Enumerable.Range(0, 4).Select(_ => check.RequestAsync())];
+        check.Hang();
+        _ = await clock.EndWaitsAsync(4);
+        await check.StartedAsync(2);
+        check.Hang();
+        Assert.All(await clock.EndWaitsAsync(3), static seconds => Assert.Equal(2, seconds));
+        await check.StartedAsync(5);
+        check.EndWith(check.Key);
+
+        for (int ended = 0; ended < 3; ended++)
+        {
+            Task<SdkKeyCandidate?> next = await Task.WhenAny(others).WaitAsync(StepClock.Patience, TestContext.Current.CancellationToken);
+            Assert.Same(check.Key, await next);
+            others = [.. others.Except([next])];
+        }
+
+        Assert.False(Assert.Single(others).IsCompleted);
+    }
+
+    /// <summary>The check read the key before the revocation. A request that comes after the revocation must not use it.</summary>
+    [Theory]
+    [InlineData("key")]
+    [InlineData("tenant")]
+    [InlineData("app")]
+    [InlineData("all")]
+    public async Task ARevocationDuringACheck_IsAlsoForTheRequestsThatWait(string revoked)
+    {
+        using KyberwareCredentialCache cache = CreateCache(new StepClock());
+        ObservedCheck check = new(cache);
+        _ = check.RequestAsync();
+
+        switch (revoked)
+        {
+            case "key":
+                await cache.InvalidateKeyAsync(check.Key.KeyId);
+                break;
+            case "tenant":
+                await cache.InvalidateTenantAsync(check.Key.TenantId);
+                break;
+            case "app":
+                await cache.InvalidateAppAsync(check.Key.AppId);
+                break;
+            default:
+                cache.InvalidateAll();
+                break;
+        }
+
+        Task<SdkKeyCandidate?> later = check.RequestAsync();
+        Assert.Equal(1, check.Count);
+        check.EndWith(check.Key);
+        await check.StartedAsync(2);
+        check.EndWith(result: null);
+
+        Assert.Null(await later);
+        Assert.False(cache.TryGet<SdkKeyCandidate>("sdk", ObservedCheck.Presented, out _));
+        Assert.Equal(0, cache.RunningChecks);
+    }
+
     /// <summary>The client keeps a message while its connection is away, so nobody looks at the connection first.</summary>
     [Fact]
     public async Task ARevocation_IsPublished_AlsoWhileTheConnectionIsAway()
@@ -196,8 +396,9 @@ public sealed class CredentialCacheTests
     private static KyberwareCredentialCache CreateCache(
         TimeProvider clock,
         IConnectionMultiplexer? valkey = null,
-        ILogger<KyberwareCredentialCache>? logger = null) => new(
-        Options.Create(new KyberwareIdentityOptions { CredentialCacheSeconds = 60 }),
+        ILogger<KyberwareCredentialCache>? logger = null,
+        int cacheSeconds = 60) => new(
+        Options.Create(new KyberwareIdentityOptions { CredentialCacheSeconds = cacheSeconds }),
         clock,
         valkey,
         logger);
@@ -209,6 +410,60 @@ public sealed class CredentialCacheTests
         _ = valkey.GetSubscriber(Arg.Any<object?>()).Returns(subscriber);
 
         return (valkey, subscriber);
+    }
+
+    /// <summary>A check of one key that waits until the test ends it.</summary>
+    private sealed class ObservedCheck(KyberwareCredentialCache cache)
+    {
+        internal const string Presented = "kybsdk_prefix_secret";
+
+        private TaskCompletionSource<SdkKeyCandidate?> _end = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _count;
+
+        internal SdkKeyCandidate Key { get; } = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "active", Now);
+
+        /// <summary>How many checks started.</summary>
+        internal int Count => Volatile.Read(ref _count);
+
+        /// <summary>The token of the last check.</summary>
+        internal CancellationToken Token { get; private set; }
+
+        internal Task<SdkKeyCandidate?> RequestAsync() => RequestFromAsync(TestContext.Current.CancellationToken);
+
+        /// <summary>A request of a client that can hang up.</summary>
+        internal Task<SdkKeyCandidate?> RequestFromAsync(CancellationToken client) => cache.CheckOnceAsync(
+            "sdk",
+            Presented,
+            token =>
+            {
+                Token = token;
+                _ = Interlocked.Increment(ref _count);
+
+                return _end.Task;
+            },
+            client);
+
+        /// <summary>Waits until this number of checks started.</summary>
+        internal async Task StartedAsync(int count)
+        {
+            for (int i = 0; i < 1000 && Count < count; i++)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(10), TestContext.Current.CancellationToken);
+            }
+
+            Assert.Equal(count, Count);
+        }
+
+        /// <summary>The checks that run now never end.</summary>
+        internal void Hang() => _ = Next();
+
+        /// <summary>Ends the checks that run. The next ones wait again.</summary>
+        internal void EndWith(SdkKeyCandidate? result) => Next().SetResult(result);
+
+        internal void EndWith(Exception error) => Next().SetException(error);
+
+        private TaskCompletionSource<SdkKeyCandidate?> Next() =>
+            Interlocked.Exchange(ref _end, new(TaskCreationOptions.RunContinuationsAsynchronously));
     }
 
     private sealed class CollectingLogger : ILogger<KyberwareCredentialCache>

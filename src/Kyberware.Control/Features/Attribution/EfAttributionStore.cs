@@ -78,23 +78,6 @@ public sealed partial class EfAttributionStore : IAttributionStore
         _attributions.GetOrCreateInstallAsync(candidate, cancellationToken);
 
     /// <inheritdoc />
-    public async Task RecordLoginKeyAsync(Guid installRowId, byte[] loginKeyHash, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(loginKeyHash);
-
-        Install? install = await _db.Installs
-            .FirstOrDefaultAsync(i => i.Id == installRowId, cancellationToken);
-
-        if (install is null || (install.LoginKeyHash is { } existing && existing.AsSpan().SequenceEqual(loginKeyHash)))
-        {
-            return;
-        }
-
-        install.LoginKeyHash = loginKeyHash;
-        _ = await _db.SaveChangesAsync(cancellationToken);
-    }
-
-    /// <inheritdoc />
     public async Task BackfillInstallAsync(
         Guid installRowId,
         string? platform,

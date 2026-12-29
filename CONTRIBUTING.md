@@ -148,10 +148,10 @@ release, because a user can download only a release. The check compares both gro
 tag, and a version that does not follow the scheme below. It also compares the stage that the READMEs of
 the SDKs and the notice of the README write next to the version, for example `an alpha`.
 
-The check does not read other sentences. When an alpha becomes a beta, also correct these texts:
+The check does not read other sentences. When the stage changes, also correct these texts:
 
 - the section Known Limitations of the README, which begins with the stage;
-- for `1.0.0-b1`, the sentence in the notice of the README that says what can change before `1.0.0-b1`.
+- for `1.0.0-RC1`, the sentences there and in the notice of the README that say what can change before `1.0.0-RC1`.
 
 A release has the packages of the SDKs:
 

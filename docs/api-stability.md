@@ -34,7 +34,8 @@ The edge node has these query parameters:
   same as `all`, and each other value is a refusal. The header `Sec-GPC: 1` is always a refusal.
 - `/{slug}` copies these parameters to the target URL: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`,
   `utm_content`, `gclid`, `fbclid`, `ttclid`, `msclkid`, `twclid`, `li_fat_id`, `igshid`, and `ref`. It does not copy
-  other parameters, and it does not change a parameter that the target URL already has.
+  other parameters or a value of more than 512 characters, and it does not change a parameter that the target URL
+  already has.
 - With `_dl=preview`, `/{slug}` stores no click event.
 - `/{slug}/qr` reads `format` (`svg` or `png`; default: `svg`), `size` (64 to 2048 pixels; default: `512`), `ecc` (`L`,
   `M`, `Q`, or `H`; default: `M`), and `logo` (`1`, `0`, `true`, or `false`; default: `1`). A `size` outside its range gives
@@ -163,6 +164,12 @@ Each route follows these conventions.
   filters. The last page can be empty. An item that somebody adds or removes in the meantime does not move the other
   items. The form of a cursor is not a part of the API, and a new release can refuse an old cursor. Then read the list
   from the start. A report of `/api/v1/analytics/*` is not a list: it has no pages, and its `limit` has a range of its own.
+- **Limits of a request:** the OpenAPI document says how long a text can be, and how many items a list can have. An emoji can
+  count as two or more characters. A body of `/api/v1/*` can have at most 1 MiB if the text of the route has no other size.
+  A larger one gets `413` with the type `payload-too-large`. The body of `POST /api/v1/links/bulk` can have 64 MiB. A larger
+  import without a `Content-Length` ends at this limit: the last line of the answer has the error `payload-too-large`, and
+  the short links of the rows before it exist. The body of `POST /abuse-reports` can have 128 KiB. An answer can have a longer
+  value than a request, because an older release stored it.
 - **Errors:** an error of the control plane is a problem document (RFC 9457). Use its `type`, not its `title` or its
   `detail`. One cause has one type, and `about:blank` is the type of an error that has no type of its own.
   `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It can
@@ -201,7 +208,9 @@ Each route follows these conventions.
 - A campaign can have values that a short link cannot have, for example an unsafe target URL or routing rules without a
   default rule. Thus you can store a campaign that is not complete. The control plane checks these values when a new short
   link gets them. The answer to this request then has the error, with the name of the member of the short link. When you
-  store a campaign, the control plane checks the form of the request, `name`, and `og.image_url`.
+  store a campaign, the control plane checks the form of the request, `name`, and `og`. It also checks each limit for the
+  length of a text and for the number of items. These limits are the same as for a short link. Only a text in a routing rule
+  has no limit of its own in a campaign.
 - The archive of `GET /api/v1/exports/tenant` has a layout with a version of its own, which is in `manifest.json`. A member
   that the API has too has the same name and the same value in the archive. These differences stay:
   - A member without a value is `null`, so each line of a file has the same members.
@@ -214,6 +223,8 @@ Each route follows these conventions.
     of a campaign that only a later release knows is not in the archive.
   - The archive has the short links and the API keys that a list has without a parameter: no quarantined short link, and no
     revoked key. It has the removed webhooks too, with `is_active` set to `false`.
+  - `omissions` in `manifest.json` says what the archive leaves out, and the reason or the route that has it. Each text
+    starts with the name of the table or the column.
   - The archive has stored values that no answer of the management API has: `settings` of the tenant, `branding` and
     `verification_log` of a domain, and the files with the installations, the attributions, and the audit log.
   - `install_row_id` in `attributions.ndjson` is the `id` of a line in `installs.ndjson`. In the API, `install_id` is the

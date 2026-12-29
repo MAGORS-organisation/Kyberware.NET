@@ -43,6 +43,13 @@ internal sealed class OperationContractTransformer(IAuthorizationPolicyProvider 
         operation.Summary = endpoint.OfType<IEndpointSummaryMetadata>().LastOrDefault()?.Summary;
         operation.Description = endpoint.OfType<IEndpointDescriptionMetadata>().LastOrDefault()?.Description;
 
+        // The shared answer 413 has the limit of each other route.
+        if (OwnBodyLimit(endpoint) is { MaxRequestBodySize: { } most })
+        {
+            string size = most >= 1024 * 1024 ? $"{most / (1024 * 1024)} MiB" : $"{most / 1024} KiB";
+            operation.Description = $"{operation.Description} The body can have at most {size}.".TrimStart();
+        }
+
         await DescribeCredentialAsync(operation, context, endpoint, problems);
         DescribeAnswers(operation, context, endpoint, path, problems);
         DescribeIdempotency(operation, context, endpoint, problems);
@@ -109,7 +116,13 @@ internal sealed class OperationContractTransformer(IAuthorizationPolicyProvider 
 
         if (operation.RequestBody is not null)
         {
-            problems.UnionWith([StatusCodes.Status413PayloadTooLarge, StatusCodes.Status415UnsupportedMediaType]);
+            _ = problems.Add(StatusCodes.Status415UnsupportedMediaType);
+        }
+
+        // With a key, a body above the limit is refused also when the route reads no body.
+        if (operation.RequestBody is not null || endpoint.OfType<IdempotencyMetadata>().Any())
+        {
+            _ = problems.Add(StatusCodes.Status413PayloadTooLarge);
         }
 
         // The same condition as in ControlRateLimitingServiceCollectionExtensions.BuildSafetyNet.
@@ -151,8 +164,7 @@ internal sealed class OperationContractTransformer(IAuthorizationPolicyProvider 
             return;
         }
 
-        // A body above the limit is refused for each request with a key, also when the route reads no body.
-        problems.UnionWith([StatusCodes.Status409Conflict, StatusCodes.Status413PayloadTooLarge]);
+        _ = problems.Add(StatusCodes.Status409Conflict);
         operation.Parameters ??= [];
         operation.Parameters.Add(new OpenApiParameterReference(DocumentContractTransformer.IdempotencyKey, context.Document));
 
@@ -178,6 +190,9 @@ internal sealed class OperationContractTransformer(IAuthorizationPolicyProvider 
                 $"Deprecated since {deprecated.Since:yyyy-MM-dd}. Use `{deprecated.Replacement}`.\n\n{operation.Description}").TrimEnd();
         }
     }
+
+    /// <summary>The limit that a route has in place of the one of <see cref="BodyLimitMiddleware"/>.</summary>
+    private static IRequestSizeLimitMetadata? OwnBodyLimit(IList<object> endpoint) => endpoint.OfType<IRequestSizeLimitMetadata>().LastOrDefault();
 
     private static void AddHeader(IOpenApiResponse answer, string name, string shared, OpenApiOperationTransformerContext context)
     {

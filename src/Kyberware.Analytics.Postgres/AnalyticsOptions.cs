@@ -39,7 +39,8 @@ public sealed class AnalyticsOptions
     /// <summary>
     /// Largest window a single rollup pass will process, in hours. Bounds the work done by the
     /// first pass after a long outage, so the job makes progress in several short transactions
-    /// instead of one that never finishes.
+    /// instead of one that never finishes. A pass always processes at least one hour more than
+    /// <see cref="RollupOverlapHours"/>, and at least two days of the daily rollups.
     /// </summary>
     [Range(1, 8760)]
     public int RollupMaxWindowHours { get; set; } = 168;

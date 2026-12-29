@@ -99,8 +99,8 @@ public static class DomainEndpointExtensions
             .WithSummary("Checks the DNS name, the certificate, and the association files of a domain.")
             .WithDescription(
                 "A redirect of an association file is an error, because iOS and Android do not follow it. A device can keep "
-                + "an old association file for up to seven days, so a correction can need this time: `propagation_notice` "
-                + "says it too.")
+                + "an old association file for up to seven days, so a correction can need this time. A device with Android 14 or "
+                + "older reads the new file only when the user installs or updates the app. `propagation_notice` says it too.")
             .Produces<DomainVerificationResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound);
 

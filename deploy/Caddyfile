@@ -44,6 +44,20 @@
 	# Caddy < 2.10 (Go < 1.24) has no ML-KEM at all and silently falls back to X25519.
 
 	admin localhost:2019
+
+	# When a service does not answer, or an answer breaks off, Caddy writes the request into its log: the address of the visitor,
+	# the URL with its query string, and the headers. X-Api-Key and X-Kyberware-Sdk-Key have a key, and Caddy itself hides only
+	# Authorization and Cookie. The services never log these values, so the log of Caddy does not have them either. When a visitor
+	# goes away, the text of the error names the address too ("write tcp <own address>-><address of the visitor>").
+	log {
+		format filter {
+			request>remote_ip delete
+			request>client_ip delete
+			request>uri regexp "\?.*" ""
+			request>headers delete
+			error regexp "->\S+" "->hidden:"
+		}
+	}
 }
 
 # ---- snippets ----------------------------------------------------------------------------------
@@ -131,10 +145,20 @@
 # HTTPS. `tls internal` = local CA; `tls admin@example.com` = ACME with that account e-mail.
 #
 # No access log on either site. Caddy's would record every client's address, the full URI with its
-# query string, the destination in Location and the X-Api-Key header in plain text, against the
+# query string, the destination in Location and each header, also a key in plain text, against the
 # engine's own privacy defaults (IP addresses hashed, query strings never logged). Caddy still logs
-# its own errors. If you need one, add a `log` with `format filter` that drops request>remote_ip,
-# request>client_ip, request>uri's query, request>headers>X-Api-Key and resp_headers>Location.
+# its own errors. The filter of the global options does not apply to a `log` with options of its own.
+# If you need an access log, add these lines to the site:
+#
+#	log {
+#		format filter {
+#			request>remote_ip delete
+#			request>client_ip delete
+#			request>uri regexp "\?.*" ""
+#			request>headers delete
+#			resp_headers>Location delete
+#		}
+#	}
 {$KYBERWARE_DOMAIN} {
 	tls {$KYBERWARE_TLS}
 

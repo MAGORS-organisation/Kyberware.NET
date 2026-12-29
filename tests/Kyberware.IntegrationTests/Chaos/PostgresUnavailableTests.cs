@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
@@ -138,6 +139,34 @@ public sealed class PostgresUnavailableTests(KyberwareInfrastructureFixture infr
         }
     }
 
+    /// <summary>A server that hangs refuses nothing, so only a limit of the edge node ends the wait of a visitor.</summary>
+    [RequiresDockerFact]
+    public async Task PostgresHangs_AVisitorWaitsForAConnectionOnlyUntilTheTimeLimitOfTheEdgeNode()
+    {
+        string host = TestSeed.UniqueHost("chaos-hangs");
+        Guid tenantId = await TestSeed.TenantAsync(Chaos, "chaos-hangs", "full", Ct);
+        Guid domainId = await TestSeed.DomainAsync(Chaos, tenantId, host, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Chaos, tenantId, domainId, "cold", "https://example.test/cold", cancellationToken: Ct);
+        using HttpClient client = StartEdgeAgainstChaosPostgres(
+            settings => settings["Kyberware:Persistence:Fast:CommandTimeoutSeconds"] = "1").CreateDirectClient();
+
+        await _postgres!.PauseAsync(Ct);
+
+        try
+        {
+            long started = Stopwatch.GetTimestamp();
+            using HttpResponseMessage uncached = await GetAsync(client, host, "cold");
+            TimeSpan waited = Stopwatch.GetElapsedTime(started);
+
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, uncached.StatusCode);
+            Assert.InRange(waited, TimeSpan.Zero, TimeSpan.FromSeconds(8));
+        }
+        finally
+        {
+            await _postgres.UnpauseAsync(Ct);
+        }
+    }
+
     [RequiresDockerFact]
     public async Task PostgresDown_TheControlPlaneAnswers503RatherThan500()
     {
@@ -252,11 +281,12 @@ public sealed class PostgresUnavailableTests(KyberwareInfrastructureFixture infr
     }
 
     /// <summary>Starts the edge against this class's own PostgreSQL and the shared Valkey.</summary>
-    private KyberwareTestHost<EdgeOptions> StartEdgeAgainstChaosPostgres()
+    private KyberwareTestHost<EdgeOptions> StartEdgeAgainstChaosPostgres(Action<Dictionary<string, string?>>? configure = null)
     {
         Dictionary<string, string?> settings = KyberwareTestSettings.Edge(
             Chaos.ConnectionString,
             Infrastructure.ValkeyConnectionString);
+        configure?.Invoke(settings);
 
         KyberwareTestHost<EdgeOptions> host = new(settings);
         DisposeWithTest(host);

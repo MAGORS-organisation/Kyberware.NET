@@ -22,6 +22,12 @@ public static class KyberwareProblem
     /// <summary>Media type of an RFC 9457 problem document.</summary>
     public const string ContentType = "application/problem+json";
 
+    /// <summary>
+    /// The most members in <c>errors</c>. Each item of a long list can be wrong, and with an error for each of them, the answer would
+    /// be many times as long as the request. With an <c>Idempotency-Key</c>, the control plane also stores the answer.
+    /// </summary>
+    private const int MaxErrors = 100;
+
     /// <summary>Builds a problem result with a caller-chosen status and type.</summary>
     /// <param name="statusCode">HTTP status code.</param>
     /// <param name="type">Problem type from <see cref="ProblemCodes"/>.</param>
@@ -197,6 +203,12 @@ public static class KyberwareProblem
         // without a credential can get this document, so it has no header value and no address.
         problem.Extensions.Remove("traceId");
         problem.Extensions[ProblemMembers.TraceId] = http.TraceIdentifier;
+
+        if (problem.Extensions.TryGetValue(ProblemMembers.Errors, out object? found)
+            && found is IReadOnlyDictionary<string, string[]> { Count: > MaxErrors } all)
+        {
+            problem.Extensions[ProblemMembers.Errors] = all.Take(MaxErrors).ToDictionary(StringComparer.Ordinal);
+        }
 
         if (problem.Type?.StartsWith(ProblemCodes.Base, StringComparison.Ordinal) == true)
         {

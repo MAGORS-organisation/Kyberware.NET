@@ -19,8 +19,11 @@ namespace Kyberware.Control.Features.Tenants;
 public static class ManageTenants
 {
     /// <summary>Whether a tenant is the one whose owners administer the instance.</summary>
-    private static bool IsOperatorTenant(HttpContext http, Guid id) =>
-        http.RequestServices.GetRequiredService<KyberwareInstanceOperator>().IsOperator(id);
+    /// <remarks>
+    /// Only the instance operator can call the routes that ask this, so it is the tenant of the caller. In the single-tenant
+    /// mode, <see cref="KyberwareInstanceOperator"/> does not know this tenant when the bootstrap is off.
+    /// </remarks>
+    private static bool IsOperatorTenant(KyberwareCaller caller, Guid id) => caller.TenantId == id;
 
     /// <summary>
     /// The refusal for suspending or deleting the operator tenant.
@@ -222,7 +225,7 @@ public static class ManageTenants
         {
             errors["slug"] =
             [
-                "A tenant slug is at least three characters of letters, digits and hyphens.",
+                "A tenant slug is at least three characters long, with letters, digits, hyphens, and underscores.",
             ];
         }
 
@@ -343,7 +346,7 @@ public static class ManageTenants
             return failure!;
         }
 
-        if (string.Equals(change.Status, TenantStatuses.Suspended, StringComparison.Ordinal) && IsOperatorTenant(http, id))
+        if (string.Equals(change.Status, TenantStatuses.Suspended, StringComparison.Ordinal) && IsOperatorTenant(caller, id))
         {
             return OperatorTenantIsProtected("suspended");
         }
@@ -403,7 +406,7 @@ public static class ManageTenants
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
-        if (IsOperatorTenant(http, id))
+        if (IsOperatorTenant(caller, id))
         {
             return OperatorTenantIsProtected("deleted");
         }

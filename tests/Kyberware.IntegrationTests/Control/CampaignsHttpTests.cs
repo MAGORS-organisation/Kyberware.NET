@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Routing;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -109,6 +110,48 @@ public sealed class CampaignsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(
             ["""Kept {"utm": {"utm_source": "kept"}}"""],
             await Sql.StringsAsync(Database.DataSource, "SELECT name || ' ' || utm::text FROM campaigns", cancellationToken: Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task RoutingRulesThatAreTogetherTooLong_AreRefused_InPostAndPatch()
+    {
+        // Nobody checks the form of these rules before a short link uses them, so no other check limits this text.
+        Fixture fixture = await SeedAsync("campaigns-long-rules");
+        Guid id = await InsertAsync(fixture.TenantId, "Kept", "{}");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string longId = new('i', RoutingRuleValidator.MaxJsonBytes);
+        string body = $$$"""{"name": "Long", "routing_rules": [{"id": "{{{longId}}}", "then": {"action": "block"}}]}""";
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(client, Campaigns, body, Ct);
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(client, Campaigns + "/" + id, body, Ct);
+
+        foreach (HttpResponseMessage response in (HttpResponseMessage[])[created, changed])
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("routing_rules", Assert.Single((await ReadAsync(response))["errors"]!.AsObject()).Key);
+        }
+    }
+
+    /// <summary>The OpenAPI document says that only the number and the size of the rules have a limit here.</summary>
+    [RequiresDockerFact]
+    public async Task ALongTextInARoutingRule_IsStored_ButNoLinkGetsIt()
+    {
+        Fixture fixture = await SeedAsync("campaigns-long-text-in-a-rule");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string template = new('t', RoutingRuleValidator.MaxReferrerTemplateLength + 1);
+        string rule = $$$"""{"id": "default", "then": {"action": "store_only", "store_url": "https://example.com/", "referrer_template": "{{{template}}}"}}""";
+
+        using HttpResponseMessage created = await fixture.Key.PostRawAsync(
+            client, Campaigns, $$"""{"name": "Long", "target_url": "https://example.com/", "routing_rules": [{{rule}}]}""", Ct);
+        JsonObject campaign = await ReadAsync(created);
+        Assert.True(created.StatusCode == HttpStatusCode.Created, campaign.ToJsonString());
+        Assert.Equal(template, (string?)campaign["routing_rules"]?[0]?["then"]?["referrer_template"]);
+
+        using HttpResponseMessage refused = await fixture.Key.PostRawAsync(
+            client, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "", "campaign_id": "{{(string?)campaign["id"]}}"}""", Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal(
+            "routing_rules[0].then.referrer_template", Assert.Single((await ReadAsync(refused))["errors"]!.AsObject()).Key);
     }
 
     [RequiresDockerFact]

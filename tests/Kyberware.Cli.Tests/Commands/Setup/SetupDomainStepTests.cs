@@ -195,7 +195,7 @@ public sealed class SetupDomainStepTests
                 .. Intro,
                 "· Skipped. Switch it on later: `kyberware domains edit go.example.com --activate`",
                 "✓ App registered: Android · com.example.shop, paired with go.example.com.",
-                "· The fingerprint must belong to the app signing key from Play Console (Test and release, App integrity), not to"
+                "· The fingerprint must belong to the app signing key from Play Console (Protected with Play, Play app signing), not to"
                     + " your upload key.",
                 CreateLinkLater,
                 string.Empty,

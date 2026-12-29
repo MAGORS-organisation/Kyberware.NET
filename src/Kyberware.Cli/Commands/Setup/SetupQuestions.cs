@@ -36,7 +36,7 @@ internal static class SetupQuestions
 
     /// <summary>The app step: the signing certificate fingerprint of an Android app, which may be left out.</summary>
     public const string Fingerprint =
-        "SHA-256 fingerprint of the app signing key, from Play Console under Test and release, App integrity (Enter to skip):";
+        "SHA-256 fingerprint of the app signing key, from Play Console under Protected with Play, Play app signing (Enter to skip):";
 
     /// <summary>The app step, after an app was added: whether to add another one.</summary>
     public const string AnotherApp = "Add another app, for example for the other platform?";

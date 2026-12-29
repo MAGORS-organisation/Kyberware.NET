@@ -179,6 +179,8 @@ public static class ManageApiKeys
             }
         }
 
+        // The number of scopes limits the list only when each one is there one time.
+        scopes = [.. scopes.Distinct(StringComparer.Ordinal)];
         DateTimeOffset now = timeProvider.GetUtcNow();
 
         if (request.ExpiresAt is DateTimeOffset expiry && expiry <= now)

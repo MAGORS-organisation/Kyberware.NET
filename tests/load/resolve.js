@@ -5,7 +5,7 @@
 // go out.
 //
 //   steady   constant-arrival-rate, 2000 requests a second for ten minutes
-//   spike    ramping-arrival-rate,  0 → 12000/s over 30 s, held 2 min, back to 2000/s over 1 min
+//   spike    ramping-arrival-rate,  2000 → 12000/s over 30 s, held 2 min, back to 2000/s over 1 min
 //
 //   p(95) < 25 ms and p(99) < 50 ms on the steady scenario
 //   http_req_failed rate < 0.001 across the whole run

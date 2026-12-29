@@ -45,9 +45,8 @@ export interface ConsentManager {
   /** `true` when link parameters may be read from the URL and sent. */
   canReadLinkParams(): boolean;
   /**
-   * `true` only when the operator opted in to probabilistic matching **and** the user
-   * granted attribution consent. Both must hold — probabilistic matching is opt-in, off by
-   * default and consent-gated.
+   * `true` only when the site has the option `probabilisticSignals` **and** the user granted
+   * attribution consent.
    */
   canSendDeviceSignals(probabilisticOptIn: boolean): boolean;
   /** Serialise for `ResolveRequestDto.consent`, or `undefined` when nothing was recorded. */

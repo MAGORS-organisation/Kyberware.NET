@@ -1,8 +1,8 @@
 import Foundation
 
-/// The deferred deep-link strategies this installation takes part in.
+/// What the SDK offers to the engine for a deferred deep link.
 ///
-/// Every strategy is executed by the engine; this set only decides what the SDK *offers* it.
+/// Every strategy is executed by the engine; this set switches none of them on or off there.
 /// `claimCode` and `login` are deterministic and cost nothing until the host app calls
 /// ``Kyberware/submitClaimCode(_:)`` or ``Kyberware/reconcileLogin(loginKey:)``. `probabilistic` is the one
 /// that matters for privacy: while it is absent — the default — the SDK never collects device
@@ -24,12 +24,13 @@ public struct KyberwareDeferredStrategies: OptionSet, Sendable, Hashable {
     /// carried the same key. Deterministic, confidence 1.00.
     public static let login = KyberwareDeferredStrategies(rawValue: 1 << 1)
 
-    /// S4 — coarse device signals are offered for a statistical match inside the engine's
-    /// window (60 minutes by default). Opt-in, off by default, and additionally gated on
-    /// ``KyberwareConsent/attribution`` at call time. Never deterministic.
+    /// S4 — the SDK also sends coarse device signals for the statistical match of the engine. Off by
+    /// default, and additionally gated on ``KyberwareConsent/attribution`` at call time. Never deterministic.
+    /// Only the administrator of Kyberware switches the match itself on or off: without this option, the
+    /// engine can still compare the network and the version of iOS.
     public static let probabilistic = KyberwareDeferredStrategies(rawValue: 1 << 2)
 
-    /// The default: deterministic strategies only.
+    /// The default: the SDK sends no device signals.
     public static let deterministic: KyberwareDeferredStrategies = [.claimCode, .login]
 
     /// Wire names of the contained strategies, for diagnostics.
@@ -76,8 +77,9 @@ public struct KyberwareConfig: Sendable {
     /// cannot tell it from the default. Give the refusal of a user to ``Kyberware/setConsent(_:)``.
     public var consent: KyberwareConsent
 
-    /// Which deferred strategies the SDK takes part in. Defaults to
-    /// ``KyberwareDeferredStrategies/deterministic``, which excludes probabilistic matching.
+    /// What the SDK offers to the engine. With the default, ``KyberwareDeferredStrategies/deterministic``, it
+    /// sends no device signals. An answer can still have the type ``KyberwareMatchType/probabilistic``, because
+    /// only the administrator of Kyberware switches this method on or off.
     public var deferredStrategies: KyberwareDeferredStrategies
 
     /// Per-request timeout in seconds. Default 10.

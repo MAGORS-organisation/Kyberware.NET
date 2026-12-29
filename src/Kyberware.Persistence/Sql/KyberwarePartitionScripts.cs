@@ -14,7 +14,7 @@ namespace Kyberware.Persistence.Sql;
 /// The caller calls the first function until it returns 0. It first creates the missing partitions of the next days. Then each
 /// call moves the events of one earlier day out of the default partition. A call locks the tables of the events, and an edge
 /// node drops a batch of clicks that waits for 10 seconds. Thus a call waits for its lock for 5 seconds only, because each
-/// writer then waits behind it, for example while a backup runs.
+/// writer then waits behind it, for example while a backup runs. The caller of the second function sets the same limit.
 /// </para>
 /// <para>
 /// A function of this kind must not use an object that its caller can put in front of the real one. Hence the fixed

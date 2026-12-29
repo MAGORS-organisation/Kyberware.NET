@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 
 using Kyberware.Control.Features.Domains;
 using Kyberware.Control.Features.Webhooks;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
 using Kyberware.Domain.Ports;
@@ -114,18 +116,21 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
     protected override TimeSpan StartupJitter => TimeSpan.FromSeconds(_options.CurrentValue.StartupJitterSeconds);
 
     /// <inheritdoc />
+    [SuppressMessage(
+        "Design",
+        "CA1031:Do not catch general exception types",
+        Justification = "The domain and its files belong to a tenant. Whatever goes wrong with one of them is logged and counted, "
+            + "and the domains of the other tenants still get their check.")]
     protected override async Task<string> RunPassAsync(CancellationToken cancellationToken)
     {
         DomainVerificationWorkerOptions options = _options.CurrentValue.DomainVerification;
+        List<LinkDomain> registered;
 
-        using IServiceScope scope = _scopes.CreateScope();
-
-        KyberwareDbContext db = scope.ServiceProvider.GetRequiredService<KyberwareDbContext>();
-        ITenantContext tenants = scope.ServiceProvider.GetRequiredService<ITenantContext>();
-        DomainRepository domains = scope.ServiceProvider.GetRequiredService<DomainRepository>();
-        DomainVerificationService verifier = scope.ServiceProvider.GetRequiredService<DomainVerificationService>();
-
-        List<LinkDomain> registered = await ListDomainsAsync(db, options.MaxDomainsPerRun, cancellationToken);
+        using (IServiceScope listing = _scopes.CreateScope())
+        {
+            registered = await ListDomainsAsync(
+                listing.ServiceProvider.GetRequiredService<KyberwareDbContext>(), options.MaxDomainsPerRun, cancellationToken);
+        }
 
         int checkedDomains = 0;
         int failing = 0;
@@ -135,39 +140,21 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            // Every write below is a tenant owned row, so the pass enters the owning tenant's scope
-            // rather than dropping the filter. Cross-tenant reading is a listing concern; writing is
-            // never one.
-            using IDisposable tenantScope = tenants.BeginScope(domain.TenantId);
-
-            // Read before this pass overwrites it. Whether the host was being served the last time it
-            // was looked at is what tells a takeover from a host nobody has finished setting up.
-            bool servedBefore = WasServed(domain);
-
-            DomainVerificationRun run = await verifier.VerifyAsync(domain, cancellationToken);
-
-            checkedDomains++;
-
-            OutboxEvent? failure = null;
-
-            if (!run.Response.Ok)
+            try
             {
-                failing++;
+                (bool ok, bool takeoverRisk) = await CheckAsync(domain, options, cancellationToken);
 
-                bool takeoverRisk = options.ReportUnresolvableAsTakeoverRisk && LooksLikeTakeover(servedBefore, run.Response);
-
-                if (takeoverRisk)
-                {
-                    takeoverRisks++;
-                    LogTakeoverRisk(_logger, domain.Host, domain.LastVerifiedAt);
-                }
-
-                failure = FailureEvent(domain, run.Response, takeoverRisk, Clock.GetUtcNow());
+                checkedDomains++;
+                failing += ok ? 0 : 1;
+                takeoverRisks += takeoverRisk ? 1 : 0;
             }
-
-            // The checks above made the outbound requests; what they found is recorded together
-            // with the event that announces a failure.
-            await domains.RecordVerificationRunAsync(domain.Id, run.Runs, failure, cancellationToken);
+            catch (Exception exception) when (
+                !cancellationToken.IsCancellationRequested && !DependencyUnavailableExceptionHandler.IsDependencyUnavailable(exception))
+            {
+                // For example, the tenant removed the domain during the check.
+                failing++;
+                LogNotChecked(_logger, domain.Host, exception);
+            }
         }
 
         Metrics.Items(Job, "domain", checkedDomains);
@@ -177,6 +164,50 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
         return string.Create(
             CultureInfo.InvariantCulture,
             $"{checkedDomains} domains verified, {failing} failing, {takeoverRisks} possible takeovers.");
+    }
+
+    /// <summary>Checks one domain, and records what the check found.</summary>
+    /// <returns>Whether all checks passed, and whether the host looks like a subdomain takeover.</returns>
+    private async Task<(bool Ok, bool TakeoverRisk)> CheckAsync(
+        LinkDomain domain,
+        DomainVerificationWorkerOptions options,
+        CancellationToken cancellationToken)
+    {
+        // A scope for each domain: after an error, the context still has the rows that it could not store.
+        using IServiceScope scope = _scopes.CreateScope();
+
+        // Every write below is a tenant owned row, so the pass enters the owning tenant's scope
+        // rather than dropping the filter. Cross-tenant reading is a listing concern; writing is
+        // never one.
+        using IDisposable tenantScope = scope.ServiceProvider.GetRequiredService<ITenantContext>().BeginScope(domain.TenantId);
+
+        // Read before this pass overwrites it. Whether the host was being served the last time it
+        // was looked at is what tells a takeover from a host nobody has finished setting up.
+        bool servedBefore = WasServed(domain);
+
+        DomainVerificationRun run = await scope.ServiceProvider.GetRequiredService<DomainVerificationService>()
+            .VerifyAsync(domain, cancellationToken);
+        bool takeoverRisk = false;
+        OutboxEvent? failure = null;
+
+        if (!run.Response.Ok)
+        {
+            takeoverRisk = options.ReportUnresolvableAsTakeoverRisk && LooksLikeTakeover(servedBefore, run.Response);
+
+            if (takeoverRisk)
+            {
+                LogTakeoverRisk(_logger, domain.Host, domain.LastVerifiedAt);
+            }
+
+            failure = FailureEvent(domain, run.Response, takeoverRisk, Clock.GetUtcNow());
+        }
+
+        // The checks above made the outbound requests; what they found is recorded together
+        // with the event that announces a failure.
+        await scope.ServiceProvider.GetRequiredService<DomainRepository>()
+            .RecordVerificationRunAsync(domain.Id, run.Runs, failure, cancellationToken);
+
+        return (run.Response.Ok, takeoverRisk);
     }
 
     /// <summary>
@@ -310,4 +341,10 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
             + "the provider and inherit this domain's association files and deep links. "
             + "Remove the record or restore the resource.")]
     private static partial void LogTakeoverRisk(ILogger logger, string host, DateTimeOffset? lastVerifiedAt);
+
+    [LoggerMessage(
+        EventId = 5621,
+        Level = LogLevel.Warning,
+        Message = "The nightly check of host {Host} ended with an error, and the pass continues with the next domain.")]
+    private static partial void LogNotChecked(ILogger logger, string host, Exception exception);
 }

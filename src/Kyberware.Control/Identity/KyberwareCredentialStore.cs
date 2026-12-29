@@ -2,6 +2,22 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kyberware.Control.Identity;
 
+/// <summary>What <see cref="KyberwareCredentialCache"/> knows about the row behind a key: who can revoke it, and when it ends.</summary>
+public interface IKeyCandidate
+{
+    /// <summary>Identifier of the key row.</summary>
+    Guid KeyId { get; }
+
+    /// <summary>Tenant the key authenticates for.</summary>
+    Guid TenantId { get; }
+
+    /// <summary>The application of an SDK key.</summary>
+    Guid? OwnerApp => null;
+
+    /// <summary>Expiry instant, or <see langword="null"/> for a key that never expires.</summary>
+    DateTimeOffset? ExpiresAt => null;
+}
+
 /// <summary>
 /// The candidate row behind a presented control-plane API key, together with the state of the tenant
 /// it belongs to.
@@ -22,7 +38,7 @@ public sealed record ApiKeyCandidate(
     byte[] Hash,
     DateTimeOffset? ExpiresAt,
     string TenantStatus,
-    DateTimeOffset TenantCreatedAt);
+    DateTimeOffset TenantCreatedAt) : IKeyCandidate;
 
 /// <summary>
 /// The candidate row behind a presented SDK key.
@@ -39,7 +55,10 @@ public sealed record SdkKeyCandidate(
     Guid AppId,
     byte[] Hash,
     string TenantStatus,
-    DateTimeOffset TenantCreatedAt);
+    DateTimeOffset TenantCreatedAt) : IKeyCandidate
+{
+    Guid? IKeyCandidate.OwnerApp => AppId;
+}
 
 /// <summary>
 /// Finds the row behind a presented key, before any tenant is in scope.

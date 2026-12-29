@@ -16,7 +16,7 @@ namespace Kyberware.Analytics.ClickHouse;
 /// <para>
 /// <c>AddKyberwareAnalytics</c> is wired on <c>Kyberware.Control</c> while <c>Kyberware.Edge</c>
 /// writes the click stream to PostgreSQL, making this provider an <b>experimental query-only store
-/// over external PostgreSQL-to-ClickHouse CDC</b> until a later release adds direct Edge ingestion.
+/// over external PostgreSQL-to-ClickHouse CDC</b>.
 /// Keep <c>Kyberware:Analytics:Provider</c> set to <c>postgres</c> unless you operate that
 /// CDC pipeline.
 /// </para>
@@ -34,11 +34,8 @@ namespace Kyberware.Analytics.ClickHouse;
 /// PostgreSQL function <c>kyberware_platform_of</c> applies.
 /// </para>
 /// <para>
-/// There are two supported ways to fill these tables.
-/// <see cref="ClickHouseEventSink"/> writes the click stream here directly — instead of
-/// PostgreSQL, or alongside it as a dual write during a migration. Alternatively, logical
-/// replication from PostgreSQL mirrors the same rows through a change-data-capture pipeline; the
-/// mirror tables in the embedded DDL use <c>ReplacingMergeTree</c> with a version column
+/// Kyberware never writes to these tables. A replication from PostgreSQL that the operator runs fills
+/// them; the mirror tables in the embedded DDL use <c>ReplacingMergeTree</c> with a version column
 /// precisely so a replication stream may re-deliver a row without duplicating it.
 /// </para>
 /// </remarks>

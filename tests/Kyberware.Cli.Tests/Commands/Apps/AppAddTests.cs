@@ -12,7 +12,7 @@ public sealed class AppAddTests
     private const string Next = "· Next: `kyberware domains verify go.example.com` checks the app association file.";
 
     private const string FingerprintNote =
-        "· The fingerprint must belong to the app signing key from Play Console (Test and release, App integrity), not to your upload key.";
+        "· The fingerprint must belong to the app signing key from Play Console (Protected with Play, Play app signing), not to your upload key.";
 
     public static TheoryData<string[], string> UsageErrors => new()
     {
@@ -371,6 +371,21 @@ public sealed class AppAddTests
                 "  Change the existing app with `kyberware apps edit ios:com.example.shop` instead of adding a second one.",
             ],
             cli.StderrLines);
+        Assert.Empty(cli.Stdout);
+    }
+
+    [Fact]
+    public async Task A_domain_that_is_full_shows_the_detail_of_the_server_and_the_command_that_makes_room()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        WorkspaceFixtures.AnswerDomains(cli, WorkspaceFixtures.DomainObject());
+        cli.AnswerWith(HttpMethod.Post, WorkspaceFixtures.AppsPath, _ => AppTestData.DomainFull());
+
+        int exit = await cli.RunAsync("apps", "add", "ios", "com.example.shop", "--team-id", "ABCDE12345");
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal(AppTestData.DomainFullError, cli.StderrLines);
         Assert.Empty(cli.Stdout);
     }
 

@@ -32,6 +32,11 @@ answers with ANY 3xx: HTTP→HTTPS, trailing slash, www canonicalisation — all
   * cert-manager annotations are rendered on the MAIN Ingress only: every Ingress that names the
     same TLS Secret with the annotation would produce a competing Certificate object.
 
+A bulk import can have 64 MiB, and ingress-nginx refuses a body of more than 1 MiB by default. So the
+controller nginx gets <release>-bulk-import and <release>-control-bulk-import for this one path. The
+size does not apply to the complete host: each visitor can send a body, and ingress-nginx writes a
+large one to its disk before a service can refuse it.
+
 Verify after every change (both must print a 200, never a 301/302/307/308):
   curl -sI http://<host>/.well-known/apple-app-site-association  | head -1
   curl -sI https://<host>/.well-known/apple-app-site-association | head -1
@@ -187,12 +192,12 @@ spec:
                 name: {{ $edgeSvc }}
                 port:
                   name: http
-{{- if .Values.ingress.controlHost }}
----
-{{- /* ---- 3. optional separate host for the control plane ------------------------------- */}}
 {{- /* A second TLS Secret when cert-manager issues them (one Certificate per Ingress); otherwise
         the operator's Secret is expected to cover controlHost as a SAN. */}}
 {{- $controlTlsSecret := ternary (printf "%s-control" $tlsSecret) $tlsSecret (not (empty $certManager)) }}
+{{- if .Values.ingress.controlHost }}
+---
+{{- /* ---- 3. optional separate host for the control plane ------------------------------- */}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -227,5 +232,57 @@ spec:
                 name: {{ $controlSvc }}
                 port:
                   name: http
+{{- end }}
+{{- if eq $controller "nginx" }}
+{{- /* ---- 4. the path of the bulk import, once for each host that sends it to control ------ */}}
+{{- $imports := list }}
+{{- range (ternary .Values.ingress.controlPaths list .Values.ingress.exposeControlOnHost) }}
+{{- if and (not $imports) (hasPrefix (printf "%s/" (trimSuffix "/" .)) "/api/v1/links/bulk/") }}
+{{- $imports = list (dict "name" "bulk-import" "host" $host "tlsSecret" $tlsSecret "annotations" $main) }}
+{{- end }}
+{{- end }}
+{{- with .Values.ingress.controlHost }}
+{{- $imports = append $imports (dict "name" "control-bulk-import" "host" . "tlsSecret" $controlTlsSecret "annotations" $controlHostAnnotations) }}
+{{- end }}
+{{- range $imports }}
+{{- /* All annotations of the Ingress that this one completes, for example a list of the permitted networks, without the ones
+        that ask cert-manager for a Certificate. A size of the operator has priority. */}}
+{{- $annotations := dict "nginx.ingress.kubernetes.io/proxy-body-size" "64m" }}
+{{- range $name, $value := .annotations }}
+{{- if not (or (contains "cert-manager.io/" $name) (eq $name "kubernetes.io/tls-acme")) }}
+{{- $_ := set $annotations $name $value }}
+{{- end }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "kyberware.fullname" $ }}-{{ .name }}
+  labels:
+    {{- include "kyberware.labels" $ | nindent 4 }}
+  annotations:
+    {{- toYaml $annotations | nindent 4 }}
+spec:
+  {{- with $.Values.ingress.className }}
+  ingressClassName: {{ . }}
+  {{- end }}
+  {{- if $.Values.ingress.tls.enabled }}
+  tls:
+    - hosts:
+        - {{ .host }}
+      secretName: {{ .tlsSecret }}
+  {{- end }}
+  rules:
+    - host: {{ .host }}
+      http:
+        paths:
+          - path: /api/v1/links/bulk
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $controlSvc }}
+                port:
+                  name: http
+{{- end }}
 {{- end }}
 {{- end }}

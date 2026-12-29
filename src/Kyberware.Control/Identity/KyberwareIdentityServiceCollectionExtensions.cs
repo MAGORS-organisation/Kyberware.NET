@@ -103,6 +103,8 @@ public static class KyberwareIdentityServiceCollectionExtensions
         services.TryAddSingleton<KyberwareSdkKeyFactory>();
         services.TryAddSingleton<KyberwareInstanceOperator>();
 
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, KyberwareUncheckedKeyResultHandler>();
+
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IAuthorizationHandler, KyberwareRoleAuthorizationHandler>());
         services.TryAddEnumerable(

@@ -1,3 +1,5 @@
+using System.Text.Encodings.Web;
+
 namespace Kyberware.Domain.Routing;
 
 /// <summary>
@@ -28,13 +30,28 @@ public static class RoutingRuleValidator
     /// <summary>Maximum number of rules per link. Beyond this the evaluation cost stops being predictable.</summary>
     public const int MaxRules = 50;
 
-    /// <summary>Maximum serialized size of the rule document, enforced by the API layer before parsing.</summary>
+    /// <summary>
+    /// The most bytes of all rules of a link together, as JSON without white space. The resolve index limits them only after the
+    /// compression, so a text that repeats itself could be very long, and the edge node reads the rules again for each visit.
+    /// </summary>
     public const int MaxJsonBytes = 64 * 1024;
 
     /// <summary>Longest deep link path, of a rule and of a link.</summary>
     public const int MaxDeeplinkPathLength = 2048;
 
+    /// <summary>
+    /// Longest referrer template. The edge node expands it for each visit, and only the first
+    /// <see cref="RoutingUrlBuilder.MaxEncodedReferrerLength"/> characters of the result can reach the store.
+    /// </summary>
+    public const int MaxReferrerTemplateLength = 2048;
+
     private static readonly IReadOnlyList<RoutingValidationError> NoErrors = [];
+
+    /// <summary>
+    /// Writes an ampersand or a letter with a diacritic as itself, as a client sends it. By default, .NET writes six characters for it.
+    /// </summary>
+    private static readonly KyberwareDomainJsonContext AsSent = new(
+        new JsonSerializerOptions(KyberwareDomainJsonContext.Default.Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
     /// <summary>
     /// The platform names a rule may list: exactly the names <see cref="PlatformNames.From"/> produces
@@ -70,6 +87,16 @@ public static class RoutingRuleValidator
             errors.Add(new RoutingValidationError(
                 "rules",
                 FormattableString.Invariant($"A link may declare at most {MaxRules} rules; {rules.Count} were supplied.")));
+        }
+
+        if (AreTooLong(rules))
+        {
+            errors.Add(new RoutingValidationError(
+                "rules",
+                FormattableString.Invariant($"All rules together can have at most {MaxJsonBytes / 1024} KiB of JSON.")));
+
+            // Such rules can have more than a hundred thousand values, and each of them could add an error.
+            return errors;
         }
 
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
@@ -121,6 +148,12 @@ public static class RoutingRuleValidator
 
         return errors.Count == 0 ? NoErrors : errors;
     }
+
+    /// <summary>Whether the rules are together longer than <see cref="MaxJsonBytes"/>.</summary>
+    /// <param name="rules">The rules. Each of them can be incomplete.</param>
+    /// <returns><see langword="true"/> when nobody can store them.</returns>
+    public static bool AreTooLong(IReadOnlyList<RoutingRule> rules) =>
+        JsonSerializer.SerializeToUtf8Bytes([.. rules], AsSent.RoutingRuleArray).Length > MaxJsonBytes;
 
     /// <summary>Convenience wrapper around <see cref="Validate"/>.</summary>
     /// <param name="rules">The rule set to check.</param>
@@ -186,6 +219,13 @@ public static class RoutingRuleValidator
         ValidateUrl(action.Url, RulePath(index, ".then.url"), errors);
         ValidateUrl(action.StoreUrl, RulePath(index, ".then.store_url"), errors);
         ValidateDeeplinkPath(action.DeeplinkPath, index, errors);
+
+        if (action.ReferrerTemplate?.Length > MaxReferrerTemplateLength)
+        {
+            errors.Add(new RoutingValidationError(
+                RulePath(index, ".then.referrer_template"),
+                FormattableString.Invariant($"The referrer template must be at most {MaxReferrerTemplateLength} characters.")));
+        }
     }
 
     private static void ValidateUrl(string? url, string path, List<RoutingValidationError> errors)
