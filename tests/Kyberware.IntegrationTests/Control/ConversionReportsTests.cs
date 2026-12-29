@@ -417,6 +417,38 @@ public sealed class ConversionReportsTests(KyberwareInfrastructureFixture infras
         }
     }
 
+    /// <summary>
+    /// The rows of the hours keep the campaign that the link had. When it gets another one during the day, one link has two
+    /// campaigns on this day, and the row of the day must still have all its clicks.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ADay_CountsAllClicksOfALink_AlsoWhenItsCampaignChangedDuringTheDay()
+    {
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        Shop shop = await SeedShopAsync(control, "campaigns-of-a-day");
+        DateTimeOffset yesterday = new(DateTimeOffset.UtcNow.UtcDateTime.Date.AddDays(-1), TimeSpan.Zero);
+
+        foreach (int hour in new[] { 6, 12 })
+        {
+            _ = await ClickAsync(control, shop, (DateTimeOffset.UtcNow - yesterday.AddHours(hour)).TotalHours, "Android");
+        }
+
+        IRollupService rollups = control.Services.GetRequiredService<IRollupService>();
+        _ = await rollups.RunAsync(Ct);
+        Assert.Equal(
+            1,
+            await Sql.ExecuteAsync(
+                Database.DataSource,
+                "UPDATE click_rollup_hourly SET campaign_id = $1 WHERE bucket <= $2",
+                [await CampaignAsync(shop, "Winter"), yesterday.AddHours(6).UtcDateTime],
+                Ct));
+
+        // The next pass computes the same day again.
+        _ = await rollups.RunAsync(Ct);
+
+        Assert.Equal(["2"], await Sql.StringsAsync(Database.DataSource, "SELECT clicks::text FROM click_rollup_daily", cancellationToken: Ct));
+    }
+
     [RequiresDockerFact]
     public async Task TheFiles_HaveTheAmountsOfTheReport()
     {

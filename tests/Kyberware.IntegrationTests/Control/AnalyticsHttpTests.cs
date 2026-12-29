@@ -577,6 +577,138 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         Assert.Equal(2, SumOf(series.RootElement.GetProperty("points"), "clicks"));
     }
 
+    /// <summary>
+    /// Up to 1.0.0-a3, one short link with two campaigns on one day stopped the rollups of all tenants. No later pass stored
+    /// anything, and retention kept all events. The next passes must do all these days. They do the hours faster than the
+    /// days, so retention also deletes the events of a day that has no daily row yet.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Rollups_ThatFailedForWeeks_CountEachDay_AndRetentionDeletesTheOldEvents()
+    {
+        DateTimeOffset today = new(DateTimeOffset.UtcNow.UtcDateTime.Date, TimeSpan.Zero);
+        DateTimeOffset first = today.AddDays(-41);
+        MovableClock clock = new(first.AddHours(11.25));
+        Fixture fixture = await SeedAsync(
+            "analytics-failed", settings => settings["Kyberware:Privacy:Retention:RawDays"] = "30", clock);
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "moved", "https://example.com/", cancellationToken: Ct);
+        IRollupService rollups = fixture.Host.Services.GetRequiredService<IRollupService>();
+        IRetentionService retention = fixture.Host.Services.GetRequiredService<IRetentionService>();
+
+        // Two clicks on the first day, and one on each day after it.
+        foreach (int hour in Enumerable.Range(1, 40).Select(day => (day * 24) + 9).Prepend(12).Prepend(6))
+        {
+            await TestSeed.ClickEventAsync(
+                Database, fixture.TenantId, linkId, string.Create(CultureInfo.InvariantCulture, $"hour-{hour}"), first.AddHours(hour + 0.2), cancellationToken: Ct);
+        }
+
+        _ = await rollups.RunAsync(Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            WITH winter AS (INSERT INTO campaigns (tenant_id, name) VALUES ($1, 'Winter') RETURNING id)
+            UPDATE links SET campaign_id = winter.id FROM winter WHERE links.id = $2
+            """,
+            [fixture.TenantId, linkId],
+            Ct);
+        clock.Now = first.AddHours(23.25);
+        _ = await rollups.RunAsync(Ct);
+        Assert.Equal(
+            ["6 without a campaign", "12 with a campaign"],
+            await Sql.StringsAsync(
+                Database.DataSource,
+                """
+                SELECT extract(hour FROM bucket AT TIME ZONE 'UTC') || CASE WHEN campaign_id IS NULL THEN ' without' ELSE ' with' END || ' a campaign'
+                FROM click_rollup_hourly ORDER BY bucket
+                """,
+                cancellationToken: Ct));
+
+        // Each pass of the next 40 days failed, so the database is as the last good pass left it.
+        clock.Now = today.AddHours(1);
+        _ = await retention.RunAsync(Ct);
+        Assert.Equal(42L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events", cancellationToken: Ct));
+
+        List<string> deletedBeforeTheirDay = [];
+
+        for (DateTimeOffset done = first; done < today;)
+        {
+            RollupRunResult pass = await rollups.RunAsync(Ct);
+            Assert.True(pass.DailyThrough > done, "each pass must do more days");
+            done = pass.DailyThrough;
+            _ = await retention.RunAsync(Ct);
+            deletedBeforeTheirDay.AddRange(await Sql.StringsAsync(
+                Database.DataSource,
+                """
+                SELECT h.bucket::text FROM click_rollup_hourly AS h
+                WHERE NOT EXISTS (SELECT FROM click_events AS e WHERE date_trunc('hour', e.occurred_at) = h.bucket)
+                  AND NOT EXISTS (SELECT FROM click_rollup_daily AS d WHERE d.bucket = date_trunc('day', h.bucket, 'UTC'))
+                """,
+                cancellationToken: Ct));
+        }
+
+        Assert.NotEmpty(deletedBeforeTheirDay);
+        Assert.Equal(
+            "41 days with 42 clicks",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT count(DISTINCT bucket) || ' days with ' || sum(clicks) || ' clicks' FROM click_rollup_daily", cancellationToken: Ct));
+        Assert.Equal(
+            30L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM click_events", cancellationToken: Ct));
+
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string window = string.Create(
+            CultureInfo.InvariantCulture, $"from={first:yyyy-MM-dd'T'HH:mm:ss'Z'}&to={today:yyyy-MM-dd'T'HH:mm:ss'Z'}");
+        using HttpResponseMessage report = await fixture.Key.GetAsync(client, Analytics + "/timeseries?grain=day&" + window, Ct);
+        Assert.Equal(HttpStatusCode.OK, report.StatusCode);
+        using JsonDocument series = JsonDocument.Parse(await report.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(
+            [2, .. Enumerable.Repeat(1L, 40)],
+            series.RootElement.GetProperty("points").EnumerateArray().Select(static point => point.GetProperty("clicks").GetInt64()));
+    }
+
+    /// <summary>
+    /// A pass counts the last hours before its watermark again. When the job stood still for longer than RawDays, retention can
+    /// have deleted the events of these hours, and a second count would find the installs without their conversions.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Rollups_ThatStoodStillForWeeks_KeepTheConversions_WhoseEventsAreDeleted()
+    {
+        DateTimeOffset day = new(DateTimeOffset.UtcNow.UtcDateTime.Date.AddDays(-41), TimeSpan.Zero);
+        MovableClock clock = new(day.AddHours(25.25));
+        Fixture fixture = await SeedAsync(
+            "analytics-stopped", settings => settings["Kyberware:Privacy:Retention:RawDays"] = "30", clock);
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "stopped", "https://example.com/", cancellationToken: Ct);
+        Guid appId = await TestSeed.AppAsync(Database, fixture.TenantId, fixture.DomainId, "android", "sk.example.stopped", cancellationToken: Ct);
+        _ = await TestSeed.InstallAsync(Database, fixture.TenantId, appId, "organic", cancellationToken: Ct);
+        Guid matchedLater = await TestSeed.InstallAsync(Database, fixture.TenantId, appId, "matched-later", "ios", Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE installs SET first_open_at = $1", [day.AddHours(22.5).UtcDateTime], Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "INSERT INTO sdk_events (occurred_at, tenant_id, app_id, install_id, event_type) SELECT $1, tenant_id, app_id, install_id, 'conversion' FROM installs",
+            [day.AddHours(22.6).UtcDateTime],
+            Ct);
+        IRollupService rollups = fixture.Host.Services.GetRequiredService<IRollupService>();
+
+        _ = await rollups.RunAsync(Ct);
+        Assert.Equal(["hour 2 2", "day 2 2"], await InstallsAndConversionsAsync());
+
+        _ = await TestSeed.AttributionAsync(Database, fixture.TenantId, matchedLater, clickId: null, linkId, "direct_open", cancellationToken: Ct);
+        clock.Now = day.AddDays(41);
+        _ = await fixture.Host.Services.GetRequiredService<IRetentionService>().RunAsync(Ct);
+        Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM sdk_events", cancellationToken: Ct));
+
+        _ = await rollups.RunAsync(Ct);
+
+        Assert.Equal(["hour 2 2", "day 2 2"], await InstallsAndConversionsAsync());
+
+        Task<IReadOnlyList<string>> InstallsAndConversionsAsync() => Sql.StringsAsync(
+            Database.DataSource,
+            """
+            SELECT 'hour ' || sum(installs) || ' ' || sum(conversions) FROM install_rollup_hourly
+            UNION ALL SELECT 'day ' || sum(installs) || ' ' || sum(conversions) FROM install_rollup_daily
+            """,
+            cancellationToken: Ct);
+    }
+
     [RequiresDockerFact]
     public async Task Retention_ForgetsIpPrefixes_DropsExpiredDays_AndKeepsALedger()
     {
@@ -845,12 +977,14 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         return new Seeded(linkId, otherLinkId, hour.AddHours(-6), hour.AddHours(-1));
     }
 
-    private async Task<Fixture> SeedAsync(string name, Action<Dictionary<string, string?>>? configure = null)
+    private async Task<Fixture> SeedAsync(
+        string name, Action<Dictionary<string, string?>>? configure = null, TimeProvider? clock = null)
     {
         string host = TestSeed.UniqueHost(name);
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
-        KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(configure);
+        KyberwareTestHost<KyberwareControlOptions> controlHost =
+            StartControl(configure, replaceServices: clock is null ? null : services => services.AddSingleton(clock));
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);
         return new Fixture(controlHost, key, tenantId, domainId);
     }
