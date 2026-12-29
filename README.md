@@ -101,6 +101,7 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 | **L2** | Valkey, in memory | All edge nodes | 10 minutes (`L2Minutes`) |
 | **L3** | PostgreSQL, on disk | The complete installation | No end |
 
+- **Size of L1:** L1 takes at most a quarter of the memory limit of an edge node. When it is full, the edge node first deletes the entries that it did not use for the longest time.
 - **Other lifetimes:** An association file stays in the caches for 15 minutes, and a slug that does not exist for 15 seconds. A network that asks for too many of these slugs gets HTTP `404` for each short link for 15 minutes ([Rate Limits](#rate-limits)).
 - **Changes:** When you change a short link or a custom domain, the control plane first writes the change to PostgreSQL. Then it deletes the entries of this short link or domain in Valkey, and tells all edge nodes to delete their own copies (channel `kyberware:cache:invalidation`).
 - **Read replica of PostgreSQL** (`ConnectionStrings__PostgresRead`): A replica gets each change a little later. Thus the edge nodes delete the entries a second time, 3 to 6 seconds later. If the replica is more than 3 seconds behind, an old value can stay in use for up to 10 minutes.
