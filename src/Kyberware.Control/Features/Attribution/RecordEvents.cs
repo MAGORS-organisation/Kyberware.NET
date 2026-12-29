@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 using Kyberware.Domain.Analytics;
@@ -172,6 +173,7 @@ public sealed partial class RecordEvents
         }
 
         List<SdkEvent> accepted = new(batch.Events.Count);
+        HashSet<Guid> ids = [];
         Dictionary<string, OwnDomain?> domains = new(StringComparer.Ordinal);
         Dictionary<ReportedLink, (AttributedLink? Link, bool MayTell)> links = [];
         (long LinkId, ReportedLink Url, DateTimeOffset At)? opened = null;
@@ -246,7 +248,7 @@ public sealed partial class RecordEvents
 
             accepted.Add(new SdkEvent
             {
-                Id = Guid.CreateVersion7(occurredAt),
+                Id = IdOf(caller, batch.InstallId, candidate, occurredAt, ids),
                 OccurredAt = occurredAt,
                 TenantId = caller.TenantId,
                 AppId = caller.AppId,
@@ -340,6 +342,60 @@ public sealed partial class RecordEvents
             }
 
             return found;
+        }
+    }
+
+    /// <summary>
+    /// Gives an event its identifier. An SDK that got no answer sends the event again with the same time, and the writer stores
+    /// an identifier only one time. Thus the identifier of an event with a time comes from its content.
+    /// </summary>
+    /// <param name="caller">The authenticated tenant and application.</param>
+    /// <param name="installId">The installation.</param>
+    /// <param name="candidate">The event as the SDK sent it.</param>
+    /// <param name="occurredAt">The instant to store.</param>
+    /// <param name="ids">The identifiers of this batch. An app can report two equal events in one millisecond, and both count.</param>
+    /// <returns>A UUID of version 7.</returns>
+    internal static Guid IdOf(SdkCaller caller, string installId, EventDto candidate, DateTimeOffset occurredAt, HashSet<Guid> ids)
+    {
+        if (candidate.Ts is null)
+        {
+            return Guid.CreateVersion7(occurredAt);
+        }
+
+        // In JSON, two different events never have the same text. The properties are sorted, because Swift gives them in a
+        // different order after each start of the app.
+        EventDto content = candidate with
+        {
+            Ts = occurredAt,
+            Properties = candidate.Properties is { } properties
+                ? new OrderedDictionary<string, string>(properties.OrderBy(static pair => pair.Key, StringComparer.Ordinal))
+                : null,
+        };
+        byte[] input =
+        [
+            0, // How many equal events the batch has before this one.
+            .. caller.TenantId.ToByteArray(),
+            .. caller.AppId.ToByteArray(),
+            .. JsonSerializer.SerializeToUtf8Bytes(
+                new EventBatchDto { InstallId = installId, Events = [content] },
+                AttributionJsonContext.Default.EventBatchDto),
+        ];
+        byte[] id = Guid.CreateVersion7(occurredAt).ToByteArray(bigEndian: true);
+
+        while (true)
+        {
+            // The first six bytes stay, because they are the time. The version and the variant have fixed bits.
+            SHA256.HashData(input).AsSpan(0, 10).CopyTo(id.AsSpan(6));
+            id[6] = (byte)((id[6] & 0x0F) | 0x70);
+            id[8] = (byte)((id[8] & 0x3F) | 0x80);
+            Guid result = new(id, bigEndian: true);
+
+            if (ids.Add(result))
+            {
+                return result;
+            }
+
+            input[0]++;
         }
     }
 

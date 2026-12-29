@@ -120,6 +120,10 @@ public static class AttributionEndpointExtensions
             .WithSummary("Stores a batch of events of an app or a web page.")
             .WithDescription(
                 string.Create(CultureInfo.InvariantCulture, $"A batch has at most {EventBatchDto.MaxEventsPerBatch} events. ")
+                + "If you get no answer, `429`, or `503`, send the batch again with the same `ts`. When an installation sends an "
+                + "event with the same `ts` and the same content again, the control plane does not store it a second time. "
+                + "`accepted` counts it too. An event without `ts` is a new one in each request. Equal events in one batch are "
+                + "all stored.\n\n"
                 + "The event `link_open` reports that the operating system opened the app "
                 + "with a short link (Universal Link or App Link). No other request tells Kyberware about it. If the URL is a "
                 + "short link of the tenant, the control plane makes an attribution `direct_open` with the confidence "
