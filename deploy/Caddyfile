@@ -47,13 +47,15 @@
 
 	# When a service does not answer, or an answer breaks off, Caddy writes the request into its log: the address of the visitor,
 	# the URL with its query string, and the headers. X-Api-Key and X-Kyberware-Sdk-Key have a key, and Caddy itself hides only
-	# Authorization and Cookie. The services never log these values, so the log of Caddy does not have them either.
+	# Authorization and Cookie. The services never log these values, so the log of Caddy does not have them either. When a visitor
+	# goes away, the text of the error names the address too ("write tcp <own address>-><address of the visitor>").
 	log {
 		format filter {
 			request>remote_ip delete
 			request>client_ip delete
 			request>uri regexp "\?.*" ""
 			request>headers delete
+			error regexp "->\S+" "->hidden:"
 		}
 	}
 }
