@@ -60,6 +60,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   one replica. With Valkey, one network and one API key now get the configured limit. Before, one replica
   permitted it two times, and each further replica permitted it one time more. See "exact rate limits" in the
   section Changed.
+- **`Kyberware:RateLimits:EventsBurstLimit`:** if you set it to less than 100, set it to 100 or more. Otherwise, the
+  control plane does not start, and its log names the setting. `Kyberware:RateLimits:EventsPerNetworkPerMinute` must be
+  `0` or at least as large. With a smaller value, an Android app or an iOS app with more waiting events could not send
+  any of them.
 - **Your own server that relays calls of the SDKs:** `/v1/resolve-link` now has a limit for each network, as
   `/v1/resolve` and `/v1/events` have. Raise the three limits together. See "limits for each caller network"
   in the section Added.
@@ -108,15 +112,17 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   anymore.
 - **Alerts:** check the ones that use one of these values:
   - the HTTP status of a request for a path that does not exist. It is `404` now, and not `401` or `403`;
+  - the HTTP status of a request whose network has no check of a key left. It is `429` now, and not `401`;
+  - the HTTP status of a request to the SDK routes whose body does not arrive in time. It is `408` now, and not `413`;
   - the metrics `kyberware_resolve_duration` and `aspnetcore.rate_limiting`. Their values change (see "exact rate
     limits" in the section Changed);
   - the label `actor` of the metric `kyberware_abuse_quarantines_total` (see "actor in the audit log" in the section
     Fixed);
   - the metric `kyberware_attribution_rejected_total` with the label `outcome="network_rate_limited"`. It counts more
     requests now (see "`POST /v1/resolve-link`" in the section Changed);
-  - the log events of the control plane. The warnings 5904, 5905 (see "revoked keys" in the section Security), and 6307
-    (see "daily partitions after a gap" in the section Fixed) are new, and the events 6302, 6500, and 6501 do not exist
-    anymore.
+  - the log events of the control plane. The warnings 5904, 5905 (see "revoked keys" in the section Security), 5621 (see
+    "one tenant could stop a job for all tenants" in the section Security), and 6307 (see "daily partitions after a gap" in
+    the section Fixed) are new, and the events 6302, 6500, and 6501 do not exist anymore.
 - **Tools that read the audit log:** new entries of campaigns have the actions `campaign.created`, `campaign.updated`,
   and `campaign.deleted`, and the subject type `campaign`. The stored entries keep the old names, for example
   `template.created`.
@@ -143,6 +149,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 
   The tenant can send a shorter value in a `PATCH` of the application or of the domain. As the instance operator, you can
   suspend the tenant.
+- **Statistics that stopped:** if the statistics of your old release stopped, you need no step. "Statistics and lifetime
+  of the data" in the section Fixed says how to see this in the log. Every 5 minutes, the control plane does up to six
+  of the missing days. Every 6 hours, it deletes a part of the click events and SDK events that are too old. With many
+  missing days, this can take one day.
 - **Scripts for the backup and the restore:** compare them with [Backup and Restore](README.md#backup-and-restore).
   - `pg_restore` needs the option `--no-privileges`. Before it, run `docker compose up -d --wait postgres`, because a
     new database needs some seconds for its first start.
@@ -217,6 +227,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   `CampaignResponse` (before: `LinkTemplateResponse`), `CreateCampaignRequest` and `UpdateCampaignRequest` (before:
   `LinkTemplateRequest`), and `LinkVersionResponse` (before: `LinkVersionSummary`). `IssueClaimCode` has the tag
   `Claim codes` (before: `SDK`).
+- **HTTP `429` in place of `401`:** when your network has no check of a key left, the management API and the SDK routes
+  answer with `429` now. Nobody checked the key, so it can be correct. Wait for the number of seconds in `Retry-After`,
+  and then send the request again with the same key.
 - **Your own client of `POST /v1/resolve`:** if a server or an app of yours calls this route without an SDK of
   Kyberware, let it send the consent of the user in each request (`consent.attribution`). Without this consent, the
   answer has no match anymore, also when one is stored. The SDKs already do this.
@@ -227,6 +240,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Your own client of the SDK routes:** send an `install_id` without white space, control characters and slashes. The
   values `.` and `..` are not permitted either. The SDKs of Kyberware send a UUID, so they need no change. If your
   client sent such an identifier before, see [Erase an Old Installation ID](README.md#erase-an-old-installation-id).
+- **Your own client of `POST /v1/events`:** give each event a `ts` with milliseconds, and do not change it when you send
+  the event again. The control plane then counts the event only one time. Two equal events with the same `ts` in two
+  different requests also count only one time. Send the request again when you get no answer, or when the answer is
+  `408`, `429`, or `5xx`.
 - **Login hints without our SDKs (`POST /v1/login-hints`):** if a client of yours calls this route itself, read `accepted`
   first. `expires_at` is absent when `accepted` is `false`.
 - **Webhooks:** if your endpoint checks the payload with our JSON schemas, load the new schemas. The old ones refuse a new
@@ -236,6 +253,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Webhook `attribution.created`:** if your endpoint refuses old deliveries, let it use the time in
   `Kyberware-Signature` and not `occurred_at`. After a direct open, `occurred_at` is now the time at which the device
   opened the link, and it can be up to 30 days old.
+- **Key document (`/.well-known/jwks.json`):** the token key has no `not_before` anymore. If your webhook endpoint reads
+  this document with code of its own, make sure that it accepts a key without this member. The keys for the signatures
+  of webhooks do not change.
 
 **Scripts with the CLI client:**
 
@@ -355,6 +375,11 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Match after a withdrawal:** `/v1/resolve` of `1.0.0-a3` gives a stored match again to a request without the
   attribution consent, and also in the consent mode `aggregate_only`. Without this consent, the SDKs of `1.0.0-b1` do
   not give the match to the app, but the older ones can do it.
+- **Events and keys of the SDKs:** the database needs no step. `1.0.0-a3` stores repeated events again. It answers with
+  HTTP `413` to a request of more than 128 KiB, and also to a request that arrives slowly. When a network has no check
+  of a key left, it answers with `401` again.
+- **Statistics:** the statistics of `1.0.0-a3` can stop again (see "statistics and lifetime of the data" in the section
+  Fixed). The next upgrade corrects this, and you need no step.
 
 ### Added
 
@@ -770,6 +795,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   - The metric `kyberware_resolve_duration` does not contain the wait for the ban of a network anymore, so its
     values can be a little smaller. The metrics `aspnetcore.rate_limiting` of ASP.NET Core show each limited
     request as queued for a short time.
+- **Control plane (`kyberware-control`), `Kyberware:RateLimits:EventsBurstLimit`:** the smallest value is 100 now,
+  because an SDK sends up to 100 events in one request. The control plane does not start with a smaller value.
+- **Control plane (`kyberware-control`), limit of a network for `/v1/events`:** a request counts as at least one event
+  for each 10 KiB. Before, one event of 128 KiB cost as much as a small one.
 - **Configuration, new names:** `KYBERWARE_SINGLE_TENANT` (`Kyberware:Control:SingleTenant`, Helm
   `control.config.singleTenant`), `Kyberware:Edge:Interstitial:AutoRedirectMilliseconds`, and
   `Kyberware:Edge:BotDetection:VerificationTimeoutMilliseconds` replace the old names (see the steps for the upgrade). The
@@ -783,6 +812,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Readiness of the edge node:** `GET /readyz` shows `database: Degraded` when the edge node can sign in to
   PostgreSQL but cannot read the short links, for example because its role has no rights yet. Before, it showed
   `Healthy`. The status of the answer stays `200`.
+- **Edge node and control plane, log:** the log does not have a line for each SQL statement anymore. With steady
+  traffic, these lines filled the log of a container in less than one day. The messages that the manuals name were then
+  gone. To get these lines back, set `Logging__LogLevel__Npgsql` to `Information`.
 - **Restore of a backup:** `pg_restore` needs the option `--no-privileges`, because the roles of the services do
   not exist on a new server yet. `README.md` has the new command. The option also omits the rights of the roles
   that you made yourself, for example for ClickHouse. After the restore, give them their rights again.
@@ -795,6 +827,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     Helm, and remove a Helm installation or the database on an external server.
   - **Your own signing key:** when you remove the variables of an old key, run `docker compose up -d` or `helm upgrade`
     one more time. The old procedure did not say this, and the old key then stayed in `/.well-known/jwks.json`.
+  - **Cases that the manuals did not name:** a conversion or a match that comes more than about three hours late can be
+    missing in the statistics (`README.md`, "Known Limitations"). After an abnormal stop of the control plane, a
+    repeated request can get HTTP `409` (`in_progress`) for 24 hours ("Management API Reference"). "Behavior During an
+    Outage" says how long a request waits when PostgreSQL hangs, and when a correct key gets HTTP `429`.
   - **Slugs that do not exist:** a network that opens too many of them gets HTTP `404` for each short link for 15
     minutes. The old manual did not say that this includes the short links that exist. The limit did not change.
 
@@ -854,6 +890,25 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     time in `Kyberware-Signature` and not `occurred_at`.
   - With `link_id` or `campaign_id`, the time series and the funnel do not have the conversions that are older than
     `Kyberware:Privacy:Retention:RawDays` (30 days by default).
+- **Control plane (`kyberware-control`), statistics and lifetime of the data:** the job of the statistics could stop for
+  all tenants, and no later run corrected this. The control plane then also did not delete the click events and the SDK
+  events after 30 days (`Kyberware:Privacy:Retention:RawDays`). Now the job continues, and it also does the days that
+  are missing.
+  - **Campaign of a short link:** one short link was enough. It got a different campaign or lost it, or somebody deleted
+    it while it had a campaign. The job then failed from the next day on. The log had
+    `ON CONFLICT DO UPDATE command cannot affect row a second time`.
+  - **Many clicks:** after a stop, one run does up to one week. It failed when PostgreSQL needed more than 60 seconds
+    for a statement. In our measurement with 50 million clicks per month, it needed 89 seconds. Now a statement can take
+    10 minutes.
+  - **Settings:** with `Kyberware:Analytics:RollupMaxWindowHours` below 48, the daily statistics stopped without an
+    error. When this value was not larger than `Kyberware:Analytics:RollupOverlapHours`, all statistics stopped. Now
+    each permitted value works.
+  - **Conversions before a stop:** after a stop of more than 30 days, the job lost the conversions of the last hours
+    before the stop. Now it keeps them.
+- **Management API, installs and conversions in the reports:** an installation can get its match some time after its
+  first request. In a report for whole hours or days, it could then count two times. A conversion could count two times
+  when a later request was the first one with the platform of its installation. Now each of them counts one time. The
+  totals of earlier days do not change.
 - **Management API, filter `platform` of the time series and the funnel:** it now also applies to the conversions, with
   the platform of the installation. Before, the control plane applied it only when the numbers came from its daily or
   hourly totals. Thus the same report could have two different numbers.
@@ -966,6 +1021,30 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   the Web SDK kept this answer until the visitor closed the tab. The edge node stores a click after the redirect, normally
   in less than one second. `POST /v1/resolve` now waits for this click until it is two seconds old. You do not need a new
   Web SDK.
+- **Control plane (`kyberware-control`), correct keys that got HTTP `401`:** the control plane keeps a checked key in
+  memory for 60 seconds. When more than 10 requests of one network came during the next check, the others got `401`,
+  also with a correct key. Many phones of a mobile operator share one network. After a `401`, an SDK deletes its waiting
+  events, and `resolve()` fails at the first start of the app.
+  - Requests with the same key now share one check, so they use only one of the 10 checks.
+  - When a network has no check left, the answer is `429` with `Retry-After`, for API keys and SDK keys. The SDKs then
+    keep their events and send them later. This also helps apps with an older SDK.
+  - When PostgreSQL did not answer, a network also got `401` after 10 requests. Now it gets `503` and `429`.
+- **Control plane (`kyberware-control`), events that counted more than one time:** an SDK sends its events again when it
+  gets no answer. The control plane stored them again, so one purchase of 100 was 200 in the reports. The Web SDK also
+  sent waiting events two times when the visitor opened a second page. Now an event with the same time and the same
+  content counts only one time for each installation. This also helps apps with an older SDK.
+  - The events that are stored already do not change. An event that `1.0.0-a3` stored, and that an SDK sends again after
+    the upgrade, still counts two times.
+  - With the analytics consent alone, the Web SDK has a different installation ID at each page load. Thus an event that
+    a later page or a different tab sends again still counts one more time.
+- **Control plane (`kyberware-control`), full batches that were too large:** an SDK sends up to 100 events in one
+  request, and the request could have only 128 KiB. With many properties, it got HTTP `413`, and the SDK deleted these
+  events. Now a request to `POST /v1/events` can have 1 MiB. A replica takes at most 32 requests of more than 128 KiB at
+  the same time, because they need much memory. From one network with a public address, it takes at most 4 of them. The
+  next ones get `429`, and the SDKs send them again some seconds later.
+- **SDK routes (`/v1/*`), requests that arrive slowly:** when a phone lost its network in the middle of a request, the
+  control plane answered with HTTP `413` after some seconds, also for a small request. The SDK then deleted the events
+  of this request. Now the answer is `408`, and the SDKs send the events again. This also helps apps with an older SDK.
 - **Control plane (`kyberware-control`), character U+0000:** a text with this character gets HTTP `400`. Before, most
   routes answered HTTP `500`. An SDK repeats a request after `500`, so one such event could hold back all later
   events of the installation. Now `POST /v1/events` rejects only this event and stores the others.
@@ -1155,6 +1234,25 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Edge node (`kyberware-edge`), long `referrer_template` of a routing rule:** a visit from Android needed much memory and
   time, for example 1.2 GB and 2 seconds for a template with 10,000 pairs. The edge node now goes through the pairs only one
   time. The text for Google Play does not change.
+- **Control plane (`kyberware-control`), click events during a backup:** about once per day, the control plane deletes
+  an old day of click events. When a backup read the database at this moment, the edge nodes could not write click
+  events for up to one minute. They lost the click events that waited for more than 10 seconds. Now the control plane
+  waits for the backup for 5 seconds only, and deletes the day later. The log then has the event 6307.
+- **Edge node (`kyberware-edge`), slugs that do not exist:** with more than one edge node, a network could get HTTP
+  `404` on some nodes for up to 30 minutes. Now this ends on all nodes after 15 minutes.
+- **Edge node (`kyberware-edge`), PostgreSQL that hangs:** a visitor of a short link that is not in a cache could wait
+  for more than 30 seconds for the HTTP `503`. Now the edge node waits for a connection for at most 5 seconds
+  (`Kyberware:Persistence:Fast:CommandTimeoutSeconds`). A `Timeout` in its connection string has no effect anymore. In
+  the control plane, the same limit applies to the events of the SDKs and to the lock of the background jobs.
+- **Start on a slow server:** a slow or busy server can need more than one minute to start a service.
+  `docker compose up -d` then ended with `dependency failed to start`, and Caddy did not start. With Helm, Kubernetes
+  ended the container after one minute and started it again and again. Now each service has 2 minutes for its start,
+  also in the health checks of the two images. A normal start takes as long as before.
+  - **Helm:** `edge.probes.startup` and `control.probes.startup` set this time. Their value `timeoutSeconds` had no
+    effect. Now it is the time for the answer to one check. The default is 3 seconds, and before, it was always 1
+    second.
+- **Control plane (`kyberware-control`), `/.well-known/jwks.json`:** the token key had the start time of the control
+  plane in `not_before`. Two replicas thus published different documents. Now this key has no `not_before`.
 - **Edge node (`kyberware-edge`), QR codes:** a `size` that is not a number gets a problem document (`400`), as a wrong
   `format`, `ecc`, or `logo` does. Before, the answer had no body. An empty `size` is now the same as an absent one, and a
   number that is too large for 32 bits gives the largest size.
@@ -1200,6 +1298,18 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   0.9 MB, the answer could have 57 MB, and with an `Idempotency-Key` the control plane also stored it. All tenants share its
   memory and its database. A person with the role `editor` in one tenant could do this. Now `errors` has at most 100
   members.
+- **Control plane (`kyberware-control`), one tenant could stop a job for all tenants:** a background job ended at its
+  first error, and all tenants share these jobs. One tenant could cause this, also without intent.
+  - **Webhooks (role `owner`):** when the answer of an endpoint had the character U+0000 in its status line, the control
+    plane could not store the error. It sent this delivery again and again, and the deliveries behind it waited. Now it
+    stores the error without this character.
+  - **Nightly check of the domains (role `admin`):** the check ended at a domain whose association file had only half of
+    an emoji or a wrong compression. It also ended when a tenant removed a domain at this moment. With such a file, the
+    domains behind it got no check anymore. Now only this domain has a failed check. If a different error stops the
+    check of one domain, the log has the new event 5621, and the check continues with the next domain.
+  - `POST /api/v1/domains/{id}/verify` answered HTTP `500` for such a file. Now the answer has the failed check.
+  - The statistics had the same weakness, and there the role `editor` was enough (see "statistics and lifetime of the
+    data" in the section Fixed).
 - **More changes for security and privacy:** the section Added has the database roles for the services. The section
   Changed has the new rules for `POST /v1/resolve` (a match only with the consent of the user), `POST /v1/resolve-link`
   (a limit for each caller network), and `POST /api/v1/claim-codes` (the role `editor` or higher).
