@@ -3,8 +3,10 @@ using System.Runtime.InteropServices;
 using System.Text;
 
 using Kyberware.Domain.WellKnown;
+using Kyberware.Edge.Telemetry;
 using Kyberware.Edge.WellKnown;
 using Kyberware.Persistence.Fast.Caching;
+using Kyberware.Persistence.Fast.Configuration;
 
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -130,6 +132,77 @@ public sealed class AssociationFileMemoryTests
         Assert.InRange(node.Store.MostAtOnce, 1, 4);
     }
 
+    /// <summary>Each visitor can name hosts that nobody has. They must not take the places that the files of real domains need.</summary>
+    [Fact]
+    public async Task AHostThatNobodyHas_TakesNoPlace_AndIsSoonForgotten()
+    {
+        await using Node node = new(apps: 1, fingerprints: 1);
+        Task<string>[] files = await TakeAllPlacesAsync(node);
+
+        // Shorter than the wait for a place.
+        Assert.Equal(HttpStatusCode.NotFound, await node.AskAsync("unknown.example.test").WaitAsync(TimeSpan.FromSeconds(4), Ct));
+        Assert.Equal(files.Length, node.Store.Builds);
+
+        node.Store.Hold!.SetResult();
+        Assert.All(await Task.WhenAll(files), Assert.NotEmpty);
+        Assert.Equal(
+            TimeSpan.FromSeconds(node.Services.GetRequiredService<EdgeCacheOptions>().NegativeSeconds),
+            node.Valkey.Lifetimes.Single(entry => entry.Key.Contains("unknown.example.test", StringComparison.Ordinal)).Value);
+        Assert.Equal(
+            TimeSpan.FromMinutes(15),
+            node.Valkey.Lifetimes.Single(entry => entry.Key.Contains("0.example.test", StringComparison.Ordinal)).Value);
+    }
+
+    /// <summary>The metric names the domains whose file cannot be made. A node with too much work says nothing about a domain.</summary>
+    [Fact]
+    public async Task AFailedDomain_IsCounted_UntilTheNodeKnowsItsAnswerAgain()
+    {
+        await using Node node = new(apps: 1, fingerprints: 1);
+        DomainVerificationFailureRegistry failures = node.Services.GetRequiredService<DomainVerificationFailureRegistry>();
+
+        node.Store.Failure = new InvalidOperationException("PostgreSQL does not answer.");
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await node.AskAsync("unknown.example.test"));
+        Assert.True(failures.IsFailing("unknown.example.test"));
+
+        node.Store.Failure = null;
+        Assert.Equal(HttpStatusCode.NotFound, await node.AskAsync("unknown.example.test"));
+        Assert.False(failures.IsFailing("unknown.example.test"));
+
+        Task<string>[] files = await TakeAllPlacesAsync(node);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, await node.AskAsync("late.example.test"));
+        Assert.False(failures.IsFailing("late.example.test"));
+
+        node.Store.Hold!.SetResult();
+        Assert.All(await Task.WhenAll(files), Assert.NotEmpty);
+    }
+
+    /// <summary>Asks for the files of four domains, and holds their builds until the test sets the result of the store.</summary>
+    private static async Task<Task<string>[]> TakeAllPlacesAsync(Node node)
+    {
+        node.Store.Hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<string>[] files = [.. Enumerable.Range(0, 4).Select(number => node.GetAsync($"{number}.example.test"))];
+
+        while (node.Store.Builds < files.Length)
+        {
+            await Task.Delay(5, Ct);
+        }
+
+        return files;
+    }
+
+    /// <summary>With a limit, the memory of the node accepts only an entry that has a size.</summary>
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(MostApps, MostFingerprints)]
+    public async Task AFile_IsBuiltOnce_AlsoWithoutValkey(int apps, int fingerprints)
+    {
+        await using Node node = new(apps, fingerprints, hasValkey: false);
+
+        Assert.Equal(await node.GetAsync("one.example.test"), await node.GetAsync("one.example.test"));
+        Assert.Equal(HttpStatusCode.NotFound, await node.AskAsync("unknown.example.test"));
+        Assert.Equal(1, node.Store.Builds);
+    }
+
     /// <summary>The body of an answer. It keeps the memory that it gets, as the server does until the client reads it.</summary>
     private sealed class Client : MemoryStream
     {
@@ -153,13 +226,19 @@ public sealed class AssociationFileMemoryTests
         private readonly EdgeApiFactory _factory = new();
         private readonly WebApplicationFactory<Kyberware.Edge.Configuration.EdgeOptions> _node;
 
-        internal Node(int apps, int fingerprints, SharedCache? valkey = null)
+        internal Node(int apps, int fingerprints, SharedCache? valkey = null, bool hasValkey = true)
         {
             Store = new Store(apps, fingerprints);
             Valkey = valkey ?? new SharedCache();
-            _node = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services => services
-                .AddSingleton<IDomainConfigStore>(Store)
-                .AddSingleton<IDistributedCache>(Valkey)));
+            _node = _factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            {
+                _ = services.AddSingleton<IDomainConfigStore>(Store);
+
+                if (hasValkey)
+                {
+                    _ = services.AddSingleton<IDistributedCache>(Valkey);
+                }
+            }));
         }
 
         internal Store Store { get; }
@@ -169,6 +248,14 @@ public sealed class AssociationFileMemoryTests
         internal IServiceProvider Services => _node.Services;
 
         internal IEnumerable<CapturedLog> Logs => _factory.Logs.Entries;
+
+        internal async Task<HttpStatusCode> AskAsync(string host)
+        {
+            using HttpClient client = _node.CreateClient();
+            using HttpResponseMessage response = await client.GetAsync(new Uri($"http://{host}{WellKnownPaths.AssetLinks}"), Ct);
+
+            return response.StatusCode;
+        }
 
         internal async Task<string> GetAsync(string host)
         {
@@ -186,7 +273,7 @@ public sealed class AssociationFileMemoryTests
         }
     }
 
-    /// <summary>Gives each host the same Android applications.</summary>
+    /// <summary>Gives each host the same Android applications, but nobody has the host <c>unknown.example.test</c>.</summary>
     private sealed class Store(int apps, int fingerprints) : IDomainConfigStore
     {
         private readonly Lock _gate = new();
@@ -195,6 +282,12 @@ public sealed class AssociationFileMemoryTests
         internal int Builds { get; private set; }
 
         internal int MostAtOnce { get; private set; }
+
+        /// <summary>Each build waits for it.</summary>
+        internal TaskCompletionSource? Hold { get; set; }
+
+        /// <summary>What the database answers in place of a result.</summary>
+        internal Exception? Failure { get; set; }
 
         internal static WellKnownDocument Build(int apps, int fingerprints) => WellKnownBuilder.BuildAssetLinks(
         [
@@ -216,24 +309,41 @@ public sealed class AssociationFileMemoryTests
             }
 
             await Task.Delay(20, ct);
+            await (Hold?.Task ?? Task.CompletedTask).WaitAsync(ct);
 
             lock (_gate)
             {
                 _now--;
             }
 
-            return Build(apps, fingerprints);
+            return host == "unknown.example.test" ? null : Build(apps, fingerprints);
         }
 
         public ValueTask<WellKnownDocument?> BuildAasaAsync(string host, CancellationToken ct) => new((WellKnownDocument?)null);
 
-        public ValueTask<DomainRuntimeConfig?> GetDomainAsync(string host, CancellationToken ct) => new((DomainRuntimeConfig?)null);
+        public ValueTask<DomainRuntimeConfig?> GetDomainAsync(string host, CancellationToken ct)
+        {
+            DomainRuntimeConfig domain = new()
+            {
+                Id = Guid.Empty,
+                TenantId = Guid.Empty,
+                Host = host,
+                TenantConsentMode = ConsentMode.Off,
+                IsActive = true,
+            };
+
+            return Failure is not null
+                ? ValueTask.FromException<DomainRuntimeConfig?>(Failure)
+                : new(host == "unknown.example.test" ? null : domain);
+        }
     }
 
     /// <summary>The cache that the edge nodes share.</summary>
     private sealed class SharedCache : IDistributedCache
     {
         internal ConcurrentDictionary<string, byte[]> Entries { get; } = new(StringComparer.Ordinal);
+
+        internal ConcurrentDictionary<string, TimeSpan?> Lifetimes { get; } = new(StringComparer.Ordinal);
 
         public byte[]? Get(string key) => Entries.GetValueOrDefault(key);
 
@@ -254,7 +364,11 @@ public sealed class AssociationFileMemoryTests
             return Task.CompletedTask;
         }
 
-        public void Set(string key, byte[] value, DistributedCacheEntryOptions options) => Entries[key] = value;
+        public void Set(string key, byte[] value, DistributedCacheEntryOptions options)
+        {
+            Entries[key] = value;
+            Lifetimes[key] = options.AbsoluteExpirationRelativeToNow;
+        }
 
         public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)
         {

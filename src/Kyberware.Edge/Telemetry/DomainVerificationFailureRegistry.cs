@@ -21,6 +21,12 @@ namespace Kyberware.Edge.Telemetry;
 /// </remarks>
 public sealed class DomainVerificationFailureRegistry
 {
+    /// <summary>
+    /// The most hosts in the registry. While PostgreSQL does not answer, a request for a host that nobody has fails too, and each
+    /// visitor can name many of them.
+    /// </summary>
+    private const int MaxHosts = 1_000;
+
     private readonly ConcurrentDictionary<string, byte> _failing =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -31,19 +37,19 @@ public sealed class DomainVerificationFailureRegistry
     /// Records the current verification state of one host.
     /// </summary>
     /// <param name="host">Normalized host.</param>
-    /// <param name="failed"><see langword="true"/> when the association file is broken or missing.</param>
+    /// <param name="failed"><see langword="true"/> when the association file cannot be made.</param>
     /// <exception cref="ArgumentException"><paramref name="host"/> is null or blank.</exception>
     public void Report(string host, bool failed)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
 
-        if (failed)
-        {
-            _failing[host] = 0;
-        }
-        else
+        if (!failed)
         {
             _ = _failing.TryRemove(host, out _);
+        }
+        else if (_failing.Count < MaxHosts)
+        {
+            _failing[host] = 0;
         }
     }
 

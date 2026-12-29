@@ -4,6 +4,7 @@ using Kyberware.Domain.WellKnown;
 using Kyberware.Edge.Telemetry;
 using Kyberware.Edge.WellKnown;
 using Kyberware.Persistence.Fast.Caching;
+using Kyberware.Persistence.Fast.Configuration;
 
 using Microsoft.Extensions.Caching.Hybrid;
 
@@ -112,6 +113,7 @@ public static class WellKnownEndpointExtensions
         HttpContext context,
         IDomainConfigStore store,
         HybridCache cache,
+        EdgeCacheOptions cacheOptions,
         Kyberware.Edge.Telemetry.DomainVerificationFailureRegistry failures,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -125,16 +127,13 @@ public static class WellKnownEndpointExtensions
         {
             WellKnownDocument? document = await cache.GetOrCreateAsync(
                 LinkCacheKeys.Aasa(host),
-                (Store: store, Host: host),
-                static (state, entry, token) => BuildAsync(state.Store.BuildAasaAsync, state.Host, entry, token),
+                (Store: store, Host: host, Options: cacheOptions),
+                static (state, entry, token) => BuildAsync(state.Store, state.Store.BuildAasaAsync, state.Host, state.Options, entry, token),
                 EntryOptions,
                 tags: [LinkCacheKeys.HostTag(host)],
                 cancellationToken: cancellationToken);
 
-            if (document is not null)
-            {
-                failures.Report(host, failed: false);
-            }
+            failures.Report(host, failed: false);
 
             return Respond(document);
         }
@@ -144,7 +143,8 @@ public static class WellKnownEndpointExtensions
         }
         catch (Exception exception)
         {
-            failures.Report(host, failed: true);
+            // Without a place, nobody looked at the domain.
+            failures.Report(host, failed: exception is not TimeoutException);
             EdgeLog.WellKnownUnavailable(Logger(loggerFactory), AasaDocumentName, host, exception);
             return Unavailable(AasaDocumentName);
         }
@@ -155,6 +155,7 @@ public static class WellKnownEndpointExtensions
         HttpContext context,
         IDomainConfigStore store,
         HybridCache cache,
+        EdgeCacheOptions cacheOptions,
         Kyberware.Edge.Telemetry.DomainVerificationFailureRegistry failures,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -168,16 +169,14 @@ public static class WellKnownEndpointExtensions
         {
             WellKnownDocument? document = await cache.GetOrCreateAsync(
                 LinkCacheKeys.AssetLinks(host),
-                (Store: store, Host: host),
-                static (state, entry, token) => BuildAsync(state.Store.BuildAssetLinksAsync, state.Host, entry, token),
+                (Store: store, Host: host, Options: cacheOptions),
+                static (state, entry, token) =>
+                    BuildAsync(state.Store, state.Store.BuildAssetLinksAsync, state.Host, state.Options, entry, token),
                 EntryOptions,
                 tags: [LinkCacheKeys.HostTag(host)],
                 cancellationToken: cancellationToken);
 
-            if (document is not null)
-            {
-                failures.Report(host, failed: false);
-            }
+            failures.Report(host, failed: false);
 
             return Respond(document);
         }
@@ -187,42 +186,60 @@ public static class WellKnownEndpointExtensions
         }
         catch (Exception exception)
         {
-            failures.Report(host, failed: true);
+            // Without a place, nobody looked at the domain.
+            failures.Report(host, failed: exception is not TimeoutException);
             EdgeLog.WellKnownUnavailable(Logger(loggerFactory), AssetLinksDocumentName, host, exception);
             return Unavailable(AssetLinksDocumentName);
         }
     }
 
-    /// <summary>Builds a document. A large one stays only in the memory of this node.</summary>
+    /// <summary>
+    /// Builds a document. A large one stays only in the memory of this node, and the caches soon forget that there is none.
+    /// </summary>
     private static async ValueTask<WellKnownDocument?> BuildAsync(
+        IDomainConfigStore store,
         Func<string, CancellationToken, ValueTask<WellKnownDocument?>> build,
         string host,
+        EdgeCacheOptions cacheOptions,
         HybridCacheEntryContext entry,
         CancellationToken cancellationToken)
+    {
+        // Each visitor can name hosts that nobody has. They must not take the places that the files of the real domains need.
+        WellKnownDocument? document = await store.GetDomainAsync(host, cancellationToken) is { IsActive: true }
+            ? await BuildInTurnAsync(build, host, cancellationToken)
+            : null;
+
+        if (document is null)
+        {
+            entry.Expiration = entry.LocalCacheExpiration = TimeSpan.FromSeconds(cacheOptions.NegativeSeconds);
+        }
+        else if (document.Utf8.Length > MaxSharedBytes)
+        {
+            entry.Flags = HybridCacheEntryFlags.DisableDistributedCacheWrite;
+            entry.LocalSize = document.Utf8.Length;
+        }
+
+        return document;
+    }
+
+    /// <summary>Waits for one of the <see cref="Builds"/>, and builds the document.</summary>
+    /// <exception cref="TimeoutException">No place was free for <see cref="MaxWait"/>.</exception>
+    private static async ValueTask<WellKnownDocument?> BuildInTurnAsync(
+        Func<string, CancellationToken, ValueTask<WellKnownDocument?>> build, string host, CancellationToken cancellationToken)
     {
         if (!await Builds.WaitAsync(MaxWait, cancellationToken))
         {
             throw new TimeoutException("The node builds too many association files at the same time.");
         }
 
-        WellKnownDocument? document;
-
         try
         {
-            document = await build(host, cancellationToken);
+            return await build(host, cancellationToken);
         }
         finally
         {
             _ = Builds.Release();
         }
-
-        if (document is { Utf8.Length: > MaxSharedBytes and int size })
-        {
-            entry.Flags = HybridCacheEntryFlags.DisableDistributedCacheWrite;
-            entry.LocalSize = size;
-        }
-
-        return document;
     }
 
     /// <summary>
