@@ -99,6 +99,29 @@ public sealed class KeyCheckTests(KyberwareInfrastructureFixture infrastructure)
         Assert.Equal(SuccessOf(kind), await installation.StatusAsync(kind, installation.KeyOf(kind), Ct));
     }
 
+    /// <summary>
+    /// The connection of the first check does not answer. After two seconds, one more check is enough for all others, so two attempts
+    /// are enough for the network.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(Api)]
+    [InlineData(Sdk)]
+    public async Task WhenACheckHangs_OnlyOneRequestStartsANewOne(string kind)
+    {
+        Installation installation = await InstallAsync(attempts: 2);
+        await using NpgsqlConnection connection = await Database.DataSource.OpenConnectionAsync(Ct);
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(Ct);
+        await using NpgsqlCommand hold = new("LOCK TABLE api_keys, sdk_keys IN ACCESS EXCLUSIVE MODE", connection, transaction);
+        _ = await hold.ExecuteNonQueryAsync(Ct);
+
+        Task<HttpStatusCode>[] answers =
+            [.. Enumerable.Range(0, 40).Select(_ => installation.StatusAsync(kind, installation.KeyOf(kind), Ct))];
+        await Eventually.TrueAsync(async () => await WaitingAsync() == 2, "the second check to read the key", Ct, TimeSpan.FromMinutes(1));
+        await transaction.CommitAsync(Ct);
+
+        Assert.Equal([SuccessOf(kind)], (await Task.WhenAll(answers)).Distinct());
+    }
+
     /// <summary>The time of the last use is only a note. When the database permits no write, the key needs no second check.</summary>
     [RequiresDockerFact]
     public async Task AKeyWhoseLastUseCannotBeStored_StaysInMemory()

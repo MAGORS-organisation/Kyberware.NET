@@ -205,6 +205,58 @@ public sealed class CredentialCacheTests
         Assert.False(first.IsCompleted);
     }
 
+    /// <summary>
+    /// The phones of one network arrive at the same moment, so their two seconds also end at the same moment. If each of them started
+    /// a check then, they would use up the attempts of the network, and a correct key would be refused.
+    /// </summary>
+    [Fact]
+    public async Task ACheckThatHangs_GetsOneReplacement_AlsoWhenManyRequestsWait()
+    {
+        StepClock clock = new();
+        using KyberwareCredentialCache cache = CreateCache(clock);
+        ObservedCheck check = new(cache);
+
+        Task<SdkKeyCandidate?> first = check.RequestAsync();
+        check.Hang();
+        Task<SdkKeyCandidate?>[] others = [.. Enumerable.Range(0, 39).Select(_ => check.RequestAsync())];
+        Assert.All(await clock.EndWaitsAsync(39), static seconds => Assert.Equal(2, seconds));
+        await check.StartedAsync(2);
+        await clock.WaitedForAsync();
+        check.EndWith(check.Key);
+
+        Assert.All(await Task.WhenAll(others).WaitAsync(StepClock.Patience, TestContext.Current.CancellationToken), found => Assert.Same(check.Key, found));
+        Assert.Equal((2, 0), (check.Count, cache.RunningChecks));
+        Assert.False(first.IsCompleted);
+    }
+
+    /// <summary>The database does not answer anymore. No request waits for the others without an end.</summary>
+    [Fact]
+    public async Task WhenTheReplacementHangsToo_EachRequestChecksTheKeyItself()
+    {
+        StepClock clock = new();
+        using KyberwareCredentialCache cache = CreateCache(clock);
+        ObservedCheck check = new(cache);
+
+        _ = check.RequestAsync();
+        Task<SdkKeyCandidate?>[] others = [.. Enumerable.Range(0, 4).Select(_ => check.RequestAsync())];
+        check.Hang();
+        _ = await clock.EndWaitsAsync(4);
+        await check.StartedAsync(2);
+        check.Hang();
+        Assert.All(await clock.EndWaitsAsync(3), static seconds => Assert.Equal(2, seconds));
+        await check.StartedAsync(5);
+        check.EndWith(check.Key);
+
+        for (int ended = 0; ended < 3; ended++)
+        {
+            Task<SdkKeyCandidate?> next = await Task.WhenAny(others).WaitAsync(StepClock.Patience, TestContext.Current.CancellationToken);
+            Assert.Same(check.Key, await next);
+            others = [.. others.Except([next])];
+        }
+
+        Assert.False(Assert.Single(others).IsCompleted);
+    }
+
     /// <summary>The check read the key before the revocation. A request that comes after the revocation must not use it.</summary>
     [Theory]
     [InlineData("key")]

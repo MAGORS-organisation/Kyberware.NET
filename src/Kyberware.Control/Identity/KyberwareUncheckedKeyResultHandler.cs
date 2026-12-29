@@ -33,7 +33,7 @@ internal sealed class KyberwareUncheckedKeyResultHandler : IAuthorizationMiddlew
 
             // The attempts are there again after one minute.
             ? KyberwareProblem
-                .RateLimited(60, "Too many keys from this network needed a check, so nobody checked this one. It can be correct.")
+                .RateLimited(60, "This network needed too many checks of a key in the last minute, so nobody checked this key. It can be correct.")
                 .ExecuteAsync(context)
             : _framework.HandleAsync(next, context, policy, authorizeResult);
 }

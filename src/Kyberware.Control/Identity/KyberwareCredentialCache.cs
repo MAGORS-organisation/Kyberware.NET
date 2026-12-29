@@ -40,10 +40,13 @@ public sealed partial class KyberwareCredentialCache : IDisposable
     private const long Capacity = 10_000;
 
     /// <summary>
-    /// Longest wait for the check of another request. A check needs less than one second, but one with a dead connection to the
+    /// Longest wait for one check of another request. A check needs less than one second, but one with a dead connection to the
     /// database can hang for more than one minute. The Web SDK waits 4 seconds for an answer.
     /// </summary>
     private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(2);
+
+    /// <summary>How many checks of other requests a request waits for, until it checks the key itself.</summary>
+    private const int MostWaits = 2;
 
     /// <summary>Pub/Sub channel carrying key, tenant, and app credential invalidation events.</summary>
     public const string InvalidationChannel = "kyberware:credential:invalidation";
@@ -117,7 +120,8 @@ public sealed partial class KyberwareCredentialCache : IDisposable
     /// </para>
     /// <para>
     /// The other requests take only a success. A different end can have its reason in the first request, for example no attempt
-    /// left for its network. Thus each of them then checks the key itself, also when the check hangs.
+    /// left for its network. Thus each of them then checks the key itself. When the check hangs, only one of them starts a new one,
+    /// and the others wait for it. Their waits end at the same moment, so they would use up the attempts too.
     /// </para>
     /// </remarks>
     /// <typeparam name="TCandidate">Type of the row behind the key.</typeparam>
@@ -139,8 +143,10 @@ public sealed partial class KyberwareCredentialCache : IDisposable
         TaskCompletionSource<object?> own = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<object?> running = _runningChecks.GetOrAdd(fingerprint, own);
 
-        if (running != own)
+        for (int waits = 1; running != own; waits++)
         {
+            bool hangs = false;
+
             try
             {
                 if (await running.Task.WaitAsync(LongestWait, _timeProvider, cancellationToken) is TCandidate shared)
@@ -150,9 +156,15 @@ public sealed partial class KyberwareCredentialCache : IDisposable
             }
             catch (TimeoutException)
             {
+                hangs = true;
             }
 
-            return await CheckAsync(CaptureGeneration(), cancellationToken);
+            if (!hangs || waits == MostWaits)
+            {
+                return await CheckAsync(CaptureGeneration(), cancellationToken);
+            }
+
+            running = _runningChecks.TryUpdate(fingerprint, own, running) ? own : _runningChecks.GetOrAdd(fingerprint, own);
         }
 
         TCandidate? candidate = null;
@@ -167,8 +179,9 @@ public sealed partial class KyberwareCredentialCache : IDisposable
         }
         finally
         {
-            // In this order: a request that comes after a revocation must not find the check from before it.
-            _ = _runningChecks.TryRemove(fingerprint, out _);
+            // In this order: a request that comes after a revocation must not find the check from before it. When this check took
+            // too long, the entry can belong to a newer one.
+            _ = _runningChecks.TryRemove(KeyValuePair.Create(fingerprint, own));
             own.SetResult(
                 candidate is null || WasInvalidatedAfter(candidate.KeyId, candidate.TenantId, candidate.OwnerApp, generation)
                     ? null
