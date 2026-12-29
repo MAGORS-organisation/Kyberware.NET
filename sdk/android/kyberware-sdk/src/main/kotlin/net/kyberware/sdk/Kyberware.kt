@@ -785,8 +785,8 @@ public class KyberwareClient internal constructor(
         /**
          * Coarse device signals for `DeviceSignalsDto`: the UI language, the screen size in
          * pixels, the UTC offset in minutes and the model name. Each is shared by millions of
-         * devices; nothing is hashed or combined. Invoked by [KyberwareApi] only when the operator and
-         * the user both opted in.
+         * devices; nothing is hashed or combined. Invoked by [KyberwareApi] only with
+         * [KyberwareConfig.probabilisticSignals] and the attribution consent.
          */
         fun collectSignals(application: Context, clock: Clock): SignalsWire {
             val metrics = try {

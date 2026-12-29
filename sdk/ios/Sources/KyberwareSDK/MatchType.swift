@@ -18,8 +18,8 @@ public enum KyberwareMatchType: String, Sendable, Hashable, CaseIterable, Codabl
     case login = "login"
     /// The user typed the short code shown on the interstitial page.
     case claimCode = "claim_code"
-    /// A statistical match inside the configured window. Opt-in, consent-gated, and always
-    /// accompanied by a confidence below 1.0.
+    /// A statistical match inside the configured window. The administrator of Kyberware switches it on, and no
+    /// option of the SDK switches it off. Consent-gated, and always accompanied by a confidence below 1.0.
     case probabilistic = "probabilistic"
     /// The app was already installed and the OS opened it straight from a Universal Link.
     /// Reported by the SDK, not inferred by the server.

@@ -26,8 +26,9 @@ public enum class MatchType(
     CLAIM_CODE("claim_code"),
 
     /**
-     * A statistical match inside the configured window (S4). Opt-in, consent gated, and always
-     * accompanied by a confidence below 1.0. A hint, never a fact.
+     * A statistical match inside the configured window (S4). The administrator of Kyberware switches
+     * it on, and no option of the SDK switches it off. Consent gated, and always accompanied by a
+     * confidence below 1.0. A hint, never a fact.
      */
     PROBABILISTIC("probabilistic"),
 

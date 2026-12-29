@@ -96,7 +96,10 @@ public data class KyberwareEvent(
         /** Mirrors `RecordEvents.MaxEventValue` on the server. */
         public const val MAX_EVENT_VALUE: Double = 1e12
 
-        /** Upper bound on [properties] entries, so a batch can never approach the server's body limit. */
+        /**
+         * Upper bound on [properties] entries. Keep their texts short: by default, the control plane refuses
+         * a batch of more than 1 MiB, and the SDK then drops all events of this batch.
+         */
         public const val MAX_PROPERTIES: Int = 32
 
         /**

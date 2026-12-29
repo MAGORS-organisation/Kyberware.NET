@@ -35,7 +35,7 @@ import kotlin.coroutines.resumeWithException
  * honoured; a 2xx body the SDK cannot use is [KyberwareException.Malformed].
  *
  * Privacy rules enforced here: the `signals` object is attached to a resolve request **only** when
- * the operator opted in ([KyberwareConfig.probabilisticSignals]) **and** the user consented
+ * the application has the option [KyberwareConfig.probabilisticSignals] **and** the user consented
  * ([KyberwareConsent.allowsDeviceSignals]). The Install Referrer, a claim code and a login key are attached only
  * with [KyberwareConsent.attribution]. Otherwise the member is absent, not empty.
  *
