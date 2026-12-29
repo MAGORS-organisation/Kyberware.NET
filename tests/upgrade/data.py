@@ -546,7 +546,8 @@ class Data:
             ).json,
         }
         seen["apps in the association files for iOS"] = {
-            host: [detail["appIDs"] for detail in file["applinks"]["details"]] for host, file in aasa.items()
+            # One entry can have several apps.
+            host: [app for detail in file["applinks"]["details"] for app in detail["appIDs"]] for host, file in aasa.items()
         }
         seen["paths that no app opens"] = sorted(
             {

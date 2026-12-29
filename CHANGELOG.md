@@ -1240,6 +1240,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   waits for the backup for 5 seconds only, and deletes the day later. The log then has the event 6307.
 - **Edge node (`kyberware-edge`), slugs that do not exist:** with more than one edge node, a network could get HTTP
   `404` on some nodes for up to 30 minutes. Now this ends on all nodes after 15 minutes.
+- **Edge node (`kyberware-edge`), many iOS applications of one domain:** in `apple-app-site-association`, each application had
+  an entry of its own, always with the same rules for the paths. With about 30 applications, the file was larger than 128 KB,
+  and Apple refuses such a file. Then no short link of the domain opened an app on iOS. Now all applications share one entry.
 - **Edge node (`kyberware-edge`), PostgreSQL that hangs:** a visitor of a short link that is not in a cache could wait
   for more than 30 seconds for the HTTP `503`. Now the edge node waits for a connection for at most 5 seconds
   (`Kyberware:Persistence:Fast:CommandTimeoutSeconds`). A `Timeout` in its connection string has no effect anymore. In

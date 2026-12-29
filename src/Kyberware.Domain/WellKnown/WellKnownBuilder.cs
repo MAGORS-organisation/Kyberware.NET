@@ -63,7 +63,7 @@ public static class WellKnownBuilder
             return null;
         }
 
-        var details = new List<AasaDetail>(apps.Count);
+        var details = new List<AasaDetail>();
         var appClips = new List<string>();
 
         foreach (AasaAppEntry app in apps)
@@ -76,11 +76,17 @@ public static class WellKnownBuilder
             IReadOnlyList<AasaComponent> components =
                 app.Components is { Count: > 0 } declared ? declared : DefaultComponents;
 
-            details.Add(new AasaDetail
+            // Applications with the same components share one entry. The default components need about 4 KB, and Apple refuses a
+            // file of more than 128 KB. Then no Universal Link of the host opens an application.
+            AasaDetail? shared = details.Find(detail => ReferenceEquals(detail.Components, components));
+
+            if (shared is null)
             {
-                AppIds = [app.AppId.Trim()],
-                Components = components,
-            });
+                shared = new AasaDetail { AppIds = [], Components = components };
+                details.Add(shared);
+            }
+
+            shared.AppIds.Add(app.AppId.Trim());
 
             if (!string.IsNullOrWhiteSpace(app.AppClipAppId))
             {
@@ -326,7 +332,7 @@ public static class WellKnownBuilder
     private sealed record AasaDetail
     {
         [JsonPropertyName("appIDs")]
-        public required IReadOnlyList<string> AppIds { get; init; }
+        public required List<string> AppIds { get; init; }
 
         [JsonPropertyName("components")]
         public required IReadOnlyList<AasaComponent> Components { get; init; }
