@@ -5,6 +5,7 @@ using Kyberware.Control.Configuration;
 using Kyberware.Edge.Configuration;
 
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 using Xunit;
 
@@ -37,6 +38,36 @@ public sealed class ShippedSettingsTests
         ];
 
         Assert.True(unknown.Length == 0, $"No option of {project} reads these keys: {string.Join(", ", unknown)}.");
+    }
+
+    /// <summary>
+    /// Npgsql writes a line for each statement at the level Information. In production, they fill the log in less than one day,
+    /// and the messages that the manuals name are gone.
+    /// </summary>
+    [Theory]
+    [InlineData("Kyberware.Control")]
+    [InlineData("Kyberware.Edge")]
+    public void TheLog_HasALineForEachStatement_OnlyInDevelopment(string project)
+    {
+        string shipped = PathOf(project);
+
+        Assert.False(HasALineForEachStatement(shipped));
+        Assert.True(HasALineForEachStatement(shipped, Path.ChangeExtension(shipped, "Development.json")));
+
+        static bool HasALineForEachStatement(params string[] files)
+        {
+            ConfigurationBuilder settings = new();
+
+            foreach (string file in files)
+            {
+                _ = settings.AddJsonFile(file, optional: false, reloadOnChange: false);
+            }
+
+            using ILoggerFactory logs = LoggerFactory.Create(
+                logging => logging.AddConfiguration(settings.Build().GetSection("Logging")).AddConsole());
+
+            return logs.CreateLogger("Npgsql.Command").IsEnabled(LogLevel.Information);
+        }
     }
 
     /// <summary>The <c>appsettings.json</c> file that a service ships.</summary>
