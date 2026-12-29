@@ -139,6 +139,22 @@ public sealed class ProblemDocumentTests
         Assert.Equal(errors, document.TryGetProperty("errors", out JsonElement found) ? found.GetRawText() : null);
     }
 
+    [Theory]
+    [InlineData(100)]
+    [InlineData(101)]
+    [InlineData(20_000)]
+    public async Task ADocument_NamesAtMost100WrongMembers(int wrong)
+    {
+        // The list of the request has no limit, and the control plane also stores the answer for an Idempotency-Key.
+        DefaultHttpContext http = ControlCore.Request(HttpMethods.Post, "/api/v1/apps");
+        Dictionary<string, string[]> errors = Enumerable.Range(0, wrong).ToDictionary(item => $"domain_ids[{item}]", _ => (string[])["The domain does not exist."]);
+
+        await KyberwareProblem.Validation(errors).ExecuteAsync(http);
+
+        string[] named = [.. ControlCore.AnswerOf(http).GetProperty("errors").EnumerateObject().Select(error => error.Name)];
+        Assert.Equal(Enumerable.Range(0, 100).Select(item => $"domain_ids[{item}]"), named);
+    }
+
     [Fact]
     public async Task ADocumentOfTheFramework_LosesItsOwnTexts()
     {

@@ -1171,6 +1171,41 @@ public sealed partial class LinksHttpTests(KyberwareInfrastructureFixture infras
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM links WHERE tenant_id = $1", [fixture.TenantId], Ct));
     }
 
+    /// <summary>
+    /// The control plane holds an answer in memory, and it stores the answer for the key. All tenants share both. With an error for
+    /// each wrong value, a request with 1 MB had an answer with 57 MB.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ARefusalOfManyWrongValues_IsShort_AndSoIsTheStoredAnswer()
+    {
+        const int most = 20_000;
+        Fixture fixture = await SeedAsync("links-many-errors");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string texts = string.Join(',', Enumerable.Repeat("\"a\"", 200_000));
+        string nulls = string.Join(',', Enumerable.Repeat("null", 100_000));
+        string unknown = string.Join(',', Enumerable.Range(1, 20_000).Select(static _ => $"\"{Guid.NewGuid()}\""));
+        string rules = $$$"""[{"id": "a", "when": {"channel": [{{{texts}}}]}, "then": {"action": "block"}}, {"id": "b", "then": {"action": "block"}}]""";
+
+        foreach ((string resource, string body, string type) in ((string, string, string)[])
+                 [
+                     ("links", Body(fixture.DomainId, "\"routing_rules\": " + rules), ProblemCodes.InvalidRoutingRules),
+                     ("campaigns", $$"""{"name": "Many", "routing_rules": [{{nulls}}], "tags": [{{nulls}}]}""", ProblemCodes.ValidationFailed),
+                     ("apps", $$"""{"platform": "android", "bundle_id": "com.example.app", "domain_ids": [{{unknown}}]}""", ProblemCodes.ValidationFailed),
+                 ])
+        {
+            Dictionary<string, string> headers = new(StringComparer.Ordinal) { ["Idempotency-Key"] = "many-" + resource };
+            using HttpResponseMessage refused = await fixture.Key.SendRawAsync(client, HttpMethod.Post, "/api/v1/" + resource, body, headers, Ct);
+
+            _ = await AssertProblemAsync(refused, HttpStatusCode.BadRequest, type, detailFragment: null);
+            Assert.InRange((await refused.Content.ReadAsStringAsync(Ct)).Length, 1, most);
+        }
+
+        Assert.Equal(
+            3L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM idempotency_records WHERE length(response_body) <= $1", [most], Ct));
+    }
+
     [RequiresDockerFact]
     public async Task ARefusalThatIsReplayed_IsStillAProblemDocument()
     {

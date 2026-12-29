@@ -867,6 +867,19 @@ public sealed class RoutingRuleValidatorTests
     }
 
     [Fact]
+    public void Validate_RulesThatAreTogetherTooLong_GetNoErrorForEachOfTheirValues()
+    {
+        // Each of these values is wrong. With an error for each of them, the answer would be many times as long as the request.
+        RoutingRule[] rules =
+        [
+            Rule("a", new RuleCondition { Channel = [.. Enumerable.Repeat("a", 100_000)] }),
+            Rule("default", null),
+        ];
+
+        Assert.Equal("rules", Assert.Single(RoutingRuleValidator.Validate(rules)).Path);
+    }
+
+    [Fact]
     public void Constants_MatchTheBindingContract()
     {
         Assert.Equal(50, RoutingRuleValidator.MaxRules);

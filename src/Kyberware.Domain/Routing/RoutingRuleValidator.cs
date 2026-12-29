@@ -86,6 +86,9 @@ public static class RoutingRuleValidator
             errors.Add(new RoutingValidationError(
                 "rules",
                 FormattableString.Invariant($"All rules together can have at most {MaxJsonBytes / 1024} KiB of JSON.")));
+
+            // Such rules can have more than a hundred thousand values, and each of them could add an error.
+            return errors;
         }
 
         var seenIds = new HashSet<string>(StringComparer.Ordinal);
