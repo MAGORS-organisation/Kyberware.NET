@@ -548,7 +548,7 @@ public static class AttributionEndpointExtensions
     /// <param name="maxBytes">Largest body accepted, from configuration.</param>
     /// <param name="typeInfo">Source generated metadata for <typeparamref name="T"/>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <param name="receive">Waits for the body, and gives a problem document when nobody must read it.</param>
+    /// <param name="receive">Waits for the body first, and gives a problem document when this replica does not take it.</param>
     /// <returns>The body, or a problem document.</returns>
     /// <remarks>
     /// The limit is applied twice: once against <c>Content-Length</c>, which refuses an oversized
