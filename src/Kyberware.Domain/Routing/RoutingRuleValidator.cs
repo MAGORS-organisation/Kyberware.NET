@@ -1,3 +1,5 @@
+using System.Text.Encodings.Web;
+
 namespace Kyberware.Domain.Routing;
 
 /// <summary>
@@ -44,6 +46,12 @@ public static class RoutingRuleValidator
     public const int MaxReferrerTemplateLength = 2048;
 
     private static readonly IReadOnlyList<RoutingValidationError> NoErrors = [];
+
+    /// <summary>
+    /// Writes an ampersand or a letter with a diacritic as itself, as a client sends it. By default, .NET writes six characters for it.
+    /// </summary>
+    private static readonly KyberwareDomainJsonContext AsSent = new(
+        new JsonSerializerOptions(KyberwareDomainJsonContext.Default.Options) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
 
     /// <summary>
     /// The platform names a rule may list: exactly the names <see cref="PlatformNames.From"/> produces
@@ -145,7 +153,7 @@ public static class RoutingRuleValidator
     /// <param name="rules">The rules. Each of them can be incomplete.</param>
     /// <returns><see langword="true"/> when nobody can store them.</returns>
     public static bool AreTooLong(IReadOnlyList<RoutingRule> rules) =>
-        JsonSerializer.SerializeToUtf8Bytes([.. rules], KyberwareDomainJsonContext.Default.RoutingRuleArray).Length > MaxJsonBytes;
+        JsonSerializer.SerializeToUtf8Bytes([.. rules], AsSent.RoutingRuleArray).Length > MaxJsonBytes;
 
     /// <summary>Convenience wrapper around <see cref="Validate"/>.</summary>
     /// <param name="rules">The rule set to check.</param>

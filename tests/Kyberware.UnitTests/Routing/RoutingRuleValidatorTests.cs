@@ -866,6 +866,16 @@ public sealed class RoutingRuleValidatorTests
         Assert.Contains("at most 64 KiB", error.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>For a client, each of these characters has one or two bytes. .NET can also write them as an escape sequence with six.</summary>
+    [Theory]
+    [InlineData('&', 60_000)]
+    [InlineData('\u010d', 30_000)]
+    public void Validate_TheLimitOfAllRulesTogether_CountsTheBytesThatAClientSends(char character, int count)
+    {
+        Assert.Empty(RoutingRuleValidator.Validate([Rule(new string(character, count), null)]));
+        Assert.Equal("rules", Assert.Single(RoutingRuleValidator.Validate([Rule(new string(character, count * 11 / 10), null)])).Path);
+    }
+
     [Fact]
     public void Validate_RulesThatAreTogetherTooLong_GetNoErrorForEachOfTheirValues()
     {
