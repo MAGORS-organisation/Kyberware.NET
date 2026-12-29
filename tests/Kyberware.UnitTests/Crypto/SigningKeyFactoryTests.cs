@@ -234,8 +234,8 @@ public sealed class SigningKeyFactoryTests
             SigningAlgorithm = algorithm,
         };
 
-        SigningKeyMaterial first = SigningKeyFactory.DeriveBootstrapKey(options, Now);
-        SigningKeyMaterial second = SigningKeyFactory.DeriveBootstrapKey(options, Now);
+        SigningKeyMaterial first = SigningKeyFactory.DeriveBootstrapKey(options);
+        SigningKeyMaterial second = SigningKeyFactory.DeriveBootstrapKey(options);
 
         Assert.Equal(first.Kid, second.Kid);
         Assert.Equal(first.PrivateKey, second.PrivateKey);
@@ -265,8 +265,8 @@ public sealed class SigningKeyFactoryTests
             SigningAlgorithm = algorithm,
         };
 
-        SigningKeyMaterial derivedBaseline = SigningKeyFactory.DeriveBootstrapKey(baseline, Now);
-        SigningKeyMaterial derivedOther = SigningKeyFactory.DeriveBootstrapKey(other, Now);
+        SigningKeyMaterial derivedBaseline = SigningKeyFactory.DeriveBootstrapKey(baseline);
+        SigningKeyMaterial derivedOther = SigningKeyFactory.DeriveBootstrapKey(other);
 
         if (!string.Equals(algorithm, SignatureAlgorithms.Hs256, StringComparison.Ordinal))
         {
@@ -282,8 +282,8 @@ public sealed class SigningKeyFactoryTests
         CryptoOptions second = new() { MasterSecret = CryptoTestKeys.MasterSecret + "-rotated" };
 
         Assert.NotEqual(
-            SigningKeyFactory.DeriveBootstrapKey(first, Now).PrivateKey,
-            SigningKeyFactory.DeriveBootstrapKey(second, Now).PrivateKey);
+            SigningKeyFactory.DeriveBootstrapKey(first).PrivateKey,
+            SigningKeyFactory.DeriveBootstrapKey(second).PrivateKey);
     }
 
     [Fact]
@@ -297,7 +297,7 @@ public sealed class SigningKeyFactoryTests
         };
 
         InvalidOperationException error = Assert.Throws<InvalidOperationException>(
-            () => SigningKeyFactory.DeriveBootstrapKey(options, Now));
+            () => SigningKeyFactory.DeriveBootstrapKey(options));
 
         Assert.Contains("Kyberware:Crypto:Keys", error.Message, StringComparison.Ordinal);
     }
@@ -311,13 +311,13 @@ public sealed class SigningKeyFactoryTests
             SigningAlgorithm = "RS256",
         };
 
-        Assert.Throws<InvalidOperationException>(() => SigningKeyFactory.DeriveBootstrapKey(options, Now));
+        Assert.Throws<InvalidOperationException>(() => SigningKeyFactory.DeriveBootstrapKey(options));
     }
 
     [Fact]
     public void DeriveBootstrapKey_Null_Throws()
     {
-        Assert.Throws<ArgumentNullException>(() => SigningKeyFactory.DeriveBootstrapKey(null!, Now));
+        Assert.Throws<ArgumentNullException>(() => SigningKeyFactory.DeriveBootstrapKey(null!));
     }
 
     // ------------------------------------------------------------------ reading configuration

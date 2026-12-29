@@ -224,7 +224,6 @@ public static class SigningKeyFactory
     /// Derives the bootstrap signing key for the configured algorithm from the master secret.
     /// </summary>
     /// <param name="options">The crypto options.</param>
-    /// <param name="notBefore">Start of the validity window, in UTC.</param>
     /// <returns>The derived material.</returns>
     /// <remarks>
     /// <para>
@@ -245,7 +244,7 @@ public static class SigningKeyFactory
     /// </remarks>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     /// <exception cref="InvalidOperationException">The configured algorithm has no derivable key.</exception>
-    public static SigningKeyMaterial DeriveBootstrapKey(CryptoOptions options, DateTimeOffset notBefore)
+    public static SigningKeyMaterial DeriveBootstrapKey(CryptoOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
 
@@ -265,7 +264,9 @@ public static class SigningKeyFactory
             PrivateKey = privateKey,
             PublicKey = publicKey,
             Purpose = SigningKeyPurposes.Token,
-            NotBefore = notBefore,
+
+            // No start: the time of a replica would make its key document different from the ones of the other replicas.
+            NotBefore = null,
             NotAfter = null,
             IsCurrent = true,
         };
