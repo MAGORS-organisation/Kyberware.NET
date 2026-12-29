@@ -48,6 +48,21 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
         Assert.Equal((HttpStatusCode.Accepted, null), await installation.SendAsync("/v1/events", BatchOf(accepted), isChunked));
     }
 
+    /// <summary>
+    /// An operator can permit more. The server keeps only 1 MiB of a body that nobody has read, and the control plane waits until a
+    /// large body is complete.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABatchOfEvents_CanBeLargerThanTheBufferOfTheServer(bool isChunked)
+    {
+        Installation installation = await InstallAsync(
+            configure: static settings => settings["Kyberware:Attribution:MaxRequestBytes"] = (4 * LimitOfABatch).ToString(CultureInfo.InvariantCulture));
+
+        Assert.Equal((HttpStatusCode.Accepted, null), await installation.SendAsync("/v1/events", BatchOf(3 * LimitOfABatch), isChunked));
+    }
+
     /// <summary>These routes have only some short texts. A larger body would take a place that a full batch of events needs.</summary>
     [RequiresDockerTheory]
     [InlineData("/v1/resolve", """{"install_id": "install", "platform": "ios", """, HttpStatusCode.OK)]
@@ -108,9 +123,11 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
 
     private static string Filled(string start, int size, string end) => start + new string('x', size - start.Length - end.Length) + end;
 
-    private async Task<Installation> InstallAsync(TimeProvider? clock = null, ServerErrors? errors = null)
+    private async Task<Installation> InstallAsync(
+        TimeProvider? clock = null, ServerErrors? errors = null, Action<Dictionary<string, string?>>? configure = null)
     {
         KyberwareTestHost<KyberwareControlOptions> host = StartControl(
+            configure,
             replaceServices: services => services
                 .AddLogging(logging => logging.AddProvider(errors ?? new ServerErrors()))
                 .AddSingleton<IStartupFilter>(new AddressOfTheRequest())
