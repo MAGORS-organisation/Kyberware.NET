@@ -717,7 +717,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
     [RequiresDockerFact]
     public async Task ARollupPass_CanTakeLongerThanAReport()
     {
-        Fixture fixture = await SeedAsync("analytics-slow", settings => settings["Kyberware:Analytics:CommandTimeoutSeconds"] = "1");
+        Fixture fixture = await SeedAsync("analytics-slow", settings => settings["Kyberware:Analytics:CommandTimeoutSeconds"] = "3");
         long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "slow", "https://example.com/", cancellationToken: Ct);
         await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, "slow", DateTimeOffset.UtcNow.AddHours(-5), cancellationToken: Ct);
         Task<RollupRunResult> pass;
@@ -728,7 +728,7 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
             await using NpgsqlCommand holdBack = new("LOCK TABLE click_rollup_hourly IN SHARE MODE", other, transaction);
             _ = await holdBack.ExecuteNonQueryAsync(Ct);
             pass = fixture.Host.Services.GetRequiredService<IRollupService>().RunAsync(Ct);
-            _ = await Task.WhenAny(pass, Task.Delay(TimeSpan.FromSeconds(4), Ct));
+            _ = await Task.WhenAny(pass, Task.Delay(TimeSpan.FromSeconds(6), Ct));
         }
 
         Assert.Equal(1, (await pass).ClickRowsHourly);
