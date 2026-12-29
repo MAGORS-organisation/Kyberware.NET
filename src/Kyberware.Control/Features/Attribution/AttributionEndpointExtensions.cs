@@ -150,7 +150,8 @@ public static class AttributionEndpointExtensions
                 + "surrogate) in a text.\n\n"
                 + "Each event counts for the limits. An installation can send 120 events at once and 60 events in one minute. "
                 + "A caller network (`/24` or `/48`) can send 6,000 events in one minute for each tenant "
-                + "(`Kyberware:RateLimits:EventsPerNetworkPerMinute`, `0` switches this limit off). The limit of the network "
+                + "(`Kyberware:RateLimits:EventsPerNetworkPerMinute`, `0` switches this limit off). For this limit, a batch counts "
+                + "as at least one event for each 10 KiB. The limit of the network "
                 + "is only for public addresses. The users of a server that relays the events from one address share it, so "
                 + "raise it or switch it off. A `link_open` with a slug that does not exist counts for the limit of "
                 + "`/v1/resolve-link`. When a network has named too many of them, its `link_open` events make no attribution "
@@ -363,12 +364,19 @@ public static class AttributionEndpointExtensions
             ? CallerNetworkKey(caller, context)
             : null;
 
+        long size = 0;
         BodyResult<EventBatchDto> body = await ReadBodyAsync(
             context,
             current.MaxRequestBytes,
             EventConverter.Batch,
             cancellationToken,
-            () => ReceiveLargeBodyAsync(context, current.MaxRequestBytes, limitedNetwork, limiters, metrics, timeProvider, cancellationToken));
+            async () =>
+            {
+                (size, IResult? refusal) =
+                    await ReceiveAsync(context, current.MaxRequestBytes, limitedNetwork, limiters, metrics, timeProvider, cancellationToken);
+
+                return refusal;
+            });
 
         if (body.Problem is { } problem)
         {
@@ -400,7 +408,7 @@ public static class AttributionEndpointExtensions
         {
             using RateLimitLease network = await limiters.AcquireEventsFromNetworkAsync(
                 limitedNetwork,
-                batch.Events.Count,
+                AttributionRateLimiters.CostOf(batch.Events.Count, size),
                 cancellationToken);
 
             if (!network.IsAcquired)
@@ -604,7 +612,9 @@ public static class AttributionEndpointExtensions
         }
     }
 
-    /// <summary>Waits until a body of more than <see cref="AttributionRateLimiters.LargeBodyBytes"/> is complete, and until its turn.</summary>
+    /// <summary>
+    /// Waits for a body. One of more than <see cref="AttributionRateLimiters.LargeBodyBytes"/> must be complete, and it waits for its turn.
+    /// </summary>
     /// <param name="context">The request.</param>
     /// <param name="maxBytes">Largest body accepted, from configuration.</param>
     /// <param name="network">Tenant and truncated network prefix of the caller, or <see langword="null"/> for an address that
@@ -613,13 +623,13 @@ public static class AttributionEndpointExtensions
     /// <param name="metrics">Instruments.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A problem document when this replica does not take the body, or <see langword="null"/>.</returns>
+    /// <returns>The bytes of the body, and a problem document when this replica does not take it.</returns>
     /// <remarks>
     /// The start of the body says whether it is a large one, because a proxy can remove <c>Content-Length</c>. A large body
     /// is parsed only when it is complete, so a slow client does not hold up the others. It keeps its place until the request
     /// ends: the parsed events need more memory than the body.
     /// </remarks>
-    private static async Task<IResult?> ReceiveLargeBodyAsync(
+    private static async Task<(long Size, IResult? Refusal)> ReceiveAsync(
         HttpContext context,
         int maxBytes,
         string? network,
@@ -630,12 +640,12 @@ public static class AttributionEndpointExtensions
     {
         PipeReader body = context.Request.BodyReader;
         ReadResult start = await body.ReadAtLeastAsync(AttributionRateLimiters.LargeBodyBytes + 1, cancellationToken);
-        bool isLarge = start.Buffer.Length > AttributionRateLimiters.LargeBodyBytes;
+        long size = start.Buffer.Length;
         body.AdvanceTo(start.Buffer.Start, start.Buffer.End);
 
-        if (!isLarge)
+        if (size <= AttributionRateLimiters.LargeBodyBytes)
         {
-            return null;
+            return (size, null);
         }
 
         foreach (RateLimitLease place in limiters.AcquireLargeBody(network))
@@ -646,9 +656,9 @@ public static class AttributionEndpointExtensions
             {
                 metrics.Rejected("rate_limited");
 
-                return AttributionProblem.RateLimited(
+                return (0, AttributionProblem.RateLimited(
                     TimeSpan.FromSeconds(5),
-                    "The control plane handles too many large requests at this moment. Send the request again, or send fewer events in one batch.");
+                    "The control plane handles too many large requests at this moment. Send the request again, or send fewer events in one batch."));
             }
         }
 
@@ -656,16 +666,17 @@ public static class AttributionEndpointExtensions
         using CancellationTokenSource tooSlow = new(AttributionRateLimiters.LongestArrival, timeProvider);
         using CancellationTokenRegistration end = tooSlow.Token.Register(body.CancelPendingRead);
         ReadResult whole = await body.ReadAtLeastAsync(maxBytes + 1, cancellationToken);
+        size = whole.Buffer.Length;
         body.AdvanceTo(whole.Buffer.Start, whole.Buffer.End);
 
         if (whole.IsCanceled)
         {
-            return KyberwareProblem.ForStatus(StatusCodes.Status408RequestTimeout);
+            return (0, KyberwareProblem.ForStatus(StatusCodes.Status408RequestTimeout));
         }
 
         context.Response.RegisterForDispose(await limiters.WaitForLargeBodyAsync(cancellationToken));
 
-        return null;
+        return (size, null);
     }
 
     /// <summary>The partition key of the per-network SDK limits: the tenant and the caller's network.</summary>

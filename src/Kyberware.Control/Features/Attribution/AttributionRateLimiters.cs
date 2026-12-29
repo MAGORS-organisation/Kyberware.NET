@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Abuse;
+using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Primitives;
 using Kyberware.Persistence.Fast.Caching;
 
@@ -68,6 +69,9 @@ public sealed class AttributionRateLimiters : IDisposable
 
     /// <summary>How long a larger body can need until it is complete. By default, no SDK waits longer than 20 seconds for an answer.</summary>
     internal static readonly TimeSpan LongestArrival = TimeSpan.FromMinutes(1);
+
+    /// <summary>The bytes of an event in a full batch of 1 MiB.</summary>
+    private const int BytesOfAnEvent = 1024 * 1024 / EventBatchDto.MaxEventsPerBatch;
 
     private const string ClaimCodeFailurePrefix = "attr:ccf:";
     private const string UnknownSlugPrefix = "attr:lrmiss:";
@@ -238,9 +242,18 @@ public sealed class AttributionRateLimiters : IDisposable
     public ValueTask<RateLimitLease> AcquireResolveFromNetworkAsync(string callerKey, CancellationToken cancellationToken) =>
         _resolveNetwork.AcquireAsync(callerKey, 1, cancellationToken);
 
-    /// <summary>Takes one permit per event from the event limit of a caller network.</summary>
+    /// <summary>
+    /// How many events of the limit of its network a batch costs: at least one for each 10 KiB. If only the events counted, one
+    /// event of 1 MiB would cost as much as a small one, and each person who has the app could fill the database.
+    /// </summary>
+    /// <param name="events">Number of events in the batch.</param>
+    /// <param name="bytes">Bytes of its body.</param>
+    /// <returns>The permits for <see cref="AcquireEventsFromNetworkAsync"/>.</returns>
+    internal static int CostOf(int events, long bytes) => (int)Math.Max(events, bytes / BytesOfAnEvent);
+
+    /// <summary>Takes the cost of a batch from the event limit of a caller network.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
-    /// <param name="permits">Number of events in the batch.</param>
+    /// <param name="permits">The result of <see cref="CostOf"/>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The lease.</returns>
     /// <remarks>

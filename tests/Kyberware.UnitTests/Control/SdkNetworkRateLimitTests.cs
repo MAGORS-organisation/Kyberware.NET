@@ -159,6 +159,18 @@ public sealed class SdkNetworkRateLimitTests
         Assert.False(third.IsAcquired);
     }
 
+    [Theory]
+    [InlineData(1, 300, 1)]
+    [InlineData(1, 10_485, 1)]
+    [InlineData(1, 20_970, 2)]
+    [InlineData(1, 1024 * 1024, 100)]
+    [InlineData(100, 30_000, 100)]
+    [InlineData(100, 1024 * 1024, 100)]
+    public void ABatch_CostsItsNetworkItsEvents_OrItsSize(int events, long bytes, int cost)
+    {
+        Assert.Equal(cost, AttributionRateLimiters.CostOf(events, bytes));
+    }
+
     [Fact]
     public async Task ABatchLargerThanTheNetworkLimit_IsCappedRatherThanThrowing()
     {

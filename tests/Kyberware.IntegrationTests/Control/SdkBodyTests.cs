@@ -63,6 +63,19 @@ public sealed class SdkBodyTests(KyberwareInfrastructureFixture infrastructure)
         Assert.Equal((HttpStatusCode.Accepted, null), await installation.SendAsync("/v1/events", BatchOf(3 * LimitOfABatch), isChunked));
     }
 
+    /// <summary>One event can be as large as a full batch, and each person who has the app can send it. Each event stays in the database.</summary>
+    [RequiresDockerFact]
+    public async Task ALargeBatchWithOneEvent_CostsItsNetworkAsMuchAsAFullBatch()
+    {
+        Installation installation = await InstallAsync(
+            configure: static settings => settings["Kyberware:RateLimits:EventsPerNetworkPerMinute"] = "150");
+
+        Assert.Equal((HttpStatusCode.Accepted, null), await installation.SendAsync("/v1/events", BatchOf(LimitOfABatch)));
+        Assert.Equal(
+            (HttpStatusCode.TooManyRequests, ProblemCodes.RateLimited), await installation.SendAsync("/v1/events", BatchOf(LimitOfABatch)));
+        Assert.Equal((HttpStatusCode.Accepted, null), await installation.SendAsync("/v1/events", BatchOf(2_000)));
+    }
+
     /// <summary>These routes have only some short texts. A larger body would take a place that a full batch of events needs.</summary>
     [RequiresDockerTheory]
     [InlineData("/v1/resolve", """{"install_id": "install", "platform": "ios", """, HttpStatusCode.OK)]
