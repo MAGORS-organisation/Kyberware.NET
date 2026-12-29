@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.IO.Compression;
@@ -921,6 +922,53 @@ public sealed class AnalyticsHttpTests(KyberwareInfrastructureFixture infrastruc
         _ = await retention.RunAsync(Ct);
 
         Assert.True(await Sql.RelationExistsAsync(Database.DataSource, partition, Ct));
+    }
+
+    /// <summary>
+    /// A drop waits until the backup ends, and each writer of events waits behind the drop. An edge node discards a batch of
+    /// clicks that waits for 10 seconds, so the drop must give up before that, and the next run does it.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Retention_WhileABackupReadsTheEvents_DoesNotHoldBackTheClicks()
+    {
+        Fixture fixture = await SeedAsync(
+            "analytics-retention-drop",
+            settings => settings["Kyberware:Privacy:Retention:RawDays"] = "30");
+        long linkId = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "drop", "https://example.com/", cancellationToken: Ct);
+        DateTimeOffset expired = DateTimeOffset.UtcNow.AddDays(-32);
+        await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, "expired", expired, cancellationToken: Ct);
+        IRollupService rollups = fixture.Host.Services.GetRequiredService<IRollupService>();
+
+        while ((await rollups.RunAsync(Ct)).HourlyThrough < expired.AddDays(2))
+        {
+        }
+
+        IRetentionService retention = fixture.Host.Services.GetRequiredService<IRetentionService>();
+        string partition = string.Create(CultureInfo.InvariantCulture, $"click_events_p{expired:yyyyMMdd}");
+
+        await using (NpgsqlConnection backup = await Database.OpenAsync(Ct))
+        await using (NpgsqlTransaction snapshot = await backup.BeginTransactionAsync(Ct))
+        {
+            await using NpgsqlCommand read = new("LOCK TABLE click_events IN ACCESS SHARE MODE", backup, snapshot);
+            _ = await read.ExecuteNonQueryAsync(Ct);
+            Task<RetentionRunResult> during = retention.RunAsync(Ct);
+            await Eventually.TrueAsync(
+                async () => await Sql.ScalarAsync<long>(
+                    Database.DataSource,
+                    "SELECT count(*) FROM pg_locks WHERE relation = 'click_events'::regclass AND NOT granted",
+                    cancellationToken: Ct) == 1,
+                "the drop that waits for the backup",
+                Ct);
+            long started = Stopwatch.GetTimestamp();
+
+            await TestSeed.ClickEventAsync(Database, fixture.TenantId, linkId, "new", DateTimeOffset.UtcNow, cancellationToken: Ct);
+
+            Assert.InRange(Stopwatch.GetElapsedTime(started), TimeSpan.Zero, TimeSpan.FromSeconds(9));
+            Assert.Equal(RetentionRunResult.StatusOk, (await during).Status);
+            Assert.True(await Sql.RelationExistsAsync(Database.DataSource, partition, Ct));
+        }
+
+        Assert.Contains(partition, (await retention.RunAsync(Ct)).PartitionsDropped);
     }
 
     [RequiresDockerFact]

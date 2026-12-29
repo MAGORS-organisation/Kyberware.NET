@@ -106,10 +106,18 @@ public sealed partial class PostgresRetentionService : IRetentionService
                 LogRawDropHeldBack(requestedCutoff, aggregatedThrough);
             }
 
-            foreach (string parent in PartitionedTables)
+            try
             {
-                await DropExpiredPartitionsAsync(
-                    connection, parent, rawCutoff, options, dropped, ct);
+                foreach (string parent in PartitionedTables)
+                {
+                    await DropExpiredPartitionsAsync(
+                        connection, parent, rawCutoff, options, dropped, ct);
+                }
+            }
+            catch (PostgresException exception) when (PostgresPartitionMaintenance.IsLocked(exception))
+            {
+                // For example, a backup reads the tables. The next run drops the rest.
+                PostgresPartitionMaintenance.LogTablesLocked(_logger, exception);
             }
 
             // Always maintain upcoming partitions before any retention action: even in dry-run mode,
@@ -292,16 +300,30 @@ public sealed partial class PostgresRetentionService : IRetentionService
     /// Detaches and drops one partition with the function of the migrations, because only the owner of a table can do it.
     /// </summary>
     /// <returns><see langword="false"/> when there is no such partition.</returns>
+    /// <remarks>
+    /// The lock of the drop waits for each transaction that reads the events, and each writer then waits behind it. An edge node
+    /// discards a batch of clicks that waits for 10 seconds. Hence the limit, which <c>kyberware_event_partitions_create()</c>
+    /// has too.
+    /// </remarks>
     private async Task<bool> DetachAndDropAsync(
         NpgsqlConnection connection,
         string parent,
         string partition,
-        CancellationToken ct) =>
-        await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
+        CancellationToken ct)
+    {
+        await using NpgsqlTransaction transaction = await connection.BeginTransactionAsync(ct);
+        _ = await connection.ExecuteAsync(new CommandDefinition(
+            "SET LOCAL lock_timeout = '5s'", transaction: transaction, cancellationToken: ct));
+        bool existed = await connection.ExecuteScalarAsync<bool>(new CommandDefinition(
             "SELECT kyberware_event_partition_drop(@parent, @partition)",
             new { parent, partition },
+            transaction,
             commandTimeout: _connections.CommandTimeoutSeconds,
             cancellationToken: ct));
+        await transaction.CommitAsync(ct);
+
+        return existed;
+    }
 
     private async Task<long> ExecuteWithCutoffAsync(
         NpgsqlConnection connection,
