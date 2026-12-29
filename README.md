@@ -1289,6 +1289,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 - **Authentication:** Send an API key in the header `Authorization: Bearer kyberware_...`. The CLI client can also sign in through your identity provider ([docs/cli.md](docs/cli.md#single-sign-on)).
 - **Repeated requests:** With the header `Idempotency-Key` (1 to 255 characters), you can send a request again within 24 hours without a second effect (`Kyberware:Persistence:IdempotencyRetentionHours`). The OpenAPI document says which routes accept this header. The routes of short links, campaigns, domains, apps, tenants, and keys that create, change, or delete an object accept it.
   - The header `Idempotency-Replayed: true` marks a stored answer. For a repeated bulk import, the answer is the summary of the first import.
+  - If the control plane stops abnormally during the first request, each repeated request gets HTTP `409` (`in_progress`) until the 24 hours are over. Look for the object. If it does not exist, send the request with a new key.
   - The control plane shows a new key only one time, and stores only its Argon2id hash. Thus a repeated request for a new API key or SDK key returns HTTP `409` (`one_time_secret`).
 
 ---
