@@ -63,6 +63,7 @@ reason. A reviewer then sees it.
 | `REMOVED` (`rows.py`) | A release removes this table or this column. The release before must not use it anymore. |
 | `REMOVED_VARIABLES` (`installation.py`) | This setting of the Compose file does not use this variable of `deploy/.env` anymore, and `CHANGELOG.md` says what the operator must do. |
 | `MOVING` (`rows.py`) | The services change this column themselves, also without an upgrade: always, or only until the row meets the condition. |
+| `GOING` (`rows.py`) | The services also delete a row of this table themselves, but only until the row meets the condition. |
 | `NO_NEW_ROW` (`rows.py`) | No request makes a row in this table, so the test does not expect one after a move. |
 | `REWRITES` (`size.py`) | This migration writes a whole table again, and nobody waits for it. |
 | `ONLY_WITH_THE_BACKUP` (`upgrade.py`) | This release cannot use the new database, and `CHANGELOG.md` says so. The way back is the backup. The newest release never belongs here: in Kubernetes, its pods serve while the migration runs. |
