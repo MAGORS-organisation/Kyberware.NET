@@ -114,6 +114,28 @@ public sealed partial class ShippedNamesTests
     }
 
     /// <summary>
+    /// A busy or slow server can need more than a minute for the start of a service. Without this time, Docker Compose does not
+    /// start Caddy, and Kubernetes starts the container again and again.
+    /// </summary>
+    [Fact]
+    public void AServiceHasTwoMinutesForItsStart_WithDockerComposeAndWithHelm()
+    {
+        JsonObject settings = SettingsInterface.Build([])["properties"]!.AsObject();
+        Dictionary<string, int> compose = StartPeriod().Matches(RepositoryLayout.Read("deploy/docker-compose.yml"))
+            .ToDictionary(service => service.Groups["service"].Value, service => Number(service.Groups["seconds"].Value), StringComparer.Ordinal);
+
+        foreach (string service in (string[])["edge", "control"])
+        {
+            Assert.Equal(120, compose[service]);
+            Assert.Equal(120, Startup(service, "failureThreshold") * Startup(service, "periodSeconds"));
+        }
+
+        int Startup(string service, string value) => Number(settings[$"helm {service}.probes.startup.{value}"]!["default"]!.ToString());
+
+        static int Number(string text) => int.Parse(text, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
     /// The script tells the reader to run <c>./setup-dev.sh</c>. A file from Windows does not have the mode for this, so set it in
     /// the index: <c>git update-index --chmod=+x</c>. The umask of a clone can remove the right of the group and of all others.
     /// </summary>
@@ -222,6 +244,12 @@ public sealed partial class ShippedNamesTests
         "^  (?<service>[a-z-]+):\n(?:(?!  [a-z]).*\n)*?    image: [$][{](?<variable>KYBERWARE_[A-Z]+_IMAGE):-(?<default>.+)[}]$",
         RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex Image();
+
+    /// <summary>A service of Kyberware in a Compose file, and the time in which a failed health check does not count.</summary>
+    [GeneratedRegex(
+        "^  kyberware-(?<service>[a-z]+):\n(?:(?!  [a-z]).*\n)*?      start_period: (?<seconds>[0-9]+)s$",
+        RegexOptions.CultureInvariant | RegexOptions.Multiline)]
+    private static partial Regex StartPeriod();
 
     [GeneratedRegex("[$][{](?<name>[A-Z][A-Z0-9_]+)(?::-(?<default>[^{}$]*)[}])?", RegexOptions.CultureInvariant)]
     private static partial Regex Use();

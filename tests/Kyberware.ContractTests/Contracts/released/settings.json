@@ -1075,7 +1075,7 @@
     "helm control.probes.startup.failureThreshold": {
       "minimum": 1,
       "type": "integer",
-      "default": "30"
+      "default": "60"
     },
     "helm control.probes.startup.periodSeconds": {
       "minimum": 1,
@@ -1711,7 +1711,7 @@
     "helm edge.probes.startup.failureThreshold": {
       "minimum": 1,
       "type": "integer",
-      "default": "30"
+      "default": "60"
     },
     "helm edge.probes.startup.periodSeconds": {
       "minimum": 1,

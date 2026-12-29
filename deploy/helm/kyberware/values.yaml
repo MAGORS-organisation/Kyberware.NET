@@ -373,7 +373,8 @@ edge:
     livenessPath: /healthz
     readinessPath: /healthz
     startup:
-      failureThreshold: 30
+      # 2 minutes. After this time, Kubernetes starts the container again, so a slow or busy node would never finish a start.
+      failureThreshold: 60
       periodSeconds: 2
     liveness:
       periodSeconds: 15
@@ -494,7 +495,8 @@ control:
     livenessPath: /healthz
     readinessPath: /readyz
     startup:
-      failureThreshold: 30
+      # 2 minutes. After this time, Kubernetes starts the container again, so a slow or busy node would never finish a start.
+      failureThreshold: 60
       periodSeconds: 2
     liveness:
       periodSeconds: 15
