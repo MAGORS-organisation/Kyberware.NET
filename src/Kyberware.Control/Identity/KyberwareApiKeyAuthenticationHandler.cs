@@ -110,13 +110,32 @@ public sealed class KyberwareApiKeyAuthenticationHandler
             _cache.InvalidateKey(cached.KeyId);
         }
 
+        bool isChecked = false;
         ApiKeyCandidate? candidate = await _cache.CheckOnceAsync(
             Scheme.Name,
             presented,
-            cancellationToken => CheckAsync(presented, prefix, cancellationToken),
+            async cancellationToken =>
+            {
+                ApiKeyCandidate? verified = await CheckAsync(presented, prefix, cancellationToken);
+                isChecked = verified is not null;
+
+                return verified;
+            },
             Context.RequestAborted);
 
-        return candidate is null ? AuthenticateResult.Fail(Refused) : Success(candidate, prefix);
+        if (candidate is null)
+        {
+            return AuthenticateResult.Fail(Refused);
+        }
+
+        if (isChecked)
+        {
+            // Not a part of the check: a database that permits no write must not cost each request an attempt. Other
+            // requests can use this check too, so the note does not depend on the client of this request.
+            await _store.TouchApiKeyAsync(candidate.KeyId, _timeProvider.GetUtcNow(), CancellationToken.None);
+        }
+
+        return Success(candidate, prefix);
     }
 
     /// <summary>Checks a key that is not in the cache.</summary>
@@ -149,9 +168,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
             return null;
         }
 
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-
-        if (candidate.ExpiresAt is DateTimeOffset expiry && expiry <= now)
+        if (candidate.ExpiresAt is DateTimeOffset expiry && expiry <= _timeProvider.GetUtcNow())
         {
             if (Logger.IsEnabled(LogLevel.Information))
             {
@@ -181,8 +198,6 @@ public sealed class KyberwareApiKeyAuthenticationHandler
 
             return null;
         }
-
-        await _store.TouchApiKeyAsync(candidate.KeyId, now, cancellationToken);
 
         return candidate;
     }

@@ -99,6 +99,17 @@ public sealed class KeyCheckTests(KyberwareInfrastructureFixture infrastructure)
         Assert.Equal(SuccessOf(kind), await installation.StatusAsync(kind, installation.KeyOf(kind), Ct));
     }
 
+    /// <summary>The time of the last use is only a note. When the database permits no write, the key needs no second check.</summary>
+    [RequiresDockerFact]
+    public async Task AKeyWhoseLastUseCannotBeStored_StaysInMemory()
+    {
+        Installation installation = await InstallAsync(attempts: 1);
+        _ = await Sql.ExecuteAsync(Database.DataSource, "ALTER TABLE api_keys ADD CHECK (last_used_at IS NULL)", cancellationToken: Ct);
+
+        Assert.NotEqual(HttpStatusCode.OK, await installation.StatusAsync(Api, installation.KeyOf(Api), Ct));
+        Assert.Equal(HttpStatusCode.OK, await installation.StatusAsync(Api, installation.KeyOf(Api), Ct));
+    }
+
     /// <summary>
     /// After a <c>401</c>, an SDK deletes its events, and a person makes a new key. The answer does not tell which key exists. With
     /// single sign-on, a route of the management API has two schemes, and the second one must not change the answer of the first one.
