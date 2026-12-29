@@ -77,3 +77,9 @@ DO UPDATE SET campaign_id      = EXCLUDED.campaign_id,
               conversions      = EXCLUDED.conversions,
               conversion_value = EXCLUDED.conversion_value,
               updated_at       = EXCLUDED.updated_at;
+
+-- An installation can get its match or its platform after an earlier pass. This pass counts it and its conversions under
+-- the new key, and nothing above writes the row of the earlier pass again. The window has no day whose events retention
+-- deleted (PostgresRollupService.OverlapStart), so this deletes no conversion that nobody can count again.
+DELETE FROM install_rollup_hourly
+WHERE bucket >= @from AND bucket < @to AND updated_at < @now;

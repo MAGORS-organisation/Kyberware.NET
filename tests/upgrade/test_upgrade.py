@@ -607,6 +607,15 @@ class RowTests(unittest.TestCase):
         self.assertNotIn("'updated_at'", query)
         self.assertRegex(query, r"SELECT 'country'.*IS DISTINCT FROM n\.\"country\"::text\) d")
 
+    def test_a_row_of_the_last_installs_can_go(self) -> None:
+        """The rollup worker deletes the row without a match when each of its installations has a match now."""
+        lost = r"SELECT '' AS col.* WHERE n\.\"id\" IS NULL( AND \(o\.bucket < now\(\) - interval '3 days'\))? UNION"
+        for name, can_go in (("install_rollup_daily", True), ("attribution_quality_daily", True), ("click_rollup_daily", False)):
+            table = self.table(name, "country")
+            with self.subTest(table=name):
+                found = re.search(lost, self.compare(table, table)[1])
+                self.assertEqual(found is not None and found[1] is not None, can_go)
+
     def test_a_table_of_the_new_release_counts_when_it_has_a_row(self) -> None:
         """The copy has only the tables from before the migration."""
         apps = {**self.table("apps", "tenant"), "key": ["id", "tenant"]}

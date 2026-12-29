@@ -449,6 +449,56 @@ public sealed class ConversionReportsTests(KyberwareInfrastructureFixture infras
         Assert.Equal(["2"], await Sql.StringsAsync(Database.DataSource, "SELECT clicks::text FROM click_rollup_daily", cancellationToken: Ct));
     }
 
+    /// <summary>A person can sign in or open a link long after the first start of the app. The pass before counted no short link.</summary>
+    [RequiresDockerFact]
+    public async Task AnInstallation_CountsOnce_AlsoWhenItsMatchComesAfterAPass()
+    {
+        DateTimeOffset day = new(DateTimeOffset.UtcNow.UtcDateTime.Date.AddDays(-2), TimeSpan.Zero);
+        MovableClock clock = new(day.AddHours(22));
+        KyberwareTestHost<KyberwareControlOptions> control =
+            StartControl(replaceServices: services => services.AddSingleton<TimeProvider>(clock));
+        using HttpClient client = control.CreateDirectClient();
+        Shop shop = await SeedShopAsync(control, "installs-late-match");
+        IRollupService rollups = control.Services.GetRequiredService<IRollupService>();
+        Assert.False(await ResolveAsync(client, shop, "late", new Click("unknown", clock.Now)));
+
+        clock.Now = day.AddDays(1).AddMinutes(15);
+        _ = await rollups.RunAsync(Ct);
+        await SendAsync(client, shop, "late", $$"""{"type": "link_open", "url": "https://{{shop.Host}}/sale"}""");
+        clock.Now = day.AddDays(1).AddMinutes(20);
+        _ = await rollups.RunAsync(Ct);
+
+        Assert.Equal("clicks 0, installs 1, conversions 0", await NumbersAsync(client, shop, Period(day, day.AddDays(1))));
+        Assert.Equal(
+            ["direct_open 1"],
+            await Sql.StringsAsync(Database.DataSource, "SELECT match_type || ' ' || matches FROM attribution_quality_daily", cancellationToken: Ct));
+    }
+
+    /// <summary>A conversion has the platform of its installation, and a later request can be the first one that names it.</summary>
+    [RequiresDockerFact]
+    public async Task AConversion_CountsOnce_AlsoWhenItsPlatformIsKnownOnlyAfterAPass()
+    {
+        DateTimeOffset day = new(DateTimeOffset.UtcNow.UtcDateTime.Date.AddDays(-2), TimeSpan.Zero);
+        MovableClock clock = new(day.AddHours(22));
+        KyberwareTestHost<KyberwareControlOptions> control =
+            StartControl(replaceServices: services => services.AddSingleton<TimeProvider>(clock));
+        using HttpClient client = control.CreateDirectClient();
+        Shop shop = await SeedShopAsync(control, "conversions-platform");
+        IRollupService rollups = control.Services.GetRequiredService<IRollupService>();
+
+        // The conversion is older than the installation, so its hour has no install.
+        await SendAsync(client, shop with { Platform = "unknown" }, "buyer", Conversion(5m, "EUR", day.AddHours(20.5)));
+        clock.Now = day.AddHours(23.25);
+        _ = await rollups.RunAsync(Ct);
+        Assert.False(await ResolveAsync(client, shop, "buyer", new Click("unknown", clock.Now)));
+        clock.Now = day.AddDays(1).AddMinutes(15);
+        _ = await rollups.RunAsync(Ct);
+
+        Assert.Equal("clicks 0, installs 1, conversions 1", await NumbersAsync(client, shop, Period(day, day.AddDays(1))));
+        Assert.Equal(
+            "clicks 0, installs 1, conversions 1", await NumbersAsync(client, shop, Period(day, day.AddDays(1)) + "&platform=android"));
+    }
+
     [RequiresDockerFact]
     public async Task TheFiles_HaveTheAmountsOfTheReport()
     {
