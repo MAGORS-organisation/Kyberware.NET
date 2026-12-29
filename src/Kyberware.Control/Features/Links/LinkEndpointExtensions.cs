@@ -86,6 +86,8 @@ public static class LinkEndpointExtensions
                 + "An import with more rows or with a larger body ends at the limit. The last line of the answer then has the error "
                 + "`payload-too-large` and no `ref`. The short links of the rows before it exist, and you can send the other rows in "
                 + "a new import. If the `Content-Length` is above the limit, the answer is `413`, and no short link exists.\n\n"
+                + "Through a proxy, send a `Content-Length` or use HTTP/2. Without them, some proxies, for example Caddy, end a large "
+                + "import soon after the first line of the answer.\n\n"
                 + "A repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first "
                 + "import, as `application/json`. The control plane does not compare the rows, so use a new key for each import.")
             // The handler itself reserves the key, because the filter would keep the whole body in memory.
