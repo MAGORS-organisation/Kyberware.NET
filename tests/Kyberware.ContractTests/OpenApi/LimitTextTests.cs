@@ -152,11 +152,13 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
             StringComparison.Ordinal);
 
         Dictionary<string, JsonObject> operations = OpenApiComparison.Operations(api.Document);
+
+        // The limits of the SDK routes are settings.
         string[] own =
         [
             .. from operation in operations
                let limit = OwnLimit().Match((string?)operation.Value["description"] ?? string.Empty)
-               where limit.Success
+               where limit.Success && !operation.Key.Contains(" /v1/", StringComparison.Ordinal)
                select $"{operation.Key}: {limit.Groups[1].Value}",
         ];
         Assert.Equal(

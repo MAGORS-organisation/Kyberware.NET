@@ -16,8 +16,7 @@ public static class AppEndpointExtensions
     private static readonly string AppsOfADomain = string.Create(
         CultureInfo.InvariantCulture,
         $"A domain can have at most {AppRepository.MaxAppsPerDomain} applications. If a domain of `domain_ids` already has them, the "
-        + $"answer is `409` with the type `quota-exceeded`, and nothing changes. Apple accepts an `apple-app-site-association` file "
-        + $"of at most 128 KB, and with about 30 iOS applications the file of a domain reaches this size.");
+        + $"answer is `409` with the type `quota-exceeded`, and nothing changes.");
 
     /// <summary>Maps <c>/api/v1/apps</c> and everything beneath it.</summary>
     /// <param name="app">The endpoint route builder.</param>
