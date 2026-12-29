@@ -690,6 +690,11 @@ migrate:
 # exemption for /.well-known. Verify after every change:
 #   curl -sI http://<host>/.well-known/apple-app-site-association  | head -1   → 200
 #   curl -sI https://<host>/.well-known/apple-app-site-association | head -1   → 200
+#
+# A bulk import can have 64 MiB, and ingress-nginx refuses a body of more than 1 MiB by default. With the controller
+# nginx, the chart thus also renders `<release>-bulk-import`, and with controlHost `<release>-control-bulk-import`.
+# They permit 64 MiB, and they have only the path /api/v1/links/bulk. To use a size of your own on each path, set
+# nginx.ingress.kubernetes.io/proxy-body-size in annotations or in mainAnnotations.
 
 ingress:
   enabled: true
@@ -703,9 +708,7 @@ ingress:
   host: go.example.com
   # Applied to every Ingress the chart renders.
   annotations: {}
-  # Applied to the main Ingress and to the one of controlHost (e.g. a Traefik redirect middleware, rate limits).
-  # With the controller nginx, the chart adds nginx.ingress.kubernetes.io/proxy-body-size: 64m to an Ingress that sends
-  # requests to the control plane, because a bulk import can have 64 MiB. A value of your own has priority.
+  # Applied to each Ingress but the ones for /.well-known (e.g. a Traefik redirect middleware, rate limits).
   mainAnnotations: {}
   # Applied to the well-known Ingress only — must never contain a redirect or rewrite.
   wellKnownAnnotations: {}
@@ -731,8 +734,8 @@ ingress:
   # controlPaths) off the link host entirely (then set controlHost, or reach the control Service
   # another way). jwks.json stays on `host`.
   exposeControlOnHost: true
-  # Optional separate host for the control plane (control.example.com). Rendered as a third
-  # Ingress that sends everything on that host to control, with the same TLS handling.
+  # Optional separate host for the control plane (control.example.com). Rendered as an Ingress
+  # of its own that sends everything on that host to control, with the same TLS handling.
   controlHost: ""
 
 
