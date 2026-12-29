@@ -21,7 +21,7 @@ internal static class AppOperations
 {
     /// <summary>The note after fingerprints were registered or changed.</summary>
     public const string FingerprintNote =
-        "The fingerprint must belong to the app signing key from Play Console (Test and release, App integrity), not to your upload key.";
+        "The fingerprint must belong to the app signing key from Play Console (Protected with Play, Play app signing), not to your upload key.";
 
     /// <summary>Registers an app: <c>POST /api/v1/apps</c> with a fresh idempotency key.</summary>
     /// <param name="api">The API client.</param>

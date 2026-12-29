@@ -14,7 +14,7 @@ public sealed class SetupAppStepTests
     private const string AndroidRegistered = "✓ App registered: Android · com.example.shop, paired with go.example.com.";
 
     private const string FingerprintNote =
-        "· The fingerprint must belong to the app signing key from Play Console (Test and release, App integrity), not to your"
+        "· The fingerprint must belong to the app signing key from Play Console (Protected with Play, Play app signing), not to your"
         + " upload key.";
 
     private const string PairAndroidQuestion =

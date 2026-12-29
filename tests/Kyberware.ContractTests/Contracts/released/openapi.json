@@ -1564,7 +1564,7 @@
           "Domains"
         ],
         "summary": "Checks the DNS name, the certificate, and the association files of a domain.",
-        "description": "A redirect of an association file is an error, because iOS and Android do not follow it. A device can keep an old association file for up to seven days, so a correction can need this time: `propagation_notice` says it too.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `domains:write`.",
+        "description": "A redirect of an association file is an error, because iOS and Android do not follow it. A device can keep an old association file for up to seven days, so a correction can need this time. A device with Android 14 or older reads the new file only when the user installs or updates the app. `propagation_notice` says it too.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `domains:write`.",
         "operationId": "VerifyDomain",
         "parameters": [
           {
@@ -6807,7 +6807,7 @@
           },
           "propagation_notice": {
             "type": "string",
-            "description": "A reminder for a person: a device can keep an old association file for up to seven days."
+            "description": "A reminder for a person: how long a device can keep an old association file."
           }
         },
         "description": "The result of the checks of a domain."

@@ -344,7 +344,7 @@ As an alternative to this procedure and the next one, run `kyberware setup`. It 
    - Run `kyberware links test <link> --preset iphone-safari`, or use the preset `android-chrome`. The result must be the interstitial.
    - Open `https://<your-domain>/.well-known/apple-app-site-association` (iOS) or `https://<your-domain>/.well-known/assetlinks.json` (Android). The response must be HTTP `200` with the content type `application/json`.
 
-> **NOTICE — Old Association Files:** After a change of an app or a domain, a device can keep the old association file for up to 7 days.
+> **NOTICE — Old Association Files:** After a change of an app or a domain, a device can keep the old association file for up to 7 days. A device with Android 14 or older reads the new file only when the user installs or updates the app.
 
 **Next steps:**
 
@@ -1302,7 +1302,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 - **Helm Without Valkey:** Each pod protects the consent form (`POST /_dl/consent`) against a repeated token only for itself. A change does not reach the caches of the other pods.
 - **ClickHouse Provider:** The provider is experimental and only reads. Kyberware writes all events to PostgreSQL, and you operate the replication to ClickHouse yourself.
 - **Key Rotation:** The control plane replaces only the webhook signing key. The key of the consent token on the edge nodes changes only when you change `KYBERWARE_EDGE_SECRET`. No command replaces a key immediately ([Webhook Signing Keys](#webhook-signing-keys)).
-- **Deferred Deep Links Without an Interstitial:** A deferred deep link needs an `app_or_store` rule without `interstitial: never`. A `store_only` rule always goes to the store, without the consent form and without a claim code. An `app_or_store` rule with `interstitial: never` does the same, except in an in-app browser.
+- **Deferred Deep Links Without an Interstitial:** A deferred deep link needs an `app_or_store` rule without `interstitial: never`. A `store_only` rule always goes to the store, without the consent form and without a claim code. An `app_or_store` rule with `interstitial: never` does the same, except in an in-app browser. On Android, these rules also work when the address of the short link already has the consent of the user (`dl_consent=all`).
 - **Firebase Dynamic Links Import:** The import does not use all values of a link, and you must correct some links yourself. [docs/cli.md](docs/cli.md#limits-of-the-import) has the limits.
 - **Languages of the Pages:** No setting adds a language, changes a text, or gives a short link a fixed language. The words that Kyberware adds to an Open Graph preview or a QR code are only in English, and so are the JSON errors. An Open Graph preview shows your title and your description without a change.
 - **Web SDK Without Attribution Consent:** When a visitor gives only the analytics consent, the statistics count each page load with events as one install. The [guide of the Web SDK](sdk/web/README.md#what-the-sdk-stores-and-sends) has the reason.

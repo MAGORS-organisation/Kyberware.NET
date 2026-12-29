@@ -3107,6 +3107,10 @@
       "maximum": 1000,
       "default": 5
     },
+    "kyberware-control Kyberware:Abuse:UrlHausAuthKey": {
+      "type": "string",
+      "default": ""
+    },
     "kyberware-control Kyberware:Abuse:UrlHausEnabled": {
       "type": "boolean",
       "default": false
@@ -3339,6 +3343,12 @@
     },
     "kyberware-control Kyberware:Identity:Oidc:ClientId": {
       "type": "string",
+      "default": ""
+    },
+    "kyberware-control Kyberware:Identity:Oidc:DefaultTenant": {
+      "type": "string",
+      "minLength": 0,
+      "maxLength": 128,
       "default": ""
     },
     "kyberware-control Kyberware:Identity:Oidc:RequireHttpsMetadata": {

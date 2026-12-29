@@ -189,5 +189,5 @@ if ($Build -or $Up) {
     Write-Host "To start the local stack now, run:" -ForegroundColor White
     Write-Host "  cd deploy; docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build" -ForegroundColor Cyan
     Write-Host "or with this script:" -ForegroundColor White
-    Write-Host "  .\setup-dev.ps1 -Build" -ForegroundColor Cyan
+    Write-Host "  powershell -ExecutionPolicy Bypass -File .\setup-dev.ps1 -Build" -ForegroundColor Cyan
 }

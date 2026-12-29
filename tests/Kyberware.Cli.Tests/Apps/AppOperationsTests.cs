@@ -245,7 +245,7 @@ public sealed class AppOperationsTests
 
         Assert.Equal(
             [
-                "· The fingerprint must belong to the app signing key from Play Console (Test and release, App integrity), not to your"
+                "· The fingerprint must belong to the app signing key from Play Console (Protected with Play, Play app signing), not to your"
                     + " upload key.",
             ],
             capture.StdoutLines);

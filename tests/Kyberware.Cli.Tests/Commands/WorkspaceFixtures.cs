@@ -102,8 +102,8 @@ internal static class WorkspaceFixtures
 
     /// <summary>The server's propagation notice after a verification run (its default of 7 days).</summary>
     public const string PropagationNotice =
-        "Association file changes reach devices only as their cached copy expires, which takes up to 7 days on both platforms."
-        + " A device that already visited this host may keep the old file until then.";
+        "A device can keep the old association file for up to 7 days. A device with Android 14 or older reads the new file only"
+        + " when the user installs or updates the app.";
 
     /// <summary>The server's warning for an Android app without any fingerprint.</summary>
     public const string NoFingerprintWarning =
@@ -114,8 +114,8 @@ internal static class WorkspaceFixtures
     public const string UploadKeyWarning =
         "The registered fingerprint does not match any fingerprint you have declared as coming from Play App Signing. If this is"
         + " the upload certificate from your local keystore, app links will verify in a debug build and silently fail for every"
-        + " install from the Play Store. Copy the SHA-256 from Play Console under Setup, App signing, App signing key"
-        + " certificate, and record it as a Play signing fingerprint.";
+        + " install from the Play Store. Copy the SHA-256 from Play Console under Protected with Play, Play app"
+        + " signing, App signing key, and record it as a Play signing fingerprint.";
 
     public const string SdkKeyId = "0193a7c2-0000-7000-8000-00000000e001";
 

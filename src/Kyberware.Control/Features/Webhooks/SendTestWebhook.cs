@@ -23,8 +23,8 @@ namespace Kyberware.Control.Features.Webhooks;
 /// <para>
 /// It is synchronous and deliberately does not go through the outbox. A queued test would be
 /// answered 202 and the result would land in a log the customer has not built yet, which is the
-/// same dead end the test is meant to remove. The delivery is still recorded against the
-/// subscription, so it shows up in the delivery listing next to the real ones.
+/// same dead end the test is meant to remove. Nothing stores a test delivery, so the list of the
+/// deliveries does not have it.
 /// </para>
 /// <para>
 /// The payload is a genuine envelope of type <see cref="WebhookEventTypes.Test"/>, so a receiver

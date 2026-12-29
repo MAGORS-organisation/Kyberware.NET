@@ -1101,7 +1101,7 @@ kyberware apps sdk-keys create ios:com.example.shop
 ```
 
 - **Fingerprint:** use the SHA-256 fingerprint of the app signing key, and not of the upload key. In Play Console, it is
-  in Test and release › App integrity.
+  in Protected with Play › Play app signing.
 - **Domain:** without `--domain`, `apps add` pairs the app with the default domain. For this, a key with scopes also
   needs `domains:read`.
 
@@ -1115,7 +1115,7 @@ A webhook sends the events of your workspace to your own HTTPS endpoint.
 | `kyberware webhooks add <url> --event <event>` | Adds a webhook for one or more events. It shows the signing secret only one time. |
 | `kyberware webhooks test <webhook>` | Sends a signed test event now, and shows the answer of the endpoint. If the endpoint does not accept it, the exit code is 5. |
 | `kyberware webhooks remove <webhook>` | Switches a webhook off. You cannot switch it on again. It asks you to type the host. |
-| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000. `--status <status>` selects from these deliveries, and `--payload` shows their bodies. |
+| `kyberware webhooks deliveries list` | Shows the newest 100 deliveries. `--limit <n>` reads up to 10,000. `--status <status>` and `--webhook <webhook>` select from these deliveries. `--payload` shows their bodies, and `--all` also shows the deliveries of removed webhooks. |
 | `kyberware webhooks deliveries replay <delivery>` | Sends a failed delivery again. A short ID finds only the newest 1,000 deliveries. |
 | `kyberware webhooks deliveries replay-dead` | Sends the deliveries with the status `given-up` again, at most 10,000. `--limit <n>` sets a smaller number. |
 
@@ -1131,7 +1131,7 @@ kyberware webhooks deliveries replay-dead --limit 100
 - **Events:** `attribution.created`, `link.created`, `link.updated`, `link.quarantined`, `link.released`,
   `domain.verification_failed`, and `webhook.test`. Only `kyberware webhooks test <webhook>` sends `webhook.test`.
 - **`link.created` and `link.updated`:** they have `link_id`, `domain_id`, `slug`, and `version`. The server sends them
-  when you create, import, change, or archive a short link.
+  when you create, import, change, or archive a short link. The deletion of a short link sends no event.
 - **Status of a delivery:** `waiting`, `retrying`, `given-up`, or `delivered`. The value `failed` selects `retrying` and
   `given-up`.
 - **Signature:** `webhooks add` also names the key that signs `v2` now. The server replaces this key regularly. Thus

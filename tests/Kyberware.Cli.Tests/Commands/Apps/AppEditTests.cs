@@ -7,7 +7,7 @@ namespace Kyberware.Cli.Tests.Commands.Apps;
 public sealed class AppEditTests
 {
     private const string FingerprintNote =
-        "· The fingerprint must belong to the app signing key from Play Console (Test and release, App integrity), not to your upload key.";
+        "· The fingerprint must belong to the app signing key from Play Console (Protected with Play, Play app signing), not to your upload key.";
 
     private const string UnknownDomainId = "0193a7c2-0000-7000-8000-00000000d0ff";
 

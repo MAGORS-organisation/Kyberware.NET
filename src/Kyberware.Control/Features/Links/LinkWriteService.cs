@@ -966,7 +966,7 @@ public sealed class LinkWriteService
         {
             return (null, LinkWriteOutcome.Failure(
                 LinkWriteError.SlugInvalid,
-                "The slug contains characters that are not allowed. Use letters, digits and hyphens."));
+                "The slug contains characters that are not allowed. Use letters, digits, hyphens, and underscores."));
         }
 
         if (SlugPolicy.IsReserved(slug))
@@ -1160,7 +1160,7 @@ public sealed class LinkWriteService
     private const string ProgramLimitExceeded = "54000";
 
     private const string TooLargeDetail =
-        "The link's resolve-time fields (target URL, expired URL, title, UTM set, routing rules, "
+        "The link's resolve-time fields (target URL, deep link path, expired URL, title, UTM set, routing rules, "
         + "Open Graph metadata) are together too large for the resolve index. Shorten them; the "
         + "limit is roughly 2.7 kB after compression.";
 }

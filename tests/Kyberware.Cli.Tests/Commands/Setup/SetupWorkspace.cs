@@ -77,7 +77,7 @@ internal sealed class SetupWorkspace : IDisposable
 
     /// <summary>The optional fingerprint question of an Android app.</summary>
     public const string FingerprintQuestion =
-        "SHA-256 fingerprint of the app signing key, from Play Console under Test and release, App integrity (Enter to skip):";
+        "SHA-256 fingerprint of the app signing key, from Play Console under Protected with Play, Play app signing (Enter to skip):";
 
     /// <summary>The question after an app was registered.</summary>
     public const string AnotherAppQuestion = "Add another app, for example for the other platform?";

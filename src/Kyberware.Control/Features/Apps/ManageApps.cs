@@ -446,8 +446,8 @@ public static class ManageApps
                     + "coming from Play App Signing. If this is the upload certificate from your "
                     + "local keystore, app links will verify in a debug build and silently fail for "
                     + "every install from the Play Store. Copy the SHA-256 from Play Console under "
-                    + "Setup, App signing, App signing key certificate, and record it as a Play "
-                    + "signing fingerprint.");
+                    + "Protected with Play, Play app signing, App signing key, and record it as a "
+                    + "Play signing fingerprint.");
 
                 break;
             }

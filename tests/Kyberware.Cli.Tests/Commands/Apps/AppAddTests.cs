@@ -12,7 +12,7 @@ public sealed class AppAddTests
     private const string Next = "· Next: `kyberware domains verify go.example.com` checks the app association file.";
 
     private const string FingerprintNote =
-        "· The fingerprint must belong to the app signing key from Play Console (Test and release, App integrity), not to your upload key.";
+        "· The fingerprint must belong to the app signing key from Play Console (Protected with Play, Play app signing), not to your upload key.";
 
     public static TheoryData<string[], string> UsageErrors => new()
     {

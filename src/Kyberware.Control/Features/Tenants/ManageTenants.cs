@@ -225,7 +225,7 @@ public static class ManageTenants
         {
             errors["slug"] =
             [
-                "A tenant slug is at least three characters of letters, digits and hyphens.",
+                "A tenant slug is at least three characters long, with letters, digits, hyphens, and underscores.",
             ];
         }
 

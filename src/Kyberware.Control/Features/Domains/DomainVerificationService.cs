@@ -192,8 +192,9 @@ public sealed class DomainVerificationService
     /// It is returned on success as well as on failure, and that is deliberate. The failure mode this
     /// prevents is an operator who fixes an association file, sees a green tick, tests on a device
     /// that still holds the old file, concludes the fix did not work and reverts it. Apple's CDN and
-    /// Android's verifier both cache for up to a week; nothing the control plane does shortens that,
-    /// so the only honest thing to do is say so every time.
+    /// Android 15 or later need up to a week, and Android 14 or older does not look for a new file at all between two
+    /// updates of the application. Nothing the control plane does shortens that, so the only honest thing to do is say
+    /// so every time.
     /// </remarks>
     private string PropagationNotice()
     {
@@ -201,9 +202,8 @@ public sealed class DomainVerificationService
 
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"Association file changes reach devices only as their cached copy expires, which takes "
-            + $"up to {days} days on both platforms. A device that already visited this host may keep "
-            + $"the old file until then.");
+            $"A device can keep the old association file for up to {days} days. A device with Android 14 or older "
+            + $"reads the new file only when the user installs or updates the app.");
     }
 
     /// <summary>Resolves the host.</summary>

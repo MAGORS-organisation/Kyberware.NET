@@ -58,8 +58,8 @@ public static class KyberwareScopes
     /// The only scope an SDK key ever carries: report events and resolve a deferred link.
     /// </summary>
     /// <remarks>
-    /// It appears in no other policy. A credential holding it and nothing else can reach
-    /// <c>/v1/resolve</c> and <c>/v1/events</c>, and that is the whole of its reach.
+    /// It appears in no other policy. A credential holding it and nothing else can reach <c>/v1/resolve</c>,
+    /// <c>/v1/resolve-link</c>, <c>/v1/events</c>, and <c>/v1/login-hints</c>, and that is the whole of its reach.
     /// </remarks>
     public const string SdkIngest = "sdk:ingest";
 

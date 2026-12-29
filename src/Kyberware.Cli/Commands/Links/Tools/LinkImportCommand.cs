@@ -756,7 +756,7 @@ internal sealed class LinkImportCommand
         {
             if (!SlugPolicy.TryNormalize(request.Slug, out string slug))
             {
-                return "The slug contains characters that are not allowed. Use letters, digits and hyphens.";
+                return "The slug contains characters that are not allowed. Use letters, digits, hyphens, and underscores.";
             }
 
             if (SlugPolicy.IsReserved(slug))

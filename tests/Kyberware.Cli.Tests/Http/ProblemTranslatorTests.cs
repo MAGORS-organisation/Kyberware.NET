@@ -385,7 +385,7 @@ public sealed class ProblemTranslatorTests
             Type = ProblemCodes.LinkTooLarge,
             Status = 422,
             Title = "The link is too large for the resolve index.",
-            Detail = "The link's resolve-time fields (target URL, expired URL, title, UTM set, routing rules, "
+            Detail = "The link's resolve-time fields (target URL, deep link path, expired URL, title, UTM set, routing rules, "
                 + "Open Graph metadata) are together too large for the resolve index. Shorten them; the "
                 + "limit is roughly 2.7 kB after compression.",
         };

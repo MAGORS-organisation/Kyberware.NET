@@ -45,7 +45,7 @@ security configuration, as the [sample app](sample) has it for debug builds.
 ### Prepare Kyberware
 
 1. Find the SHA-256 fingerprint of the certificate that signs your app. With Play App Signing, use the app signing key
-   (Play Console › Test and release › App integrity). Do not use the upload key.
+   (Play Console › Protected with Play › Play app signing). Do not use the upload key.
 2. Register the app: `kyberware apps add android <package> --fingerprint <sha256> --domain <host>`. `<host>` is your
    custom domain. For builds from your computer, repeat `--fingerprint` with the fingerprint of their certificate.
 3. Create an SDK key: `kyberware apps sdk-keys create android:<package>`. Kyberware shows the key only one time.

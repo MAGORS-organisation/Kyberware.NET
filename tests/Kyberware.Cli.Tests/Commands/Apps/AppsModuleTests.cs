@@ -48,7 +48,7 @@ public sealed class AppsModuleTests
             Find(cli, "apps", "get").Arguments.Single().Description);
         Assert.Equal("The SDK key: its prefix or id.", Find(cli, "apps", "sdk-keys", "revoke").Arguments[1].Description);
         Assert.Equal(
-            "SHA-256 of the app signing key certificate, from Play Console under Test and release, App integrity; not your upload key.",
+            "SHA-256 of the app signing key certificate, from Play Console under Protected with Play, Play app signing; not your upload key.",
             add.Options.Single(option => option.Name == "--fingerprint").Description);
         Assert.Equal(
             "The fingerprints Play App Signing shows for this app. The server warns when a registered fingerprint is not among them.",
