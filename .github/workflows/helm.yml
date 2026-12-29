@@ -277,6 +277,41 @@ jobs:
             fi
           done
 
+      - name: The Ingress lets a bulk import pass
+        # ingress-nginx refuses a body above 1 MiB by default, and an import can have 64 MiB. A value of the operator has priority.
+        # An Ingress without a path to the control plane keeps the default: each visitor can send a body there.
+        run: |
+          set -euo pipefail
+          size=nginx.ingress.kubernetes.io/proxy-body-size
+          printf 'ingress:\n  annotations: {%s: 8m}\n' "$size" > own-annotations.yaml
+          printf 'ingress:\n  mainAnnotations: {%s: 8m}\n' "$size" > own-main-annotations.yaml
+          printf 'commonAnnotations: {%s: 8m}\n' "$size" > own-common-annotations.yaml
+          check() {
+            local expected="$1" found; shift
+            found="$(helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+              --set ingress.host="$RENDER_HOST" --set ingress.controlHost="control.$RENDER_HOST" \
+              --set secrets.masterSecret="$RENDER_MASTER_SECRET" \
+              --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
+              --set externalPostgres.connectionString='Host=pg-primary.db;Database=kyberware;Username=kyberware;Password=render-only' "$@" |
+              awk '
+                BEGIN { RS = "\n---" }
+                /\nkind: Ingress\n/ {
+                  match($0, /\n  name: kyberware[a-z-]*/); name = substr($0, RSTART + 9, RLENGTH - 9)
+                  size = "default"
+                  if (match($0, /proxy-body-size: [^\n]+/)) size = substr($0, RSTART + 17, RLENGTH - 17)
+                  print name "=" size
+                }' | LC_ALL=C sort | paste -sd' ' -)"
+            [ "$found" = "$expected" ] || { echo "::error::$*: the sizes are \"$found\", expected \"$expected\""; exit 1; }
+          }
+          check "kyberware-control=64m kyberware-well-known=default kyberware=64m"
+          check "kyberware-control=64m kyberware-well-known=default kyberware=default" --set ingress.exposeControlOnHost=false
+          check "kyberware-control=8m kyberware-well-known=8m kyberware=8m" -f own-annotations.yaml
+          check "kyberware-control=8m kyberware-well-known=default kyberware=8m" -f own-main-annotations.yaml
+          check "kyberware-control=8m kyberware-well-known=8m kyberware=8m" -f own-common-annotations.yaml
+          check "kyberware-control=default kyberware-well-known-http=default kyberware-well-known=default kyberware=default" \
+            --set ingress.controller=traefik
+          check "kyberware-control=default kyberware-well-known=default kyberware=default" --set ingress.controller=none
+
       - name: Render the ServiceMonitor profile
         # The Ingress forwards /metrics, so it must never be anonymous: without a scrape token the
         # chart refuses to render, and with one the ServiceMonitor sends it and both pods require it.

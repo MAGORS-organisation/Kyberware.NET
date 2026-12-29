@@ -66,6 +66,15 @@ Verify after every change (both must print a 200, never a 301/302/307/308):
 {{- $main = mergeOverwrite (dict) . $main }}
 {{- $controlHostAnnotations = mergeOverwrite (dict) . $controlHostAnnotations }}
 {{- end }}
+{{- /* A bulk import can have 64 MiB, and ingress-nginx refuses a body above 1 MiB by default. A value of the operator has
+        priority. An Ingress without a path to the control plane keeps the default: each visitor can send a body there. */}}
+{{- if eq $controller "nginx" }}
+{{- range (.Values.ingress.exposeControlOnHost | ternary (list $main $controlHostAnnotations) (list $controlHostAnnotations)) }}
+{{- if not (hasKey . "nginx.ingress.kubernetes.io/proxy-body-size") }}
+{{- $_ := set . "nginx.ingress.kubernetes.io/proxy-body-size" "64m" }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- /* ---- 1. the association files: never redirected ------------------------------------- */}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress

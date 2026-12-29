@@ -699,7 +699,9 @@ ingress:
   host: go.example.com
   # Applied to every Ingress the chart renders.
   annotations: {}
-  # Applied to the main Ingress only (e.g. a Traefik redirect middleware, rate limits).
+  # Applied to the main Ingress and to the one of controlHost (e.g. a Traefik redirect middleware, rate limits).
+  # With the controller nginx, the chart adds nginx.ingress.kubernetes.io/proxy-body-size: 64m to an Ingress that sends
+  # requests to the control plane, because a bulk import can have 64 MiB. A value of your own has priority.
   mainAnnotations: {}
   # Applied to the well-known Ingress only — must never contain a redirect or rewrite.
   wellKnownAnnotations: {}
