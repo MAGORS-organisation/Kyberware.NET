@@ -19,7 +19,8 @@ internal static class AppTestData
     public const string WhoamiHint = "  `kyberware whoami` shows the key in use.";
 
     private const string DomainFullDetail =
-        "The domain go.example.com already has 100 applications. Remove the domain from one of them, or use a different domain.";
+        "The domain go.example.com already has 100 applications, and a domain can have at most 100. Remove the domain from other "
+        + "applications, or use a different domain.";
 
     /// <summary>What standard error has after <see cref="DomainFull"/>.</summary>
     public static readonly string[] DomainFullError =

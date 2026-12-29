@@ -428,9 +428,10 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
             Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
             using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
             Assert.Equal(ProblemCodes.QuotaExceeded, problem.RootElement.GetProperty("type").GetString());
-            string detail = problem.RootElement.GetProperty("detail").GetString()!;
-            Assert.Contains(host, detail, StringComparison.Ordinal);
-            Assert.Contains("100 applications", detail, StringComparison.Ordinal);
+            Assert.StartsWith(
+                $"The domain {host} already has 100 applications, and a domain can have at most 100.",
+                problem.RootElement.GetProperty("detail").GetString(),
+                StringComparison.Ordinal);
         }
 
         Assert.Equal(
@@ -463,26 +464,27 @@ public sealed class AppsHttpTests(KyberwareInfrastructureFixture infrastructure)
         using HttpClient client = fixture.Host.CreateDirectClient();
 
         // A change of another member, the same list again, a further domain, and the end of the pairing.
-        Assert.Equal(HttpStatusCode.OK, await ChangeAsync("""{"store_id": "id1"}"""));
-        Assert.Equal(HttpStatusCode.OK, await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}"""));
-        Assert.Equal(HttpStatusCode.OK, await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}", "{{other}}"]}"""));
-        Assert.Equal(HttpStatusCode.OK, await ChangeAsync("""{"domain_ids": []}"""));
+        Assert.StartsWith("OK ", await ChangeAsync("""{"store_id": "id1"}"""), StringComparison.Ordinal);
+        Assert.StartsWith("OK ", await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}"""), StringComparison.Ordinal);
+        Assert.StartsWith("OK ", await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}", "{{other}}"]}"""), StringComparison.Ordinal);
+        Assert.StartsWith("OK ", await ChangeAsync("""{"domain_ids": []}"""), StringComparison.Ordinal);
 
-        // 101 applications have the domain now, then 100, and then 99.
-        for (int i = 1; i <= 2; i++)
+        foreach ((int number, Guid id) in ((int, Guid)[])[(101, ids[1]), (100, ids[2])])
         {
-            Assert.Equal(HttpStatusCode.Conflict, await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}"""));
-            using HttpResponseMessage deleted = await fixture.Key.DeleteAsync(client, "/api/v1/apps/" + ids[i].ToString(), Ct);
+            string refusal = await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}""");
+            Assert.StartsWith("Conflict ", refusal, StringComparison.Ordinal);
+            Assert.Contains($"already has {number} applications, and a domain can have at most 100.", refusal, StringComparison.Ordinal);
+            using HttpResponseMessage deleted = await fixture.Key.DeleteAsync(client, "/api/v1/apps/" + id.ToString(), Ct);
             Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         }
 
-        Assert.Equal(HttpStatusCode.OK, await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}"""));
+        Assert.StartsWith("OK ", await ChangeAsync($$"""{"domain_ids": ["{{fixture.DomainId}}"]}"""), StringComparison.Ordinal);
 
-        async Task<HttpStatusCode> ChangeAsync(string body)
+        async Task<string> ChangeAsync(string body)
         {
             using HttpResponseMessage response = await fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + ids[0].ToString(), body, Ct);
 
-            return response.StatusCode;
+            return $"{response.StatusCode} {await response.Content.ReadAsStringAsync(Ct)}";
         }
     }
 

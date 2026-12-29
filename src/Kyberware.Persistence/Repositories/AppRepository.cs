@@ -153,9 +153,9 @@ public sealed class AppRepository
             .Select(t => t.Id)
             .ToListAsync(cancellationToken);
 
-        if (await _db.AppDomains.CountAsync(ad => ad.DomainId == domainId, cancellationToken) >= MaxAppsPerDomain)
+        if (await _db.AppDomains.CountAsync(ad => ad.DomainId == domainId, cancellationToken) is >= MaxAppsPerDomain and int count)
         {
-            throw new DomainFullException(domain.Host);
+            throw new DomainFullException(domain.Host, count);
         }
 
         _db.AppDomains.Add(new AppDomainEntity { AppId = appId, DomainId = domainId });

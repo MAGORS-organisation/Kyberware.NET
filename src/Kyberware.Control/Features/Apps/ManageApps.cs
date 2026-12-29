@@ -378,7 +378,7 @@ public static class ManageApps
         KyberwareProblem.Conflict(
             ProblemCodes.QuotaExceeded,
             "The domain has too many applications.",
-            full.Message + " Remove the domain from one of them, or use a different domain.");
+            full.Message + " Remove the domain from other applications, or use a different domain.");
 
     /// <summary>Describes a write of an application for the audit trail.</summary>
     /// <param name="caller">The authenticated caller.</param>
