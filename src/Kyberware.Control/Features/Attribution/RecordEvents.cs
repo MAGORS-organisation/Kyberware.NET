@@ -373,12 +373,15 @@ public sealed partial class RecordEvents
         };
         byte[] input =
         [
+            .. SHA256.HashData(
+            [
+                .. caller.TenantId.ToByteArray(),
+                .. caller.AppId.ToByteArray(),
+                .. JsonSerializer.SerializeToUtf8Bytes(
+                    new EventBatchDto { InstallId = installId, Events = [content] },
+                    AttributionJsonContext.Default.EventBatchDto),
+            ]),
             0, // How many equal events the batch has before this one.
-            .. caller.TenantId.ToByteArray(),
-            .. caller.AppId.ToByteArray(),
-            .. JsonSerializer.SerializeToUtf8Bytes(
-                new EventBatchDto { InstallId = installId, Events = [content] },
-                AttributionJsonContext.Default.EventBatchDto),
         ];
         byte[] id = Guid.CreateVersion7(occurredAt).ToByteArray(bigEndian: true);
 
@@ -395,7 +398,7 @@ public sealed partial class RecordEvents
                 return result;
             }
 
-            input[0]++;
+            input[^1]++;
         }
     }
 
