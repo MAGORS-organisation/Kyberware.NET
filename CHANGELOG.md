@@ -68,7 +68,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   `/v1/resolve` and `/v1/events` have. Raise the three limits together. See "limits for each caller network"
   in the section Added.
 - **Proxy in front of the control plane:** if your proxy removes answer headers that it does not know, let
-  `Kyberware-Api-Version` pass. The CLI client needs this header.
+  `Kyberware-Api-Version` pass. The CLI client needs this header. If your proxy limits the size of a request, permit 64
+  MiB for the path `/api/v1/links/bulk`. For ingress-nginx, the Helm chart does this (see "large bulk imports" in the
+  section Fixed). If you made an Ingress of your own for this path, remove it before the upgrade, because ingress-nginx
+  refuses a second one for the same host and path.
 - **A PostgreSQL role of your own for the control plane:** do this step only if `kyberware-control` signs in
   to PostgreSQL with a different role than `migrate`. The control plane made the analytics tables, so they
   belong to this role, and the database migration ends with an error that has the words `must be owner of` or
@@ -133,8 +136,36 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   role for the replica too. With the bundled PostgreSQL of the Helm chart, the API does not answer for some
   minutes during this change. Without Valkey, no short link answers either. With Valkey, only the short links
   that are not in its cache do not answer.
-- **Long values that an older release stored:** the new limits do not change them, and the edge nodes still read them. If
-  you do not know all tenants of your installation well, look for such values. Open the database as in
+- **Log of Caddy (Docker Compose):** when a service does not answer, Caddy writes the request into its log: the address
+  of the visitor, the URL with its query string, and the headers, also a key in `X-Api-Key` or `X-Kyberware-Sdk-Key`.
+  The upgrade does not replace your `deploy/Caddyfile`, so correct it yourself. Do these steps in the `deploy`
+  directory:
+  1. Count the lines with a key, because step 4 deletes this log:
+     `docker compose logs caddy | grep -c -E '"X-(Api-Key|Kyberware-Sdk-Key)"'`. Write the number down.
+  2. In `Caddyfile`, add these lines below `admin localhost:2019`. If a site of yours has a `log` with options of its
+     own, it needs the same filter.
+
+     ```text
+       log {
+         format filter {
+           request>remote_ip delete
+           request>client_ip delete
+           request>uri regexp "\?.*" ""
+           request>headers delete
+         }
+       }
+     ```
+
+  3. Check the file: `docker compose run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile`. The output
+     must have the line `Valid configuration`.
+  4. Run `docker compose up -d --no-deps --force-recreate caddy`. The short links do not answer for some seconds.
+  5. If the number of step 1 is not 0, or if you also keep the log in a different system, replace each API key that a
+     client of yours sends in `X-Api-Key`: create a new key, and revoke the old one. The CLI client and the SDKs do not
+     use these two headers. An SDK key is in each copy of your app, so you do not have to replace it.
+- **Long values and full domains of an older release:** the new limits do not change them. The edge nodes still read a
+  long value, and they serve the association files of a domain with more than 100 applications. But some domains with
+  very many applications can together take the memory of an edge node. If you do not know all tenants of your
+  installation well, look for such values and domains. Open the database as in
   [Erase an Old Installation ID](README.md#erase-an-old-installation-id), and run this statement:
 
   ```sql
@@ -144,11 +175,14 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
      OR cardinality(cert_fingerprints) > 100 OR cardinality(play_signing_fingerprints) > 100
   UNION ALL
   SELECT tenant_id, 'domain', host::text FROM domains
-  WHERE EXISTS (SELECT FROM jsonb_each_text(default_og) WHERE length(value) > 2048);
+  WHERE EXISTS (SELECT FROM jsonb_each_text(default_og) WHERE length(value) > 2048)
+  UNION ALL
+  SELECT tenant_id, 'domain with more than 100 apps', host::text FROM domains
+  WHERE (SELECT count(*) FROM app_domains WHERE domain_id = domains.id) > 100;
   ```
 
-  The tenant can send a shorter value in a `PATCH` of the application or of the domain. As the instance operator, you can
-  suspend the tenant.
+  The tenant can send a shorter value in a `PATCH` of the application or of the domain, and it can remove the domain
+  from applications. As the instance operator, you can suspend the tenant.
 - **Statistics that stopped:** if the statistics of your old release stopped, you need no step. "Statistics and lifetime
   of the data" in the section Fixed says how to see this in the log. Every 5 minutes, the control plane does up to six
   of the missing days. Every 6 hours, it deletes a part of the click events and SDK events that are too old. With many
@@ -525,7 +559,15 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   - A new webhook can have 32 KiB, as before. A claim code can have 32 KiB too. Before, it could have 128 KiB
     (`Kyberware:Attribution:MaxRequestBytes`).
   - A bulk import can have 64 MiB (before: 30,000,000 bytes). As before, it has at most 10,000 rows
-    (`Kyberware:Control:BulkMaxRows`) and 262,144 characters for each line.
+    (`Kyberware:Control:BulkMaxRows`) and 262,144 characters for each line. A larger import without a `Content-Length`
+    ends at the limit: the last line of the answer has the error `payload-too-large`, and the short links of the rows
+    before it exist. Before, the answer broke off.
+  - An abuse report (`POST /abuse-reports`) can have 128 KiB (before: 30,000,000 bytes). Its `url` can have 8,500
+    characters, and its `reporter_email` 320. Before, these two texts had no limit.
+- **Management API, applications of a domain:** a domain can have at most 100 applications. A `POST` or a `PATCH` that
+  gives it a further one gets HTTP `409` with the type `quota-exceeded`, and nothing changes. Before, there was no
+  limit. A domain that has more applications keeps them. You can still change and delete them, and remove the domain
+  from them.
 - **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
   SDKs. Before, such a time in a body, and in `from` and `to` of a report, was in the time zone of the control plane.
   The containers have the time zone UTC. So nothing changes in the control plane if you do not set `TZ`. The Web SDK now
@@ -750,6 +792,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     `domains` have `default_og`, and `keys create` has `scopes`.
 - **CLI client (`kyberware`), `apps add` and `apps edit`:** with a domain ID that the workspace does not have, the
   command ends with exit code `3` and changes nothing. Before, it showed only a warning.
+- **CLI client (`kyberware`), apps of a domain:** a domain can have at most 100 apps. For a further app, `apps add` and
+  `apps edit` change nothing, show the message of the server, and end with exit code `5`. Without `--domain`, `apps add`
+  uses the default domain. If this domain is full, name a different one, or use `--no-domain`.
 - **CLI client (`kyberware`), `links templates edit`:** the command sends only the values that you name. Before, it
   sent the full template and could undo a change that somebody else made at the same time. The names of the commands do
   not change.
@@ -812,6 +857,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Readiness of the edge node:** `GET /readyz` shows `database: Degraded` when the edge node can sign in to
   PostgreSQL but cannot read the short links, for example because its role has no rights yet. Before, it showed
   `Healthy`. The status of the answer stays `200`.
+- **Edge node (`kyberware-edge`), size of its own cache (L1):** this cache takes at most a quarter of the memory limit
+  of an edge node. Before, it had no limit. An association file of more than 128 KiB is only in this cache, and not in
+  Valkey. The caches forget after 15 seconds, and not after 15 minutes, that a host has no association file.
 - **Edge node and control plane, log:** the log does not have a line for each SQL statement anymore. With steady
   traffic, these lines filled the log of a container in less than one day. The messages that the manuals name were then
   gone. To get these lines back, set `Logging__LogLevel__Npgsql` to `Information`.
@@ -948,6 +996,13 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   domain at this moment.
 - **Management API, bulk import:** the result of a row that the control plane cannot read had no `ref`, and its text
   had the name of a .NET type. It now has the `ref` of the row, and the text names the member.
+- **Management API, bulk import with too many rows:** the import ends at the maximum number of rows, and the last line
+  of the answer says so. Many clients read the answer only after they have sent the full body. If such a client needed
+  more than 5 seconds for the other rows, it got an error of the connection in place of the answer. Now it gets the
+  answer.
+- **Management API, bulk import through a proxy:** some proxies, for example Caddy, end a large import over HTTP/1.1
+  without a `Content-Length` soon after the first line of the answer. This did not change. The OpenAPI document and
+  `README.md` now say what to do: send a `Content-Length`, or use HTTP/2.
 - **Management API, single-tenant mode:** with `KYBERWARE_SINGLE_TENANT=true` and `KYBERWARE_BOOTSTRAP_ENABLED=false`, the
   only tenant could suspend or delete itself. After that, no key and no sign-in worked. It now gets HTTP `409` with the type
   `write-conflict`, as the OpenAPI document says. The CLI client already refused it.
@@ -1187,6 +1242,11 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   - **Edge node (`kyberware-edge`):** it serves the short links also when it got a request before the job had ended.
     Before, such an edge node answered `503` for each short link until its next start, also after a restart of the
     control plane.
+- **Helm chart, large bulk imports:** ingress-nginx refuses a request of more than 1 MiB by default, and a batch of
+  `kyberware links import` can have 8 MiB. Such an import failed with an HTML page of the Ingress controller. With
+  `ingress.controller: nginx`, the chart now has the Ingress `<release>-bulk-import`, and with `ingress.controlHost`
+  also `<release>-control-bulk-import`. They permit 64 MiB, and only for the path `/api/v1/links/bulk`. If you set
+  `nginx.ingress.kubernetes.io/proxy-body-size` yourself, your value also applies to them.
 - **Control plane (`kyberware-control`), start while PostgreSQL does not answer:**
   - The control plane tries again until PostgreSQL answers. Before, it gave up after about 30 seconds. It then did not
     know the instance operator until the next start, unless `KYBERWARE_INSTANCE_TENANT_ID` names it, and the owners of
@@ -1297,10 +1357,25 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   a `default_og` of a domain with each length. The edge node reads these values for its visits. With 28,000,000 characters,
   it answered HTTP `503` or with a page of 112 MB, and all tenants share its memory. A person with the role `admin` in one
   tenant could do this. Such a value now gets HTTP `400` (see "values that are not valid" in the section Changed).
+- **Edge node (`kyberware-edge`), large association files:** the association files of a domain name all of its
+  applications. Each person can ask for them, and all tenants share the memory of the edge nodes. A person with the role
+  `admin` in one tenant could take this memory in some minutes, for example with 1,002 applications of 200 fingerprints
+  each. With files of 2 MB, one request for each of 20 domains did the same, and so did 400 requests for one file at the
+  same time. The edge node then answered HTTP `503`.
+  - A domain can now have at most 100 applications.
+  - All requests for a file share one copy of it, and the cache of an edge node has a limit.
+  - An edge node builds at most 4 files at the same time, and only for a registered domain.
 - **Control plane (`kyberware-control`), long errors:** an error named each wrong value of a request. For a request of
   0.9 MB, the answer could have 57 MB, and with an `Idempotency-Key` the control plane also stored it. All tenants share its
   memory and its database. A person with the role `editor` in one tenant could do this. Now `errors` has at most 100
   members.
+- **Control plane (`kyberware-control`), abuse reports:** each person can send a report without a key, and its body
+  could have 30,000,000 bytes. Five such requests at the same time took 471 of the 512 MB of the control plane, and all
+  tenants share this memory. Now a report can have 128 KiB (see "size of a request" in the section Changed).
+- **Docker Compose, log of Caddy:** when a service did not answer, or an answer broke off, Caddy wrote the request into
+  its log, with the address of the visitor, the query string, and the headers. `X-Api-Key` and `X-Kyberware-Sdk-Key`
+  were there in plain text. The new `deploy/Caddyfile` removes all of them. An existing installation needs a step for
+  this (see "log of Caddy" in the steps after the upgrade).
 - **Control plane (`kyberware-control`), one tenant could stop a job for all tenants:** a background job ended at its
   first error, and all tenants share these jobs. One tenant could cause this, also without intent.
   - **Webhooks (role `owner`):** when the answer of an endpoint had the character U+0000 in its status line, the control
