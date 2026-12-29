@@ -2,6 +2,8 @@ using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Reflection;
 
+using Kyberware.Domain.Contracts;
+
 using Microsoft.Extensions.Options;
 
 namespace Kyberware.Control.Features.Attribution;
@@ -183,8 +185,11 @@ public sealed class AttributionRateLimitOptions
     [Range(1, 1440)]
     public int ResolveWindowMinutes { get; set; } = 60;
 
-    /// <summary>Bucket size for <c>POST /v1/events</c>: the burst an installation may spend at once.</summary>
-    [Range(1, 100_000)]
+    /// <summary>
+    /// Bucket size for <c>POST /v1/events</c>: the burst an installation may spend at once. The SDKs for Android and iOS
+    /// never send a smaller batch after a refusal, so one full batch must fit.
+    /// </summary>
+    [Range(EventBatchDto.MaxEventsPerBatch, 100_000)]
     public int EventsBurstLimit { get; set; } = 120;
 
     /// <summary>Tokens added to the event bucket each replenishment period.</summary>

@@ -332,7 +332,7 @@ public static class AttributionEndpointExtensions
     /// <param name="limiters">The SDK rate limiters.</param>
     /// <param name="metrics">Instruments.</param>
     /// <param name="options">Attribution options.</param>
-    /// <param name="limits">The configured rate limits, which bound the batch size.</param>
+    /// <param name="limits">The configured rate limits, quoted back in the refusal.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>202 with the accepted and rejected counts, or a problem document.</returns>
     private static async Task<IResult> RecordAsync(
@@ -385,22 +385,6 @@ public static class AttributionEndpointExtensions
                     $"A batch carries at most {EventBatchDto.MaxEventsPerBatch} events."));
         }
 
-        AttributionRateLimitOptions configured = limits.CurrentValue;
-
-        if (batch.Events.Count > configured.EventsBurstLimit)
-        {
-            // A batch larger than the bucket can ever hold could never be leased, so it is refused
-            // here with an answer the SDK can act on rather than being handed to a limiter that
-            // would throw.
-            metrics.Rejected("rate_limited");
-
-            return AttributionProblem.RateLimited(
-                TimeSpan.FromSeconds(configured.EventsPeriodSeconds),
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"A batch may carry at most {configured.EventsBurstLimit} events for this deployment; split it and retry."));
-        }
-
         // The caller's network first, for the same reason as on resolve: install_id is the caller's
         // choice, so the bucket below does not bound a client that sends a new one with every batch.
         string? limitedNetwork = AttributionRateLimiters.LimitsNetworkOf(context.Connection.RemoteIpAddress)
@@ -422,7 +406,7 @@ public static class AttributionEndpointExtensions
                     AttributionRateLimiters.RetryAfter(network),
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"This network may send {configured.EventsPerNetworkPerMinute} events per minute. Back off exponentially and retry."));
+                        $"This network may send {limits.CurrentValue.EventsPerNetworkPerMinute} events per minute. Back off exponentially and retry."));
             }
         }
 
