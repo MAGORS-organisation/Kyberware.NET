@@ -7,6 +7,9 @@ using System.Text;
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Contracts;
 
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+
 using Npgsql;
 
 namespace Kyberware.IntegrationTests.Control;
@@ -195,6 +198,78 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
             cancellationToken: Ct);
     }
 
+    /// <summary>
+    /// Each person who has the app can send bodies that never end. One network has 4 places at most, so its bodies do not take the
+    /// places of all others.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task OneNetwork_CannotTakeAllPlaces()
+    {
+        Installation installation = await InstallAsync();
+        string large = LargeEvent();
+        byte[] body = Encoding.UTF8.GetBytes(Installation.BatchOf(large));
+        Pipe[] uploads = [.. Enumerable.Range(0, 4).Select(static _ => new Pipe(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1)))];
+        Task<HttpResponseMessage>[] answers = [.. uploads.Select(upload => installation.PostAsync(upload.Reader, "8.8.8.7"))];
+
+        // With this threshold, a write ends when the server took the bytes.
+        foreach (Pipe upload in uploads)
+        {
+            _ = await upload.Writer.WriteAsync(body.AsMemory(..^1), Ct);
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, await StatusAsync("8.8.8.8"));
+        Assert.Equal(HttpStatusCode.Accepted, await StatusAsync("9.9.9.9"));
+
+        // A proxy whose forwarded headers nobody trusts, or a server that relays the events, is in a private network.
+        Assert.Equal(HttpStatusCode.Accepted, await StatusAsync("10.0.0.7"));
+
+        foreach (Pipe upload in uploads)
+        {
+            _ = await upload.Writer.WriteAsync(body.AsMemory(^1..), Ct);
+            await upload.Writer.CompleteAsync();
+        }
+
+        foreach (Task<HttpResponseMessage> answer in answers)
+        {
+            using HttpResponseMessage accepted = await answer;
+            Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+        }
+
+        Assert.Equal(HttpStatusCode.Accepted, await StatusAsync("8.8.8.8"));
+
+        async Task<HttpStatusCode> StatusAsync(string address)
+        {
+            using HttpResponseMessage response = await installation.PostFromAsync(address, large);
+
+            return response.StatusCode;
+        }
+    }
+
+    /// <summary>A place is there again after one minute, also when the client continues to send.</summary>
+    [RequiresDockerFact]
+    public async Task ALargeBodyThatDoesNotEnd_GivesItsPlaceBack()
+    {
+        Installation installation = await InstallAsync(new FastMinute());
+        string large = LargeEvent();
+        byte[] body = Encoding.UTF8.GetBytes(Installation.BatchOf(large));
+        Pipe[] uploads = [.. Enumerable.Range(0, 4).Select(static _ => new Pipe(new PipeOptions(pauseWriterThreshold: 0)))];
+        Task<HttpResponseMessage>[] answers = [.. uploads.Select(upload => installation.PostAsync(upload.Reader, "8.8.8.7"))];
+
+        foreach (Pipe upload in uploads)
+        {
+            _ = await upload.Writer.WriteAsync(body.AsMemory(..^1), Ct);
+        }
+
+        foreach (Task<HttpResponseMessage> answer in answers)
+        {
+            using HttpResponseMessage refused = await answer;
+            Assert.Equal(HttpStatusCode.RequestTimeout, refused.StatusCode);
+        }
+
+        using HttpResponseMessage accepted = await installation.PostFromAsync("8.8.8.7", large);
+        Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
+    }
+
     /// <summary>A phone with a slow network can need a minute for a large batch.</summary>
     [RequiresDockerFact]
     public async Task LargeBatchesThatArriveSlowly_DoNotHoldUpTheOthers()
@@ -203,7 +278,7 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         string large = LargeEvent();
         byte[] body = Encoding.UTF8.GetBytes(Installation.BatchOf(large));
         Pipe[] uploads = [.. Enumerable.Range(0, 8).Select(static _ => new Pipe(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1)))];
-        Task<HttpResponseMessage>[] answers = [.. uploads.Select(upload => installation.PostAsync(upload.Reader))];
+        Task<HttpResponseMessage>[] answers = [.. uploads.Select(upload => installation.PostAsync(upload.Reader, "10.0.0.7"))];
 
         // With this threshold, a write ends when the server took the bytes.
         foreach (Pipe upload in uploads)
@@ -237,7 +312,7 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         "SELECT concat(event_type, ' ', count(*), ' ', sum(event_value)) FROM sdk_events GROUP BY event_type ORDER BY event_type",
         cancellationToken: Ct);
 
-    private async Task<Installation> InstallAsync()
+    private async Task<Installation> InstallAsync(TimeProvider? clock = null)
     {
         string host = TestSeed.UniqueHost("repeat");
         Guid tenantId = await TestSeed.TenantAsync(Database, "repeat", "full", Ct);
@@ -255,13 +330,23 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
 
         // Each test sends more events than an installation may send in one minute.
         KyberwareTestHost<KyberwareControlOptions> control = StartControl(
-            static settings => settings["Kyberware:RateLimits:EventsBurstLimit"] = "10000");
+            static settings => settings["Kyberware:RateLimits:EventsBurstLimit"] = "10000",
+            replaceServices: services => services
+                .AddSingleton<IStartupFilter>(new AddressOfTheRequest())
+                .AddSingleton(clock ?? TimeProvider.System));
 
         return new Installation(
             control.CreateDirectClient(),
             host,
             await ControlCredentials.IssueSdkKeyAsync(control, Database, tenantId, appId, Ct),
             await ControlCredentials.IssueApiKeyAsync(control, Database, tenantId, "owner", Ct));
+    }
+
+    /// <summary>A clock on which a wait of one minute ends after one second.</summary>
+    private sealed class FastMinute : TimeProvider
+    {
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            base.CreateTimer(callback, state, dueTime == TimeSpan.FromMinutes(1) ? TimeSpan.FromSeconds(1) : dueTime, period);
     }
 
     private sealed class Installation(HttpClient client, string host, ControlCredentials sdkKey, ControlCredentials apiKey)
@@ -279,14 +364,20 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
             return counters.RootElement.GetProperty("accepted").GetInt32();
         }
 
-        internal Task<HttpResponseMessage> PostAsync(params string[] events) => sdkKey.PostRawAsync(client, "/v1/events", BatchOf(events), Ct);
+        /// <summary>Sends one batch from an address without the limits of a network.</summary>
+        internal Task<HttpResponseMessage> PostAsync(params string[] events) => PostFromAsync("10.0.0.7", events);
 
-        internal async Task<HttpResponseMessage> PostAsync(PipeReader body)
+        internal Task<HttpResponseMessage> PostFromAsync(string address, params string[] events) =>
+            PostAsync(new StringContent(BatchOf(events)), address);
+
+        internal Task<HttpResponseMessage> PostAsync(PipeReader body, string address) => PostAsync(new StreamContent(body.AsStream()), address);
+
+        private async Task<HttpResponseMessage> PostAsync(HttpContent body, string address)
         {
-            using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/v1/events", UriKind.Relative));
+            using HttpRequestMessage request = new(HttpMethod.Post, new Uri("/v1/events", UriKind.Relative)) { Content = body };
             request.Headers.Add("X-Kyberware-Sdk-Key", sdkKey.Token);
-            request.Content = new StreamContent(body.AsStream());
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            request.Headers.Add(AddressOfTheRequest.Header, address);
+            body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
             return await client.SendAsync(request, Ct);
         }

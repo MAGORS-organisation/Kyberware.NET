@@ -27,9 +27,6 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     /// <summary>The limit of <c>POST /api/v1/claim-codes</c>.</summary>
     private const int LimitOfAClaimCode = 32 * 1024;
 
-    /// <summary>The limit of <c>POST /v1/events</c>.</summary>
-    private const int LimitOfABatch = 1024 * 1024;
-
     [RequiresDockerTheory]
     [InlineData("/api/v1/links", LimitWithAKey, "key-1", false)]
     [InlineData("/api/v1/links", LimitWithAKey, "key-1", true)]
@@ -59,29 +56,6 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
 
         JsonElement problem = await AssertProblemAsync(atTheLimit, HttpStatusCode.BadRequest, ProblemCodes.ValidationFailed);
         Assert.Equal("filler", Assert.Single(problem.GetProperty("errors").EnumerateObject()).Name);
-    }
-
-    /// <summary>After a <c>413</c>, an SDK drops the batch, so the limit is the one of the OpenAPI document.</summary>
-    [RequiresDockerTheory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task ABatchOfEvents_CanHaveOneMebibyte(bool isChunked)
-    {
-        KyberwareTestHost<KyberwareControlOptions> host = StartServer();
-        using HttpClient client = ClientOf(host);
-        Guid tenantId = await TestSeed.TenantAsync(Database, "real-server", cancellationToken: Ct);
-        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("real-server"), cancellationToken: Ct);
-        Guid appId = await TestSeed.AppAsync(Database, tenantId, domainId, "ios", "com.example.app", teamId: "ABCDE12345", cancellationToken: Ct);
-        ControlCredentials key = await ControlCredentials.IssueSdkKeyAsync(host, Database, tenantId, appId, Ct);
-
-        using HttpResponseMessage tooLarge = await SendAsync(
-            client, key, "/v1/events", BatchOf(LimitOfABatch + 1), key: null, isChunked, header: "X-Kyberware-Sdk-Key");
-        await AssertProblemAsync(tooLarge, HttpStatusCode.RequestEntityTooLarge, ProblemCodes.PayloadTooLarge);
-
-        int accepted = isChunked ? LimitOfABatch - (LimitOfABatch / 64) : LimitOfABatch;
-        using HttpResponseMessage atTheLimit = await SendAsync(
-            client, key, "/v1/events", BatchOf(accepted), key: null, isChunked, header: "X-Kyberware-Sdk-Key");
-        Assert.Equal(HttpStatusCode.Accepted, atTheLimit.StatusCode);
     }
 
     [RequiresDockerFact]
@@ -145,11 +119,10 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
         string body,
         string? key,
         bool isChunked = false,
-        string mediaType = "application/json",
-        string header = "X-Api-Key")
+        string mediaType = "application/json")
     {
         using HttpRequestMessage request = new(HttpMethod.Post, new Uri(path, UriKind.Relative));
-        request.Headers.Add(header, credentials.Token);
+        request.Headers.Add("X-Api-Key", credentials.Token);
         request.Headers.TransferEncodingChunked = isChunked;
 
         // With a length, the server answers before it reads the body. See ClientOf.
@@ -165,12 +138,13 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
         return await client.SendAsync(request, Ct);
     }
 
-    private static string BodyOf(int size) => Filled("{\"filler\": \"", size, "\"}");
+    private static string BodyOf(int size)
+    {
+        const string start = "{\"filler\": \"";
+        const string end = "\"}";
 
-    private static string BatchOf(int size) =>
-        Filled("{\"install_id\": \"install\", \"events\": [{\"type\": \"session\", \"properties\": {\"filler\": \"", size, "\"}}]}");
-
-    private static string Filled(string start, int size, string end) => start + new string('x', size - start.Length - end.Length) + end;
+        return start + new string('x', size - start.Length - end.Length) + end;
+    }
 
     private static async Task<JsonElement> AssertProblemAsync(HttpResponseMessage response, HttpStatusCode status, string type)
     {

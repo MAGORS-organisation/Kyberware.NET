@@ -82,8 +82,9 @@ internal sealed class DocumentedAnswers : DelegatingHandler
 
     private static async Task<List<string>> ProblemsOfAsync(string route, HttpResponseMessage response, CancellationToken cancellationToken)
     {
-        // The document has no 500, because each route can have it, and no 499, because nobody receives it.
-        if ((int)response.StatusCode is 499 or 500)
+        // The document names 408 and 500 only in its first text, because each route can have them. It has no 499, because nobody
+        // receives it.
+        if ((int)response.StatusCode is 408 or 499 or 500)
         {
             return [];
         }

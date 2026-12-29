@@ -67,6 +67,9 @@ public static class AttributionEndpointExtensions
     {
         ArgumentNullException.ThrowIfNull(app);
 
+        string smallBody = string.Create(
+            CultureInfo.InvariantCulture, $" The body can have at most {AttributionRateLimiters.LargeBodyBytes / 1024} KiB.");
+
         // The SDK routes carry their own limiters, keyed on install_id and acquired inside the
         // handlers because that value arrives in the body. The middleware's safety net is switched
         // off for them deliberately: it partitions by credential, and one SDK key is shared by every
@@ -90,7 +93,8 @@ public static class AttributionEndpointExtensions
                 + "An installation can make 5 calls in one hour. A caller network (`/24` or `/48`) can make 600 calls in one "
                 + "minute for each tenant (`Kyberware:RateLimits:ResolvePerNetworkPerMinute`, `0` switches this limit off). "
                 + "The limit of the network is only for public addresses. The users of a server that relays the calls from "
-                + "one address share this limit, so raise it or switch it off.")
+                + "one address share this limit, so raise it or switch it off."
+                + smallBody)
             .Accepts<ResolveRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
@@ -110,7 +114,8 @@ public static class AttributionEndpointExtensions
                 + "600. The same slug counts once, and the events `link_open` count too. After these, each call of the "
                 + "network is refused until the minute is over. The limit of the network is only for public addresses. The "
                 + "users of a server that relays the calls from one address share it, so raise it. With `0`, each person who "
-                + "has an SDK key can test any number of slugs.")
+                + "has an SDK key can test any number of slugs."
+                + smallBody)
             .Accepts<ResolveLinkRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
@@ -123,10 +128,10 @@ public static class AttributionEndpointExtensions
                 string.Create(
                     CultureInfo.InvariantCulture,
                     $"A batch has at most {EventBatchDto.MaxEventsPerBatch} events, and its body has at most {new AttributionOptions().MaxRequestBytes / (1024 * 1024)} MiB. ")
-                + "If you get no answer, `429`, or `503`, send the batch again with the same `ts`. When an installation sends an "
-                + "event with the same `ts` and the same content again, the control plane does not store it a second time. "
-                + "`accepted` counts it too. An event without `ts` is a new one in each request. Equal events in one batch are "
-                + "all stored.\n\n"
+                + "Send the batch again with the same `ts` when you get no answer, or when the answer is `408`, `429`, or `5xx`. "
+                + "When an installation sends an event with the same `ts` and the same content again, the control plane does not "
+                + "store it a second time. `accepted` counts it too. An event without `ts` is a new one in each request. Equal "
+                + "events in one batch are all stored.\n\n"
                 + "The event `link_open` reports that the operating system opened the app "
                 + "with a short link (Universal Link or App Link). No other request tells Kyberware about it. If the URL is a "
                 + "short link of the tenant, the control plane makes an attribution `direct_open` with the confidence "
@@ -152,7 +157,7 @@ public static class AttributionEndpointExtensions
                 + "until the minute is over. The control plane stores these events as usual, and the answer does not change.\n\n"
                 + string.Create(
                     CultureInfo.InvariantCulture,
-                    $"A batch of more than {AttributionRateLimiters.LargeBodyBytes / 1024} KiB gets `429` when the control plane handles too many such batches at the same moment."))
+                    $"A batch of more than {AttributionRateLimiters.LargeBodyBytes / 1024} KiB must arrive in {AttributionRateLimiters.LongestArrival.TotalSeconds} seconds, or it gets `408`. It gets `429` when the control plane handles too many such batches at the same moment."))
             .Accepts<EventBatchDto>("application/json")
             .Produces<EventBatchAcceptedDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status429TooManyRequests);
@@ -168,7 +173,8 @@ public static class AttributionEndpointExtensions
                 + "attribution consent, or when a consent mode does not permit the connection, the control plane stores "
                 + "nothing, and `accepted` is `false`. A login hint is valid for 24 hours "
                 + "(`Kyberware:Attribution:LoginWindowHours`). A caller network can make 60 calls in one minute for each "
-                + "tenant.")
+                + "tenant."
+                + smallBody)
             .Accepts<LoginHintRequestDto>("application/json")
             .Produces<LoginHintResponseDto>(StatusCodes.Status202Accepted, "application/json")
             .ProducesProblem(StatusCodes.Status404NotFound)
@@ -233,10 +239,8 @@ public static class AttributionEndpointExtensions
 
         BodyResult<ResolveRequestDto> body = await ReadBodyAsync(
             context,
-            current.MaxRequestBytes,
+            current.MaxSmallRequestBytes,
             AttributionJsonContext.Default.ResolveRequestDto,
-            limiters,
-            metrics,
             cancellationToken);
 
         if (body.Problem is { } problem)
@@ -333,6 +337,7 @@ public static class AttributionEndpointExtensions
     /// <param name="metrics">Instruments.</param>
     /// <param name="options">Attribution options.</param>
     /// <param name="limits">The configured rate limits, quoted back in the refusal.</param>
+    /// <param name="timeProvider">Clock for the arrival of a large body.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>202 with the accepted and rejected counts, or a problem document.</returns>
     private static async Task<IResult> RecordAsync(
@@ -342,6 +347,7 @@ public static class AttributionEndpointExtensions
         AttributionMetrics metrics,
         IOptionsMonitor<AttributionOptions> options,
         IOptionsMonitor<AttributionRateLimitOptions> limits,
+        TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         if (!context.TryGetSdkCaller(out SdkCaller caller))
@@ -352,13 +358,17 @@ public static class AttributionEndpointExtensions
 
         AttributionOptions current = options.CurrentValue;
 
+        // install_id is the caller's choice, so its limit does not bound a client that sends a new one with every batch.
+        string? limitedNetwork = AttributionRateLimiters.LimitsNetworkOf(context.Connection.RemoteIpAddress)
+            ? CallerNetworkKey(caller, context)
+            : null;
+
         BodyResult<EventBatchDto> body = await ReadBodyAsync(
             context,
             current.MaxRequestBytes,
             EventConverter.Batch,
-            limiters,
-            metrics,
-            cancellationToken);
+            cancellationToken,
+            () => ReceiveLargeBodyAsync(context, current.MaxRequestBytes, limitedNetwork, limiters, metrics, timeProvider, cancellationToken));
 
         if (body.Problem is { } problem)
         {
@@ -385,12 +395,7 @@ public static class AttributionEndpointExtensions
                     $"A batch carries at most {EventBatchDto.MaxEventsPerBatch} events."));
         }
 
-        // The caller's network first, for the same reason as on resolve: install_id is the caller's
-        // choice, so the bucket below does not bound a client that sends a new one with every batch.
-        string? limitedNetwork = AttributionRateLimiters.LimitsNetworkOf(context.Connection.RemoteIpAddress)
-            ? CallerNetworkKey(caller, context)
-            : null;
-
+        // The caller's network first, for the same reason as on resolve.
         if (limitedNetwork is not null)
         {
             using RateLimitLease network = await limiters.AcquireEventsFromNetworkAsync(
@@ -542,29 +547,20 @@ public static class AttributionEndpointExtensions
     /// <param name="context">The request.</param>
     /// <param name="maxBytes">Largest body accepted, from configuration.</param>
     /// <param name="typeInfo">Source generated metadata for <typeparamref name="T"/>.</param>
-    /// <param name="limiters">Has the places for large bodies.</param>
-    /// <param name="metrics">Instruments.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="receive">Waits for the body, and gives a problem document when nobody must read it.</param>
     /// <returns>The body, or a problem document.</returns>
     /// <remarks>
-    /// <para>
     /// The limit is applied twice: once against <c>Content-Length</c>, which refuses an oversized
     /// body before a byte of it is read, and once on the request body feature, which catches a
     /// chunked body that lied about its size. Neither check trusts the other.
-    /// </para>
-    /// <para>
-    /// The start of the body says whether it is a large one, because a proxy can remove <c>Content-Length</c>. A large body
-    /// is parsed only when it is complete, so a slow client does not hold up the others. It keeps its place until the request
-    /// ends: the parsed events need more memory than the body.
-    /// </para>
     /// </remarks>
     private static async Task<BodyResult<T>> ReadBodyAsync<T>(
         HttpContext context,
         int maxBytes,
         System.Text.Json.Serialization.Metadata.JsonTypeInfo<T> typeInfo,
-        AttributionRateLimiters limiters,
-        AttributionMetrics metrics,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        Func<Task<IResult?>>? receive = null)
     {
         if (context.Request.ContentLength is { } declared && declared > maxBytes)
         {
@@ -580,33 +576,12 @@ public static class AttributionEndpointExtensions
 
         try
         {
-            PipeReader body = context.Request.BodyReader;
-            ReadResult start = await body.ReadAtLeastAsync(AttributionRateLimiters.LargeBodyBytes + 1, cancellationToken);
-            bool isLarge = start.Buffer.Length > AttributionRateLimiters.LargeBodyBytes;
-            body.AdvanceTo(start.Buffer.Start, start.Buffer.End);
-
-            if (isLarge)
+            if (receive is not null && await receive() is { } refusal)
             {
-                RateLimitLease place = limiters.AcquireLargeBody();
-                context.Response.RegisterForDispose(place);
-
-                if (!place.IsAcquired)
-                {
-                    metrics.Rejected("rate_limited");
-
-                    return new BodyResult<T>(
-                        default,
-                        AttributionProblem.RateLimited(
-                            TimeSpan.FromSeconds(5),
-                            "The control plane handles too many large requests at this moment. Send the request again, or send fewer events in one batch."));
-                }
-
-                ReadResult whole = await body.ReadAtLeastAsync(maxBytes + 1, cancellationToken);
-                body.AdvanceTo(whole.Buffer.Start, whole.Buffer.End);
-                context.Response.RegisterForDispose(await limiters.WaitForLargeBodyAsync(cancellationToken));
+                return new BodyResult<T>(default, refusal);
             }
 
-            T? value = await JsonSerializer.DeserializeAsync(body, typeInfo, cancellationToken);
+            T? value = await JsonSerializer.DeserializeAsync(context.Request.BodyReader, typeInfo, cancellationToken);
 
             return value is null
                 ? new BodyResult<T>(default, AttributionProblem.Validation("A JSON object is required."))
@@ -618,10 +593,81 @@ public static class AttributionEndpointExtensions
             // it is deliberately not echoed back or logged.
             return new BodyResult<T>(default, AttributionProblem.Validation("The request body is not valid JSON."));
         }
-        catch (BadHttpRequestException)
+        catch (BadHttpRequestException exception)
         {
-            return new BodyResult<T>(default, AttributionProblem.PayloadTooLarge(maxBytes));
+            // A phone that loses its network in the middle of a request gets 408. After a 413, an SDK would drop its events.
+            return new BodyResult<T>(
+                default,
+                exception.StatusCode == StatusCodes.Status413PayloadTooLarge
+                    ? AttributionProblem.PayloadTooLarge(maxBytes)
+                    : KyberwareProblem.ForStatus(exception.StatusCode));
         }
+    }
+
+    /// <summary>Waits until a body of more than <see cref="AttributionRateLimiters.LargeBodyBytes"/> is complete, and until its turn.</summary>
+    /// <param name="context">The request.</param>
+    /// <param name="maxBytes">Largest body accepted, from configuration.</param>
+    /// <param name="network">Tenant and truncated network prefix of the caller, or <see langword="null"/> for an address that
+    /// has no network limits.</param>
+    /// <param name="limiters">Has the places for large bodies.</param>
+    /// <param name="metrics">Instruments.</param>
+    /// <param name="timeProvider">Clock.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A problem document when this replica does not take the body, or <see langword="null"/>.</returns>
+    /// <remarks>
+    /// The start of the body says whether it is a large one, because a proxy can remove <c>Content-Length</c>. A large body
+    /// is parsed only when it is complete, so a slow client does not hold up the others. It keeps its place until the request
+    /// ends: the parsed events need more memory than the body.
+    /// </remarks>
+    private static async Task<IResult?> ReceiveLargeBodyAsync(
+        HttpContext context,
+        int maxBytes,
+        string? network,
+        AttributionRateLimiters limiters,
+        AttributionMetrics metrics,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        PipeReader body = context.Request.BodyReader;
+        ReadResult start = await body.ReadAtLeastAsync(AttributionRateLimiters.LargeBodyBytes + 1, cancellationToken);
+        bool isLarge = start.Buffer.Length > AttributionRateLimiters.LargeBodyBytes;
+        body.AdvanceTo(start.Buffer.Start, start.Buffer.End);
+
+        if (!isLarge)
+        {
+            return null;
+        }
+
+        foreach (RateLimitLease place in limiters.AcquireLargeBody(network))
+        {
+            context.Response.RegisterForDispose(place);
+
+            if (!place.IsAcquired)
+            {
+                metrics.Rejected("rate_limited");
+
+                return AttributionProblem.RateLimited(
+                    TimeSpan.FromSeconds(5),
+                    "The control plane handles too many large requests at this moment. Send the request again, or send fewer events in one batch.");
+            }
+        }
+
+        using CancellationTokenSource tooSlow = new(AttributionRateLimiters.LongestArrival, timeProvider);
+        using CancellationTokenSource end = CancellationTokenSource.CreateLinkedTokenSource(tooSlow.Token, cancellationToken);
+
+        try
+        {
+            ReadResult whole = await body.ReadAtLeastAsync(maxBytes + 1, end.Token);
+            body.AdvanceTo(whole.Buffer.Start, whole.Buffer.End);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return KyberwareProblem.ForStatus(StatusCodes.Status408RequestTimeout);
+        }
+
+        context.Response.RegisterForDispose(await limiters.WaitForLargeBodyAsync(cancellationToken));
+
+        return null;
     }
 
     /// <summary>The partition key of the per-network SDK limits: the tenant and the caller's network.</summary>
@@ -716,10 +762,8 @@ public static class AttributionEndpointExtensions
 
         BodyResult<ResolveLinkRequestDto> body = await ReadBodyAsync(
             context,
-            current.MaxRequestBytes,
+            current.MaxSmallRequestBytes,
             AttributionJsonContext.Default.ResolveLinkRequestDto,
-            limiters,
-            metrics,
             cancellationToken);
 
         if (body.Problem is { } problem)
@@ -938,10 +982,8 @@ public static class AttributionEndpointExtensions
 
         BodyResult<LoginHintRequestDto> body = await ReadBodyAsync(
             context,
-            current.MaxRequestBytes,
+            current.MaxSmallRequestBytes,
             AttributionJsonContext.Default.LoginHintRequestDto,
-            limiters,
-            metrics,
             cancellationToken);
 
         if (body.Problem is { } problem)
