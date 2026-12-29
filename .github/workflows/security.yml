@@ -416,7 +416,7 @@ jobs:
           set -euo pipefail
           docker compose $COMPOSE_FILES stop kyberware-control
           for header in X-Api-Key X-Kyberware-Sdk-Key; do
-            curl -sk -o /dev/null -w '%{http_code}\n' -H "$header: a-key-that-no-log-can-have" https://localhost:8443/api/v1/links
+            curl -sk -o /dev/null -w '%{http_code}\n' -H "$header: a-key-that-no-log-can-have" 'https://localhost:8443/api/v1/links?query=a-key-that-no-log-can-have'
           done
           log="$(docker compose $COMPOSE_FILES logs --no-log-prefix caddy)"
           test "$(grep -c '"uri":"/api/v1/links"' <<< "$log")" -ge 2 || { echo "::error::the log does not have the two requests"; exit 1; }

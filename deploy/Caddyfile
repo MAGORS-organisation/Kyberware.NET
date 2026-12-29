@@ -45,12 +45,15 @@
 
 	admin localhost:2019
 
-	# When a service does not answer, or an answer breaks off, Caddy writes the request with its headers into its log. It hides
-	# Authorization and Cookie itself, but not the two headers with the API key and the SDK key.
+	# When a service does not answer, or an answer breaks off, Caddy writes the request into its log: the address of the visitor,
+	# the URL with its query string, and the headers. X-Api-Key and X-Kyberware-Sdk-Key have a key, and Caddy itself hides only
+	# Authorization and Cookie. The services never log these values, so the log of Caddy does not have them either.
 	log {
 		format filter {
-			request>headers>X-Api-Key delete
-			request>headers>X-Kyberware-Sdk-Key delete
+			request>remote_ip delete
+			request>client_ip delete
+			request>uri regexp "\?.*" ""
+			request>headers delete
 		}
 	}
 }
@@ -140,7 +143,7 @@
 # HTTPS. `tls internal` = local CA; `tls admin@example.com` = ACME with that account e-mail.
 #
 # No access log on either site. Caddy's would record every client's address, the full URI with its
-# query string, the destination in Location and the two headers with a key in plain text, against the
+# query string, the destination in Location and each header, also a key in plain text, against the
 # engine's own privacy defaults (IP addresses hashed, query strings never logged). Caddy still logs
 # its own errors. The filter of the global options does not apply to a `log` with options of its own.
 # If you need an access log, add these lines to the site:
@@ -150,8 +153,7 @@
 #			request>remote_ip delete
 #			request>client_ip delete
 #			request>uri regexp "\?.*" ""
-#			request>headers>X-Api-Key delete
-#			request>headers>X-Kyberware-Sdk-Key delete
+#			request>headers delete
 #			resp_headers>Location delete
 #		}
 #	}

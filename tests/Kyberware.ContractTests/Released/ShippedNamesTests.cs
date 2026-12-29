@@ -1,7 +1,6 @@
 using System.Text.RegularExpressions;
 
 using Kyberware.Control.Configuration;
-using Kyberware.Control.Identity;
 using Kyberware.Edge.Configuration;
 using Kyberware.Persistence.Fast.Configuration;
 
@@ -157,19 +156,19 @@ public sealed partial class ShippedNamesTests
     }
 
     /// <summary>
-    /// Caddy writes the headers of a request into its log when a service does not answer, and it hides only <c>Authorization</c>
-    /// itself. The workflow <c>security.yml</c> looks into the log of a real Caddy.
+    /// Caddy writes a request into its log when a service does not answer: the address of the visitor, the query string, and each
+    /// header, also one with a key. The workflow <c>security.yml</c> looks into the log of a real Caddy.
     /// </summary>
     [Fact]
-    public void NoLogOfTheProxy_HasAHeaderWithAKey()
+    public void NoLogOfTheProxy_HasAKeyOrAnAddressOfAVisitor()
     {
         string[] filters = [.. LogFilter().Matches(RepositoryLayout.Read("deploy/Caddyfile")).Select(filter => filter.Value)];
 
         // The log of Caddy itself, and the access log that a comment shows.
         Assert.Equal(2, filters.Length);
         Assert.All(filters, filter => Assert.All(
-            (string[])[KyberwareKeyAuthenticationOptions.ApiKeyHeader, KyberwareKeyAuthenticationOptions.SdkKeyHeader],
-            header => Assert.Contains($"request>headers>{header} delete", filter, StringComparison.Ordinal)));
+            (string[])["request>remote_ip delete", "request>client_ip delete", "request>uri regexp \"\\?.*\" \"\"", "request>headers delete"],
+            line => Assert.Contains(line, filter, StringComparison.Ordinal)));
     }
 
     /// <summary>
