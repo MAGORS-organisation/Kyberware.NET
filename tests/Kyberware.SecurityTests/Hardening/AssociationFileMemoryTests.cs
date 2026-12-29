@@ -117,7 +117,7 @@ public sealed class AssociationFileMemoryTests
         }
     }
 
-    /// <summary>A build needs several times the memory of the file, and the pool of the database has 32 connections or more.</summary>
+    /// <summary>A build needs several times the memory of the file, and each connection to the database could do one.</summary>
     [Fact]
     public async Task ANode_BuildsOnlyFourFilesAtTheSameTime()
     {
