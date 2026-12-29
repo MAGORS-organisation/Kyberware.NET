@@ -284,6 +284,33 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
     }
 
     /// <summary>
+    /// Most clients read the answer only after they have sent the full body. On a slow network, this takes longer than the 5 seconds
+    /// that the server itself waits for the end of a body.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("the size")]
+    [InlineData("the number of rows")]
+    public async Task AnImportThatEndsAtALimit_GivesItsAnswerAlsoToASlowClient(string limit)
+    {
+        KyberwareTestHost<KyberwareControlOptions> host = StartServer(static settings => settings["Kyberware:Control:BulkMaxRows"] = "1");
+        using HttpClient client = ClientOf(host);
+        ControlCredentials credentials = await IssueOwnerKeyAsync(host);
+        string row = await RowAsync(credentials) + "\n";
+        using HttpRequestMessage request = new(HttpMethod.Post, new Uri(Import, UriKind.Relative))
+        {
+            Content = new SlowContent(limit == "the size" ? row + new string('\n', LimitOfAnImport) : row + row, TimeSpan.FromSeconds(9)),
+        };
+        request.Headers.Add("X-Api-Key", credentials.Token);
+
+        using HttpResponseMessage response = await client.SendAsync(request, Ct);
+
+        string[] results = await LinesAsync(response);
+        Assert.Equal(2, results.Length);
+        Assert.Contains("\"ok\":true", results[0], StringComparison.Ordinal);
+        Assert.Contains(ProblemCodes.PayloadTooLarge, results[1], StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Only the server sees the frame of a chunk. Without a limit there, a chunk with an extension without an end would hold one of
     /// the two imports of the tenant for hours.
     /// </summary>
@@ -405,6 +432,42 @@ public sealed class RealServerHttpTests(KyberwareInfrastructureFixture infrastru
             return text.ToString();
 
             async Task<string> LineAsync() => await reader.ReadLineAsync(patience.Token) ?? throw new IOException("The connection is closed.");
+        }
+    }
+
+    /// <summary>
+    /// The lines of an import without a length. After the first ones, the client sends about 2 KB in a second. The server ends a body
+    /// that is slower than 240 bytes in a second.
+    /// </summary>
+    private sealed class SlowContent : HttpContent
+    {
+        private readonly byte[] _start;
+        private readonly TimeSpan _time;
+
+        internal SlowContent(string start, TimeSpan time)
+        {
+            _start = Encoding.ASCII.GetBytes(start);
+            _time = time;
+            Headers.ContentType = new(LinesOfJson);
+        }
+
+        protected override async Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            await stream.WriteAsync(_start, Ct);
+
+            for (int i = 0; i < 20; i++)
+            {
+                await stream.FlushAsync(Ct);
+                await Task.Delay(_time / 20, Ct);
+                await stream.WriteAsync(Encoding.ASCII.GetBytes("\n".PadLeft(1024)), Ct);
+            }
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 0;
+
+            return false;
         }
     }
 

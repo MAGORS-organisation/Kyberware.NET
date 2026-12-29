@@ -84,8 +84,8 @@ public static class BulkCreateLinks
         ArgumentNullException.ThrowIfNull(controlOptions);
 
         // At its limit, the server closes the connection at once, and a client that still sends loses the answer. So LimitedBody ends
-        // the import before that, and the server reads on for up to 5 seconds after the end of the answer. LimitedBody does not see
-        // the frames of the chunks: a chunk of one byte has six with its frame, and an extension can be without an end.
+        // the import before that. LimitedBody does not see the frames of the chunks: a chunk of one byte has six with its frame, and
+        // an extension can be without an end.
         if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } server)
         {
             server.MaxRequestBodySize = 6L * MaxBodyBytes;
@@ -119,6 +119,7 @@ public static class BulkCreateLinks
         int created = 0;
         int failed = 0;
         int line = 0;
+        bool isAtALimit = false;
         HashSet<string> hosts = new(StringComparer.Ordinal);
         BoundedLineState lineState = new();
         await using LimitedBody body = new(http.Request.Body, MaxBodyBytes);
@@ -153,6 +154,7 @@ public static class BulkCreateLinks
                         cancellationToken);
 
                     failed++;
+                    isAtALimit = true;
                     break;
                 }
 
@@ -186,6 +188,7 @@ public static class BulkCreateLinks
                         cancellationToken);
 
                     failed++;
+                    isAtALimit = true;
                     break;
                 }
 
@@ -336,7 +339,37 @@ public static class BulkCreateLinks
             cleanup.Token);
         await http.Response.Body.FlushAsync(cancellationToken);
 
+        if (isAtALimit)
+        {
+            await http.Response.CompleteAsync();
+            await ReadToTheEndAsync(http.Request.Body, cancellationToken);
+        }
+
         return Results.Empty;
+    }
+
+    /// <summary>
+    /// Reads the rest of a body and drops it. Most clients read the answer only after they have sent everything, and the server itself
+    /// closes the connection 5 seconds after the end of the answer.
+    /// </summary>
+    private static async Task ReadToTheEndAsync(Stream body, CancellationToken cancellationToken)
+    {
+        // The import has one of the two places of the tenant until the end. A client that sends nothing anymore must not keep it.
+        using CancellationTokenSource silence = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        byte[] rest = new byte[8192];
+
+        try
+        {
+            do
+            {
+                silence.CancelAfter(TimeSpan.FromSeconds(30));
+            }
+            while (await body.ReadAsync(rest, silence.Token) > 0);
+        }
+        catch (Exception end) when (end is IOException or OperationCanceledException)
+        {
+            // The client is gone or silent, or it sends more than the server permits. The answer is complete.
+        }
     }
 
     /// <summary>A line of the body.</summary>
