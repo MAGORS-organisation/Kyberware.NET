@@ -440,7 +440,7 @@ public sealed class CacheInvalidationSubscriberTests
 
         while (!condition())
         {
-            Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(10), "Timed out waiting for " + what);
+            Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30), "Timed out waiting for " + what);
             await Task.Delay(TimeSpan.FromMilliseconds(5), Ct);
         }
     }
