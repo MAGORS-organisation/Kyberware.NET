@@ -44,12 +44,12 @@ public sealed class SchemaComparison(JsonObject released, JsonObject current, IC
 
     /// <summary>Keywords whose value cannot be compared as wider or narrower. A new one restricts, a missing one permits.</summary>
     private static readonly string[] Restrictions =
-        ["format", "pattern", "multipleOf", "uniqueItems", "not", "contains", "propertyNames", "anyOf", "oneOf", "if", "then", "else"];
+        ["format", "pattern", "multipleOf", "uniqueItems", "not", "contains", "anyOf", "oneOf", "if", "then", "else"];
 
     private static readonly HashSet<string> Known = new(
         [
             .. Prose, .. LowerBounds, .. UpperBounds, .. Restrictions,
-            "type", "enum", "const", "examples", "default", "deprecated", "required", "properties", "items", "additionalProperties",
+            "type", "enum", "const", "examples", "default", "deprecated", "required", "properties", "propertyNames", "items", "additionalProperties",
 
             // Schemas that are compared where a reference uses them.
             "definitions", "$defs",
@@ -132,6 +132,11 @@ public sealed class SchemaComparison(JsonObject released, JsonObject current, IC
         CompareDefault(where, name, before, after, flow);
         CompareMembers(where, before, after, flow);
         CompareOtherMembers(where, name, before, after, flow);
+
+        if (before.Names is not null || after.Names is not null)
+        {
+            Compare(where + "{name}", name, before.Names, after.Names, flow);
+        }
 
         if (before.Items is not null || after.Items is not null)
         {
@@ -434,6 +439,7 @@ public sealed class SchemaComparison(JsonObject released, JsonObject current, IC
             Values = (closed ?? keywords["examples"] as JsonArray)?.Select(value => value?.ToJsonString() ?? "null").ToHashSet(StringComparer.Ordinal);
             Required = (keywords["required"] as JsonArray)?.Select(member => member!.GetValue<string>()).ToHashSet(StringComparer.Ordinal) ?? [];
             Members = (keywords["properties"] as JsonObject)?.ToDictionary(StringComparer.Ordinal) ?? [];
+            Names = keywords["propertyNames"];
             Items = keywords["items"];
             Other = keywords["additionalProperties"] as JsonObject;
             IsOpen = keywords["additionalProperties"] is not JsonValue flag || flag.GetValue<bool>();
@@ -453,6 +459,9 @@ public sealed class SchemaComparison(JsonObject released, JsonObject current, IC
         internal HashSet<string> Required { get; }
 
         internal Dictionary<string, JsonNode?> Members { get; }
+
+        /// <summary>What each name must agree with that a writer chooses.</summary>
+        internal JsonNode? Names { get; }
 
         internal JsonNode? Items { get; }
 

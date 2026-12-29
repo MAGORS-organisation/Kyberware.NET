@@ -29,7 +29,7 @@ public sealed record CreateCampaignRequest
 
     /// <summary>
     /// Routing rules copied into a link that supplies none of its own. If the default rule goes to the target of the campaign, it
-    /// goes to the target of the link when the link has one of its own.
+    /// goes to the target of the link when the link has one of its own. All rules together can have at most 64 KiB of JSON.
     /// </summary>
     [AllowNull]
     public IReadOnlyList<RoutingRule> RoutingRules { get; init => field = value ?? []; } = [];
@@ -63,7 +63,7 @@ public sealed record UpdateCampaignRequest
     /// <summary>Replacement UTM parameters.</summary>
     public Change<IReadOnlyDictionary<string, string>?> Utm { get; init; }
 
-    /// <summary>Replacement routing rule set.</summary>
+    /// <summary>Replacement routing rule set. All rules together can have at most 64 KiB of JSON.</summary>
     public Change<IReadOnlyList<RoutingRule>?> RoutingRules { get; init; }
 
     /// <summary>

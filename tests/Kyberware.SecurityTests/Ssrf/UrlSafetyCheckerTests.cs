@@ -209,6 +209,25 @@ public sealed class UrlSafetyCheckerTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WebhookDestination_AboveTheLimit_IsRefused_AlsoWhenPrivateDestinationsArePermitted(bool allowPrivate)
+    {
+        // The OpenAPI document has this limit, and it does not know the setting of an instance.
+        string longest = "https://hooks.example.com/".PadRight(TargetUrlPolicy.MaxUrlLength, 'a');
+
+        WebhookDestinationVerdict refused = await WebhookDestinationPolicy.ValidateAsync(longest + "a", allowPrivate, TestContext.Current.CancellationToken);
+
+        Assert.False(refused.Accepted);
+        Assert.Contains("2048", refused.Reason, StringComparison.Ordinal);
+
+        if (allowPrivate)
+        {
+            Assert.True((await WebhookDestinationPolicy.ValidateAsync(longest, allowPrivate, TestContext.Current.CancellationToken)).Accepted);
+        }
+    }
+
+    [Theory]
     [InlineData("http://127.0.0.1:8080/hook")]
     [InlineData("https://10.0.0.5/hook")]
     [InlineData("http://192.168.1.10:9000/hook")]

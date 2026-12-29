@@ -105,6 +105,24 @@ public sealed partial class OpenApiDocumentTests(OpenApiDocumentFixture api)
             "Each failure has the media type of RFC 9457.");
     }
 
+    /// <summary>All routes share one text for 409, so only the text of a route can say which conflict it has.</summary>
+    [Fact]
+    public void EachRouteThatCanAnswerWriteConflict_NamesIt()
+    {
+        string[] routes =
+        [
+            "DELETE /api/v1/api-keys/{id}", "DELETE /api/v1/links/{id}", "DELETE /api/v1/tenants/{id}", "PATCH /api/v1/links/{id}",
+            "PATCH /api/v1/tenants/{id}", "POST /api/v1/links/{id}/archive", "POST /api/v1/webhooks/deliveries/{id}/replay",
+        ];
+
+        Assert.Equal(
+            routes,
+            Operations
+                .Where(operation => ((string?)operation.Value["description"])?.Contains("`write-conflict`", StringComparison.Ordinal) == true)
+                .Select(operation => operation.Key)
+                .Order(StringComparer.Ordinal));
+    }
+
     [Fact]
     public void EachAnswerWithABody_SaysWhatIsInIt() =>
         AssertNone(

@@ -138,13 +138,15 @@ public static class ManageApps
             ];
         }
 
-        ValidateAppleIdentifiers(platform, request.TeamId, request.AppClipBundleId, errors);
+        ValidateAppleIdentifiers(request.TeamId, request.AppClipBundleId, errors);
 
         List<string> fingerprints = NormalizeFingerprints("cert_fingerprints", request.CertFingerprints, errors);
         List<string> playSigningFingerprints =
             NormalizeFingerprints("play_signing_fingerprints", request.PlaySigningFingerprints ?? [], errors);
 
         ValidateStoreUrl(request.StoreUrl, errors);
+        TextLimit.Check(Trim(request.StoreId), AppIdentifiers.MaxLength, "store_id", errors);
+        TextLimit.Check(Trim(request.CustomScheme), AppIdentifiers.MaxLength, "custom_scheme", errors);
         await pairings.ValidateAsync(request.DomainIds, errors, cancellationToken);
 
         if (errors.Count > 0)
@@ -251,9 +253,11 @@ public static class ManageApps
             ];
         }
 
-        ValidateAppleIdentifiers(app.Platform, request.TeamId.Value, request.AppClipBundleId.Value, errors);
+        ValidateAppleIdentifiers(request.TeamId.Value, request.AppClipBundleId.Value, errors);
 
         ValidateStoreUrl(request.StoreUrl.Value, errors);
+        TextLimit.Check(Trim(request.StoreId.Value), AppIdentifiers.MaxLength, "store_id", errors);
+        TextLimit.Check(Trim(request.CustomScheme.Value), AppIdentifiers.MaxLength, "custom_scheme", errors);
         await pairings.ValidateAsync(request.DomainIds.Value ?? [], errors, cancellationToken);
 
         if (errors.Count > 0)
@@ -506,6 +510,16 @@ public static class ManageApps
         IReadOnlyList<string> fingerprints,
         Dictionary<string, string[]> errors)
     {
+        if (fingerprints.Count > AppIdentifiers.MaxFingerprints)
+        {
+            errors[member] =
+            [
+                string.Create(CultureInfo.InvariantCulture, $"The list can have at most {AppIdentifiers.MaxFingerprints} fingerprints."),
+            ];
+
+            return [];
+        }
+
         List<string> normalized = new(fingerprints.Count);
 
         foreach (string? raw in fingerprints)
@@ -569,21 +583,18 @@ public static class ManageApps
         string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     /// <summary>Checks the identifiers that the association file of an iOS application has, apart from its bundle identifier.</summary>
-    /// <param name="platform">The platform. Nobody reads these identifiers for an Android application.</param>
     /// <param name="teamId">The team identifier of the request, if any.</param>
     /// <param name="appClipBundleId">The App Clip bundle identifier of the request, if any.</param>
     /// <param name="errors">Field errors collected so far.</param>
+    /// <remarks>
+    /// Nobody reads these identifiers for an Android application. But an answer has them, and the OpenAPI document gives them one
+    /// form for both platforms.
+    /// </remarks>
     private static void ValidateAppleIdentifiers(
-        string platform,
         string? teamId,
         string? appClipBundleId,
         Dictionary<string, string[]> errors)
     {
-        if (!string.Equals(platform, IosPlatform, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
         if (Trim(teamId) is { } team && !AppIdentifiers.IsTeamId(team))
         {
             errors["team_id"] = [AppIdentifiers.TeamIdRule];

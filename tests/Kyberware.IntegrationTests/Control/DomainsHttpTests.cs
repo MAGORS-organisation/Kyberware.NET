@@ -1,10 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
+using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Contracts;
+using Kyberware.Domain.Links;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -188,6 +191,49 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
 
         using HttpResponseMessage unknown = await fixture.Key.PatchRawAsync(client, "/api/v1/domains/" + Guid.NewGuid().ToString(), """{"is_active": true}""", Ct);
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    /// <summary>The edge node writes these texts into each preview page, so one long text would take the memory of all tenants.</summary>
+    [RequiresDockerFact]
+    public async Task ATextOfAPreview_HasALimit_ForADomain_AShortLink_AndACampaign()
+    {
+        Fixture fixture = await SeedAsync("domains-long-text");
+        _ = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "long", "https://example.com/", linkId: 6000, cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string[] texts = ["title", "description", "site_name", "type", "twitter_card"];
+
+        foreach ((HttpMethod method, string path, string member, string body) in ((HttpMethod, string, string, string)[])
+                 [
+                     (HttpMethod.Post, "domains", "default_og", """{"host": "long-#.example.com"}"""),
+                     (HttpMethod.Patch, "domains/" + fixture.DomainId, "default_og", "{}"),
+                     (HttpMethod.Post, "links", "og", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": "https://example.com/"}"""),
+                     (HttpMethod.Patch, "links/6000", "og", "{}"),
+                     (HttpMethod.Post, "campaigns", "og", """{"name": "Long"}"""),
+                 ])
+        {
+            foreach (string text in texts)
+            {
+                string permitted = await AnswerAsync(text, OgMeta.MaxTextLength);
+                string refused = await AnswerAsync(text, OgMeta.MaxTextLength + 1);
+
+                Assert.StartsWith("20", permitted, StringComparison.Ordinal);
+                Assert.Equal($"400 {member}.{text}", refused);
+            }
+
+            // White space alone is no image, but it would be stored.
+            Assert.Equal($"400 {member}.image_url", await AnswerAsync("image_url", TargetUrlPolicy.MaxUrlLength + 1, ' '));
+
+            async Task<string> AnswerAsync(string text, int length, char character = 'a')
+            {
+                JsonObject request = JsonNode.Parse(body.Replace("#", text.Replace('_', '-'), StringComparison.Ordinal))!.AsObject();
+                request[member] = new JsonObject { [text] = new string(character, length) };
+                using HttpResponseMessage response =
+                    await fixture.Key.SendRawAsync(client, method, "/api/v1/" + path, request.ToJsonString(), headers: null, Ct);
+                JsonNode answer = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!;
+
+                return (int)response.StatusCode + " " + string.Join(' ', answer["errors"]?.AsObject().Select(error => error.Key) ?? []);
+            }
+        }
     }
 
     [RequiresDockerFact]

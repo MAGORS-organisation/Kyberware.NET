@@ -209,7 +209,7 @@ public sealed class LoginHintTests : IDisposable
             DeeplinkPath = "/legacy/home",
             Extra = new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                [LoginKeyHasher.ClickExtraKey] = LoginKeyHasher.ToHex(loginHash),
+                ["login_key"] = Convert.ToHexStringLower(loginHash),
             }),
         });
 

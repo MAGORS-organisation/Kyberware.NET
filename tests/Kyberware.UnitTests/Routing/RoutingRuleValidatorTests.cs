@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Routing;
+using Kyberware.Domain.Serialization;
 using Xunit;
 
 namespace Kyberware.UnitTests.Routing;
@@ -821,6 +822,71 @@ public sealed class RoutingRuleValidatorTests
 
         Assert.Equal(RoutingRuleValidator.MaxRules, rules.Count);
         Assert.Empty(RoutingRuleValidator.Validate(rules));
+    }
+
+    [Fact]
+    public void Validate_AReferrerTemplateThatIsTooLong_IsInvalid()
+    {
+        // The edge node expands the template for each visit. The resolve index does not stop a long one that compresses well.
+        RoutingRule Store(int length) => new()
+        {
+            Id = "default",
+            Then = new RuleAction
+            {
+                Action = RoutingActionKind.StoreOnly,
+                StoreUrl = "https://play.google.com/store/apps/details?id=sk.example",
+                ReferrerTemplate = "a=b&".PadRight(length, 'c'),
+            },
+        };
+
+        Assert.Empty(RoutingRuleValidator.Validate([Store(RoutingRuleValidator.MaxReferrerTemplateLength)]));
+
+        RoutingValidationError error = Assert.Single(RoutingRuleValidator.Validate([Store(RoutingRuleValidator.MaxReferrerTemplateLength + 1)]));
+        Assert.Equal("rules[0].then.referrer_template", error.Path);
+        Assert.Contains("at most 2048 characters", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Validate_RulesThatAreTogetherTooLong_AreInvalid()
+    {
+        // The resolve index limits a link only after the compression. The edge node reads the whole text again for each visit.
+        static RoutingRule[] Rules(int countries) =>
+        [
+            Rule("a", new RuleCondition { Country = [.. Enumerable.Repeat("SK", countries)] }),
+            Rule("default", null),
+        ];
+
+        int others = JsonSerializer.SerializeToUtf8Bytes(Rules(1), KyberwareDomainJsonContext.Default.RoutingRuleArray).Length;
+        int most = 1 + ((RoutingRuleValidator.MaxJsonBytes - others) / "\"SK\",".Length);
+
+        Assert.Empty(RoutingRuleValidator.Validate(Rules(most)));
+
+        RoutingValidationError error = Assert.Single(RoutingRuleValidator.Validate(Rules(most + 1)));
+        Assert.Equal("rules", error.Path);
+        Assert.Contains("at most 64 KiB", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>For a client, each of these characters has one or two bytes. .NET can also write them as an escape sequence with six.</summary>
+    [Theory]
+    [InlineData('&', 60_000)]
+    [InlineData('\u010d', 30_000)]
+    public void Validate_TheLimitOfAllRulesTogether_CountsTheBytesThatAClientSends(char character, int count)
+    {
+        Assert.Empty(RoutingRuleValidator.Validate([Rule(new string(character, count), null)]));
+        Assert.Equal("rules", Assert.Single(RoutingRuleValidator.Validate([Rule(new string(character, count * 11 / 10), null)])).Path);
+    }
+
+    [Fact]
+    public void Validate_RulesThatAreTogetherTooLong_GetNoErrorForEachOfTheirValues()
+    {
+        // Each of these values is wrong. With an error for each of them, the answer would be many times as long as the request.
+        RoutingRule[] rules =
+        [
+            Rule("a", new RuleCondition { Channel = [.. Enumerable.Repeat("a", 100_000)] }),
+            Rule("default", null),
+        ];
+
+        Assert.Equal("rules", Assert.Single(RoutingRuleValidator.Validate(rules)).Path);
     }
 
     [Fact]

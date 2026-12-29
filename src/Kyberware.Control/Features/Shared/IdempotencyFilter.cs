@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 
 using Kyberware.Control.Infrastructure;
 
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Routing.Patterns;
 
 namespace Kyberware.Control.Features.Shared;
@@ -574,9 +573,6 @@ internal sealed class IdempotencyBufferingMiddleware
     /// <summary>Bodies above this size spill to a temporary file rather than to memory.</summary>
     private const int MemoryThresholdBytes = 64 * 1024;
 
-    /// <summary>Upper bound on buffered request bodies for idempotency hashing.</summary>
-    private const int MaxBufferedBodyBytes = 1024 * 1024;
-
     private readonly RequestDelegate _next;
 
     /// <summary>Creates the middleware.</summary>
@@ -596,21 +592,14 @@ internal sealed class IdempotencyBufferingMiddleware
 
         if (ShouldBuffer(context.Request))
         {
-            // The server counts a chunked body too, so that a body without a length gets the same answer. A route
-            // with a smaller limit keeps it.
-            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } size
-                && size.MaxRequestBodySize is null or > MaxBufferedBodyBytes)
-            {
-                size.MaxRequestBodySize = MaxBufferedBodyBytes;
-            }
-
-            if (context.Request.ContentLength is > MaxBufferedBodyBytes)
+            // Some routes with a key read no body. Without this check, only the filter would find the limit, as an exception.
+            if (context.Request.ContentLength is > BodyLimitMiddleware.MaxBytes)
             {
                 context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
                 return;
             }
 
-            context.Request.EnableBuffering(MemoryThresholdBytes, bufferLimit: MaxBufferedBodyBytes);
+            context.Request.EnableBuffering(MemoryThresholdBytes, bufferLimit: BodyLimitMiddleware.MaxBytes);
         }
 
         await _next(context);
@@ -621,12 +610,12 @@ internal sealed class IdempotencyBufferingMiddleware
     /// <returns><see langword="true"/> when buffering is needed.</returns>
     /// <remarks>
     /// Both known-length and chunked bodies (<c>Content-Length</c> absent) are buffered up to
-    /// <see cref="MaxBufferedBodyBytes"/> so a chunked caller cannot bypass body-hash binding for an
+    /// <see cref="BodyLimitMiddleware.MaxBytes"/> so a chunked caller cannot bypass body-hash binding for an
     /// idempotency key. The streamed bulk import is excluded by name.
     /// </remarks>
     private static bool ShouldBuffer(HttpRequest request)
     {
-        if (!request.Headers.ContainsKey(IdempotencyFilter.HeaderName))
+        if (!ManagementApi.Owns(request) || !request.Headers.ContainsKey(IdempotencyFilter.HeaderName))
         {
             return false;
         }

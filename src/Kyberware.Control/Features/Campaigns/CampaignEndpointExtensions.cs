@@ -19,8 +19,9 @@ public static class CampaignEndpointExtensions
     /// <summary>What a campaign accepts although a link does not.</summary>
     private const string CheckedInALink =
         "A campaign can be incomplete: the control plane checks its values when a short link uses them. An unsafe target "
-        + "URL, routing rules that are not valid, a wrong deep link path and too many tags are thus stored here, and each new "
-        + "link that gets them is refused. The error then names the member of the link.";
+        + "URL, routing rules that are not valid, and a wrong deep link path are thus stored here, and each new link that gets "
+        + "them is refused. The error then names the member of the link. The limits for the length of a text and for the number "
+        + "of items are here the same as for a link. Only a text in a routing rule has no limit of its own here.";
 
     /// <summary>Maps <c>/api/v1/campaigns</c>.</summary>
     /// <param name="app">The endpoint route builder.</param>

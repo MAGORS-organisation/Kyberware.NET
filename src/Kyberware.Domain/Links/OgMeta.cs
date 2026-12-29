@@ -8,28 +8,31 @@ namespace Kyberware.Domain.Links;
 /// </remarks>
 public sealed record OgMeta
 {
+    /// <summary>The most characters of each text. The image URL has the same limit, as each other URL.</summary>
+    public const int MaxTextLength = 2048;
+
     /// <summary>Default value for <see cref="Type"/>.</summary>
     public const string DefaultType = "website";
 
     /// <summary>Default value for <see cref="TwitterCard"/>.</summary>
     public const string DefaultTwitterCard = "summary_large_image";
 
-    /// <summary><c>og:title</c>.</summary>
+    /// <summary><c>og:title</c>. It can have at most 2,048 characters.</summary>
     public string? Title { get; init; }
 
-    /// <summary><c>og:description</c>.</summary>
+    /// <summary><c>og:description</c>. It can have at most 2,048 characters.</summary>
     public string? Description { get; init; }
 
     /// <summary><c>og:image</c>. It must be an absolute URL with at most 2,048 characters.</summary>
     public string? ImageUrl { get; init; }
 
-    /// <summary><c>og:site_name</c>.</summary>
+    /// <summary><c>og:site_name</c>. It can have at most 2,048 characters.</summary>
     public string? SiteName { get; init; }
 
-    /// <summary><c>og:type</c>. Without it, the page has <c>website</c>.</summary>
+    /// <summary><c>og:type</c>. Without it, the page has <c>website</c>. It can have at most 2,048 characters.</summary>
     public string? Type { get; init; }
 
-    /// <summary><c>twitter:card</c>. Without it, the page has <c>summary_large_image</c>.</summary>
+    /// <summary><c>twitter:card</c>. Without it, the page has <c>summary_large_image</c>. It can have at most 2,048 characters.</summary>
     public string? TwitterCard { get; init; }
 
     /// <summary>Metadata with nothing set beyond the two format defaults.</summary>

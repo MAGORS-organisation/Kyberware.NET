@@ -9,10 +9,10 @@ namespace Kyberware.Cli.Workspaces;
 /// </summary>
 /// <remarks>
 /// <para>
-/// A caller that passes the operator rule of the server is either the workspace that operates it, which the
-/// server protects itself (409), or, in single-workspace mode with no operator known, the only workspace that is
-/// not deleted, which the server would let suspend or delete itself. Afterwards no key or sign-in would
-/// authenticate, so nobody could make it active again: a lockout of the whole server.
+/// A caller that passes the operator rule of the server is the workspace that operates it: the one that the server
+/// knows, or, in single-workspace mode with no operator known, the only workspace that is not deleted. Without it,
+/// no key or sign-in would authenticate, so nobody could make it active again: a lockout of the whole server. The
+/// server refuses this too (409), but only after the question.
 /// </para>
 /// <para>
 /// The guard reads the workspace of the credential (<c>GET /api/v1/tenants/me</c>). When that read fails, for

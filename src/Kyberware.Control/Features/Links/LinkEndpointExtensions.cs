@@ -23,6 +23,11 @@ namespace Microsoft.AspNetCore.Builder;
 /// </remarks>
 public static class LinkEndpointExtensions
 {
+    /// <summary>The conflict of a change with another change. A key repeats its first answer, also a refusal.</summary>
+    private const string ChangedMeanwhile =
+        "When another request changes the short link at the same time, the answer is `409` with the type `write-conflict`. "
+        + "This request then changed nothing, and you can send it again with a new `Idempotency-Key`.";
+
     /// <summary>Maps <c>/api/v1/links</c> and everything beneath it.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same builder, for chaining.</returns>
@@ -76,11 +81,16 @@ public static class LinkEndpointExtensions
                 + "of your own. The answer has one line for each row, in the same order, as soon as the row is processed. A "
                 + "row that fails does not stop the import. A tenant can run two imports at the same time "
                 + "(`Kyberware:RateLimits:BulkConcurrentBatches`), and an import has at most 10,000 rows "
-                + "(`Kyberware:Control:BulkMaxRows`).\n\n"
+                + "(`Kyberware:Control:BulkMaxRows`). "
+                + string.Create(CultureInfo.InvariantCulture, $"A line has at most {BulkCreateLinks.MaxLineLength:N0} characters. ")
+                + "The body has no other limit.\n\n"
                 + "A repeated request with the same `Idempotency-Key` imports nothing. Its answer is the summary of the first "
                 + "import, as `application/json`. The control plane does not compare the rows, so use a new key for each import.")
             // The handler itself reserves the key, because the filter would keep the whole body in memory.
             .WithMetadata(new IdempotencyMetadata(IdempotentReplay.StoredResponse))
+
+            // The handler has its own limits. The one of the server would end an import in the middle.
+            .WithMetadata(new DisableRequestSizeLimitAttribute())
             .Accepts<BulkLinkItem>(BulkCreateLinks.ContentType)
             .Produces<BulkLinkResult>(StatusCodes.Status200OK, BulkCreateLinks.ContentType)
             .Produces<BulkImportSummary>(StatusCodes.Status200OK, "application/json");
@@ -108,7 +118,8 @@ public static class LinkEndpointExtensions
             .WithDescription(
                 "An absent member does not change, `null` clears the member, and another value replaces it. A list or an "
                 + "object is replaced as a whole. Each change makes a new version. A quarantined short link cannot change: "
-                + "the answer is `409` with the type `link-quarantined`.")
+                + "the answer is `409` with the type `link-quarantined`. "
+                + ChangedMeanwhile)
             .Produces<LinkResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict)
@@ -123,7 +134,8 @@ public static class LinkEndpointExtensions
             .WithDescription(
                 "The short link answers `404`, and it keeps its slug and its versions. To switch it on again, send "
                 + "`is_active: true` in a `PATCH`. A quarantined short link cannot be archived: the answer is `409` with the "
-                + "type `link-quarantined`.")
+                + "type `link-quarantined`. "
+                + ChangedMeanwhile)
             .Produces<LinkResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);

@@ -44,22 +44,33 @@ internal static class ExportWords
         ["claim_codes"] = "claim codes",
         ["signing_keys"] = "signing keys",
         [RawClicks] = null,
+        ["links.quarantined_at"] = QuarantinedLinks,
+        ["api_keys.revoked_at"] = RevokedApiKeys,
         ["sdk_events"] = SdkEvents,
         ["webhook_deliveries"] = WebhookDeliveries,
         ["link_versions"] = LinkVersions,
+        ["domain_verifications"] = DomainChecks,
     };
 
     /// <summary>
-    /// What the export layout that this CLI knows leaves out without naming it in the manifest, in the order the line names it.
+    /// What the export layout that this CLI knows leaves out, also when the manifest does not name it, in the order the line
+    /// names it.
     /// </summary>
     private static readonly string[] UnnamedGaps =
     [
-        "quarantined links",
-        "revoked API keys",
+        QuarantinedLinks,
+        RevokedApiKeys,
         SdkEvents,
         WebhookDeliveries,
         LinkVersions,
+        DomainChecks,
     ];
+
+    /// <summary>The phrase of the links in quarantine.</summary>
+    private const string QuarantinedLinks = "quarantined links";
+
+    /// <summary>The phrase of the revoked API keys.</summary>
+    private const string RevokedApiKeys = "revoked API keys";
 
     /// <summary>The phrase of the SDK events.</summary>
     private const string SdkEvents = "SDK events (conversions and other app events)";
@@ -69,6 +80,9 @@ internal static class ExportWords
 
     /// <summary>The phrase of the link versions.</summary>
     private const string LinkVersions = "link version history";
+
+    /// <summary>The phrase of the results of the domain checks.</summary>
+    private const string DomainChecks = "domain check history";
 
     /// <summary>The label of a file of the archive in the <c>Rows in the archive</c> section.</summary>
     /// <param name="entry">The name of the entry, for example <c>campaigns.ndjson</c>.</param>

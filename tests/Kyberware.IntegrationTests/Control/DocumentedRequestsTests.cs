@@ -89,6 +89,17 @@ public sealed class DocumentedRequestsTests(KyberwareInfrastructureFixture infra
 
                 await CompareLimitsAsync(place, text, "minLength", "maxLength", async length => await AnswerAsync(member, Listed(TextOf(member, length, request.Body))));
                 await CompareLimitsAsync(place, facts, "minItems", "maxItems", async count => await AnswerAsync(member, ListOf(member, count)));
+                await CompareLimitsAsync(place, facts, "minProperties", "maxProperties", async count => await AnswerAsync(member, MapOf(count)));
+
+                if (facts["propertyNames"] is JsonObject name)
+                {
+                    await CompareLimitsAsync($"{place} name", name, "minLength", "maxLength", async length => await AnswerAsync(member, MapOf(1, nameLength: length)));
+                }
+
+                if (facts["additionalProperties"] is JsonObject entry)
+                {
+                    await CompareLimitsAsync($"{place} value", entry, "minLength", "maxLength", async length => await AnswerAsync(member, MapOf(1, valueLength: length)));
+                }
 
                 if (IsTextWithoutALimit(member, facts)
                     && await AnswerAsync(member, TextOf(member, 10_000, request.Body)) is ['4', ..] refusal
@@ -276,6 +287,7 @@ public sealed class DocumentedRequestsTests(KyberwareInfrastructureFixture infra
         {
             "event_types" => JsonValue.Create("link.created"),
             "events" => new JsonObject { ["type"] = "session" },
+            "cert_fingerprints" or "play_signing_fingerprints" => (JsonNode)item.ToString("x64", CultureInfo.InvariantCulture),
             "routing_rules" => new JsonObject
             {
                 ["id"] = $"r{item}",
@@ -284,6 +296,12 @@ public sealed class DocumentedRequestsTests(KyberwareInfrastructureFixture infra
             },
             _ => (JsonNode)$"t{item}",
         })]);
+
+    /// <summary>An object with this number of members, whose names a client chooses.</summary>
+    private static JsonObject MapOf(int count, int nameLength = 10, int valueLength = 1) => new(
+        [.. Enumerable.Range(1, count).Select(item => KeyValuePair.Create(
+            string.Create(CultureInfo.InvariantCulture, $"utm_{item}").PadRight(nameLength, '_'),
+            (JsonNode?)new string('a', valueLength)))]);
 
     private async Task<Installation> InstallAsync(string name)
     {

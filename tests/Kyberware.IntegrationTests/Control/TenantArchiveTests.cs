@@ -60,8 +60,9 @@ public sealed class TenantArchiveTests(KyberwareInfrastructureFixture infrastruc
         // The CLI client translates these names.
         Assert.Equal(
             [
-                "api_keys.hash", "sdk_keys", "webhook_subscriptions.secret_encrypted", "installs.login_key_hash", "audit_log.actor_id",
-                "click_events", "click_login_hints", "claim_codes", "signing_keys",
+                "api_keys.hash", "sdk_keys", "api_keys.revoked_at", "webhook_subscriptions.secret_encrypted", "webhook_deliveries",
+                "links.quarantined_at", "link_versions", "domain_verifications", "installs.login_key_hash", "audit_log.actor_id",
+                "click_events", "sdk_events", "click_login_hints", "claim_codes", "signing_keys",
             ],
             manifest["omissions"]!.AsArray().Select(omission => ((string)omission!).Split(':')[0]));
 

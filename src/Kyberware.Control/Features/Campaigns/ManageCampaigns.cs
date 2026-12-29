@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 
+using Kyberware.Control.Features.Links;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
@@ -251,13 +252,37 @@ public static class ManageCampaigns
     /// <summary>Checks the values that are refused in a campaign already, and not only in a link that is created from it.</summary>
     /// <param name="document">The values of the request.</param>
     /// <returns>Per member, what is wrong. Empty when the values may be stored.</returns>
+    /// <remarks>
+    /// The limits are the ones of a link: a longer value could never be in a link. Whether a value is useful, for example whether
+    /// a tag is empty or a target is safe, is a question for the link.
+    /// </remarks>
     private static Dictionary<string, string[]> Check(CampaignDocument document)
     {
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
 
-        if (!ControlJson.TryValidateOgMeta(document.Og, out string? ogError))
+        ControlJson.ValidateOgMeta(document.Og, "og", errors);
+        ControlJson.ValidateUtm(document.Utm, errors);
+        TextLimit.Check(document.TargetUrl, TargetUrlPolicy.MaxUrlLength, "target_url", errors);
+        TextLimit.Check(document.DeeplinkPath, RoutingRuleValidator.MaxDeeplinkPathLength, "deeplink_path", errors);
+
+        if (document.RoutingRules.Count > RoutingRuleValidator.MaxRules || RoutingRuleValidator.AreTooLong(document.RoutingRules))
         {
-            errors["og.image_url"] = [ogError];
+            errors["routing_rules"] =
+            [
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"A campaign can have at most {RoutingRuleValidator.MaxRules} routing rules, with at most {RoutingRuleValidator.MaxJsonBytes / 1024} KiB of JSON together."),
+            ];
+        }
+
+        if (document.Tags.Count > LinkWriteService.MaxTags || document.Tags.Any(static tag => tag?.Length > LinkWriteService.MaxTagLength))
+        {
+            errors["tags"] =
+            [
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"A campaign can have at most {LinkWriteService.MaxTags} tags, with at most {LinkWriteService.MaxTagLength} characters each."),
+            ];
         }
 
         ControlJson.ValidateNulls(document, errors);

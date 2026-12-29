@@ -351,23 +351,38 @@ public static class RoutingUrlBuilder
 
         string encoded = Uri.EscapeDataString(string.Join('&', segments));
 
-        // Trim from the tail until the encoded string fits, but never drop the click id: it is the only
-        // deterministic attribution channel Android has, while the UTM pairs are duplicated in the click
-        // stream anyway.
-        while (encoded.Length > MaxEncodedReferrerLength)
+        if (encoded.Length > MaxEncodedReferrerLength)
         {
-            int droppable = LastDroppableIndex(segments);
-
-            if (droppable < 0)
-            {
-                break;
-            }
-
-            segments.RemoveAt(droppable);
+            DropTail(segments, encoded.Length);
             encoded = Uri.EscapeDataString(string.Join('&', segments));
         }
 
         Set(parts.Query, ReferrerParameter, encoded);
+    }
+
+    /// <summary>
+    /// Removes pairs from the tail until the encoded string fits, but never the click id: it is the only deterministic
+    /// attribution channel Android has, while the UTM pairs are duplicated in the click stream anyway.
+    /// </summary>
+    /// <param name="segments">The pairs. No pair is empty.</param>
+    /// <param name="length">The length of the encoded string with all of them.</param>
+    /// <remarks>
+    /// One pass that only counts. A template that an older release stored has no limit, and with a new string after each pair,
+    /// one visit could take some minutes.
+    /// </remarks>
+    private static void DropTail(List<string> segments, int length)
+    {
+        for (int i = segments.Count - 1; i >= 0 && length > MaxEncodedReferrerLength; i--)
+        {
+            if (!IsClickIdSegment(segments[i]))
+            {
+                // The ampersand between two pairs has three characters when it is encoded.
+                length -= Uri.EscapeDataString(segments[i]).Length + 3;
+                segments[i] = string.Empty;
+            }
+        }
+
+        _ = segments.RemoveAll(static segment => segment.Length == 0);
     }
 
     /// <summary>
@@ -423,19 +438,6 @@ public static class RoutingUrlBuilder
         }
 
         return expanded;
-    }
-
-    private static int LastDroppableIndex(List<string> segments)
-    {
-        for (int i = segments.Count - 1; i >= 0; i--)
-        {
-            if (!IsClickIdSegment(segments[i]))
-            {
-                return i;
-            }
-        }
-
-        return -1;
     }
 
     private static bool IsClickIdSegment(string segment)
