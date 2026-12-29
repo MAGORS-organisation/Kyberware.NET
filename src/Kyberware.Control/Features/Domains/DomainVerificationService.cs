@@ -354,10 +354,11 @@ public sealed class DomainVerificationService
 
             return new FetchResult(0, 0, null, null, TransportFailed: true, SanitizeTransportError(exception));
         }
-        catch (IOException exception)
+        catch (Exception exception) when (exception is IOException or InvalidDataException or InvalidOperationException)
         {
-            // The connection broke off while the body was being read. That is a failed fetch of this
-            // one host, not a reason to abandon every host that comes after it in the pass.
+            // The connection broke off while the body was being read, or the body is not compressed as its header says.
+            // The second case has a type of its own for Brotli. That is a failed fetch of this one host, not a reason to
+            // abandon every host that comes after it in the pass.
             if (_logger.IsEnabled(LogLevel.Information))
             {
                 _logger.LogInformation(
@@ -367,7 +368,15 @@ public sealed class DomainVerificationService
                     exception.Message);
             }
 
-            return new FetchResult(0, 0, null, null, TransportFailed: true, "The connection was closed before the file was complete.");
+            return new FetchResult(
+                0,
+                0,
+                null,
+                null,
+                TransportFailed: true,
+                exception is IOException
+                    ? "The connection was closed before the file was complete."
+                    : "The file is not compressed as the host says.");
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

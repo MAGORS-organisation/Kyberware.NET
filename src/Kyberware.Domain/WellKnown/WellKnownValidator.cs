@@ -88,7 +88,7 @@ public static class WellKnownValidator
 
             declared = CollectAppIds(details);
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (IsAboutTheFile(ex))
         {
             issues.Add(new WellKnownValidationIssue(
                 ErrMalformed,
@@ -195,7 +195,7 @@ public static class WellKnownValidator
                 return issues;
             }
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (IsAboutTheFile(ex))
         {
             issues.Add(new WellKnownValidationIssue(
                 ErrMalformed,
@@ -331,6 +331,13 @@ public static class WellKnownValidator
 
         return usable;
     }
+
+    /// <summary>
+    /// Whether the reader refused the file. For half of a character it has no <see cref="JsonException"/>: an escape such as
+    /// <c>\ud83d</c> alone gives the second type, and a file that ends in the middle of a character gives the third one.
+    /// </summary>
+    private static bool IsAboutTheFile(Exception exception) =>
+        exception is JsonException or InvalidOperationException or ArgumentException;
 
     private static bool IsJsonContentType(string? contentType)
     {

@@ -2,6 +2,7 @@ using System.Buffers.Text;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -428,6 +429,67 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
 
         CapturedRequest arrived = await endpoint.WaitAsync(Ct);
         Assert.Equal("link.created", arrived.Headers["Kyberware-Event"]);
+    }
+
+    /// <summary>
+    /// The error of a delivery can have a text that the endpoint of a tenant sent, and PostgreSQL stores no U+0000. A pass ends
+    /// at its first error, so the deliveries behind this one would wait, also the ones of all other tenants.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task AnAnswerThatPostgreSqlCannotStore_DoesNotHoldBackTheNextDelivery()
+    {
+        await using CapturingEndpoint endpoint = await CapturingEndpoint.StartAsync(StatusCodes.Status202Accepted, Ct);
+        using TcpListener odd = new(IPAddress.Loopback, 0);
+        odd.Start();
+        Task answered = AnswerAsync();
+        Fixture fixture = await SeedAsync(
+            "webhooks-odd-answer",
+            settings => settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid first = await CreateSubscriptionAsync(
+            fixture, client, string.Create(CultureInfo.InvariantCulture, $"http://{odd.LocalEndpoint}/hook"), "link.created");
+        _ = await CreateSubscriptionAsync(fixture, client, endpoint.Url, "link.created");
+        using HttpResponseMessage link = await fixture.Key.PostRawAsync(
+            client, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "slug": "odd-answer", "target_url": "https://example.com/landing"}""", Ct);
+        Assert.Equal(HttpStatusCode.Created, link.StatusCode);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            "UPDATE webhook_deliveries SET next_attempt_at = next_attempt_at - interval '1 minute' WHERE subscription_id = $1",
+            [first],
+            Ct);
+
+        // The lease is so long that only one pass can send the second delivery.
+        using HttpClient dispatcher = StartControl(settings =>
+        {
+            settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true";
+            settings["Kyberware:Webhooks:PollIntervalSeconds"] = "1";
+            settings["Kyberware:Persistence:WebhookLeaseSeconds"] = "3600";
+            KyberwareTestSettings.RunOnly(settings, "WebhookDispatch");
+        }).CreateDirectClient();
+
+        _ = await endpoint.WaitAsync(Ct);
+        await answered;
+        Assert.Contains(
+            "not now",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT last_error FROM webhook_deliveries WHERE subscription_id = $1", [first], Ct),
+            StringComparison.Ordinal);
+
+        async Task AnswerAsync()
+        {
+            using TcpClient connection = await odd.AcceptTcpClientAsync(Ct);
+            await using NetworkStream stream = connection.GetStream();
+            byte[] request = new byte[65536];
+            int read = 0;
+
+            // The payload is one JSON object, and no header of the request has a brace.
+            while (Encoding.UTF8.GetString(request, 0, read) is not [.., '}'])
+            {
+                read += await stream.ReadAsync(request.AsMemory(read), Ct);
+            }
+
+            await stream.WriteAsync("HTTP/1.1 500 not\0now\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"u8.ToArray(), Ct);
+        }
     }
 
     [RequiresDockerFact]
