@@ -56,7 +56,7 @@ public sealed class KeyRing : IKeyRing
 
         // The key is only derived when nothing configured can sign. Deriving it unconditionally
         // would put an unused secret in memory for no reason.
-        SigningKeyMaterial fallback = configuredSigner ?? SigningKeyFactory.DeriveBootstrapKey(_options, now);
+        SigningKeyMaterial fallback = configuredSigner ?? SigningKeyFactory.DeriveBootstrapKey(_options);
 
         if (configuredSigner is null)
         {

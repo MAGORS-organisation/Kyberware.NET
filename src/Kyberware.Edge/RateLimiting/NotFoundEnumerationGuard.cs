@@ -175,7 +175,7 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
             return false;
         }
 
-        RememberLocalBan(networkKey, log: false);
+        // This node does not keep the ban, because only Valkey knows when it ends. Each request asks Valkey anyway.
         _metrics.RecordShadowBanned();
 
         return true;
@@ -213,7 +213,7 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
                 }
 
                 await _distributedStore.SetBanAsync(BanKey(networkKey), ShadowBanWindow, cancellationToken).ConfigureAwait(false);
-                RememberLocalBan(networkKey, log: true);
+                Ban(networkKey);
                 return NotFoundVerdict.Exhausted;
             }
         }
@@ -271,9 +271,7 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
     /// entries are dropped first and only the earliest-expiring excess entries are evicted so active
     /// bans stay intact.
     /// </remarks>
-    private void Ban(string networkKey) => RememberLocalBan(networkKey, log: true);
-
-    private void RememberLocalBan(string networkKey, bool log)
+    private void Ban(string networkKey)
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
 
@@ -286,10 +284,7 @@ public sealed partial class NotFoundEnumerationGuard : IDisposable
 
         if (_bans.TryAdd(networkKey, expiresAt))
         {
-            if (log)
-            {
-                EdgeLog.ShadowBanned(_logger, networkKey, _shadowBanMinutes);
-            }
+            EdgeLog.ShadowBanned(_logger, networkKey, _shadowBanMinutes);
         }
         else
         {

@@ -39,6 +39,9 @@ MOVING = {
     "attribution_quality_daily": {"updated_at": ALWAYS, "matches": COUNTED, "confidence_sum": COUNTED},
 }
 
+# In these tables, such a pass also deletes a row: its installations got a match or a platform, and count in a different row.
+GOING = dict.fromkeys(("install_rollup_hourly", "install_rollup_daily", "attribution_quality_daily"), COUNTED)
+
 # After a move, the test needs a new row in each table that the release knows. In these tables, no request makes one.
 NO_NEW_ROW = {
     "slug_sequences": "a control plane reserves a range of slugs with its first short link, and then uses this range",
@@ -162,8 +165,10 @@ def _comparison(name: str, key: list[str], values: list[str]) -> str:
     settled = {column: f" AND ({condition})" for column, condition in MOVING.get(name, {}).items()}
     where_key = " || ' ' || ".join(f"o.{_name(column)}::text" for column in key)
     source = f"FROM {SCHEMA}.{_name(name)} o LEFT JOIN public.{_name(name)} n ON {_same_row(key)}"
+    must_stay = f" AND ({GOING[name]})" if name in GOING else ""
     queries = [
-        f"SELECT '' AS col, count(*) AS rows, min({where_key}) AS example, NULL AS old, NULL AS new {source} WHERE n.{_name(key[0])} IS NULL"
+        f"SELECT '' AS col, count(*) AS rows, min({where_key}) AS example, NULL AS old, NULL AS new {source} "
+        f"WHERE n.{_name(key[0])} IS NULL{must_stay}"
     ]
     queries += [
         f"SELECT '{column}', count(*), min({where_key}), (array_agg(left(o.{_name(column)}::text, 120) ORDER BY {where_key}))[1], "

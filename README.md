@@ -119,9 +119,13 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 
 **PostgreSQL does not answer:**
 
-- The edge nodes serve each short link that is in L1 or L2, until its entry expires. All other short links get HTTP `503`.
+- The edge nodes serve each short link that is in L1 or L2, until its entry expires.
+- All other short links get HTTP `503`. If PostgreSQL hangs, a visitor waits between 5 and 16 seconds for this answer.
 - The edge nodes lose the click events of this time.
-- The API and the SDK routes answer with HTTP `503`.
+- The API and the SDK routes answer with HTTP `503`. If PostgreSQL hangs, this can take about two minutes.
+- The control plane keeps a checked key in memory for 60 seconds at most. After that, it must check the key again, and this is not possible now. A network that sends more than 10 requests with this key in one minute then gets HTTP `429` for the further ones. This applies to an API key and to an SDK key, also to a correct one.
+- After a `503` or a `429`, the SDKs keep their events and send them later.
+- When PostgreSQL answers again, the first query of an edge node can still fail, because its connection is old. One visitor then gets HTTP `503`, or the edge node loses the click events of up to 250 ms.
 
 ---
 
@@ -1043,6 +1047,7 @@ First find the service that does not work, and read its log ([Check the State](#
 |---|---|---|
 | The bootstrap owner key does not sign in after a new installation. | The database is not ready, or the control plane does not accept the key. | [The Bootstrap Owner Key Does Not Sign In](#the-bootstrap-owner-key-does-not-sign-in) |
 | `docker compose up -d` ends with an error, `migrate` shows `Exited (1)`, and the short links do not answer. | The log of `migrate` has the reason. Often a backup or an open transaction locks a table that the migration changes. | End the backup or the transaction, and then run `docker compose up -d` again. |
+| `docker compose up -d` ends with `dependency failed to start`, and `caddy` shows `Created`. | A service needed too long for its start, for example on a slow server. | Wait until `docker compose ps -a` shows `healthy` for the edge nodes and the control plane, and then run `docker compose up -d` again. If a service does not become healthy, read its log. |
 | No domain answers, and `docker compose ps -a` shows that `caddy` starts again and again. | `deploy/Caddyfile` has a mistake. | Do steps 3 and 4 for Docker Compose in [Add a Custom Domain](#add-a-custom-domain). Step 3 names the mistake. |
 | The API and the short links that are not in a cache return HTTP `503`. `/readyz` shows `database: Degraded`. | PostgreSQL does not answer, or the role of the edge nodes has no rights. | Run `docker compose logs postgres`, and then `docker compose up -d postgres`. If the log of the edge nodes has `permission denied`, see the next table. |
 | Country rules do not match, and `/readyz` shows `resolve: Degraded`. | An edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Look for `Geographic database` in the log of the edge nodes. If the control plane downloads the file, look for `geoip-update` in its log. |
@@ -1289,6 +1294,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 - **Authentication:** Send an API key in the header `Authorization: Bearer kyberware_...`. The CLI client can also sign in through your identity provider ([docs/cli.md](docs/cli.md#single-sign-on)).
 - **Repeated requests:** With the header `Idempotency-Key` (1 to 255 characters), you can send a request again within 24 hours without a second effect (`Kyberware:Persistence:IdempotencyRetentionHours`). The OpenAPI document says which routes accept this header. The routes of short links, campaigns, domains, apps, tenants, and keys that create, change, or delete an object accept it.
   - The header `Idempotency-Replayed: true` marks a stored answer. For a repeated bulk import, the answer is the summary of the first import.
+  - If the control plane stops abnormally during the first request, each repeated request gets HTTP `409` (`in_progress`) until the 24 hours are over. Look for the object. If it does not exist, send the request with a new key.
   - The control plane shows a new key only one time, and stores only its Argon2id hash. Thus a repeated request for a new API key or SDK key returns HTTP `409` (`one_time_secret`).
 
 ---
@@ -1301,6 +1307,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 - **Single-Domain TLS/Ingress:** Docker Compose and Helm configure TLS and routing for one custom domain. Until version `1.1`, you must configure each additional domain yourself ([Add a Custom Domain](#add-a-custom-domain)).
 - **Helm Without Valkey:** Each pod protects the consent form (`POST /_dl/consent`) against a repeated token only for itself. A change does not reach the caches of the other pods.
 - **ClickHouse Provider:** The provider is experimental and only reads. Kyberware writes all events to PostgreSQL, and you operate the replication to ClickHouse yourself.
+- **Late Events in the Statistics:** The control plane adds up the installs and the conversions of an hour until about three hours after its end. A conversion or a match can come later, for example after an offline period of the device. It can be missing in a report for whole days in UTC, and in a time series for whole hours. It can also be missing in each report that starts more than 30 days ago. The other reports count the single events, so they have it.
 - **Key Rotation:** The control plane replaces only the webhook signing key. The key of the consent token on the edge nodes changes only when you change `KYBERWARE_EDGE_SECRET`. No command replaces a key immediately ([Webhook Signing Keys](#webhook-signing-keys)).
 - **Deferred Deep Links Without an Interstitial:** A deferred deep link needs an `app_or_store` rule without `interstitial: never`. A `store_only` rule always goes to the store, without the consent form and without a claim code. An `app_or_store` rule with `interstitial: never` does the same, except in an in-app browser. On Android, these rules also work when the address of the short link already has the consent of the user (`dl_consent=all`).
 - **Firebase Dynamic Links Import:** The import does not use all values of a link, and you must correct some links yourself. [docs/cli.md](docs/cli.md#limits-of-the-import) has the limits.

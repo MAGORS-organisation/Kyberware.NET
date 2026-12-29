@@ -1164,6 +1164,9 @@ kyberware stats export --format parquet -o clicks.parquet
 - **Older data:** if the period starts more than 30 days ago, the command counts whole days in UTC. Some numbers can
   then be too low, and a warning names them. An export of such a period ends at 00:00 UTC of the current day at the
   latest.
+- **Late events:** after an offline period, a device can send its events more than about three hours late. A conversion or
+  a match from them can then be missing in a period of whole hours or whole days. If the period starts in the last 30 days,
+  you can count the single events: end it some seconds earlier, for example with `--to 2026-11-30T23:59:50Z`.
 - **Dimensions:** `country`, `region`, `platform`, `os-family`, `device-class`, `channel`, `language`, `referrer-host`,
   `decision`, `link`, `template`, and `ab-bucket`.
 - **`--link` and `--template`:** all numbers are only for these short links. Installs count only if the server

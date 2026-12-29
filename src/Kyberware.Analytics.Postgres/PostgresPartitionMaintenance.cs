@@ -48,8 +48,7 @@ internal static partial class PostgresPartitionMaintenance
             }
             while (inCall > 0 && timeProvider.GetElapsedTime(started) < WorkingTime);
         }
-        catch (PostgresException exception)
-            when (exception.SqlState is PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.DeadlockDetected)
+        catch (PostgresException exception) when (IsLocked(exception))
         {
             // For example, a backup reads the tables. There are partitions for some days, so the next run is early enough.
             LogTablesLocked(logger, exception);
@@ -60,6 +59,10 @@ internal static partial class PostgresPartitionMaintenance
             LogPartitionsCreated(logger, created, DaysAhead);
         }
     }
+
+    /// <summary>Whether another transaction uses the event tables for too long.</summary>
+    internal static bool IsLocked(PostgresException exception) =>
+        exception.SqlState is PostgresErrorCodes.LockNotAvailable or PostgresErrorCodes.DeadlockDetected;
 
     [LoggerMessage(
         EventId = 6305,
@@ -72,5 +75,5 @@ internal static partial class PostgresPartitionMaintenance
         Level = LogLevel.Warning,
         Message = "Partition maintenance waits for its next run, because another transaction uses the event tables, "
                   + "for example a backup.")]
-    private static partial void LogTablesLocked(ILogger logger, Exception exception);
+    internal static partial void LogTablesLocked(ILogger logger, Exception exception);
 }

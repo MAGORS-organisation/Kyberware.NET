@@ -168,7 +168,8 @@ services:
       interval: 15s
       timeout: 3s
       retries: 3
-      start_period: 20s
+      # A busy or slow server can need more than a minute for a start. The first good check ends this time.
+      start_period: 120s
 
   kyberware-control:
     <<: *dotnet-service
@@ -251,7 +252,7 @@ services:
       interval: 15s
       timeout: 3s
       retries: 3
-      start_period: 30s
+      start_period: 120s
 
   # One-shot: applies the EF Core migrations (src/Kyberware.Persistence, InitialSchema and later) and
   # exits. The control image carries /app/efbundle, a framework-dependent `dotnet ef migrations

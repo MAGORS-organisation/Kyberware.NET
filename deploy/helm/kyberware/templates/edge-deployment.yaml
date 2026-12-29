@@ -111,6 +111,7 @@ spec:
               path: {{ .Values.edge.probes.livenessPath }}
               port: http
             periodSeconds: {{ .Values.edge.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.edge.probes.startup.timeoutSeconds }}
             failureThreshold: {{ .Values.edge.probes.startup.failureThreshold }}
           livenessProbe:
             httpGet:
