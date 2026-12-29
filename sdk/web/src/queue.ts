@@ -13,8 +13,8 @@ import type { KyberwareEvent, KyberwareEventType } from './types.js';
  * - Retriable failures (network, timeout, 408, 429, 5xx) keep the events and back off
  *   exponentially, honouring `Retry-After`. Non-retriable failures (400, 401, 403, 413) drop
  *   the batch: a body the server refuses today it will refuse tomorrow. A 429 also halves the
- *   batch size for the rest of the page view, because a deployment may set
- *   `EventsBurstLimit` below 100 and refuses any larger batch outright.
+ *   batch size for the rest of the page view, because a control plane of `1.0.0-a3` or earlier
+ *   can have an `EventsBurstLimit` below 100, and it refuses each larger batch.
  * - On `pagehide` / hidden tab the queue sends one batch with `fetch` `keepalive`, which is
  *   the only unload-safe transport that can carry the `Authorization` header. The batch is
  *   kept under the browser's 64 KiB keepalive body cap and removed optimistically, because no

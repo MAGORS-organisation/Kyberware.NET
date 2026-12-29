@@ -261,7 +261,10 @@ link with it.
    `kyberware stats quality --last 1h`. The table `By method` must have the method `login`.
 
 The SDK needs the attribution consent for this. If your page never calls `resolve()`, you can omit `url`. The SDK then
-reads the click from `dl_cid` in the address of the page.
+reads the click from `dl_cid` in the address of the page. But always give `url` when your page records the login hint
+immediately after it opens, for example for a visitor who is signed in already. The edge node stores the click only after
+the redirect. Until then, the control plane refuses a login hint without `url` if one of your custom domains has a
+stricter consent mode.
 
 A login hint is valid for 24 hours by default. If `accepted` is `false`, the control plane did not store the login hint,
 and the answer has no `expiresAt`.
