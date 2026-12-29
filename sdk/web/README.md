@@ -284,7 +284,9 @@ The SDK sends no event itself. Your page sends each event:
 
 - **Consent:** without the analytics consent, the SDK drops each event.
 - **Delivery:** the SDK sends the events some seconds later, or when the visitor leaves the page. Without a network, it
-  keeps up to 200 events for up to 30 days.
+  keeps up to 200 events for up to 30 days. When the SDK gets no answer, it can send an event again, and a control plane
+  from `1.0.0-b1` on counts it one time. With the analytics consent alone, this is true only on the same page. Each page
+  load then has a different installation ID, so an event that a later page sends again counts one more time.
 - **Limit (default):** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the
   other events later.
 

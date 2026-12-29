@@ -272,7 +272,8 @@ The SDK sends the first two events itself. Your app sends the others:
   `gateEventsOnAnalyticsConsent: false` in the configuration switches this rule off. Do this only if you do not need the
   consent for your events.
 - **Delivery:** the SDK sends the events some seconds later. Without a network, it keeps up to 200 events for up to 30
-  days.
+  days. When the SDK gets no answer, it can send an event again, and a control plane from `1.0.0-b1` on counts it one
+  time.
 - **Limit (default):** one installation can send 120 events at once, and then 60 events in one minute. The SDK sends the
   other events later.
 
