@@ -719,7 +719,6 @@ public class KyberwareClient internal constructor(
         private const val MILLIS_PER_MINUTE = 60_000
         private const val QUEUE_DIRECTORY = "net.kyberware.sdk"
         private const val INSTALL_MARKER = "net.kyberware.sdk.installed"
-        private const val PENDING_MARKER = "$INSTALL_MARKER.new"
         private const val TRANSIENT_REFERRER_RETRY_SECONDS = 300
         private const val CLOSED = "Kyberware.deleteLocalData closed it: use the client of the next Kyberware.initialize"
 
@@ -812,25 +811,23 @@ public class KyberwareClient internal constructor(
          * deletion left when the process ended in the middle of it.
          *
          * The first start is the one without the install marker. The marker lives in `noBackupFilesDir`, which Auto Backup
-         * and device transfer never copy, so it is missing after a fresh install and after a restore. It gets its name
-         * only after the deletion: when the process ends before that, the next start deletes the rest. When no marker can
-         * be written, nothing is deleted, so a broken disk does not rotate the install id on every launch.
+         * and device transfer never copy, so it is missing after a fresh install and after a restore. It comes after the
+         * deletion: when the process ends before that, the next start deletes the rest, and on a full disk, the deletion
+         * makes room for it. Without access to its folder, nothing is deleted: otherwise, each launch would be a first
+         * start, and rotate the install id.
          */
         private fun deleteDataOfAnotherInstallation(application: Context, log: SdkLog) {
-            val marker = File(application.noBackupFilesDir, INSTALL_MARKER)
-            val pending = File(application.noBackupFilesDir, PENDING_MARKER)
+            val folder = application.noBackupFilesDir
+            val marker = File(folder, INSTALL_MARKER)
             try {
                 if (marker.exists()) return
-                // The result does not count: an earlier start or a different process can have made this file.
-                pending.createNewFile()
+                if (!folder.canWrite()) return log.warn("install marker could not be written, no access to its folder")
+                if (deleteData(application)) marker.createNewFile()
             } catch (e: IOException) {
                 log.warn("install marker could not be written", e)
-                return
             } catch (e: SecurityException) {
                 log.warn("install marker could not be written", e)
-                return
             }
-            if (deleteData(application)) pending.renameTo(marker)
         }
 
         /**
@@ -841,11 +838,8 @@ public class KyberwareClient internal constructor(
          * @return whether everything is gone.
          */
         fun deleteLocalData(application: Context): Boolean {
-            var done = true
-            for (name in listOf(INSTALL_MARKER, PENDING_MARKER)) {
-                val marker = File(application.noBackupFilesDir, name)
-                done = (marker.delete() || !marker.exists()) && done
-            }
+            val marker = File(application.noBackupFilesDir, INSTALL_MARKER)
+            val done = marker.delete() || !marker.exists()
             return deleteData(application) && done
         }
 

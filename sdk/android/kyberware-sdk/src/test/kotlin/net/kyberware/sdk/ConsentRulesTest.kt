@@ -464,13 +464,18 @@ class ConsentRulesTest {
 
             var changes = 0
             val step = { check(++changes != failure) { "the process ends" } }
-            app.beforeDelete = step
+            val filesBefore = ArrayList<String>()
+            app.beforeDelete = {
+                filesBefore += app.noBackupFilesDir.list()!!
+                step()
+            }
             app.beforeWrite = step
             app.isDiskFull = failure == 0
             app.canDelete = failure != 5
             val first = runCatching { client() }.getOrNull()
             assertEquals(failure in 1..4, first == null, "failure $failure")
             if (failure == 0) assertNotEquals(old.installId, first!!.installId)
+            assertEquals(emptyList<String>(), filesBefore, "a full disk can have no room for a file before the deletion")
             app.beforeDelete = {}
             app.beforeWrite = {}
             app.isDiskFull = false
@@ -698,21 +703,6 @@ class ConsentRulesTest {
 
         assertNotEquals(client.installId, next.installId)
         assertEquals("", waiting, "an event of the old installation must not go out with the new ID")
-    }
-
-    @Test
-    fun deleteLocalData_afterAFirstStartThatFailed_leavesNothing() {
-        for (isFull in listOf(true, false)) {
-            app.isDiskFull = isFull
-            app.canDelete = isFull
-            client().close()
-            app.isDiskFull = false
-            app.canDelete = true
-
-            assertTrue(KyberwareClient.deleteLocalData(app))
-
-            assertEquals(emptyList<String>(), app.leftovers(), "full: $isFull")
-        }
     }
 
     @Test
