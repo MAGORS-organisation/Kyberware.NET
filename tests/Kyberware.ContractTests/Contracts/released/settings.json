@@ -1084,7 +1084,8 @@
     },
     "helm control.probes.startup.timeoutSeconds": {
       "minimum": 1,
-      "type": "integer"
+      "type": "integer",
+      "default": "3"
     },
     "helm control.replicaCount": {
       "minimum": 1,
@@ -1720,7 +1721,8 @@
     },
     "helm edge.probes.startup.timeoutSeconds": {
       "minimum": 1,
-      "type": "integer"
+      "type": "integer",
+      "default": "3"
     },
     "helm edge.replicaCount": {
       "minimum": 1,

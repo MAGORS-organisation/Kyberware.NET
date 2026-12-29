@@ -136,6 +136,26 @@ public sealed partial class ShippedNamesTests
     }
 
     /// <summary>
+    /// The schema of the chart permits each of these values. A value that no template reads has no effect, and nobody notices: the
+    /// start-up probe then waited only one second for an answer, the default of Kubernetes.
+    /// </summary>
+    [Fact]
+    public void EachTimeOfAProbe_ReachesThePod()
+    {
+        string[] unused =
+        [
+            .. from setting in SettingsInterface.Build([])["properties"]!.AsObject()
+               let time = ProbeTime().Match(setting.Key)
+               where time.Success
+                   && !RepositoryLayout.Read($"deploy/helm/kyberware/templates/{time.Groups["service"].Value}-deployment.yaml")
+                       .Contains($"{{{{ .Values.{time.Groups["value"].Value} }}}}", StringComparison.Ordinal)
+               select setting.Key,
+        ];
+
+        Assert.Empty(unused);
+    }
+
+    /// <summary>
     /// The script tells the reader to run <c>./setup-dev.sh</c>. A file from Windows does not have the mode for this, so set it in
     /// the index: <c>git update-index --chmod=+x</c>. The umask of a clone can remove the right of the group and of all others.
     /// </summary>
@@ -250,6 +270,9 @@ public sealed partial class ShippedNamesTests
         "^  kyberware-(?<service>[a-z]+):\n(?:(?!  [a-z]).*\n)*?      start_period: (?<seconds>[0-9]+)s$",
         RegexOptions.CultureInvariant | RegexOptions.Multiline)]
     private static partial Regex StartPeriod();
+
+    [GeneratedRegex("^helm (?<value>(?<service>edge|control)[.]probes[.][a-z]+[.][A-Za-z]+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex ProbeTime();
 
     [GeneratedRegex("[$][{](?<name>[A-Z][A-Z0-9_]+)(?::-(?<default>[^{}$]*)[}])?", RegexOptions.CultureInvariant)]
     private static partial Regex Use();
