@@ -155,6 +155,7 @@ internal sealed class DomainVerifyCommand
                     "The TXT record for " + host + " was not found. " + host + " keeps serving links, but once switched off it "
                         + "cannot be switched on again until the record is verified.");
                 context.Output.Info("Publish the record above, then run `kyberware domains verify " + host + "` again.");
+                context.Output.Info(DomainGetCommand.ClaimNote(domain));
             }
         }
         else if (wait)

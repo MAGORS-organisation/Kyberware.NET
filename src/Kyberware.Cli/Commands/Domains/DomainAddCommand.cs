@@ -155,7 +155,7 @@ internal sealed class DomainAddCommand
             host + " stays switched off until you prove that you own it. Publish this DNS record at your DNS provider:");
         context.Output.WriteCopyable("DNS record", record.Rows());
         context.Output.Info(DomainGetCommand.ThenVerify(host));
-        context.Output.Info(DomainGetCommand.ClaimNote(host));
+        context.Output.Info(DomainGetCommand.ClaimNote(domain));
         return ExitCodes.Success;
     }
 }
