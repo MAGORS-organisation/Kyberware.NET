@@ -497,6 +497,45 @@ public sealed class RoutingUrlBuilderTests
     }
 
     [Fact]
+    public void BuildStoreUrl_Android_TakesBracesInAValueAsText()
+    {
+        LinkSnapshot link = TestLinks.Snapshot(
+            androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example",
+            utm: TestLinks.Map(("utm_source", "{utm_medium}{link_id}"), ("utm_medium", "print")));
+        RoutingDecision decision = WebDecision with { ReferrerTemplate = "dl_cid={click_id}&s={utm_source}&m={utm_medium}" };
+
+        string referrer = Uri.UnescapeDataString(ReferrerOf(RoutingUrlBuilder.BuildStoreUrl(
+            decision, link, TestClients.Client(Platform.Android), "{utm_medium}", TestClients.FullConsent)));
+
+        Assert.Equal("dl_cid={utm_medium}&s={utm_medium}{link_id}&m=print", referrer);
+    }
+
+    [Theory]
+    [InlineData("dl_cid={click_id}&s=")]
+    [InlineData("dl_cid={click_id}&dl_cid=")]
+    public void BuildStoreUrl_Android_StopsAPairThatCannotFit(string start)
+    {
+        LinkSnapshot link = TestLinks.Snapshot(
+            androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example",
+            utm: TestLinks.Map(("utm_source", new string('s', 255))));
+        RoutingDecision decision = WebDecision with
+        {
+            ReferrerTemplate = start + string.Concat(Enumerable.Repeat("{utm_source}", 100_000)),
+        };
+        _ = Build();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        string url = Build();
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal("dl_cid=" + ClickId, Uri.UnescapeDataString(ReferrerOf(url)));
+        Assert.True(allocated < 5_000_000, $"One URL needed {allocated:N0} bytes.");
+
+        string Build() => RoutingUrlBuilder.BuildStoreUrl(
+            decision, link, TestClients.Client(Platform.Android), ClickId, TestClients.FullConsent);
+    }
+
+    [Fact]
     public void BuildStoreUrl_Android_PreservesTheStorePackageParameter()
     {
         LinkSnapshot link = TestLinks.Snapshot(androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example&hl=sk");
