@@ -8,15 +8,14 @@ using Microsoft.Extensions.Options;
 namespace Kyberware.Control.Features.Attribution;
 
 /// <summary>
-/// Turns the account identifier an SDK reports after sign-in into the keyed hash that login
+/// Turns the login key an SDK reports after sign-in into the keyed hash that login
 /// reconciliation compares (S2).
 /// </summary>
 /// <remarks>
 /// <para>
-/// The SDK already sends a hash rather than an account name — that is what
-/// <see cref="Kyberware.Domain.Contracts.ResolveRequestDto.LoginKey"/> is — but a client-side hash is not
-/// a control the server can rely on: the client chooses the algorithm, and an unkeyed hash of an
-/// email address is reversible with a wordlist. Re-hashing here with a key that lives only in the
+/// The login key must be an HMAC that only the server of the tenant can calculate
+/// (<see cref="Kyberware.Domain.Contracts.ResolveRequestDto.LoginKey"/>). Nothing here can check this, and an unkeyed hash
+/// of an email address is reversible with a wordlist. Re-hashing here with a key that lives only in the
 /// process means a database dump yields nothing linkable, and it means the login hint and the
 /// request of the app agree on one representation.
 /// </para>
@@ -28,7 +27,7 @@ namespace Kyberware.Control.Features.Attribution;
 /// </remarks>
 public sealed class LoginKeyHasher
 {
-    /// <summary>Longest account hash that a request can have.</summary>
+    /// <summary>Longest login key that a request can have.</summary>
     internal const int MaxLoginKeyLength = 256;
 
     private static readonly byte[] Salt = "kyberware:crypto:hkdf:v1"u8.ToArray();

@@ -34,8 +34,11 @@ public sealed record ResolveRequestDto
     public string? ClaimCode { get; init; }
 
     /// <summary>
-    /// The hash of the account, equal to <c>login_key</c> of <c>/v1/login-hints</c>. It permits a deterministic match
-    /// on each platform. One with more than 256 characters is ignored.
+    /// The login key of the account, equal to <c>login_key</c> of <c>/v1/login-hints</c>. It permits a deterministic match
+    /// on each platform. One with more than 256 characters is ignored. It is a secret of the account. Only your server makes it, as an
+    /// HMAC with a secret key that is in no app and on no page. Your server gives it only to the person who is signed in. A
+    /// plain hash of an e-mail address or of a user number is not sufficient, because each person can calculate it. This person
+    /// can then connect an installation of the account with a different link. The control plane cannot check this.
     /// </summary>
     public string? LoginKey { get; init; }
 
@@ -219,7 +222,13 @@ public sealed record EventBatchAcceptedDto
 /// <summary>Body of <c>POST /v1/login-hints</c>.</summary>
 public sealed record LoginHintRequestDto
 {
-    /// <summary>A hash of the account, made by your page. The control plane stores only a keyed hash of it.</summary>
+    /// <summary>
+    /// The login key of the account. It is a secret of the account. Only your server makes it, as an
+    /// HMAC with a secret key that is in no app and on no page. Your server gives it only to the person who is signed in. A
+    /// plain hash of an e-mail address or of a user number is not sufficient, because each person can calculate it. This person
+    /// can then connect an installation of the account with a different link. The control plane cannot check this. It
+    /// stores only a keyed hash of the login key.
+    /// </summary>
     public required string LoginKey { get; init; }
 
     /// <summary>The identifier of the click: the value of the parameter <c>dl_cid</c>.</summary>

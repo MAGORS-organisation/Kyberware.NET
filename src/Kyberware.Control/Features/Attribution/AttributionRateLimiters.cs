@@ -2,6 +2,7 @@ using System.Net;
 using System.Threading.RateLimiting;
 
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Identity;
 using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Primitives;
@@ -37,7 +38,7 @@ namespace Kyberware.Control.Features.Attribution;
 /// tenant and the caller's <c>/24</c> or <c>/48</c>. The per-installation limits bound a correct SDK;
 /// the network limits bound a client that rotates <c>install_id</c> to write installations and events
 /// without end, or to test slugs. They are generous, because carrier-grade NAT puts many real devices
-/// behind one prefix. They apply only to public caller addresses (<see cref="LimitsNetworkOf"/>).
+/// behind one prefix. All callers of a tenant without a public address count as one network (<see cref="KeyOf"/>).
 /// </para>
 /// <para>
 /// Every limit of a caller has <c>QueueLimit = 0</c>. A queued SDK request is a request the device is waiting
@@ -99,6 +100,8 @@ public sealed class AttributionRateLimiters : IDisposable
         new ConcurrencyLimiterOptions { PermitLimit = LargeBodiesAtWork, QueueLimit = LargeBodies });
     private readonly int _eventsNetworkLimit;
     private readonly ValkeyRateLimitStore? _distributedStore;
+    private readonly ILogger<AttributionRateLimiters>? _logger;
+    private int _hasWarned;
     private bool _disposed;
 
     /// <summary>
@@ -106,15 +109,18 @@ public sealed class AttributionRateLimiters : IDisposable
     /// </summary>
     /// <param name="options">The configured limits.</param>
     /// <param name="distributedStore">Optional Valkey store for sharing attribution limits across replicas.</param>
+    /// <param name="logger">Gets the warning about a proxy that is not configured.</param>
     /// <exception cref="ArgumentNullException"><paramref name="options"/> is <see langword="null"/>.</exception>
     public AttributionRateLimiters(
         IOptions<AttributionRateLimitOptions> options,
-        ValkeyRateLimitStore? distributedStore = null)
+        ValkeyRateLimitStore? distributedStore = null,
+        ILogger<AttributionRateLimiters>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(options);
 
         AttributionRateLimitOptions limits = options.Value;
         _distributedStore = distributedStore;
+        _logger = logger;
         _claimCodeFailurePermitLimit = limits.ClaimCodeFailurePermitLimit;
 
         TimeSpan resolveWindow = TimeSpan.FromMinutes(limits.ResolveWindowMinutes);
@@ -199,33 +205,42 @@ public sealed class AttributionRateLimiters : IDisposable
             : Math.Max(1, limits.LinkResolvePerNetworkPerMinute / AttributionRateLimitOptions.LinkResolvesPerUnknownSlug);
     }
 
-    /// <summary>Whether the per-network limits apply to a caller address.</summary>
+    /// <summary>The partition key of each limit for a caller network: the tenant and the network of the caller.</summary>
+    /// <param name="tenantId">The tenant of the SDK key.</param>
     /// <param name="address">The address the request arrived from, after forwarded headers were applied.</param>
     /// <returns>
-    /// <see langword="false"/> for a loopback, private, link-local, unique-local or otherwise
-    /// non-public address. Such an address belongs to an internal hop, typically a reverse proxy whose
-    /// forwarded headers the control plane does not trust, and charging it would make every client
-    /// share one budget. <see langword="true"/> for a public address, and for a request without any
-    /// address information, which is charged under one shared key.
+    /// The tenant with the <c>/24</c> or <c>/48</c> of a public address, with <c>private</c>, or with <c>unknown</c> for a request
+    /// without an address.
     /// </returns>
-    public static bool LimitsNetworkOf(IPAddress? address)
+    /// <remarks>
+    /// An address that is not public belongs to an internal hop, typically a proxy whose forwarded headers the control plane does
+    /// not trust. It says nothing about the client, so all these clients of a tenant share one key.
+    /// </remarks>
+    public string KeyOf(Guid tenantId, IPAddress? address)
     {
         IPAddress? canonical = IpAddressNormalization.Canonicalize(address);
+        bool isPublic = canonical is null || !TargetUrlPolicy.IsForbiddenAddress(canonical);
 
-        return canonical is null || !TargetUrlPolicy.IsForbiddenAddress(canonical);
+        if (!isPublic && Interlocked.Exchange(ref _hasWarned, 1) == 0)
+        {
+            _logger?.LogWarning(
+                "A request of an SDK came from an address that is not public. All these clients of a tenant share one limit, so "
+                + "some of them can get HTTP 429. If a proxy is in front of the control plane, it must send X-Forwarded-For, and "
+                + "Kyberware:Control:Network must trust it: UseForwardedHeaders is true, KnownNetworks or KnownProxies has the "
+                + "address of the proxy, and ForwardLimit is the number of proxies.");
+        }
+
+        string network = isPublic ? KyberwareKeyCredentialReader.AddressPrefix(canonical) ?? "unknown" : "private";
+
+        return string.Concat(tenantId.ToString("N"), "|", network);
     }
 
     /// <summary>Takes a place for a body of more than <see cref="LargeBodyBytes"/>, before its rest arrives.</summary>
-    /// <param name="callerKey">Tenant and truncated network prefix of the caller, or <see langword="null"/> for an address that
-    /// has no network limits.</param>
+    /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
     /// <returns>The leases, one after the other. The request keeps them until its end, and takes no more after a refusal.</returns>
-    public IEnumerable<RateLimitLease> AcquireLargeBody(string? callerKey)
+    public IEnumerable<RateLimitLease> AcquireLargeBody(string callerKey)
     {
-        if (callerKey is not null)
-        {
-            yield return _largeBodiesOfANetwork.AttemptAcquire(callerKey);
-        }
-
+        yield return _largeBodiesOfANetwork.AttemptAcquire(callerKey);
         yield return _largeBodies.AttemptAcquire();
     }
 
@@ -316,16 +331,17 @@ public sealed class AttributionRateLimiters : IDisposable
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when the budget of the current minute is spent.</returns>
     /// <remarks>
-    /// <c>/v1/resolve-link</c> and the opens in <c>/v1/events</c> share the budget. It is asked for also when a slug exists: a
+    /// <c>/v1/resolve-link</c>, <c>/v1/login-hints</c>, and the opens in <c>/v1/events</c> share the budget. It is asked for also when a slug exists: a
     /// refusal only of the unknown ones would say which slugs exist.
     /// </remarks>
     public async ValueTask<bool> IsSlugGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken) =>
         !await HasRoomForAsync(callerKey, unknownSlug: null, cancellationToken);
 
-    /// <summary>Whether a client may see an effect of the look-up of a slug. A slug that does not exist is charged.</summary>
+    /// <summary>Whether a client may see an effect of the look-up of a slug. A slug that it must not know is charged.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
     /// <param name="link">The host and the slug that were looked up.</param>
-    /// <param name="exists">Whether a link has the slug.</param>
+    /// <param name="found">The link that has the slug, or <see langword="null"/>.</param>
+    /// <param name="tenantId">The tenant of the SDK key.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="false"/> when the budget of the current minute was spent before.</returns>
     /// <remarks>
@@ -338,9 +354,17 @@ public sealed class AttributionRateLimiters : IDisposable
     /// too, and many people can tap the same deleted link. Otherwise one such link would spend the budget of their whole
     /// network. A client that guesses learns nothing from the same slug again.
     /// </para>
+    /// <para>
+    /// A link that is not servable is charged like a slug without a link. If it cost nothing, the rest of the budget would tell
+    /// that it exists.
+    /// </para>
     /// </remarks>
-    public ValueTask<bool> MayTellAsync(string callerKey, ReportedLink link, bool exists, CancellationToken cancellationToken) =>
-        HasRoomForAsync(callerKey, exists ? null : string.Concat(link.Host, "/", link.Slug), cancellationToken);
+    public ValueTask<bool> MayTellAsync(
+        string callerKey, ReportedLink link, AttributedLink? found, Guid tenantId, CancellationToken cancellationToken) =>
+        HasRoomForAsync(
+            callerKey,
+            found?.IsKnownTo(tenantId) == true ? null : string.Concat(link.Host, "/", link.Slug),
+            cancellationToken);
 
     /// <summary>Whether the budget for unknown slugs has room. An unknown slug takes a place, if it has none yet.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>

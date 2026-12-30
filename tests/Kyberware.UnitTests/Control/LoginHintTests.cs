@@ -301,6 +301,86 @@ public sealed class LoginHintTests : IDisposable
         Assert.StartsWith("lh_", stored.ClickId, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The answers 404 and 202 tell whether a slug exists. So this route has the budget of <c>/v1/resolve-link</c>, and when it is
+    /// spent, each slug gets 429.
+    /// </summary>
+    [Fact]
+    public async Task PostLoginHints_UnknownSlugs_TakeThePlacesOfResolveLink_AndThenEachSlugIsRefused()
+    {
+        AddLink(91, "campaign", servable: true);
+        AddLink(92, "ended", servable: false);
+        int[] accepted = [StatusCodes.Status202Accepted, StatusCodes.Status202Accepted];
+
+        // 90 / 30 = 3 unknown slugs.
+        using var limiters = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 90 }));
+
+        Assert.Equal(accepted, await NameAsync("campaign", "campaign"));
+        Assert.Equal([404, 404, 404], await NameAsync("ended", "ended", "guess-1"));
+        Assert.Equal(accepted, await NameAsync("campaign", "campaign"));
+        Assert.Equal([404, 429, 429, 429], await NameAsync("guess-2", "guess-3", "ended", "campaign"));
+        Assert.True(await limiters.IsSlugGuessingBlockedAsync(limiters.KeyOf(TenantA, IPAddress.Parse("203.0.113.50")), CancellationToken.None));
+        Assert.Equal(4, _hints.Recorded.Count);
+
+        // A host of somebody else has the same answer for each slug, and a click identifier names no slug.
+        using var others = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 30 }));
+        Assert.Equal((404, null), await InvokeRecordLoginHintAsync(Hint("https://somebody-else.example.com/a"), CallerA, others));
+        Assert.Equal((404, null), await InvokeRecordLoginHintAsync(Hint("https://somebody-else.example.com/b"), CallerA, others));
+        Assert.Equal((404, null), await InvokeRecordLoginHintAsync(Hint("https://go.example.sk/guess"), CallerA, others));
+        Assert.Equal((429, null), await InvokeRecordLoginHintAsync(Hint("https://go.example.sk/campaign"), CallerA, others));
+        Assert.Equal(202, (await InvokeRecordLoginHintAsync(Hint(url: null) with { ClickId = _clickIds.New(Now.AddMinutes(-1)) }, CallerA, others)).StatusCode);
+
+        async Task<List<int>> NameAsync(params string[] slugs)
+        {
+            List<int> answers = [];
+
+            foreach (string slug in slugs)
+            {
+                answers.Add((await InvokeRecordLoginHintAsync(Hint("https://go.example.sk/" + slug), CallerA, limiters)).StatusCode);
+            }
+
+            return answers;
+        }
+
+        static LoginHintRequestDto Hint(string? url) => new()
+        {
+            LoginKey = "web-buyer",
+            Url = url,
+            Consent = new ConsentDto { Analytics = true, Attribution = true, Ts = Now },
+        };
+
+        void AddLink(long id, string slug, bool servable) => _store.AddLink(
+            new AttributedLink(id, TenantA, "/x", Campaign: null, Title: null, ReadOnlyDictionary<string, string>.Empty, IsServable: servable),
+            host: "go.example.sk",
+            slug);
+    }
+
+    /// <summary>Hints that arrive together all pass the question before the look-up.</summary>
+    [Fact]
+    public async Task PostLoginHints_WhenOthersSpendTheBudgetDuringTheLookUp_IsRefusedAlsoForASlugThatExists()
+    {
+        _store.AddLink(
+            new AttributedLink(93, TenantA, "/x", Campaign: null, Title: null, ReadOnlyDictionary<string, string>.Empty),
+            host: "go.example.sk",
+            slug: "campaign");
+        using var limiters = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 30 }));
+        _store.DuringLookUp = async () => Assert.True(await limiters.MayTellAsync(
+            limiters.KeyOf(TenantA, IPAddress.Parse("203.0.113.50")), new("go.example.sk", "guess"), found: null, TenantA, CancellationToken.None));
+
+        (int statusCode, _) = await InvokeRecordLoginHintAsync(
+            new LoginHintRequestDto
+            {
+                LoginKey = "web-buyer",
+                Url = "https://go.example.sk/campaign",
+                Consent = new ConsentDto { Analytics = true, Attribution = true, Ts = Now },
+            },
+            CallerA,
+            limiters);
+
+        Assert.Equal(StatusCodes.Status429TooManyRequests, statusCode);
+        Assert.Empty(_hints.Recorded);
+    }
+
     [Theory]
     [InlineData("/of-the-link", "/of-the-link")]
     [InlineData(null, "/of-the-request")]

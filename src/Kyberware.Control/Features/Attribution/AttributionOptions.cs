@@ -264,14 +264,14 @@ public sealed class AttributionRateLimitOptions
     /// <remarks>
     /// The bucket of an installation does not bound a client that sends a new <c>install_id</c> with each call. Such a
     /// client can test slugs. So for each <see cref="LinkResolvesPerUnknownSlug"/> calls of the limit, a network can name one
-    /// slug that does not exist: 20 slugs per minute, as at the edge node. The same slug counts once. After these, the
-    /// network gets no answer until the minute is over. The <c>link_open</c> events of <c>/v1/events</c> count for the same
-    /// budget. With <c>0</c>, there is no budget either, and each person who has an SDK key can test any number of slugs.
+    /// unknown slug: 20 slugs per minute, as at the edge node. The same slug counts once. After these, the network gets no
+    /// answer until the minute is over. The <c>link_open</c> events of <c>/v1/events</c> and the URLs of
+    /// <c>/v1/login-hints</c> count for the same budget. With <c>0</c>, there is no budget either, and each person who has an SDK key can test any number of slugs.
     /// </remarks>
     [Range(0, 1_000_000)]
     public int LinkResolvePerNetworkPerMinute { get; set; } = 600;
 
-    /// <summary>For how many calls of the limit a network can name one slug that does not exist.</summary>
+    /// <summary>For how many calls of the limit a network can name one unknown slug.</summary>
     internal const int LinkResolvesPerUnknownSlug = 30;
 
     /// <summary>Login-hint registrations permitted per tenant and network prefix in one window.</summary>
