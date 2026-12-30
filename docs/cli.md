@@ -1146,8 +1146,9 @@ kyberware webhooks deliveries replay-dead --limit 100
 - **Status of a delivery:** `waiting`, `retrying`, `given-up`, or `delivered`. The value `failed` selects `retrying` and
   `given-up`.
 - **Signature:** `v2` signs the time, the ID of the webhook, and the body. `webhooks add` shows this ID and names the key
-  that signs now. Store the ID, because your endpoint must not take it from a request. The server replaces the key
-  regularly. Thus your endpoint must find the key by the `kid` of each delivery
+  that signs now. Store the ID, because your endpoint must not take it from a request. For a webhook that you already have,
+  `kyberware webhooks list --json` shows the complete ID, and the table shows only its last 8 characters. The server replaces the
+  key regularly. Thus your endpoint must find the key by the `kid` of each delivery
   ([Webhook Signing Keys](../README.md#webhook-signing-keys)).
 
 ### `stats`

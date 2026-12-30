@@ -529,8 +529,8 @@ control:
     singleTenant: false
     # Kyberware:Control:RequireDomainOwnershipVerification — whether a new domain needs a DNS TXT record as a
     # proof before it becomes active. "": yes, as soon as the installation has more than one tenant, but never
-    # with singleTenant=true. true: always. false: never, so a tenant can take the free host of another tenant.
-    # A domain that is active already stays active.
+    # with singleTenant=true and an empty instanceTenantId. true: always. false: never, so a tenant can take the
+    # free host of another tenant. A domain that is active already stays active.
     requireDomainOwnershipVerification: ""
     # Kyberware:Crypto:KeyRotationDays — how many days a webhook signing key signs before the control
     # plane replaces it: 1 to 3650. A new key is in /.well-known/jwks.json one day before it signs. To keep

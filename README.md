@@ -817,7 +817,7 @@ The header `Kyberware-Signature` of each webhook delivery has two signatures. A 
 | `v2` | Ed25519. The public key is in `https://<your-domain>/.well-known/jwks.json`. | `<t>.<webhook ID>.<body>` |
 
 - **`<t>`:** The value of the part `t`. Refuse a delivery with a `t` that is more than 5 minutes old.
-- **`<webhook ID>`:** The `id` in the answer to `POST /api/v1/webhooks`, in the same form: lower case, with hyphens. `kyberware webhooks list` shows it too.
+- **`<webhook ID>`:** The `id` in the answer to `POST /api/v1/webhooks`, in the same form: lower case, with hyphens. For a webhook that you already have, `kyberware webhooks list --json` shows it.
 - **`<body>`:** The bytes of the body as they arrive. Do not parse and write the JSON first.
 
 > **WARNING — Forged Events:** All tenants of an installation share the key of `v2`. Only the webhook ID says that a delivery is for you. Store the ID when you create the webhook, and use the stored one for the check. Never take an ID from the request, also not `subscription_id` of a test event.

@@ -84,7 +84,7 @@ A violation of an invariant is a vulnerability. *(Known current implementation g
 10. **Database rights:** in an installation with [database roles](README.md#database-roles) of their own, the edge node and the control plane have only the rights that they need. When an edge node reads from a replica, this includes the role in the connection string of the replica. The edge node cannot read keys, installations, or click events. In the tables of Kyberware, it writes only click events and claim codes. The control plane cannot change the schema, and it cannot change or delete an entry of the audit log. `docs/arch.md` §5 names the limits.
 11. **Host of a domain:** with the default settings and more than one tenant, a new domain does not serve before a DNS TXT record proves its ownership. A tenant whose record proves a host gets this host from a domain that nobody verified. `docs/arch.md` §3 names the exceptions. An operator who switches the proof off (`Kyberware:Control:RequireDomainOwnershipVerification=false`) trusts all tenants.
 12. **Webhook signatures:** `v1` and `v2` prove for which webhook a delivery is. A signature for one webhook does not pass the check of another one.
-13. **Names in the network of the operator:** an answer to a tenant does not say whether a host does not resolve or has an address that is not public. The time of the answer can differ.
+13. **Names in the network of the operator:** an answer to a tenant does not say whether a host does not resolve or has only addresses that are not public. The time of the answer can differ.
 
 ## 4. Secrets
 
