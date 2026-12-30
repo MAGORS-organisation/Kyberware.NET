@@ -74,6 +74,8 @@ These changes do not break a client or an installation, and each release can hav
 next to `v1` and `v2`, or an identifier of its key. It can add a further name to the header `Kyberware-Alg`, and a key with
 another `kty`, `alg`, or `crv` to `/.well-known/jwks.json`. A receiver ignores each part and each key that it does not know, and
 it checks the signature with the ones that it knows. `t`, `v1`, `v2`, and `kid` keep their meaning: `kid` names the key of `v2`.
+`v1` signs `<t>.<body>`, and `v2` signs `<t>.<webhook ID>.<body>`, with the `id` of the webhook as the API writes it. A
+further part with a key of the server also signs the webhook ID.
 To find the algorithm of `v2`, use the `alg` of this key, and not `Kyberware-Alg`. The header `Kyberware-Signature` can have up to
 8,192 characters.
 

@@ -933,7 +933,8 @@ class Data:
             f"no delivery for the short link {flying['link']}",
         )
         key_set = self.on.request("GET", "/.well-known/jwks.json").json
-        problem = signature_problem(waiting[0], self.hooks["accepted"]["secret"], key_set)
+        hook = self.hooks["accepted"]
+        problem = signature_problem(waiting[0], self.on.release, hook["id"], hook["secret"], key_set)
         check(problem is None, "a webhook delivery that waited arrives, and both signatures are correct", problem)
 
         if corrected := KNOWN_DEFECTS.get((self.on.release, "replay-dead")):

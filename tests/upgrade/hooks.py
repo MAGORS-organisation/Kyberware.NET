@@ -62,8 +62,13 @@ class Receiver:
             self._server.server_close()
 
 
-def signature_problem(delivery: Delivery, secret: str, key_set: dict) -> str | None:
-    """None when both signatures are correct. The public key comes from jwks.json, by the kid of the header."""
+# In these releases, v2 signs the same bytes as v1. Each later one also signs the id of the webhook.
+WITHOUT_THE_WEBHOOK_ID = ("1.0.0-a1", "1.0.0-a2", "1.0.0-a3")
+
+
+def signature_problem(delivery: Delivery, release: str, webhook: str, secret: str, key_set: dict) -> str | None:
+    """None when both signatures are correct. The public key comes from jwks.json, by the kid of the header. `webhook` is the
+    id from the answer that created the webhook: an id from the delivery would prove nothing."""
     header = dict(
         part.strip().split("=", 1) for part in delivery.headers.get("kyberware-signature", "").split(",") if "=" in part
     )
@@ -76,6 +81,8 @@ def signature_problem(delivery: Delivery, secret: str, key_set: dict) -> str | N
     key = next((key for key in key_set["keys"] if key["kid"] == header["kid"]), None)
     if key is None:
         return f"jwks.json does not have the key {header['kid']}"
+    recipient = b"" if release in WITHOUT_THE_WEBHOOK_ID else webhook.encode() + b"."
+    signed = header["t"].encode() + b"." + recipient + delivery.body
     return (
         None
         if ed25519_is_valid(key["x"], signed, base64.b64decode(header["v2"]))

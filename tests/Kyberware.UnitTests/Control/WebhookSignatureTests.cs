@@ -13,12 +13,14 @@ namespace Kyberware.UnitTests.Control;
 /// A webhook is the only place where the engine speaks to a system it does not control, so the
 /// receiver's only defence is the signature. Two signatures travel together:
 /// <c>v1</c>, a shared-secret HMAC every integrator can check in three lines, and <c>v2</c>, an
-/// Ed25519 signature over the same bytes that can be checked against the published JWKS without
-/// sharing a secret at all.
+/// Ed25519 signature that can be checked against the published JWKS without sharing a secret at all. All
+/// tenants share the key of <c>v2</c>, so its bytes also name the webhook.
 /// </summary>
 public sealed class WebhookSignatureTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 14, 30, 0, TimeSpan.Zero);
+
+    private static readonly Guid WebhookId = Guid.Parse("0199AF3C-5B1E-7C44-9D2A-1F0E6B7A8C9D");
 
     private static readonly byte[] Secret = "webhook-shared-secret-0123456789ab"u8.ToArray();
 
@@ -30,7 +32,7 @@ public sealed class WebhookSignatureTests
     {
         (ISigner signer, _) = KeyPair();
 
-        string header = WebhookSignature.Create(Body, Secret, signer, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer, Now);
 
         Assert.StartsWith("t=" + Now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), header, StringComparison.Ordinal);
         Assert.Contains(", v1=", header, StringComparison.Ordinal);
@@ -50,7 +52,7 @@ public sealed class WebhookSignatureTests
     [Fact]
     public void Create_WithoutAnAsymmetricSigner_StillCarriesTheSharedSecretSignature()
     {
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Now);
 
         Assert.True(WebhookSignature.TryParse(header, out WebhookSignatureHeader parsed));
 
@@ -63,7 +65,7 @@ public sealed class WebhookSignatureTests
     [Fact]
     public void VerifySymmetric_TheBodyThatWasSigned_Passes()
     {
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Now);
 
         Assert.True(WebhookSignature.VerifySymmetric(header, Body, Secret, Now, TimeSpan.FromMinutes(5)));
     }
@@ -77,7 +79,7 @@ public sealed class WebhookSignatureTests
     {
         (ISigner signer, VerificationKey key) = KeyPair();
 
-        string header = WebhookSignature.Create(Body, Secret, signer, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer, Now);
 
         for (int position = 0; position < Body.Length; position += 7)
         {
@@ -99,7 +101,7 @@ public sealed class WebhookSignatureTests
     {
         (ISigner signer, VerificationKey key) = KeyPair();
 
-        string header = WebhookSignature.Create(Body, Secret, signer, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer, Now);
 
         byte[] extended = [.. Body, (byte)' '];
 
@@ -115,7 +117,7 @@ public sealed class WebhookSignatureTests
     [Fact]
     public void Verify_TimestampRewritten_Fails()
     {
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Now);
 
         string rewritten = header.Replace(
             "t=" + Now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -128,7 +130,7 @@ public sealed class WebhookSignatureTests
     [Fact]
     public void VerifySymmetric_TheWrongSecret_Fails()
     {
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Now);
 
         Assert.False(WebhookSignature.VerifySymmetric(
             header,
@@ -146,7 +148,7 @@ public sealed class WebhookSignatureTests
     [InlineData(-6, false)]
     public void VerifySymmetric_HonoursTheTimestampTolerance(int minutesOfSkew, bool expected)
     {
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Now);
 
         // The tolerance is symmetric: a delivery from the future is as suspect as an old one, because
         // a receiver whose clock is behind must not be a replay window.
@@ -158,8 +160,8 @@ public sealed class WebhookSignatureTests
     [Fact]
     public void Create_TwoDeliveriesOfOneBody_ProduceTheSameSignatureAtTheSameInstant()
     {
-        string first = WebhookSignature.Create(Body, Secret, signer: null, Now);
-        string second = WebhookSignature.Create(Body, Secret, signer: null, Now);
+        string first = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Now);
+        string second = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Now);
 
         // The symmetric half is deterministic, which is what lets a receiver deduplicate retries.
         Assert.Equal(first, second);
@@ -170,12 +172,37 @@ public sealed class WebhookSignatureTests
     {
         (ISigner signer, VerificationKey key) = KeyPair();
 
-        string header = WebhookSignature.Create(Body, Secret, signer, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer, Now);
 
-        // Verified the way an integrator would: rebuild "<unix seconds>.<body>" from the header and
-        // the response body, and check it against the key published in the JWKS.
+        // Verified the way an integrator would: rebuild "<unix seconds>.<webhook id>.<body>" from the header, the
+        // stored id and the response body, and check it against the key published in the JWKS.
         Assert.True(VerifyAsymmetric(header, Body, key));
     }
+
+    [Fact]
+    public void AsymmetricSignature_OfAnotherWebhook_IsRefused()
+    {
+        (ISigner signer, VerificationKey key) = KeyPair();
+
+        string header = WebhookSignature.Create(Guid.CreateVersion7(), Body, Secret, signer, Now);
+
+        Assert.False(VerifyAsymmetric(header, Body, key));
+    }
+
+    [Fact]
+    public void TheInputOfTheAsymmetricSignature_HasTheWebhookInTheFormOfTheApi()
+    {
+        byte[] input = WebhookSignature.BuildRecipientSigningInput(1_747_000_000, WebhookId, "{}"u8);
+
+        Assert.Equal("1747000000.0199af3c-5b1e-7c44-9d2a-1f0e6b7a8c9d.{}", Encoding.UTF8.GetString(input));
+    }
+
+    [Fact]
+    public void TheHeader_DoesNotNameTheWebhook() =>
+        Assert.DoesNotContain(
+            WebhookId.ToString(),
+            WebhookSignature.Create(WebhookId, Body, Secret, KeyPair().Signer, Now),
+            StringComparison.OrdinalIgnoreCase);
 
     [Theory]
     [InlineData(null)]
@@ -214,7 +241,7 @@ public sealed class WebhookSignatureTests
     {
         (ISigner signer, VerificationKey key) = KeyPair(algorithm);
 
-        string header = WebhookSignature.Create(Body, Secret, signer, Now);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer, Now);
 
         Assert.True(WebhookSignature.VerifySymmetric(header, Body, Secret, Now, TimeSpan.FromMinutes(5)));
         Assert.True(VerifyAsymmetric(header, Body, key));
@@ -245,7 +272,7 @@ public sealed class WebhookSignatureTests
         byte[] timestamp = Encoding.UTF8.GetBytes(
             parsed.UnixSeconds.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-        byte[] signingInput = [.. timestamp, (byte)'.', .. body];
+        byte[] signingInput = [.. timestamp, .. ".0199af3c-5b1e-7c44-9d2a-1f0e6b7a8c9d."u8, .. body];
 
         return key.Verify(signingInput, parsed.V2);
     }

@@ -9,7 +9,7 @@ namespace Kyberware.Domain.Contracts;
 /// </remarks>
 public sealed record WebhookCreatedResponse
 {
-    /// <summary>The identifier of the webhook.</summary>
+    /// <summary>The identifier of the webhook. The check of the <c>v2</c> signature needs it, in this form.</summary>
     public required Guid Id { get; init; }
 
     /// <summary>Where the deliveries go.</summary>
@@ -32,7 +32,8 @@ public sealed record WebhookCreatedResponse
 
     /// <summary>
     /// The <c>kid</c> of the key that makes the <c>v2</c> signature now. The public key is in
-    /// <c>/.well-known/jwks.json</c>.
+    /// <c>/.well-known/jwks.json</c>. The signature covers <c>t</c>, a full stop, the <c>id</c> of the webhook, a full stop,
+    /// and the body.
     /// </summary>
     public string? SigningKeyId { get; init; }
 }

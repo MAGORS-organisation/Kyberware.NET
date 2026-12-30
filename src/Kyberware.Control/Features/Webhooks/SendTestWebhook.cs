@@ -68,6 +68,7 @@ public static class SendTestWebhook
         string payload = Render(subscription.Id, timeProvider.GetUtcNow());
 
         WebhookAttempt attempt = await dispatcher.SendAsync(
+            subscription.Id,
             subscription.Url,
             subscription.SecretEncrypted,
             WebhookEventTypes.Test,

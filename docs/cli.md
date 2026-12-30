@@ -1136,8 +1136,9 @@ kyberware webhooks deliveries replay-dead --limit 100
   when you create, import, change, or archive a short link. The deletion of a short link sends no event.
 - **Status of a delivery:** `waiting`, `retrying`, `given-up`, or `delivered`. The value `failed` selects `retrying` and
   `given-up`.
-- **Signature:** `webhooks add` also names the key that signs `v2` now. The server replaces this key regularly. Thus
-  your endpoint must find the key by the `kid` of each delivery
+- **Signature:** `v2` signs the time, the ID of the webhook, and the body. `webhooks add` shows this ID and names the key
+  that signs now. Store the ID, because your endpoint must not take it from a request. The server replaces the key
+  regularly. Thus your endpoint must find the key by the `kid` of each delivery
   ([Webhook Signing Keys](../README.md#webhook-signing-keys)).
 
 ### `stats`

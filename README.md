@@ -808,9 +808,46 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 
 ### Webhook Signing Keys
 
-The control plane signs each webhook delivery with an Ed25519 key (`v2` in the `Kyberware-Signature` header). A receiver checks this signature with the public key from `https://<your-domain>/.well-known/jwks.json`.
+The header `Kyberware-Signature` of each webhook delivery has two signatures. A receiver must check one of them:
 
-The control plane replaces the key every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `deploy/.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
+| Part | Algorithm and key | Signed bytes |
+|---|---|---|
+| `v1` | HMAC-SHA-256 with the signing secret of the webhook. Decode the secret from base64 first. | `<t>.<body>` |
+| `v2` | Ed25519. The public key is in `https://<your-domain>/.well-known/jwks.json`. | `<t>.<webhook ID>.<body>` |
+
+- **`<t>`:** The value of the part `t`. Refuse a delivery with a `t` that is more than 5 minutes old.
+- **`<webhook ID>`:** The `id` in the answer to `POST /api/v1/webhooks`, in the same form: lower case, with hyphens. `kyberware webhooks list` shows it too.
+- **`<body>`:** The bytes of the body as they arrive. Do not parse and write the JSON first.
+
+> **WARNING — Forged Events:** All tenants of an installation share the key of `v2`. Only the webhook ID says that a delivery is for you. Store the ID when you create the webhook, and use the stored one for the check. Never take an ID from the request, also not `subscription_id` of a test event.
+
+For example, `v2` of a delivery signs these bytes:
+
+```text
+1767225600.0193a7c2-9f53-7d84-bf61-3a7c2d5e8f17.{"event":"link.created","id":"…","occurred_at":"…","data":{…}}
+```
+
+This Python function checks `v2`. It needs the package `cryptography`:
+
+```python
+import base64, time
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+def is_from_kyberware(header: str, body: bytes, webhook_id: str, jwks: dict) -> bool:
+    parts = dict(part.strip().split("=", 1) for part in header.split(",") if "=" in part)
+    key = next((key for key in jwks["keys"] if key["kid"] == parts.get("kid") and key["alg"] == "Ed25519"), None)
+    try:
+        if key is None or abs(time.time() - int(parts["t"])) > 300:
+            return False
+        public = Ed25519PublicKey.from_public_bytes(base64.urlsafe_b64decode(key["x"] + "="))
+        public.verify(base64.b64decode(parts["v2"]), f"{parts['t']}.{webhook_id}.".encode() + body)
+        return True
+    except (InvalidSignature, KeyError, ValueError):
+        return False
+```
+
+The control plane replaces the key of `v2` every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `deploy/.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
 
 To stop the rotation, set `Kyberware__Workers__KeyRotation__Enabled` to `"false"` for `kyberware-control` ([Change a Setting](#change-a-setting)). Do this before a new key is in the document, because such a key still replaces the old one.
 

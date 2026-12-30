@@ -30,6 +30,8 @@ public sealed class WebhookForgeryTests
 
     private static readonly DateTimeOffset SignedAt = new(2026, 9, 3, 10, 0, 0, TimeSpan.Zero);
 
+    private static readonly Guid WebhookId = Guid.Parse("0199af3c-5b1e-7c44-9d2a-1f0e6b7a8c9d");
+
     private static readonly byte[] Secret = Encoding.UTF8.GetBytes("the-subscription-shared-secret-32b");
 
     private static readonly byte[] WrongSecret = Encoding.UTF8.GetBytes("a-different-subscription-secret!!!");
@@ -42,7 +44,7 @@ public sealed class WebhookForgeryTests
     {
         // The control. Everything else in this class asserts a refusal, and a verifier that refuses
         // everything would satisfy all of them.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt);
 
         Assert.True(WebhookSignature.VerifySymmetric(header, Body, Secret, SignedAt, Tolerance));
     }
@@ -53,7 +55,7 @@ public sealed class WebhookForgeryTests
         // A property rather than three examples: the interesting forgeries are the small ones —
         // "confidence":"1.00" becoming "0.10", one digit of a payout — and an implementation that
         // signed a prefix, a length or a hash of the wrong thing would pass a coarse test.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt);
 
         Gen.Select(Gen.Int[0, Body.Length - 1], Gen.Int[0, 7]).Sample(
             mutation =>
@@ -74,7 +76,7 @@ public sealed class WebhookForgeryTests
     [InlineData(64)]
     public void Verify_ABodyWithBytesAppendedOrRemoved_Fails(int extra)
     {
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt);
 
         byte[] longer = [.. Body, .. Enumerable.Repeat((byte)' ', extra + 1)];
         byte[] shorter = Body[..^1];
@@ -92,7 +94,7 @@ public sealed class WebhookForgeryTests
         // The captured delivery is byte-for-byte genuine; only the receiver's clock has moved. Without
         // this the signature proves authenticity forever, and a delivery recorded once can be replayed
         // into the customer's system every night.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt);
 
         Assert.False(WebhookSignature.VerifySymmetric(
             header,
@@ -107,7 +109,7 @@ public sealed class WebhookForgeryTests
     {
         // Both directions. A receiver whose clock is behind must not accept a timestamp far ahead of
         // it either, or an attacker simply post-dates the capture and it stays valid indefinitely.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt.AddHours(1));
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt.AddHours(1));
 
         Assert.False(WebhookSignature.VerifySymmetric(header, Body, Secret, SignedAt, Tolerance));
     }
@@ -115,7 +117,7 @@ public sealed class WebhookForgeryTests
     [Fact]
     public void Verify_JustInsideTheTolerance_StillSucceeds()
     {
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt);
 
         Assert.True(WebhookSignature.VerifySymmetric(
             header,
@@ -128,7 +130,7 @@ public sealed class WebhookForgeryTests
     [Fact]
     public void Verify_ASignatureMadeWithAnotherKey_Fails()
     {
-        string forged = WebhookSignature.Create(Body, WrongSecret, signer: null, SignedAt);
+        string forged = WebhookSignature.Create(WebhookId, Body, WrongSecret, signer: null, SignedAt);
 
         Assert.False(WebhookSignature.VerifySymmetric(forged, Body, Secret, SignedAt, Tolerance));
     }
@@ -139,7 +141,7 @@ public sealed class WebhookForgeryTests
         // The obvious attack on a naive scheme where `t` is a transport detail rather than signed
         // material: take yesterday's capture, put today's timestamp on it, send it. It fails because
         // the timestamp is inside the signing input, which is exactly why it is there.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt);
 
         string restamped = ReplaceTimestamp(header, SignedAt.AddHours(6).ToUnixTimeSeconds());
 
@@ -192,7 +194,7 @@ public sealed class WebhookForgeryTests
         // bytes is distinguishable from one that differs in the first, and both must be refused
         // identically. This is the behavioural half; the implementation half is a code review item,
         // and the implementation does use CryptographicOperations.FixedTimeEquals.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt);
         byte[] correct = Convert.FromBase64String(ExtractV1(header));
 
         for (int prefix = 0; prefix < correct.Length; prefix++)
@@ -215,8 +217,8 @@ public sealed class WebhookForgeryTests
         // A retry has to reproduce the bytes exactly, or the receiver rejects the second attempt and
         // the outbox retries forever. This is why the envelope is rendered once and stored as text.
         Assert.Equal(
-            WebhookSignature.Create(Body, Secret, signer: null, SignedAt),
-            WebhookSignature.Create(Body, Secret, signer: null, SignedAt));
+            WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt),
+            WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt));
     }
 
     [Fact]
@@ -225,8 +227,8 @@ public sealed class WebhookForgeryTests
         Gen.Byte.Array[1, 512].Sample(
             payload =>
             {
-                string first = WebhookSignature.Create(payload, Secret, signer: null, SignedAt);
-                string second = WebhookSignature.Create([.. payload, 0x21], Secret, signer: null, SignedAt);
+                string first = WebhookSignature.Create(WebhookId, payload, Secret, signer: null, SignedAt);
+                string second = WebhookSignature.Create(WebhookId, [.. payload, 0x21], Secret, signer: null, SignedAt);
 
                 return !string.Equals(first, second, StringComparison.Ordinal);
             },
@@ -240,7 +242,7 @@ public sealed class WebhookForgeryTests
         // implement exactly that. Recomputing it here from the published definition rather than from the
         // product is what makes this a check of the contract and not of the code's agreement with
         // itself.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, SignedAt);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, SignedAt);
 
         byte[] signingInput =
         [

@@ -198,7 +198,7 @@ public sealed record WebhookResponse
 /// <summary>
 /// Envelope delivered to a webhook endpoint. Signed twice: a symmetric HMAC for simplicity and an
 /// Ed25519 signature a third party can verify against the JWKS endpoint without holding the shared
-/// secret. The second slot is also where a post-quantum signature lands later.
+/// secret. The second one also covers the identifier of the webhook. The second slot is also where a post-quantum signature lands later.
 /// </summary>
 public sealed record WebhookPayload
 {
