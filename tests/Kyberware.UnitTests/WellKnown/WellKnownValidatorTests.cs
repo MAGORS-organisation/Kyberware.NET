@@ -1,3 +1,4 @@
+using System.Globalization;
 using Kyberware.Domain.WellKnown;
 using Xunit;
 
@@ -322,5 +323,64 @@ public sealed class WellKnownValidatorTests
     public void ValidateAasa_HealthyFile_ProducesNoIssuesAtAll()
     {
         Assert.Empty(WellKnownValidator.ValidateAasa(ValidAasa, "application/json", 200, 0, [AppId]));
+    }
+
+    // ================================================================ the cost follows the size of the file
+
+    [Fact]
+    public void ValidateAssetLinks_AFileWithManyFingerprints_ComparesEachOneAFewTimes()
+    {
+        const int Count = 5_000;
+        string[] missing = [.. Enumerable.Range(Count, Count).Select(static i => i.ToString("X8", CultureInfo.InvariantCulture))];
+        string declared = string.Join(',', Enumerable.Range(0, Count).Select(static i => $"\"{i:X8}\""));
+        string file = ValidAssetLinks.Replace("\"" + Fingerprint + "\"", declared, StringComparison.Ordinal);
+        CountingComparer comparer = new(StringComparer.Ordinal);
+
+        IReadOnlyList<WellKnownValidationIssue> issues =
+            WellKnownValidator.ValidateAssetLinks(file, "application/json", 200, 0, missing, [], comparer);
+
+        Assert.Equal(Count, issues.Count);
+        Assert.InRange(comparer.Calls, 1, 10L * Count);
+    }
+
+    [Fact]
+    public void ValidateAasa_AFileWithManyAppIds_ComparesEachOneAFewTimes()
+    {
+        const int Count = 5_000;
+        string[] missing = [.. Enumerable.Range(Count, Count).Select(static i => $"ABCDE12345.app{i}")];
+        string declared = string.Join(',', Enumerable.Range(0, Count).Select(static i => $"\"ABCDE12345.app{i}\""));
+        string file = ValidAasa.Replace("\"" + AppId + "\"", declared, StringComparison.Ordinal);
+        CountingComparer comparer = new(StringComparer.OrdinalIgnoreCase);
+
+        IReadOnlyList<WellKnownValidationIssue> issues =
+            WellKnownValidator.ValidateAasa(file, "application/json", 200, 0, missing, comparer);
+
+        Assert.Equal(Count, issues.Count);
+        Assert.InRange(comparer.Calls, 1, 10L * Count);
+    }
+
+    [Fact]
+    public void ValidateAasa_AnAppIdWithSpacesOrAnotherCase_IsFound()
+    {
+        string file = ValidAasa.Replace(AppId, " abcde12345.SK.zakaznik.app ", StringComparison.Ordinal);
+
+        Assert.Empty(WellKnownValidator.ValidateAasa(file, "application/json", 200, 0, [AppId]));
+    }
+
+    private sealed class CountingComparer(StringComparer inner) : IEqualityComparer<string>
+    {
+        public long Calls { get; private set; }
+
+        public bool Equals(string? x, string? y)
+        {
+            Calls++;
+            return inner.Equals(x, y);
+        }
+
+        public int GetHashCode(string obj)
+        {
+            Calls++;
+            return inner.GetHashCode(obj);
+        }
     }
 }
