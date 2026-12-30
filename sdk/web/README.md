@@ -134,10 +134,10 @@ script:
 The SDK reads the attributes only from the script element that runs. An element of the page with other values has no
 effect.
 
-- **`async` and `defer`:** you can use them. The second script then runs before the SDK, so call
+- **`async` and `defer`:** you can use them. The second script can then run before the SDK, so call
   `Kyberware.getInstance()` in the `load` event of the page.
-- **`type="module"`:** do not use it. The browser then does not tell the SDK which script runs. The SDK starts nothing,
-  `getInstance()` gives `null`, and the console shows one warning.
+- **`type="module"`:** do not use it. The browser then does not tell the SDK which script runs, and the page does not get
+  the object `Kyberware`. The SDK starts nothing, and the console shows one warning.
 - **Tag manager:** some tag managers remove the attributes of a script. In this case, let the tag manager run this code:
 
   ```js

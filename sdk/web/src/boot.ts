@@ -48,8 +48,9 @@ function parseBanner(raw: string | null, doc: Document): SmartBannerOptions | un
 export function boot(doc: Document | undefined = (globalThis as { document?: Document }).document): KyberwareClient | null {
   if (instance !== null || doc === undefined) return instance;
   // The getter of the prototype: `doc.currentScript` can be an element of the page with this name.
-  const script: unknown = Reflect.get(Document.prototype, 'currentScript', doc);
-  if (!(script instanceof HTMLScriptElement)) {
+  const script = Reflect.get(Document.prototype, 'currentScript', doc) as Element | null;
+  // Not `instanceof`: a page can create the element and add it to a frame, which has classes of its own.
+  if (script?.localName !== 'script') {
     warn('not started: no script element runs, for example with type="module"');
     return null;
   }

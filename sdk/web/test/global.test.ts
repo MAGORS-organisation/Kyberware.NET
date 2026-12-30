@@ -100,6 +100,17 @@ describe('global IIFE entry', () => {
     expect(new URL(fetchMock.mock.calls[0]![0] as string).origin).toBe('https://links.example.sk');
   });
 
+  it('starts from a script element that another page created', async () => {
+    const frame = document.createElement('iframe');
+    document.body.appendChild(frame);
+    const script = frame.contentDocument!.createElement('script');
+    expect(script).not.toBeInstanceOf(HTMLScriptElement);
+    script.dataset.endpoint = 'https://links.example.sk';
+    script.dataset.sdkKey = 'kybsdk_test';
+    vi.spyOn(Document.prototype, 'currentScript', 'get').mockReturnValue(script);
+    expect((await import('../src/global')).getInstance()).not.toBeNull();
+  });
+
   it('accepts only a script element', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(Document.prototype, 'currentScript', 'get').mockReturnValue(addElement('img', OTHER) as HTMLScriptElement);
