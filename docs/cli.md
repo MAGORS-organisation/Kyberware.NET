@@ -377,7 +377,11 @@ kyberware status --json
 
 ### Single Sign-On
 
-If your server has an identity provider, you can sign in with your own account in place of an API key:
+If your server has an identity provider, you can sign in with your own account in place of an API key.
+
+> **WARNING — Access for Another Person:** The server names the identity provider and the audience of your sign-in. A
+> server that is not yours can use them to get access to your server. Use only the address that your server operator gave
+> you, also if the CLI client asks no question.
 
 ```sh
 kyberware login --server https://kyberware.example.com --sso
@@ -406,8 +410,8 @@ client shows the server, the identity provider, the client ID, and the audience.
 > with the values of your server operator.
 
 - **Default answer:** no. The sign-in then ends with exit code 130, and the server gets no token.
-- **Next sign-in:** the profile keeps your answer. The CLI client asks again only after a change of the server, the
-  identity provider, the client ID, or the audience.
+- **Next sign-in:** the profile keeps your answer. The CLI client asks again after a change of the server, the identity
+  provider, the client ID, or the audience.
 - **Answer in the command:** `--audience` has the audience that your server operator gave you. If the server names a
   different audience, the sign-in ends with exit code 5. `--yes` does not answer this question:
 
@@ -418,7 +422,8 @@ client shows the server, the identity provider, the client ID, and the audience.
 - **Without a terminal for the answer:** the sign-in needs `--audience`. Without it, the sign-in ends with exit code 2.
 
 The CLI client sends a new token to the server only if the `aud` of the token has the audience of the server. Otherwise,
-the command ends with exit code 4.
+the command ends with exit code 4. When the CLI client renews a session, it compares with the audience of your last
+sign-in. Thus sign in again after your server operator changes the audience.
 
 A sign-in makes these connections. Your computer must reach the identity provider, and not only the server.
 
@@ -452,7 +457,7 @@ A sign-in makes these connections. Your computer must reach the identity provide
   `audience`. If the identity provider ignores it, add an audience mapper, or add an API scope to `Scopes`.
 - **Value of the audience:** use the address that your users give with `--server`, for example
   `https://kyberware.example.com`. Then no other server accepts the token, and the CLI client asks no question about the
-  audience. Give each server its own audience.
+  audience. Give each server its own audience. After a change of the audience, each user must sign in again.
 - **Microsoft Entra ID:** an access token of version 2.0 has the application ID of the API as its `aud`. Register one API
   for each Kyberware server, set `Audience` to its application ID, and add one of its scopes to `Scopes`. Give this ID to
   your users: the CLI client asks about it at the first sign-in, and `--audience <application ID>` answers the question.
@@ -1441,7 +1446,7 @@ if (!$?) { throw "kyberware failed with exit code $LASTEXITCODE" }
 | 1 | The server, the network, or the credential store failed. Also: the rate limit, an interrupted download, or a pipe that closes during `watch` or `-o -`. Also: a standard output that the command cannot write, for example on a full disk. A change that the command made before stays. Also: a server that is too old, that does not have the operation, or that gives an answer that the CLI client cannot read. |
 | 2 | The command line is not correct. Also: a question without a terminal and without `--yes`, or a file that exists without `--force`. Also: a binary file for a terminal, or a server that does not belong to the profile. Also: a sign-in that needs `--audience`, because there is no terminal for the answer. |
 | 3 | The object does not exist. |
-| 4 | You are not signed in, or your credential does not permit the action. |
+| 4 | You are not signed in, or your credential does not permit the action. Also: the identity provider gave a token without the audience of the server. |
 | 5 | The data is not valid, there is a conflict, or a check failed (for example in `domains verify`). Also: a CLI client that is too old for the server. |
 | 130 | You stopped the command with Ctrl+C. Also: you declined the question about the audience in `login`. Also: the editor of `links rules edit` ended with an error. |
 

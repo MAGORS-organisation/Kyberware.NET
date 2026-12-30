@@ -23,6 +23,8 @@ public sealed class LoginAudienceTests
     [InlineData(CliHarness.Server + "/", CliHarness.Server)]
     [InlineData(CliHarness.Server, "https://GO.example.test:443")]
     [InlineData(CliHarness.Server + "/base", CliHarness.Server)]
+    [InlineData("https://[2001:db8::1]:8443", "https://[2001:DB8:0:0::1]:8443/")]
+    [InlineData("https://bücher.example", "https://xn--bcher-kva.example")]
     public async Task The_address_of_the_server_as_the_audience_asks_nothing(string server, string audience)
     {
         using CliHarness cli = SignInFor(audience);
@@ -42,6 +44,7 @@ public sealed class LoginAudienceTests
     [InlineData("https://go.example.test:8443")]
     [InlineData("https://go.example.test/api")]
     [InlineData("https://go.example.test?x=1")]
+    [InlineData("https://go.example.test/#x")]
     [InlineData("https://user@go.example.test")]
     [InlineData("api://go.example.test")]
     public async Task Another_audience_is_shown_and_no_stops_before_the_identity_provider_is_asked(string audience)
@@ -55,7 +58,7 @@ public sealed class LoginAudienceTests
         Assert.Equal([Question], cli.Prompt.Questions);
         Assert.Equal(
             [
-                "· The sign-in token of this server is not only for the address of this server:",
+                "· The audience of this sign-in is not the address of the server:",
                 "  Server             https://go.example.test",
                 "  Identity provider  https://login.example.com/realms/kyberware",
                 "  Client ID          kyberware-cli",
@@ -90,6 +93,20 @@ public sealed class LoginAudienceTests
 
         Assert.Equal(ExitCodes.Cancelled, exit);
         Assert.Equal([Question], cli.Prompt.Questions);
+        AssertNothingSent(cli);
+    }
+
+    [Fact]
+    public async Task A_sign_in_without_an_option_asks_too()
+    {
+        using CliHarness cli = SignInFor(ApplicationId);
+        cli.Prompt.Confirmations.Enqueue(true);
+        cli.Prompt.Confirmations.Enqueue(false);
+
+        int exit = await cli.RunAsync("login", "--server", CliHarness.Server);
+
+        Assert.Equal(ExitCodes.Cancelled, exit);
+        Assert.Equal([AuthCommands.SsoQuestion, Question], cli.Prompt.Questions);
         AssertNothingSent(cli);
     }
 

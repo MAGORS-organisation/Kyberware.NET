@@ -45,6 +45,10 @@ internal sealed record OidcTokens(string AccessToken, string? RefreshToken, stri
     /// Whether tokens too long to store fail (check 5); a renewal uses such tokens anyway and only notes that they
     /// could not be stored.
     /// </param>
+    /// <param name="signInAgainHint">
+    /// For a renewal, the hint when the new token is for another audience than the recorded sign-in; <see langword="null"/>
+    /// for a sign-in.
+    /// </param>
     /// <returns>The tokens.</returns>
     /// <exception cref="CliException">
     /// A check failed (exit code <see cref="ExitCodes.InvalidData"/>), or the access token is for another audience (exit
@@ -55,7 +59,8 @@ internal sealed record OidcTokens(string AccessToken, string? RefreshToken, stri
         DateTimeOffset receivedAt,
         ServerSignIn server,
         string? previousRefreshToken,
-        bool checkSize)
+        bool checkSize,
+        string? signInAgainHint = null)
     {
         ArgumentNullException.ThrowIfNull(answer);
         ArgumentNullException.ThrowIfNull(server);
@@ -98,9 +103,10 @@ internal sealed record OidcTokens(string AccessToken, string? RefreshToken, stri
             throw new CliException(
                 "The identity provider issued a token for "
                     + (audiences.Count == 0 ? "no audience" : string.Join(", ", audiences.Select(OidcText.Shown)))
-                    + ", but the server expects " + expected + ". The CLI client did not use this token.",
+                    + ", but " + (signInAgainHint is null ? "the server expects " : "the recorded sign-in is for ") + expected
+                    + ". The CLI client did not use this token.",
                 ExitCodes.Unauthorized,
-                "Ask the identity provider's administrator to issue tokens for " + expected + " to client " + clientId
+                signInAgainHint ?? "Ask the identity provider's administrator to issue tokens for " + expected + " to client " + clientId
                     + ", or the server operator to set the audience the identity provider uses.");
         }
 

@@ -1719,7 +1719,7 @@ internal sealed class AuthCommands : ICommandModule
     /// <summary>
     /// Signs out of a single sign-on profile (<see cref="OidcSignOut.RunAsync"/>) and forgets its session in the
     /// configuration: the session id, the account and the time of the sign-in go, while the issuer, client id,
-    /// endpoints, scopes and redirect port stay for the next sign-in.
+    /// audience, endpoints, scopes and redirect port stay for the next sign-in.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="config">The configuration, updated in place once the sign-in is handled.</param>

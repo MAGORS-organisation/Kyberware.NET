@@ -348,14 +348,20 @@ public sealed class OidcTokenSourceTests
     public async Task A_renewal_uses_no_token_for_another_audience_than_the_recorded_one()
     {
         using Rig rig = new();
-        await rig.SeedAsync(OldAccess, OidcFixtures.RefreshToken, Now.AddSeconds(59));
+        await new OidcSessionStore(rig.Store, "staging").WriteAsync(
+            new OidcSession(OidcFixtures.SessionId, OldAccess, OidcFixtures.RefreshToken, Now.AddSeconds(59)),
+            TestContext.Current.CancellationToken);
         rig.Answer(() => OidcFixtures.Json(HttpStatusCode.OK, OidcFixtures.TokenAnswer(OidcFixtures.AccessToken(audience: "other-api"))));
 
         CliException refused = await Assert.ThrowsAsync<CliException>(
-            () => rig.Source().GetAsync(rig.Log, TestContext.Current.CancellationToken));
+            () => rig.Source(profile: "staging").GetAsync(rig.Log, TestContext.Current.CancellationToken));
 
         Assert.Equal(ExitCodes.Unauthorized, refused.ExitCode);
-        Assert.Contains("a token for other-api, but the server expects " + OidcFixtures.Audience, refused.Message, StringComparison.Ordinal);
+        Assert.Equal(
+            "The identity provider issued a token for other-api, but the recorded sign-in is for " + OidcFixtures.Audience
+                + ". The CLI client did not use this token.",
+            refused.Message);
+        Assert.Equal("Sign in again with `kyberware login --profile staging`.", refused.Hint);
     }
 
     [Fact]

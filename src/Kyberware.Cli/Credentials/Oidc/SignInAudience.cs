@@ -87,7 +87,7 @@ internal static class SignInAudience
             return true;
         }
 
-        steps.Info("The sign-in token of this server is not only for the address of this server:");
+        steps.Info("The audience of this sign-in is not the address of the server:");
         steps.WriteCopyable(
             null,
             [
