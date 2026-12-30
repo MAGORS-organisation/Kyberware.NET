@@ -41,12 +41,16 @@ public sealed partial class KyberwareCredentialCache : IDisposable
 
     /// <summary>
     /// Longest wait for one check of another request. A check needs less than one second, but one with a dead connection to the
-    /// database can hang for more than one minute. The Web SDK waits 4 seconds for an answer.
+    /// database can hang for more than one minute. The Web SDK waits 4 seconds for an answer. A check that waits for a place
+    /// (<see cref="KyberwareKeyCheckGate"/>) does not hang, so this time then starts again.
     /// </summary>
     private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(2);
 
     /// <summary>How many checks of other requests a request waits for, until it checks the key itself.</summary>
     private const int MostWaits = 2;
+
+    /// <summary>The result of a check when nobody checked the key.</summary>
+    private static readonly object Busy = new();
 
     /// <summary>Pub/Sub channel carrying key, tenant, and app credential invalidation events.</summary>
     public const string InvalidationChannel = "kyberware:credential:invalidation";
@@ -58,7 +62,7 @@ public sealed partial class KyberwareCredentialCache : IDisposable
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _keyFingerprints = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _tenantFingerprints = new();
     private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, long>> _appFingerprints = new();
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<object?>> _runningChecks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, KeyCheck> _runningChecks = new(StringComparer.Ordinal);
     private readonly TimeSpan _lifetime;
     private readonly TimeProvider _timeProvider;
     private readonly IConnectionMultiplexer? _redis;
@@ -123,25 +127,30 @@ public sealed partial class KyberwareCredentialCache : IDisposable
     /// left for its network. Thus each of them then checks the key itself. When the check hangs, only one of them starts a new one,
     /// and the others wait for it. Their waits end at the same moment, so they would use up the attempts too.
     /// </para>
+    /// <para>
+    /// The check and all requests that wait for it take one place of <see cref="KyberwareKeyCheckGate"/> together. When this replica is
+    /// too busy for the check, it is too busy for each of them.
+    /// </para>
     /// </remarks>
     /// <typeparam name="TCandidate">Type of the row behind the key.</typeparam>
     /// <param name="scheme">Authentication scheme.</param>
     /// <param name="presentedKey">The key as received. Never stored.</param>
-    /// <param name="check">Gives the row behind the key, or <see langword="null"/> for a key that is refused.</param>
+    /// <param name="check">Checks the key.</param>
     /// <param name="cancellationToken">Ends when the client of this request hangs up.</param>
-    /// <returns>The row behind the key, or <see langword="null"/> for a key that is refused.</returns>
-    public async Task<TCandidate?> CheckOnceAsync<TCandidate>(
+    /// <returns>What the check found.</returns>
+    public async Task<KeyCheckResult<TCandidate>> CheckOnceAsync<TCandidate>(
         string scheme,
         string presentedKey,
-        Func<CancellationToken, Task<TCandidate?>> check,
+        Func<KeyCheck, CancellationToken, Task<KeyCheckResult<TCandidate>>> check,
         CancellationToken cancellationToken)
         where TCandidate : class, IKeyCandidate
     {
         ArgumentNullException.ThrowIfNull(check);
 
         string fingerprint = Fingerprint(scheme, presentedKey);
-        TaskCompletionSource<object?> own = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<object?> running = _runningChecks.GetOrAdd(fingerprint, own);
+        KeyCheck own = new();
+        KeyCheck running = _runningChecks.GetOrAdd(fingerprint, own);
+        using CancellationTokenRegistration hangUp = cancellationToken.UnsafeRegister(static check => ((KeyCheck)check!).Leave(), own);
 
         for (int waits = 1; running != own; waits++)
         {
@@ -149,9 +158,12 @@ public sealed partial class KyberwareCredentialCache : IDisposable
 
             try
             {
-                if (await running.Task.WaitAsync(LongestWait, _timeProvider, cancellationToken) is TCandidate shared)
+                switch (await WaitForAsync(running, cancellationToken))
                 {
-                    return shared;
+                    case TCandidate shared:
+                        return new KeyCheckResult<TCandidate>(shared);
+                    case object end when end == Busy:
+                        return new KeyCheckResult<TCandidate>(Candidate: null, IsBusy: true);
                 }
             }
             catch (TimeoutException)
@@ -167,51 +179,79 @@ public sealed partial class KyberwareCredentialCache : IDisposable
             running = _runningChecks.TryUpdate(fingerprint, own, running) ? own : _runningChecks.GetOrAdd(fingerprint, own);
         }
 
-        TCandidate? candidate = null;
+        KeyCheckResult<TCandidate> result = default;
         long generation = CaptureGeneration();
 
         try
         {
             // Others can wait for this check, so it does not end when the client of this request hangs up.
-            candidate = await CheckAsync(generation, CancellationToken.None);
+            result = await CheckAsync(generation, CancellationToken.None);
 
-            return candidate;
+            return result;
         }
         finally
         {
             // In this order: a request that comes after a revocation must not find the check from before it. When this check took
             // too long, the entry can belong to a newer one.
             _ = _runningChecks.TryRemove(KeyValuePair.Create(fingerprint, own));
-            own.SetResult(
-                candidate is null || WasInvalidatedAfter(candidate.KeyId, candidate.TenantId, candidate.OwnerApp, generation)
-                    ? null
-                    : candidate);
+            own.Result.SetResult(result switch
+            {
+                { IsBusy: true } => Busy,
+                { Candidate: { } row } when !WasInvalidatedAfter(row.KeyId, row.TenantId, row.OwnerApp, generation) => row,
+                _ => null,
+            });
         }
 
-        async Task<TCandidate?> CheckAsync(long snapshotGeneration, CancellationToken token)
+        async Task<KeyCheckResult<TCandidate>> CheckAsync(long snapshotGeneration, CancellationToken token)
         {
             // Another check can have ended after this request looked into the cache.
             if (TryGet(scheme, presentedKey, out TCandidate? known))
             {
-                return known;
+                return new KeyCheckResult<TCandidate>(known);
             }
 
-            TCandidate? result = await check(token);
+            KeyCheckResult<TCandidate> found = await check(own, token);
 
-            if (result is not null)
+            if (found.Candidate is { } row)
             {
                 Set(
                     scheme,
                     presentedKey,
-                    result,
-                    result.KeyId,
-                    result.TenantId,
-                    result.ExpiresAt,
-                    result.OwnerApp,
+                    row,
+                    row.KeyId,
+                    row.TenantId,
+                    row.ExpiresAt,
+                    row.OwnerApp,
                     snapshotGeneration);
             }
 
-            return result;
+            return found;
+        }
+    }
+
+    /// <summary>Waits for the result of the check of another request.</summary>
+    /// <exception cref="TimeoutException">The check hangs.</exception>
+    private async Task<object?> WaitForAsync(KeyCheck running, CancellationToken cancellationToken)
+    {
+        running.Join();
+
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    return await running.Result.Task.WaitAsync(LongestWait, _timeProvider, cancellationToken);
+                }
+                catch (TimeoutException) when (running.IsInQueue)
+                {
+                    // The queue has a longest wait of its own, so this ends.
+                }
+            }
+        }
+        finally
+        {
+            running.Leave();
         }
     }
 

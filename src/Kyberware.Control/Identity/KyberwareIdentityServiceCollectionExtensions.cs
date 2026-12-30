@@ -98,6 +98,7 @@ public static class KyberwareIdentityServiceCollectionExtensions
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IHostedService, CredentialCacheInvalidationSubscriber>());
         services.TryAddSingleton<KyberwareAuthAttemptLimiter>();
+        services.TryAddSingleton<KyberwareKeyCheckGate>();
         services.TryAddSingleton<ValkeyRateLimitStore>();
         services.TryAddSingleton<KyberwareDecoyCredential>();
         services.TryAddSingleton<KyberwareSdkKeyFactory>();

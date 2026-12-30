@@ -257,6 +257,54 @@ public sealed class CredentialCacheTests
         Assert.False(Assert.Single(others).IsCompleted);
     }
 
+    /// <summary>
+    /// A check can wait longer for a place than the other requests wait for a check that hangs. If each of them then started a check
+    /// of its own, they would take many places for one key.
+    /// </summary>
+    [Fact]
+    public async Task ACheckThatWaitsForAPlace_DoesNotHang()
+    {
+        StepClock clock = new();
+        using KyberwareCredentialCache cache = CreateCache(clock);
+        ObservedCheck check = new(cache);
+
+        Task<SdkKeyCandidate?> first = check.RequestAsync();
+        check.Last!.IsInQueue = true;
+        Task<SdkKeyCandidate?>[] others = [.. Enumerable.Range(0, 5).Select(_ => check.RequestAsync())];
+        Assert.All(await clock.EndWaitsAsync(5), static seconds => Assert.Equal(2, seconds));
+        _ = await clock.EndWaitsAsync(5);
+        await clock.WaitedForAsync();
+        Assert.Equal(1, check.Count);
+        check.EndWith(check.Key);
+
+        Assert.All(await Task.WhenAll([first, .. others]), found => Assert.Same(check.Key, found));
+        Assert.Equal((1, 0), (check.Count, cache.RunningChecks));
+    }
+
+    /// <summary>The check goes on for a client that still waits. When all of them hung up, it must not keep its place in the queue.</summary>
+    [Fact]
+    public async Task ACheckIsAbandoned_OnlyWhenEachClientHungUp()
+    {
+        using KyberwareCredentialCache cache = CreateCache(new StepClock());
+        ObservedCheck check = new(cache);
+        using CancellationTokenSource first = new();
+        using CancellationTokenSource second = new();
+
+        Task<SdkKeyCandidate?> started = check.RequestFromAsync(first.Token);
+        Task<SdkKeyCandidate?> waited = check.RequestFromAsync(second.Token);
+        CancellationToken abandoned = check.Last!.Abandoned;
+
+        await first.CancelAsync();
+        Assert.False(abandoned.IsCancellationRequested);
+        await second.CancelAsync();
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => waited.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
+        Assert.True(abandoned.IsCancellationRequested);
+
+        check.EndWith(check.Key);
+        Assert.Same(check.Key, await started);
+    }
+
     /// <summary>The check read the key before the revocation. A request that comes after the revocation must not use it.</summary>
     [Theory]
     [InlineData("key")]
@@ -430,18 +478,22 @@ public sealed class CredentialCacheTests
 
         internal Task<SdkKeyCandidate?> RequestAsync() => RequestFromAsync(TestContext.Current.CancellationToken);
 
+        /// <summary>The last check, for the queue of the gate.</summary>
+        internal KeyCheck? Last { get; private set; }
+
         /// <summary>A request of a client that can hang up.</summary>
-        internal Task<SdkKeyCandidate?> RequestFromAsync(CancellationToken client) => cache.CheckOnceAsync(
+        internal async Task<SdkKeyCandidate?> RequestFromAsync(CancellationToken client) => (await cache.CheckOnceAsync<SdkKeyCandidate>(
             "sdk",
             Presented,
-            token =>
+            async (check, token) =>
             {
+                Last = check;
                 Token = token;
                 _ = Interlocked.Increment(ref _count);
 
-                return _end.Task;
+                return new KeyCheckResult<SdkKeyCandidate>(await _end.Task);
             },
-            client);
+            client)).Candidate;
 
         /// <summary>Waits until this number of checks started.</summary>
         internal async Task StartedAsync(int count)

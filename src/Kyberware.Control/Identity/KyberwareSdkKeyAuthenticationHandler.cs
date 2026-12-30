@@ -40,6 +40,7 @@ public sealed class KyberwareSdkKeyAuthenticationHandler
     private readonly KyberwareCredentialStore _store;
     private readonly KyberwareCredentialCache _cache;
     private readonly KyberwareAuthAttemptLimiter _limiter;
+    private readonly KyberwareKeyCheckGate _gate;
     private readonly KyberwareDecoyCredential _decoy;
 
     /// <summary>Creates the handler.</summary>
@@ -49,6 +50,7 @@ public sealed class KyberwareSdkKeyAuthenticationHandler
     /// <param name="store">Cross-tenant credential lookup.</param>
     /// <param name="cache">Short-lived verification cache.</param>
     /// <param name="limiter">The authentication attempt limiter.</param>
+    /// <param name="gate">The places for the calculations of all networks.</param>
     /// <param name="decoy">Hash verified against when no candidate row exists.</param>
     public KyberwareSdkKeyAuthenticationHandler(
         IOptionsMonitor<KyberwareKeyAuthenticationOptions> options,
@@ -57,17 +59,20 @@ public sealed class KyberwareSdkKeyAuthenticationHandler
         KyberwareCredentialStore store,
         KyberwareCredentialCache cache,
         KyberwareAuthAttemptLimiter limiter,
+        KyberwareKeyCheckGate gate,
         KyberwareDecoyCredential decoy)
         : base(options, logger, encoder)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(limiter);
+        ArgumentNullException.ThrowIfNull(gate);
         ArgumentNullException.ThrowIfNull(decoy);
 
         _store = store;
         _cache = cache;
         _limiter = limiter;
+        _gate = gate;
         _decoy = decoy;
     }
 
@@ -96,21 +101,27 @@ public sealed class KyberwareSdkKeyAuthenticationHandler
             _cache.InvalidateKey(cached.KeyId);
         }
 
-        SdkKeyCandidate? candidate = await _cache.CheckOnceAsync(
+        KeyCheckResult<SdkKeyCandidate> result = await _cache.CheckOnceAsync<SdkKeyCandidate>(
             Scheme.Name,
             presented,
-            cancellationToken => CheckAsync(presented, prefix, cancellationToken),
+            (check, cancellationToken) => CheckAsync(check, presented, prefix, cancellationToken),
             Context.RequestAborted);
 
-        return candidate is null ? AuthenticateResult.Fail(Refused) : Success(candidate, prefix);
+        if (result.IsBusy)
+        {
+            Context.Features.Set(new KyberwareUncheckedKey(Scheme.Name, IsBusy: true));
+        }
+
+        return result.Candidate is { } candidate ? Success(candidate, prefix) : AuthenticateResult.Fail(Refused);
     }
 
     /// <summary>Checks a key that is not in the cache.</summary>
+    /// <param name="check">This check, for the queue of the gate.</param>
     /// <param name="presented">The key as received.</param>
     /// <param name="prefix">Its non-secret prefix.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The row behind the key, or <see langword="null"/> when the key is refused.</returns>
-    private async Task<SdkKeyCandidate?> CheckAsync(string presented, string prefix, CancellationToken cancellationToken)
+    /// <returns>What the check found.</returns>
+    private async Task<KeyCheckResult<SdkKeyCandidate>> CheckAsync(KeyCheck check, string presented, string prefix, CancellationToken cancellationToken)
     {
         if (!await _limiter.TryAcquireAsync(
                 KyberwareKeyCredentialReader.AddressPrefix(Context.Connection.RemoteIpAddress),
@@ -118,16 +129,16 @@ public sealed class KyberwareSdkKeyAuthenticationHandler
                 cancellationToken))
         {
             Context.Features.Set(new KyberwareUncheckedKey(Scheme.Name));
-            return null;
+            return default;
         }
 
         SdkKeyCandidate? candidate = await _store.FindSdkKeyAsync(prefix, cancellationToken);
 
-        bool verified = ApiKeyHasher.Verify(presented, candidate?.Hash ?? _decoy.Hash);
+        bool? verified = await _gate.RunAsync(check, () => ApiKeyHasher.Verify(presented, candidate?.Hash ?? _decoy.Hash));
 
-        return verified && string.Equals(candidate?.TenantStatus, TenantStatuses.Active, StringComparison.Ordinal)
-            ? candidate
-            : null;
+        return verified == true && string.Equals(candidate?.TenantStatus, TenantStatuses.Active, StringComparison.Ordinal)
+            ? new KeyCheckResult<SdkKeyCandidate>(candidate)
+            : new KeyCheckResult<SdkKeyCandidate>(Candidate: null, IsBusy: verified is null);
     }
 
     /// <inheritdoc />
