@@ -1097,6 +1097,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
 | SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server. | See the last points of [Rate Limits](#rate-limits). |
 | `kyberware domains verify localhost` fails. | `localhost` is an internal name. | No action is necessary on your own computer. |
+| The server says `The host does not resolve, or not all of its addresses are public`, but the host has a DNS record. | The DNS server of the control plane gives an internal address for this host, or it does not know the host. | Look for `is not a permitted destination` in the log of the control plane. This line has the reason and the addresses. Then correct the DNS record. |
 | `kyberware links qr <link>` fails with the Quick Start. | This stack serves the edge node over HTTP on port `8080`. | Add `--edge-url http://localhost:8080`. |
 
 ### Messages in a Log
@@ -1112,7 +1113,8 @@ First find the service that does not work, and read its log ([Check the State](#
 | Control plane | `Kyberware:Workers:GeoIpUpdate` | A setting of the GeoIP refresh is absent or not valid. The text after it names the setting: `DatabasePath` is `KYBERWARE_GEOIP_PATH`. Correct it, and then run `docker compose up -d` or `helm upgrade`. |
 | Control plane | `answered 401` | The account ID or the license key of the GeoIP source is wrong. |
 | Control plane | `cannot write to` | The path of the GeoIP database is not in the volume `geoip_data`. |
-| Control plane | `permitted target` | The GeoIP source has an internal address. For your own mirror, set `KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE=true`. |
+| Control plane | `is not a permitted destination` | A short link, a webhook, a domain, or the GeoIP source has this host. The line says that the host does not resolve, or it names the addresses. Correct the DNS record of the host. The person who uses the host sees only that there is no public address. |
+| Control plane | `permitted target`, or `is not a permitted destination` with the host of the GeoIP source | The GeoIP source has an internal address. For your own mirror, set `KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE=true`. |
 
 ### The Bootstrap Owner Key Does Not Sign In
 

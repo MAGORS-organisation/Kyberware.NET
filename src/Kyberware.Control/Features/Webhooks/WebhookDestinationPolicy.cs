@@ -1,6 +1,4 @@
-using System.Net;
-using System.Net.Sockets;
-
+using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Abuse;
 
 namespace Kyberware.Control.Features.Webhooks;
@@ -55,13 +53,17 @@ public static class WebhookDestinationPolicy
     /// <param name="url">The URL as supplied.</param>
     /// <param name="allowPrivate">Whether a non-public address is tolerated. Only ever true in a
     /// test harness.</param>
+    /// <param name="hosts">Resolves the host.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The verdict.</returns>
     public static async Task<WebhookDestinationVerdict> ValidateAsync(
         string? url,
         bool allowPrivate,
+        PublicHostResolver hosts,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(hosts);
+
         if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? parsed))
         {
             return WebhookDestinationVerdict.Reject("The destination is not an absolute URL.");
@@ -112,40 +114,11 @@ public static class WebhookDestinationPolicy
                 "The destination host is an internal name and is never a permitted target.");
         }
 
-        IPAddress[] addresses;
-
-        try
-        {
-            addresses = IPAddress.TryParse(parsed.Host, out IPAddress? literal)
-                ? [literal]
-                : await Dns.GetHostAddressesAsync(parsed.Host, cancellationToken);
-        }
-        catch (SocketException)
-        {
-            // A name that does not resolve is refused rather than accepted optimistically. Default
-            // deny: a destination the engine cannot reach today is a destination that produces a
-            // queue of failures tomorrow.
-            return WebhookDestinationVerdict.Reject("The destination host could not be resolved.");
-        }
-
-        if (addresses.Length == 0)
-        {
-            return WebhookDestinationVerdict.Reject("The destination host could not be resolved.");
-        }
-
-        foreach (IPAddress address in addresses)
-        {
-            if (TargetUrlPolicy.IsForbiddenAddress(address))
-            {
-                // Refused if *any* address is forbidden, not only if all of them are. A name that
-                // resolves to one public and one link-local address is a name that can be made to
-                // resolve to the link-local one at connection time.
-                return WebhookDestinationVerdict.Reject(
-                    "The destination resolves to an address that is not a permitted target.");
-            }
-        }
-
-        return WebhookDestinationVerdict.Ok;
+        // Default deny: a destination the engine cannot reach today is a destination that produces a queue of failures
+        // tomorrow.
+        return await hosts.IsPublicAsync(parsed.Host, cancellationToken)
+            ? WebhookDestinationVerdict.Ok
+            : WebhookDestinationVerdict.Reject(PublicHostResolver.Refusal);
     }
 
     /// <summary>

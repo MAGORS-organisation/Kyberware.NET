@@ -230,6 +230,7 @@ public static class ControlCoreServiceCollectionExtensions
     private static void AddOutboundHttp(IServiceCollection services)
     {
         services.AddHttpClient(DomainVerificationService.HttpClientName, static (provider, client) =>
+        services.AddPublicHostResolver();
         {
             Kyberware.Control.Workers.WorkerOptions? workers =
                 provider.GetService<Microsoft.Extensions.Options.IOptions<Kyberware.Control.Workers.WorkerOptions>>()?.Value;
@@ -239,7 +240,8 @@ public static class ControlCoreServiceCollectionExtensions
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         })
             .ConfigurePrimaryHttpMessageHandler(
-                static () => PublicEndpointGuard.CreateHandler(TimeSpan.FromSeconds(5)));
+                static provider => PublicEndpointGuard.CreateHandler(
+                    TimeSpan.FromSeconds(5), provider.GetRequiredService<PublicHostResolver>()));
     }
 
     /// <summary>Registers the readiness check.</summary>

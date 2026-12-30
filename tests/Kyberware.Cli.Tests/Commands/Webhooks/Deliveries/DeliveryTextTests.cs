@@ -8,7 +8,7 @@ namespace Kyberware.Cli.Tests.Commands.Webhooks.Deliveries;
 
 public sealed class DeliveryTextTests
 {
-    private const string NoPublicAddress = "The destination resolves only to addresses that are not permitted targets.";
+    private const string NoPublicAddress = "The host does not resolve, or not all of its addresses are public.";
 
     private const string InternalHost = "The destination host is an internal name and is never a permitted target.";
 
@@ -27,9 +27,9 @@ public sealed class DeliveryTextTests
     [InlineData("The destination URL is not a permitted target.", "the server's rules no longer allow this address")]
     [InlineData(InternalHost, "the host is an internal name, which the server refuses")]
     [InlineData(InternalHost + " (hooks.example.com:443)", "the host is an internal name, which the server refuses")]
-    [InlineData(NoPublicAddress, "the host has no public address, so the server refuses it")]
-    [InlineData(NoPublicAddress + " (hooks.example.com:443)", "the host has no public address, so the server refuses it")]
-    [InlineData(NoPublicAddress + " ([2001:db8::1]:8443)", "the host has no public address, so the server refuses it")]
+    [InlineData(NoPublicAddress, "the host does not resolve, or it has no public address")]
+    [InlineData(NoPublicAddress + " (hooks.example.com:443)", "the host does not resolve, or it has no public address")]
+    [InlineData(NoPublicAddress + " ([2001:db8::1]:8443)", "the host does not resolve, or it has no public address")]
     public void Known_server_texts_are_told_in_cli_words_that_are_never_cut(string error, string words)
     {
         Assert.Equal(words, DeliveryText.Reason(null, error, shorten: true));
@@ -103,7 +103,7 @@ public sealed class DeliveryTextTests
         JsonObject unknown = WebhookFixtures.DeliveryObject(WebhookFixtures.DeliveredId, status: "paused");
 
         Assert.Equal("webhook removed · 1 attempt", Result(givenUp));
-        Assert.Equal("the host has no public address, so the server refuses it · try 5 at 2026-12-05 22:00", Result(retrying));
+        Assert.Equal("the host does not resolve, or it has no public address · try 5 at 2026-12-05 22:00", Result(retrying));
         Assert.Equal("-", Result(deliveredWithoutCode));
         Assert.Equal("Refused.", Result(failed));
         Assert.Equal("-", Result(unknown));

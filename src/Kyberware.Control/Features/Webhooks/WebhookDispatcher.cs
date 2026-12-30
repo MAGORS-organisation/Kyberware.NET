@@ -248,18 +248,13 @@ public sealed class WebhookDispatcher
                 elapsed,
                 IsRetryable(response.StatusCode));
         }
-        catch (DisallowedEndpointException exception)
-        {
-            // Permanent SSRF policy refusal from the connect callback: do not retry.
-            return Unsendable(eventType, started, Clip(exception.Message));
-        }
         catch (HttpRequestException exception)
         {
             TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
             _metrics.Attempt(eventType, WebhookAttempt.Failed, elapsed);
 
-            // The message can name the destination policy that refused the address, which is
-            // information the operator needs and the customer's endpoint never sees.
+            // The guard gives one message for a host that does not resolve and for a host without a public address, and
+            // both get a later attempt: a short failure of DNS must not end a delivery. The log has the reason.
             return new WebhookAttempt(
                 WebhookAttempt.Failed,
                 null,

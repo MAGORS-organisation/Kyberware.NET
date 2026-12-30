@@ -60,7 +60,7 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
     /// <summary>Job name, used as the advisory lock key and the metric tag.</summary>
     public const string Job = "kyberware.worker.domain-verification";
 
-    /// <summary>Issue code the verification service raises when a host does not resolve.</summary>
+    /// <summary>Issue code the verification service raises when a host does not resolve to a public address.</summary>
     private const string DnsUnresolvedCode = "dns.unresolved";
 
     private readonly IServiceScopeFactory _scopes;
@@ -336,7 +336,7 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
     [LoggerMessage(
         EventId = 5620,
         Level = LogLevel.Warning,
-        Message = "Host {Host} stopped resolving after verifying successfully at {LastVerifiedAt}. "
+        Message = "Host {Host} does not resolve to a public address anymore, after verifying successfully at {LastVerifiedAt}. "
             + "If it is a CNAME whose target has been removed, somebody else can claim that name at "
             + "the provider and inherit this domain's association files and deep links. "
             + "Remove the record or restore the resource.")]

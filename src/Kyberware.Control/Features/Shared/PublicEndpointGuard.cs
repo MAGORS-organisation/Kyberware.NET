@@ -46,6 +46,7 @@ internal static class PublicEndpointGuard
     /// and the option would mean nothing. For the GeoIP database
     /// (<c>Kyberware:Workers:GeoIpUpdate:AllowPrivateSource</c>) it is a mirror in the operator's own network.
     /// </param>
+    /// <param name="hosts">Resolves the destination, and writes the reason of a refusal to the log.</param>
     /// <returns>The handler, ready to be used as the primary handler of a named client.</returns>
     /// <remarks>
     /// Redirects are off because a 302 to <c>http://169.254.169.254/</c> would otherwise be
@@ -53,16 +54,22 @@ internal static class PublicEndpointGuard
     /// caller cannot judge. A webhook endpoint that answers with a redirect is a misconfigured
     /// endpoint, and the delivery is recorded as failed with that status.
     /// </remarks>
-    internal static SocketsHttpHandler CreateHandler(TimeSpan connectTimeout, bool allowPrivate = false) => new()
-    {
-        AllowAutoRedirect = false,
-        UseCookies = false,
-        UseProxy = false,
-        ConnectTimeout = connectTimeout,
-        AutomaticDecompression = DecompressionMethods.All,
-        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-        ConnectCallback = allowPrivate ? ConnectWithoutAddressRulesAsync : ConnectAsync,
-    };
+    internal static SocketsHttpHandler CreateHandler(
+        TimeSpan connectTimeout,
+        PublicHostResolver hosts,
+        bool allowPrivate = false) =>
+        new()
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            UseProxy = false,
+            ConnectTimeout = connectTimeout,
+            AutomaticDecompression = DecompressionMethods.All,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            ConnectCallback = allowPrivate
+                ? ConnectWithoutAddressRulesAsync
+                : (context, cancellationToken) => ConnectAsync(hosts, context, cancellationToken),
+        };
 
     /// <summary>
     /// Resolves the destination and connects, without judging the addresses.
@@ -95,12 +102,18 @@ internal static class PublicEndpointGuard
     /// Resolves the destination, drops every address the policy forbids and connects to the first
     /// address that survived.
     /// </summary>
+    /// <param name="hosts">Resolves the destination.</param>
     /// <param name="context">The connection being established.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The connected stream.</returns>
     /// <exception cref="HttpRequestException">The destination has no address that may be reached,
     /// or none of the permitted addresses accepted a connection.</exception>
-    internal static async ValueTask<Stream> ConnectAsync(
+    /// <remarks>
+    /// A tenant reads the message of the exception in the result of a delivery. So a host that does not resolve and a host
+    /// without a public address give the same one (<see cref="PublicHostResolver.Refusal"/>).
+    /// </remarks>
+    private static async ValueTask<Stream> ConnectAsync(
+        PublicHostResolver hosts,
         SocketsHttpConnectionContext context,
         CancellationToken cancellationToken)
     {
@@ -113,32 +126,16 @@ internal static class PublicEndpointGuard
                 "The destination host is an internal name and is never a permitted target.");
         }
 
-        IPAddress[] addresses = IPAddress.TryParse(host, out IPAddress? literal)
-            ? [literal]
-            : await Dns.GetHostAddressesAsync(host, cancellationToken);
-
-        List<IPAddress> permitted = new(addresses.Length);
-
-        foreach (IPAddress address in addresses)
+        if (IPAddress.TryParse(host, out IPAddress? literal) && TargetUrlPolicy.IsForbiddenAddress(literal))
         {
-            if (!TargetUrlPolicy.IsForbiddenAddress(address))
-            {
-                permitted.Add(address);
-            }
+            throw new DisallowedEndpointException("The destination address is not a permitted target.");
         }
+
+        IReadOnlyList<IPAddress> permitted = await hosts.FindPublicAddressesAsync(host, cancellationToken);
 
         if (permitted.Count == 0)
         {
-            // Fail closed: an address list that is empty because every entry was forbidden, and one
-            // that is empty because the name does not resolve, are both refusals.
-            if (addresses.Length > 0)
-            {
-                throw new DisallowedEndpointException(
-                    "The destination resolves only to addresses that are not permitted targets.");
-            }
-
-            throw new HttpRequestException(
-                "The destination host did not resolve to any address.");
+            throw new HttpRequestException(HttpRequestError.NameResolutionError, PublicHostResolver.Refusal);
         }
 
         return await ConnectToFirstAsync(permitted, port, cancellationToken);

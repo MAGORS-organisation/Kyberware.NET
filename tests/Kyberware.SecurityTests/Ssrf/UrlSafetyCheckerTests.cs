@@ -1,4 +1,5 @@
 using Kyberware.Control.Features.Abuse;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Features.Webhooks;
 
 using Microsoft.Extensions.Logging.Abstractions;
@@ -18,14 +19,8 @@ namespace Kyberware.SecurityTests.Ssrf;
 /// URL the deployment fetches on a schedule.
 /// </para>
 /// <para>
-/// <b>The DNS-rebinding case, honestly.</b> A true rebinding test needs a name that resolves to a
-/// forbidden address, and both of these components call <see cref="System.Net.Dns"/> statically. There
-/// is no resolver seam to substitute, so the test below drives the branch that <em>can</em> be reached
-/// without a network — a name that does not resolve at all, which must fail closed — and the
-/// resolved-address branch is exercised through address literals, which take the same code path with
-/// the resolution already done. The gap is named in the test's own message rather than papered over,
-/// and closing it is a one-line change in the product: take an <c>IHostResolver</c> instead of calling
-/// the static class.
+/// The names that resolve to a forbidden address have a class of their own, <see cref="HostAnswerTests"/>. The names here do
+/// not resolve at all, or they are address literals.
 /// </para>
 /// </remarks>
 public sealed class UrlSafetyCheckerTests : IDisposable
@@ -63,10 +58,6 @@ public sealed class UrlSafetyCheckerTests : IDisposable
         // The rebinding-shaped case that is reachable without a network. RFC 2606 guarantees `.invalid`
         // never resolves, so this drives the resolution branch and asserts the property that matters
         // there: the answer to "we could not establish where this points" is refusal, never approval.
-        //
-        // The complementary case — a name that resolves to a forbidden address — cannot be written
-        // here, because DefaultUrlSafetyChecker calls System.Net.Dns statically and there is no seam
-        // to substitute a resolver at. See the class remarks: this is a product change, not a test one.
         UrlSafetyVerdict verdict = await CreateChecker()
             .CheckAsync("https://this-name-will-never-resolve.invalid/", TestContext.Current.CancellationToken);
 
@@ -203,6 +194,7 @@ public sealed class UrlSafetyCheckerTests : IDisposable
         WebhookDestinationVerdict verdict = await WebhookDestinationPolicy.ValidateAsync(
             url,
             allowPrivate: false,
+            Hosts(),
             TestContext.Current.CancellationToken);
 
         Assert.False(verdict.Accepted, url + " must not be registerable as a webhook destination.");
@@ -216,14 +208,14 @@ public sealed class UrlSafetyCheckerTests : IDisposable
         // The OpenAPI document has this limit, and it does not know the setting of an instance.
         string longest = "https://hooks.example.com/".PadRight(TargetUrlPolicy.MaxUrlLength, 'a');
 
-        WebhookDestinationVerdict refused = await WebhookDestinationPolicy.ValidateAsync(longest + "a", allowPrivate, TestContext.Current.CancellationToken);
+        WebhookDestinationVerdict refused = await WebhookDestinationPolicy.ValidateAsync(longest + "a", allowPrivate, Hosts(), TestContext.Current.CancellationToken);
 
         Assert.False(refused.Accepted);
         Assert.Contains("2048", refused.Reason, StringComparison.Ordinal);
 
         if (allowPrivate)
         {
-            Assert.True((await WebhookDestinationPolicy.ValidateAsync(longest, allowPrivate, TestContext.Current.CancellationToken)).Accepted);
+            Assert.True((await WebhookDestinationPolicy.ValidateAsync(longest, allowPrivate, Hosts(), TestContext.Current.CancellationToken)).Accepted);
         }
     }
 
@@ -242,11 +234,13 @@ public sealed class UrlSafetyCheckerTests : IDisposable
         WebhookDestinationVerdict refused = await WebhookDestinationPolicy.ValidateAsync(
             url,
             allowPrivate: false,
+            Hosts(),
             TestContext.Current.CancellationToken);
 
         WebhookDestinationVerdict allowed = await WebhookDestinationPolicy.ValidateAsync(
             url,
             allowPrivate: true,
+            Hosts(),
             TestContext.Current.CancellationToken);
 
         Assert.False(refused.Accepted, url + " must be refused on an instance that has not asked for it.");
@@ -261,6 +255,7 @@ public sealed class UrlSafetyCheckerTests : IDisposable
         WebhookDestinationVerdict verdict = await WebhookDestinationPolicy.ValidateAsync(
             "http://hooks.example.com/kyberware",
             allowPrivate: false,
+            Hosts(),
             TestContext.Current.CancellationToken);
 
         Assert.False(verdict.Accepted);
@@ -273,6 +268,7 @@ public sealed class UrlSafetyCheckerTests : IDisposable
         WebhookDestinationVerdict verdict = await WebhookDestinationPolicy.ValidateAsync(
             "https://this-name-will-never-resolve.invalid/hook",
             allowPrivate: false,
+            Hosts(),
             TestContext.Current.CancellationToken);
 
         Assert.False(verdict.Accepted);
@@ -290,6 +286,7 @@ public sealed class UrlSafetyCheckerTests : IDisposable
         WebhookDestinationVerdict verdict = await WebhookDestinationPolicy.ValidateAsync(
             url,
             allowPrivate: false,
+            Hosts(),
             TestContext.Current.CancellationToken);
 
         Assert.False(verdict.Accepted);
@@ -305,6 +302,8 @@ public sealed class UrlSafetyCheckerTests : IDisposable
 
         Assert.NotNull(reason);
     }
+
+    private static PublicHostResolver Hosts() => new(new SystemHostAddressResolver(), NullLogger<PublicHostResolver>.Instance);
 
     private static BlocklistReputationProvider CreateBlocklist(string path) =>
         new(
@@ -333,6 +332,7 @@ public sealed class UrlSafetyCheckerTests : IDisposable
 
         return new DefaultUrlSafetyChecker(
             providers,
+            Hosts(),
             _metrics,
             Clock,
             NullLogger<DefaultUrlSafetyChecker>.Instance);
