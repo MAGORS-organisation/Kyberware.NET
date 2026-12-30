@@ -131,6 +131,24 @@ script:
 </script>
 ```
 
+The SDK reads the attributes only from the script element that runs. An element of the page with other values has no
+effect.
+
+- **`async` and `defer`:** you can use them. The second script then runs before the SDK, so call
+  `Kyberware.getInstance()` in the `load` event of the page.
+- **`type="module"`:** do not use it. The browser then does not tell the SDK which script runs. The SDK starts nothing,
+  `getInstance()` gives `null`, and the console shows one warning.
+- **Tag manager:** some tag managers remove the attributes of a script. In this case, let the tag manager run this code:
+
+  ```js
+  const script = document.createElement('script');
+  script.src = '/vendor/kyberware.global.js';
+  script.dataset.endpoint = 'https://go.example.com';
+  script.dataset.sdkKey = 'kybsdk_…';
+  script.onload = () => console.log(Kyberware.getInstance().version);
+  document.head.append(script);
+  ```
+
 The object `Kyberware` also has the names that the examples import, for example `Kyberware.isDeterministic()`. No
 attribute of the script gives a consent. Use `setConsent()` for this ([Consent and Privacy](#consent-and-privacy)).
 
