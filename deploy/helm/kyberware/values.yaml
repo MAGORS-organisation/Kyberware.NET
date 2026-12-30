@@ -277,7 +277,9 @@ valkey:
               matchExpressions:
                 - key: app.kubernetes.io/component
                   operator: In
-                  values: [edge, control]
+                  values:
+                    - edge
+                    - control
         ports:
           - port: 6379
             protocol: TCP
