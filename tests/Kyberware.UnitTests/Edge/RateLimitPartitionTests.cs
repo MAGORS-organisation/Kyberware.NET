@@ -222,13 +222,16 @@ public sealed class RateLimitPartitionTests : IDisposable
     }
 
     [Theory]
-    [InlineData(null, true)]
-    [InlineData("document", true)]
-    [InlineData("image", false)]
-    [InlineData("iframe", false)]
-    [InlineData("empty", false)]
-    [InlineData("", false)]
-    public void ASource_KnowsWhetherSomebodyOpenedTheAddress(string? destination, bool isNavigation)
+    [InlineData(null, null, true)]
+    [InlineData("document", null, true)]
+    [InlineData("image", null, false)]
+    [InlineData("iframe", null, false)]
+    [InlineData("empty", null, false)]
+    [InlineData("", null, false)]
+    [InlineData("document", "prefetch", false)]
+    [InlineData("document", "prefetch;prerender", false)]
+    [InlineData(null, "prefetch", false)]
+    public void ASource_KnowsWhetherSomebodyOpenedTheAddress(string? destination, string? purpose, bool isNavigation)
     {
         var context = new DefaultHttpContext();
         context.Request.Host = new HostString("Go.Example.com", 8080);
@@ -237,6 +240,11 @@ public sealed class RateLimitPartitionTests : IDisposable
         if (destination is not null)
         {
             context.Request.Headers["Sec-Fetch-Dest"] = destination;
+        }
+
+        if (purpose is not null)
+        {
+            context.Request.Headers["Sec-Purpose"] = purpose;
         }
 
         Assert.True(NotFoundSource.TryRead(context, "2001:db8:1::/48", out NotFoundSource source));

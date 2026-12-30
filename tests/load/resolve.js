@@ -39,10 +39,11 @@
 //   - set Kyberware:RateLimits:Edge:Enabled to false, which removes the resolve and QR limiters only;
 //   - raise Kyberware:RateLimits:Edge:NotFound (TokensPerPeriod and Burst, per replenishment period)
 //     above the miss stream, or spread the generator across source networks. The 404 budget is
-//     always on: about 100 misses a second from one /24 (IPv4) or /48 (IPv6) drain the default
-//     bucket in under a second, and the prefix is then shadow banned for
+//     always on: about 100 misses a second from one IPv4 address or one IPv6 /64 drain the default
+//     bucket of the host in under a second, and the address is then shadow banned on this host for
 //     Kyberware:RateLimits:Edge:NotFound:ShadowBanMinutes. During the ban every request from it, hits
-//     included, is answered 404, and the run fails kyberware_correct_outcome.
+//     included, is answered 404, and the run fails kyberware_correct_outcome. Five banned addresses
+//     ban their whole /24 or /48 on the host.
 
 import http from 'k6/http';
 import exec from 'k6/execution';
@@ -276,9 +277,9 @@ function record(response, kind, isCrawler) {
   let expected;
 
   if (kind === 'miss') {
-    // 429 is a correct answer to the one miss that drains a prefix's 404 budget (/24 for IPv4, /48
-    // for IPv6), so it is counted separately rather than treated as a failure. What follows is not:
-    // the prefix is then shadow banned, every request from it gets 404, hits included, and those
+    // 429 is a correct answer to the one miss that drains the 404 budget of an address (a /64 for
+    // IPv6), so it is counted separately rather than treated as a failure. What follows is not:
+    // the address is then shadow banned, every request from it gets 404, hits included, and those
     // count as incorrect. Raise Kyberware:RateLimits:Edge:NotFound or spread the generator across source
     // networks before the run (see the header), and say so in the report.
     expected = status === 404 || status === 429;

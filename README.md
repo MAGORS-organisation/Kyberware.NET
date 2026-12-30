@@ -798,8 +798,8 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 - **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
 - **Slugs that do not exist, on the edge nodes:**
   - Above the limit, the address gets HTTP `429` one time. Then it gets HTTP `404` for each short link of this domain for 15 minutes, also for a short link that exists. With IPv6, an address is a `/64` range.
-  - When five addresses of a network are above the limit in 15 minutes, the complete network gets HTTP `404` for this domain.
-  - A browser marks its requests for images and for other parts of a web page (`Sec-Fetch-Dest`). They have a limit of their own. Above it, a person can still open the short links.
+  - When five addresses of a network are above the limit within 15 minutes, the complete network gets HTTP `404` for this domain for 15 minutes.
+  - A browser marks its requests for images and for other parts of a web page (`Sec-Fetch-Dest`). It also marks a request that it sends before a person opens the link (`Sec-Purpose`). All these requests have a limit of their own. Above it, a person can still open the short links.
 - **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
 - **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
   - Each call of `/v1/resolve-link` gets HTTP `429`.

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Net;
 
 using Kyberware.Domain.Clients;
@@ -387,6 +388,26 @@ public sealed class ClientClassifierTests
         foreach (string userAgent in (string[])[first, second, first, second])
         {
             Assert.Equal(userAgent, classifier.Classify(Request(userAgent)).UaFamily);
+        }
+    }
+
+    /// <summary>
+    /// The memo keeps these texts for thousands of user agents, and visitors choose how long a user agent is.
+    /// </summary>
+    [Theory]
+    [InlineData("KyberwareSdk/{0}", '1', 30_000)]
+    [InlineData("Mozilla/5.0 (Linux; Android {0})", '1', 900)]
+    [InlineData("HbbTV/1.1.1 (;{0};2015)", 'a', 900)]
+    [InlineData("/{0}bot 1", 'a', 900)]
+    [InlineData("{0}", 'a', 30_000)]
+    public void Classify_ALongUserAgent_LeavesOnlyTextsOfLimitedLength(string format, char filler, int length)
+    {
+        ClientContext client = Classifier().Classify(
+            Request(string.Format(CultureInfo.InvariantCulture, format, new string(filler, length))));
+
+        foreach (string? text in (string?[])[client.UaFamily, client.OsFamily, client.OsVersion, client.AppVersion, client.CrawlerName])
+        {
+            Assert.InRange(text?.Length ?? 0, 0, 1_024);
         }
     }
 

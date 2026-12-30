@@ -14,12 +14,13 @@ namespace Kyberware.Edge.RateLimiting;
 /// <param name="Host">The normalized host of the request.</param>
 /// <param name="IsNavigation">
 /// Whether somebody opened the address. It is <see langword="false"/> when the browser says that the request is for an
-/// image, a frame or another part of a page, also of a page of somebody else.
+/// image, a frame or another part of a page, or that nobody has opened the link yet. The page can be one of somebody else.
 /// </param>
 /// <remarks>
-/// A page can make the browser of its visitor send any number of requests for parts, and a current browser marks each of
-/// them. So they have a budget and a ban of their own, and such a page does not take the short links away from its visitors.
-/// A client that is no browser can send any value or none. With both, it only gets two budgets.
+/// A page can make the browser of its visitor send many such requests, and a current browser marks each of them. A prefetch
+/// has the destination <c>document</c> too, so <c>Sec-Purpose</c> counts as well. These requests have a budget and a ban of
+/// their own, and such a page does not take the short links away from its visitors. A client that is no browser can send any
+/// value or none. With both, it only gets two budgets.
 /// </remarks>
 public readonly record struct NotFoundSource(string Network, string Address, string Host, bool IsNavigation)
 {
@@ -39,13 +40,15 @@ public readonly record struct NotFoundSource(string Network, string Address, str
             return false;
         }
 
-        StringValues destination = context.Request.Headers[ClientRequestFactory.SecFetchDestHeader];
+        IHeaderDictionary headers = context.Request.Headers;
+        StringValues destination = headers[ClientRequestFactory.SecFetchDestHeader];
 
         source = new NotFoundSource(
             network,
             EdgeRateLimitPartitions.AddressKey(context.Connection.RemoteIpAddress),
             host,
-            destination.Count == 0 || string.Equals(destination[0], "document", StringComparison.OrdinalIgnoreCase));
+            (destination.Count == 0 || string.Equals(destination[0], "document", StringComparison.OrdinalIgnoreCase))
+                && !headers.ContainsKey(ClientRequestFactory.SecPurposeHeader));
 
         return true;
     }

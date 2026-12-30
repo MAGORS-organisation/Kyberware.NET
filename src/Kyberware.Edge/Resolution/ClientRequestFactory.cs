@@ -43,6 +43,9 @@ public static class ClientRequestFactory
     /// <summary>Header carrying the client's declared fetch destination.</summary>
     public const string SecFetchDestHeader = "Sec-Fetch-Dest";
 
+    /// <summary>Header of a request that a browser sends before somebody opens the link, for example with the value <c>prefetch</c>.</summary>
+    public const string SecPurposeHeader = "Sec-Purpose";
+
     /// <summary>
     /// Builds the request description the classifier consumes.
     /// </summary>

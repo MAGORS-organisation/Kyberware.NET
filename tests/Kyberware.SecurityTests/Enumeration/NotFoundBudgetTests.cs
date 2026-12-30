@@ -146,19 +146,21 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// A page can make a browser load any number of images from here. The person in front of it must still reach the links.
+    /// A page can make a browser load any number of images from here, and also any number of links before somebody opens one
+    /// of them. The person in front of it must still reach the links.
     /// </summary>
     [Theory]
-    [InlineData("image")]
-    [InlineData("iframe")]
-    [InlineData("empty")]
-    public async Task Resolve_PartsOfAForeignPage_DoNotTakeTheLinksFromTheVisitor(string destination)
+    [InlineData("203.0.116.7", "image", null)]
+    [InlineData("203.0.117.7", "iframe", null)]
+    [InlineData("203.0.118.7", "empty", null)]
+    [InlineData("203.0.121.7", "document", "prefetch")]
+    [InlineData("203.0.122.7", "document", "prefetch;prerender")]
+    public async Task Resolve_RequestsOfAForeignPage_DoNotTakeTheLinksFromTheVisitor(string address, string destination, string? purpose)
     {
-        string address = destination switch { "image" => "203.0.116.7", "iframe" => "203.0.117.7", _ => "203.0.118.7" };
-        await ScanAsync(address, destination);
+        await ScanAsync(address, destination, purpose);
 
-        // They have a budget and a ban of their own, so the header gives a scanner nothing.
-        Assert.Equal(HttpStatusCode.NotFound, await VisitAsync(address, destination));
+        // They have a budget and a ban of their own, so the headers give a scanner nothing.
+        Assert.Equal(HttpStatusCode.NotFound, await VisitAsync(address, destination, purpose));
         Assert.Equal(HttpStatusCode.Found, await VisitAsync(address, "document"));
         Assert.Equal(HttpStatusCode.Found, await VisitAsync(address));
     }
@@ -345,26 +347,35 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
     }
 
     /// <summary>Asks for unknown slugs until the budget is empty.</summary>
-    private async Task ScanAsync(string address, string? destination = null)
+    private async Task ScanAsync(string address, string? destination = null, string? purpose = null)
     {
         for (int i = 0; i < Burst; i++)
         {
             Assert.Equal(
                 HttpStatusCode.NotFound,
-                await VisitAsync(address, destination, slug: "scan" + i.ToString(CultureInfo.InvariantCulture)));
+                await VisitAsync(address, destination, purpose, slug: "scan" + i.ToString(CultureInfo.InvariantCulture)));
         }
 
-        Assert.Equal(HttpStatusCode.TooManyRequests, await VisitAsync(address, destination, slug: "scan-last"));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await VisitAsync(address, destination, purpose, slug: "scan-last"));
     }
 
     private async Task<HttpStatusCode> VisitAsync(
-        string address, string? destination = null, string host = FakeDomainConfigStore.KnownHost, string slug = Slug)
+        string address,
+        string? destination = null,
+        string? purpose = null,
+        string host = FakeDomainConfigStore.KnownHost,
+        string slug = Slug)
     {
         using HttpClient client = _edge.CreateClientFrom(address, host);
 
         if (destination is not null)
         {
             client.DefaultRequestHeaders.Add("Sec-Fetch-Dest", destination);
+        }
+
+        if (purpose is not null)
+        {
+            client.DefaultRequestHeaders.Add("Sec-Purpose", purpose);
         }
 
         return await StatusOfAsync(client, "/" + slug);

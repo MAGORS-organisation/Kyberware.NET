@@ -42,10 +42,12 @@ public sealed partial class NotFoundEnumerationGuard
 {
     /// <summary>How many addresses of a network must have a ban before the whole network gets one.</summary>
     /// <remarks>
-    /// One person has one or two addresses, for example a line at home and a telephone. Five addresses that all drained their
-    /// budget on one host within the time of a ban are not a coincidence. With the default limits, a scanner that changes its
-    /// address after each ban gets 5 × 40 slugs from its network. One address that never drains its budget can ask for 340 slugs
-    /// in the same 15 minutes, so to change the address gives no advantage. This is true for up to eight addresses.
+    /// With IPv4, one person has one or two addresses, for example a line at home and a telephone, so five of them are not one
+    /// person. With the default limits, a scanner that changes its address after each ban gets 5 × 40 slugs from its network. One
+    /// address that never drains its budget can ask for 340 slugs in the same 15 minutes, so to change the address after a ban
+    /// gives no advantage. This is true for up to eight addresses. With IPv6, one line can have 256 ranges of the size
+    /// <c>/64</c>, so one person can still get the ban for a <c>/48</c>. A number above 256 would give a scanner with such a line
+    /// more than 10,000 slugs.
     /// </remarks>
     internal const int AddressesForNetworkBan = 5;
 
