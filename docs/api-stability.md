@@ -195,8 +195,9 @@ Each route follows these conventions.
 - `POST /api/v1/claim-codes` does not accept `Idempotency-Key`. The control plane stores only a hash of the code, so it
   cannot give the same answer again.
 - An amount in `values` of a breakdown has no `currency` when the app sent no currency code of three letters.
-- When the control plane refuses a value that is not valid, the status is `400`. Only a target URL that is not safe and a
-  short link that is too large give `422`. In a bulk import, the row has the error.
+- When the control plane refuses a value that is not valid, the status is `400`. Only a URL that is not safe and a short
+  link that is too large give `422`. The URL is a target of a short link, or the `store_url` of an application. In a bulk
+  import, the row has the error.
 - An identifier in a body that names no object of the tenant is a value that is not valid, for example `domain_id` or
   `campaign_id` of a short link, or an item of `domain_ids` of an application. The answer is the same for an object of a
   different tenant.

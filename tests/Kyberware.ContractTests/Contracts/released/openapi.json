@@ -1787,7 +1787,7 @@
           "Applications"
         ],
         "summary": "Registers an application.",
-        "description": "An iOS application needs `team_id`. An Android application needs the SHA-256 fingerprints of its signing certificates: `play_signing_fingerprints` for the ones from the Play Console, and `cert_fingerprints` for the others. The association file has both. With only the fingerprint of your upload certificate, the App Links work in a build from your computer, but not in an installation from Google Play. `warnings` of the answer says what can go wrong.\n\nA domain can have at most 100 applications. If a domain of `domain_ids` already has them, the answer is `409` with the type `quota-exceeded`, and nothing changes.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `apps:write`.",
+        "description": "An iOS application needs `team_id`. An Android application needs the SHA-256 fingerprints of its signing certificates: `play_signing_fingerprints` for the ones from the Play Console, and `cert_fingerprints` for the others. The association file has both. With only the fingerprint of your upload certificate, the App Links work in a build from your computer, but not in an installation from Google Play. `warnings` of the answer says what can go wrong.\n\nA domain can have at most 100 applications. If a domain of `domain_ids` already has them, the answer is `409` with the type `quota-exceeded`, and nothing changes.\n\nThe control plane checks a new `store_url` as the target URL of a short link. If the URL is not safe, the answer is `422` with the type `unsafe-target`, and nothing changes.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `apps:write`.",
         "operationId": "CreateApp",
         "parameters": [
           {
@@ -1841,6 +1841,9 @@
           },
           "415": {
             "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -1928,7 +1931,7 @@
           "Applications"
         ],
         "summary": "Changes an application.",
-        "description": "An absent member does not change, `null` clears the member, and another value replaces it. A list is replaced as a whole. The platform and the bundle identifier cannot change.\n\nA domain can have at most 100 applications. If a domain of `domain_ids` already has them, the answer is `409` with the type `quota-exceeded`, and nothing changes.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `apps:write`.",
+        "description": "An absent member does not change, `null` clears the member, and another value replaces it. A list is replaced as a whole. The platform and the bundle identifier cannot change.\n\nA domain can have at most 100 applications. If a domain of `domain_ids` already has them, the answer is `409` with the type `quota-exceeded`, and nothing changes.\n\nThe control plane checks a new `store_url` as the target URL of a short link. If the URL is not safe, the answer is `422` with the type `unsafe-target`, and nothing changes.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `apps:write`.",
         "operationId": "UpdateApp",
         "parameters": [
           {
@@ -1995,6 +1998,9 @@
           },
           "415": {
             "$ref": "#/components/responses/UnsupportedMediaType"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableEntity"
           },
           "429": {
             "$ref": "#/components/responses/TooManyRequests"
@@ -8304,6 +8310,7 @@
         "type": "object",
         "properties": {
           "user_agent": {
+            "maxLength": 4096,
             "type": [
               "null",
               "string"
@@ -8326,6 +8333,7 @@
             "description": "Platform override: `ios`, `android`, `desktop`, `other` or `unknown`."
           },
           "country": {
+            "maxLength": 64,
             "type": [
               "null",
               "string"
@@ -8333,6 +8341,7 @@
             "description": "ISO 3166-1 alpha-2 country code."
           },
           "region": {
+            "maxLength": 64,
             "type": [
               "null",
               "string"
@@ -8340,6 +8349,7 @@
             "description": "Region within the country."
           },
           "language": {
+            "maxLength": 64,
             "type": [
               "null",
               "string"
@@ -8347,6 +8357,7 @@
             "description": "Primary language subtag, for example `sk`."
           },
           "os_version": {
+            "maxLength": 64,
             "type": [
               "null",
               "string"
@@ -8354,6 +8365,7 @@
             "description": "Operating system version."
           },
           "app_version": {
+            "maxLength": 64,
             "type": [
               "null",
               "string"
@@ -8393,6 +8405,7 @@
             "format": "date-time"
           },
           "click_id": {
+            "maxLength": 128,
             "type": [
               "null",
               "string"

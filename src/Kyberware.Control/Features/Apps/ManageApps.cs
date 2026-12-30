@@ -78,6 +78,7 @@ public static class ManageApps
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="apps">Application storage.</param>
     /// <param name="pairings">Checks and writes the domain pairings.</param>
+    /// <param name="safety">The target URL safety pipeline, for the store URL.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached association files of the paired hosts.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -94,6 +95,7 @@ public static class ManageApps
         HttpContext http,
         AppRepository apps,
         AppDomainPairings pairings,
+        IUrlSafetyChecker safety,
         AuditLogWriter audit,
         EdgeCaches cache,
         CancellationToken cancellationToken)
@@ -102,6 +104,7 @@ public static class ManageApps
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(apps);
         ArgumentNullException.ThrowIfNull(pairings);
+        ArgumentNullException.ThrowIfNull(safety);
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
 
@@ -144,7 +147,6 @@ public static class ManageApps
         List<string> playSigningFingerprints =
             NormalizeFingerprints("play_signing_fingerprints", request.PlaySigningFingerprints ?? [], errors);
 
-        ValidateStoreUrl(request.StoreUrl, errors);
         TextLimit.Check(Trim(request.StoreId), AppIdentifiers.MaxLength, "store_id", errors);
         TextLimit.Check(Trim(request.CustomScheme), AppIdentifiers.MaxLength, "custom_scheme", errors);
         await pairings.ValidateAsync(request.DomainIds, errors, cancellationToken);
@@ -152,6 +154,11 @@ public static class ManageApps
         if (errors.Count > 0)
         {
             return KyberwareProblem.Validation(errors, "The application cannot be registered as described.");
+        }
+
+        if (await RefuseUnsafeStoreUrlAsync(Trim(request.StoreUrl), safety, cancellationToken) is { } refused)
+        {
+            return refused;
         }
 
         AppEntity app = new()
@@ -210,6 +217,7 @@ public static class ManageApps
     /// <param name="http">The request, for the authenticated caller.</param>
     /// <param name="apps">Application storage.</param>
     /// <param name="pairings">Checks and writes the domain pairings.</param>
+    /// <param name="safety">The target URL safety pipeline, for the store URL.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached association files of the paired hosts.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -220,6 +228,7 @@ public static class ManageApps
         HttpContext http,
         AppRepository apps,
         AppDomainPairings pairings,
+        IUrlSafetyChecker safety,
         AuditLogWriter audit,
         EdgeCaches cache,
         CancellationToken cancellationToken)
@@ -228,6 +237,7 @@ public static class ManageApps
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(apps);
         ArgumentNullException.ThrowIfNull(pairings);
+        ArgumentNullException.ThrowIfNull(safety);
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
 
@@ -259,7 +269,6 @@ public static class ManageApps
 
         ValidateAppleIdentifiers(request.TeamId.Value, request.AppClipBundleId.Value, errors);
 
-        ValidateStoreUrl(request.StoreUrl.Value, errors);
         TextLimit.Check(Trim(request.StoreId.Value), AppIdentifiers.MaxLength, "store_id", errors);
         TextLimit.Check(Trim(request.CustomScheme.Value), AppIdentifiers.MaxLength, "custom_scheme", errors);
         await pairings.ValidateAsync(request.DomainIds.Value ?? [], errors, cancellationToken);
@@ -267,6 +276,17 @@ public static class ManageApps
         if (errors.Count > 0)
         {
             return KyberwareProblem.Validation(errors, "The application cannot be changed as described.");
+        }
+
+        // A client can send the application back as it read it. A URL that does not change is not checked again, and it is not
+        // written: the re-check of the URLs can have removed it since the read.
+        string? storeUrl = Trim(request.StoreUrl.Or(app.StoreUrl));
+        bool storeUrlChanges = !string.Equals(storeUrl, app.StoreUrl, StringComparison.Ordinal);
+
+        if (storeUrlChanges
+            && await RefuseUnsafeStoreUrlAsync(storeUrl, safety, cancellationToken) is { } refused)
+        {
+            return refused;
         }
 
         IReadOnlyList<Guid> previouslyAttached = [];
@@ -315,7 +335,7 @@ public static class ManageApps
             stored.PlaySigningFingerprints =
                 request.PlaySigningFingerprints.IsGiven ? playSigningFingerprints : stored.PlaySigningFingerprints;
             stored.StoreId = Trim(request.StoreId.Or(stored.StoreId));
-            stored.StoreUrl = Trim(request.StoreUrl.Or(stored.StoreUrl));
+            stored.StoreUrl = storeUrlChanges ? storeUrl : stored.StoreUrl;
             stored.CustomScheme = Trim(request.CustomScheme.Or(stored.CustomScheme))?.ToLowerInvariant();
             stored.AppClipBundleId = Trim(request.AppClipBundleId.Or(stored.AppClipBundleId));
         }
@@ -626,26 +646,40 @@ public static class ManageApps
         }
     }
 
-    /// <summary>
-    /// Holds an application's store URL to the syntax rules of a link target.
-    /// </summary>
+    /// <summary>Puts a new store URL through the same check as the target of a short link.</summary>
+    /// <param name="storeUrl">The trimmed URL, or <see langword="null"/> for none.</param>
+    /// <param name="safety">The target URL safety pipeline.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The answer that refuses the request, or <see langword="null"/> when the URL can be stored.</returns>
     /// <remarks>
     /// The edge redirects visitors to this URL whenever a rule sends them to the store and names no
-    /// URL of its own for their platform, so it is a redirect target like any other and gets the
-    /// same refusals: only http and https, no internal host, no control characters.
+    /// URL of its own for their platform, so it is a redirect target like any other.
     /// </remarks>
-    private static void ValidateStoreUrl(string? storeUrl, Dictionary<string, string[]> errors)
+    private static async Task<IResult?> RefuseUnsafeStoreUrlAsync(
+        string? storeUrl,
+        IUrlSafetyChecker safety,
+        CancellationToken cancellationToken)
     {
-        if (Trim(storeUrl) is not { } candidate)
+        if (storeUrl is null)
         {
-            return;
+            return null;
         }
 
-        Kyberware.Domain.Abuse.UrlSafetyVerdict verdict = Kyberware.Domain.Abuse.TargetUrlPolicy.ValidateSyntax(candidate);
+        UrlSafetyVerdict verdict = await safety.CheckAsync(storeUrl, cancellationToken);
 
-        if (verdict.Level is not (Kyberware.Domain.Abuse.UrlSafetyLevel.Safe or Kyberware.Domain.Abuse.UrlSafetyLevel.Unknown))
-        {
-            errors["store_url"] = [verdict.Reason ?? "The store URL is not an acceptable redirect target."];
-        }
+        return verdict.Level == UrlSafetyLevel.Safe
+            ? null
+            : KyberwareProblem.Create(
+                StatusCodes.Status422UnprocessableEntity,
+                ProblemCodes.UnsafeTarget,
+                "The store URL was refused.",
+                string.Create(CultureInfo.InvariantCulture, $"The store URL was refused by the {verdict.Source} check: {verdict.Reason}"),
+                new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    [ProblemMembers.Errors] = new Dictionary<string, string[]>(StringComparer.Ordinal)
+                    {
+                        ["store_url"] = [verdict.Reason ?? "The store URL is not a permitted redirect destination."],
+                    },
+                });
     }
 }
