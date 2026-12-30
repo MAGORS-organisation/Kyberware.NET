@@ -48,6 +48,7 @@ internal sealed class ScriptedPrompt : IUserPrompt
         QuestionStreams = root?.QuestionStreams ?? [];
         SecretQuestions = root?.SecretQuestions ?? [];
         OptionalQuestions = root?.OptionalQuestions ?? [];
+        ConfirmationDefaults = root?.ConfirmationDefaults ?? [];
     }
 
     /// <summary>Answers to <see cref="AskAsync"/>, <see cref="AskOptionalAsync"/> and <see cref="AskSecretAsync"/>, in order.</summary>
@@ -70,6 +71,9 @@ internal sealed class ScriptedPrompt : IUserPrompt
 
     /// <summary>The questions asked with <see cref="AskOptionalAsync"/>, with the default each offered.</summary>
     public List<(string Question, string Default)> OptionalQuestions { get; }
+
+    /// <summary>The default answers of the questions asked with <see cref="ConfirmAsync"/>, in order.</summary>
+    public List<bool> ConfirmationDefaults { get; }
 
     /// <summary>
     /// Runs once at the next question of any kind, after the question is recorded; the question then
@@ -116,6 +120,7 @@ internal sealed class ScriptedPrompt : IUserPrompt
 
     public Task<bool> ConfirmAsync(string question, bool defaultAnswer, CancellationToken cancellationToken)
     {
+        ConfirmationDefaults.Add(defaultAnswer);
         Record(question, cancellationToken);
         return Task.FromResult(Confirmations.Dequeue());
     }

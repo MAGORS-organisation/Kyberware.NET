@@ -23,7 +23,7 @@ namespace Kyberware.Cli.Commands;
 /// processes and kept in shell history. The key is never printed; only its public prefix is.
 /// </para>
 /// <para>
-/// Single sign-on (<c>--sso</c>, <c>--no-browser</c>, <c>--device</c>, <c>--port</c>, or yes to the question an
+/// Single sign-on (<c>--sso</c>, <c>--no-browser</c>, <c>--device</c>, <c>--port</c>, <c>--audience</c>, or yes to the question an
 /// interactive sign-in asks when the server offers it) runs through <see cref="OidcLogin"/>. Its tokens are never
 /// printed either, and never written to <c>config.json</c>.
 /// </para>
@@ -60,6 +60,11 @@ internal sealed class AuthCommands : ICommandModule
     internal const string PortDescription =
         "Receive the browser's answer on this port of 127.0.0.1. For identity providers that allow only a fixed redirect address."
         + " Default: a free port, or the port of the profile's last sign-in. Implies --sso.";
+
+    /// <summary>The description of <c>--audience</c>.</summary>
+    internal const string AudienceDescription =
+        "The audience that the server must name for its sign-in tokens. Answers the question about an audience that is not the"
+        + " address of the server. Ask the server operator for the value. Implies --sso.";
 
     /// <summary>The description of <c>--credential-store</c>.</summary>
     internal const string CredentialStoreDescription =
@@ -193,6 +198,12 @@ internal sealed class AuthCommands : ICommandModule
             HelpName = "port",
         };
 
+        Option<string?> audience = new("--audience")
+        {
+            Description = AudienceDescription,
+            HelpName = "audience",
+        };
+
         Option<string?> credentialStore = new("--credential-store")
         {
             Description = CredentialStoreDescription,
@@ -213,6 +224,7 @@ internal sealed class AuthCommands : ICommandModule
         login.Options.Add(noBrowser);
         login.Options.Add(device);
         login.Options.Add(port);
+        login.Options.Add(audience);
         login.Options.Add(credentialStore);
         login.Arguments.Add(stray);
         login.SetAction((parse, cancellationToken) =>
@@ -224,6 +236,7 @@ internal sealed class AuthCommands : ICommandModule
                 parse.GetValue(noBrowser),
                 parse.GetValue(device),
                 parse.GetValue(port),
+                parse.GetValue(audience)?.Trim(),
                 parse.GetValue(credentialStore));
             string[] values = parse.GetValue(stray) ?? [];
             return CommandRunner.RunAsync(context, token => LoginAsync(context, choices, values, token), cancellationToken);
@@ -342,7 +355,7 @@ internal sealed class AuthCommands : ICommandModule
         bool firstProfile = config.Profiles.Count == 0;
 
         OidcLoginRequest SingleSignOn(SignInMethod chosen) =>
-            new(name, existing, config, server, address, chosen, choices.Port, storeKind, currentBefore, namedForThisRun, firstProfile);
+            new(name, existing, config, server, address, chosen, choices.Port, choices.Audience, storeKind, currentBefore, namedForThisRun, firstProfile);
 
         if (requested is { } method)
         {
@@ -626,6 +639,7 @@ internal sealed class AuthCommands : ICommandModule
             : choices.NoBrowser ? "--no-browser"
             : choices.Device ? "--device"
             : choices.Port is not null ? "--port"
+            : choices.Audience is not null ? "--audience"
             : null;
         if (choices.WithToken && ssoOption is not null)
         {
@@ -640,6 +654,11 @@ internal sealed class AuthCommands : ICommandModule
         if (choices.Device && choices.Port is not null)
         {
             throw new CliException("Use either --device or --port, not both.", ExitCodes.Usage);
+        }
+
+        if (choices.Audience is { Length: 0 })
+        {
+            throw new CliException("--audience must not be empty.", ExitCodes.Usage);
         }
 
         if (choices.Port is int port && port is < OidcConstants.MinPort or > OidcConstants.MaxPort)
@@ -2090,6 +2109,14 @@ internal sealed class AuthCommands : ICommandModule
     /// <param name="NoBrowser">Whether <c>--no-browser</c> was given.</param>
     /// <param name="Device">Whether <c>--device</c> was given.</param>
     /// <param name="Port">The value of <c>--port</c>, or <see langword="null"/>.</param>
+    /// <param name="Audience">The value of <c>--audience</c>, trimmed, or <see langword="null"/>.</param>
     /// <param name="StoreKind">The value of <c>--credential-store</c>, or <see langword="null"/>.</param>
-    private sealed record LoginChoices(bool WithToken, bool Sso, bool NoBrowser, bool Device, int? Port, string? StoreKind);
+    private sealed record LoginChoices(
+        bool WithToken,
+        bool Sso,
+        bool NoBrowser,
+        bool Device,
+        int? Port,
+        string? Audience,
+        string? StoreKind);
 }

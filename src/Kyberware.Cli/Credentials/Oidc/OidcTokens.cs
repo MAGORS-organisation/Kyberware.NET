@@ -46,7 +46,10 @@ internal sealed record OidcTokens(string AccessToken, string? RefreshToken, stri
     /// could not be stored.
     /// </param>
     /// <returns>The tokens.</returns>
-    /// <exception cref="CliException">A check failed (exit code <see cref="ExitCodes.InvalidData"/>).</exception>
+    /// <exception cref="CliException">
+    /// A check failed (exit code <see cref="ExitCodes.InvalidData"/>), or the access token is for another audience (exit
+    /// code <see cref="ExitCodes.Unauthorized"/>).
+    /// </exception>
     public static OidcTokens Read(
         OidcFormAnswer answer,
         DateTimeOffset receivedAt,
@@ -86,6 +89,19 @@ internal sealed record OidcTokens(string AccessToken, string? RefreshToken, stri
                     + " access tokens.",
                 ExitCodes.InvalidData,
                 "Ask the identity provider's administrator to issue JWT access tokens for " + audience + ".");
+        }
+
+        IReadOnlyList<string> audiences = JwtPayload.TryRead(access, out JsonElement payload) ? JwtPayload.Audiences(payload) : [];
+        if (server.Audience.Length > 0 && !audiences.Any(audience => SignInAudience.Same(audience, server.Audience)))
+        {
+            string expected = OidcText.Shown(server.Audience);
+            throw new CliException(
+                "The identity provider issued a token for "
+                    + (audiences.Count == 0 ? "no audience" : string.Join(", ", audiences.Select(OidcText.Shown)))
+                    + ", but the server expects " + expected + ". The CLI client did not use this token.",
+                ExitCodes.Unauthorized,
+                "Ask the identity provider's administrator to issue tokens for " + expected + " to client " + clientId
+                    + ", or the server operator to set the audience the identity provider uses.");
         }
 
         string? refresh = OidcJson.String(body, "refresh_token") is { Length: > 0 } sent && CredentialSecrets.IsPrintableAscii(sent)

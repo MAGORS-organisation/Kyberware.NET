@@ -10,6 +10,7 @@ namespace Kyberware.Cli.Credentials.Oidc;
 /// <param name="ServerAddress">The server address as it is stored and shown.</param>
 /// <param name="Method">How the sign-in runs.</param>
 /// <param name="Port">The value of <c>--port</c>, or <see langword="null"/>.</param>
+/// <param name="Audience">The value of <c>--audience</c>, trimmed, or <see langword="null"/>.</param>
 /// <param name="StoreKind">The value of <c>--credential-store</c>, or <see langword="null"/>.</param>
 /// <param name="CurrentBefore">The current profile before the sign-in, for the current-profile rule of part 4.</param>
 /// <param name="NamedForThisRun">Whether <c>--profile</c> or <c>KYBERWARE_PROFILE</c> chose the profile.</param>
@@ -22,6 +23,7 @@ internal sealed record OidcLoginRequest(
     string ServerAddress,
     SignInMethod Method,
     int? Port,
+    string? Audience,
     string? StoreKind,
     string? CurrentBefore,
     bool NamedForThisRun,

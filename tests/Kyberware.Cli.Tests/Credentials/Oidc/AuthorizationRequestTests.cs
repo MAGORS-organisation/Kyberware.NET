@@ -23,7 +23,7 @@ public sealed class AuthorizationRequestTests
         Assert.Equal(
             "https://login.example.com/realms/kyberware/protocol/openid-connect/auth?response_type=code&client_id=kyberware-cli"
                 + "&redirect_uri=http%3A%2F%2F127.0.0.1%3A53682%2Fcallback&scope=openid%20profile%20offline_access&state=sTaTe"
-                + "&code_challenge=cHaLlEnGe&code_challenge_method=S256&nonce=nOnCe&audience=kyberware-api",
+                + "&code_challenge=cHaLlEnGe&code_challenge_method=S256&nonce=nOnCe&audience=https%3A%2F%2Fgo.example.test",
             address.AbsoluteUri);
         Assert.DoesNotContain("verifier", address.AbsoluteUri, StringComparison.Ordinal);
         Assert.DoesNotContain("resource=", address.AbsoluteUri, StringComparison.Ordinal);

@@ -228,7 +228,7 @@ public sealed class OidcTokenSourceTests
     {
         using Rig rig = new();
         await rig.SeedAsync(OldAccess, OidcFixtures.RefreshToken, Now.AddSeconds(10));
-        string huge = OidcFixtures.Jwt(new JsonObject { ["sub"] = "huge", ["pad"] = new string('p', OidcConstants.MaxTokenCharacters) });
+        string huge = OidcFixtures.Jwt(new JsonObject { ["aud"] = OidcFixtures.Audience, ["pad"] = new string('p', OidcConstants.MaxTokenCharacters) });
         rig.Answer(() => OidcFixtures.Json(HttpStatusCode.OK, OidcFixtures.TokenAnswer(huge)));
 
         string token = await rig.Source().GetAsync(rig.Log, TestContext.Current.CancellationToken);
@@ -342,6 +342,20 @@ public sealed class OidcTokenSourceTests
         Assert.Equal(
             "Run the command where the keyring is available, for example in a desktop session, or set KYBERWARE_API_KEY.",
             error.Hint);
+    }
+
+    [Fact]
+    public async Task A_renewal_uses_no_token_for_another_audience_than_the_recorded_one()
+    {
+        using Rig rig = new();
+        await rig.SeedAsync(OldAccess, OidcFixtures.RefreshToken, Now.AddSeconds(59));
+        rig.Answer(() => OidcFixtures.Json(HttpStatusCode.OK, OidcFixtures.TokenAnswer(OidcFixtures.AccessToken(audience: "other-api"))));
+
+        CliException refused = await Assert.ThrowsAsync<CliException>(
+            () => rig.Source().GetAsync(rig.Log, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ExitCodes.Unauthorized, refused.ExitCode);
+        Assert.Contains("a token for other-api, but the server expects " + OidcFixtures.Audience, refused.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -390,11 +390,35 @@ kyberware login --server https://kyberware.example.com --sso
 | `kyberware login --device` | On a different device, with a code. The identity provider must permit this. |
 | `kyberware login --port <port>` | In your browser, with an answer on this port (1024 to 65535). Use it for an identity provider that needs a fixed redirect address. |
 
-The last three options include `--sso`. The option `--credential-store file` keeps the session in a file and not in the
-keyring.
+The last three options and `--audience` include `--sso`. The option `--credential-store file` keeps the session
+in a file and not in the keyring.
 
 The CLI client renews the session for as long as the identity provider permits it. `kyberware logout` also ends the
 session at the identity provider, if the provider has a revocation endpoint.
+
+**The question about the audience:** a token has an audience, and each server with this audience accepts the token. If the
+audience is the address that you gave with `--server`, the CLI client does not ask. For a different audience, the CLI
+client shows the server, the identity provider, the client ID, and the audience. Then it asks:
+`The server gets a token that each server with this audience accepts. Do you want to sign in to this server?`
+
+> **WARNING — Access for Another Person:** The server chooses the audience. If the address is not the address of your
+> server, its operator gets a token that your server accepts. Before you type `y`, compare the address and the audience
+> with the values of your server operator.
+
+- **Default answer:** no. The sign-in then ends with exit code 130, and the server gets no token.
+- **Next sign-in:** the profile keeps your answer. The CLI client asks again only after a change of the server, the
+  identity provider, the client ID, or the audience.
+- **Answer in the command:** `--audience` has the audience that your server operator gave you. If the server names a
+  different audience, the sign-in ends with exit code 5. `--yes` does not answer this question:
+
+  ```sh
+  kyberware login --server https://kyberware.example.com --device --audience 6f0a1f5e-3c5f-4a55-9c55-0a1b2c3d4e5f
+  ```
+
+- **Without a terminal for the answer:** the sign-in needs `--audience`. Without it, the sign-in ends with exit code 2.
+
+The CLI client sends a new token to the server only if the `aud` of the token has the audience of the server. Otherwise,
+the command ends with exit code 4.
 
 A sign-in makes these connections. Your computer must reach the identity provider, and not only the server.
 
@@ -426,6 +450,12 @@ A sign-in makes these connections. Your computer must reach the identity provide
 - **Access tokens:** signed JWTs with the `token_type` Bearer. Opaque tokens, encrypted tokens, and DPoP do not work.
 - **Audience:** `aud` must have the `Audience` of the server. The CLI client sends this value in the parameter
   `audience`. If the identity provider ignores it, add an audience mapper, or add an API scope to `Scopes`.
+- **Value of the audience:** use the address that your users give with `--server`, for example
+  `https://kyberware.example.com`. Then no other server accepts the token, and the CLI client asks no question about the
+  audience. Give each server its own audience.
+- **Microsoft Entra ID:** an access token of version 2.0 has the application ID of the API as its `aud`. Register one API
+  for each Kyberware server, set `Audience` to its application ID, and add one of its scopes to `Scopes`. Give this ID to
+  your users: the CLI client asks about it at the first sign-in, and `--audience <application ID>` answers the question.
 - **Claims:** the access token has `kyberware_tenant`, the slug or the ID of the workspace. It also has
   `kyberware_role`: `owner`, `admin`, `editor`, or `viewer`. If `sub` is a GUID, the audit log shows it as the actor.
   Otherwise, it shows `oid`, for example with Microsoft Entra ID. If neither is a GUID, the audit log shows only that a
@@ -443,7 +473,7 @@ The server has these settings below `Kyberware:Identity:Oidc`:
 |---|---|---|---|
 | `Authority` | The issuer address of the identity provider. An empty value switches single sign-on off. | `KYBERWARE_OIDC_AUTHORITY` | `control.config.oidc.authority` |
 | `ClientId` | The ID of the public client. | `KYBERWARE_OIDC_CLIENT_ID` | `control.config.oidc.clientId` |
-| `Audience` | The value that `aud` must have in each access token. Without it, the CLI client refuses single sign-on. | `KYBERWARE_OIDC_AUDIENCE` | `control.config.oidc.audience` |
+| `Audience` | The value that `aud` must have in each access token. We recommend the address that your users give with `--server`. Without a value, the CLI client refuses single sign-on. | `KYBERWARE_OIDC_AUDIENCE` | `control.config.oidc.audience` |
 | `RequireHttpsMetadata` | By default `true`. Use `false` only in a local test. | — | `control.config.oidc.requireHttpsMetadata` |
 | `Scopes` | By default `openid`, `profile`, and `email`. | — | — |
 | `TenantClaim` | The name of the claim for the workspace, by default `kyberware_tenant`. | — | — |
@@ -1407,13 +1437,13 @@ if (!$?) { throw "kyberware failed with exit code $LASTEXITCODE" }
 
 | Code | Meaning |
 |---|---|
-| 0 | The command did its work. Also: you declined a question, or `status` made its report. |
+| 0 | The command did its work. Also: you declined a question (not in `login`), or `status` made its report. |
 | 1 | The server, the network, or the credential store failed. Also: the rate limit, an interrupted download, or a pipe that closes during `watch` or `-o -`. Also: a standard output that the command cannot write, for example on a full disk. A change that the command made before stays. Also: a server that is too old, that does not have the operation, or that gives an answer that the CLI client cannot read. |
-| 2 | The command line is not correct. Also: a question without a terminal and without `--yes`, or a file that exists without `--force`. Also: a binary file for a terminal, or a server that does not belong to the profile. |
+| 2 | The command line is not correct. Also: a question without a terminal and without `--yes`, or a file that exists without `--force`. Also: a binary file for a terminal, or a server that does not belong to the profile. Also: a sign-in that needs `--audience`, because there is no terminal for the answer. |
 | 3 | The object does not exist. |
 | 4 | You are not signed in, or your credential does not permit the action. |
 | 5 | The data is not valid, there is a conflict, or a check failed (for example in `domains verify`). Also: a CLI client that is too old for the server. |
-| 130 | You stopped the command with Ctrl+C. Also: the editor of `links rules edit` ended with an error. |
+| 130 | You stopped the command with Ctrl+C. Also: you declined the question about the audience in `login`. Also: the editor of `links rules edit` ended with an error. |
 
 ## Shell Completion
 
