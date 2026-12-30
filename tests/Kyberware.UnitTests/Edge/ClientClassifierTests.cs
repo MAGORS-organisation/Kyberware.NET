@@ -370,6 +370,26 @@ public sealed class ClientClassifierTests
         Assert.Equal(first.OsVersion, second.OsVersion);
     }
 
+    /// <summary>
+    /// Visitors choose this text, and the answer decides the redirect. So one text never gets the answer of another one.
+    /// The first two have the same 64-bit FNV-1a value, the last two differ only in the upper byte of one character.
+    /// </summary>
+    [Theory]
+    [InlineData("Browser/a91adfa6de35d265", "Browser/53606e4d2f3b7f91")]
+    [InlineData("Browser/A", "Browser/\u0141")]
+    public void Classify_TwoUserAgents_NeverShareAnAnswer(string first, string second)
+    {
+        ClientClassifier classifier = new(
+            NullGeoIpResolver.Instance,
+            Options.Create(new EdgeOptions()),
+            static userAgent => new UserAgentFacts { UaFamily = userAgent });
+
+        foreach (string userAgent in (string[])[first, second, first, second])
+        {
+            Assert.Equal(userAgent, classifier.Classify(Request(userAgent)).UaFamily);
+        }
+    }
+
     [Fact]
     public void Classify_MemoisedFacts_DoNotLeakOneRequestsContextIntoAnother()
     {

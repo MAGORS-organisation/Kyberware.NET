@@ -1,4 +1,5 @@
 using Kyberware.Domain.Clients;
+using Kyberware.Domain.Primitives;
 using Kyberware.Edge.Clients;
 
 using Xunit;
@@ -70,4 +71,15 @@ public sealed class WebViewCatalogTests
     [InlineData("KyberwareSdk/ 3.2.0")]
     public void ReadAppVersion_NoUsableToken_YieldsNothing(string? userAgent) =>
         Assert.Null(WebViewCatalog.ReadAppVersion(userAgent));
+
+    [Theory]
+    [InlineData(VersionComparer.MaxInputLength, true)]
+    [InlineData(VersionComparer.MaxInputLength + 1, false)]
+    [InlineData(30_000, false)]
+    public void ReadAppVersion_ALongerRunThanARuleCanCompare_IsNotAVersion(int length, bool isVersion)
+    {
+        string run = string.Concat(Enumerable.Repeat("1.", (length + 1) / 2))[..length];
+
+        Assert.Equal(isVersion ? run : null, WebViewCatalog.ReadAppVersion("KyberwareSdk/" + run));
+    }
 }
