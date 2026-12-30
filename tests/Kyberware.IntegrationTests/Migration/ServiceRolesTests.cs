@@ -283,11 +283,63 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
 
         Assert.Equal(0, await CreatePartitionsAsync());
 
+        // The daily job of an operator runs with the rights of the owner.
+        Assert.Equal(
+            0, await Sql.ScalarAsync<int>(Database.DataSource, "SELECT kyberware_click_events_maintain(7, 180)", cancellationToken: Ct));
+
         // The bundle finds such a function.
         PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(
             () => MigrateAsync(control: Login("kyberware_control", "kyberware_control")));
         Assert.Contains(
-            "The role kyberware_control can change the function kyberware_partitions_maintain", refusal.MessageText, StringComparison.Ordinal);
+            "The role kyberware_control can change the function public.kyberware_partitions_maintain(text,integer,text)", refusal.MessageText, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The bundle runs with the rights of the owner. PostgreSQL prefers an operator with the exact types of its operands, so one of a
+    /// service in the schema <c>public</c> must have no effect: not when the connection opens, and not when the bundle sets the rights.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task TheBundle_DoesNotRunTheCodeOfAService()
+    {
+        // The sequence keeps its value also when the transaction of the bundle ends with an error.
+        _ = await Sql.ExecuteAsync(Database.DataSource, "GRANT CREATE ON SCHEMA public TO PUBLIC", cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.EdgeSource,
+            string.Concat(
+                "CREATE SEQUENCE public.calls_of_the_owner;",
+                string.Concat(((string[])["regnamespace", "regproc", "regclass"]).Select(static type =>
+                    $"""
+                    CREATE FUNCTION public.same(oid, {type}) RETURNS boolean LANGUAGE plpgsql AS $$
+                    BEGIN
+                        IF current_user <> 'kyberware_edge' THEN
+                            PERFORM pg_catalog.nextval('public.calls_of_the_owner');
+                        END IF;
+                        RETURN $1 OPERATOR(pg_catalog.=) $2::oid;
+                    END $$;
+                    CREATE OPERATOR public.= (LEFTARG = oid, RIGHTARG = {type}, FUNCTION = public.same);
+                    """))),
+            cancellationToken: Ct);
+
+        // Npgsql reads the types only for the first connection of a pool, and the name of the application makes a new one.
+        string owner = new NpgsqlConnectionStringBuilder(Database.ConnectionString) { ApplicationName = "A new pool" }.ConnectionString;
+        string edge = Login("kyberware_edge", "kyberware_edge");
+
+        // The administrator gets a statement for each function. None of them gives the function to the owner without a look at it.
+        for (int left = 3; left > 0; left--)
+        {
+            PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(() => MigrateAsync(owner, control: null, edge));
+            Assert.False(await Sql.ScalarAsync<bool>(
+                Database.DataSource, "SELECT is_called FROM public.calls_of_the_owner", cancellationToken: Ct), "the code of the edge node ran");
+            Assert.StartsWith("The role kyberware_edge can change the function public.same(oid,reg", refusal.MessageText, StringComparison.Ordinal);
+            Assert.DoesNotContain("REASSIGN", refusal.MessageText, StringComparison.Ordinal);
+
+            int start = refusal.MessageText.IndexOf("DROP ROUTINE", StringComparison.Ordinal);
+            string statement = refusal.MessageText[start..(refusal.MessageText.IndexOf(';', start) + 1)];
+            Assert.EndsWith(" CASCADE;", statement, StringComparison.Ordinal);
+            _ = await Sql.ExecuteAsync(Database.DataSource, statement, cancellationToken: Ct);
+        }
+
+        Assert.Contains("The role kyberware_edge can create objects of its own", await MigrateAsync(owner, control: null, edge), StringComparison.Ordinal);
     }
 
     [RequiresDockerFact]
@@ -444,8 +496,11 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
 
         PostgresException refusal = await Assert.ThrowsAsync<PostgresException>(() => MigrateAsync(control: Login(role, "p")));
 
-        string statement = $"REASSIGN OWNED BY {owner} TO postgres;";
-        Assert.EndsWith($"run in the database {Database.Name}: {statement}", refusal.MessageText, StringComparison.Ordinal);
+        string statement = part.StartsWith("FUNCTION", StringComparison.Ordinal)
+            ? "ALTER ROUTINE public.kyberware_platform_of(text,text) OWNER TO postgres;"
+            : $"in the database {Database.Name}: REASSIGN OWNED BY {owner} TO postgres;";
+        Assert.EndsWith(" run" + (statement[0] == 'A' ? ": " : " ") + statement, refusal.MessageText, StringComparison.Ordinal);
+        statement = statement[(statement.IndexOf(": ", StringComparison.Ordinal) + 1)..];
         _ = await Sql.ExecuteAsync(Database.DataSource, statement, cancellationToken: Ct);
         Assert.Contains($"The control plane uses the role {role}.", await MigrateAsync(control: Login(role, "p")), StringComparison.Ordinal);
     }

@@ -75,6 +75,8 @@ public sealed class ServiceRoles
 
         try
         {
+            await ExecuteAsync(connection, KyberwareRoleScripts.FixSearchPath, cancellationToken);
+
             Login? control = await PrepareAsync(connection, _control, cancellationToken);
             Login? edge = await PrepareAsync(connection, _edge, cancellationToken);
 

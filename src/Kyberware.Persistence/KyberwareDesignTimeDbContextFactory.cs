@@ -75,6 +75,11 @@ public sealed class KyberwareDesignTimeDbContextFactory : IDesignTimeDbContextFa
                 npgsql.MigrationsAssembly(typeof(KyberwareDbContext).Assembly.FullName);
                 npgsql.MigrationsHistoryTable(KyberwarePersistenceOptions.MigrationsHistoryTable);
                 npgsql.CommandTimeout(CommandTimeoutSeconds);
+
+                // When a connection opens, Npgsql reads the types of the database. This statement compares columns of different types,
+                // so an operator in the schema public could have priority over the one of PostgreSQL, and its code would run with the
+                // rights of the owner. A migration needs only the types that Npgsql knows without this statement.
+                npgsql.ConfigureDataSource(static source => source.ConfigureTypeLoading(static types => types.EnableTypeLoading(false)));
             });
 
         // The hook of EF Core that runs after each migration run, also when no migration was pending. It has nothing to

@@ -5,11 +5,21 @@ namespace Kyberware.Persistence.Sql;
 /// own.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The scripts get the names of the roles as settings of the transaction (<c>set_config</c>), because neither a
 /// <c>DO</c> block nor a <c>GRANT</c> takes a parameter.
+/// </para>
+/// <para>
+/// They run with the rights of the owner, and a service can have the right to create an object in <c>public</c>. PostgreSQL prefers
+/// a function or an operator with the exact types of its arguments, also to one of its own. Therefore <see cref="FixSearchPath"/>
+/// comes first in the transaction, and each name of the schema <c>public</c> is complete.
+/// </para>
 /// </remarks>
 internal static class KyberwareRoleScripts
 {
+    /// <summary>Until the end of the transaction, a name without a schema finds only what PostgreSQL brings with it.</summary>
+    internal const string FixSearchPath = "SET LOCAL search_path = pg_catalog, pg_temp";
+
     /// <summary>
     /// Creates the role <c>kyberware.role</c>, or changes its password when it exists.
     /// </summary>
@@ -70,29 +80,42 @@ internal static class KyberwareRoleScripts
             FOREACH role_name IN ARRAY array_remove(ARRAY[edge_role, control_role], NULL)
             LOOP
                 -- An owner can do everything, whatever this script takes away. Before 1.0.0-b1, a control plane with a role
-                -- of its own made the analytics tables itself, so they belong to this role.
-                SELECT part.name, quote_ident(pg_get_userbyid(part.owner)) AS owner
+                -- of its own made the analytics tables itself, so they belong to this role. The functions come first, because
+                -- REASSIGN OWNED would also give the functions to the owner.
+                SELECT part.kind, part.name, quote_ident(pg_get_userbyid(part.owner)) AS owner
                   INTO entry
-                  FROM (SELECT format('database %I', datname), datdba FROM pg_database WHERE datname = current_database()
+                  FROM (SELECT 2, 'database', quote_ident(datname), datdba FROM pg_database WHERE datname = current_database()
                         UNION ALL
-                        SELECT 'schema public', nspowner FROM pg_namespace WHERE nspname = 'public'
+                        SELECT 3, 'schema', 'public', nspowner FROM pg_namespace WHERE nspname = 'public'
                         UNION ALL
-                        SELECT format('table %I', relname), relowner
+                        SELECT 4, 'table', quote_ident(relname), relowner
                           FROM pg_class
                          WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
                         UNION ALL
-                        SELECT format('function %I', proname), proowner
+                        SELECT 1, 'function', oid::regprocedure::text, proowner
                           FROM pg_proc
-                         WHERE pronamespace = 'public'::regnamespace) AS part (name, owner)
+                         WHERE pronamespace = 'public'::regnamespace) AS part (position, kind, name, owner)
                  WHERE pg_has_role(role_name, part.owner, 'MEMBER')
-                 ORDER BY part.name
+                 ORDER BY part.position, part.name
                  LIMIT 1;
 
-                IF FOUND THEN
+                IF FOUND AND entry.kind = 'function' THEN
                     RAISE EXCEPTION
-                        'The role % can change the %, because this belongs to the role %. Ask an administrator of the PostgreSQL '
-                        'server to run in the database %: REASSIGN OWNED BY % TO %;',
+                        'The role % can change the function %, because this belongs to the role %. The code of a function can run with the '
+                        'rights of another role. Ask an administrator of the PostgreSQL server to look at this function in the database %. '
+                        'If Kyberware did not make it, run: DROP ROUTINE % CASCADE; If Kyberware made it, run: ALTER ROUTINE % OWNER TO %;',
+                        role_name, entry.name, entry.owner, current_database(), entry.name, entry.name, quote_ident(current_user);
+                ELSIF FOUND AND entry.kind = 'table' THEN
+                    RAISE EXCEPTION
+                        'The role % can change the table %, because this belongs to the role %. Ask an administrator of the PostgreSQL '
+                        'server to look at the tables of this role, and to drop each one that Kyberware did not make. For the others, run '
+                        'in the database %: REASSIGN OWNED BY % TO %;',
                         role_name, entry.name, entry.owner, current_database(), entry.owner, quote_ident(current_user);
+                ELSIF FOUND THEN
+                    RAISE EXCEPTION
+                        'The role % can change the % %, because this belongs to the role %. Ask an administrator of the PostgreSQL '
+                        'server to run in the database %: REASSIGN OWNED BY % TO %;',
+                        role_name, entry.kind, entry.name, entry.owner, current_database(), entry.owner, quote_ident(current_user);
                 END IF;
 
                 IF NOT has_database_privilege(role_name, current_database(), 'CONNECT') THEN
