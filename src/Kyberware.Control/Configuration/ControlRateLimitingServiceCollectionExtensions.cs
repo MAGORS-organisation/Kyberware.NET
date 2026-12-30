@@ -1,6 +1,7 @@
 using System.Threading.RateLimiting;
 
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Analytics;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Primitives;
@@ -50,6 +51,7 @@ public static class ControlRateLimitingServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(configuration);
 
         services.TryAddSingleton<ValkeyRateLimitStore>();
+        services.TryAddSingleton<AnalyticsGate>();
 
         services.AddOptions<KyberwareRateLimitOptions>()
             .Bind(configuration.GetSection(KyberwareRateLimitOptions.SectionName))

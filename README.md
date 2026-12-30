@@ -779,6 +779,10 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 | Other changes, for each API key | 120 per minute | `Kyberware:RateLimits:WritePerMinute` |
 | Bulk imports at the same time, for each tenant | 2 | `Kyberware:RateLimits:BulkConcurrentBatches` |
 | Statistics streams at the same time, for each tenant | 10 | None |
+| Statistics reports at the same time, for each tenant | 4. At most 2 of them are counts of its streams. | None |
+| Statistics reports at the same time, for each replica | 12 | None |
+| Statistics exports at the same time | 1 for each tenant, and 2 for each replica | None |
+| Exports of a tenant (`GET /api/v1/exports/tenant`) at the same time | 1 for each tenant, and 4 for each replica | None |
 | Checks of an API key or an SDK key, for each network and key | 10 at once, and then 10 per minute | `Kyberware:RateLimits:AuthAttemptBurst`, `Kyberware:RateLimits:AuthAttemptsPerMinute` |
 | Checks of all keys together, for each network | 60 at once, and then 60 per minute | 6 times the two values above |
 | Abuse reports, for each address | 5 per hour | `Kyberware:Abuse:ReportsPerHourPerIp` |
@@ -798,13 +802,15 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 - **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
 - **Slugs that do not exist, on the edge nodes:** Above the limit, the network gets HTTP `429` one time. Then it gets HTTP `404` for each short link for 15 minutes, also for a short link that exists.
 - **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
+- **Reports at the same time:** A request above the limit waits up to 10 seconds. At most 16 requests of a tenant can wait. Each other request gets HTTP `429`, and `Retry-After` says when the client can send it again. A stream waits for each count as long as necessary, and it does not end. If `Maximum Pool Size` in `ConnectionStrings:Postgres` is less than 14, a replica permits two reports fewer than this number, but at least one. Thus the background jobs always find a database connection.
+- **Exports at the same time:** An export keeps its place until the client has the complete file. The next export does not wait, but gets HTTP `429` with `Retry-After`. The control plane closes the connection when a statistics export takes longer than 15 minutes, or an export of a tenant longer than one hour. The client then gets an error and not a complete file. Start the export again with a faster connection.
 - **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
   - Each call of `/v1/resolve-link` gets HTTP `429`.
   - `/v1/events` stores each `link_open` as usual, but makes no `direct_open` attribution from it. The statistics count a direct open only by its attribution, so they do not have these opens.
 - **Large requests of the SDKs:** A request with many events can have a body of up to 1 MiB. For the limit of a network, it counts as at least one event for each 10 KiB. A replica takes at most 32 requests with a body of more than 128 KiB at the same time, because they need much memory. From one network with a public address, it takes at most 4 of them. The next ones get HTTP `429`, and the SDKs send them again some seconds later. A normal request is much smaller.
 - **Proxy:** The services must see the real address of each client. Configure the forwarded headers of each proxy in front of them. Without these headers, all clients share the network of the proxy. With Helm, `edge.config.network.forwardLimit` is the number of these proxies, and the Ingress controller is one of them.
 - **Your own server that relays the calls of the SDKs:** All its users share one network. Raise the last three limits together. The limit for the checks of a key can stay: every 60 seconds, each replica checks the SDK key again, and one check is enough for all users. But each request with a revoked SDK key needs a check. If many users still have a version of your app with such a key, also raise `Kyberware:RateLimits:AuthAttemptBurst` and `Kyberware:RateLimits:AuthAttemptsPerMinute`.
-- **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports, of statistics streams, and of large requests always apply to each replica.
+- **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports, of statistics streams, of reports and exports, and of large requests always apply to each replica.
 
 ### Webhook Signing Keys
 

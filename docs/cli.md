@@ -1179,7 +1179,10 @@ kyberware stats export --format parquet -o clicks.parquet
   other numbers, the browser decides for the clicks, and the app decides for the installs and conversions. The channels
   of `stats summary` are a breakdown too.
 - **Conversion values:** `stats breakdown` shows one amount for each currency. The values belong to the click of an
-  attributed install, so they need the consent mode `full`.
+  attributed install, so they need the consent mode `full`. The server gives at most 200 amounts for one row. A warning
+  tells you when amounts are missing. JSON, YAML, and CSV then have `values_truncated` with the value `true` for this row.
+- **Exports at the same time:** the server makes one export of a workspace at a time. If another one runs, `stats export`
+  waits up to 30 seconds and tries again two times.
 
 ### `watch`
 
@@ -1344,6 +1347,8 @@ kyberware export -o kyberware-export.zip
 - **Audit log in the file:** for a quarantine, its end, and a decision about an abuse report, it does not identify the key
   or the person of the instance operator.
 - **`-o`** names a file or a directory. In a directory, the file gets the name that the server gives.
+- **Exports at the same time:** the server makes one file of a workspace at a time. If another one runs, the command waits
+  up to 30 seconds and tries again two times.
 - **Protection:** the file has installation IDs. Keep it in safe storage, and delete it when you do not need it anymore.
 
 ### `completion`

@@ -609,8 +609,34 @@ public sealed class ExportCommandTests
         WorkspaceJson.AssertNoTenantWord(cli);
     }
 
+    /// <summary>The server makes one archive of a workspace at a time, so the export of a colleague must not break this one.</summary>
     [Fact]
-    public async Task A_rate_limit_ends_the_export()
+    public async Task An_export_waits_for_the_end_of_another_one()
+    {
+        using CliHarness cli = new();
+        await cli.SeedSignedInAsync();
+        byte[] body = ExportArchives.Server();
+        cli.AnswerSequence(
+            HttpMethod.Get,
+            ExportArchives.ExportPath,
+            () => CliHarness.ProblemResponse(HttpStatusCode.TooManyRequests, "rate-limited", retryAfter: TimeSpan.FromSeconds(30)),
+            () => CliHarness.DownloadResponse(body, ZipMediaType, ExportArchives.SuggestedName));
+        string folder = Folder(cli);
+
+        int exit = await cli.RunAsync("export", "-o", folder);
+
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal([TimeSpan.FromSeconds(30)], cli.Delays);
+        Assert.Equal(2, cli.Requests.Count);
+        Assert.Equal(["application/zip, application/problem+json"], cli.Requests.Select(request => request.Headers["Accept"]).Distinct());
+        cli.AssertBearerOnEveryRequest();
+        Assert.Equal(
+            body,
+            await File.ReadAllBytesAsync(Path.Combine(folder, ExportArchives.SuggestedName), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_rate_limit_that_stays_ends_the_export()
     {
         using CliHarness cli = new();
         await cli.SeedSignedInAsync();
@@ -623,7 +649,7 @@ public sealed class ExportCommandTests
         int exit = await cli.RunAsync("export", "-o", folder);
 
         Assert.Equal(ExitCodes.ServerError, exit);
-        Assert.Single(cli.Requests);
+        Assert.Equal(3, cli.Requests.Count);
         Assert.Empty(Directory.GetFiles(folder));
     }
 

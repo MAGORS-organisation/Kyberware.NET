@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Text.Json;
 
@@ -9,7 +10,6 @@ using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Entities;
 
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.EntityFrameworkCore;
 
 namespace Kyberware.Control.Features.Analytics;
@@ -49,7 +49,12 @@ namespace Kyberware.Control.Features.Analytics;
 /// <para>
 /// The archive is written straight to the response as it is read from the database. A tenant with
 /// ten million attributions must not become ten million rows in memory, so every table is streamed
-/// row by row with no tracking and nothing is buffered but one entry's worth of JSON.
+/// row by row (<see cref="RowByRowDbContextFactory"/>) with no tracking, and only some kilobytes of JSON are buffered.
+/// </para>
+/// <para>
+/// Each file is the result of one query, so it has the rows of one instant. A database connection is thus in use until the
+/// client has the file. A tenant can have one archive at a time, a replica four (<see cref="AnalyticsGate"/>), and an archive
+/// ends after <see cref="MaxDuration"/>.
 /// </para>
 /// <para>
 /// A member that the API has too has the same name and the same value here, also when the database has a different one. Thus
@@ -67,6 +72,12 @@ public static class ExportTenantData
     /// </remarks>
     public const string SchemaVersion = "2.0";
 
+    /// <summary>The longest time for one archive.</summary>
+    internal static readonly TimeSpan MaxDuration = TimeSpan.FromHours(1);
+
+    /// <summary>How much JSON waits for the archive.</summary>
+    private const int BufferSize = 32 * 1024;
+
     /// <summary>Producer string published in the manifest.</summary>
     private const string Producer = "Kyberware";
 
@@ -75,21 +86,35 @@ public static class ExportTenantData
     /// </summary>
     /// <param name="context">The request, for the authenticated caller.</param>
     /// <param name="db">The control plane context.</param>
+    /// <param name="contexts">Makes the context that reads the tables.</param>
+    /// <param name="gate">Limits how many archives run at the same time.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>200 with the archive, or 404 when the tenant no longer exists.</returns>
+    /// <returns>200 with the archive, 429 when there are too many, or 404 when the tenant no longer exists.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
     public static async Task<IResult> HandleAsync(
         HttpContext context,
         KyberwareDbContext db,
+        RowByRowDbContextFactory contexts,
+        AnalyticsGate gate,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(db);
+        ArgumentNullException.ThrowIfNull(contexts);
+        ArgumentNullException.ThrowIfNull(gate);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         KyberwareCaller caller = context.RequireKyberwareCaller();
+        IDisposable? place = await gate.EnterArchiveAsync(caller.TenantId, cancellationToken);
+
+        if (place is null)
+        {
+            return AnalyticsGate.TooManyExports();
+        }
+
+        context.Response.RegisterForDispose(place);
 
         Tenant? tenant = await db.Tenants
             .AsNoTracking()
@@ -102,23 +127,20 @@ public static class ExportTenantData
 
         DateTimeOffset now = timeProvider.GetUtcNow();
 
-        // ZipArchive writes synchronously and has no asynchronous surface, and Kestrel forbids
-        // synchronous writes to a response body by default. Lifting the ban for this one request is
-        // the documented way to stream an archive; the alternative is to build the whole archive in
-        // memory first, which is exactly what an export of a tenant's entire history must not do.
-        IHttpBodyControlFeature? bodyControl = context.Features.Get<IHttpBodyControlFeature>();
-
-        if (bodyControl is not null)
-        {
-            bodyControl.AllowSynchronousIO = true;
-        }
-
         string fileName = string.Create(
             CultureInfo.InvariantCulture,
             $"kyberware-export-{tenant.Slug}-{now:yyyyMMddHHmmss}.zip");
 
-        return TypedResults.Stream(
-            stream => WriteArchiveAsync(stream, db, tenant, now, cancellationToken),
+        return ExportAnswer.Create(
+            context,
+            place,
+            MaxDuration,
+            timeProvider,
+            async (stream, token) =>
+            {
+                await using KyberwareDbContext rows = contexts.Create();
+                await WriteArchiveAsync(stream, rows, tenant, now, token);
+            },
             "application/zip",
             fileName);
     }
@@ -131,8 +153,10 @@ public static class ExportTenantData
         DateTimeOffset now,
         CancellationToken cancellationToken)
     {
+        // Only the asynchronous members of the archive: Kestrel refuses a synchronous write to a response body.
         // leaveOpen: the response body is owned by the server, not by the archive.
-        using ZipArchive archive = new(destination, ZipArchiveMode.Create, leaveOpen: true);
+        await using ZipArchive archive = await ZipArchive.CreateAsync(
+            destination, ZipArchiveMode.Create, leaveOpen: true, entryNameEncoding: null, cancellationToken);
 
         Dictionary<string, long> counts = new(StringComparer.Ordinal);
 
@@ -275,11 +299,16 @@ public static class ExportTenantData
 
         ZipArchiveEntry entry = archive.CreateEntry("manifest.json", CompressionLevel.Optimal);
 
-        await using Stream stream = entry.Open();
-        await using Utf8JsonWriter writer = new(stream, new JsonWriterOptions { Indented = true });
+        ArrayBufferWriter<byte> json = new();
 
-        JsonSerializer.Serialize(writer, manifest, AnalyticsJsonContext.Default.TenantExportManifest);
-        await writer.FlushAsync(cancellationToken);
+        // The serializer flushes the writer synchronously, so the writer must not have the stream.
+        await using (Utf8JsonWriter writer = new(json, new JsonWriterOptions { Indented = true }))
+        {
+            JsonSerializer.Serialize(writer, manifest, AnalyticsJsonContext.Default.TenantExportManifest);
+        }
+
+        await using Stream stream = await entry.OpenAsync(cancellationToken);
+        await stream.WriteAsync(json.WrittenMemory, cancellationToken);
     }
 
     /// <summary>
@@ -306,25 +335,38 @@ public static class ExportTenantData
     {
         ZipArchiveEntry entry = archive.CreateEntry(name, CompressionLevel.Optimal);
 
-        await using Stream stream = entry.Open();
-        await using Utf8JsonWriter writer = new(stream, new JsonWriterOptions { Indented = false });
+        await using Stream stream = await entry.OpenAsync(cancellationToken);
+        ArrayBufferWriter<byte> lines = new(BufferSize);
+        await using Utf8JsonWriter writer = new(lines, new JsonWriterOptions { Indented = false });
 
         long written = 0;
 
         await foreach (T row in rows.WithCancellation(cancellationToken))
         {
             write(writer, row);
-            await writer.FlushAsync(cancellationToken);
+            writer.Flush();
 
             // One JSON document per line. The writer is reset rather than recreated so the buffer
             // is reused across millions of rows.
-            stream.WriteByte((byte)'\n');
-            writer.Reset(stream);
-
+            lines.Write("\n"u8);
+            writer.Reset();
             written++;
+
+            if (lines.WrittenCount >= BufferSize)
+            {
+                await WriteLinesAsync();
+            }
         }
 
+        await WriteLinesAsync();
+
         return written;
+
+        async Task WriteLinesAsync()
+        {
+            await stream.WriteAsync(lines.WrittenMemory, cancellationToken);
+            lines.ResetWrittenCount();
+        }
     }
 
     /// <summary>Yields a single row as an asynchronous sequence.</summary>

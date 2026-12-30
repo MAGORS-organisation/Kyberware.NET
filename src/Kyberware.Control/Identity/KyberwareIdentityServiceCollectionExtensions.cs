@@ -93,6 +93,7 @@ public static class KyberwareIdentityServiceCollectionExtensions
         // state and is a singleton on purpose — the attempt limiter and the verification cache would
         // both be useless per request.
         services.TryAddScoped<KyberwareCredentialStore>();
+        services.TryAddScoped<LiveCredential>();
 
         services.TryAddSingleton<KyberwareCredentialCache>();
         services.TryAddEnumerable(

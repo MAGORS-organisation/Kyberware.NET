@@ -98,7 +98,11 @@ public static class AnalyticsEndpointExtensions
                 + "`dimension` and `limit` are only for `breakdown`. `country` and `include_bots` are not for "
                 + "`attribution_quality`.\n\n"
                 + "CSV has no lists, so the conversion values of a breakdown are one text there, for example "
-                + "`EUR=120.5000;unknown=3.0000`.")
+                + "`EUR=120.5000;unknown=3.0000`. The column `values_truncated` is `true` when `values` does not have all amounts of "
+                + "the row, and empty otherwise.\n\n"
+                + "A tenant can have one export at the same time, until its answer ends. The next one gets `429` with the type "
+                + "`rate-limited` and `Retry-After`. When the answer is not complete after 15 minutes, the control plane closes the "
+                + "connection.")
             .Produces<Stream>(StatusCodes.Status200OK, "text/csv", "application/vnd.apache.parquet");
 
         analytics.MapGet("/stream", StreamAnalytics.Handle)
@@ -107,7 +111,9 @@ public static class AnalyticsEndpointExtensions
             .WithDescription(
                 "The answer is a stream of Server-Sent Events. The data of an event `snapshot` is the answer of `GET "
                 + "/api/v1/analytics/funnels`, as JSON. An event `heartbeat` has no data, and it says that the totals did not "
-                + "change. Without `to`, the period moves with the clock. A stream ends after 30 minutes: then connect again. "
+                + "change. Without `to`, the period moves with the clock. A stream ends after 30 minutes: then connect again. It also "
+                + "ends when the key is revoked or expires, when the token of a person expires, and when the tenant is not active "
+                + "anymore. The interval is the time from the end of one count to the start of the next one. "
                 + "A tenant can have 10 streams at the same time. The next one gets `429` with the type `too-many-streams`.")
             .Produces<string>(StatusCodes.Status200OK, "text/event-stream");
 
@@ -122,7 +128,10 @@ public static class AnalyticsEndpointExtensions
                 "The archive has a file with newline-delimited JSON for each kind of data, for example for a request about "
                 + "GDPR article 20 (data portability). `manifest.json` has the version of the layout, the number of the lines "
                 + "in each file, and a list of what is not in the archive, for example the hashes of the keys and the secrets "
-                + "of the webhooks.")
+                + "of the webhooks.\n\n"
+                + "A tenant can have one export at the same time, until its answer ends. The next one gets `429` with the type "
+                + "`rate-limited` and `Retry-After`. When the archive is not complete after one hour, the control plane closes the "
+                + "connection.")
             .Produces<Stream>(StatusCodes.Status200OK, "application/zip")
             .ProducesProblem(StatusCodes.Status404NotFound);
 

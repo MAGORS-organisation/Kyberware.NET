@@ -1,0 +1,213 @@
+namespace Kyberware.Control.Infrastructure;
+
+/// <summary>Limits how much work of one kind runs at the same time, for each tenant and for this replica.</summary>
+/// <remarks>
+/// <para>
+/// Work that finds no free place waits in one queue for all tenants. A free place goes to the first one in the queue whose
+/// tenant has not reached its own limit, so a busy tenant cannot stop the others. Work in the queue holds nothing that others need.
+/// </para>
+/// <para>
+/// Background work, for example a poll of a stream, has a smaller limit of its own inside the limit of the tenant.
+/// </para>
+/// </remarks>
+/// <param name="perTenant">The most work of one tenant at the same time.</param>
+/// <param name="perReplica">The most work of all tenants at the same time.</param>
+/// <param name="backgroundPerTenant">The most background work of one tenant at the same time.</param>
+/// <param name="queuePerTenant">How much work of one tenant can wait. Background work does not count.</param>
+/// <param name="timeProvider">Clock that measures the wait.</param>
+internal sealed class TenantWorkLimiter(
+    int perTenant,
+    int perReplica,
+    int backgroundPerTenant,
+    int queuePerTenant,
+    TimeProvider timeProvider)
+{
+    private readonly Lock _gate = new();
+    private readonly LinkedList<Waiter> _queue = [];
+    private readonly Dictionary<Guid, Load> _tenants = [];
+    private int _active;
+
+    /// <summary>Takes a place, and waits for it when none is free.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="patience">The longest wait. With zero, the work does not wait.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The place, which the caller disposes, or <see langword="null"/> when the queue is full or the wait was too long.</returns>
+    internal Task<IDisposable?> EnterAsync(Guid tenantId, TimeSpan patience, CancellationToken cancellationToken) =>
+        EnterAsync(tenantId, isBackground: false, patience, cancellationToken);
+
+    /// <summary>Takes a place for background work, and waits for it as long as necessary.</summary>
+    /// <param name="tenantId">The tenant.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The place, which the caller disposes.</returns>
+    internal async Task<IDisposable> EnterInBackgroundAsync(Guid tenantId, CancellationToken cancellationToken) =>
+        (await EnterAsync(tenantId, isBackground: true, Timeout.InfiniteTimeSpan, cancellationToken))!;
+
+    private async Task<IDisposable?> EnterAsync(
+        Guid tenantId,
+        bool isBackground,
+        TimeSpan patience,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        Waiter waiter = new(tenantId, isBackground);
+
+        lock (_gate)
+        {
+            Load load = LoadOf(tenantId);
+
+            // Each free place went to the queue already. Thus nobody in the queue can use a place that is free now.
+            if (HasPlace(load, isBackground))
+            {
+                Start(load, waiter);
+                return new WorkPlace(this, waiter);
+            }
+
+            if (!isBackground && (patience == TimeSpan.Zero || load.WaitingInForeground >= queuePerTenant))
+            {
+                ForgetWhenIdle(tenantId, load);
+                return null;
+            }
+
+            load.Waiting++;
+            load.WaitingInForeground += isBackground ? 0 : 1;
+            _ = _queue.AddLast(waiter);
+        }
+
+        try
+        {
+            await waiter.Started.Task.WaitAsync(patience, timeProvider, cancellationToken);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            bool isWaiting;
+
+            lock (_gate)
+            {
+                isWaiting = _queue.Remove(waiter);
+
+                if (isWaiting)
+                {
+                    Leave(waiter);
+                }
+            }
+
+            // The place can come at the same instant as the end of the wait.
+            if (exception is TimeoutException)
+            {
+                return isWaiting ? null : new WorkPlace(this, waiter);
+            }
+
+            if (!isWaiting)
+            {
+                Release(waiter);
+            }
+
+            throw;
+        }
+
+        return new WorkPlace(this, waiter);
+    }
+
+    private Load LoadOf(Guid tenantId)
+    {
+        if (!_tenants.TryGetValue(tenantId, out Load? load))
+        {
+            load = new Load();
+            _tenants.Add(tenantId, load);
+        }
+
+        return load;
+    }
+
+    private bool HasPlace(Load load, bool isBackground) =>
+        _active < perReplica && load.Active < perTenant && (!isBackground || load.Background < backgroundPerTenant);
+
+    private void Start(Load load, Waiter waiter)
+    {
+        _active++;
+        load.Active++;
+        load.Background += waiter.IsBackground ? 1 : 0;
+    }
+
+    /// <summary>Counts that work does not wait anymore.</summary>
+    private void Leave(Waiter waiter)
+    {
+        Load load = _tenants[waiter.TenantId];
+        load.Waiting--;
+        load.WaitingInForeground -= waiter.IsBackground ? 0 : 1;
+        ForgetWhenIdle(waiter.TenantId, load);
+    }
+
+    private void Release(Waiter waiter)
+    {
+        lock (_gate)
+        {
+            Load load = _tenants[waiter.TenantId];
+            _active--;
+            load.Active--;
+            load.Background -= waiter.IsBackground ? 1 : 0;
+
+            LinkedListNode<Waiter>? node = _queue.First;
+
+            while (node is not null && _active < perReplica)
+            {
+                LinkedListNode<Waiter>? next = node.Next;
+                Load waiting = _tenants[node.Value.TenantId];
+
+                if (HasPlace(waiting, node.Value.IsBackground))
+                {
+                    _queue.Remove(node);
+                    Start(waiting, node.Value);
+                    Leave(node.Value);
+                    node.Value.Started.SetResult();
+                }
+
+                node = next;
+            }
+
+            ForgetWhenIdle(waiter.TenantId, load);
+        }
+    }
+
+    private void ForgetWhenIdle(Guid tenantId, Load load)
+    {
+        if (load is { Active: 0, Waiting: 0 })
+        {
+            _ = _tenants.Remove(tenantId);
+        }
+    }
+
+    private sealed class Load
+    {
+        public int Active { get; set; }
+
+        public int Background { get; set; }
+
+        public int Waiting { get; set; }
+
+        public int WaitingInForeground { get; set; }
+    }
+
+    private sealed class Waiter(Guid tenantId, bool isBackground)
+    {
+        public Guid TenantId { get; } = tenantId;
+
+        public bool IsBackground { get; } = isBackground;
+
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    private sealed class WorkPlace(TenantWorkLimiter limiter, Waiter waiter) : IDisposable
+    {
+        private int _isFree;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _isFree, 1) == 0)
+            {
+                limiter.Release(waiter);
+            }
+        }
+    }
+}
