@@ -8101,7 +8101,7 @@
               "null",
               "string"
             ],
-            "description": "Only for Android: the template of the text for the Play Install Referrer, with at most 2,048 characters. It has the form of a URL query, with an ampersand between two pairs, for example `dl_cid={click_id}` and `utm_source={utm_source}`. The placeholders are `{click_id}`, `{utm_source}`, `{utm_medium}`, `{utm_campaign}`, `{utm_term}`, `{utm_content}` and `{link_id}`. When the encoded text has more than 500 characters, the edge node leaves out the last pairs, but never the one with the click identifier."
+            "description": "Only for Android: the template of the text for the Play Install Referrer, with at most 2,048 characters. It has the form of a URL query, with an ampersand between two pairs, for example `dl_cid={click_id}` and `utm_source={utm_source}`. The placeholders are `{click_id}`, `{utm_source}`, `{utm_medium}`, `{utm_campaign}`, `{utm_term}`, `{utm_content}` and `{link_id}`. When the encoded text has more than 500 characters, the edge node leaves out the last pairs, but never the one with the click identifier. It always leaves out a `dl_cid` pair that alone has more than 500 characters."
           },
           "interstitial": {
             "description": "When the action `app_or_store` shows the interstitial.",
