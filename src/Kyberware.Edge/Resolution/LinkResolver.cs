@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Pipelines;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 
 using Kyberware.Crypto;
@@ -14,10 +16,12 @@ using Kyberware.Persistence.Fast.Attribution;
 using Kyberware.Persistence.Fast.Caching;
 using Kyberware.Persistence.Fast.Configuration;
 
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 
 namespace Kyberware.Edge.Resolution;
 
@@ -58,7 +62,18 @@ public sealed class LinkResolver
 
     private const string ConsentHostClaim = "host";
     private const string ConsentSlugClaim = "slug";
-    private const int MaxConsentFormContentLength = 8192;
+    private const string ConsentFormType = "application/x-www-form-urlencoded";
+
+    /// <summary>
+    /// The form of the interstitial has one field with a token of some hundred characters, also with the longest host.
+    /// </summary>
+    private const int MaxConsentFormBytes = 8192;
+    private const int MaxConsentFormFields = 8;
+    private const int MaxConsentFieldName = 64;
+    private const int MaxConsentFieldValue = 4096;
+
+    /// <summary>How long the form can need until it is complete. A browser sends it together with the headers.</summary>
+    private static readonly TimeSpan LongestConsentForm = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// How many claim codes one interstitial may draw before it is served without one.
@@ -362,8 +377,9 @@ public sealed class LinkResolver
         }
 
         if (_tokenCodec is null
-            || !context.Request.HasFormContentType
-            || context.Request.ContentLength is > MaxConsentFormContentLength)
+            || !MediaTypeHeaderValue.TryParse(context.Request.ContentType, out MediaTypeHeaderValue? type)
+            || !type.MediaType.Equals(ConsentFormType, StringComparison.OrdinalIgnoreCase)
+            || context.Request.ContentLength is > MaxConsentFormBytes)
         {
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
 
@@ -380,13 +396,7 @@ public sealed class LinkResolver
                 type: ProblemCodes.Forbidden);
         }
 
-        string? submittedToken;
-        try
-        {
-            IFormCollection form = await context.Request.ReadFormAsync(cancellationToken);
-            submittedToken = form["token"].ToString();
-        }
-        catch (InvalidDataException)
+        if (await ReadConsentTokenAsync(context.Request, cancellationToken) is not { } submittedToken)
         {
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
             return InterstitialResults.NotFound();
@@ -509,6 +519,53 @@ public sealed class LinkResolver
             client.IsCrawler);
 
         return outcome.Result;
+    }
+
+    /// <summary>
+    /// Reads the token of the consent form, the only body that a route of the edge node reads.
+    /// </summary>
+    /// <returns>
+    /// The token, which is empty when the form has none, or <see langword="null"/> when the body is too large, does not
+    /// arrive in time, or is not a form.
+    /// </returns>
+    /// <remarks>
+    /// The body is counted as it arrives, because a request does not have to say its length. Nothing after the limit is
+    /// kept.
+    /// </remarks>
+    private async ValueTask<string?> ReadConsentTokenAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        PipeReader body = request.BodyReader;
+
+        try
+        {
+            // Not a token for the read: the server could not read the rest of the body anymore, and would log an error.
+            using CancellationTokenSource tooSlow = new(LongestConsentForm, _timeProvider);
+            using CancellationTokenRegistration end = tooSlow.Token.Register(body.CancelPendingRead);
+            ReadResult read = await body.ReadAtLeastAsync(MaxConsentFormBytes + 1, cancellationToken);
+            string? text = read.IsCanceled || read.Buffer.Length > MaxConsentFormBytes
+                ? null
+                : Encoding.UTF8.GetString(read.Buffer);
+
+            body.AdvanceTo(read.Buffer.End);
+
+            if (text is null)
+            {
+                return null;
+            }
+
+            using FormReader form = new(text)
+            {
+                ValueCountLimit = MaxConsentFormFields,
+                KeyLengthLimit = MaxConsentFieldName,
+                ValueLengthLimit = MaxConsentFieldValue,
+            };
+
+            return form.ReadForm().TryGetValue("token", out StringValues token) ? token.ToString() : string.Empty;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

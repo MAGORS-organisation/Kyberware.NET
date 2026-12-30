@@ -1,6 +1,8 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Pipelines;
 using System.Net;
+using System.Text;
 using System.Text.RegularExpressions;
 
 using Kyberware.Crypto;
@@ -30,7 +32,6 @@ using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 
 using NSubstitute;
 
@@ -78,7 +79,7 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         services.AddHybridCache();
         _services = services.BuildServiceProvider();
 
-        var clock = new EdgeTestClock(Now);
+        var clock = new EdgeTestClock(Now) { TimerSpeed = 20 };
 
         _guard = new NotFoundEnumerationGuard(
             Options.Create(new EdgeRateLimitOptions()),
@@ -348,10 +349,7 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         context.Request.Headers.UserAgent = AndroidInstagramUserAgent;
         context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
         context.Request.ContentType = "application/x-www-form-urlencoded";
-        context.Request.Form = new FormCollection(new Dictionary<string, StringValues>
-        {
-            ["token"] = unavailableToken,
-        });
+        context.Request.Body = FormOf(unavailableToken);
 
         using var body = new MemoryStream();
         context.Response.Body = body;
@@ -360,6 +358,26 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         await result.ExecuteAsync(context);
 
         Assert.Equal(StatusCodes.Status503ServiceUnavailable, context.Response.StatusCode);
+    }
+
+    /// <summary>The connection stays open and the rest of the form never comes, so only a time limit can end the request.</summary>
+    [Fact]
+    public async Task PostConsent_AFormThatDoesNotArrive_GetsTheAnswerOfAnUnusableForm()
+    {
+        GivenStoreInterstitialLink("go.example", "slow-form", ConsentMode.Full, "/offer/slow");
+        RenderedPage initial = await ResolveAsync("go.example", "slow-form", AndroidInstagramUserAgent);
+        string token = ExtractHiddenToken(initial.Html);
+        Pipe connection = new();
+        await connection.Writer.WriteAsync(FormOf(token).ToArray(), TestContext.Current.CancellationToken);
+
+        RenderedPage unusable = await PostConsentAsync("go.example", "unusable", AndroidInstagramUserAgent);
+        RenderedPage slow = await PostConsentAsync(
+                "go.example", token, AndroidInstagramUserAgent, body: connection.Reader.AsStream())
+            .WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
+
+        Assert.Equal(StatusCodes.Status404NotFound, slow.Status);
+        Assert.Equal(unusable.HtmlWithoutNonces, slow.HtmlWithoutNonces);
+        Assert.Equal(StatusCodes.Status200OK, (await PostConsentAsync("go.example", token, AndroidInstagramUserAgent)).Status);
     }
 
     [Fact]
@@ -478,7 +496,8 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         string token,
         string userAgent,
         bool gpc = false,
-        string? acceptLanguage = null)
+        string? acceptLanguage = null,
+        Stream? body = null)
     {
         var context = new DefaultHttpContext { RequestServices = _services };
         context.Request.Method = HttpMethods.Post;
@@ -488,24 +507,23 @@ public sealed partial class DeferredConsentTests : IAsyncLifetime
         context.Request.Headers.AcceptLanguage = acceptLanguage;
         context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.10");
         context.Request.ContentType = "application/x-www-form-urlencoded";
-        context.Request.Form = new FormCollection(new Dictionary<string, StringValues>
-        {
-            ["token"] = token,
-        });
+        context.Request.Body = body ?? FormOf(token);
 
         if (gpc)
         {
             context.Request.Headers["Sec-GPC"] = "1";
         }
 
-        using var body = new MemoryStream();
-        context.Response.Body = body;
+        using var page = new MemoryStream();
+        context.Response.Body = page;
 
         IResult result = await _resolver.HandleConsentAsync(context, TestContext.Current.CancellationToken);
         await result.ExecuteAsync(context);
 
-        return new RenderedPage(context.Response.StatusCode, context.Response.Headers, body.ToArray());
+        return new RenderedPage(context.Response.StatusCode, context.Response.Headers, page.ToArray());
     }
+
+    private static MemoryStream FormOf(string token) => new(Encoding.ASCII.GetBytes("token=" + Uri.EscapeDataString(token)));
 
     private static string ExtractHiddenToken(string html)
     {
