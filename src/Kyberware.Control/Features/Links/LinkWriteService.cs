@@ -850,8 +850,9 @@ public sealed class LinkWriteService
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A failure, or <see langword="null"/> when every target passed.</returns>
     /// <remarks>
-    /// Every distinct URL is checked once. That matters for a bulk import: a ten thousand row batch
-    /// pointing at one campaign landing page performs one reputation lookup per row otherwise, and
+    /// Every distinct URL is checked once. Two URLs are the same only when each character is the same, because a reputation
+    /// source can list one of two URLs that differ only in the case of a letter. That matters for a bulk import: a ten
+    /// thousand row batch pointing at one campaign landing page performs one reputation lookup per row otherwise, and
     /// the checker's own network work is the slowest part of a create.
     /// </remarks>
     private async Task<LinkWriteOutcome?> ValidateTargetsAsync(
@@ -860,7 +861,7 @@ public sealed class LinkWriteService
         IReadOnlyList<RoutingRule> rules,
         CancellationToken cancellationToken)
     {
-        Dictionary<string, string> candidates = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> candidates = new(StringComparer.Ordinal);
 
         Add(candidates, targetUrl, "target_url");
         Add(candidates, expiredUrl, "expired_url");
