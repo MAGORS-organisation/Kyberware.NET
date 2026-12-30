@@ -258,7 +258,7 @@
           "type": "object",
           "properties": {
             "enabled": { "type": "boolean" },
-            "password": { "type": "string" }
+            "password": { "type": "string", "pattern": "^[^,\\s]*$", "description": "Required with valkey.enabled=true, unless auth.enabled is false. A comma would end it in the connection string." }
           }
         }
       }
