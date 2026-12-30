@@ -124,8 +124,10 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         Assert.Equal("off", document.RootElement.GetProperty("consent_mode_override").GetString());
     }
 
-    [RequiresDockerFact]
-    public async Task Create_AHostAnotherTenantAlreadyServes_Is409DomainTaken()
+    [RequiresDockerTheory]
+    [InlineData("Shared.Example.com")]
+    [InlineData("www.www.www.shared.example.com")]
+    public async Task Create_AHostAnotherTenantAlreadyServes_Is409DomainTaken(string host)
     {
         Fixture fixture = await SeedAsync("domains-taken");
         Guid otherTenant = await TestSeed.TenantAsync(Database, "domains-taken-other", cancellationToken: Ct);
@@ -135,7 +137,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         using HttpResponseMessage response = await fixture.Key.PostRawAsync(
             client,
             "/api/v1/domains",
-            """{"host": "Shared.Example.com"}""",
+            $$"""{"host": "{{host}}"}""",
             Ct);
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
