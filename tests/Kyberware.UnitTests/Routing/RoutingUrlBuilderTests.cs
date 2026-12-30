@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Links;
 using Kyberware.Domain.Privacy;
@@ -530,6 +531,39 @@ public sealed class RoutingUrlBuilderTests
         long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal("dl_cid=" + ClickId, Uri.UnescapeDataString(ReferrerOf(url)));
         Assert.True(allocated < 5_000_000, $"One URL needed {allocated:N0} bytes.");
+
+        string Build() => RoutingUrlBuilder.BuildStoreUrl(
+            decision, link, TestClients.Client(Platform.Android), ClickId, TestClients.FullConsent);
+    }
+
+    /// <summary>Until 1.0.0-a3, a template had no limit. Each pair of this one fits, but all of them together have millions of characters.</summary>
+    [Theory]
+    [InlineData("{utm_source}", "dl_cid=" + ClickId)]
+    [InlineData("dl_cid={utm_source}", null)]
+    public void BuildStoreUrl_Android_StopsWhenNoFurtherPairCanFit(string pair, string? expected)
+    {
+        LinkSnapshot link = TestLinks.Snapshot(
+            androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example",
+            utm: TestLinks.Map(("utm_source", new string('€', 255))));
+        string pairs = string.Join('&', Enumerable.Repeat(pair, 18_000));
+        RoutingDecision decision = WebDecision with { ReferrerTemplate = $"{pairs}&dl_cid={{click_id}}" };
+        _ = Build();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        string url = Build();
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(allocated < 5_000_000, $"One URL needed {allocated:N0} bytes.");
+
+        if (expected is null)
+        {
+            // Pairs with the key of the click identifier stay. This URL is too long, so the edge node does not use it.
+            Assert.InRange(url.Length, TargetUrlPolicy.MaxUrlLength + 1, 20_000);
+        }
+        else
+        {
+            Assert.Equal(expected, Uri.UnescapeDataString(ReferrerOf(url)));
+        }
 
         string Build() => RoutingUrlBuilder.BuildStoreUrl(
             decision, link, TestClients.Client(Platform.Android), ClickId, TestClients.FullConsent);

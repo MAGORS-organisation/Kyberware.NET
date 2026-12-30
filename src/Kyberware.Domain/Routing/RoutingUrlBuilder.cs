@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Text;
+using Kyberware.Domain.Abuse;
 
 namespace Kyberware.Domain.Routing;
 
@@ -377,8 +378,7 @@ public static class RoutingUrlBuilder
 
     /// <summary>
     /// Removes pairs from the tail until the encoded string fits, but never the click id: it is the only deterministic
-    /// attribution channel Android has, while the UTM pairs are duplicated in the click stream anyway. Only a pair that is
-    /// longer than the whole referrer goes always.
+    /// attribution channel Android has, while the UTM pairs are duplicated in the click stream anyway.
     /// </summary>
     /// <param name="segments">The pairs. No pair is empty.</param>
     /// <param name="length">The length of the encoded string with all of them.</param>
@@ -390,8 +390,7 @@ public static class RoutingUrlBuilder
     {
         for (int i = segments.Count - 1; i >= 0 && length > MaxEncodedReferrerLength; i--)
         {
-            // A click id that is cut would name a different click.
-            if (!IsClickIdSegment(segments[i]) || segments[i].Length > MaxEncodedReferrerLength)
+            if (!IsClickIdSegment(segments[i]))
             {
                 // The ampersand between two pairs has three characters when it is encoded.
                 length -= Uri.EscapeDataString(segments[i]).Length + 3;
@@ -426,9 +425,13 @@ public static class RoutingUrlBuilder
     /// placeholder.
     /// </summary>
     /// <returns>
-    /// The pairs. A pair with more than <see cref="MaxEncodedReferrerLength"/> characters cannot fit into the referrer. Its text
-    /// ends there, and <see cref="DropTail"/> always removes it.
+    /// The pairs, without the ones that cannot stay. The text of a pair ends after <see cref="MaxEncodedReferrerLength"/>
+    /// characters, because it cannot fit then, and <see cref="DropTail"/> removes it.
     /// </returns>
+    /// <remarks>
+    /// All pairs together have a limit too. A template that an older release stored can have thousands of them, and the edge node
+    /// does this work for each visit.
+    /// </remarks>
     private static List<string> ExpandReferrer(
         string template,
         LinkSnapshot link,
@@ -439,6 +442,8 @@ public static class RoutingUrlBuilder
         string[] rawSegments = template.Split('&', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var expanded = new List<string>(rawSegments.Length);
         Span<char> text = stackalloc char[MaxEncodedReferrerLength + 1];
+        int clickIdLength = 0;
+        int otherLength = 0;
 
         foreach (string rawSegment in rawSegments)
         {
@@ -469,7 +474,31 @@ public static class RoutingUrlBuilder
                 continue;
             }
 
-            expanded.Add(new string(text[..kept]));
+            ReadOnlySpan<char> pair = text[..kept];
+
+            if (IsClickIdSegment(pair))
+            {
+                // A click id that is cut would name a different click. And with so many of these pairs, the URL is too long for
+                // the edge node.
+                if (length > MaxEncodedReferrerLength || clickIdLength > TargetUrlPolicy.MaxUrlLength)
+                {
+                    continue;
+                }
+
+                clickIdLength += kept;
+            }
+            else
+            {
+                // The pairs before this one fill the referrer, and DropTail removes the last pairs first.
+                if (otherLength > MaxEncodedReferrerLength)
+                {
+                    continue;
+                }
+
+                otherLength += kept;
+            }
+
+            expanded.Add(new string(pair));
         }
 
         return expanded;
@@ -507,10 +536,10 @@ public static class RoutingUrlBuilder
         return literal;
     }
 
-    private static bool IsClickIdSegment(string segment)
+    private static bool IsClickIdSegment(ReadOnlySpan<char> segment)
     {
         int equals = segment.IndexOf('=');
-        ReadOnlySpan<char> key = equals < 0 ? segment.AsSpan() : segment.AsSpan(0, equals);
+        ReadOnlySpan<char> key = equals < 0 ? segment : segment[..equals];
 
         return key.Trim().Equals(ClickIdParameter, StringComparison.OrdinalIgnoreCase);
     }

@@ -1,5 +1,6 @@
 using System.Globalization;
 using CsCheck;
+using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Links;
 using Kyberware.Domain.Privacy;
@@ -91,7 +92,15 @@ public sealed class ReferrerExpansionTests
         string url = RoutingUrlBuilder.BuildStoreUrl(decision, link, TestClients.Client(Platform.Android), ClickId, consent);
 
         string? referrer = ReferrerOfA3(template, link, consent.AllowClickIdLinking ? ClickId : string.Empty);
-        Assert.Equal(referrer is null ? Store : $"{Store}&referrer={referrer}", url);
+        string expected = referrer is null ? Store : $"{Store}&referrer={referrer}";
+
+        // The edge node and the simulation do not use a URL that is too long, so its text can be a different one.
+        Assert.Equal(expected.Length > TargetUrlPolicy.MaxUrlLength, url.Length > TargetUrlPolicy.MaxUrlLength);
+
+        if (expected.Length <= TargetUrlPolicy.MaxUrlLength)
+        {
+            Assert.Equal(expected, url);
+        }
     }
 
     private static string? ReferrerOfA3(string? template, LinkSnapshot link, string clickId)
@@ -111,7 +120,10 @@ public sealed class ReferrerExpansionTests
             segment = segment.Replace("{link_id}", link.Id.ToString(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase);
             int equals = segment.IndexOf('=');
 
-            if (segment.Length > 0 && (equals < 0 || equals != segment.Length - 1))
+            // A pair with a click identifier that is longer than the whole referrer is not in it anymore.
+            if (segment.Length > 0
+                && (equals < 0 || equals != segment.Length - 1)
+                && !(IsClickId(segment) && segment.Length > RoutingUrlBuilder.MaxEncodedReferrerLength))
             {
                 segments.Add(segment);
             }
@@ -126,9 +138,7 @@ public sealed class ReferrerExpansionTests
 
         for (int i = segments.Count - 1; i >= 0 && length > RoutingUrlBuilder.MaxEncodedReferrerLength; i--)
         {
-            // A pair with a click identifier that is longer than the whole referrer does not stay anymore.
-            if (!segments[i].Split('=')[0].Trim().Equals("dl_cid", StringComparison.OrdinalIgnoreCase)
-                || segments[i].Length > RoutingUrlBuilder.MaxEncodedReferrerLength)
+            if (!IsClickId(segments[i]))
             {
                 length -= Uri.EscapeDataString(segments[i]).Length + 3;
                 segments[i] = string.Empty;
@@ -136,5 +146,7 @@ public sealed class ReferrerExpansionTests
         }
 
         return Uri.EscapeDataString(string.Join('&', segments.Where(static segment => segment.Length > 0)));
+
+        static bool IsClickId(string segment) => segment.Split('=')[0].Trim().Equals("dl_cid", StringComparison.OrdinalIgnoreCase);
     }
 }
