@@ -1,14 +1,12 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Net;
-using System.Text.Json;
-using System.Text.Json.Nodes;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
+using Kyberware.Domain.Routing;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -110,7 +108,7 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
             domainId,
             "app",
             "https://example.com/web",
-            """[{"id": "default", "then": {"action": "store_only", "interstitial": "never"}}]""",
+            TestRules.ToJson(new RoutingRule { Id = "default", When = null, Then = new RuleAction { Action = RoutingActionKind.StoreOnly } }),
             cancellationToken: Ct);
         using HttpClient visitor = StartEdge().CreateDirectClient();
         Assert.StartsWith(Listed, await VisitAsync(), StringComparison.Ordinal);
