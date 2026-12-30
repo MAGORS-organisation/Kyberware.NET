@@ -5,7 +5,9 @@ using System.Text.Json;
 
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Configuration;
+using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Crypto;
+using Kyberware.Domain.Ports;
 
 using Microsoft.Extensions.DependencyInjection;
 
@@ -72,7 +74,7 @@ public sealed class ConversionReportsTests(KyberwareInfrastructureFixture infras
             ["android 2 1 [CZK=0.0000;EUR=4.9999]", "ios 1 1 [EUR=120.5000;USD=5.0000;-=4.2500]"],
             await BreakdownAsync(client, shop, "dimension=platform"));
 
-        // The limit is about the keys. A key keeps all its amounts.
+        // This limit is about the keys, and not about their amounts.
         Assert.Equal(["android 2 1 [CZK=0.0000;EUR=4.9999]"], await BreakdownAsync(client, shop, "dimension=platform&limit=1"));
     }
 
@@ -499,6 +501,101 @@ public sealed class ConversionReportsTests(KyberwareInfrastructureFixture infras
             "clicks 0, installs 1, conversions 1", await NumbersAsync(client, shop, Period(day, day.AddDays(1)) + "&platform=android"));
     }
 
+    /// <summary>An app can send each code of three letters as a currency, so its events must not decide how large a report is.</summary>
+    [RequiresDockerFact]
+    public async Task AKeyWithTooManyAmounts_KeepsTheRealCurrencies_AndThenTheLargestAmounts()
+    {
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        using HttpClient client = control.CreateDirectClient();
+        Shop shop = await SeedShopAsync(control, "amounts-many");
+        Assert.True(await ResolveAsync(client, shop, "buyer-1", await ClickAsync(control, shop, hoursAgo: 3, "iOS")));
+        Assert.True(await ResolveAsync(client, shop, "buyer-2", await ClickAsync(control, shop, hoursAgo: 2, "Android")));
+        await SendAsync(client, shop, "buyer-1", Conversion(0.5m, "EUR"), Conversion(-0.25m, "CZK"));
+        await SendAsync(client, shop, "buyer-2", Conversion(1m, "EUR"));
+        Assert.Equal(300, await SendManyCurrenciesAsync("buyer-1", currencies: 300));
+
+        using JsonDocument report = JsonDocument.Parse(await ReadTextAsync("breakdown?dimension=platform"));
+        JsonElement[] rows = [.. report.RootElement.GetProperty("rows").EnumerateArray()];
+        JsonElement ios = rows.Single(row => row.GetProperty("key").GetString() == "ios");
+        JsonElement android = rows.Single(row => row.GetProperty("key").GetString() == "android");
+        string[] currencies = [.. ios.GetProperty("values").EnumerateArray().Select(amount => amount.GetProperty("currency").GetString()!)];
+
+        // The codes begin with Q, and the later ones have the larger amounts. No currency of ISO 4217 is one of them, except QAR.
+        Assert.Equal(200, currencies.Length);
+        Assert.Contains("EUR", currencies);
+        Assert.Contains("CZK", currencies);
+        Assert.Contains("QAR", currencies);
+        Assert.Contains("QLN", currencies);
+        Assert.DoesNotContain("QAA", currencies);
+        Assert.True(ios.GetProperty("values_truncated").GetBoolean());
+        Assert.False(android.TryGetProperty("values_truncated", out _));
+        Assert.Contains("\r\nplatform,android,1,1,EUR=1.0000,\r\n", await ReadTextAsync("export?report=breakdown&dimension=platform"), StringComparison.Ordinal);
+        Assert.EndsWith(",true\r\n", await ReadTextAsync("export?report=breakdown&dimension=platform"), StringComparison.Ordinal);
+
+        async Task<string> ReadTextAsync(string path)
+        {
+            using HttpResponseMessage response = await shop.Key.GetAsync(client, "/api/v1/analytics/" + path, Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+            return await response.Content.ReadAsStringAsync(Ct);
+        }
+    }
+
+    [RequiresDockerFact]
+    public async Task AReportWithTooManyAmounts_KeepsEachKey_AndTheFirstAmountsOfEachOne()
+    {
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl();
+        Shop shop = await SeedShopAsync(control, "amounts-most");
+        const int Keys = 1_100;
+        await SeedBuyersAsync(shop, Keys);
+        Assert.Equal(Keys * 100, await SendManyCurrenciesAsync("many-%", currencies: 100));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        IReadOnlyList<BreakdownRow> rows = await control.Services.GetRequiredService<IClickAnalyticsStore>().GetBreakdownAsync(
+            new AnalyticsQuery { TenantId = shop.TenantId, From = now.AddDays(-1), To = now, Limit = AnalyticsLimits.MaxExportRows },
+            "referrer_host",
+            Ct);
+
+        Assert.Equal(Keys, rows.Count);
+        Assert.Equal(AnalyticsLimits.MaxBreakdownAmounts, rows.Sum(row => row.Values.Count));
+        Assert.All(rows, row => Assert.InRange(row.Values.Count, 90, 91));
+        Assert.All(rows, row => Assert.True(row.ValuesTruncated));
+    }
+
+    /// <summary>Writes one conversion for each currency QAA, QAB, and so on, with a larger amount for each later one.</summary>
+    private Task<int> SendManyCurrenciesAsync(string installs, int currencies) => Sql.ExecuteAsync(
+        Database.DataSource,
+        """
+        INSERT INTO sdk_events (tenant_id, app_id, install_id, event_type, event_value, currency, occurred_at)
+        SELECT ins.tenant_id, ins.app_id, ins.install_id, 'conversion', n + 1,
+               'Q' || chr(65 + n / 26) || chr(65 + n % 26), now() - interval '1 minute'
+        FROM installs AS ins, generate_series(0, $2 - 1) AS n
+        WHERE ins.install_id LIKE $1
+        """,
+        [installs, currencies],
+        Ct);
+
+    /// <summary>Many installations, each attributed to a click from a website of its own.</summary>
+    private async Task SeedBuyersAsync(Shop shop, int count) => _ = await Sql.ExecuteAsync(
+        Database.DataSource,
+        """
+        WITH clicks AS (
+            INSERT INTO click_events (click_id, tenant_id, link_id, occurred_at, decision, consent_mode, is_bot, referrer_host)
+            SELECT 'many-' || n, $1, $2, now() - interval '1 hour', 'web', 'full', false, 'host-' || n || '.example'
+            FROM generate_series(1, $3) AS n
+            RETURNING click_id
+        ),
+        buyers AS (
+            INSERT INTO installs (tenant_id, app_id, install_id, first_open_at, platform)
+            SELECT $1, (SELECT id FROM apps WHERE tenant_id = $1), click_id, now(), 'android' FROM clicks
+            RETURNING id, install_id
+        )
+        INSERT INTO attributions (tenant_id, install_id, click_id, link_id, match_type, confidence, matched_at)
+        SELECT $1, id, install_id, $2, 'install_referrer', 1.00, now() FROM buyers
+        """,
+        [shop.TenantId, shop.LinkId, count],
+        Ct);
+
     [RequiresDockerFact]
     public async Task TheFiles_HaveTheAmountsOfTheReport()
     {
@@ -513,9 +610,9 @@ public sealed class ConversionReportsTests(KyberwareInfrastructureFixture infras
 
         Assert.Equal(
             """
-            dimension,key,clicks,installs,values
-            platform,android,1,0,
-            platform,ios,1,1,EUR=120.5000;unknown=3.0000
+            dimension,key,clicks,installs,values,values_truncated
+            platform,android,1,0,,
+            platform,ios,1,1,EUR=120.5000;unknown=3.0000,
 
             """,
             await csv.Content.ReadAsStringAsync(Ct),

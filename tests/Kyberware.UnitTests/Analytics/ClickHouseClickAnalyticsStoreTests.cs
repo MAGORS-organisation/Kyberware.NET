@@ -35,15 +35,16 @@ public sealed class ClickHouseClickAnalyticsStoreTests
     public async Task Breakdown_MakesOneRowOfTheAmountsOfAKey()
     {
         using ClickHouseStub server = new(ClickHouseStub.Rows(
-            ("SK", 20, 3, "EUR", 1_205_000),
-            ("SK", 20, 3, "", 30_000),
-            ("DE", 7, 1, "", null)));
+            ("SK", 20, 3, "EUR", 1_205_000, 3),
+            ("SK", 20, 3, "", 30_000, 3),
+            ("DE", 7, 1, "", null, 0)));
 
         IReadOnlyList<BreakdownRow> rows = await Store(server).GetBreakdownAsync(Query, "country", TestContext.Current.CancellationToken);
 
         Assert.Equal(
             ["SK 20 3 [EUR=120.5;unknown=3]", "DE 7 1 []"],
             rows.Select(row => $"{row.Key} {row.Clicks} {row.Installs} [{Amounts(row)}]"));
+        Assert.Equal([true, null], rows.Select(row => row.ValuesTruncated));
 
         // The driver can drop the zeros at the end of a decimal.
         static string Amounts(BreakdownRow row) =>
@@ -74,6 +75,23 @@ public sealed class ClickHouseClickAnalyticsStoreTests
 
         string Part(string name) =>
             Regex.Match(Assert.Single(server.Statements), name + @" AS\s+\(\n(.+?)\n\)", RegexOptions.Singleline).Groups[1].Value;
+    }
+
+    [Fact]
+    public async Task Breakdown_LimitsTheAmountsOfAKeyAndOfTheReport_AsThePostgreSqlProviderDoes()
+    {
+        using ClickHouseStub server = new([]);
+
+        _ = await Store(server).GetBreakdownAsync(Query, "country", TestContext.Current.CancellationToken);
+
+        string statement = Assert.Single(server.Statements);
+        Assert.Matches(@"ORDER BY has\(\{currencies:Array\(String\)\}, toString\(amount_currency\)\) DESC, abs\(amount\) DESC", statement);
+        Assert.Contains("WHERE place <= {amountsPerKey:UInt32}", statement, StringComparison.Ordinal);
+        Assert.Contains("LIMIT {amountsPerReport:UInt32}", statement, StringComparison.Ordinal);
+        string parameters = Uri.UnescapeDataString(server.Address!.Query);
+        Assert.Contains("param_currencies=['AED','AFN',", parameters, StringComparison.Ordinal);
+        Assert.Contains("param_amountsPerKey=200", parameters, StringComparison.Ordinal);
+        Assert.Contains("param_amountsPerReport=100000", parameters, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -178,23 +196,26 @@ public sealed class ClickHouseClickAnalyticsStoreTests
 
         public List<string> Statements => _server.Statements;
 
+        /// <summary>The address of the last statement. It has the parameters.</summary>
+        public Uri? Address => _server.Address;
+
         public int CommandTimeoutSeconds => 5;
 
         /// <summary>The answer to a breakdown in the format <c>RowBinaryWithNamesAndTypes</c>.</summary>
-        /// <param name="rows">Key, clicks, installs, currency, and the amount in ten thousandths.</param>
-        public static byte[] Rows(params (string Key, long Clicks, long Installs, string Currency, Int128? Amount)[] rows)
+        /// <param name="rows">Key, clicks, installs, currency, the amount in ten thousandths, and the number of the amounts of the key.</param>
+        public static byte[] Rows(params (string Key, long Clicks, long Installs, string Currency, Int128? Amount, long AmountCount)[] rows)
         {
             using MemoryStream bytes = new();
             using BinaryWriter writer = new(bytes, Encoding.UTF8);
             string[] columns =
             [
-                "key", "clicks", "installs", "amount_currency", "amount",
-                "String", "Int64", "Int64", "LowCardinality(String)", "Nullable(Decimal(38, 4))",
+                "key", "clicks", "installs", "amount_currency", "amount", "amount_count",
+                "String", "Int64", "Int64", "LowCardinality(String)", "Nullable(Decimal(38, 4))", "Int64",
             ];
             writer.Write7BitEncodedInt(columns.Length / 2);
             Array.ForEach(columns, writer.Write);
 
-            foreach ((string key, long clicks, long installs, string currency, Int128? amount) in rows)
+            foreach ((string key, long clicks, long installs, string currency, Int128? amount, long amountCount) in rows)
             {
                 writer.Write(key);
                 writer.Write(clicks);
@@ -207,6 +228,8 @@ public sealed class ClickHouseClickAnalyticsStoreTests
                     writer.Write((ulong)value);
                     writer.Write((ulong)(value >> 64));
                 }
+
+                writer.Write(amountCount);
             }
 
             writer.Flush();
@@ -232,6 +255,8 @@ public sealed class ClickHouseClickAnalyticsStoreTests
         {
             public List<string> Statements { get; } = [];
 
+            public Uri? Address { get; private set; }
+
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 string statement = await request.Content!.ReadAsStringAsync(cancellationToken);
@@ -241,6 +266,7 @@ public sealed class ClickHouseClickAnalyticsStoreTests
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("24.3.1.1\tUTC\n") };
                 }
 
+                Address = request.RequestUri;
                 Statements.Add(statement.ReplaceLineEndings("\n"));
 
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(rows) };

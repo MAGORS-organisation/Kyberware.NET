@@ -5838,7 +5838,11 @@
               "description": "The sum of the conversion values in one currency.",
               "$ref": "#/components/schemas/CurrencyAmount"
             },
-            "description": "The conversion values of the group, one amount for each currency. A conversion counts when its installation is attributed to a click of the group, and when it is not older than this click. Empty without such a conversion."
+            "description": "The conversion values of the group, one amount for each currency. A conversion counts when its installation is attributed to a click of the group, and when it is not older than this click. Empty without such a conversion. A group has at most 200 amounts, and a report has at most 100,000. The currencies of ISO 4217 come first, and then the largest amounts."
+          },
+          "values_truncated": {
+            "type": "boolean",
+            "description": "`true` when `values` does not have all amounts of the group. Absent when it has all of them."
           }
         },
         "description": "One value of the dimension with its numbers."

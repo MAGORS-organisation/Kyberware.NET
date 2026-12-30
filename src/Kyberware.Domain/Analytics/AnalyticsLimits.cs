@@ -14,4 +14,13 @@ public static class AnalyticsLimits
 
     /// <summary>The most rows of a breakdown in a file, and their number when the request has no <c>limit</c>.</summary>
     public const int MaxExportRows = 100_000;
+
+    /// <summary>The most amounts of one key in a breakdown. All real currencies together are fewer.</summary>
+    public const int MaxAmountsPerKey = 200;
+
+    /// <summary>
+    /// The most amounts of one breakdown, and the most rows that a store reads for it. It is not less than
+    /// <see cref="MaxExportRows"/>, so each key of the report has a row.
+    /// </summary>
+    public const int MaxBreakdownAmounts = 100_000;
 }

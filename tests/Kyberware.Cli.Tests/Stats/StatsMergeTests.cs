@@ -98,6 +98,18 @@ public sealed class StatsMergeTests
         Assert.Equal(["SK 2 0 [CZK=9.0000;EUR=3.7500;USD=4.0000;unknown=1.5000]"], StatsFixtures.Texts(merged));
     }
 
+    [Fact]
+    public void A_row_is_marked_when_one_part_does_not_have_all_its_amounts()
+    {
+        IReadOnlyList<BreakdownRow> merged = StatsMerge.Breakdown(
+        [
+            [Row("SK", 3, 0) with { ValuesTruncated = true }, Row("CZ", 2, 0), Row("AT", 1, 0)],
+            [Row("SK", 3, 0), Row("CZ", 2, 0) with { ValuesTruncated = true }, Row("AT", 1, 0)],
+        ]);
+
+        Assert.Equal([("SK", true), ("CZ", true), ("AT", (bool?)null)], merged.Select(row => (row.Key, row.ValuesTruncated)));
+    }
+
     private static BreakdownRow Row(string key, long clicks, long installs, params (string? Currency, decimal Value)[] amounts) =>
         new(key, clicks, installs) { Values = StatsFixtures.Amounts(amounts) };
 }
