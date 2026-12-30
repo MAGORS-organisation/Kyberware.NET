@@ -104,6 +104,10 @@ the SDK sends. A custom domain can have a stricter consent mode than its tenant.
 The control plane compares the login key of `resolve()` with the login hints. It does not store this key, and also no
 hash of it. After a match, the click identifier connects the installation with each login hint of the same click.
 
+The login key is a secret of the account. Only your server makes it, as an HMAC with a secret key that is in no app and
+on no page. Your server gives it only to the person who is signed in. A plain hash of an e-mail address or of a user
+number is not sufficient, because each person can calculate it. The control plane cannot check this.
+
 **Probabilistic match:** in the consent mode `full`, the administrator can switch on a comparison with earlier clicks.
 The control plane then compares the network, the version of the operating system, and the language, but only with the
 attribution consent. No option of an SDK switches this method off

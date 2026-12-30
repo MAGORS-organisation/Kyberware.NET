@@ -344,7 +344,7 @@ public final class Kyberware: Sendable {
     ///
     /// - Parameters:
     ///   - claimCode: The text the user typed from the interstitial page, if any.
-    ///   - loginKey: An opaque, already hashed account identifier, if the user signed in.
+    ///   - loginKey: The login key from your server, if the user signed in. See ``reconcileLogin(loginKey:)``.
     /// - Throws: ``KyberwareError/strategyDisabled(_:)``, ``KyberwareError/claimCodeMalformed``,
     ///   ``KyberwareError/claimCodeRejected(reason:canReissue:)``, ``KyberwareError/installIdUnavailable``,
     ///   ``KyberwareError/notConfigured`` after ``deleteLocalData(storageNamespace:)``,
@@ -379,8 +379,12 @@ public final class Kyberware: Sendable {
     }
 
     /// Reconciles this installation with the click that carried the same account key (S2).
-    /// `loginKey` must be opaque and already hashed; never pass an e-mail address or a
-    /// raw user id. Equivalent to ``resolve(claimCode:loginKey:)`` with `loginKey` only.
+    /// Equivalent to ``resolve(claimCode:loginKey:)`` with `loginKey` only.
+    ///
+    /// The login key is a secret of the account. Only your server makes it, as an HMAC with a secret key that is
+    /// in no app and on no page, and gives it only to the person who is signed in. A plain hash of an e-mail
+    /// address or of a user number is not sufficient, because each person can calculate it. This person can then
+    /// connect an installation of the account with a different link. The control plane cannot check this.
     public func reconcileLogin(loginKey: String) async throws -> DeferredLink {
         try await resolve(loginKey: loginKey)
     }

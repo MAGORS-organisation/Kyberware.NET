@@ -11,9 +11,11 @@ package net.kyberware.sdk
  * @property claimCode the six characters the user read off the interstitial page and typed in
  * (S3). Normalised like the server does: whitespace and hyphens removed, upper cased.
  * Never obtained from the clipboard and never transported over a custom URI scheme.
- * @property loginKey an opaque, already hashed account identifier that the website recorded on
- * the click when the same user was signed in there (S2). Never a raw e-mail address or
- * user id: hash it with a key only your backend knows, on both ends.
+ * @property loginKey the login key that the website recorded on the click when the same user was signed in there (S2).
+ * It is a secret of the account. Only your server makes it, as an HMAC with a secret key that is in no app and on no page,
+ * and gives it only to the person who is signed in. A plain hash of an e-mail address or of a user number is not sufficient,
+ * because each person can calculate it. This person can then connect an installation of the account with a different link.
+ * The control plane cannot check this.
  */
 public class ResolveOptions @JvmOverloads constructor(
     public val claimCode: String? = null,
@@ -36,7 +38,7 @@ public class ResolveOptions @JvmOverloads constructor(
         @JvmStatic
         public fun claimCode(code: String): ResolveOptions = ResolveOptions(claimCode = code)
 
-        /** Evidence for the login reconciliation path. */
+        /** Evidence for the login reconciliation path. The key is a secret from your server, see [ResolveOptions.loginKey]. */
         @JvmStatic
         public fun loginKey(key: String): ResolveOptions = ResolveOptions(loginKey = key)
     }

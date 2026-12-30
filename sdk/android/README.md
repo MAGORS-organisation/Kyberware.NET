@@ -287,8 +287,11 @@ ignores it.
 There are more methods for a match:
 
 - **Login:** when the user signs in, call `Kyberware.resolve(ResolveOptions.loginKey(key))`. This finds the click when
-  your website recorded a [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the
-  account from your own server. Never use an e-mail address or a user ID.
+  your website recorded a [login hint](../web/README.md#record-a-login-hint) with the same key. The login key is a secret
+  of the account. Only your own server makes it, as an HMAC of the user ID with a secret key that is not in your app. Your
+  server gives it only to the person who is signed in. A plain hash of an e-mail address or of a user number is not
+  sufficient, because each person can calculate it. This person can then connect an installation of the account with a
+  different short link. The control plane cannot check this.
 - **Claim code:** a page of your own can show a claim code. Your own server gets the code with
   `POST /api/v1/claim-codes` ([management API](../../README.md#management-api-reference)). When the user types it into
   the app, call `Kyberware.resolve(ResolveOptions.claimCode(code))`. This page must not call `resolve()` of the Web SDK.

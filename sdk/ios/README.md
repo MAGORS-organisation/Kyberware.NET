@@ -239,8 +239,11 @@ a new code.
 There are more methods for a match:
 
 - **Login:** when the user signs in, call `resolve(loginKey: key)`. This finds the click when your website recorded a
-  [login hint](../web/README.md#record-a-login-hint) with the same key. The key is a hash of the account from your own
-  server. Never use an e-mail address or a user ID.
+  [login hint](../web/README.md#record-a-login-hint) with the same key. The login key is a secret
+  of the account. Only your own server makes it, as an HMAC of the user ID with a secret key that is not in your app. Your
+  server gives it only to the person who is signed in. A plain hash of an e-mail address or of a user number is not
+  sufficient, because each person can calculate it. This person can then connect an installation of the account with a
+  different short link. The control plane cannot check this.
 - **Probabilistic match:** the control plane compares the network, the version of the operating system, and the language
   with the earlier clicks. This is a guess, so `isDeterministic` is `false`. The method works only at the first
   `resolve()` of an installation, so make this first call after the attribution consent. It is off by default, and only
