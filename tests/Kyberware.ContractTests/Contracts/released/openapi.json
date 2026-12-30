@@ -9600,7 +9600,7 @@
         }
       },
       "UnprocessableEntity": {
-        "description": "The target URL is not safe, or the short link is too large.",
+        "description": "The URL is not safe, or the short link is too large.",
         "headers": {
           "Kyberware-Api-Version": {
             "description": "The major version of the management API. Each answer of `/api/v1/*` has it.",
