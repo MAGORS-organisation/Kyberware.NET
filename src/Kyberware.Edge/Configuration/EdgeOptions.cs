@@ -75,12 +75,13 @@ public sealed class BotDetectionOptions
     public int CacheCapacity { get; set; } = 20_000;
 
     /// <summary>
-    /// Budget for the two DNS lookups behind one verification, in milliseconds.
+    /// How long a request waits for the two DNS lookups behind one verification, in milliseconds.
     /// </summary>
     /// <remarks>
     /// The lookup only runs for a request whose user agent claims to be a crawler, and only on a
     /// cache miss, but it is still I/O on the resolve path, so it is bounded rather than trusted.
-    /// Exceeding the budget is a failed verification, never a slow response.
+    /// Exceeding the budget is a failed verification, never a slow response. The lookup itself runs
+    /// until the resolver of the operating system gives up.
     /// </remarks>
     [Range(50, 5_000)]
     public int VerificationTimeoutMilliseconds { get; set; } = 750;
