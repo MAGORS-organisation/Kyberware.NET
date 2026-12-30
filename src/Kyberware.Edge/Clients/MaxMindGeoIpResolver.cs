@@ -30,7 +30,8 @@ namespace Kyberware.Edge.Clients;
 /// server drops the replaced file, a lookup touches a page that is gone and the runtime ends the
 /// process; no exception handler can stop that. After the copy, the reader still has the layout of the
 /// old file and finds wrong countries. A private copy costs the size of the file, and twice that for one
-/// refresh interval after a reload.
+/// refresh interval after a reload. A file for which the process has no memory is refused before it is read,
+/// because the system ends a container that needs more than its limit, and the next start would read it again.
 /// </para>
 /// <para>
 /// A missing, unreadable or corrupt database is not an error condition. Country stays
@@ -58,10 +59,17 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
     /// </summary>
     private static readonly TimeSpan LongestLookup = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// What the rest of the process needs of the memory that the runtime knows. In a container, the runtime knows 75% of the
+    /// limit. The other 25% are for the cache of short links, which takes at most as much.
+    /// </summary>
+    internal const long ReservedBytes = 128L << 20;
+
     private readonly GeoIpOptions _options;
     private readonly EdgeMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<MaxMindGeoIpResolver> _logger;
+    private readonly Func<long> _memoryLimit;
     private readonly Lock _reloadGate = new();
 
     private volatile Database? _current;
@@ -69,6 +77,7 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
     private long _retiredAt;
     private (FileVersion Version, Exception Reason)? _refused;
     private string? _reportedProblem;
+    private long _lostBytes;
     private bool _disposed;
 
     /// <summary>
@@ -84,6 +93,23 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
         EdgeMetrics metrics,
         TimeProvider timeProvider,
         ILogger<MaxMindGeoIpResolver> logger)
+        : this(options, metrics, timeProvider, logger, static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
+    {
+    }
+
+    /// <summary>Opens the database in a process whose memory limit the caller controls.</summary>
+    /// <param name="options">Geographic options; supply the provider and the file path.</param>
+    /// <param name="metrics">Edge instruments.</param>
+    /// <param name="timeProvider">Clock, which says when a replaced database can be closed.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="memoryLimit">The memory that the runtime knows, in bytes.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    internal MaxMindGeoIpResolver(
+        IOptions<GeoIpOptions> options,
+        EdgeMetrics metrics,
+        TimeProvider timeProvider,
+        ILogger<MaxMindGeoIpResolver> logger,
+        Func<long> memoryLimit)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(metrics);
@@ -94,6 +120,7 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
         _metrics = metrics;
         _timeProvider = timeProvider;
         _logger = logger;
+        _memoryLimit = memoryLimit;
 
         // Loading in the constructor rather than lazily is deliberate: the resolver is a singleton
         // resolved during start-up, so the first request never pays for opening the file, and an
@@ -288,6 +315,18 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
             return KeepLoaded(path, version, refused.Reason);
         }
 
+        long room = _memoryLimit() - ReservedBytes - (existing?.Version.Length ?? 0) - _lostBytes;
+
+        if (version.Length > room)
+        {
+            var tooLarge = new InvalidDataException(string.Create(
+                CultureInfo.InvariantCulture,
+                $"The file has {version.Length >> 20} MiB, and the edge node has memory for {Math.Max(0, room) >> 20} MiB. Increase KYBERWARE_EDGE_MEMORY, or edge.resources.limits.memory with Helm, by two times the size of the file."));
+            _refused = (version, tooLarge);
+
+            return KeepLoaded(path, version, tooLarge);
+        }
+
         DatabaseReader? reader = null;
 
         try
@@ -344,6 +383,9 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
             if (exception is not (IOException or UnauthorizedAccessException or OutOfMemoryException))
             {
                 _refused = (version, exception);
+
+                // Without a reader, the library refused the content, and its copy stays in memory.
+                _lostBytes += reader is null ? version.Length : 0;
             }
 
             return KeepLoaded(path, version, exception);
