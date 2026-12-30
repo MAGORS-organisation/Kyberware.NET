@@ -99,7 +99,7 @@ public sealed class TenantRepository : ITenantLookup
     public async Task<int> CountAsync(bool includeDeleted, CancellationToken cancellationToken)
     {
         using CrossTenantScope scope = _db.BeginCrossTenantScope(
-            "checking the limit of the single-tenant mode");
+            "deciding whether the instance has more than one tenant");
 
         IQueryable<Tenant> query = _db.Tenants.AsNoTracking().AcrossTenants();
 

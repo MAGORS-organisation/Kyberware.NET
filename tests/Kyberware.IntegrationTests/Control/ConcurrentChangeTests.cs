@@ -310,6 +310,33 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task TwoTenantsThatProveTheSameHost_GetItOneTime()
+    {
+        Fixture fixture = await SeedAsync("race-two-owners");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid squatter = await TestSeed.TenantAsync(Database, "race-two-owners-squatter", cancellationToken: Ct);
+        Guid second = await TestSeed.TenantAsync(Database, "race-two-owners-second", cancellationToken: Ct);
+        ControlCredentials secondKey = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, second, "owner", Ct);
+        string host = TestSeed.UniqueHost("race-two-owners-host");
+        Guid claim = await TestSeed.DomainAsync(Database, squatter, host, cancellationToken: Ct);
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        _ = _dns.Publish(fixture.Host.Services, second, host);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            "SELECT 1 FROM domains WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE",
+            null,
+            [squatter, claim],
+            () => fixture.Key.PostRawAsync(client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct),
+            () => secondKey.PostRawAsync(client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct));
+
+        Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], answers.Order());
+        Assert.Equal(
+            answers[0] == HttpStatusCode.Created ? fixture.TenantId : second,
+            await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
+        Assert.Equal(1L, await EntriesAsync("domain.updated"));
+    }
+
+    [RequiresDockerFact]
     public async Task ADomainThatIsVerifiedWhileItIsChanged_KeepsBothChanges()
     {
         Fixture fixture = await SeedAsync("race-verified");

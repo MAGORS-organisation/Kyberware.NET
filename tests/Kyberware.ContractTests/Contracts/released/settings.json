@@ -435,7 +435,7 @@
       }
     },
     "KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION": {
-      "default": "false",
+      "default": "",
       "properties": {
         "kyberware-control Kyberware:Control:RequireDomainOwnershipVerification": {
           "type": "boolean"
@@ -916,8 +916,12 @@
       }
     },
     "helm control.config.requireDomainOwnershipVerification": {
-      "type": "boolean",
-      "default": "false",
+      "enum": [
+        "",
+        true,
+        false
+      ],
+      "default": "",
       "properties": {
         "kyberware-control Kyberware:Control:RequireDomainOwnershipVerification": {
           "type": "boolean"
@@ -3224,8 +3228,7 @@
       "default": "https"
     },
     "kyberware-control Kyberware:Control:RequireDomainOwnershipVerification": {
-      "type": "boolean",
-      "default": false
+      "type": "boolean"
     },
     "kyberware-control Kyberware:Control:SingleTenant": {
       "type": "boolean",

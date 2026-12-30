@@ -200,6 +200,7 @@ public static class ControlCoreServiceCollectionExtensions
         services.TryAddScoped<DomainVerificationService>();
         services.TryAddSingleton<IDnsTxtResolver, UdpDnsTxtResolver>();
         services.TryAddSingleton<DomainOwnershipVerifier>();
+        services.TryAddScoped<DomainOwnershipRule>();
 
         services.AddHybridCache(options => options.ReportTagMetrics = true);
 
@@ -229,8 +230,8 @@ public static class ControlCoreServiceCollectionExtensions
     /// </remarks>
     private static void AddOutboundHttp(IServiceCollection services)
     {
-        services.AddHttpClient(DomainVerificationService.HttpClientName, static (provider, client) =>
         services.AddPublicHostResolver();
+        services.AddHttpClient(DomainVerificationService.HttpClientName, static (provider, client) =>
         {
             Kyberware.Control.Workers.WorkerOptions? workers =
                 provider.GetService<Microsoft.Extensions.Options.IOptions<Kyberware.Control.Workers.WorkerOptions>>()?.Value;

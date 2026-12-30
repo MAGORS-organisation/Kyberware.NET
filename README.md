@@ -356,6 +356,7 @@ As an alternative to this procedure and the next one, run `kyberware setup`. It 
 
 - **Your apps and websites:** Their developers continue with [SDK Integration](#sdk-integration).
 - **Other organizations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#workspace-and-workspaces)). A new tenant has no API key, so its people need single sign-on.
+  - **Proof of a domain:** From the second tenant on, each new domain needs a DNS TXT record before it becomes active. A domain that is active stays active. To change this rule, set `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION` in `deploy/.env`, or `control.config.requireDomainOwnershipVerification` in the Helm values.
 - **Single sign-on:** Your colleagues can sign in through your identity provider ([docs/cli.md](docs/cli.md#what-the-identity-provider-needs)).
 
 ---
@@ -1096,8 +1097,8 @@ First find the service that does not work, and read its log ([Check the State](#
 | The consent form of the interstitial (`POST /_dl/consent`) fails. | Valkey does not answer. | Run `docker compose logs valkey`, and then `docker compose up -d valkey`. |
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
 | SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server. | See the last points of [Rate Limits](#rate-limits). |
-| `kyberware domains verify localhost` fails. | `localhost` is an internal name. | No action is necessary on your own computer. |
 | The server says `The host does not resolve, or not all of its addresses are public`, but the host has a DNS record. | The DNS server of the control plane gives an internal address for this host, or it does not know the host. | Look for `is not a permitted destination` in the log of the control plane. This line has the reason and the addresses. Then correct the DNS record. |
+| `kyberware domains verify localhost` fails. | `localhost` is an internal name. | No action is necessary on your own computer. |
 | `kyberware links qr <link>` fails with the Quick Start. | This stack serves the edge node over HTTP on port `8080`. | Add `--edge-url http://localhost:8080`. |
 
 ### Messages in a Log

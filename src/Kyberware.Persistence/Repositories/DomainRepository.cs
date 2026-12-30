@@ -151,33 +151,37 @@ public sealed class DomainRepository
 
     /// <summary>
     /// Takes <paramref name="host"/> from a domain of another tenant, so that the owner of the host is not locked out.
-    /// The domain must be switched off, and its ownership was never verified.
+    /// The ownership of the domain was never verified.
     /// </summary>
     /// <param name="host">Normalized domain host.</param>
     /// <param name="proven">Whether the DNS record of the host names the tenant in scope.</param>
-    /// <param name="registeredBefore">Without the DNS record, the domain must be older than this.</param>
+    /// <param name="registeredBefore">
+    /// Without the DNS record, the domain must be older than this. <see langword="null"/> when only the record can take a host.
+    /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The domain that lost the host, or <see langword="null"/> when no domain did.</returns>
     /// <remarks>
     /// <para>
-    /// Without the DNS record, only an empty claim loses its host. A domain with a link, an application or a counted
-    /// click can have served before the operator asked for a proof. Its tenant can have switched it off only for a
-    /// while.
+    /// Without the DNS record, only an empty claim that is switched off loses its host. A domain with a link, an
+    /// application or a counted click can have served before the operator asked for a proof. Its tenant can have switched
+    /// it off only for a while.
     /// </para>
     /// <para>
-    /// With the DNS record, one thing holds the host back: a quarantined link on a domain that visitors used. A second
-    /// tenant could otherwise make the same short URL again, and the decision of the operator would have no effect. A
-    /// bad link on a claim that never served does not count, or anybody could lock the owner out with it.
+    /// With the DNS record, an active domain loses its host too, because it can be active without a proof. One thing holds
+    /// the host back: a quarantined link on a domain that visitors used. A second tenant could otherwise make the same
+    /// short URL again, and the decision of the operator would have no effect. A bad link on a claim that never served
+    /// does not count, or anybody could lock the owner out with it.
     /// </para>
     /// <para>
-    /// The other tenant keeps its domain and the links. The new host never resolves (RFC 2606), thus it cannot stay
-    /// the default for new links. It is random, so nobody can register it first and block the takeover.
+    /// The other tenant keeps its domain and the links. The new host never resolves (RFC 2606), thus the domain is switched
+    /// off, and it cannot stay the default for new links. The host is random, so nobody can register it first and block the
+    /// takeover.
     /// </para>
     /// </remarks>
     public async Task<LinkDomain?> TakeHostOfUnverifiedDomainAsync(
         string host,
         bool proven,
-        DateTimeOffset registeredBefore,
+        DateTimeOffset? registeredBefore,
         CancellationToken cancellationToken)
     {
         if (!HostNormalizer.TryNormalize(host, out string normalized))
@@ -203,10 +207,11 @@ public sealed class DomainRepository
 
                 if (former is null
                     || former.TenantId == tenantId
-                    || former.IsActive
                     || former.OwnershipVerifiedAt is not null
                     || await HasUsedQuarantinedLinkAsync(former, token)
-                    || (!proven && (former.CreatedAt >= registeredBefore
+                    || (!proven && (former.IsActive
+                        || registeredBefore is null
+                        || former.CreatedAt >= registeredBefore
                         || former.FirstClickAt is not null
                         || await IsInUseAsync(former.Id, token))))
                 {
@@ -215,11 +220,15 @@ public sealed class DomainRepository
 
                 former.Host = $"{Guid.NewGuid()}.invalid";
                 former.IsDefault = false;
+                former.IsActive = false;
                 _ = await _db.Domains
                     .AcrossTenants()
                     .Where(d => d.Id == former.Id)
                     .ExecuteUpdateAsync(
-                        d => d.SetProperty(x => x.Host, former.Host).SetProperty(x => x.IsDefault, false),
+                        d => d
+                            .SetProperty(x => x.Host, former.Host)
+                            .SetProperty(x => x.IsDefault, false)
+                            .SetProperty(x => x.IsActive, false),
                         token);
 
                 return former;

@@ -1,10 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Domains;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Links;
@@ -258,6 +260,40 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         Assert.Equal(HttpStatusCode.NotFound, again.StatusCode);
     }
 
+    /// <summary>
+    /// The control plane can see names that exist only in the network of the operator. A tenant must not learn from a check
+    /// which of them exist.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Verify_AHostWithAPrivateAddress_AnswersAsForAHostThatDoesNotResolve()
+    {
+        string known = TestSeed.UniqueHost("domains-verify-known");
+        string unknown = TestSeed.UniqueHost("domains-verify-unknown");
+        Guid tenantId = await TestSeed.TenantAsync(Database, "domains-verify-private", cancellationToken: Ct);
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl(
+            replaceServices: services => services.AddSingleton<IHostAddressResolver>(new PrivateHost(known)));
+        ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(control, Database, tenantId, "owner", Ct);
+        using HttpClient client = control.CreateDirectClient();
+
+        string privateAddress = await ChecksAsync(known);
+
+        Assert.Equal(await ChecksAsync(unknown), privateAddress);
+        Assert.Contains("dns.unresolved", privateAddress, StringComparison.Ordinal);
+        Assert.Contains("tls.unreachable", privateAddress, StringComparison.Ordinal);
+
+        async Task<string> ChecksAsync(string host)
+        {
+            Guid domain = await TestSeed.DomainAsync(Database, tenantId, host, cancellationToken: Ct);
+            _ = await TestSeed.AppAsync(Database, tenantId, domain, "ios", $"com.example.{host[..8]}{domain:N}", "ABCDE12345", cancellationToken: Ct);
+            using HttpResponseMessage response = await key.SendRawAsync(
+                client, HttpMethod.Post, "/api/v1/domains/" + domain.ToString() + "/verify", null, null, Ct);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            using JsonDocument run = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+
+            return run.RootElement.GetProperty("checks").GetRawText();
+        }
+    }
+
     [RequiresDockerFact]
     public async Task Verify_AHostThatDoesNotResolve_ReportsEveryCheckAsFailed_AndKeepsTheHistory()
     {
@@ -369,7 +405,9 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
     [InlineData("nothing", 2, "verified and switched off", true, HttpStatusCode.Conflict)]
     [InlineData("a link", 2, "switched off", false, HttpStatusCode.Conflict)]
     [InlineData("a link", 0, "switched off", true, HttpStatusCode.Created)]
-    [InlineData("a link", 2, "active", true, HttpStatusCode.Conflict)]
+    [InlineData("a link", 2, "active", true, HttpStatusCode.Created)]
+    [InlineData("nothing", 2, "active", false, HttpStatusCode.Conflict)]
+    [InlineData("a used quarantined link", 2, "active", true, HttpStatusCode.Conflict)]
     [InlineData("a quarantined link", 2, "switched off", false, HttpStatusCode.Conflict)]
     [InlineData("a quarantined link", 0, "switched off", true, HttpStatusCode.Created)]
     [InlineData("a used quarantined link", 2, "switched off", true, HttpStatusCode.Conflict)]
@@ -444,7 +482,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
                     Database.DataSource,
                     """
                     SELECT concat_ws(' ', a.action, a.subject_id, a.metadata->>'host', a.metadata->>'reason',
-                                     (d.host = (a.metadata->>'new_host')::citext)::text)
+                                     (d.host = (a.metadata->>'new_host')::citext AND NOT d.is_active)::text)
                     FROM audit_log a
                     JOIN domains d ON d.id::text = a.subject_id
                     WHERE a.tenant_id = $1
@@ -502,27 +540,119 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
             await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
     }
 
-    [RequiresDockerFact]
-    public async Task Create_WhenTheOperatorAsksForNoProof_NeverTakesAHost()
+    [RequiresDockerTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Create_WhenTheOperatorAsksForNoProof_TakesAHostOnlyWithTheDnsRecord(bool isActive)
     {
         Fixture fixture = await SeedAsync("domains-no-proof");
         using HttpClient client = fixture.Host.CreateDirectClient();
         Guid other = await TestSeed.TenantAsync(Database, "domains-no-proof-other", cancellationToken: Ct);
         string host = TestSeed.UniqueHost("domains-no-proof-host");
-        Guid claim = await TestSeed.DomainAsync(Database, other, host, isActive: false, cancellationToken: Ct);
-        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        Guid claim = await TestSeed.DomainAsync(Database, other, host, isActive: isActive, cancellationToken: Ct);
         _ = await Sql.ExecuteAsync(
             Database.DataSource, "UPDATE domains SET created_at = now() - interval '2 days' WHERE id = $1", [claim], Ct);
+
+        using HttpResponseMessage refused = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal(
+            claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
+
+        // The answer has the record that decides, because the tenant has no domain yet that could show it.
+        string record = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        using JsonDocument problem = JsonDocument.Parse(await refused.Content.ReadAsStringAsync(Ct));
+        Assert.Equal("_kyberware-verify." + host, problem.RootElement.GetProperty("ownership_txt_host").GetString());
+        Assert.Equal(record, problem.RootElement.GetProperty("ownership_txt_value").GetString());
 
         using HttpResponseMessage response = await fixture.Key.PostRawAsync(
             client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
 
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        string body = await response.Content.ReadAsStringAsync(Ct);
-        Assert.DoesNotContain("DNS", body, StringComparison.Ordinal);
-        Assert.DoesNotContain("ownership_txt", body, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.Equal(
-            claim, await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1::citext", [host], Ct));
+            $"{fixture.TenantId} true",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT concat_ws(' ', tenant_id, is_active::text) FROM domains WHERE host = $1::citext", [host], Ct));
+        Assert.Equal(
+            "false",
+            await Sql.ScalarAsync<string>(Database.DataSource, "SELECT is_active::text FROM domains WHERE id = $1", [claim], Ct));
+    }
+
+    /// <summary>
+    /// Without a value of the setting, the number of the tenants decides. The proof protects one tenant from another, and
+    /// a tenant that is suspended can come back.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(null, false, false, true)]
+    [InlineData("active", false, false, false)]
+    [InlineData("suspended", false, false, false)]
+    [InlineData("deleted", false, false, true)]
+    [InlineData("active", true, false, true)]
+    [InlineData("active", true, true, false)]
+    public async Task Create_WithoutAValueOfTheSetting_NeedsTheProofFromTheSecondTenantOn(
+        string? secondTenant,
+        bool singleTenant,
+        bool hasInstanceTenant,
+        bool isActive)
+    {
+        Fixture fixture = await SeedAsync(
+            "domains-default",
+            requireOwnership: null,
+            settings =>
+            {
+                settings["Kyberware:Control:SingleTenant"] = singleTenant ? "true" : "false";
+                settings["Kyberware:Control:InstanceTenantId"] = hasInstanceTenant ? Guid.CreateVersion7().ToString() : "";
+            });
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        if (secondTenant is not null)
+        {
+            Guid other = await TestSeed.TenantAsync(Database, "domains-default-other", cancellationToken: Ct);
+            _ = await Sql.ExecuteAsync(
+                Database.DataSource, "UPDATE tenants SET status = $2 WHERE id = $1", [other, secondTenant], Ct);
+        }
+
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{TestSeed.UniqueHost("domains-default-new")}}"}""", Ct);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using JsonDocument domain = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(isActive, domain.RootElement.GetProperty("is_active").GetBoolean());
+        Assert.Equal(!isActive, domain.RootElement.TryGetProperty("ownership_txt_value", out JsonElement value)
+            && value.ValueKind == JsonValueKind.String);
+    }
+
+    [RequiresDockerFact]
+    public async Task ASecondTenant_StopsNoActiveDomain_ButNobodyCanSwitchOneOnWithoutTheProof()
+    {
+        Fixture fixture = await SeedAsync("domains-second-tenant", requireOwnership: null);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        string path = "/api/v1/domains/" + fixture.DomainId.ToString();
+        _ = await TestSeed.TenantAsync(Database, "domains-second-tenant-other", cancellationToken: Ct);
+
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(client, path, """{"is_default": true}""", Ct);
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        using (JsonDocument domain = JsonDocument.Parse(await changed.Content.ReadAsStringAsync(Ct)))
+        {
+            Assert.True(domain.RootElement.GetProperty("is_active").GetBoolean());
+            Assert.Equal(
+                "_kyberware-verify." + fixture.DomainHost, domain.RootElement.GetProperty("ownership_txt_host").GetString());
+        }
+
+        using HttpResponseMessage off = await fixture.Key.PatchRawAsync(client, path, """{"is_active": false}""", Ct);
+        Assert.Equal(HttpStatusCode.OK, off.StatusCode);
+        using HttpResponseMessage on = await fixture.Key.PatchRawAsync(client, path, """{"is_active": true}""", Ct);
+        Assert.Equal(HttpStatusCode.Conflict, on.StatusCode);
+
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, fixture.DomainHost);
+        using HttpResponseMessage verified = await fixture.Key.SendRawAsync(
+            client, HttpMethod.Post, path + "/verify", null, null, Ct);
+        Assert.Equal(HttpStatusCode.OK, verified.StatusCode);
+        Assert.Equal(
+            "true",
+            await Sql.ScalarAsync<string>(
+                Database.DataSource, "SELECT is_active::text FROM domains WHERE id = $1", [fixture.DomainId], Ct));
     }
 
     /// <summary>A verification waits for DNS, and the domain can change in the meantime.</summary>
@@ -697,7 +827,7 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
 
     private async Task<Fixture> SeedAsync(
         string name,
-        bool requireOwnership = false,
+        bool? requireOwnership = false,
         Action<Dictionary<string, string?>>? configure = null)
     {
         string host = TestSeed.UniqueHost(name);
@@ -706,12 +836,25 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         KyberwareTestHost<KyberwareControlOptions> controlHost = StartControl(
             settings =>
             {
-                settings["Kyberware:Control:RequireDomainOwnershipVerification"] = requireOwnership ? "true" : "false";
+                settings["Kyberware:Control:RequireDomainOwnershipVerification"] = requireOwnership switch
+                {
+                    true => "true",
+                    false => "false",
+                    null => "",
+                };
                 configure?.Invoke(settings);
             },
             replaceServices: services => services.AddSingleton<IDnsTxtResolver>(_dns));
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);
         return new Fixture(controlHost, key, tenantId, domainId, host);
+    }
+
+    private sealed class PrivateHost(string host) : IHostAddressResolver
+    {
+        public Task<IPAddress[]> ResolveAsync(string name, CancellationToken cancellationToken) =>
+            name == host
+                ? Task.FromResult<IPAddress[]>([IPAddress.Parse("10.0.0.5")])
+                : Task.FromException<IPAddress[]>(new SocketException((int)SocketError.HostNotFound));
     }
 
     private sealed record Fixture(

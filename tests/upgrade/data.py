@@ -446,7 +446,11 @@ class Data:
                     {"slug": name.replace(" ", "-"), "name": name, "consent_mode": "aggregate_only"},
                 ).json["id"]
                 sql(f"update api_keys set tenant_id = '{tenant}' where id = '{answer['id']}'")
-                domain = api("POST", "/api/v1/domains", {"host": f"{name.split()[0]}.example.com"}, key=name).json["id"]
+                added = api("POST", "/api/v1/domains", {"host": f"{name.split()[0]}.example.com"}, key=name).json
+                domain = added["id"]
+                if not added["is_active"]:
+                    # From 1.0.0-b1 on, a domain of a second tenant waits for a DNS record, which this network cannot have.
+                    sql(f"update domains set is_active = true, ownership_verified_at = now() where id = '{domain}'")
                 self.links[name] = api(
                     "POST",
                     "/api/v1/links",

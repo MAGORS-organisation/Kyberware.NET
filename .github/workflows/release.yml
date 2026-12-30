@@ -40,8 +40,8 @@
 # default the job starts the compose stack from the released images with
 # tests/load/compose.loadtest.yml (resolve limiter off, 404 budget lifted, the machine's CPUs), and
 # tests/load/run-on-compose.sh registers link.kyberware.test with the throw-away bootstrap owner key (a
-# domain is active at once while Kyberware:Control:RequireDomainOwnershipVerification is off, its
-# default), points it at 127.0.0.1 and runs the profile straight against the edge. Stack and
+# domain is active at once while the stack has one tenant and Kyberware:Control:RequireDomainOwnershipVerification
+# is empty, its default), points it at 127.0.0.1 and runs the profile straight against the edge. Stack and
 # generator share the machine, and the release notes say so. A standard runner (4 vCPU) holds the
 # steady scenario but cannot generate the 12 000/s spike next to the stack. So a pre-release leaves the
 # spike out there, and its notes say so. A GA tag needs the spike and stops in the version job without a

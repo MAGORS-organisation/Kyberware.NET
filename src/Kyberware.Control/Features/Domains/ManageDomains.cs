@@ -32,21 +32,21 @@ public static class ManageDomains
     /// <param name="page">Which page.</param>
     /// <param name="domains">Domain storage.</param>
     /// <param name="ownership">DNS TXT challenge generator.</param>
-    /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="rule">Decides whether a domain needs the DNS proof.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The domains, ordered by host.</returns>
     public static async Task<IResult> ListAsync(
         [AsParameters] PageQuery page,
         DomainRepository domains,
         DomainOwnershipVerifier ownership,
-        IOptions<KyberwareControlOptions> controlOptions,
+        DomainOwnershipRule rule,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(domains);
         ArgumentNullException.ThrowIfNull(ownership);
-        ArgumentNullException.ThrowIfNull(controlOptions);
+        ArgumentNullException.ThrowIfNull(rule);
 
-        bool includeTxt = controlOptions.Value.RequireDomainOwnershipVerification;
+        bool includeTxt = await rule.IsProofRequiredAsync(cancellationToken);
         PagedResponse<LinkDomain> rows = await domains.ListAsync(page.Request, cancellationToken);
 
         return TypedResults.Ok(rows.Map(row => Project(row, includeTxt ? ownership : null)));
@@ -56,25 +56,25 @@ public static class ManageDomains
     /// <param name="id">The domain identifier.</param>
     /// <param name="domains">Domain storage.</param>
     /// <param name="ownership">DNS TXT challenge generator.</param>
-    /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="rule">Decides whether a domain needs the DNS proof.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the domain, or 404.</returns>
     public static async Task<IResult> GetAsync(
         Guid id,
         DomainRepository domains,
         DomainOwnershipVerifier ownership,
-        IOptions<KyberwareControlOptions> controlOptions,
+        DomainOwnershipRule rule,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(domains);
         ArgumentNullException.ThrowIfNull(ownership);
-        ArgumentNullException.ThrowIfNull(controlOptions);
+        ArgumentNullException.ThrowIfNull(rule);
 
         LinkDomain? domain = await domains.GetAsync(id, cancellationToken);
 
         return domain is null
             ? KyberwareProblem.NotFound("There is no domain with that identifier.")
-            : TypedResults.Ok(Project(domain, controlOptions.Value.RequireDomainOwnershipVerification ? ownership : null));
+            : TypedResults.Ok(Project(domain, await rule.IsProofRequiredAsync(cancellationToken) ? ownership : null));
     }
 
     /// <summary>Registers a domain.</summary>
@@ -85,6 +85,7 @@ public static class ManageDomains
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops any cached configuration the edge holds for the host.</param>
     /// <param name="ownership">DNS TXT challenge generator.</param>
+    /// <param name="rule">Decides whether a domain needs the DNS proof.</param>
     /// <param name="controlOptions">Control-plane options.</param>
     /// <param name="tenantContext">Enters the trail of the tenant whose domain loses the host.</param>
     /// <param name="clock">Time provider.</param>
@@ -98,6 +99,7 @@ public static class ManageDomains
         AuditLogWriter audit,
         EdgeCaches cache,
         DomainOwnershipVerifier ownership,
+        DomainOwnershipRule rule,
         IOptions<KyberwareControlOptions> controlOptions,
         ITenantContext tenantContext,
         TimeProvider clock,
@@ -110,12 +112,12 @@ public static class ManageDomains
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(ownership);
+        ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(controlOptions);
         ArgumentNullException.ThrowIfNull(tenantContext);
         ArgumentNullException.ThrowIfNull(clock);
 
-        KyberwareControlOptions config = controlOptions.Value;
-        bool requireOwnership = config.RequireDomainOwnershipVerification;
+        bool requireOwnership = await rule.IsProofRequiredAsync(cancellationToken);
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 
@@ -171,12 +173,14 @@ public static class ManageDomains
         {
             bool reclaimed = false;
             bool proven = false;
-            if (requireOwnership)
+            if (await domains.FindByHostAsync(host, cancellationToken) is null)
             {
-                // Between two tenants the DNS record of the host decides. Without it, anybody could take the host of a
-                // domain that its tenant has only switched off.
+                // Between two tenants the DNS record of the host decides, also when the operator asks for no proof. Without
+                // it, anybody could take the host of a domain that its tenant has only switched off.
                 proven = await ownership.VerifyAsync(domain, cancellationToken);
-                DateTimeOffset cutoff = clock.GetUtcNow().AddHours(-config.UnverifiedDomainTtlHours);
+                DateTimeOffset? cutoff = requireOwnership
+                    ? clock.GetUtcNow().AddHours(-controlOptions.Value.UnverifiedDomainTtlHours)
+                    : null;
                 try
                 {
                     // One transaction: the other domain loses the host only if the new registration gets it.
@@ -209,11 +213,11 @@ public static class ManageDomains
                 string detail = "That host is already registered on this instance. A host serves exactly one tenant.";
                 Dictionary<string, object?>? record = null;
 
-                if (requireOwnership && await domains.FindByHostAsync(host, cancellationToken) is null)
+                if (await domains.FindByHostAsync(host, cancellationToken) is null)
                 {
                     detail += proven
-                        ? " The DNS TXT record of the host names your tenant, but the other domain keeps the host: it is "
-                            + "active, its ownership was verified, or visitors used it and one of its links is in "
+                        ? " The DNS TXT record of the host names your tenant, but the other domain keeps the host: its "
+                            + "ownership was verified, or visitors used it and one of its links is in "
                             + "quarantine. Ask the operator of this instance."
                         : $" If you own the host, publish a DNS TXT record at {DomainOwnershipVerifier.GetTxtHost(host)} "
                             + $"with value '{ownership.GetExpectedTxtValue(caller.TenantId, host)}' and register the host "
@@ -256,7 +260,7 @@ public static class ManageDomains
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached configuration the edge holds for the host.</param>
     /// <param name="ownership">DNS TXT challenge generator.</param>
-    /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="rule">Decides whether a domain needs the DNS proof.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the domain, or a problem document.</returns>
     public static async Task<IResult> UpdateAsync(
@@ -268,7 +272,7 @@ public static class ManageDomains
         AuditLogWriter audit,
         EdgeCaches cache,
         DomainOwnershipVerifier ownership,
-        IOptions<KyberwareControlOptions> controlOptions,
+        DomainOwnershipRule rule,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -278,10 +282,9 @@ public static class ManageDomains
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(ownership);
-        ArgumentNullException.ThrowIfNull(controlOptions);
+        ArgumentNullException.ThrowIfNull(rule);
 
-        KyberwareControlOptions config = controlOptions.Value;
-        bool requireOwnership = config.RequireDomainOwnershipVerification;
+        bool requireOwnership = await rule.IsProofRequiredAsync(cancellationToken);
 
         KyberwareCaller caller = http.RequireKyberwareCaller();
 

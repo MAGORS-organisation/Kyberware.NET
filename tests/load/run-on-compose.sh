@@ -6,9 +6,9 @@
 # Needs a stack started with compose.loadtest.yml (see its header) whose control plane got its
 # first owner key from KYBERWARE_BOOTSTRAP_INITIAL_API_KEY, plus k6, Node 22, curl and jq. It then:
 #   1. points the link host at 127.0.0.1 (/etc/hosts, through passwordless sudo when needed);
-#   2. registers the host as a link domain with the owner key. With
-#      Kyberware:Control:RequireDomainOwnershipVerification at its default (false) the domain is active at
-#      once, and creating a link needs nothing more than the domain;
+#   2. registers the host as a link domain with the owner key. The stack has one tenant, and with
+#      Kyberware:Control:RequireDomainOwnershipVerification at its default (empty) the domain is then active
+#      at once, and creating a link needs nothing more than the domain;
 #   3. seeds the corpus with seed.js and checks that the edge serves every hot link;
 #   4. runs resolve.js straight against the edge. Its thresholds decide the exit status;
 #   5. reads the two numbers k6 cannot see (cache hit rate, dropped click events) from the edge's

@@ -112,11 +112,11 @@ public sealed class KyberwareControlOptions
     public bool ExposeApiDocs { get; set; }
 
     /// <summary>
-    /// When <see langword="true"/> (multi-tenant clusters), newly registered domains stay inactive
-    /// (<c>IsActive = false</c>) until DNS TXT ownership (<c>_kyberware-verify.&lt;host&gt;</c>) is
-    /// verified. Defaults to <see langword="false"/> for single-tenant self-hosted deployments.
+    /// Whether a new domain stays inactive until the DNS TXT record <c>_kyberware-verify.&lt;host&gt;</c> proves its
+    /// ownership. Without a value, which is the default, the proof is necessary as soon as the installation has more than one
+    /// tenant, and never with <see cref="SingleTenant"/>. A domain that is active already stays active.
     /// </summary>
-    public bool RequireDomainOwnershipVerification { get; set; }
+    public bool? RequireDomainOwnershipVerification { get; set; }
 
     /// <summary>
     /// Hours from the registration of a domain until another tenant can register its host without a proof. This is

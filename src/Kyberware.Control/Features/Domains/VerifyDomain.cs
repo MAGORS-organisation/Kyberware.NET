@@ -1,9 +1,6 @@
-using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
-
-using Microsoft.Extensions.Options;
 
 namespace Kyberware.Control.Features.Domains;
 
@@ -90,7 +87,7 @@ public static class VerifyDomain
     /// <param name="domains">Domain storage.</param>
     /// <param name="verifier">The verification service.</param>
     /// <param name="ownership">DNS TXT ownership verifier.</param>
-    /// <param name="controlOptions">Control-plane options.</param>
+    /// <param name="rule">Decides whether a domain needs the DNS proof.</param>
     /// <param name="audit">The administrative audit trail.</param>
     /// <param name="cache">Drops the cached association files the edge serves for the host.</param>
     /// <param name="clock">Time provider.</param>
@@ -108,7 +105,7 @@ public static class VerifyDomain
         DomainRepository domains,
         DomainVerificationService verifier,
         DomainOwnershipVerifier ownership,
-        IOptions<KyberwareControlOptions> controlOptions,
+        DomainOwnershipRule rule,
         AuditLogWriter audit,
         EdgeCaches cache,
         TimeProvider clock,
@@ -118,7 +115,7 @@ public static class VerifyDomain
         ArgumentNullException.ThrowIfNull(domains);
         ArgumentNullException.ThrowIfNull(verifier);
         ArgumentNullException.ThrowIfNull(ownership);
-        ArgumentNullException.ThrowIfNull(controlOptions);
+        ArgumentNullException.ThrowIfNull(rule);
         ArgumentNullException.ThrowIfNull(audit);
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(clock);
@@ -132,8 +129,8 @@ public static class VerifyDomain
             return KyberwareProblem.NotFound("There is no domain with that identifier.");
         }
 
-        if (controlOptions.Value.RequireDomainOwnershipVerification
-            && domain.OwnershipVerifiedAt is null
+        if (domain.OwnershipVerifiedAt is null
+            && await rule.IsProofRequiredAsync(cancellationToken)
             && await ownership.VerifyAsync(domain, cancellationToken))
         {
             // An entry of its own. The one about the checks comes after they have run over the network,

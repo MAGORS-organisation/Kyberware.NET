@@ -527,9 +527,11 @@ control:
     # An owner can always change the name and the consent mode of its own tenant, without either setting.
     instanceTenantId: ""
     singleTenant: false
-    # Kyberware:Control:RequireDomainOwnershipVerification — require DNS TXT ownership verification
-    # before activating new domains. Set true on multi-tenant deployments.
-    requireDomainOwnershipVerification: false
+    # Kyberware:Control:RequireDomainOwnershipVerification — whether a new domain needs a DNS TXT record as a
+    # proof before it becomes active. "": yes, as soon as the installation has more than one tenant, but never
+    # with singleTenant=true. true: always. false: never, so a tenant can take the free host of another tenant.
+    # A domain that is active already stays active.
+    requireDomainOwnershipVerification: ""
     # Kyberware:Crypto:KeyRotationDays — how many days a webhook signing key signs before the control
     # plane replaces it: 1 to 3650. A new key is in /.well-known/jwks.json one day before it signs. To keep
     # one key, set Kyberware__Workers__KeyRotation__Enabled: "false" in `extra` below. A new key that is
