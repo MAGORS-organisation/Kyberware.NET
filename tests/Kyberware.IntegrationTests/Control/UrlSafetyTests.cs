@@ -9,6 +9,9 @@ using Kyberware.Domain.Ports;
 using Kyberware.Domain.Routing;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+
+using Npgsql;
 
 namespace Kyberware.IntegrationTests.Control;
 
@@ -26,6 +29,7 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
     private const string Listed = "https://files.example/Dropper.apk";
     private const string Unlisted = "https://files.example/dropper.apk";
     private const string Store = "https://play.example/app";
+    private const string NoAddress = "https://no-address.example/app";
     private const string Reason = "The URL is on the list of the test.";
 
     private readonly Checker _checker = new();
@@ -149,25 +153,77 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
         }
     }
 
-    [RequiresDockerFact]
-    public async Task ThePass_LeavesAStoreUrl_WhenTheOperatorDecidesAlone()
+    [RequiresDockerTheory]
+    [InlineData("the operator decides alone", Listed)]
+    [InlineData("somebody stored a different URL during the check", Store)]
+    [InlineData("the audit entry is refused", Listed)]
+    [InlineData("the host has no public address at this moment", NoAddress)]
+    public async Task ThePass_LeavesAStoreUrl_When(string reason, string stays)
     {
-        Guid tenantId = await TestSeed.TenantAsync(Database, "safety-manual", cancellationToken: Ct);
-        _ = await TestSeed.AppAsync(Database, tenantId, null, "android", "sk.example.app", storeUrl: Listed, cancellationToken: Ct);
+        Guid tenantId = await TestSeed.TenantAsync(Database, "safety-stays", cancellationToken: Ct);
+        string first = reason.StartsWith("the host", StringComparison.Ordinal) ? NoAddress : Listed;
+        _ = await TestSeed.AppAsync(Database, tenantId, null, "android", "sk.example.app", storeUrl: first, cancellationToken: Ct);
+        await using WriteFault? fault = reason.StartsWith("the audit", StringComparison.Ordinal)
+            ? await WriteFault.RefuseInsertsAsync(Database.DataSource, "audit_log", "NEW.action = 'app.store_url_removed'", Ct)
+            : null;
+
+        if (reason.StartsWith("somebody", StringComparison.Ordinal))
+        {
+            _checker.BeforeAnswer = () => Sql.ExecuteAsync(Database.DataSource, "UPDATE apps SET store_url = $1", [Store], Ct);
+        }
+
+        PassEnd end = new();
         KyberwareTestHost<KyberwareControlOptions> control = StartControl(
             settings =>
             {
                 KyberwareTestSettings.RunOnly(settings, "UrlReputation");
                 settings["Kyberware:Workers:UrlReputation:RunAtStartup"] = "true";
-                settings["Kyberware:Abuse:AutoQuarantineOnMaliciousRecheck"] = "false";
+                settings["Kyberware:Abuse:AutoQuarantineOnMaliciousRecheck"] =
+                    reason.StartsWith("the operator", StringComparison.Ordinal) ? "false" : "true";
+                settings["Logging:LogLevel:Kyberware.Control.Workers.UrlReputationWorker"] = "Information";
             },
-            replaceServices: Replace);
+            replaceServices: services => Replace(services.AddSingleton<ILoggerProvider>(end)));
         using HttpClient client = control.CreateClient();
 
-        await Eventually.TrueAsync(() => Task.FromResult(!_checker.Checked.IsEmpty), "the check of the URL", Ct, TimeSpan.FromSeconds(30));
-        await control.DisposeAsync();
+        string line = await end.Line.WaitAsync(TimeSpan.FromSeconds(60), Ct);
 
-        Assert.Equal([Listed], await Sql.StringsAsync(Database.DataSource, "SELECT store_url FROM apps", cancellationToken: Ct));
+        Assert.Equal([first], _checker.Checked);
+        Assert.Equal([stays], await Sql.StringsAsync(Database.DataSource, "SELECT store_url FROM apps", cancellationToken: Ct));
+        Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM audit_log", cancellationToken: Ct));
+        Assert.Contains(fault is null ? "1 store URLs re-checked, 1 flagged, 0 removed." : "failed a pass", line, StringComparison.Ordinal);
+    }
+
+    /// <summary>A client sends back the application that it read before the re-check removed the URL.</summary>
+    [RequiresDockerFact]
+    public async Task AStoreUrl_ThatIsRemovedDuringAChange_DoesNotComeBack()
+    {
+        Fixture fixture = await SeedAsync("safety-back");
+        Guid app = await TestSeed.AppAsync(Database, fixture.TenantId, null, "android", "sk.example.app", storeUrl: Listed, cancellationToken: Ct);
+        using HttpClient client = fixture.Control.CreateDirectClient();
+        await using NpgsqlConnection connection = await Database.DataSource.OpenConnectionAsync(Ct);
+        await using NpgsqlTransaction removal = await connection.BeginTransactionAsync(Ct);
+        await using NpgsqlCommand remove = new("UPDATE apps SET store_url = NULL", connection, removal);
+        _ = await remove.ExecuteNonQueryAsync(Ct);
+
+        Task<HttpResponseMessage> change = fixture.Key.PatchRawAsync(
+            client, "/api/v1/apps/" + app, $$"""{"custom_scheme": "other", "store_url": "{{Listed}}"}""", Ct);
+        await Eventually.TrueAsync(
+            () => Sql.ScalarAsync<bool>(
+                Database.DataSource,
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')",
+                cancellationToken: Ct),
+            "the change waits for the removal",
+            Ct,
+            TimeSpan.FromSeconds(30));
+        await removal.CommitAsync(Ct);
+
+        using HttpResponseMessage changed = await change;
+        Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
+        JsonNode answer = JsonNode.Parse(await changed.Content.ReadAsStringAsync(Ct))!;
+        Assert.Equal("other", (string?)answer["custom_scheme"]);
+        Assert.Null(answer["store_url"]);
+        Assert.Empty(await Sql.StringsAsync(
+            Database.DataSource, "SELECT store_url FROM apps WHERE store_url IS NOT NULL", cancellationToken: Ct));
     }
 
     private static async Task AssertRefusedAsync(HttpResponseMessage response, string member)
@@ -194,19 +250,52 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
     private sealed record Fixture(
         KyberwareTestHost<KyberwareControlOptions> Control, ControlCredentials Key, Guid TenantId, Guid DomainId);
 
-    /// <summary>Checks the syntax, and then finds only <see cref="Listed"/> malicious.</summary>
+    /// <summary>Checks the syntax. Then <see cref="Listed"/> is malicious, and the host of <see cref="NoAddress"/> does not resolve.</summary>
     private sealed class Checker : IUrlSafetyChecker
     {
         public ConcurrentQueue<string> Checked { get; } = new();
 
-        public ValueTask<UrlSafetyVerdict> CheckAsync(string url, CancellationToken ct)
+        public Func<Task>? BeforeAnswer { get; set; }
+
+        public async ValueTask<UrlSafetyVerdict> CheckAsync(string url, CancellationToken ct)
         {
             Checked.Enqueue(url);
+            await (BeforeAnswer?.Invoke() ?? Task.CompletedTask);
 
-            return ValueTask.FromResult(
-                string.Equals(url, Listed, StringComparison.Ordinal)
-                    ? UrlSafetyVerdict.Reject(UrlSafetyLevel.Malicious, "test", Reason)
-                    : TargetUrlPolicy.ValidateSyntax(url));
+            return url switch
+            {
+                Listed => UrlSafetyVerdict.Reject(UrlSafetyLevel.Malicious, "test", Reason),
+                NoAddress => UrlSafetyVerdict.Reject(UrlSafetyLevel.Blocked, TargetUrlPolicy.AddressSource, Reason),
+                _ => TargetUrlPolicy.ValidateSyntax(url),
+            };
+        }
+    }
+
+    /// <summary>Waits for the line in the log that says how the first pass of the worker ended.</summary>
+    private sealed class PassEnd : ILoggerProvider, ILogger
+    {
+        private readonly TaskCompletionSource<string> _line = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<string> Line => _line.Task;
+
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (eventId.Id is 5612 or 5613)
+            {
+                _ = _line.TrySetResult(formatter(state, exception));
+            }
+        }
+
+        public void Dispose()
+        {
         }
     }
 }
