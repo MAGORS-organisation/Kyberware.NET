@@ -114,7 +114,7 @@ public sealed class KyberwareControlOptions
     /// <summary>
     /// Whether a new domain stays inactive until the DNS TXT record <c>_kyberware-verify.&lt;host&gt;</c> proves its
     /// ownership. Without a value, which is the default, the proof is necessary as soon as the installation has more than one
-    /// tenant, and never with <see cref="SingleTenant"/> and no <see cref="InstanceTenantId"/>. A domain that is active already
+    /// tenant, and never with <see cref="SingleTenant"/> and no <see cref="InstanceTenantId"/>. A domain that is already active
     /// stays active.
     /// </summary>
     public bool? RequireDomainOwnershipVerification { get; set; }

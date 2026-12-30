@@ -820,7 +820,7 @@ The header `Kyberware-Signature` of each webhook delivery has two signatures. A 
 - **`<webhook ID>`:** The `id` in the answer to `POST /api/v1/webhooks`, in the same form: lower case, with hyphens. For a webhook that you already have, `kyberware webhooks list --json` shows it.
 - **`<body>`:** The bytes of the body as they arrive. Do not parse and write the JSON first.
 
-> **WARNING — Forged Events:** All tenants of an installation share the key of `v2`. Only the webhook ID says that a delivery is for you. Store the ID when you create the webhook, and use the stored one for the check. Never take an ID from the request, also not `subscription_id` of a test event.
+> **WARNING — Forged Events:** All tenants of an installation share the key of `v2`. Only the webhook ID says that a delivery is for you. Store the ID when you create the webhook, and use the stored one for the check. Never take an ID from the request. This includes `subscription_id` of a test event.
 
 For example, `v2` of a delivery signs these bytes:
 
