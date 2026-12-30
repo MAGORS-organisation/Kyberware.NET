@@ -30,6 +30,7 @@ public sealed class DeliveryTextTests
     [InlineData(NoPublicAddress, "the host does not resolve, or it has no public address")]
     [InlineData(NoPublicAddress + " (hooks.example.com:443)", "the host does not resolve, or it has no public address")]
     [InlineData(NoPublicAddress + " ([2001:db8::1]:8443)", "the host does not resolve, or it has no public address")]
+    [InlineData("The destination resolves only to addresses that are not permitted targets. (hooks.example.com:443)", "the host has no public address, so the server refuses it")]
     public void Known_server_texts_are_told_in_cli_words_that_are_never_cut(string error, string words)
     {
         Assert.Equal(words, DeliveryText.Reason(null, error, shorten: true));

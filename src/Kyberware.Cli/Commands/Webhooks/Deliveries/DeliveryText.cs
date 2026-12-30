@@ -46,6 +46,9 @@ internal static partial class DeliveryText
         ("The destination URL is not a permitted target.", "the server's rules no longer allow this address", false),
         (InternalHost, "the host is an internal name, which the server refuses", true),
         (NoPublicAddress, "the host does not resolve, or it has no public address", true),
+
+        // The text of 1.0.0-a3, in a delivery that is stored since then.
+        ("The destination resolves only to addresses that are not permitted targets.", "the host has no public address, so the server refuses it", true),
     ];
 
     /// <summary>

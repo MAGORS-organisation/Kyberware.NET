@@ -231,7 +231,7 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
     /// <param name="servedBefore">Whether the host was being served when it was last checked
     /// (<see cref="WasServed"/>, read before this pass recorded anything).</param>
     /// <param name="response">What this pass found.</param>
-    /// <returns><see langword="true"/> when a previously verified host has stopped resolving.</returns>
+    /// <returns><see langword="true"/> when a previously verified host has no public address anymore.</returns>
     /// <remarks>
     /// The two conditions together are what make this a signal rather than noise. A host that has
     /// never resolved is a customer who has not finished setting up their DNS; a host that resolved
@@ -244,6 +244,12 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
         // Not "was it ever checked": every pass stamps the check time, failed ones included, so that
         // would call a host that has never had DNS a takeover from its second night onwards.
         if (!servedBefore)
+        {
+            return false;
+        }
+
+        // A host with a public and a private address fails the check of its name, but it still answers.
+        if (response.Checks.Any(static check => check is { Kind: DomainVerificationService.TlsKind, Status: DomainVerificationService.OkStatus }))
         {
             return false;
         }
