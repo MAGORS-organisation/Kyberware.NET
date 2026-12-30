@@ -440,7 +440,7 @@ Docker Compose and Helm configure TLS and routing for one domain. You configure 
 
 **Docker Compose:**
 
-1. Add a DNS record that points the new domain to the server.
+1. Add a DNS record of the type A that points the new domain to the server. The domain must have no AAAA record ([Option A](#option-a-single-server-docker-compose)).
 2. Add these lines to the end of `deploy/Caddyfile`. Write your domain in place of `go2.example.com`:
    ```text
    go2.example.com {
