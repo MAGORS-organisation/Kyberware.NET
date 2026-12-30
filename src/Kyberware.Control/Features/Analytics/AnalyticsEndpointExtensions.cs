@@ -36,6 +36,11 @@ namespace Microsoft.AspNetCore.Builder;
 /// </remarks>
 public static class AnalyticsEndpointExtensions
 {
+    /// <summary>When an export ends before its file is complete, besides its longest time.</summary>
+    private const string EarlyEndOfAnExport =
+        "It also closes it for a client that reads the answer very slowly. The same happens when the key is revoked or expires, "
+        + "when the token of a person expires, or when the tenant is not active anymore. The file is then not complete.";
+
     /// <summary>What the filters do to the numbers that are not clicks.</summary>
     private const string FiltersOfTheTotals =
         "A click has the platform of the browser, and an installation and its conversions have the platform of the app. "
@@ -101,8 +106,9 @@ public static class AnalyticsEndpointExtensions
                 + "`EUR=120.5000;unknown=3.0000`. The column `values_truncated` is `true` when `values` does not have all amounts of "
                 + "the row, and empty otherwise.\n\n"
                 + "A tenant can have one export at the same time, until its answer ends. The next one gets `429` with the type "
-                + "`rate-limited` and `Retry-After`. When the answer is not complete after 15 minutes, the control plane closes the "
-                + "connection.")
+                + "`rate-limited` and `Retry-After`. When other tenants use all places, a request waits up to 30 seconds before it "
+                + "gets this answer.\n\n"
+                + "The control plane closes the connection when the answer is not complete after 15 minutes. " + EarlyEndOfAnExport)
             .Produces<Stream>(StatusCodes.Status200OK, "text/csv", "application/vnd.apache.parquet");
 
         analytics.MapGet("/stream", StreamAnalytics.Handle)
@@ -130,8 +136,9 @@ public static class AnalyticsEndpointExtensions
                 + "in each file, and a list of what is not in the archive, for example the hashes of the keys and the secrets "
                 + "of the webhooks.\n\n"
                 + "A tenant can have one export at the same time, until its answer ends. The next one gets `429` with the type "
-                + "`rate-limited` and `Retry-After`. When the archive is not complete after one hour, the control plane closes the "
-                + "connection.")
+                + "`rate-limited` and `Retry-After`. When other tenants use all places, a request waits up to 30 seconds before it "
+                + "gets this answer.\n\n"
+                + "The control plane closes the connection when the archive is not complete after 30 minutes. " + EarlyEndOfAnExport)
             .Produces<Stream>(StatusCodes.Status200OK, "application/zip")
             .ProducesProblem(StatusCodes.Status404NotFound);
 

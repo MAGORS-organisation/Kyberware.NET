@@ -49,6 +49,45 @@ public sealed class TenantWorkLimiterTests
         Assert.NotNull(late);
     }
 
+    /// <summary>Busy tenants that ask again and again must not keep a tenant that asks once out of its place.</summary>
+    [Fact]
+    public async Task AFreePlace_GoesToTheTenantWithTheLeastWork()
+    {
+        TenantWorkLimiter limiter = Limiter(perTenant: 2, perReplica: 2);
+        IDisposable first = await EnterAsync(limiter, _busy);
+        IDisposable second = await EnterAsync(limiter, _busy);
+        Task<IDisposable?>[] ofBusy = [.. Enumerable.Range(0, 5).Select(_ => limiter.EnterAsync(_busy, Long, Ct))];
+        Task<IDisposable?> ofOther = limiter.EnterAsync(_other, Long, Ct);
+
+        first.Dispose();
+
+        using IDisposable? place = await ofOther.WaitAsync(StepClock.Patience, Ct);
+        Assert.NotNull(place);
+        Assert.All(ofBusy, waiting => Assert.False(waiting.IsCompleted));
+
+        // The requests of one tenant keep their order.
+        second.Dispose();
+        using IDisposable? next = await ofBusy[0].WaitAsync(StepClock.Patience, Ct);
+        Assert.NotNull(next);
+        Assert.False(ofBusy[1].IsCompleted);
+    }
+
+    [Fact]
+    public async Task WorkThatDoesNotWaitForItsOwnTenant_WaitsOnlyForAPlaceOfTheReplica()
+    {
+        TenantWorkLimiter limiter = Limiter(perTenant: 1, perReplica: 1, queue: 1, waitsForOwnWork: false);
+        IDisposable busy = await EnterAsync(limiter, _busy);
+
+        Assert.Null(await limiter.EnterAsync(_busy, Long, Ct));
+        Task<IDisposable?> waiting = limiter.EnterAsync(_other, Long, Ct);
+        Assert.Null(await limiter.EnterAsync(_other, Long, Ct));
+        Assert.False(waiting.IsCompleted);
+
+        busy.Dispose();
+        using IDisposable? place = await waiting.WaitAsync(StepClock.Patience, Ct);
+        Assert.NotNull(place);
+    }
+
     [Fact]
     public async Task BackgroundWork_HasASmallerLimit_AndTakesNoPlaceInTheQueueOfTheRequests()
     {
@@ -176,8 +215,8 @@ public sealed class TenantWorkLimiterTests
         }
     }
 
-    private static TenantWorkLimiter Limiter(int perTenant, int perReplica, int background = 1, int queue = 10, TimeProvider? clock = null) =>
-        new(perTenant, perReplica, background, queue, clock ?? TimeProvider.System);
+    private static TenantWorkLimiter Limiter(int perTenant, int perReplica, int background = 1, int queue = 10, bool waitsForOwnWork = true, TimeProvider? clock = null) =>
+        new(perTenant, perReplica, background, queue, waitsForOwnWork, clock ?? TimeProvider.System);
 
     private static async Task<IDisposable> EnterAsync(TenantWorkLimiter limiter, Guid tenant)
     {

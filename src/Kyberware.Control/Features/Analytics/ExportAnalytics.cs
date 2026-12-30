@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Features.Shared;
+using Kyberware.Control.Identity;
 using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Ports;
 
@@ -22,8 +23,8 @@ namespace Kyberware.Control.Features.Analytics;
 /// </para>
 /// <para>
 /// The rows of the report are in memory, because a client that reads slowly must not hold a database connection. The file
-/// is not: the exporter writes it to the response in parts. A tenant can have one export at a time, and a replica two
-/// (<see cref="AnalyticsGate"/>).
+/// is not: the exporter writes it to the response in parts. A tenant can have one export at a time, and a replica some of them
+/// (<see cref="AnalyticsGate"/>). <see cref="ExportAnswer"/> ends an export whose client is too slow.
 /// </para>
 /// </remarks>
 public static class ExportAnalytics
@@ -60,6 +61,7 @@ public static class ExportAnalytics
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
     /// <param name="gate">Limits how many reports and exports run at the same time.</param>
+    /// <param name="credentials">Says if the credential of the request is still valid.</param>
     /// <param name="exporters">Every registered exporter.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -75,12 +77,14 @@ public static class ExportAnalytics
         HttpContext context,
         IClickAnalyticsStore store,
         AnalyticsGate gate,
+        LiveCredential credentials,
         IEnumerable<IAnalyticsExporter> exporters,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(gate);
+        ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(exporters);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
@@ -208,16 +212,14 @@ public static class ExportAnalytics
             context,
             place,
             MaxDuration,
+            credentials,
             timeProvider,
-            (stream, token) => WriteAsync(
-                exporter,
-                stream,
-                requested,
-                resolvedDimension,
-                points,
-                rows,
-                matchTypes,
-                token),
+            async (stream, check, token) =>
+            {
+                // The query took some time.
+                await check(token);
+                await WriteAsync(exporter, stream, requested, resolvedDimension, points, rows, matchTypes, token);
+            },
             exporter.ContentType,
             fileName);
     }

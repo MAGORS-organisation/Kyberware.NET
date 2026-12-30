@@ -1183,6 +1183,8 @@ kyberware stats export --format parquet -o clicks.parquet
   tells you when amounts are missing. JSON, YAML, and CSV then have `values_truncated` with the value `true` for this row.
 - **Exports at the same time:** the server makes one export of a workspace at a time. If another one runs, `stats export`
   waits up to 30 seconds and tries again two times.
+- **The download broke off:** the server ends a statistics export after 15 minutes. It also ends one over a connection that
+  is slower than 64 KiB per second. Use a faster connection or a smaller `--limit`, and run the command again.
 
 ### `watch`
 
@@ -1349,6 +1351,8 @@ kyberware export -o kyberware-export.zip
 - **`-o`** names a file or a directory. In a directory, the file gets the name that the server gives.
 - **Exports at the same time:** the server makes one file of a workspace at a time. If another one runs, the command waits
   up to 30 seconds and tries again two times.
+- **The download broke off:** the server ends an export after 30 minutes. It also ends one over a connection that is slower
+  than 64 KiB per second. Use a faster connection, and run the command again.
 - **Protection:** the file has installation IDs. Keep it in safe storage, and delete it when you do not need it anymore.
 
 ### `completion`

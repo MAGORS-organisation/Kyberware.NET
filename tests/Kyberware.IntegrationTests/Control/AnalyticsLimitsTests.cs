@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.Net;
@@ -270,32 +271,39 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     {
         KyberwareTestHost<KyberwareControlOptions> host = StartControl();
         using HttpClient client = host.CreateDirectClient();
-        ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-archive");
-        await SeedInstallationsAsync(key.TenantId, 5_000);
+        List<ControlCredentials> keys = [];
 
+        for (int i = 0; i < AnalyticsGate.ArchivesPerReplica; i++)
+        {
+            keys.Add(await KeyOfNewTenantAsync(host, $"limits-archive-{i}"));
+            await SeedInstallationsAsync(keys[i].TenantId, 5_000);
+        }
+
+        ControlCredentials key = keys[0];
+        ControlCredentials late = await KeyOfNewTenantAsync(host, "limits-archive-late");
         using HttpResponseMessage first = await key.OpenAsync(client, Archive, Ct);
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);
         await AssertRefusedAsync(await key.GetAsync(client, Archive, Ct), seconds: 30);
 
-        // The archives of other tenants need places too: a replica has four.
+        // The archives of other tenants need places too. When all are in use, the next tenant waits for one.
         List<HttpResponseMessage> others = [];
 
-        for (int i = 1; i < AnalyticsGate.ArchivesPerReplica; i++)
+        foreach (ControlCredentials other in keys.Skip(1))
         {
-            ControlCredentials other = await KeyOfNewTenantAsync(host, $"limits-archive-{i}");
-            await SeedInstallationsAsync(other.TenantId, 5_000);
             others.Add(await other.OpenAsync(client, Archive, Ct));
             Assert.Equal(HttpStatusCode.OK, others[^1].StatusCode);
         }
 
-        ControlCredentials late = await KeyOfNewTenantAsync(host, "limits-archive-late");
+        Task<HttpResponseMessage> waiting = late.OpenAsync(client, Archive, Ct);
         await AssertRefusedAsync(await late.GetAsync(client, Archive, Ct), seconds: 30);
+        Assert.False(waiting.IsCompleted);
 
         // The place is free when the client has the last byte, and also when it goes away.
         _ = await first.Content.ReadAsByteArrayAsync(Ct);
-        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, key, Archive));
+        using HttpResponseMessage answer = await waiting.WaitAsync(Patience, Ct);
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
         others.ForEach(response => response.Dispose());
-        await Eventually.TrueAsync(async () => await StatusAsync(client, late, Archive) == HttpStatusCode.OK, "a free place", Ct);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, key, Archive));
     }
 
     [RequiresDockerFact]
@@ -316,33 +324,31 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
             await AssertRefusedAsync(await keys[0].GetAsync(client, path, Ct), seconds: 30);
             using HttpResponseMessage second = await keys[1].OpenAsync(client, path, Ct);
             Assert.Equal(HttpStatusCode.OK, second.StatusCode);
-            await AssertRefusedAsync(await keys[2].GetAsync(client, path, Ct), seconds: 30);
+            Task<HttpResponseMessage> waiting = keys[2].GetAsync(client, path, Ct);
 
             // A report on the screen is not an export.
             Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, keys[0], Funnel));
+            Assert.False(waiting.IsCompleted);
             _ = await first.Content.ReadAsByteArrayAsync(Ct);
-            Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, keys[2], path));
+            using HttpResponseMessage third = await waiting.WaitAsync(Patience, Ct);
+            Assert.Equal(HttpStatusCode.OK, third.StatusCode);
             _ = await second.Content.ReadAsByteArrayAsync(Ct);
         }
     }
 
     /// <summary>The real server, because only its connection shows what a client gets that is too slow.</summary>
     [RequiresDockerTheory]
-    [InlineData(Archive, 60)]
+    [InlineData(Archive, 30)]
     [InlineData(Csv, 15)]
     [InlineData(Csv + "&format=parquet", 15)]
-    public async Task AnExportThatNobodyReads_Ends_AndItsPlaceIsFree(string path, int minutes)
+    public async Task AnExportThatTakesTooLong_Ends_AndItsPlaceIsFree(string path, int minutes)
     {
         AlarmClock clock = new(TimeSpan.FromMinutes(minutes));
         SlowStore store = new(rows: 100_000);
         store.Open();
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl(replaceServices: services => services
-            .AddSingleton<TimeProvider>(clock)
-            .AddSingleton<IClickAnalyticsStore>(store));
-        host.UseKestrel(0);
-        host.StartServer();
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(clock, store);
         using HttpClient client = new() { BaseAddress = host.ClientOptions.BaseAddress };
-        ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-slow");
+        ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-long");
         await SeedInstallationsAsync(key.TenantId, 40_000);
         using HttpResponseMessage slow = await key.OpenAsync(client, path, Ct);
         Assert.Equal(HttpStatusCode.OK, slow.StatusCode);
@@ -353,12 +359,182 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
         // The client does not take a part of the file for the complete one.
         _ = await Assert.ThrowsAnyAsync<HttpRequestException>(() => slow.Content.ReadAsByteArrayAsync(Ct).WaitAsync(Patience, Ct));
         await Eventually.TrueAsync(async () => await StatusAsync(client, key, path) == HttpStatusCode.OK, "a free place", Ct, Patience);
-        Assert.Equal(
-            0L,
-            await Sql.ScalarAsync<long>(
-                Database.DataSource,
-                "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'ClientWrite'",
-                cancellationToken: Ct));
+        Assert.Equal(0L, await QueriesThatWaitForAReaderAsync());
+    }
+
+    /// <summary>One second of the test is twenty seconds for the control plane.</summary>
+    [RequiresDockerTheory]
+    [InlineData(Archive, AnalyticsGate.ArchivesPerReplica)]
+    [InlineData(Csv, AnalyticsGate.ExportsPerReplica)]
+    [InlineData(Csv + "&format=parquet", AnalyticsGate.ExportsPerReplica)]
+    public async Task ClientsThatAreTooSlow_LoseTheirPlaces_AndOtherTenantsGetThem(string path, int places)
+    {
+        SlowStore store = new(rows: 100_000);
+        store.Open();
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(new FastClock(20), store);
+        using HttpClient client = new() { BaseAddress = host.ClientOptions.BaseAddress };
+        ControlCredentials late = await KeyOfNewTenantAsync(host, "limits-slow-late");
+        List<ControlCredentials> keys = [];
+        List<HttpResponseMessage> answers = [];
+
+        for (int i = 0; i < places; i++)
+        {
+            keys.Add(await KeyOfNewTenantAsync(host, $"limits-slow-{i}"));
+            await SeedInstallationsAsync(keys[i].TenantId, 20_000);
+        }
+
+        foreach (ControlCredentials key in keys)
+        {
+            answers.Add(await key.OpenAsync(client, path, Ct));
+            Assert.Equal(HttpStatusCode.OK, answers[^1].StatusCode);
+        }
+
+        // One client reads, but slowly. The others read nothing.
+        Task slow = ReadSlowlyAsync(answers[0], bytes: 4096, pause: TimeSpan.FromMilliseconds(50));
+        await Eventually.TrueAsync(async () => await StatusAsync(client, late, path) == HttpStatusCode.OK, "a place", Ct, Patience);
+        _ = await Assert.ThrowsAnyAsync<IOException>(() => slow.WaitAsync(Patience, Ct));
+
+        // A tenant can start its next export only when the one before has ended.
+        foreach (ControlCredentials key in keys)
+        {
+            await Eventually.TrueAsync(async () => await StatusAsync(client, key, path) == HttpStatusCode.OK, "the end of each export", Ct, Patience);
+        }
+
+        foreach (HttpResponseMessage answer in answers.Skip(1))
+        {
+            _ = await Assert.ThrowsAnyAsync<HttpRequestException>(() => answer.Content.ReadAsByteArrayAsync(Ct).WaitAsync(Patience, Ct));
+        }
+
+        await Eventually.TrueAsync(async () => await QueriesThatWaitForAReaderAsync() == 0, "the end of the queries", Ct);
+        answers.ForEach(answer => answer.Dispose());
+    }
+
+    /// <summary>The same clock as in the test before. The client needs minutes, but it is fast enough.</summary>
+    [RequiresDockerFact]
+    public async Task AClientThatIsFastEnough_GetsTheCompleteArchive()
+    {
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(new FastClock(20), new SlowStore());
+        using HttpClient client = new() { BaseAddress = host.ClientOptions.BaseAddress };
+        ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-steady");
+        await SeedInstallationsAsync(key.TenantId, 40_000);
+        long start = Stopwatch.GetTimestamp();
+
+        using HttpResponseMessage response = await key.OpenAsync(client, Archive, Ct);
+        using MemoryStream file = await ReadSlowlyAsync(response, bytes: 128 * 1024, pause: TimeSpan.FromMilliseconds(20));
+
+        Assert.True(Stopwatch.GetElapsedTime(start) > TimeSpan.FromSeconds(2), "The client was too fast for this test.");
+        using ZipArchive archive = new(file, ZipArchiveMode.Read);
+        Assert.NotNull(archive.GetEntry("manifest.json"));
+    }
+
+    [RequiresDockerFact]
+    public async Task AnArchive_Ends_BeforeTheNextTable_WhenItsKeyIsNotValidAnymore()
+    {
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl();
+        using HttpClient client = host.CreateDirectClient();
+        ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-revoked-table");
+        await SeedInstallationsAsync(key.TenantId, 5_000);
+        using HttpResponseMessage response = await key.OpenAsync(client, Archive, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await Eventually.TrueAsync(async () => await QueriesThatWaitForAReaderAsync() == 1, "the table of the installations", Ct, Patience);
+
+        await RevokeAsync(key);
+
+        _ = await Assert.ThrowsAnyAsync<HttpRequestException>(() => response.Content.ReadAsByteArrayAsync(Ct).WaitAsync(Patience, Ct));
+        await AssertThePlaceIsFreeAsync(host, client, key.TenantId, Archive);
+    }
+
+    /// <summary>The alarm is the regular check. The client reads nothing, so the export never comes to its next table.</summary>
+    [RequiresDockerTheory]
+    [InlineData(Archive)]
+    [InlineData(Csv)]
+    [InlineData(Csv + "&format=parquet")]
+    public async Task AnExport_Ends_WhileItWrites_WhenItsKeyIsNotValidAnymore(string path)
+    {
+        AlarmClock clock = new(ExportAnswer.CheckInterval);
+        SlowStore store = new(rows: 100_000);
+        store.Open();
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(clock, store);
+        using HttpClient client = new() { BaseAddress = host.ClientOptions.BaseAddress };
+        ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-revoked-write");
+        await SeedInstallationsAsync(key.TenantId, 40_000);
+        using HttpResponseMessage response = await key.OpenAsync(client, path, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        // A check of a valid key changes nothing.
+        clock.Ring();
+        await Task.Delay(500, Ct);
+        await AssertRefusedAsync(await key.GetAsync(client, path, Ct), seconds: 30);
+
+        await RevokeAsync(key);
+        clock.Ring();
+
+        await AssertThePlaceIsFreeAsync(host, client, key.TenantId, path);
+        _ = await Assert.ThrowsAnyAsync<HttpRequestException>(() => response.Content.ReadAsByteArrayAsync(Ct).WaitAsync(Patience, Ct));
+    }
+
+    [RequiresDockerFact]
+    public async Task AStatisticsExport_WritesNothing_WhenItsKeyIsNotValidAnymoreAfterTheQuery()
+    {
+        SlowStore store = new();
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(replaceServices: services => services.AddSingleton<IClickAnalyticsStore>(store));
+        using HttpClient client = host.CreateDirectClient();
+        ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-revoked-query");
+        Task<HttpResponseMessage> export = key.GetAsync(client, Csv, Ct);
+        await Eventually.TrueAsync(() => Task.FromResult(store.RunningOf(key.TenantId) == 1), "the query", Ct);
+
+        await RevokeAsync(key);
+        store.Open();
+
+        _ = await Assert.ThrowsAnyAsync<Exception>(() => export.WaitAsync(Patience, Ct));
+        await AssertThePlaceIsFreeAsync(host, client, key.TenantId, Csv);
+    }
+
+    /// <summary>The real server, because only its connection shows how fast a client reads.</summary>
+    private KyberwareTestHost<KyberwareControlOptions> StartOnKestrel(TimeProvider clock, IClickAnalyticsStore store)
+    {
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(replaceServices: services => services
+            .AddSingleton(clock)
+            .AddSingleton(store));
+        host.UseKestrel(0);
+        host.StartServer();
+
+        return host;
+    }
+
+    private static async Task<MemoryStream> ReadSlowlyAsync(HttpResponseMessage response, int bytes, TimeSpan pause)
+    {
+        await using Stream body = await response.Content.ReadAsStreamAsync(Ct);
+        MemoryStream file = new();
+        byte[] buffer = new byte[bytes];
+
+        while (await body.ReadAtLeastAsync(buffer, bytes, throwOnEndOfStream: false, Ct) is > 0 and int read)
+        {
+            file.Write(buffer, 0, read);
+            await Task.Delay(pause, Ct);
+        }
+
+        file.Position = 0;
+
+        return file;
+    }
+
+    private async Task<long> QueriesThatWaitForAReaderAsync() => await Sql.ScalarAsync<long>(
+        Database.DataSource,
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'ClientWrite'",
+        cancellationToken: Ct);
+
+    private async Task RevokeAsync(ControlCredentials key) =>
+        Assert.Equal(1, await Sql.ExecuteAsync(Database.DataSource, "UPDATE api_keys SET revoked_at = now() WHERE tenant_id = $1", [key.TenantId], Ct));
+
+    private async Task AssertThePlaceIsFreeAsync(
+        KyberwareTestHost<KyberwareControlOptions> host,
+        HttpClient client,
+        Guid tenantId,
+        string path)
+    {
+        ControlCredentials valid = await ControlCredentials.IssueApiKeyAsync(host, Database, tenantId, "owner", Ct);
+        await Eventually.TrueAsync(async () => await StatusAsync(client, valid, path) == HttpStatusCode.OK, "a free place", Ct, Patience);
     }
 
     private static async Task AssertRefusedAsync(HttpResponseMessage response, int seconds)
@@ -433,11 +609,31 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
             return base.CreateTimer(callback, state, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
 
-        /// <summary>Ends the last timer. A service of the host can have an older one with the same length.</summary>
+        /// <summary>Lets the time of the last timer end. A service of the host can have an older one with the same length.</summary>
         public void Ring()
         {
-            Assert.True(_alarms.TryPop(out Action? alarm));
+            Assert.True(_alarms.TryPeek(out Action? alarm));
             alarm();
+        }
+    }
+
+    /// <summary>A clock that runs faster than the real one. The time of day is the real one.</summary>
+    private sealed class FastClock(int factor) : TimeProvider
+    {
+        public override long TimestampFrequency => base.TimestampFrequency / factor;
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            new FastTimer(base.CreateTimer(callback, state, Shorten(dueTime), Shorten(period)), Shorten);
+
+        private TimeSpan Shorten(TimeSpan time) => time == Timeout.InfiniteTimeSpan ? time : time / factor;
+
+        private sealed class FastTimer(ITimer timer, Func<TimeSpan, TimeSpan> shorten) : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => timer.Change(shorten(dueTime), shorten(period));
+
+            public void Dispose() => timer.Dispose();
+
+            public ValueTask DisposeAsync() => timer.DisposeAsync();
         }
     }
 

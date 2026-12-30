@@ -80,7 +80,7 @@ A violation of an invariant is a vulnerability. *(Known current implementation g
 6. **ClickHouse:** ClickHouse is read-only. It never replaces a PostgreSQL write path.
 7. **Edge availability:** an analytics write never blocks a redirect.
 8. **Attribution integrity:** attribution refuses an install referrer with a changed click identifier, with a click of another tenant, or with a click that is older than `MaxReferrerAgeDays`. One click counts for one installation at most.
-9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only. It stores webhook secrets and the private halves of webhook signing keys only encrypted, with a key derived from `KYBERWARE_MASTER_SECRET`.
+9. **Credentials:** the database stores API keys and SDK keys as Argon2id hashes only. It stores webhook secrets and the private halves of webhook signing keys only encrypted, with a key derived from `KYBERWARE_MASTER_SECRET`. A statistics stream and an export end when their credential is not valid anymore.
 10. **Database rights:** in an installation with [database roles](README.md#database-roles) of their own, the edge node and the control plane have only the rights that they need. When an edge node reads from a replica, this includes the role in the connection string of the replica. The edge node cannot read keys, installations, or click events. In the tables of Kyberware, it writes only click events and claim codes. The control plane cannot change the schema, and it cannot change or delete an entry of the audit log. `docs/arch.md` §5 names the limits.
 
 ## 4. Secrets

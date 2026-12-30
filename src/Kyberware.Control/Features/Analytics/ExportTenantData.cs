@@ -53,8 +53,8 @@ namespace Kyberware.Control.Features.Analytics;
 /// </para>
 /// <para>
 /// Each file is the result of one query, so it has the rows of one instant. A database connection is thus in use until the
-/// client has the file. A tenant can have one archive at a time, a replica four (<see cref="AnalyticsGate"/>), and an archive
-/// ends after <see cref="MaxDuration"/>.
+/// client has the file. A tenant can have one archive at a time, and a replica some of them (<see cref="AnalyticsGate"/>).
+/// <see cref="ExportAnswer"/> ends an archive whose client is too slow, and one that takes longer than <see cref="MaxDuration"/>.
 /// </para>
 /// <para>
 /// A member that the API has too has the same name and the same value here, also when the database has a different one. Thus
@@ -73,7 +73,7 @@ public static class ExportTenantData
     public const string SchemaVersion = "2.0";
 
     /// <summary>The longest time for one archive.</summary>
-    internal static readonly TimeSpan MaxDuration = TimeSpan.FromHours(1);
+    internal static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(30);
 
     /// <summary>How much JSON waits for the archive.</summary>
     private const int BufferSize = 32 * 1024;
@@ -88,6 +88,7 @@ public static class ExportTenantData
     /// <param name="db">The control plane context.</param>
     /// <param name="contexts">Makes the context that reads the tables.</param>
     /// <param name="gate">Limits how many archives run at the same time.</param>
+    /// <param name="credentials">Says if the credential of the request is still valid.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the archive, 429 when there are too many, or 404 when the tenant no longer exists.</returns>
@@ -97,6 +98,7 @@ public static class ExportTenantData
         KyberwareDbContext db,
         RowByRowDbContextFactory contexts,
         AnalyticsGate gate,
+        LiveCredential credentials,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -104,6 +106,7 @@ public static class ExportTenantData
         ArgumentNullException.ThrowIfNull(db);
         ArgumentNullException.ThrowIfNull(contexts);
         ArgumentNullException.ThrowIfNull(gate);
+        ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         KyberwareCaller caller = context.RequireKyberwareCaller();
@@ -135,11 +138,12 @@ public static class ExportTenantData
             context,
             place,
             MaxDuration,
+            credentials,
             timeProvider,
-            async (stream, token) =>
+            async (stream, check, token) =>
             {
                 await using KyberwareDbContext rows = contexts.Create();
-                await WriteArchiveAsync(stream, rows, tenant, now, token);
+                await WriteArchiveAsync(stream, rows, tenant, now, check, token);
             },
             "application/zip",
             fileName);
@@ -151,6 +155,7 @@ public static class ExportTenantData
         KyberwareDbContext db,
         Tenant tenant,
         DateTimeOffset now,
+        Func<CancellationToken, Task> check,
         CancellationToken cancellationToken)
     {
         // Only the asynchronous members of the archive: Kestrel refuses a synchronous write to a response body.
@@ -165,6 +170,7 @@ public static class ExportTenantData
             "tenant.ndjson",
             OneAsync(tenant, cancellationToken),
             WriteTenant,
+            check,
             cancellationToken);
 
         counts["domains.ndjson"] = await WriteEntryAsync(
@@ -172,6 +178,7 @@ public static class ExportTenantData
             "domains.ndjson",
             db.Domains.AsNoTracking().OrderBy(d => d.CreatedAt).AsAsyncEnumerable(),
             WriteDomain,
+            check,
             cancellationToken);
 
         counts["apps.ndjson"] = await WriteEntryAsync(
@@ -188,6 +195,7 @@ public static class ExportTenantData
                         .ToList()))
                 .AsAsyncEnumerable(),
             WriteApp,
+            check,
             cancellationToken);
 
         counts["campaigns.ndjson"] = await WriteEntryAsync(
@@ -195,6 +203,7 @@ public static class ExportTenantData
             "campaigns.ndjson",
             db.Campaigns.AsNoTracking().OrderBy(c => c.CreatedAt).AsAsyncEnumerable(),
             WriteCampaign,
+            check,
             cancellationToken);
 
         counts["links.ndjson"] = await WriteEntryAsync(
@@ -202,6 +211,7 @@ public static class ExportTenantData
             "links.ndjson",
             db.Links.AsNoTracking().OrderBy(l => l.Id).AsAsyncEnumerable(),
             WriteLink,
+            check,
             cancellationToken);
 
         counts["webhooks.ndjson"] = await WriteEntryAsync(
@@ -209,6 +219,7 @@ public static class ExportTenantData
             "webhooks.ndjson",
             db.WebhookSubscriptions.AsNoTracking().OrderBy(w => w.CreatedAt).AsAsyncEnumerable(),
             WriteWebhook,
+            check,
             cancellationToken);
 
         counts["api_keys.ndjson"] = await WriteEntryAsync(
@@ -216,6 +227,7 @@ public static class ExportTenantData
             "api_keys.ndjson",
             db.ApiKeys.AsNoTracking().OrderBy(k => k.CreatedAt).AsAsyncEnumerable(),
             WriteApiKey,
+            check,
             cancellationToken);
 
         counts["installs.ndjson"] = await WriteEntryAsync(
@@ -223,6 +235,7 @@ public static class ExportTenantData
             "installs.ndjson",
             db.Installs.AsNoTracking().OrderBy(i => i.CreatedAt).AsAsyncEnumerable(),
             WriteInstall,
+            check,
             cancellationToken);
 
         counts["attributions.ndjson"] = await WriteEntryAsync(
@@ -230,6 +243,7 @@ public static class ExportTenantData
             "attributions.ndjson",
             db.Attributions.AsNoTracking().OrderBy(a => a.MatchedAt).AsAsyncEnumerable(),
             WriteAttribution,
+            check,
             cancellationToken);
 
         counts["abuse_reports.ndjson"] = await WriteEntryAsync(
@@ -237,6 +251,7 @@ public static class ExportTenantData
             "abuse_reports.ndjson",
             db.AbuseReports.AsNoTracking().OrderBy(r => r.CreatedAt).AsAsyncEnumerable(),
             WriteAbuseReport,
+            check,
             cancellationToken);
 
         counts["audit_log.ndjson"] = await WriteEntryAsync(
@@ -244,6 +259,7 @@ public static class ExportTenantData
             "audit_log.ndjson",
             db.AuditLog.AsNoTracking().OrderBy(e => e.OccurredAt).AsAsyncEnumerable(),
             WriteAuditEntry,
+            check,
             cancellationToken);
 
         await WriteManifestAsync(archive, tenant, now, counts, cancellationToken);
@@ -319,6 +335,7 @@ public static class ExportTenantData
     /// <param name="name">Entry name.</param>
     /// <param name="rows">The rows, read lazily.</param>
     /// <param name="write">Writes one row's members.</param>
+    /// <param name="check">Checks the credential before the first row.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>How many rows were written.</returns>
     /// <remarks>
@@ -331,8 +348,10 @@ public static class ExportTenantData
         string name,
         IAsyncEnumerable<T> rows,
         Action<Utf8JsonWriter, T> write,
+        Func<CancellationToken, Task> check,
         CancellationToken cancellationToken)
     {
+        await check(cancellationToken);
         ZipArchiveEntry entry = archive.CreateEntry(name, CompressionLevel.Optimal);
 
         await using Stream stream = await entry.OpenAsync(cancellationToken);

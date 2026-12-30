@@ -3,6 +3,7 @@ using System.Net.ServerSentEvents;
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Features.Analytics;
 using Kyberware.Domain.Analytics;
+using Kyberware.Persistence;
 
 using Microsoft.Extensions.Options;
 
@@ -25,16 +26,66 @@ public sealed class AnalyticsGateTests
     {
         await using NpgsqlAnalyticsConnectionFactory pool = new("Host=db.test;Username=kyberware" + setting, new FixedOptions());
 
-        AnalyticsGate gate = new(TimeProvider.System, pool);
+        AnalyticsGate gate = new(TimeProvider.System, Persistence(), pool);
 
         Assert.Equal(connections, pool.MaxConnections);
         Assert.Equal(reports, gate.ReportsAtOnce);
         Assert.True(pool.MaxConnections - gate.ReportsAtOnce >= AnalyticsGate.ConnectionsOfTheJobs);
     }
 
+    /// <summary>Npgsql refuses a pool whose maximum is below its minimum.</summary>
+    [Fact]
+    public async Task ThePool_IsNeverSmallerThanItsMinimum()
+    {
+        await using NpgsqlAnalyticsConnectionFactory pool = new("Host=127.0.0.1;Port=1;Username=kyberware;Minimum Pool Size=20", new FixedOptions());
+
+        Assert.Equal(20, pool.MaxConnections);
+        _ = await Assert.ThrowsAsync<Npgsql.NpgsqlException>(() => pool.OpenAsync(Ct));
+    }
+
     [Fact]
     public void WithoutAPool_TheReportsHaveTheirOwnLimit() =>
-        Assert.Equal(AnalyticsGate.ReportsPerReplica, new AnalyticsGate(TimeProvider.System).ReportsAtOnce);
+        Assert.Equal(AnalyticsGate.ReportsPerReplica, new AnalyticsGate(TimeProvider.System, Persistence()).ReportsAtOnce);
+
+    [Theory]
+    [InlineData(32, 8)]
+    [InlineData(100, 8)]
+    [InlineData(16, 4)]
+    [InlineData(1, 1)]
+    public void TheArchives_LeaveMostConnectionsForTheOtherRoutes(int connections, int archives) =>
+        Assert.Equal(archives, new AnalyticsGate(TimeProvider.System, Persistence(connections)).ArchivesAtOnce);
+
+    [Fact]
+    public async Task AnExport_WaitsThirtySecondsForAPlaceOfTheReplica_AndNotForItsOwnTenant()
+    {
+        foreach (bool isArchive in new[] { false, true })
+        {
+            StepClock clock = new();
+            AnalyticsGate gate = new(clock, Persistence());
+            Func<Guid, CancellationToken, Task<IDisposable?>> enter = isArchive ? gate.EnterArchiveAsync : gate.EnterExportAsync;
+            Guid[] tenants = [.. Enumerable.Range(0, isArchive ? AnalyticsGate.ArchivesPerReplica : AnalyticsGate.ExportsPerReplica).Select(_ => Guid.NewGuid())];
+            List<IDisposable?> places = [];
+
+            foreach (Guid tenant in tenants)
+            {
+                places.Add(await enter(tenant, Ct));
+            }
+
+            Assert.DoesNotContain(null, places);
+            Assert.Null(await enter(tenants[0], Ct));
+
+            Task<IDisposable?> late = enter(Guid.NewGuid(), Ct);
+            Assert.False(late.IsCompleted);
+            int[] waits = await clock.EndWaitsAsync(1);
+            Assert.Equal([30], waits);
+            Assert.Null(await late.WaitAsync(StepClock.Patience, Ct));
+
+            Task<IDisposable?> next = enter(Guid.NewGuid(), Ct);
+            places[0]!.Dispose();
+            using IDisposable? place = await next.WaitAsync(StepClock.Patience, Ct);
+            Assert.NotNull(place);
+        }
+    }
 
     [Fact]
     public async Task TheInterval_StartsAtTheEndOfAPoll()
@@ -101,6 +152,9 @@ public sealed class AnalyticsGateTests
         From = DateTimeOffset.UnixEpoch,
         To = DateTimeOffset.UnixEpoch.AddDays(1),
     };
+
+    private static IOptions<KyberwarePersistenceOptions> Persistence(int connections = 32) =>
+        Options.Create(new KyberwarePersistenceOptions { MaxPoolSize = connections });
 
     private sealed class Lease : IDisposable
     {

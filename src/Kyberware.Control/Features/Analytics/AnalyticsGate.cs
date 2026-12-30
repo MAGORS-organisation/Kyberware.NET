@@ -1,7 +1,9 @@
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Infrastructure;
+using Kyberware.Persistence;
 
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Options;
 
 namespace Kyberware.Control.Features.Analytics;
 
@@ -38,8 +40,8 @@ public sealed class AnalyticsGate
     /// <summary>The most archives of one tenant at the same time.</summary>
     public const int ArchivesPerTenant = 1;
 
-    /// <summary>The most archives of one replica at the same time.</summary>
-    public const int ArchivesPerReplica = 4;
+    /// <summary>The most archives of one replica at the same time, if its pool has enough connections.</summary>
+    public const int ArchivesPerReplica = 8;
 
     /// <summary>The connections that stay free for the rollup and the retention. Each of them uses one.</summary>
     internal const int ConnectionsOfTheJobs = NpgsqlAnalyticsConnectionFactory.SmallestPoolSize - 1;
@@ -53,27 +55,43 @@ public sealed class AnalyticsGate
     /// <summary>The longest wait of a request for a report.</summary>
     internal static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
 
+    /// <summary>The longest wait of a request for an export, when other tenants use all places of the replica.</summary>
+    internal static readonly TimeSpan ExportPatience = TimeSpan.FromSeconds(30);
+
+    /// <summary>The archives use at most one part in this number of the connections of all other routes.</summary>
+    private const int PartOfTheConnections = 4;
+
     private readonly TenantWorkLimiter _reports;
     private readonly TenantWorkLimiter _exports;
     private readonly TenantWorkLimiter _archives;
 
     /// <summary>Creates the gate.</summary>
     /// <param name="timeProvider">Clock that measures the waits.</param>
+    /// <param name="persistence">The pool of all other routes. An archive holds one of its connections until its end.</param>
     /// <param name="connections">The pool of the reports. ClickHouse has none.</param>
-    public AnalyticsGate(TimeProvider timeProvider, IAnalyticsConnectionFactory? connections = null)
+    public AnalyticsGate(
+        TimeProvider timeProvider,
+        IOptions<KyberwarePersistenceOptions> persistence,
+        IAnalyticsConnectionFactory? connections = null)
     {
         ArgumentNullException.ThrowIfNull(timeProvider);
+        ArgumentNullException.ThrowIfNull(persistence);
 
         ReportsAtOnce = connections is null
             ? ReportsPerReplica
             : Math.Clamp(connections.MaxConnections - ConnectionsOfTheJobs, 1, ReportsPerReplica);
-        _reports = new TenantWorkLimiter(ReportsPerTenant, ReportsAtOnce, PollsPerTenant, WaitingReportsPerTenant, timeProvider);
-        _exports = new TenantWorkLimiter(ExportsPerTenant, ExportsPerReplica, 0, 0, timeProvider);
-        _archives = new TenantWorkLimiter(ArchivesPerTenant, ArchivesPerReplica, 0, 0, timeProvider);
+        ArchivesAtOnce = Math.Clamp(persistence.Value.MaxPoolSize / PartOfTheConnections, 1, ArchivesPerReplica);
+        _reports = new TenantWorkLimiter(
+            ReportsPerTenant, ReportsAtOnce, PollsPerTenant, WaitingReportsPerTenant, waitsForOwnWork: true, timeProvider);
+        _exports = new TenantWorkLimiter(ExportsPerTenant, ExportsPerReplica, 0, 1, waitsForOwnWork: false, timeProvider);
+        _archives = new TenantWorkLimiter(ArchivesPerTenant, ArchivesAtOnce, 0, 1, waitsForOwnWork: false, timeProvider);
     }
 
     /// <summary>The most queries of reports of this replica at the same time.</summary>
     internal int ReportsAtOnce { get; }
+
+    /// <summary>The most archives of this replica at the same time.</summary>
+    internal int ArchivesAtOnce { get; }
 
     /// <summary>Takes a place for the queries of one report, and waits some seconds for it.</summary>
     /// <param name="tenantId">The tenant.</param>
@@ -89,19 +107,22 @@ public sealed class AnalyticsGate
     internal Task<IDisposable> EnterPollAsync(Guid tenantId, CancellationToken cancellationToken) =>
         _reports.EnterInBackgroundAsync(tenantId, cancellationToken);
 
-    /// <summary>Takes the place for an analytics export, from its query until the end of the answer.</summary>
+    /// <summary>
+    /// Takes the place for an analytics export, from its query until the end of the answer. It waits some seconds for a place of
+    /// the replica, and not for another export of the tenant.
+    /// </summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The place, or <see langword="null"/> when the answer is <see cref="TooManyExports"/>.</returns>
     internal Task<IDisposable?> EnterExportAsync(Guid tenantId, CancellationToken cancellationToken) =>
-        _exports.EnterAsync(tenantId, TimeSpan.Zero, cancellationToken);
+        _exports.EnterAsync(tenantId, ExportPatience, cancellationToken);
 
-    /// <summary>Takes the place for the archive of a tenant, until the end of the answer.</summary>
+    /// <summary>Takes the place for the archive of a tenant, until the end of the answer. It waits as an analytics export does.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The place, or <see langword="null"/> when the answer is <see cref="TooManyExports"/>.</returns>
     internal Task<IDisposable?> EnterArchiveAsync(Guid tenantId, CancellationToken cancellationToken) =>
-        _archives.EnterAsync(tenantId, TimeSpan.Zero, cancellationToken);
+        _archives.EnterAsync(tenantId, ExportPatience, cancellationToken);
 
     /// <summary>The answer to a request for a report that got no place.</summary>
     /// <returns>A problem document with the status 429.</returns>
@@ -113,6 +134,6 @@ public sealed class AnalyticsGate
     /// <returns>A problem document with the status 429.</returns>
     internal static IResult TooManyExports() => KyberwareProblem.RateLimited(
         RetryExportAfterSeconds,
-        "Another export of the tenant is not complete, or too many exports of other tenants run at the same time. "
+        "Another export of the tenant is not complete, or other tenants use all places for exports. "
         + "The Retry-After header says when to try again.");
 }

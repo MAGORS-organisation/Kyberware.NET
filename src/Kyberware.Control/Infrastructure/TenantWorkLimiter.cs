@@ -3,8 +3,9 @@ namespace Kyberware.Control.Infrastructure;
 /// <summary>Limits how much work of one kind runs at the same time, for each tenant and for this replica.</summary>
 /// <remarks>
 /// <para>
-/// Work that finds no free place waits in one queue for all tenants. A free place goes to the first one in the queue whose
-/// tenant has not reached its own limit, so a busy tenant cannot stop the others. Work in the queue holds nothing that others need.
+/// Work that finds no free place waits in a queue. A free place goes to the tenant with the least work that runs, and to the
+/// first work of this tenant in the queue. Thus some busy tenants cannot stop the others. Work in the queue holds nothing that
+/// others need.
 /// </para>
 /// <para>
 /// Background work, for example a poll of a stream, has a smaller limit of its own inside the limit of the tenant.
@@ -14,12 +15,15 @@ namespace Kyberware.Control.Infrastructure;
 /// <param name="perReplica">The most work of all tenants at the same time.</param>
 /// <param name="backgroundPerTenant">The most background work of one tenant at the same time.</param>
 /// <param name="queuePerTenant">How much work of one tenant can wait. Background work does not count.</param>
+/// <param name="waitsForOwnWork">Whether work can wait for other work of its own tenant. If not, it waits only while all places of
+/// the replica are in use, and it gets no place at once when its tenant has reached its limit.</param>
 /// <param name="timeProvider">Clock that measures the wait.</param>
 internal sealed class TenantWorkLimiter(
     int perTenant,
     int perReplica,
     int backgroundPerTenant,
     int queuePerTenant,
+    bool waitsForOwnWork,
     TimeProvider timeProvider)
 {
     private readonly Lock _gate = new();
@@ -63,7 +67,10 @@ internal sealed class TenantWorkLimiter(
                 return new WorkPlace(this, waiter);
             }
 
-            if (!isBackground && (patience == TimeSpan.Zero || load.WaitingInForeground >= queuePerTenant))
+            if (!isBackground
+                && (patience == TimeSpan.Zero
+                    || load.WaitingInForeground >= queuePerTenant
+                    || (!waitsForOwnWork && load.Active >= perTenant)))
             {
                 ForgetWhenIdle(tenantId, load);
                 return null;
@@ -148,26 +155,36 @@ internal sealed class TenantWorkLimiter(
             load.Active--;
             load.Background -= waiter.IsBackground ? 1 : 0;
 
-            LinkedListNode<Waiter>? node = _queue.First;
-
-            while (node is not null && _active < perReplica)
+            while (Next() is { } next)
             {
-                LinkedListNode<Waiter>? next = node.Next;
-                Load waiting = _tenants[node.Value.TenantId];
-
-                if (HasPlace(waiting, node.Value.IsBackground))
-                {
-                    _queue.Remove(node);
-                    Start(waiting, node.Value);
-                    Leave(node.Value);
-                    node.Value.Started.SetResult();
-                }
-
-                node = next;
+                _queue.Remove(next);
+                Start(_tenants[next.Value.TenantId], next.Value);
+                Leave(next.Value);
+                next.Value.Started.SetResult();
             }
 
             ForgetWhenIdle(waiter.TenantId, load);
         }
+    }
+
+    /// <summary>The work that gets the next free place, or <see langword="null"/> when nobody in the queue can use one.</summary>
+    private LinkedListNode<Waiter>? Next()
+    {
+        LinkedListNode<Waiter>? next = null;
+        int least = int.MaxValue;
+
+        for (LinkedListNode<Waiter>? node = _queue.First; node is not null && least > 0; node = node.Next)
+        {
+            Load load = _tenants[node.Value.TenantId];
+
+            if (load.Active < least && HasPlace(load, node.Value.IsBackground))
+            {
+                next = node;
+                least = load.Active;
+            }
+        }
+
+        return next;
     }
 
     private void ForgetWhenIdle(Guid tenantId, Load load)

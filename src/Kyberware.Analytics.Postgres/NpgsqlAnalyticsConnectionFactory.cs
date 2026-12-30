@@ -45,7 +45,7 @@ public sealed class NpgsqlAnalyticsConnectionFactory : IAnalyticsConnectionFacto
         // ContainsKey is true for each key that Npgsql knows, also when the text does not have it.
         if (!connectionBuilder.ShouldSerialize("Maximum Pool Size"))
         {
-            connectionBuilder.MaxPoolSize = DefaultMaxPoolSize;
+            connectionBuilder.MaxPoolSize = Math.Max(DefaultMaxPoolSize, connectionBuilder.MinPoolSize);
         }
 
         connectionBuilder.MaxPoolSize = Math.Max(connectionBuilder.MaxPoolSize, SmallestPoolSize);

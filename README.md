@@ -782,7 +782,7 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 | Statistics reports at the same time, for each tenant | 4. At most 2 of them are counts of its streams. | None |
 | Statistics reports at the same time, for each replica | 12 | None |
 | Statistics exports at the same time | 1 for each tenant, and 2 for each replica | None |
-| Exports of a tenant (`GET /api/v1/exports/tenant`) at the same time | 1 for each tenant, and 4 for each replica | None |
+| Exports of a tenant (`GET /api/v1/exports/tenant`) at the same time | 1 for each tenant, and 8 for each replica | None |
 | Checks of an API key or an SDK key, for each network and key | 10 at once, and then 10 per minute | `Kyberware:RateLimits:AuthAttemptBurst`, `Kyberware:RateLimits:AuthAttemptsPerMinute` |
 | Checks of all keys together, for each network | 60 at once, and then 60 per minute | 6 times the two values above |
 | Abuse reports, for each address | 5 per hour | `Kyberware:Abuse:ReportsPerHourPerIp` |
@@ -803,7 +803,11 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 - **Slugs that do not exist, on the edge nodes:** Above the limit, the network gets HTTP `429` one time. Then it gets HTTP `404` for each short link for 15 minutes, also for a short link that exists.
 - **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
 - **Reports at the same time:** A request above the limit waits up to 10 seconds. At most 16 requests of a tenant can wait. Each other request gets HTTP `429`, and `Retry-After` says when the client can send it again. A stream waits for each count as long as necessary, and it does not end. If `Maximum Pool Size` in `ConnectionStrings:Postgres` is less than 14, a replica permits two reports fewer than this number, but at least one. Thus the background jobs always find a database connection.
-- **Exports at the same time:** An export keeps its place until the client has the complete file. The next export does not wait, but gets HTTP `429` with `Retry-After`. The control plane closes the connection when a statistics export takes longer than 15 minutes, or an export of a tenant longer than one hour. The client then gets an error and not a complete file. Start the export again with a faster connection.
+- **Exports at the same time:** An export keeps its place until the client has the complete file. The next export of the same tenant gets HTTP `429` at once. When other tenants use all places of the replica, a request waits up to 30 seconds. Then it also gets HTTP `429`. `Retry-After` says when the client can send it again. If `Kyberware:Persistence:MaxPoolSize` is less than 32, a replica permits one export of a tenant for each 4 connections, but at least one.
+- **End of an export:** The control plane closes the connection in the cases below. The client then gets an error and not a complete file. Correct the cause, and start the export again.
+  - The client is too slow. After the first 30 seconds, it must take at least 64 KiB per second on average. The time of the database queries does not count.
+  - A statistics export takes longer than 15 minutes, or an export of a tenant takes longer than 30 minutes.
+  - The key is revoked or expired, the token of a person is expired, or the tenant is not active. The control plane checks this at least every 30 seconds.
 - **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
   - Each call of `/v1/resolve-link` gets HTTP `429`.
   - `/v1/events` stores each `link_open` as usual, but makes no `direct_open` attribution from it. The statistics count a direct open only by its attribution, so they do not have these opens.
