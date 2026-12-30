@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
 using System.Diagnostics.Metrics;
 using System.Globalization;
@@ -104,6 +105,41 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal(
             0L,
             await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM abuse_reports WHERE tenant_id = $1", [fixture.TenantId], Ct));
+    }
+
+    /// <summary>
+    /// The identifier has a time inside. It and <c>created_at</c> come from one reading of the clock for each slug, and no answer
+    /// leaves before the minimum time. Each reading of this clock gives a later time.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("reported", 1)]
+    [InlineData("switched-off", 1)]
+    [InlineData("nothinghere", 0)]
+    public async Task TheAnswer_DoesNotTellWhetherTheLinkExists(string slug, long stored)
+    {
+        EagerClock clock = new();
+        Fixture fixture = await SeedAsync("abuse-same-answer", clock: clock);
+        _ = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "reported", "https://example.com/", cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(
+            Database, fixture.TenantId, fixture.DomainId, "switched-off", "https://example.com/", isActive: false, cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        clock.Waits.Clear();
+
+        using HttpResponseMessage response = await ReportAsync(
+            client, $$"""{"url": "https://{{fixture.DomainHost}}/{{slug}}", "reason": "spam"}""");
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Guid id = document.RootElement.GetProperty("id").GetGuid();
+        DateTimeOffset createdAt = document.RootElement.GetProperty("created_at").GetDateTimeOffset();
+        Assert.Equal(createdAt.ToUnixTimeMilliseconds(), Convert.ToInt64(id.ToString("N")[..12], 16));
+        Assert.Contains(clock.Waits, static wait => wait > TimeSpan.Zero && wait <= SubmitAbuseReport.TimeOfAnAnswer);
+
+        Assert.Equal(
+            stored,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM abuse_reports WHERE id = $1 AND created_at = $2", [id, createdAt.UtcDateTime], Ct));
+        Assert.Equal(stored, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM abuse_reports", cancellationToken: Ct));
     }
 
     [RequiresDockerTheory]
@@ -458,7 +494,7 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
             Ct);
     }
 
-    private async Task<Fixture> SeedAsync(string name, bool asOperator = false)
+    private async Task<Fixture> SeedAsync(string name, bool asOperator = false, TimeProvider? clock = null)
     {
         string host = TestSeed.UniqueHost(name);
         Guid tenantId = await TestSeed.TenantAsync(Database, name, cancellationToken: Ct);
@@ -473,9 +509,27 @@ public sealed class AbuseHttpTests(KyberwareInfrastructureFixture infrastructure
             {
                 settings["Kyberware:Control:InstanceTenantId"] = tenantId.ToString();
             }
-        });
+        },
+        replaceServices: services => services.AddSingleton(clock ?? TimeProvider.System));
         ControlCredentials key = await ControlCredentials.IssueApiKeyAsync(controlHost, Database, tenantId, "owner", Ct);
         return new Fixture(controlHost, key, tenantId, domainId, host);
+    }
+
+    /// <summary>A clock that never gives the same time again, and on which a short wait ends immediately.</summary>
+    private sealed class EagerClock : TimeProvider
+    {
+        private int _readings;
+
+        internal ConcurrentQueue<TimeSpan> Waits { get; } = new();
+
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow().AddMilliseconds(5 * Interlocked.Increment(ref _readings));
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Waits.Enqueue(dueTime);
+
+            return base.CreateTimer(callback, state, dueTime <= SubmitAbuseReport.TimeOfAnAnswer ? TimeSpan.Zero : dueTime, period);
+        }
     }
 
     private sealed record Fixture(
