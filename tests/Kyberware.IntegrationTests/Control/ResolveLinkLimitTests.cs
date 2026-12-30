@@ -223,27 +223,30 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
 
     /// <summary>
     /// A private address is a proxy whose headers the control plane does not trust, or a relay. It says nothing about the client,
-    /// so all these clients of a tenant are one network, and a client with a public address has another budget.
+    /// so all these clients of a tenant share 20 times the budget of one network. A client with a public address has its own.
     /// </summary>
     [RequiresDockerFact]
-    public async Task ThePrivateAddresses_ShareTheLimitsOfOneNetwork()
+    public async Task ThePrivateAddresses_ShareTwentyTimesTheBudgetOfOneNetwork()
     {
-        // 30 / 30 = 1 unknown slug.
+        // 30 / 30 = 1 unknown slug for one network.
         (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 30);
 
-        await FromAsync("172.28.0.5", [HttpStatusCode.OK, HttpStatusCode.TooManyRequests]);
-        await FromAsync("10.7.7.7", [HttpStatusCode.TooManyRequests, HttpStatusCode.TooManyRequests]);
-        Assert.Equal((100, 0), await SendOpensAsync(client, key, "install", Guesses(host, campaignAt: 0)));
+        Assert.Equal(10, await CountAnswersAsync("172.28.0.5", 10));
+        Assert.Equal(10, await CountAnswersAsync("10.7.7.7", 12));
+        Assert.Equal(0, await CountAnswersAsync("::ffff:192.168.1.10", 1));
+        Assert.Equal((1, 0), await SendOpensAsync(client, key, "install", $"https://{host}/campaign"));
         Assert.False(await IsMatchedAsync(client, key, "install"));
 
         // The addresses for documentation, for example 203.0.113.7, are not public.
-        await FromAsync("8.8.8.8", [HttpStatusCode.OK, HttpStatusCode.TooManyRequests]);
+        Assert.Equal(1, await CountAnswersAsync("8.8.8.8", 2));
 
-        async Task FromAsync(string address, HttpStatusCode[] expected)
+        async Task<int> CountAnswersAsync(string address, int slugs)
         {
             _ = client.DefaultRequestHeaders.Remove(AddressOfTheRequest.Header);
             client.DefaultRequestHeaders.Add(AddressOfTheRequest.Header, address);
-            Assert.Equal(expected, await AskAsync(client, key, 2, i => ($"https://{host}/guess-{i}", $"install-{address}-{i}")));
+
+            return (await AskAsync(client, key, slugs, i => ($"https://{host}/{Guid.NewGuid():N}", $"install-{address.Replace(':', '-')}-{i}")))
+                .Count(HttpStatusCode.OK);
         }
     }
 

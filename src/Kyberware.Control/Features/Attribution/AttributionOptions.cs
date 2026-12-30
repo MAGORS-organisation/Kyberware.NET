@@ -266,7 +266,9 @@ public sealed class AttributionRateLimitOptions
     /// client can test slugs. So for each <see cref="LinkResolvesPerUnknownSlug"/> calls of the limit, a network can name one
     /// unknown slug: 20 slugs per minute, as at the edge node. The same slug counts once. After these, the network gets no
     /// answer until the minute is over. The <c>link_open</c> events of <c>/v1/events</c> and the URLs of
-    /// <c>/v1/login-hints</c> count for the same budget. With <c>0</c>, there is no budget either, and each person who has an SDK key can test any number of slugs.
+    /// <c>/v1/login-hints</c> count for the same budget. With <c>0</c>, there is no budget either, and each person who has an
+    /// SDK key can test any number of slugs. All callers of a tenant without a public address share 20 times each network limit
+    /// and 20 times this budget (<see cref="AttributionRateLimiters.NetworksWithoutAPublicAddress"/>).
     /// </remarks>
     [Range(0, 1_000_000)]
     public int LinkResolvePerNetworkPerMinute { get; set; } = 600;

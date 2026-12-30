@@ -169,6 +169,55 @@ public sealed class SdkNetworkRateLimitTests
         Assert.Equal("11111111111111111111111111111111|" + network, limiters.KeyOf(Tenant, address is null ? null : IPAddress.Parse(address)));
     }
 
+    /// <summary>
+    /// The address does not tell these clients apart, so their key holds all users of an app. With the limits of one network, one of
+    /// them could close the routes for all others with some requests.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheCallersWithoutAPublicAddress_ShareTwentyTimesTheLimitsOfOneNetwork(bool withValkey)
+    {
+        // For one network: 3 calls of resolve, 60 calls of resolve-link, 2 unknown slugs, and 250 events.
+        using var limiters = Limiters(
+            new AttributionRateLimitOptions { ResolvePerNetworkPerMinute = 3, LinkResolvePerNetworkPerMinute = 60, EventsPerNetworkPerMinute = 250 },
+            withValkey);
+
+        Assert.Equal((3, 60, 2, 2), await CountAsync("8.8.8.8"));
+        Assert.Equal((60, 1200, 40, 50), await CountAsync("172.28.0.1", "10.0.0.1", "192.168.1.10", "fd00::5"));
+
+        async Task<(int Resolves, int LinkResolves, int Slugs, int Batches)> CountAsync(params string[] addresses)
+        {
+            string[] keys = [.. addresses.Select(address => limiters.KeyOf(Tenant, IPAddress.Parse(address)))];
+
+            return (
+                await AnswersAsync(async (key, _) => IsAcquired(await limiters.AcquireResolveFromNetworkAsync(key, Ct))),
+                await AnswersAsync(async (key, _) => IsAcquired(await limiters.AcquireLinkResolveFromNetworkAsync(key, Ct))),
+                await AnswersAsync((key, i) => limiters.MayTellAsync(key, Link($"guess-{i}"), found: null, Tenant, Ct).AsTask()),
+                await AnswersAsync(async (key, _) => IsAcquired(await limiters.AcquireEventsFromNetworkAsync(key, 100, Ct))));
+
+            async Task<int> AnswersAsync(Func<string, int, Task<bool>> ask)
+            {
+                int count = 0;
+
+                while (count < 2_000 && await ask(keys[count % keys.Length], count))
+                {
+                    count++;
+                }
+
+                return count;
+            }
+        }
+
+        static bool IsAcquired(RateLimitLease lease)
+        {
+            using (lease)
+            {
+                return lease.IsAcquired;
+            }
+        }
+    }
+
     /// <summary>The operator must hear that all clients share one limit, but not with each request.</summary>
     [Fact]
     public void AnAddressThatIsNotPublic_CausesOneWarning()
@@ -186,7 +235,7 @@ public sealed class SdkNetworkRateLimitTests
         (LogLevel level, string text) = Assert.Single(log.Lines);
         Assert.Equal(LogLevel.Warning, level);
         Assert.All(
-            ["X-Forwarded-For", "Kyberware:Control:Network", "UseForwardedHeaders", "KnownNetworks", "KnownProxies", "ForwardLimit"],
+            ["20 times", "X-Forwarded-For", "Kyberware:Control:Network", "UseForwardedHeaders", "KnownNetworks", "KnownProxies", "ForwardLimit"],
             setting => Assert.Contains(setting, text, StringComparison.Ordinal));
         Assert.DoesNotContain("172.28", text, StringComparison.Ordinal);
     }

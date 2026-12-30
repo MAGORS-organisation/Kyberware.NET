@@ -319,7 +319,7 @@ public sealed class LoginHintTests : IDisposable
         Assert.Equal([404, 404, 404], await NameAsync("ended", "ended", "guess-1"));
         Assert.Equal(accepted, await NameAsync("campaign", "campaign"));
         Assert.Equal([404, 429, 429, 429], await NameAsync("guess-2", "guess-3", "ended", "campaign"));
-        Assert.True(await limiters.IsSlugGuessingBlockedAsync(limiters.KeyOf(TenantA, IPAddress.Parse("203.0.113.50")), CancellationToken.None));
+        Assert.True(await limiters.IsSlugGuessingBlockedAsync(limiters.KeyOf(TenantA, IPAddress.Parse("8.8.8.8")), CancellationToken.None));
         Assert.Equal(4, _hints.Recorded.Count);
 
         // A host of somebody else has the same answer for each slug, and a click identifier names no slug.
@@ -365,7 +365,7 @@ public sealed class LoginHintTests : IDisposable
             slug: "campaign");
         using var limiters = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 30 }));
         _store.DuringLookUp = async () => Assert.True(await limiters.MayTellAsync(
-            limiters.KeyOf(TenantA, IPAddress.Parse("203.0.113.50")), new("go.example.sk", "guess"), found: null, TenantA, CancellationToken.None));
+            limiters.KeyOf(TenantA, IPAddress.Parse("8.8.8.8")), new("go.example.sk", "guess"), found: null, TenantA, CancellationToken.None));
 
         (int statusCode, _) = await InvokeRecordLoginHintAsync(
             new LoginHintRequestDto
@@ -714,7 +714,7 @@ public sealed class LoginHintTests : IDisposable
                 ],
                 authenticationType: "kyberware-key")),
         };
-        context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.50");
+        context.Connection.RemoteIpAddress = IPAddress.Parse("8.8.8.8");
         context.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(payload));
         context.Request.ContentType = "application/json";
         context.Response.Body = new MemoryStream();

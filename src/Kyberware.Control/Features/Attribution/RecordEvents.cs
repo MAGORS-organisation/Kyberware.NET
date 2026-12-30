@@ -54,9 +54,9 @@ public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool
 /// </para>
 /// <para>
 /// <c>/v1/resolve</c> can tell the client the match that a <c>link_open</c> made, so an open is also a question whether a
-/// slug exists. For a caller network that has limits, each slug that does not exist is charged to the same budget as on
-/// <c>/v1/resolve-link</c>. When it is spent, an open makes no match until the minute is over. The batch is not refused: an
-/// SDK would send it again and again, and the later events would wait behind it.
+/// slug exists. Each unknown slug is charged to the same budget of the caller network as on <c>/v1/resolve-link</c>. When it
+/// is spent, an open makes no match until the minute is over. The batch is not refused: an SDK would send it again and again,
+/// and the later events would wait behind it.
 /// </para>
 /// <para>
 /// The event of such an open keeps its link, because no answer to an SDK tells it. But the reports count a direct open only by

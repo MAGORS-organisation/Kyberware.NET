@@ -92,8 +92,8 @@ public static class AttributionEndpointExtensions
                 + "`expires_in` is not zero. In the consent mode `off`, the control plane reads and stores nothing.\n\n"
                 + "An installation can make 5 calls in one hour. A caller network (`/24` or `/48`) can make 600 calls in one "
                 + "minute for each tenant (`Kyberware:RateLimits:ResolvePerNetworkPerMinute`, `0` switches this limit off). "
-                + "For each tenant, all clients without a public address are one network. The users of a server that relays the "
-                + "calls from one address share this limit, so raise it or switch it off."
+                + "For each tenant, all clients without a public address together have 20 times this limit. The users of a server "
+                + "that relays the calls from one public address share the limit of one network, so raise it or switch it off."
                 + smallBody)
             .Accepts<ResolveRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
@@ -114,9 +114,10 @@ public static class AttributionEndpointExtensions
                 + "a domain of the tenant is unknown when no short link has it. It is also unknown when its short link is "
                 + "switched off, has not started, has ended, or is in quarantine. The same slug counts once. The slugs of "
                 + "`link_open` events and of `/v1/login-hints` count too. After these, each call of the network is refused until "
-                + "the minute is over. For each tenant, all clients without a public address are one network. The users of a "
-                + "server that relays the calls from one address share this limit, so raise it. With `0`, each person who has "
-                + "an SDK key can test any number of slugs."
+                + "the minute is over. For each tenant, all clients without a public address together have 20 times the calls and "
+                + "20 times the unknown slugs of one network. The users of a server that relays the calls from one public address "
+                + "share the limit of one network, so raise it. With `0`, each person who has an SDK key can test any number of "
+                + "slugs."
                 + smallBody)
             .Accepts<ResolveLinkRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
@@ -153,9 +154,9 @@ public static class AttributionEndpointExtensions
                 + "Each event counts for the limits. An installation can send 120 events at once and 60 events in one minute. "
                 + "A caller network (`/24` or `/48`) can send 6,000 events in one minute for each tenant "
                 + "(`Kyberware:RateLimits:EventsPerNetworkPerMinute`, `0` switches this limit off). For this limit, a batch counts "
-                + "as at least one event for each 10 KiB. For each tenant, all clients without a public address are one network. "
-                + "The users of a server that relays the events from one address share this limit, so raise it or switch it "
-                + "off. A `link_open` with an unknown slug counts for the limit of "
+                + "as at least one event for each 10 KiB. For each tenant, all clients without a public address together have 20 "
+                + "times this limit. The users of a server that relays the events from one public address share the limit of one "
+                + "network, so raise it or switch it off. A `link_open` with an unknown slug counts for the limit of "
                 + "`/v1/resolve-link`. When a network has named too many of them, its `link_open` events make no attribution "
                 + "until the minute is over. The control plane stores these events as usual, and the answer does not change.\n\n"
                 + string.Create(
@@ -275,7 +276,7 @@ public static class AttributionEndpointExtensions
                     AttributionRateLimiters.RetryAfter(network),
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"This network may resolve {limits.CurrentValue.ResolvePerNetworkPerMinute} installations per minute. Back off and retry."));
+                        $"This network may resolve {limits.CurrentValue.ResolvePerNetworkPerMinute * AttributionRateLimiters.NetworksOf(networkKey)} installations per minute. Back off and retry."));
             }
         }
 
@@ -416,7 +417,7 @@ public static class AttributionEndpointExtensions
                     AttributionRateLimiters.RetryAfter(network),
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"This network may send {limits.CurrentValue.EventsPerNetworkPerMinute} events per minute. Back off exponentially and retry."));
+                        $"This network may send {limits.CurrentValue.EventsPerNetworkPerMinute * AttributionRateLimiters.NetworksOf(networkKey)} events per minute. Back off exponentially and retry."));
             }
         }
 
@@ -937,7 +938,7 @@ public static class AttributionEndpointExtensions
                 retryAfter ?? TimeSpan.FromMinutes(1),
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"This network may resolve {limits.CurrentValue.LinkResolvePerNetworkPerMinute} direct opens per minute, and only a small part of them may have an unknown slug. Back off and retry."));
+                    $"This network may resolve {limits.CurrentValue.LinkResolvePerNetworkPerMinute * AttributionRateLimiters.NetworksOf(networkKey)} direct opens per minute, and only a small part of them may have an unknown slug. Back off and retry."));
         }
     }
 

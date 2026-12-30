@@ -540,8 +540,8 @@ control:
     keyOverlapDays: 7
     # Kyberware:RateLimits — what one caller network (/24 or /48) can send to the SDK routes in one minute, for each
     # tenant: calls of /v1/resolve, calls of /v1/resolve-link, and events. 0 = no limit. All clients of a tenant without
-    # a public address are one network. If a server of your own relays the calls of many users from one address, all
-    # these users share the limits: raise the three values together.
+    # a public address share 20 times these limits. If a server of your own relays the calls of many users from one
+    # address, all these users share the limits: raise the three values together.
     # For each 30 calls of /v1/resolve-link, a network can name one slug that opens no short link (20 for 600). The slugs
     # of link_open events and of /v1/login-hints count too, and the same slug counts once. After these, each call of
     # /v1/resolve-link gets HTTP 429 until the minute is over, and a link_open makes no direct_open attribution, so the

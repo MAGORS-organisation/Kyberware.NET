@@ -38,7 +38,7 @@ namespace Kyberware.Control.Features.Attribution;
 /// tenant and the caller's <c>/24</c> or <c>/48</c>. The per-installation limits bound a correct SDK;
 /// the network limits bound a client that rotates <c>install_id</c> to write installations and events
 /// without end, or to test slugs. They are generous, because carrier-grade NAT puts many real devices
-/// behind one prefix. All callers of a tenant without a public address count as one network (<see cref="KeyOf"/>).
+/// behind one prefix. All callers of a tenant without a public address share one key (<see cref="KeyOf"/>).
 /// </para>
 /// <para>
 /// Every limit of a caller has <c>QueueLimit = 0</c>. A queued SDK request is a request the device is waiting
@@ -68,6 +68,13 @@ public sealed class AttributionRateLimiters : IDisposable
     /// </summary>
     internal const int LargeBodiesAtWork = 4;
 
+    /// <summary>
+    /// How many times the limits of one network the callers of a tenant without a public address share, for the three network
+    /// limits and for the unknown slugs. Their address does not tell them apart, so this key can hold all users of an app. With
+    /// the limits of one network, one of them could close the routes for all others with some requests.
+    /// </summary>
+    internal const int NetworksWithoutAPublicAddress = 20;
+
     /// <summary>How long a larger body can need until it is complete. By default, no SDK waits longer than 20 seconds for an answer.</summary>
     internal static readonly TimeSpan LongestArrival = TimeSpan.FromMinutes(1);
 
@@ -76,6 +83,7 @@ public sealed class AttributionRateLimiters : IDisposable
 
     private const string ClaimCodeFailurePrefix = "attr:ccf:";
     private const string UnknownSlugPrefix = "attr:lrmiss:";
+    private const string WithoutAPublicAddress = "|private";
 
     private readonly PartitionedRateLimiter<string> _resolve;
     private readonly PartitionedRateLimiter<string> _events;
@@ -214,26 +222,38 @@ public sealed class AttributionRateLimiters : IDisposable
     /// </returns>
     /// <remarks>
     /// An address that is not public belongs to an internal hop, typically a proxy whose forwarded headers the control plane does
-    /// not trust. It says nothing about the client, so all these clients of a tenant share one key.
+    /// not trust. It says nothing about the client, so all these clients of a tenant share one key
+    /// (<see cref="NetworksWithoutAPublicAddress"/>).
     /// </remarks>
     public string KeyOf(Guid tenantId, IPAddress? address)
     {
         IPAddress? canonical = IpAddressNormalization.Canonicalize(address);
-        bool isPublic = canonical is null || !TargetUrlPolicy.IsForbiddenAddress(canonical);
+        string tenant = tenantId.ToString("N");
 
-        if (!isPublic && Interlocked.Exchange(ref _hasWarned, 1) == 0)
+        if (canonical is null || !TargetUrlPolicy.IsForbiddenAddress(canonical))
         {
-            _logger?.LogWarning(
-                "A request of an SDK came from an address that is not public. All these clients of a tenant share one limit, so "
-                + "some of them can get HTTP 429. If a proxy is in front of the control plane, it must send X-Forwarded-For, and "
-                + "Kyberware:Control:Network must trust it: UseForwardedHeaders is true, KnownNetworks or KnownProxies has the "
-                + "address of the proxy, and ForwardLimit is the number of proxies.");
+            return string.Concat(tenant, "|", KyberwareKeyCredentialReader.AddressPrefix(canonical) ?? "unknown");
         }
 
-        string network = isPublic ? KyberwareKeyCredentialReader.AddressPrefix(canonical) ?? "unknown" : "private";
+        if (Interlocked.Exchange(ref _hasWarned, 1) == 0)
+        {
+            _logger?.LogWarning(
+                "A request of an SDK came from an address that is not public. All these clients of a tenant share one limit, "
+                + "{Networks} times the limit of one network, so one of them can cause HTTP 429 for all others. If a proxy is in "
+                + "front of the control plane, it must send X-Forwarded-For, and Kyberware:Control:Network must trust it: "
+                + "UseForwardedHeaders is true, KnownNetworks or KnownProxies has the address of the proxy, and ForwardLimit is "
+                + "the number of proxies.",
+                NetworksWithoutAPublicAddress);
+        }
 
-        return string.Concat(tenantId.ToString("N"), "|", network);
+        return tenant + WithoutAPublicAddress;
     }
+
+    /// <summary>How many times the limits of one network a key has.</summary>
+    /// <param name="callerKey">The result of <see cref="KeyOf"/>.</param>
+    /// <returns>1 for a network, and <see cref="NetworksWithoutAPublicAddress"/> for the callers without a public address.</returns>
+    internal static int NetworksOf(string callerKey) =>
+        callerKey.EndsWith(WithoutAPublicAddress, StringComparison.Ordinal) ? NetworksWithoutAPublicAddress : 1;
 
     /// <summary>Takes a place for a body of more than <see cref="LargeBodyBytes"/>, before its rest arrives.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
@@ -278,12 +298,12 @@ public sealed class AttributionRateLimiters : IDisposable
     public ValueTask<RateLimitLease> AcquireEventsFromNetworkAsync(string callerKey, int permits, CancellationToken cancellationToken) =>
         _eventsNetwork.AcquireAsync(
             callerKey,
-            _eventsNetworkLimit > 0 ? Math.Clamp(permits, 1, _eventsNetworkLimit) : 1,
+            _eventsNetworkLimit > 0 ? Math.Clamp(permits, 1, _eventsNetworkLimit * NetworksOf(callerKey)) : 1,
             cancellationToken);
 
     /// <summary>Builds a per-minute limiter partitioned by caller network, or none when the limit is 0.</summary>
     /// <param name="valkeyPrefix">Key prefix in the shared Valkey store.</param>
-    /// <param name="perMinute">Permits per minute; 0 switches the limit off.</param>
+    /// <param name="perMinute">Permits of one network per minute; 0 switches the limit off.</param>
     /// <param name="store">Optional Valkey store shared across replicas.</param>
     /// <returns>The limiter.</returns>
     private static PartitionedRateLimiter<string> PerNetworkPerMinute(
@@ -298,7 +318,7 @@ public sealed class AttributionRateLimiters : IDisposable
                     key,
                     partition => ValkeyBackedRateLimiter.FixedWindow(
                         valkeyPrefix + partition,
-                        perMinute,
+                        perMinute * NetworksOf(partition),
                         TimeSpan.FromMinutes(1),
                         store)));
 
@@ -331,8 +351,8 @@ public sealed class AttributionRateLimiters : IDisposable
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><see langword="true"/> when the budget of the current minute is spent.</returns>
     /// <remarks>
-    /// <c>/v1/resolve-link</c>, <c>/v1/login-hints</c>, and the opens in <c>/v1/events</c> share the budget. It is asked for also when a slug exists: a
-    /// refusal only of the unknown ones would say which slugs exist.
+    /// <c>/v1/resolve-link</c>, <c>/v1/login-hints</c>, and the opens in <c>/v1/events</c> share the budget. It is asked for
+    /// also when a slug exists: a refusal only of the unknown ones would say which slugs exist.
     /// </remarks>
     public async ValueTask<bool> IsSlugGuessingBlockedAsync(string callerKey, CancellationToken cancellationToken) =>
         !await HasRoomForAsync(callerKey, unknownSlug: null, cancellationToken);
@@ -382,11 +402,12 @@ public sealed class AttributionRateLimiters : IDisposable
             return true;
         }
 
+        int limit = _unknownSlugLimit * NetworksOf(callerKey);
         TimeSpan window = TimeSpan.FromMinutes(1);
 
         if (_distributedStore is not null
             && await _distributedStore.TryAcquireDistinctAsync(
-                UnknownSlugPrefix + callerKey, _unknownSlugLimit, window, unknownSlug, cancellationToken) is { } decision)
+                UnknownSlugPrefix + callerKey, limit, window, unknownSlug, cancellationToken) is { } decision)
         {
             return decision.IsAcquired;
         }
@@ -396,7 +417,7 @@ public sealed class AttributionRateLimiters : IDisposable
         {
             HashSet<string>? named = _unknownSlugs.Get<HashSet<string>>(callerKey);
 
-            if (named?.Count >= _unknownSlugLimit)
+            if (named?.Count >= limit)
             {
                 return false;
             }
