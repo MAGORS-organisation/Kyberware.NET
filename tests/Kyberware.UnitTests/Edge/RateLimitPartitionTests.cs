@@ -221,6 +221,29 @@ public sealed class RateLimitPartitionTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// README.md says that the rate limits keep an address for one hour at most. So a node forgets it, also when nobody comes
+    /// from this address again.
+    /// </summary>
+    [Fact]
+    public void AnAddress_IsForgotten_SomeTimeAfterItsBan()
+    {
+        var clock = new EdgeTestClock(Now);
+        NotFoundEnumerationGuard guard = GuardOf(clock, burst: 1);
+        NotFoundSource visitor = Source("198.51.100.7");
+        Assert.False(guard.IsShadowBanned(visitor));
+
+        clock.Now = Now.AddMinutes(1);
+        Drain(guard, Source("203.0.113.7"));
+        clock.Now = Now.AddMinutes(15);
+        Assert.False(guard.IsShadowBanned(visitor));
+        Assert.True(guard.IsShadowBanned(Source("203.0.113.7")));
+
+        clock.Now = Now.AddMinutes(30);
+        Assert.False(guard.IsShadowBanned(visitor));
+        Assert.Equal(0, guard.Tracked);
+    }
+
     [Theory]
     [InlineData(null, null, true)]
     [InlineData("document", null, true)]

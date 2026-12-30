@@ -63,6 +63,7 @@ public sealed partial class NotFoundEnumerationGuard
     private readonly int _tokensPerPeriod;
     private readonly int _burst;
     private readonly TimeSpan _period;
+    private long _nextSweep;
 
     /// <summary>Creates the guard.</summary>
     /// <param name="options">Edge rate limit options; supplies the budget values.</param>
@@ -97,6 +98,18 @@ public sealed partial class NotFoundEnumerationGuard
         _period = TimeSpan.FromSeconds(notFound.ReplenishmentPeriodSeconds);
     }
 
+    /// <summary>How many budgets, bans and counted networks this replica keeps, for diagnostics.</summary>
+    internal int Tracked
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _budgets.Count + _bannedAddresses.Count + _bans.Count;
+            }
+        }
+    }
+
     /// <summary>How many budgets this replica counts itself, for diagnostics.</summary>
     internal int TrackedBudgets
     {
@@ -120,6 +133,8 @@ public sealed partial class NotFoundEnumerationGuard
     /// <returns><see langword="true"/> when the source is banned.</returns>
     public bool IsShadowBanned(NotFoundSource source)
     {
+        ForgetEnded();
+
         if (string.IsNullOrEmpty(source.Address) || !(HasLocalBan(source) || HasLocalBan(source.WholeNetwork)))
         {
             return false;
@@ -301,17 +316,74 @@ public sealed partial class NotFoundEnumerationGuard
             return true;
         }
 
-        // Expired. Removing it here rather than on a sweep keeps the common path allocation free and
-        // means a source that stops scanning stops being tracked without any bookkeeping at all.
         _ = _bans.TryRemove(new KeyValuePair<NotFoundSource, long>(source, expiresAt));
         return false;
     }
 
+    /// <summary>Drops what has ended, once in the time of a ban.</summary>
+    /// <remarks>
+    /// The entries have the address of a visitor, and README.md says how long a rate limit keeps one. A visitor who does not
+    /// come back would otherwise stay here until the process ends. Each visit asks for this, so it must cost almost nothing.
+    /// </remarks>
+    private void ForgetEnded()
+    {
+        long now = _timeProvider.GetUtcNow().UtcTicks;
+        long due = Volatile.Read(ref _nextSweep);
+
+        if (now < due || Interlocked.CompareExchange(ref _nextSweep, now + ShadowBanWindow.Ticks, due) != due)
+        {
+            return;
+        }
+
+        lock (_gate)
+        {
+            DropFullBudgets(now);
+            DropEndedAddresses(now);
+            DropEndedBans(now);
+        }
+    }
+
+    /// <summary>Drops the buckets that are full again, because such a bucket says the same as no bucket.</summary>
+    private void DropFullBudgets(long now)
+    {
+        foreach ((NotFoundSource source, Bucket stored) in _budgets)
+        {
+            if (Refill(stored, now).Tokens >= _burst)
+            {
+                _ = _budgets.Remove(source);
+            }
+        }
+    }
+
+    /// <summary>Drops the networks whose addresses have no ban anymore.</summary>
+    private void DropEndedAddresses(long now)
+    {
+        foreach ((NotFoundSource network, List<BannedAddress> stored) in _bannedAddresses)
+        {
+            _ = stored.RemoveAll(address => address.Until <= now);
+
+            if (stored.Count == 0)
+            {
+                _ = _bannedAddresses.Remove(network);
+            }
+        }
+    }
+
+    private void DropEndedBans(long now)
+    {
+        foreach (KeyValuePair<NotFoundSource, long> entry in _bans)
+        {
+            if (entry.Value <= now)
+            {
+                _ = _bans.TryRemove(entry);
+            }
+        }
+    }
+
     /// <summary>Takes one token. The caller holds the lock.</summary>
     /// <remarks>
-    /// The visitors choose the keys, so the number of buckets has a limit. A bucket that is full again says the same as no
-    /// bucket. When most of them are in use, every source starts again: a scanner needs far more requests to get there than
-    /// a new budget gives.
+    /// The visitors choose the keys, so the number of buckets has a limit. When most of them are in use, every source starts
+    /// again: a scanner needs far more requests to get there than a new budget gives.
     /// </remarks>
     private bool TryTakeToken(NotFoundSource source)
     {
@@ -321,13 +393,7 @@ public sealed partial class NotFoundEnumerationGuard
 
         if (!isKnown && _budgets.Count >= _capacity)
         {
-            foreach ((NotFoundSource other, Bucket stored) in _budgets)
-            {
-                if (Refill(stored, now).Tokens >= _burst)
-                {
-                    _ = _budgets.Remove(other);
-                }
-            }
+            DropFullBudgets(now);
 
             if (_budgets.Count > _capacity / 2)
             {
@@ -361,13 +427,7 @@ public sealed partial class NotFoundEnumerationGuard
         {
             if (_bannedAddresses.Count >= _capacity)
             {
-                foreach ((NotFoundSource other, List<BannedAddress> stored) in _bannedAddresses)
-                {
-                    if (stored.TrueForAll(address => address.Until <= now))
-                    {
-                        _ = _bannedAddresses.Remove(other);
-                    }
-                }
+                DropEndedAddresses(now);
 
                 if (_bannedAddresses.Count > _capacity / 2)
                 {
@@ -404,7 +464,7 @@ public sealed partial class NotFoundEnumerationGuard
 
         if (_bans.Count >= _capacity)
         {
-            Prune(now);
+            Prune(now.UtcTicks);
         }
 
         long expiresAt = now.Add(ShadowBanWindow).UtcTicks;
@@ -430,17 +490,9 @@ public sealed partial class NotFoundEnumerationGuard
         _bans[source.WholeNetwork] = expiresAt;
     }
 
-    private void Prune(DateTimeOffset now)
+    private void Prune(long now)
     {
-        long threshold = now.UtcTicks;
-
-        foreach (KeyValuePair<NotFoundSource, long> entry in _bans)
-        {
-            if (entry.Value <= threshold)
-            {
-                _ = _bans.TryRemove(entry);
-            }
-        }
+        DropEndedBans(now);
 
         if (_bans.Count >= _capacity)
         {

@@ -90,10 +90,12 @@ public sealed partial class ConsentFormBodyTests : IDisposable
         IEnumerable<string> routes =
             from endpoint in _factory.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             let methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods
-            where methods is not null && methods.Any(static method => method is not ("GET" or "HEAD"))
-            select string.Join(' ', methods) + " " + endpoint.RoutePattern.RawText;
+            where methods is null || methods.Any(static method => method is not ("GET" or "HEAD"))
+            orderby endpoint.RoutePattern.RawText
+            select string.Join(' ', methods ?? ["any"]) + " " + endpoint.RoutePattern.RawText;
 
-        Assert.Equal(["POST /_dl/consent"], routes);
+        // The health checks answer each method and never look at the request.
+        Assert.Equal(["POST /_dl/consent", "any /healthz", "any /readyz"], routes);
     }
 
     private static string Form(string token) => "token=" + Uri.EscapeDataString(token);
