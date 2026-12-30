@@ -172,6 +172,7 @@ public sealed class TargetUrlPolicyTests
     [InlineData("http://[::ffff:192.168.0.1]/")]
     [InlineData("http://[::10.0.0.1]/")]                              // deprecated IPv4 compatible
     [InlineData("http://[64:ff9b::a00:1]/")]                          // NAT64 wrapping 10.0.0.1
+    [InlineData("http://[64:ff9b:1::a00:1]/")]                        // NAT64 for local use
     [InlineData("http://[2002:0a00:0001::1]/")]                       // 6to4 wrapping 10.0.0.1
     [InlineData("http://localhost/")]
     [InlineData("http://localhost:8080/")]
