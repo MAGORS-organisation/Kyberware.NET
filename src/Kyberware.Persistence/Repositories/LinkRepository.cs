@@ -505,17 +505,16 @@ public sealed class LinkRepository
     public static Link? StateAt(LinkVersion revision, Link current) => LinkRevisions.Read(revision, current);
 
     /// <summary>
-    /// Builds the snapshot the edge caches for one short URL.
+    /// Builds the snapshot that the edge node has of a link of the tenant in scope.
     /// </summary>
-    /// <param name="host">The host of the short URL.</param>
-    /// <param name="slug">The slug of the short URL.</param>
+    /// <param name="id">The link identifier.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The snapshot, or <see langword="null"/> when host or slug is unknown.</returns>
+    /// <returns>The snapshot, or <see langword="null"/> when the tenant has no such link.</returns>
     /// <remarks>
     /// <para>
-    /// This is the control-plane twin of the Dapper query on the resolve path: the same shape, built
-    /// for cache warming, previews and the rule simulator, where an extra hundred microseconds do
-    /// not matter and the convenience does. The resolve path itself never calls it.
+    /// This is the control-plane twin of the Dapper query on the resolve path: the same shape, for the rule simulator. The
+    /// resolve path itself never calls it. The edge node finds a link by its host and slug, and that says which tenant it is.
+    /// Here the tenant is known, so the link comes from its identifier and the tenant filter.
     /// </para>
     /// <para>
     /// Quarantined links are deliberately included. The edge has to find one in order to answer 410
@@ -523,25 +522,13 @@ public sealed class LinkRepository
     /// <see cref="LinkSnapshot.QuarantinedAt"/> — which it can only do if the row reaches it.
     /// </para>
     /// </remarks>
-    public async Task<LinkSnapshot?> GetSnapshotAsync(
-        string host,
-        string slug,
-        CancellationToken cancellationToken)
+    public async Task<LinkSnapshot?> GetSnapshotAsync(long id, CancellationToken cancellationToken)
     {
-        if (!HostNormalizer.TryNormalize(host, out string normalizedHost)
-            || !SlugPolicy.TryNormalize(slug, out string normalizedSlug))
-        {
-            return null;
-        }
-
-        using CrossTenantScope scope = _db.BeginCrossTenantScope(
-            "a short URL identifies its tenant through the host, which is what this lookup resolves");
-
         var row = await (
-            from link in _db.Links.AsNoTracking().AcrossTenants().IncludeSoftDeleted()
-            join domain in _db.Domains.AsNoTracking().AcrossTenants() on link.DomainId equals domain.Id
-            join tenant in _db.Tenants.AsNoTracking().AcrossTenants() on link.TenantId equals tenant.Id
-            where domain.Host == normalizedHost && link.Slug == normalizedSlug
+            from link in _db.Links.AsNoTracking().IncludeSoftDeleted()
+            join domain in _db.Domains.AsNoTracking() on link.DomainId equals domain.Id
+            join tenant in _db.Tenants.AsNoTracking() on link.TenantId equals tenant.Id
+            where link.Id == id
             select new
             {
                 Link = link,
@@ -555,7 +542,7 @@ public sealed class LinkRepository
         }
 
         var apps = await (
-            from app in _db.Apps.AsNoTracking().AcrossTenants()
+            from app in _db.Apps.AsNoTracking()
             join pairing in _db.AppDomains.AsNoTracking() on app.Id equals pairing.AppId
             where pairing.DomainId == row.Link.DomainId
             select new { app.Platform, app.CustomScheme, app.StoreUrl }).ToListAsync(cancellationToken);

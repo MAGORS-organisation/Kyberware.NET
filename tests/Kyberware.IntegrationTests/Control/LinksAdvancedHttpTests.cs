@@ -444,6 +444,53 @@ public sealed class LinksAdvancedHttpTests(KyberwareInfrastructureFixture infras
         Assert.Equal("web", answer.GetProperty("decision").GetString());
     }
 
+    /// <summary>
+    /// The control plane normalized a host two times before it stored it, so an old host can still have a label that a further
+    /// normalization removes. A different tenant can have the shorter host, with the same slug.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Simulate_ALinkOnAnOldHost_NeverReadsTheLinkOfADifferentTenant()
+    {
+        Fixture fixture = await SeedAsync("simulate-old-host");
+        Guid otherTenant = await TestSeed.TenantAsync(Database, "simulate-old-host-other", "full", Ct);
+        string theirHost = TestSeed.UniqueHost("simulate-old-host-other");
+        Guid otherDomain = await TestSeed.DomainAsync(Database, otherTenant, theirHost, cancellationToken: Ct);
+        Guid oldDomain = await TestSeed.DomainAsync(Database, fixture.TenantId, "www." + theirHost, isActive: false, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Database, otherTenant, otherDomain, "sale", "https://example.com/theirs", cancellationToken: Ct);
+        long mine = await TestSeed.LinkAsync(Database, fixture.TenantId, oldDomain, "sale", "https://example.com/mine", cancellationToken: Ct);
+        using HttpClient client = fixture.Host.CreateDirectClient();
+
+        JsonElement answer = await SimulateAsync(fixture, client, mine, "{}");
+
+        Assert.Equal("https://example.com/mine", answer.GetProperty("url").GetString());
+        Assert.Equal("aggregate_only", answer.GetProperty("consent_mode").GetString());
+    }
+
+    [RequiresDockerFact]
+    public async Task Simulate_WithATextThatIsTooLong_NamesTheMember()
+    {
+        Fixture fixture = await SeedAsync("simulate-limits");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        long id = await CreateRoutedLinkAsync(fixture, client, "limits");
+        (string Member, int Most)[] limits =
+        [
+            ("user_agent", 4_096), ("country", 64), ("region", 64), ("language", 64), ("os_version", 64), ("app_version", 64), ("click_id", 128),
+        ];
+
+        _ = await SimulateAsync(fixture, client, id, Body(0));
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(client, LinkPath(id) + "/simulate", Body(1), Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using JsonDocument problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(ProblemCodes.ValidationFailed, problem.RootElement.GetProperty("type").GetString());
+        Assert.Equal(
+            limits.Select(limit => limit.Member),
+            problem.RootElement.GetProperty("errors").EnumerateObject().Select(error => error.Name));
+
+        string Body(int more) =>
+            JsonSerializer.Serialize(limits.ToDictionary(limit => limit.Member, limit => new string('1', limit.Most + more)));
+    }
+
     private static string LinkPath(long id) =>
         string.Create(CultureInfo.InvariantCulture, $"/api/v1/links/{id}");
 

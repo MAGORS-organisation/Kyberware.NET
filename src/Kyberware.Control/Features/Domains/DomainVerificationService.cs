@@ -117,10 +117,10 @@ public sealed class DomainVerificationService
         runs.Add(Record(domain.Id, DnsKind, dns, checkedAt, httpStatus: null, redirects: 0));
 
         IReadOnlyList<AasaAppEntry> iosApps =
-            await _apps.GetAasaEntriesAsync(domain.Host, cancellationToken);
+            await _apps.GetAasaEntriesAsync(domain.Id, cancellationToken);
 
         IReadOnlyList<AndroidAppEntry> androidApps =
-            await _apps.GetAssetLinkEntriesAsync(domain.Host, cancellationToken);
+            await _apps.GetAssetLinkEntriesAsync(domain.Id, cancellationToken);
 
         FetchResult aasa = await FetchAsync(domain.Host, AasaPath, cancellationToken);
 
