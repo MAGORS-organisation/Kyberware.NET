@@ -29,7 +29,10 @@ public sealed class KeyCheckGateTests
     public void ThePlacesComeFromTheProcessors(int processors, int places) =>
         Assert.Equal(places, KyberwareKeyCheckGate.PlacesFor(processors));
 
-    /// <summary>Sixty invented keys at once, with the real cost of a check. A correct key comes last, so it waits for all of them.</summary>
+    /// <summary>
+    /// Sixty invented keys at once, with the real cost of a check. A correct key comes last. On a slow computer, its first try can end
+    /// without a check, but not the second one, because no invented key waits longer than it.
+    /// </summary>
     [Fact]
     public async Task ManyInventedKeys_DoNotRunMoreCalculationsAtOnceThanPlaces()
     {
@@ -58,12 +61,19 @@ public sealed class KeyCheckGateTests
             i => Task.Run(() => gate.RunAsync(new KeyCheck(), () => Verify($"kyberware_invented_{i}", decoy)), Ct))];
         await WaitUntilAsync(() => gate.Waiting > gate.Places);
         long start = Stopwatch.GetTimestamp();
-        bool? accepted = await gate.RunAsync(new KeyCheck(), () => Verify(correct.Token, correct.Hash));
+        bool? accepted = null;
+        int tries = 0;
+
+        for (; accepted is null && tries < 2; tries++)
+        {
+            accepted = await gate.RunAsync(new KeyCheck(), () => Verify(correct.Token, correct.Hash));
+        }
+
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"{gate.Places} places: the correct key waited {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms.");
+            $"{gate.Places} places: the correct key waited {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms, with {tries} tries.");
 
         Assert.DoesNotContain(true, await Task.WhenAll(invented));
-        Assert.NotEqual(false, accepted);
+        Assert.True(accepted);
         Assert.InRange(seen.Max(), 1, gate.Places);
         Assert.Equal((0, 0), (gate.Running, gate.Waiting));
     }
