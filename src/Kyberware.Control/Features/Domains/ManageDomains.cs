@@ -318,16 +318,6 @@ public static class ManageDomains
             storedOverride = consentOverride;
         }
 
-        if (request.IsActive.Value && requireOwnership && domain.OwnershipVerifiedAt is null)
-        {
-            return KyberwareProblem.Conflict(
-                ProblemCodes.DomainNotVerified,
-                "Domain ownership has not been verified.",
-                $"Publish a DNS TXT record at {DomainOwnershipVerifier.GetTxtHost(domain.Host)} "
-                + $"with value '{ownership.GetExpectedTxtValue(domain.TenantId, domain.Host)}' "
-                + $"and call POST /api/v1/domains/{domain.Id}/verify-ownership before activating.");
-        }
-
         Dictionary<string, string[]> errors = new(StringComparer.Ordinal);
         ControlJson.ValidateOgMeta(request.DefaultOg.Value, "default_og", errors);
 
@@ -338,6 +328,7 @@ public static class ManageDomains
 
         // Assigned again when the transaction is repeated, because another change can be stored in between.
         Dictionary<string, string> details = [];
+        LinkDomain? unproven = null;
 
         domain = await audit.RecordAsync(
             token => domains.ChangeAsync(id, Apply, token),
@@ -345,6 +336,16 @@ public static class ManageDomains
                 ? null
                 : Describe(caller, AuditActions.DomainUpdated, changed, details),
             cancellationToken);
+
+        if (unproven is not null)
+        {
+            return KyberwareProblem.Conflict(
+                ProblemCodes.DomainNotVerified,
+                "Domain ownership has not been verified.",
+                $"Publish a DNS TXT record at {DomainOwnershipVerifier.GetTxtHost(unproven.Host)} "
+                + $"with value '{ownership.GetExpectedTxtValue(unproven.TenantId, unproven.Host)}' "
+                + $"and call POST /api/v1/domains/{unproven.Id}/verify-ownership before activating.");
+        }
 
         if (domain is null)
         {
@@ -360,6 +361,16 @@ public static class ManageDomains
 
         bool Apply(LinkDomain stored)
         {
+            // Decided under the lock of the row. A request that repeats the state of an active domain switches nothing on.
+            unproven = requireOwnership && request.IsActive.Value && !stored.IsActive && stored.OwnershipVerifiedAt is null
+                ? stored
+                : null;
+
+            if (unproven is not null)
+            {
+                return false;
+            }
+
             string? before = stored.ConsentModeOverride;
             stored.ConsentModeOverride = request.ConsentModeOverride.IsGiven ? storedOverride : before;
 

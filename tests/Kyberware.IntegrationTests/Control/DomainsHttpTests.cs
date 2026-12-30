@@ -631,7 +631,8 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         string path = "/api/v1/domains/" + fixture.DomainId.ToString();
         _ = await TestSeed.TenantAsync(Database, "domains-second-tenant-other", cancellationToken: Ct);
 
-        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(client, path, """{"is_default": true}""", Ct);
+        using HttpResponseMessage changed = await fixture.Key.PatchRawAsync(
+            client, path, """{"is_default": true, "is_active": true}""", Ct);
         Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
         using (JsonDocument domain = JsonDocument.Parse(await changed.Content.ReadAsStringAsync(Ct)))
         {
@@ -644,6 +645,10 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
         Assert.Equal(HttpStatusCode.OK, off.StatusCode);
         using HttpResponseMessage on = await fixture.Key.PatchRawAsync(client, path, """{"is_active": true}""", Ct);
         Assert.Equal(HttpStatusCode.Conflict, on.StatusCode);
+        using (JsonDocument problem = JsonDocument.Parse(await on.Content.ReadAsStringAsync(Ct)))
+        {
+            Assert.Equal(ProblemCodes.DomainNotVerified, problem.RootElement.GetProperty("type").GetString());
+        }
 
         _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, fixture.DomainHost);
         using HttpResponseMessage verified = await fixture.Key.SendRawAsync(
