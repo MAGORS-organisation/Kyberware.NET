@@ -38,7 +38,7 @@ public sealed class ValkeyRateLimitStoreTests
 
         Assert.False(store.IsAvailable);
         Assert.Null(await store.TryAcquireSlidingWindowAsync("edge:resolve:test", 10, TimeSpan.FromMinutes(1), 6, 1, TestContext.Current.CancellationToken));
-        Assert.Null(await store.IsBannedAsync("nf:test", TestContext.Current.CancellationToken));
+        Assert.Null(await store.IsBannedAsync("nf:test", "a", TestContext.Current.CancellationToken));
 
         using var authLimiter = new KyberwareAuthAttemptLimiter(
             Options.Create(new KyberwareRateLimitOptions { AuthAttemptBurst = 1, AuthAttemptsPerMinute = 1 }),
@@ -87,14 +87,14 @@ public sealed class ValkeyRateLimitStoreTests
         state.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         state.ExceptionToThrow = new TimeoutException("Valkey hangs.");
 
-        Task<bool?>[] questions = [.. Enumerable.Range(0, 100).Select(i => store.IsBannedAsync($"nf:{i}", ct).AsTask())];
+        Task<bool?>[] questions = [.. Enumerable.Range(0, 100).Select(i => store.IsBannedAsync($"nf:{i}", "a", ct).AsTask())];
         state.Hold.SetResult();
         Assert.All(await Task.WhenAll(questions), static answer => Assert.Null(answer));
         Assert.Equal(1, log.Lines);
 
         // The next failure is news again.
         clock.Now = Now.AddSeconds(5);
-        Assert.Null(await store.IsBannedAsync("nf:later", ct));
+        Assert.Null(await store.IsBannedAsync("nf:later", "a", ct));
         Assert.Equal(2, log.Lines);
     }
 
@@ -109,13 +109,13 @@ public sealed class ValkeyRateLimitStoreTests
         state.ExceptionToThrow = (Exception)Activator.CreateInstance(failure)!;
         CancellationToken ct = TestContext.Current.CancellationToken;
 
-        Assert.Null(await Store().IsBannedAsync("nf:test", ct));
+        Assert.Null(await Store().IsBannedAsync("nf:test", "a", ct));
         Assert.Null(await Store().GetCounterAsync("nf:test", ct));
         Assert.Null(await Store().TryAcquireTokenBucketAsync("nf:test", 2, 2, TimeSpan.FromMinutes(1), 1, ct));
-        await Store().SetBanAsync("nf:test", TimeSpan.FromMinutes(15), ct);
+        Assert.Null(await Store().TryAcquireOrBanAsync("nf:test", "a", 2, 2, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(15), 5, ct));
 
         ValkeyRateLimitStore store = Store();
-        _ = await store.IsBannedAsync("nf:test", ct);
+        _ = await store.IsBannedAsync("nf:test", "a", ct);
         Assert.False(store.IsAvailable);
 
         // A new one each time, because a store that failed does not ask Valkey again for five seconds.
@@ -137,8 +137,8 @@ public sealed class ValkeyRateLimitStoreTests
             IsNullAsync(stores[0].TryAcquireSlidingWindowAsync("edge:resolve:test", 10, TimeSpan.FromMinutes(1), 6, 1, ct)),
             IsNullAsync(stores[1].TryAcquireTokenBucketAsync("nf:test", 2, 2, TimeSpan.FromMinutes(1), 1, ct)),
             IsNullAsync(stores[2].GetCounterAsync("attr:ccf:test", ct)),
-            IsNullAsync(stores[3].IsBannedAsync("nf:test", ct)),
-            stores[4].SetBanAsync("nf:test", TimeSpan.FromMinutes(15), ct).AsTask());
+            IsNullAsync(stores[3].IsBannedAsync("nf:test", "a", ct)),
+            IsNullAsync(stores[4].TryAcquireOrBanAsync("nf:test", "a", 2, 2, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(15), 5, ct)));
 
         // The limit is 0.5 s. The rest is for a slow test machine.
         await all.WaitAsync(TimeSpan.FromSeconds(4), ct);
@@ -169,11 +169,11 @@ public sealed class ValkeyRateLimitStoreTests
         });
 
         using var metrics = new EdgeMetrics(meterFactory: null, new DomainVerificationFailureRegistry());
-        using var replica1 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
-        using var replica2 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
-        using var replica3 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
+        var replica1 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
+        var replica2 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
+        var replica3 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
 
-        const string attacker = "203.0.113.0/24";
+        NotFoundSource attacker = new("203.0.113.0/24", "203.0.113.7", "go.example.com", IsNavigation: true);
 
         // Split 404 misses across two replicas.
         Assert.Equal(NotFoundVerdict.WithinBudget, await replica1.RegisterAsync(attacker, TestContext.Current.CancellationToken));
@@ -183,7 +183,7 @@ public sealed class ValkeyRateLimitStoreTests
 
         // Replica2 immediately sees the distributed ban in Valkey.
         Assert.True(await replica2.IsShadowBannedAsync(new DefaultHttpContext(), attacker, TestContext.Current.CancellationToken));
-        Assert.False(await replica2.IsShadowBannedAsync(new DefaultHttpContext(), "198.51.100.0/24", TestContext.Current.CancellationToken));
+        Assert.False(await replica2.IsShadowBannedAsync(new DefaultHttpContext(), attacker with { Address = "203.0.113.8" }, TestContext.Current.CancellationToken));
 
         // The key in Valkey ends after 15 minutes, and the ban ends with it on each replica, also on one that first saw it shortly before.
         clock.Now = Now.AddMinutes(14);
@@ -379,7 +379,7 @@ public sealed class ValkeyRateLimitStoreTests
             {
                 ({ } hold, Task<RedisResult> result) => LaterAsync(hold.Task, result),
                 ({ } hold, Task<RedisValue> value) => LaterAsync(hold.Task, value),
-                ({ } hold, Task<bool> stored) => LaterAsync(hold.Task, stored),
+                ({ } hold, Task<RedisValue[]> values) => LaterAsync(hold.Task, values),
                 _ => answer,
             };
         }
@@ -412,6 +412,27 @@ public sealed class ValkeyRateLimitStoreTests
                     long burst = (long)values[0];
                     long cost = (long)values[3];
                     long currentTokens = State.Counters.GetOrAdd(key, burst);
+                    if (currentTokens < cost && script.Contains("ZADD", StringComparison.Ordinal))
+                    {
+                        // Budget or ban: KEYS[2]=ban, KEYS[3]=banned members, KEYS[4]=ban of the group, ARGV[6]=members, ARGV[7]=member
+                        HashSet<string> banned = State.Sets.GetOrAdd(keys[2].ToString(), static _ => new(StringComparer.Ordinal));
+                        State.Strings[keys[1].ToString()] = "1";
+                        bool isGroupBanned;
+
+                        lock (banned)
+                        {
+                            _ = banned.Add(values[6].ToString());
+                            isGroupBanned = banned.Count >= (long)values[5];
+                        }
+
+                        if (isGroupBanned)
+                        {
+                            State.Strings[keys[3].ToString()] = "1";
+                        }
+
+                        return Task.FromResult(BudgetResult(isAcquired: false, isGroupBanned));
+                    }
+
                     if (currentTokens < cost)
                     {
                         return Task.FromResult(DecisionResult(0, currentTokens, 1000));
@@ -423,7 +444,9 @@ public sealed class ValkeyRateLimitStoreTests
                         return Task.FromResult(DecisionResult(0, 0, 1000));
                     }
 
-                    return Task.FromResult(DecisionResult(1, next, 0));
+                    return Task.FromResult(script.Contains("ZADD", StringComparison.Ordinal)
+                        ? BudgetResult(isAcquired: true, isGroupBanned: false)
+                        : DecisionResult(1, next, 0));
                 }
 
                 long limit = (long)values[0];
@@ -459,6 +482,14 @@ public sealed class ValkeyRateLimitStoreTests
                 return Task.FromResult(DecisionResult(1, Math.Max(0, limit - updated), 5000));
             }
 
+            if (targetMethod?.Name == nameof(IDatabase.StringGetAsync) && args is [RedisKey[] names, ..])
+            {
+                return State.ExceptionToThrow is { } failure
+                    ? Task.FromException<RedisValue[]>(failure)
+                    : Task.FromResult(Array.ConvertAll(
+                        names, name => State.Strings.TryGetValue(name.ToString(), out string? stored) ? (RedisValue)stored : RedisValue.Null));
+            }
+
             if (targetMethod?.Name == nameof(IDatabase.StringGetAsync) && args is { Length: >= 1 })
             {
                 if (State.ExceptionToThrow is not null)
@@ -475,20 +506,14 @@ public sealed class ValkeyRateLimitStoreTests
                 return Task.FromResult(RedisValue.Null);
             }
 
-            if (targetMethod?.Name == nameof(IDatabase.StringSetAsync) && args is { Length: >= 2 })
-            {
-                if (State.ExceptionToThrow is not null)
-                {
-                    return Task.FromException<bool>(State.ExceptionToThrow);
-                }
-
-                string key = ((RedisKey)args[0]!).ToString();
-                State.Strings[key] = ((RedisValue)args[1]!).ToString();
-                return Task.FromResult(true);
-            }
-
             throw new NotImplementedException(targetMethod?.Name);
         }
+
+        private static RedisResult BudgetResult(bool isAcquired, bool isGroupBanned) =>
+            RedisResult.Create([
+                RedisResult.Create((RedisValue)(isAcquired ? 1 : 0)),
+                RedisResult.Create((RedisValue)(isGroupBanned ? 1 : 0)),
+            ]);
 
         private static RedisResult DecisionResult(long allowed, long remaining, long retryMs) =>
             RedisResult.Create([

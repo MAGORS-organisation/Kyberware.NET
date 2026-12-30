@@ -50,9 +50,9 @@ namespace Kyberware.Edge.Resolution;
 /// existed, a slug whose link lives on another host and a slug whose link is not active are
 /// indistinguishable to the client, so a scan learns nothing from either the body or the clock. On a
 /// cache miss all of them also perform the same second cache write, so the expensive path is uniform
-/// too. The single exception is a network prefix already in the enumeration shadow ban, answered
-/// before any lookup at all — by then the client has proved it is scanning, and the ban exists for exactly
-/// that.
+/// too. The single exception is a client already in the enumeration shadow ban, answered
+/// before any lookup at all — by then its address, or its network, has proved that it is scanning this
+/// host, and the ban exists for exactly that.
 /// </para>
 /// </remarks>
 public sealed class LinkResolver
@@ -217,7 +217,7 @@ public sealed class LinkResolver
         IPAddress? remoteIp = ClientRequestFactory.Canonical(context.Connection.RemoteIpAddress);
         string networkKey = EdgeRateLimitPartitions.NetworkKey(_ipHasher, remoteIp);
 
-        if (!HostNormalizer.TryNormalize(context.Request.Host.Host, out string host))
+        if (!NotFoundEnumerationGuard.TryReadSource(context, networkKey, out NotFoundSource source))
         {
             // The request never named anything addressable, so there is no budget to charge and no
             // click to record.
@@ -227,9 +227,11 @@ public sealed class LinkResolver
             return InterstitialResults.NotFound();
         }
 
-        // The only short circuit in the pipeline, and a deliberate one: a shadow banned prefix is
+        string host = source.Host;
+
+        // The only short circuit in the pipeline, and a deliberate one: a shadow banned client is
         // answered without a cache read or a query, and sees the same document as every other miss.
-        if (await _guard.IsShadowBannedAsync(context, networkKey, cancellationToken))
+        if (await _guard.IsShadowBannedAsync(context, source, cancellationToken))
         {
             EdgeLog.NotServed(_logger, host, NotFoundReasons.ShadowBanned);
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
@@ -294,11 +296,11 @@ public sealed class LinkResolver
 
             // Only a slug that names nothing is a probe. A real link that has expired, is scheduled or
             // is switched off answers with the same 404, but the people following it are its audience,
-            // not a scanner: charging them would shadow ban a whole office or carrier NAT prefix, for
-            // every tenant's links, on the day a campaign ends.
+            // not a scanner: charging them would shadow ban everybody behind the address of an office or of
+            // a mobile network, for all links of the host, on the day a campaign ends.
             if (link is null)
             {
-                outcome = await ChargeNotFoundBudgetAsync(outcome, client, networkKey, cancellationToken);
+                outcome = await ChargeNotFoundBudgetAsync(outcome, source, cancellationToken);
             }
         }
 
@@ -360,7 +362,7 @@ public sealed class LinkResolver
         IPAddress? remoteIp = ClientRequestFactory.Canonical(context.Connection.RemoteIpAddress);
         string networkKey = EdgeRateLimitPartitions.NetworkKey(_ipHasher, remoteIp);
 
-        if (!HostNormalizer.TryNormalize(context.Request.Host.Host, out string host))
+        if (!NotFoundEnumerationGuard.TryReadSource(context, networkKey, out NotFoundSource source))
         {
             EdgeLog.NotServed(_logger, "-", NotFoundReasons.UnusableHost);
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
@@ -368,7 +370,9 @@ public sealed class LinkResolver
             return InterstitialResults.NotFound();
         }
 
-        if (await _guard.IsShadowBannedAsync(context, networkKey, cancellationToken))
+        string host = source.Host;
+
+        if (await _guard.IsShadowBannedAsync(context, source, cancellationToken))
         {
             EdgeLog.NotServed(_logger, host, NotFoundReasons.ShadowBanned);
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
@@ -580,8 +584,7 @@ public sealed class LinkResolver
     /// </remarks>
     private async ValueTask<ResolveOutcome> ChargeNotFoundBudgetAsync(
         ResolveOutcome outcome,
-        ClientContext client,
-        string networkKey,
+        NotFoundSource source,
         CancellationToken cancellationToken)
     {
         if (!string.Equals(outcome.Metric, ResolveOutcomes.NotFound, StringComparison.Ordinal))
@@ -589,7 +592,7 @@ public sealed class LinkResolver
             return outcome;
         }
 
-        if (await _guard.RegisterAsync(networkKey, cancellationToken) == NotFoundVerdict.WithinBudget)
+        if (await _guard.RegisterAsync(source, cancellationToken) == NotFoundVerdict.WithinBudget)
         {
             return outcome;
         }

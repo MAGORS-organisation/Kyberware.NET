@@ -29,7 +29,7 @@ public static class NotFoundReasons
     /// <summary>The link's window has closed and it has no expired target configured.</summary>
     public const string Expired = "expired";
 
-    /// <summary>The network prefix is in the enumeration shadow ban.</summary>
+    /// <summary>The address, or its network, is in the enumeration shadow ban of this host.</summary>
     public const string ShadowBanned = "shadow_banned";
 
     /// <summary>No routing rule matched and the rule set has no default, or the stored rule set could not be read.</summary>

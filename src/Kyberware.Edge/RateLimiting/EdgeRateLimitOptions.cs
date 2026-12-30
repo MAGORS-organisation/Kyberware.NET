@@ -13,8 +13,9 @@ namespace Kyberware.Edge.RateLimiting;
 /// the enumeration defence would switch itself off exactly when the service is most visible.
 /// </para>
 /// <para>
-/// Both are keyed by network prefix rather than by address — /24 for IPv4, /48 for IPv6 — because an
-/// attacker with a single IPv6 allocation otherwise has 2^80 free buckets.
+/// The limit over all resolves is keyed by network prefix rather than by address — /24 for IPv4, /48 for IPv6 — because an
+/// attacker with a single IPv6 allocation otherwise has 2^80 free buckets. The budget for 404 is keyed by address, with the
+/// /64 for IPv6, and by host. It can end in a ban, and a ban of a network also hits people who did nothing.
 /// </para>
 /// </remarks>
 public sealed class EdgeRateLimitOptions
@@ -32,7 +33,7 @@ public sealed class EdgeRateLimitOptions
     /// <summary>Sliding window over every resolve request, keyed by network prefix.</summary>
     public ResolveRateLimitOptions Resolve { get; set; } = new();
 
-    /// <summary>Token bucket over resolve requests that ended in 404, keyed by network prefix.</summary>
+    /// <summary>Token bucket over resolve requests that ended in 404, keyed by address and host.</summary>
     public NotFoundRateLimitOptions NotFound { get; set; } = new();
 
     /// <summary>Sliding window over QR rendering, keyed by address.</summary>
@@ -85,10 +86,10 @@ public sealed class NotFoundRateLimitOptions
     public int Burst { get; set; } = 40;
 
     /// <summary>
-    /// How long a prefix stays shadow banned once it has drained the bucket. Default: 15 minutes.
+    /// How long an address stays shadow banned on a host once it has drained the bucket. Default: 15 minutes.
     /// </summary>
     /// <remarks>
-    /// A shadow banned prefix is answered with the same 404 body as any other miss and the database is
+    /// A shadow banned client is answered with the same 404 body as any other miss and the database is
     /// not consulted, so the scan costs the attacker exactly as much as before and costs the service
     /// nothing.
     /// </remarks>
@@ -96,7 +97,7 @@ public sealed class NotFoundRateLimitOptions
     public int ShadowBanMinutes { get; set; } = 15;
 
     /// <summary>
-    /// How many prefixes are tracked before the least recently seen entries are evicted.
+    /// How many bans, and how many budgets without Valkey, this node keeps. It drops the ones that say nothing anymore first.
     /// </summary>
     [Range(64, 10_000_000)]
     public int TrackedPrefixCapacity { get; set; } = 50_000;

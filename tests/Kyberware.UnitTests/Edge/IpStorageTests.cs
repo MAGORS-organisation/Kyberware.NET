@@ -46,7 +46,7 @@ public sealed class IpStorageTests
         _ = registrations.AddLogging().AddHybridCache();
         await using ServiceProvider services = registrations.BuildServiceProvider();
         using EdgeMetrics metrics = new(meterFactory: null, new DomainVerificationFailureRegistry());
-        using NotFoundEnumerationGuard guard = new(
+        NotFoundEnumerationGuard guard = new(
             Options.Create(new EdgeRateLimitOptions()), clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance);
 
         ILinkStore links = Substitute.For<ILinkStore>();

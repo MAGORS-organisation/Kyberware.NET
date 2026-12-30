@@ -17,6 +17,11 @@ public readonly record struct ValkeyRateLimitDecision(
     long Remaining,
     TimeSpan? RetryAfter);
 
+/// <summary>Outcome of <see cref="ValkeyRateLimitStore.TryAcquireOrBanAsync"/>.</summary>
+/// <param name="IsAcquired"><see langword="true"/> when the member had a token. Otherwise, it has a ban now.</param>
+/// <param name="IsGroupBanned"><see langword="true"/> when its whole group has a ban now too.</param>
+public readonly record struct ValkeyBudgetDecision(bool IsAcquired, bool IsGroupBanned);
+
 /// <summary>
 /// Shared distributed rate-limit and shadow-ban store backed by Valkey atomic Lua scripts
 /// (<see cref="IConnectionMultiplexer"/>), with automatic circuit-breaker fallback to in-process
@@ -140,6 +145,27 @@ public sealed partial class ValkeyRateLimitStore
         redis.call('HSET', KEYS[1], 'tokens', tokens, 'ts', lastTs)
         redis.call('PEXPIRE', KEYS[1], ttlMs)
         return { 1, tokens, 0 }
+        """;
+
+    /// <summary>
+    /// A token bucket for one member of a group. Without a token, the member gets a ban, and the group gets one when enough of
+    /// its members have a ban at the same time. The scores of the sorted set are the ends of these bans.
+    /// </summary>
+    private const string BudgetOrBanScript = $$"""
+        local function take()
+        {{TokenBucketScript}}
+        end
+        if take()[1] == 1 then return { 1, 0 } end
+        local t = redis.call('TIME')
+        local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+        local banMs = tonumber(ARGV[5])
+        redis.call('SET', KEYS[2], '1', 'PX', banMs)
+        redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', nowMs)
+        redis.call('ZADD', KEYS[3], nowMs + banMs, ARGV[7])
+        redis.call('PEXPIRE', KEYS[3], banMs)
+        if redis.call('ZCARD', KEYS[3]) < tonumber(ARGV[6]) then return { 0, 0 } end
+        redis.call('SET', KEYS[4], '1', 'PX', banMs)
+        return { 0, 1 }
         """;
 
     private readonly IConnectionMultiplexer? _redis;
@@ -307,12 +333,20 @@ public sealed partial class ValkeyRateLimitStore
             cancellationToken);
     }
 
-    /// <summary>Checks whether a ban key is active in Valkey.</summary>
+    /// <summary>Asks in one command whether a member of a group, or the whole group, has a ban.</summary>
+    /// <param name="group">
+    /// The group. The name needs a part in braces, so that a cluster keeps all keys of the group on one server.
+    /// </param>
+    /// <param name="member">The member.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The answer, or <see langword="null"/> when Valkey gives none.</returns>
     public async ValueTask<bool?> IsBannedAsync(
-        string partitionKey,
+        string group,
+        string member,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(partitionKey);
+        ArgumentException.ThrowIfNullOrEmpty(group);
+        ArgumentException.ThrowIfNullOrEmpty(member);
 
         if (cancellationToken.IsCancellationRequested || !IsAvailable)
         {
@@ -322,8 +356,10 @@ public sealed partial class ValkeyRateLimitStore
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            RedisValue value = await db.StringGetAsync(BanKeyPrefix + partitionKey).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
-            return !value.IsNull;
+            RedisValue[] bans = await db.StringGetAsync([BanKeyPrefix + group, $"{BanKeyPrefix}{group}:{member}"])
+                .WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
+
+            return !bans[0].IsNull || !bans[1].IsNull;
         }
         catch (Exception ex)
         {
@@ -332,27 +368,72 @@ public sealed partial class ValkeyRateLimitStore
         }
     }
 
-    /// <summary>Stores a distributed ban key in Valkey with the specified TTL.</summary>
-    public async ValueTask SetBanAsync(
-        string partitionKey,
-        TimeSpan duration,
+    /// <summary>
+    /// Takes one token of a member of a group. Without a token, the same step gives the member a ban, and the whole group too
+    /// when <paramref name="membersForGroupBan"/> of its members have one at the same time.
+    /// </summary>
+    /// <param name="group">The group, with a part in braces as in <see cref="IsBannedAsync"/>.</param>
+    /// <param name="member">The member.</param>
+    /// <param name="burst">Tokens of a full bucket.</param>
+    /// <param name="tokensPerPeriod">New tokens after each period.</param>
+    /// <param name="period">The period.</param>
+    /// <param name="ban">How long a ban lasts.</param>
+    /// <param name="membersForGroupBan">Members with a ban that give the group one.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The decision, or <see langword="null"/> when Valkey gives none.</returns>
+    public async ValueTask<ValkeyBudgetDecision?> TryAcquireOrBanAsync(
+        string group,
+        string member,
+        int burst,
+        int tokensPerPeriod,
+        TimeSpan period,
+        TimeSpan ban,
+        int membersForGroupBan,
         CancellationToken cancellationToken = default)
     {
-        ArgumentException.ThrowIfNullOrEmpty(partitionKey);
+        ArgumentException.ThrowIfNullOrEmpty(group);
+        ArgumentException.ThrowIfNullOrEmpty(member);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(burst);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tokensPerPeriod);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(period, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ban, TimeSpan.Zero);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(membersForGroupBan);
 
-        if (duration <= TimeSpan.Zero || cancellationToken.IsCancellationRequested || !IsAvailable)
+        if (cancellationToken.IsCancellationRequested || !IsAvailable)
         {
-            return;
+            return null;
         }
 
         try
         {
             IDatabase db = _redis!.GetDatabase();
-            _ = await db.StringSetAsync(BanKeyPrefix + partitionKey, "1", duration).WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
+            RedisResult raw = await db.ScriptEvaluateAsync(
+                    BudgetOrBanScript,
+                    [
+                        $"{KeyPrefix}{group}:{member}",
+                        $"{BanKeyPrefix}{group}:{member}",
+                        KeyPrefix + group,
+                        BanKeyPrefix + group,
+                    ],
+                    [
+                        burst,
+                        tokensPerPeriod,
+                        Math.Max(1, (long)Math.Ceiling(period.TotalMilliseconds)),
+                        1,
+                        Math.Max(1, (long)Math.Ceiling(ban.TotalMilliseconds)),
+                        membersForGroupBan,
+                        member,
+                    ])
+                .WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
+
+            return (RedisResult[]?)raw is { Length: 2 } parts
+                ? new ValkeyBudgetDecision((long)parts[0] == 1, (long)parts[1] == 1)
+                : null;
         }
         catch (Exception ex)
         {
             TripBackoff(ex);
+            return null;
         }
     }
 
