@@ -580,6 +580,54 @@ public sealed class DomainsHttpTests(KyberwareInfrastructureFixture infrastructu
     }
 
     /// <summary>
+    /// An active domain can have visitors, so the edge nodes have its short links and its association files in their caches.
+    /// The new tenant must not serve them.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task Create_ThatTakesAnActiveDomain_StopsItsShortLinksAndItsFilesOnEachEdgeNode()
+    {
+        Fixture fixture = await SeedAsync("domains-cached");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid other = await TestSeed.TenantAsync(Database, "domains-cached-other", cancellationToken: Ct);
+        string host = TestSeed.UniqueHost("domains-cached-host");
+        Guid claim = await TestSeed.DomainAsync(Database, other, host, cancellationToken: Ct);
+        _ = await TestSeed.AppAsync(Database, other, claim, "ios", "com.example.cached", "ABCDE12345", cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Database, other, claim, "cached", "https://example.com/cached", cancellationToken: Ct);
+        using HttpClient first = StartEdge().CreateDirectClient();
+        using HttpClient second = StartEdge().CreateDirectClient();
+
+        foreach (HttpClient edge in new[] { first, second })
+        {
+            Assert.Equal(HttpStatusCode.Found, await VisitAsync(edge, "/cached"));
+            Assert.Equal(HttpStatusCode.OK, await VisitAsync(edge, "/.well-known/apple-app-site-association"));
+        }
+
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        using HttpResponseMessage response = await fixture.Key.PostRawAsync(
+            client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+
+        foreach (HttpClient edge in new[] { first, second })
+        {
+            await Eventually.TrueAsync(
+                async () => await VisitAsync(edge, "/cached") == HttpStatusCode.NotFound
+                    && await VisitAsync(edge, "/.well-known/apple-app-site-association") == HttpStatusCode.NotFound,
+                "the end of the short link and of the file",
+                Ct,
+                TimeSpan.FromSeconds(5));
+        }
+
+        async Task<HttpStatusCode> VisitAsync(HttpClient edge, string path)
+        {
+            using HttpRequestMessage request = new(HttpMethod.Get, path);
+            request.Headers.Host = host;
+            using HttpResponseMessage answer = await edge.SendAsync(request, Ct);
+
+            return answer.StatusCode;
+        }
+    }
+
+    /// <summary>
     /// Without a value of the setting, the number of the tenants decides. The proof protects one tenant from another, and
     /// a tenant that is suspended can come back.
     /// </summary>

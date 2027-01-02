@@ -336,6 +336,49 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
         Assert.Equal(1L, await EntriesAsync("domain.updated"));
     }
 
+    /// <summary>The holder cannot keep the host with a flood of requests, and no request ends with an error of the server.</summary>
+    [RequiresDockerFact]
+    public async Task AHolderThatUsesItsDomain_WhileTheOwnerTakesTheHost_LosesItOneTime()
+    {
+        Fixture fixture = await SeedAsync("race-busy");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid holder = await TestSeed.TenantAsync(Database, "race-busy-holder", cancellationToken: Ct);
+        ControlCredentials holderKey = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, holder, "owner", Ct);
+        string host = TestSeed.UniqueHost("race-busy-host");
+        Guid claim = await TestSeed.DomainAsync(Database, holder, host, cancellationToken: Ct);
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        string path = "/api/v1/domains/" + claim.ToString();
+
+        List<Task<HttpResponseMessage>> takeovers = [];
+        List<Task<HttpResponseMessage>> uses = [];
+        for (int i = 0; i < 10; i++)
+        {
+            takeovers.Add(fixture.Key.PostRawAsync(client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct));
+            uses.Add(holderKey.PatchRawAsync(client, path, """{"is_default": true, "is_active": true}""", Ct));
+            uses.Add(holderKey.SendRawAsync(client, HttpMethod.Post, path + "/verify-ownership", null, null, Ct));
+            uses.Add(holderKey.PostRawAsync(
+                client, "/api/v1/links", $$"""{"domain_id": "{{claim}}", "slug": "busy-{{i}}", "target_url": "https://1.1.1.1/"}""", Ct));
+        }
+
+        HttpResponseMessage[] taken = await Task.WhenAll(takeovers);
+        HttpResponseMessage[] used = await Task.WhenAll(uses);
+
+        Assert.Single(taken, static answer => answer.StatusCode == HttpStatusCode.Created);
+        Assert.Equal(9, taken.Count(static answer => answer.StatusCode == HttpStatusCode.Conflict));
+        Assert.DoesNotContain(used, static answer => answer.StatusCode >= HttpStatusCode.InternalServerError);
+        Assert.Equal(
+            fixture.TenantId,
+            await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
+        Assert.Equal(
+            "false",
+            await Sql.ScalarAsync<string>(Database.DataSource, "SELECT is_active::text FROM domains WHERE id = $1", [claim], Ct));
+
+        foreach (HttpResponseMessage answer in taken.Concat(used))
+        {
+            answer.Dispose();
+        }
+    }
+
     [RequiresDockerFact]
     public async Task ADomainThatIsVerifiedWhileItIsChanged_KeepsBothChanges()
     {
