@@ -194,18 +194,22 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
         {
             takeoverRisk = options.ReportUnresolvableAsTakeoverRisk && LooksLikeTakeover(servedBefore, run.Response);
 
-            if (takeoverRisk)
-            {
-                LogTakeoverRisk(_logger, domain.Host, domain.LastVerifiedAt);
-            }
-
             failure = FailureEvent(domain, run.Response, takeoverRisk, Clock.GetUtcNow());
         }
 
         // The checks above made the outbound requests; what they found is recorded together
         // with the event that announces a failure.
-        await scope.ServiceProvider.GetRequiredService<DomainRepository>()
-            .RecordVerificationRunAsync(domain.Id, run.Runs, failure, cancellationToken);
+        if (!await scope.ServiceProvider.GetRequiredService<DomainRepository>()
+            .RecordVerificationRunAsync(domain.Id, domain.Host, run.Runs, failure, cancellationToken))
+        {
+            // The owner of the host took it during the checks, so the results are not about this domain anymore.
+            return (Ok: true, TakeoverRisk: false);
+        }
+
+        if (takeoverRisk)
+        {
+            LogTakeoverRisk(_logger, domain.Host, domain.LastVerifiedAt);
+        }
 
         return (run.Response.Ok, takeoverRisk);
     }

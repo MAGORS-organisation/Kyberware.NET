@@ -315,11 +315,12 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
         WebhookSubscription subscription = await AddFailureSubscriptionAsync(scope, tenantId);
 
-        await scope.Resolve<DomainRepository>().RecordVerificationRunAsync(
+        Assert.True(await scope.Resolve<DomainRepository>().RecordVerificationRunAsync(
             domainId,
+            await HostAsync(domainId),
             [FailedTlsCheck(domainId)],
             FailureEvent(),
-            Ct);
+            Ct));
 
         Assert.Equal(1L, await VerificationCountAsync(domainId));
         Assert.Equal(
@@ -339,11 +340,14 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
         WebhookSubscription subscription = await AddFailureSubscriptionAsync(scope, tenantId);
 
+        string host = await HostAsync(domainId);
+
         await using (await OutboxRefusal.BeginAsync(Database.DataSource, subscription.Id, Ct))
         {
             _ = await Assert.ThrowsAnyAsync<DbUpdateException>(
                 () => scope.Resolve<DomainRepository>().RecordVerificationRunAsync(
                     domainId,
+                    host,
                     [FailedTlsCheck(domainId)],
                     FailureEvent(),
                     Ct));
@@ -651,6 +655,9 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost(name), cancellationToken: Ct);
         return (tenantId, domainId);
     }
+
+    private async Task<string> HostAsync(Guid domainId) =>
+        (await Sql.ScalarAsync<string>(Database.DataSource, "SELECT host::text FROM domains WHERE id = $1", [domainId], Ct))!;
 
     private Task<long> VerificationCountAsync(Guid domainId) =>
         Sql.ScalarAsync<long>(

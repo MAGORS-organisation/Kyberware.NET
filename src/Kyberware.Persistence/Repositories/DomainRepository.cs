@@ -330,55 +330,71 @@ public sealed class DomainRepository
     /// the event that announces it.
     /// </summary>
     /// <param name="domainId">The domain that was checked.</param>
+    /// <param name="host">The host that was checked.</param>
     /// <param name="runs">One row per check of the pass.</param>
     /// <param name="failure">The <c>domain.verification_failed</c> event, or <see langword="null"/>
     /// when the pass succeeded.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>A task that completes when the pass is recorded.</returns>
+    /// <returns><see langword="false"/> when the domain lost the host during the pass. Then nothing is recorded.</returns>
     /// <exception cref="ArgumentException">A run belongs to another domain.</exception>
     /// <remarks>
-    /// One <c>SaveChangesAsync</c> is one transaction: the check rows, the domain's status and the
-    /// outbox rows of the failure event commit together or not at all.
+    /// One transaction: the check rows, the domain's status and the outbox rows of the failure event commit together or not
+    /// at all. The lock holds back a takeover of the host (<see cref="TakeHostOfUnverifiedDomainAsync"/>).
     /// </remarks>
-    public async Task RecordVerificationRunAsync(
+    public Task<bool> RecordVerificationRunAsync(
         Guid domainId,
+        string host,
         IReadOnlyList<DomainVerification> runs,
         OutboxEvent? failure,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(runs);
 
-        // Load through the tenant filter: this is the check that keeps a pass from being written
-        // against a foreign domain.
-        LinkDomain domain = await _db.Domains.FirstOrDefaultAsync(d => d.Id == domainId, cancellationToken)
-            ?? throw new InvalidOperationException("The domain does not exist or does not belong to the tenant in scope.");
-
-        DateTimeOffset now = _timeProvider.GetUtcNow();
-
-        foreach (DomainVerification run in runs)
-        {
-            if (run.DomainId != domainId)
+        return _db.InTransactionAsync(
+            async token =>
             {
-                throw new ArgumentException("Every run of a pass must belong to the domain of the pass.", nameof(runs));
-            }
+                // Load through the tenant filter: this is the check that keeps a pass from being written
+                // against a foreign domain.
+                LinkDomain domain = await _db.Domains
+                    .FromSql($"SELECT * FROM domains WHERE tenant_id = {_db.TenantFilterValue} AND id = {domainId} FOR UPDATE")
+                    .FirstOrDefaultAsync(token)
+                    ?? throw new InvalidOperationException("The domain does not exist or does not belong to the tenant in scope.");
 
-            Stage(domain, run, now);
-        }
+                if (!string.Equals(domain.Host, host, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
 
-        if (failure is not null)
-        {
-            List<WebhookDelivery> deliveries = await WebhookRepository.PrepareDeliveriesAsync(
-                _db,
-                domain.TenantId,
-                failure.EventType,
-                failure.PayloadJson,
-                now,
-                cancellationToken);
+                DateTimeOffset now = _timeProvider.GetUtcNow();
 
-            _db.WebhookDeliveries.AddRange(deliveries);
-        }
+                foreach (DomainVerification run in runs)
+                {
+                    if (run.DomainId != domainId)
+                    {
+                        throw new ArgumentException("Every run of a pass must belong to the domain of the pass.", nameof(runs));
+                    }
 
-        await _db.SaveChangesAsync(cancellationToken);
+                    Stage(domain, run, now);
+                }
+
+                if (failure is not null)
+                {
+                    List<WebhookDelivery> deliveries = await WebhookRepository.PrepareDeliveriesAsync(
+                        _db,
+                        domain.TenantId,
+                        failure.EventType,
+                        failure.PayloadJson,
+                        now,
+                        token);
+
+                    _db.WebhookDeliveries.AddRange(deliveries);
+                }
+
+                await _db.SaveChangesAsync(token);
+
+                return true;
+            },
+            cancellationToken);
     }
 
     /// <summary>Reads the recent verification runs of a domain, newest first.</summary>
