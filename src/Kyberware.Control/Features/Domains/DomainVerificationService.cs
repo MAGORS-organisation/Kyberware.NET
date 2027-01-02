@@ -1,8 +1,7 @@
-using System.Net;
-using System.Net.Sockets;
 using System.Text.Json;
 
 using Kyberware.Control.Configuration;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Workers;
 
 using Microsoft.Extensions.Options;
@@ -63,6 +62,7 @@ public sealed class DomainVerificationService
     public const string FailedStatus = "failed";
 
     private readonly IHttpClientFactory _clients;
+    private readonly PublicHostResolver _hosts;
     private readonly AppRepository _apps;
     private readonly TimeProvider _timeProvider;
     private readonly KyberwareControlOptions _options;
@@ -71,6 +71,7 @@ public sealed class DomainVerificationService
 
     /// <summary>Creates the service.</summary>
     /// <param name="clients">Factory of the SSRF-guarded HTTP client.</param>
+    /// <param name="hosts">Resolves the host of the domain.</param>
     /// <param name="apps">Application storage, for the identifiers the files must contain.</param>
     /// <param name="timeProvider">Clock used to stamp the run.</param>
     /// <param name="options">Control-plane options, for the propagation notice.</param>
@@ -78,6 +79,7 @@ public sealed class DomainVerificationService
     /// <param name="workerOptions">Optional worker settings supplying fetch timeout and document size cap.</param>
     public DomainVerificationService(
         IHttpClientFactory clients,
+        PublicHostResolver hosts,
         AppRepository apps,
         TimeProvider timeProvider,
         IOptions<KyberwareControlOptions> options,
@@ -85,12 +87,14 @@ public sealed class DomainVerificationService
         IOptions<WorkerOptions>? workerOptions = null)
     {
         ArgumentNullException.ThrowIfNull(clients);
+        ArgumentNullException.ThrowIfNull(hosts);
         ArgumentNullException.ThrowIfNull(apps);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
 
         _clients = clients;
+        _hosts = hosts;
         _apps = apps;
         _timeProvider = timeProvider;
         _options = options.Value;
@@ -206,7 +210,10 @@ public sealed class DomainVerificationService
             + $"reads the new file only when the user installs or updates the app.");
     }
 
-    /// <summary>Resolves the host.</summary>
+    /// <summary>
+    /// Resolves the host. A tenant reads one code and one text for a host that does not resolve and for a host with an address
+    /// that is not public (<see cref="PublicHostResolver"/>).
+    /// </summary>
     /// <param name="host">The host.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The check result.</returns>
@@ -225,61 +232,20 @@ public sealed class DomainVerificationService
             };
         }
 
-        try
-        {
-            IPAddress[] addresses = await Dns.GetHostAddressesAsync(host, cancellationToken);
-
-            if (addresses.Length == 0)
-            {
-                return new VerificationCheckResult
-                {
-                    Kind = DnsKind,
-                    Status = FailedStatus,
-                    Codes = ["dns.unresolved"],
-                    Detail = "The host does not resolve to any address.",
-                };
-            }
-
-            foreach (IPAddress address in addresses)
-            {
-                if (TargetUrlPolicy.IsForbiddenAddress(address))
-                {
-                    return new VerificationCheckResult
-                    {
-                        Kind = DnsKind,
-                        Status = FailedStatus,
-                        Codes = ["dns.private_address"],
-                        Detail = "The host resolves to an address that is not routable on the public "
-                            + "internet, so devices could not reach it.",
-                    };
-                }
-            }
-
-            return new VerificationCheckResult
+        return await _hosts.IsPublicAsync(host, cancellationToken)
+            ? new VerificationCheckResult
             {
                 Kind = DnsKind,
                 Status = OkStatus,
                 Detail = "The host resolves to a public address.",
-            };
-        }
-        catch (SocketException exception)
-        {
-            if (_logger.IsEnabled(LogLevel.Information))
-            {
-                _logger.LogInformation(
-                    "Name resolution failed for {Host} during verification: {SocketError}.",
-                    host,
-                    exception.SocketErrorCode);
             }
-
-            return new VerificationCheckResult
+            : new VerificationCheckResult
             {
                 Kind = DnsKind,
                 Status = FailedStatus,
                 Codes = ["dns.unresolved"],
-                Detail = "The host could not be resolved.",
+                Detail = PublicHostResolver.Refusal,
             };
-        }
     }
 
     /// <summary>Fetches one association file.</summary>
@@ -402,15 +368,21 @@ public sealed class DomainVerificationService
     /// Maps transport exceptions to bounded user-safe messages so internal DNS resolvers, socket
     /// endpoints, or proxy details are never returned to callers.
     /// </summary>
-    private static string SanitizeTransportError(HttpRequestException exception) => exception.HttpRequestError switch
+    private static string SanitizeTransportError(HttpRequestException exception) => ErrorOf(exception) switch
     {
-        HttpRequestError.NameResolutionError => "The domain name could not be resolved.",
+        HttpRequestError.NameResolutionError => PublicHostResolver.Refusal,
         HttpRequestError.ConnectionError => "Could not establish a TCP connection to the host.",
         HttpRequestError.SecureConnectionError => "The TLS handshake with the host failed.",
         HttpRequestError.ResponseEnded => "The connection was closed before the response finished.",
         HttpRequestError.HttpProtocolError => "The host returned an invalid HTTP response.",
         _ => "The verification request to the host failed.",
     };
+
+    /// <summary>The refusal of the guarded connection has the category, and the handler wraps it in a connection error.</summary>
+    private static HttpRequestError ErrorOf(HttpRequestException exception) =>
+        exception.InnerException is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError }
+            ? HttpRequestError.NameResolutionError
+            : exception.HttpRequestError;
 
     /// <summary>Judges the Apple association file.</summary>
     /// <param name="fetch">What the host answered.</param>

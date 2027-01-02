@@ -159,6 +159,7 @@ public sealed partial class WebhookDispatchWorker : LeaderElectedBackgroundServi
             }
 
             WebhookAttempt attempt = await _dispatcher.SendAsync(
+                delivery.SubscriptionId,
                 delivery.Url,
                 delivery.SecretEncrypted,
                 delivery.EventType,

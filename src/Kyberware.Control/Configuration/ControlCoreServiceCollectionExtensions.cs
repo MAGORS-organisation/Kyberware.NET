@@ -200,6 +200,7 @@ public static class ControlCoreServiceCollectionExtensions
         services.TryAddScoped<DomainVerificationService>();
         services.TryAddSingleton<IDnsTxtResolver, UdpDnsTxtResolver>();
         services.TryAddSingleton<DomainOwnershipVerifier>();
+        services.TryAddScoped<DomainOwnershipRule>();
 
         services.AddHybridCache(options => options.ReportTagMetrics = true);
 
@@ -229,6 +230,7 @@ public static class ControlCoreServiceCollectionExtensions
     /// </remarks>
     private static void AddOutboundHttp(IServiceCollection services)
     {
+        services.AddPublicHostResolver();
         services.AddHttpClient(DomainVerificationService.HttpClientName, static (provider, client) =>
         {
             Kyberware.Control.Workers.WorkerOptions? workers =
@@ -239,7 +241,8 @@ public static class ControlCoreServiceCollectionExtensions
             client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
         })
             .ConfigurePrimaryHttpMessageHandler(
-                static () => PublicEndpointGuard.CreateHandler(TimeSpan.FromSeconds(5)));
+                static provider => PublicEndpointGuard.CreateHandler(
+                    TimeSpan.FromSeconds(5), provider.GetRequiredService<PublicHostResolver>()));
     }
 
     /// <summary>Registers the readiness check.</summary>

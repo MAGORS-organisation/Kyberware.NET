@@ -263,7 +263,7 @@ internal sealed class WebhookAddCommand
             "Webhook " + shortId + " added: " + WebhookText.EventSentence(WebhookColumns.Events(created.EventTypes))
                 + " events go to " + address + ".");
         OneTimeSecret.Write(output, created.Secret ?? string.Empty, OneTimeSecret.SigningSecretLabel, OneTimeSecret.SigningSecretWarning);
-        foreach (string line in WebhookSigningHelp.Lines(profile.Server, created.SigningKeyId))
+        foreach (string line in WebhookSigningHelp.Lines(created.Id, profile.Server, created.SigningKeyId))
         {
             output.Info(line);
         }

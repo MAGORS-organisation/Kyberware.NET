@@ -99,6 +99,7 @@ public sealed class SetupDnsStepTests
                 .. Intro,
                 DomainDone,
                 .. RecordLines[..^1],
+                "· Until it is verified, another workspace can take go.example.com with a DNS record of its own, also while the domain is on.",
                 "· Skipped. Run `kyberware domains verify go.example.com` once the record is visible.",
                 PointAtEdge,
                 .. AllOkChecks,
@@ -107,7 +108,7 @@ public sealed class SetupDnsStepTests
                 LinkDone,
                 SdkKeyDone,
             ],
-            workspace.Cli.StdoutLines[..24]);
+            workspace.Cli.StdoutLines[..25]);
         Assert.Empty(workspace.Cli.StderrLines);
         Assert.Equal(0, workspace.OwnershipChecks);
         Assert.Single(workspace.Writes());

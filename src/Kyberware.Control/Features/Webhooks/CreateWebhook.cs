@@ -42,6 +42,7 @@ public static class CreateWebhook
     /// <param name="keys">Webhook signing keys, so the response can name the published key.</param>
     /// <param name="audit">Audit trail.</param>
     /// <param name="options">Webhook options.</param>
+    /// <param name="hosts">Resolves the host of the destination.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>201 with the subscription and its secret, or a problem document.</returns>
@@ -54,6 +55,7 @@ public static class CreateWebhook
         WebhookSigningKeys keys,
         AuditLogWriter audit,
         IOptionsMonitor<WebhookOptions> options,
+        PublicHostResolver hosts,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
@@ -74,6 +76,7 @@ public static class CreateWebhook
         WebhookDestinationVerdict destination = await WebhookDestinationPolicy.ValidateAsync(
             request.Url,
             current.AllowPrivateDestinations,
+            hosts,
             cancellationToken);
 
         if (!destination.Accepted)

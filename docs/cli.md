@@ -1047,16 +1047,22 @@ kyberware domains edit go.example.com --consent-mode aggregate_only
 kyberware domains history go.example.com
 ```
 
-- **DNS TXT record:** the server needs it only with `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true` (Helm:
-  `control.config.requireDomainOwnershipVerification`). `--wait` looks for it every 30 seconds, for 10 minutes or for
-  the time in `--timeout`.
+- **DNS TXT record:** a new domain needs it as soon as the server has more than one workspace. Until the server finds
+  the record, the domain is off. A domain that is on stays on, and `kyberware domains list` shows
+  `active, ownership not verified`. `--wait` looks for the record every 30 seconds, for 10 minutes or for the time in
+  `--timeout`.
+- **Setting of the server:** `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION` (Helm:
+  `control.config.requireDomainOwnershipVerification`) changes this rule. With `true`, each new domain needs the record.
+  With `false`, no domain needs it. With `KYBERWARE_SINGLE_TENANT=true` and an empty value, no domain needs it either.
+- **Check `DNS`:** it fails when the host does not resolve, or when one of its addresses is not public. The output does
+  not say which of the two it is. The log of the control plane has the reason: look for `is not a permitted destination`.
 - **Association files:** `/.well-known/apple-app-site-association` for iOS, and `/.well-known/assetlinks.json` for
   Android.
 - **Consent mode:** a domain can only have a stricter consent mode than its workspace. `inherit` removes it from the
   domain.
 
-**If a different workspace has the host,** `kyberware domains add <host>` ends with exit code 5. On a server that needs
-the DNS TXT record, you can prove that the host is yours:
+**If a different workspace has the host,** `kyberware domains add <host>` ends with exit code 5. You can prove that the
+host is yours, with each value of the setting:
 
 1. Run `kyberware domains add <host>` with a key of your own workspace. The output shows a TXT record. With `--json`,
    this record is in the hint on standard error.
@@ -1064,21 +1070,24 @@ the DNS TXT record, you can prove that the host is yours:
 3. Run `kyberware domains add <host>` again.
    - If the output shows the TXT record again, the server did not find it. Try again after one hour. A DNS server can
      remember that the record did not exist.
-   - If the output does not show the TXT record anymore, the server found it, but the other domain keeps the host. This
-     domain is on, or its workspace proved the ownership. Ask the instance operator.
+   - If the output does not show the TXT record anymore, the server found it, but the other domain keeps the host. Its
+     workspace proved the ownership, or visitors used the domain and it has a short link in quarantine. Ask the instance
+     operator.
 4. **Verification:** Run `kyberware domains verify <host>`. Each check must pass.
 
-> **CAUTION — Loss of a Host:** On a server that needs the DNS TXT record, a domain can lose its host to a different
-> workspace. This is possible only while the domain is off and nobody verified its ownership. To prevent it, run
-> `kyberware domains verify <domain>`.
+> **CAUTION — Loss of a Host:** A domain can lose its host to a different workspace, also while the domain is on. This is
+> possible only while nobody verified its ownership. To prevent it, publish the TXT record that
+> `kyberware domains get <domain>` shows, and run `kyberware domains verify <domain>`. If the setting of the server is
+> `false`, only the answer to `POST /api/v1/domains/{id}/verify-ownership` has this record.
 
 - **With its own TXT record,** a workspace can take such a host at any time. The only exception is a domain that
   visitors used, and that has a short link in quarantine.
 - **Without a TXT record,** a workspace can take the host 24 hours after its registration (the default of the server).
-  The domain must have no short links, no apps, and no counted click.
+  This is possible only on a server that needs the record. The domain must be off, and it must have no short links, no
+  apps, and no counted click.
 - **Counted clicks:** the server counts a click up to about 75 minutes later, and only if its short link still exists.
   With the experimental ClickHouse provider, it counts no click for this rule.
-- **After the loss,** the host of the domain ends with `.invalid`. You cannot verify it, and its short links do not
+- **After the loss,** the domain is off, and its host ends with `.invalid`. You cannot verify it, and its short links do not
   open. Create them again on a different domain, delete them here, and remove the domain.
 
 ### `apps` and `apps sdk-keys`
@@ -1136,8 +1145,10 @@ kyberware webhooks deliveries replay-dead --limit 100
   when you create, import, change, or archive a short link. The deletion of a short link sends no event.
 - **Status of a delivery:** `waiting`, `retrying`, `given-up`, or `delivered`. The value `failed` selects `retrying` and
   `given-up`.
-- **Signature:** `webhooks add` also names the key that signs `v2` now. The server replaces this key regularly. Thus
-  your endpoint must find the key by the `kid` of each delivery
+- **Signature:** `v2` signs the time, the ID of the webhook, and the body. `webhooks add` shows this ID and names the key
+  that signs now. Store the ID, because your endpoint must not take it from a request. For a webhook that you already have,
+  `kyberware webhooks list --json` shows the complete ID, and the table shows only its last 8 characters. The server replaces the
+  key regularly. Thus your endpoint must find the key by the `kid` of each delivery
   ([Webhook Signing Keys](../README.md#webhook-signing-keys)).
 
 ### `stats`
@@ -1272,7 +1283,7 @@ kyberware workspaces edit acme --suspend
 ```
 
 - **New workspace:** it has no API key, and you cannot create one from a different workspace. Its people use single
-  sign-on.
+  sign-on. From the second workspace on, each new domain needs a [DNS TXT record](#domains).
 - **Workspace of the instance operator:** nobody can suspend or delete it.
 - **Consent mode:** [Consent Modes](../README.md#consent-modes) says what the server stores in each one. Deferred deep
   links need `full`. With `off`, `stats` counts no installs and no conversions.

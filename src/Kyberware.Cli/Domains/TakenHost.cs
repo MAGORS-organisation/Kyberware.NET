@@ -19,8 +19,8 @@ internal static class TakenHost
     /// <param name="exception">The refusal of <c>POST /api/v1/domains</c>.</param>
     /// <param name="host">The host as the server stores it.</param>
     /// <returns>
-    /// The record; <see langword="null"/> when the host is not taken, when the server names no record (it asks for no
-    /// proof, or it found the proof already), or when the record is not in the Kyberware form for this host.
+    /// The record; <see langword="null"/> when the host is not taken, when the server names no record (it found the proof
+    /// already), or when the record is not in the Kyberware form for this host.
     /// </returns>
     public static DnsRecord? Record(KyberwareApiException exception, string host)
     {

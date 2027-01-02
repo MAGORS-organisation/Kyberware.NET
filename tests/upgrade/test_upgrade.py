@@ -219,16 +219,26 @@ class SignatureTests(unittest.TestCase):
     def openssl(self, *arguments: str) -> None:
         subprocess.run(["openssl", *arguments], cwd=self.folder, check=True, capture_output=True)
 
-    def delivery(self, body: bytes = b"{}", kid: str = "k1") -> Delivery:
+    def delivery(self, body: bytes = b"{}", kid: str = "k1", recipient: str = "w1.") -> Delivery:
         signed = b"1700000000." + body
-        (self.folder / "message").write_bytes(signed)
+        (self.folder / "message").write_bytes(b"1700000000." + recipient.encode() + body)
         self.openssl("pkeyutl", "-sign", "-inkey", "key.pem", "-rawin", "-in", "message", "-out", "signature")
         v1 = base64.b64encode(hmac.new(b"s" * 32, signed, hashlib.sha256).digest()).decode()
         v2 = base64.b64encode((self.folder / "signature").read_bytes()).decode()
         return Delivery("/", {"kyberware-signature": f"t=1700000000,v1={v1},v2={v2},kid={kid}"}, body, 0)
 
+    def problem(self, delivery: Delivery, release: str = "1.0.0-b1", secret: str = "") -> str:
+        return signature_problem(delivery, release, "w1", secret or self.secret, self.key_set) or ""
+
     def test_both_signatures_are_correct(self) -> None:
-        self.assertIsNone(signature_problem(self.delivery(), self.secret, self.key_set))
+        self.assertEqual(self.problem(self.delivery()), "")
+
+    def test_v2_has_the_form_of_its_release(self) -> None:
+        old, new, foreign = self.delivery(recipient=""), self.delivery(), self.delivery(recipient="w2.")
+        self.assertEqual(self.problem(old, "1.0.0-a3"), "")
+        for delivery, release in ((new, "1.0.0-a3"), (old, "1.0.0-b1"), (foreign, "1.0.0-b1"), (old, "1.0.0")):
+            with self.subTest(release=release):
+                self.assertIn("v2 does not fit", self.problem(delivery, release))
 
     def test_each_wrong_part_is_a_problem(self) -> None:
         other = base64.b64encode(b"o" * 32).decode()
@@ -244,7 +254,7 @@ class SignatureTests(unittest.TestCase):
             (unsigned, self.secret, "has only"),
         ):
             with self.subTest(problem=problem):
-                self.assertIn(problem, signature_problem(delivery, secret, self.key_set) or "")
+                self.assertIn(problem, self.problem(delivery, secret=secret))
 
 
 @unittest.skipIf(os.name == "nt", "the CLI client of this test is a shell script")

@@ -81,7 +81,7 @@ public sealed class DomainGetTests
     }
 
     [Fact]
-    public async Task An_active_domain_with_ownership_pending_shows_its_record_without_the_claim_note()
+    public async Task An_active_domain_with_ownership_pending_shows_its_record_and_who_can_take_it()
     {
         using CliHarness cli = await SignedInAsync(false, WorkspaceFixtures.PendingDomainObject(isActive: true));
         WorkspaceFixtures.AnswerApps(cli);
@@ -90,7 +90,13 @@ public sealed class DomainGetTests
 
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal("active, ownership not verified", cli.DetailValue("Status"));
-        Assert.Equal([.. RecordBlock, ThenRun], cli.StdoutLines[12..]);
+        Assert.Equal(
+            [
+                .. RecordBlock,
+                ThenRun,
+                "· Until it is verified, another workspace can take go.example.com with a DNS record of its own, also while the domain is on.",
+            ],
+            cli.StdoutLines[12..]);
         Assert.Empty(cli.StderrLines);
     }
 

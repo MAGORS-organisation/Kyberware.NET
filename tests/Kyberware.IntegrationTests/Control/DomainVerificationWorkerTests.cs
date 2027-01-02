@@ -74,6 +74,63 @@ public sealed class DomainVerificationWorkerTests(KyberwareInfrastructureFixture
             Ct) == 1;
     }
 
+    /// <summary>
+    /// A pass can take long, and an active domain can lose its host to the owner of the host in the meantime. The results are
+    /// about the host, so the domain that lost it gets none of them, and its tenant gets no event about a host of another tenant.
+    /// </summary>
+    [RequiresDockerFact]
+    public async Task ADomainThatLosesItsHostDuringTheCheck_GetsNoResultOfThatHost()
+    {
+        Guid tenantId = await TestSeed.TenantAsync(Database, "nightly-lost", cancellationToken: Ct);
+        string lostHost = TestSeed.UniqueHost("nightly-lost");
+        Guid lost = await TestSeed.DomainAsync(Database, tenantId, lostHost, cancellationToken: Ct);
+        Guid other = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("nightly-kept"), cancellationToken: Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "UPDATE domains SET last_verified_at = now() - interval '1 day' WHERE id = $1", [other], Ct);
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource,
+            """
+            INSERT INTO webhook_subscriptions (id, tenant_id, url, secret_encrypted, event_types, is_active)
+            VALUES (gen_random_uuid(), $1, 'https://hooks.example.com/', '\x00', '{domain.verification_failed}', true)
+            """,
+            [tenantId],
+            Ct);
+
+        KyberwareTestHost<KyberwareControlOptions> control = StartControl(
+            settings =>
+            {
+                KyberwareTestSettings.RunOnly(settings, "DomainVerification");
+                settings["Kyberware:Workers:DomainVerification:RunAtStartup"] = "true";
+            },
+            replaceServices: services => Serve(services, async host =>
+            {
+                if (host == lostHost)
+                {
+                    _ = await Sql.ExecuteAsync(
+                        Database.DataSource, "UPDATE domains SET host = id || '.invalid', is_active = false WHERE id = $1", [lost], Ct);
+                }
+
+                return FileWith(HalfOfACharacter);
+            }));
+        using HttpClient client = control.CreateClient();
+
+        await Eventually.TrueAsync(
+            async () => await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM domain_verifications WHERE domain_id = $1", [other], Ct) > 0,
+            "the check of the other domain",
+            Ct,
+            TimeSpan.FromSeconds(30));
+
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM domain_verifications WHERE domain_id = $1", [lost], Ct));
+        Assert.Equal(
+            0L,
+            await Sql.ScalarAsync<long>(
+                Database.DataSource, "SELECT count(*) FROM webhook_deliveries WHERE strpos(payload::text, $1) > 0", [lostHost], Ct));
+    }
+
     /// <summary>The route that checks one domain shows such a file as a failed check. It is no error of the control plane.</summary>
     [RequiresDockerTheory]
     [InlineData(WrongCompression)]

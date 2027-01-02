@@ -64,8 +64,9 @@ public static class WebhookEndpointExtensions
             .WithSummary("Registers a webhook.")
             .WithDescription(
                 "The host of `url` must have a public address. Only this answer has `secret`, the key for the `v1` "
-                + "signature of each delivery. When the tenant has the maximum number of active webhooks, the answer is `409` "
-                + "with the type `quota-exceeded`.")
+                + "signature of each delivery. Store the `id` too: `v2` signs `t`, a full stop, this `id`, a full stop, and "
+                + "the body. A delivery does not say which `id` your check must use. When the tenant has the maximum number of "
+                + "active webhooks, the answer is `409` with the type `quota-exceeded`.")
             .WithMetadata(new RequestSizeLimitAttribute(MaxRequestBytes))
             .Produces<WebhookCreatedResponse>(StatusCodes.Status201Created, "application/json")
             .ProducesProblem(StatusCodes.Status409Conflict);

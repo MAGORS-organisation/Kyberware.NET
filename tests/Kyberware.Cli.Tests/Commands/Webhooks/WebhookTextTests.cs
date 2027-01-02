@@ -91,7 +91,11 @@ public sealed class WebhookTextTests
     [Fact]
     public void The_signing_lines_name_the_jwks_of_the_server_and_the_current_key()
     {
-        IReadOnlyList<string> lines = WebhookSigningHelp.Lines(new Uri("https://kyberware.example.com/"), "whsk-1");
+        Guid id = Guid.Parse("0193A7C2-9F53-7D84-BF61-3A7C2D5E8F17");
+        const string Check = "To check v2 without the secret, verify it over t, a dot, the webhook id 0193a7c2-9f53-7d84-bf61-3a7c2d5e8f17,"
+            + " a dot and the raw body, with the key kid from https://kyberware.example.com/.well-known/jwks.json."
+            + " Store the id now, and never take it from a request.";
+        IReadOnlyList<string> lines = WebhookSigningHelp.Lines(id, new Uri("https://kyberware.example.com/"), "whsk-1");
 
         Assert.Equal(
             [
@@ -99,13 +103,12 @@ public sealed class WebhookTextTests
                     + " v1=<HMAC-SHA256>, v2=<Ed25519>, kid=<key id>. Ignore a part that you do not know: a later release can add one.",
                 "To check v1, decode the signing secret from base64 and compute HMAC-SHA256 over t, a dot and the raw body;"
                     + " compare in constant time and refuse a t more than 5 minutes old.",
-                "To check v2 without the secret, use the key kid from https://kyberware.example.com/.well-known/jwks.json."
-                    + " The current key is whsk-1.",
+                Check + " The current key is whsk-1.",
             ],
             lines);
         Assert.Equal(
-            "To check v2 without the secret, use the key kid from https://kyberware.example.com/.well-known/jwks.json.",
-            WebhookSigningHelp.Lines(new Uri("https://kyberware.example.com"), null)[2]);
+            Check,
+            WebhookSigningHelp.Lines(id, new Uri("https://kyberware.example.com"), null)[2]);
     }
 
     private static WebhookResponse Webhook(string id = WebhookFixtures.ActiveId, string url = WebhookFixtures.Url, bool isActive = true) =>

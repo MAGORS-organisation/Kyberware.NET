@@ -1199,7 +1199,7 @@
           "Domains"
         ],
         "summary": "Registers a domain.",
-        "description": "Each subdomain is a domain of its own, and it inherits nothing. `consent_mode_override` can only be stricter than the consent mode of the tenant. If the installation asks for a proof of ownership, the new domain is not active until `POST /api/v1/domains/{id}/verify-ownership` is successful. If a different tenant has the host, the answer is `409` with the type `domain-taken`. When a DNS TXT record can prove that the host is yours, this answer names the record in `ownership_txt_host` and `ownership_txt_value`.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `domains:write`.",
+        "description": "Each subdomain is a domain of its own, and it inherits nothing. `consent_mode_override` can only be stricter than the consent mode of the tenant. If the installation asks for a proof of ownership, the new domain is not active until `POST /api/v1/domains/{id}/verify-ownership` is successful. By default, an installation asks for it as soon as it has more than one tenant. If a different tenant has the host, the answer is `409` with the type `domain-taken`. When a DNS TXT record can prove that the host is yours, this answer names the record in `ownership_txt_host` and `ownership_txt_value`. Publish the record, and send the request again: you get the host if nobody verified the ownership of the other domain.\n\nNeeds the role `admin` or a higher one. A key that has scopes also needs the scope `domains:write`.",
         "operationId": "CreateDomain",
         "parameters": [
           {
@@ -4923,7 +4923,7 @@
           "Webhooks"
         ],
         "summary": "Registers a webhook.",
-        "description": "The host of `url` must have a public address. Only this answer has `secret`, the key for the `v1` signature of each delivery. When the tenant has the maximum number of active webhooks, the answer is `409` with the type `quota-exceeded`. The body can have at most 32 KiB.\n\nNeeds the role `owner`. A key that has scopes also needs the scope `keys:write`.",
+        "description": "The host of `url` must have a public address. Only this answer has `secret`, the key for the `v1` signature of each delivery. Store the `id` too: `v2` signs `t`, a full stop, this `id`, a full stop, and the body. A delivery does not say which `id` your check must use. When the tenant has the maximum number of active webhooks, the answer is `409` with the type `quota-exceeded`. The body can have at most 32 KiB.\n\nNeeds the role `owner`. A key that has scopes also needs the scope `keys:write`.",
         "operationId": "CreateWebhook",
         "requestBody": {
           "description": "The requested subscription.",
@@ -9249,7 +9249,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "The identifier of the webhook.",
+            "description": "The identifier of the webhook. The check of the `v2` signature needs it, in this form.",
             "format": "uuid"
           },
           "url": {
@@ -9287,7 +9287,7 @@
           },
           "signing_key_id": {
             "type": "string",
-            "description": "The `kid` of the key that makes the `v2` signature now. The public key is in `/.well-known/jwks.json`."
+            "description": "The `kid` of the key that makes the `v2` signature now. The public key is in `/.well-known/jwks.json`. The signature covers `t`, a full stop, the `id` of the webhook, a full stop, and the body."
           }
         },
         "description": "A new webhook. Only this answer has its secret."

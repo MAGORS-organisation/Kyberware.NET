@@ -29,7 +29,9 @@ public sealed class WebhookAddCommandTests
         "· To check v1, decode the signing secret from base64 and compute HMAC-SHA256 over t, a dot and the raw body;"
         + " compare in constant time and refuse a t more than 5 minutes old.";
 
-    private const string JwksLine = "· To check v2 without the secret, use the key kid from https://go.example.test/.well-known/jwks.json.";
+    private const string JwksLine = "· To check v2 without the secret, verify it over t, a dot, the webhook id " + WebhookFixtures.ActiveId
+        + ", a dot and the raw body, with the key kid from https://go.example.test/.well-known/jwks.json."
+        + " Store the id now, and never take it from a request.";
 
     private const string KeyLine = JwksLine + " The current key is whsk-2026-12.";
 

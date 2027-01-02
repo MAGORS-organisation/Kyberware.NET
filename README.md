@@ -357,6 +357,7 @@ As an alternative to this procedure and the next one, run `kyberware setup`. It 
 
 - **Your apps and websites:** Their developers continue with [SDK Integration](#sdk-integration).
 - **Other organizations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#workspace-and-workspaces)). A new tenant has no API key, so its people need single sign-on.
+  - **Proof of a domain:** From the second tenant on, each new domain needs a DNS TXT record before it becomes active. A domain that is active stays active. To change this rule, set `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION` in `deploy/.env`, or `control.config.requireDomainOwnershipVerification` in the Helm values.
 - **Single sign-on:** Your colleagues can sign in through your identity provider ([docs/cli.md](docs/cli.md#what-the-identity-provider-needs)).
 
 ---
@@ -829,9 +830,46 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 
 ### Webhook Signing Keys
 
-The control plane signs each webhook delivery with an Ed25519 key (`v2` in the `Kyberware-Signature` header). A receiver checks this signature with the public key from `https://<your-domain>/.well-known/jwks.json`.
+The header `Kyberware-Signature` of each webhook delivery has two signatures. A receiver must check one of them:
 
-The control plane replaces the key every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `deploy/.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
+| Part | Algorithm and key | Signed bytes |
+|---|---|---|
+| `v1` | HMAC-SHA-256 with the signing secret of the webhook. Decode the secret from base64 first. | `<t>.<body>` |
+| `v2` | Ed25519. The public key is in `https://<your-domain>/.well-known/jwks.json`. | `<t>.<webhook ID>.<body>` |
+
+- **`<t>`:** The value of the part `t`. Refuse a delivery with a `t` that is more than 5 minutes old.
+- **`<webhook ID>`:** The `id` in the answer to `POST /api/v1/webhooks`, in the same form: lower case, with hyphens. For a webhook that you already have, `kyberware webhooks list --json` shows it.
+- **`<body>`:** The bytes of the body as they arrive. Do not parse and write the JSON first.
+
+> **WARNING — Forged Events:** All tenants of an installation share the key of `v2`. Only the webhook ID says that a delivery is for you. Store the ID when you create the webhook, and use the stored one for the check. Never take an ID from the request. This includes `subscription_id` of a test event.
+
+For example, `v2` of a delivery signs these bytes:
+
+```text
+1767225600.0193a7c2-9f53-7d84-bf61-3a7c2d5e8f17.{"event":"link.created","id":"…","occurred_at":"…","data":{…}}
+```
+
+This Python function checks `v2`. It needs the package `cryptography`:
+
+```python
+import base64, time
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+def is_from_kyberware(header: str, body: bytes, webhook_id: str, jwks: dict) -> bool:
+    parts = dict(part.strip().split("=", 1) for part in header.split(",") if "=" in part)
+    key = next((key for key in jwks["keys"] if key["kid"] == parts.get("kid") and key["alg"] == "Ed25519"), None)
+    try:
+        if key is None or abs(time.time() - int(parts["t"])) > 300:
+            return False
+        public = Ed25519PublicKey.from_public_bytes(base64.urlsafe_b64decode(key["x"] + "="))
+        public.verify(base64.b64decode(parts["v2"]), f"{parts['t']}.{webhook_id}.".encode() + body)
+        return True
+    except (InvalidSignature, KeyError, ValueError):
+        return False
+```
+
+The control plane replaces the key of `v2` every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `deploy/.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
 
 To stop the rotation, set `Kyberware__Workers__KeyRotation__Enabled` to `"false"` for `kyberware-control` ([Change a Setting](#change-a-setting)). Do this before a new key is in the document, because such a key still replaces the old one.
 
@@ -1080,6 +1118,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | The consent form of the interstitial (`POST /_dl/consent`) fails. | Valkey does not answer. | Run `docker compose logs valkey`, and then `docker compose up -d valkey`. |
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
 | SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server. | See the last points of [Rate Limits](#rate-limits). |
+| The server says `The host does not resolve, or not all of its addresses are public`, but the host has a DNS record. | The DNS server of the control plane gives an internal address for this host, or it does not know the host. | Look for `is not a permitted destination` in the log of the control plane. This line has the reason and the addresses. Then correct the DNS record. |
 | `kyberware domains verify localhost` fails. | `localhost` is an internal name. | No action is necessary on your own computer. |
 | `kyberware links qr <link>` fails with the Quick Start. | This stack serves the edge node over HTTP on port `8080`. | Add `--edge-url http://localhost:8080`. |
 
@@ -1098,7 +1137,8 @@ First find the service that does not work, and read its log ([Check the State](#
 | Control plane | `Kyberware:Workers:GeoIpUpdate` | A setting of the GeoIP refresh is absent or not valid. The text after it names the setting: `DatabasePath` is `KYBERWARE_GEOIP_PATH`. Correct it, and then run `docker compose up -d` or `helm upgrade`. |
 | Control plane | `answered 401` | The account ID or the license key of the GeoIP source is wrong. |
 | Control plane | `cannot write to` | The path of the GeoIP database is not in the volume `geoip_data`. |
-| Control plane | `permitted target` | The GeoIP source has an internal address. For your own mirror, set `KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE=true`. |
+| Control plane | `is not a permitted destination` | A short link, a webhook, a domain, or the GeoIP source has this host. The line says that the host does not resolve, or it names the addresses. Correct the DNS record of the host. The answer to the tenant does not say which of the two it is. |
+| Control plane | `permitted target`, or `is not a permitted destination` with the host of the GeoIP source | The GeoIP source has an internal address. For your own mirror, set `KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE=true`. |
 
 ### The Bootstrap Owner Key Does Not Sign In
 

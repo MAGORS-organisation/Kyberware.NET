@@ -310,6 +310,76 @@ public sealed class ConcurrentChangeTests(KyberwareInfrastructureFixture infrast
     }
 
     [RequiresDockerFact]
+    public async Task TwoTenantsThatProveTheSameHost_GetItOneTime()
+    {
+        Fixture fixture = await SeedAsync("race-two-owners");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid squatter = await TestSeed.TenantAsync(Database, "race-two-owners-squatter", cancellationToken: Ct);
+        Guid second = await TestSeed.TenantAsync(Database, "race-two-owners-second", cancellationToken: Ct);
+        ControlCredentials secondKey = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, second, "owner", Ct);
+        string host = TestSeed.UniqueHost("race-two-owners-host");
+        Guid claim = await TestSeed.DomainAsync(Database, squatter, host, cancellationToken: Ct);
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        _ = _dns.Publish(fixture.Host.Services, second, host);
+
+        HttpStatusCode[] answers = await BehindAsync(
+            "SELECT 1 FROM domains WHERE tenant_id = $1 AND id = $2 FOR KEY SHARE",
+            null,
+            [squatter, claim],
+            () => fixture.Key.PostRawAsync(client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct),
+            () => secondKey.PostRawAsync(client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct));
+
+        Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], answers.Order());
+        Assert.Equal(
+            answers[0] == HttpStatusCode.Created ? fixture.TenantId : second,
+            await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
+        Assert.Equal(1L, await EntriesAsync("domain.updated"));
+    }
+
+    /// <summary>The holder cannot keep the host with a flood of requests, and no request ends with an error of the server.</summary>
+    [RequiresDockerFact]
+    public async Task AHolderThatUsesItsDomain_WhileTheOwnerTakesTheHost_LosesItOneTime()
+    {
+        Fixture fixture = await SeedAsync("race-busy");
+        using HttpClient client = fixture.Host.CreateDirectClient();
+        Guid holder = await TestSeed.TenantAsync(Database, "race-busy-holder", cancellationToken: Ct);
+        ControlCredentials holderKey = await ControlCredentials.IssueApiKeyAsync(fixture.Host, Database, holder, "owner", Ct);
+        string host = TestSeed.UniqueHost("race-busy-host");
+        Guid claim = await TestSeed.DomainAsync(Database, holder, host, cancellationToken: Ct);
+        _ = _dns.Publish(fixture.Host.Services, fixture.TenantId, host);
+        string path = "/api/v1/domains/" + claim.ToString();
+
+        List<Task<HttpResponseMessage>> takeovers = [];
+        List<Task<HttpResponseMessage>> uses = [];
+        for (int i = 0; i < 10; i++)
+        {
+            takeovers.Add(fixture.Key.PostRawAsync(client, "/api/v1/domains", $$"""{"host": "{{host}}"}""", Ct));
+            uses.Add(holderKey.PatchRawAsync(client, path, """{"is_default": true, "is_active": true}""", Ct));
+            uses.Add(holderKey.SendRawAsync(client, HttpMethod.Post, path + "/verify-ownership", null, null, Ct));
+            uses.Add(holderKey.PostRawAsync(
+                client, "/api/v1/links", $$"""{"domain_id": "{{claim}}", "slug": "busy-{{i}}", "target_url": "https://1.1.1.1/"}""", Ct));
+        }
+
+        HttpResponseMessage[] taken = await Task.WhenAll(takeovers);
+        HttpResponseMessage[] used = await Task.WhenAll(uses);
+
+        Assert.Single(taken, static answer => answer.StatusCode == HttpStatusCode.Created);
+        Assert.Equal(9, taken.Count(static answer => answer.StatusCode == HttpStatusCode.Conflict));
+        Assert.DoesNotContain(used, static answer => answer.StatusCode >= HttpStatusCode.InternalServerError);
+        Assert.Equal(
+            fixture.TenantId,
+            await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT tenant_id FROM domains WHERE host = $1::citext", [host], Ct));
+        Assert.Equal(
+            "false",
+            await Sql.ScalarAsync<string>(Database.DataSource, "SELECT is_active::text FROM domains WHERE id = $1", [claim], Ct));
+
+        foreach (HttpResponseMessage answer in taken.Concat(used))
+        {
+            answer.Dispose();
+        }
+    }
+
+    [RequiresDockerFact]
     public async Task ADomainThatIsVerifiedWhileItIsChanged_KeepsBothChanges()
     {
         Fixture fixture = await SeedAsync("race-verified");

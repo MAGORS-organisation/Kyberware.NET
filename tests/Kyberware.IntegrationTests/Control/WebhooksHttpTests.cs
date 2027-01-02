@@ -382,7 +382,8 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
             AlgorithmId = published.GetProperty("alg").GetString()!,
             PublicKey = Base64Url.DecodeFromChars(published.GetProperty("public_key").GetString()),
         }).Verify(
-            [.. Encoding.ASCII.GetBytes(parsed.UnixSeconds.ToString(CultureInfo.InvariantCulture)), (byte)'.', .. body],
+            Encoding.UTF8.GetBytes(
+                $"{parsed.UnixSeconds}.{subscription.RootElement.GetProperty("id").GetString()}.{arrived.Body}"),
             parsed.V2));
     }
 
@@ -394,7 +395,7 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
             "webhooks-keys-later",
             settings => settings["Kyberware:Webhooks:AllowPrivateDestinations"] = "true");
         using HttpClient client = fixture.Host.CreateDirectClient();
-        _ = await CreateSubscriptionAsync(fixture, client, endpoint.Url, "link.created");
+        Guid webhook = await CreateSubscriptionAsync(fixture, client, endpoint.Url, "link.created");
 
         using HttpResponseMessage link = await fixture.Key.PostRawAsync(
             client,
@@ -429,6 +430,20 @@ public sealed class WebhooksHttpTests(KyberwareInfrastructureFixture infrastruct
 
         CapturedRequest arrived = await endpoint.WaitAsync(Ct);
         Assert.Equal("link.created", arrived.Headers["Kyberware-Event"]);
+
+        // The key of v2 signs for each tenant, so the signature fits only the webhook that got the delivery.
+        Assert.True(WebhookSignature.TryParse(arrived.Headers[WebhookSignature.SignatureHeader], out WebhookSignatureHeader parsed));
+        using JsonDocument jwks = JsonDocument.Parse(await client.GetStringAsync("/.well-known/jwks.json", Ct));
+        JsonElement published = Assert.Single(
+            jwks.RootElement.GetProperty("keys").EnumerateArray(), key => key.GetProperty("kid").GetString() == parsed.Kid);
+        VerificationKey key = SigningKeyFactory.CreateVerificationKey(new SigningKeyMaterial
+        {
+            Kid = parsed.Kid!,
+            AlgorithmId = published.GetProperty("alg").GetString()!,
+            PublicKey = Base64Url.DecodeFromChars(published.GetProperty("x").GetString()),
+        });
+        Assert.True(key.Verify(Encoding.UTF8.GetBytes($"{parsed.UnixSeconds}.{webhook}.{arrived.Body}"), parsed.V2));
+        Assert.False(key.Verify(Encoding.UTF8.GetBytes($"{parsed.UnixSeconds}.{Guid.NewGuid()}.{arrived.Body}"), parsed.V2));
     }
 
     /// <summary>

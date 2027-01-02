@@ -395,7 +395,10 @@
               "description": "The old name of singleTenant. The chart refuses the value true, unless singleTenant is true too.",
               "type": "boolean"
             },
-            "requireDomainOwnershipVerification": { "type": "boolean" },
+            "requireDomainOwnershipVerification": {
+              "description": "Empty: a new domain needs the DNS proof as soon as there is a second tenant.",
+              "enum": ["", true, false]
+            },
             "keyRotationDays": { "type": "integer", "minimum": 1, "maximum": 3650 },
             "keyOverlapDays": { "type": "integer", "minimum": 1, "maximum": 365 },
             "rateLimits": {

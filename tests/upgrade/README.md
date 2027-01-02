@@ -108,7 +108,7 @@ kind delete cluster --name kyberware-upgrade-test
 | `installation.py` | An installation with Docker Compose (Option A) and with Helm (Option B): each step of an operator. |
 | `data.py` | The test data, the expected answers, what one release starts and the next one ends, and the checks. |
 | `rows.py` | The copy of each table, and the comparison of each stored value. |
-| `hooks.py` | A receiver of webhooks that checks both signatures. |
+| `hooks.py` | A receiver of webhooks that checks both signatures. It knows what each release signs. |
 | `clients.py` | The CLI client of one version with the server of the other one. |
 | `size.py`, `size.sql` | Each migration on a database of production size, and the time that a visitor waits. |
 | `kind/` | The cluster, the proxy in the place of an Ingress controller, and the values file of the operator. |

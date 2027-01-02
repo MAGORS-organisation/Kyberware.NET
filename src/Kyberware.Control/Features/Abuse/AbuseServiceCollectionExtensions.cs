@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 
 using Kyberware.Control.Configuration;
 using Kyberware.Control.Features.Abuse;
+using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Ports;
 using Kyberware.Domain.Primitives;
 using Kyberware.Persistence.Fast.Caching;
@@ -82,6 +83,7 @@ public static class AbuseServiceCollectionExtensions
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IUrlReputationProvider, UrlHausReputationProvider>());
 
+        services.AddPublicHostResolver();
         services.TryAddSingleton<IUrlSafetyChecker, DefaultUrlSafetyChecker>();
 
         services.TryAddScoped<AbuseLinkLocator>();

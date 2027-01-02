@@ -122,9 +122,8 @@ internal static class VerificationReport
         switch (DomainState.Normalize(code))
         {
             case "dns.unresolved":
-                return "Create a DNS record (A, AAAA or CNAME) for " + host + " that points at your Kyberware edge.";
-            case "dns.private_address":
-                return "Point " + host + " at a public address of your Kyberware edge; phones cannot reach private addresses.";
+                return "Create a DNS record (A, AAAA or CNAME) for " + host + " that points at a public address of your Kyberware edge;"
+                    + " phones cannot reach private addresses.";
             case "dns.internal_name":
                 return "Use a public domain name; internal names cannot serve links.";
             case "tls.unreachable":

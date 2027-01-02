@@ -115,8 +115,8 @@ control:
     # for an installation with one tenant.
     instanceTenantId: ""
     singleTenant: false
-    # Set true on multi-tenant deployments so new domains remain inactive until TXT verified.
-    requireDomainOwnershipVerification: false
+    # "": a new domain needs a DNS TXT record as soon as there is a second tenant (values.yaml explains).
+    requireDomainOwnershipVerification: ""
     oidc:
       authority: ""       # CHANGE ME: https://login.example.com/realms/kyberware
       clientId: ""        # CHANGE ME

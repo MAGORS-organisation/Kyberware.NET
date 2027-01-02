@@ -716,6 +716,7 @@ public sealed class WebhookKeyRotationTests
             Substitute.For<IHttpClientFactory>(), instance.Keys, secrets, metrics, instance.Clock, webhooks);
 
         _ = await Assert.ThrowsAsync<ObjectDisposedException>(() => dispatcher.SendAsync(
+            Guid.CreateVersion7(),
             "https://example.com/hook",
             secrets.Protect(WebhookSecretProtector.NewSecret()),
             WebhookEventTypes.Test,

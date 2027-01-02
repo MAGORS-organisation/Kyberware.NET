@@ -51,12 +51,15 @@ internal sealed class DomainGetCommand
     /// <returns><c>Then run: `kyberware domains verify &lt;host&gt;`</c>.</returns>
     internal static string ThenVerify(string host) => "Then run: `kyberware domains verify " + host + "`";
 
-    /// <summary>The information line about another workspace taking the host of a domain that waits for its DNS record.</summary>
-    /// <param name="host">The host.</param>
+    /// <summary>The information line about another workspace taking the host of a domain whose DNS record was not found yet.</summary>
+    /// <param name="domain">The domain. Without a DNS record, nobody can take the host of an active one.</param>
     /// <returns>The line.</returns>
-    internal static string ClaimNote(string host) =>
-        "Until it is verified, another workspace can take " + host + ": at any time with a DNS record of its own, or without one after"
-            + " 24 hours (the server's default) while the domain has no links and no apps, and no visitor used it.";
+    internal static string ClaimNote(DomainResponse domain) =>
+        "Until it is verified, another workspace can take " + domain.Host
+            + (domain.IsActive
+                ? " with a DNS record of its own, also while the domain is on."
+                : ": at any time with a DNS record of its own, or without one after"
+                    + " 24 hours (the server's default) while the domain has no links and no apps, and no visitor used it.");
 
     /// <summary>Shows the domain.</summary>
     /// <param name="context">The context of the invocation.</param>
@@ -94,10 +97,7 @@ internal sealed class DomainGetCommand
             {
                 context.Output.WriteCopyable("DNS record", record.Rows());
                 context.Output.Info(ThenVerify(host));
-                if (!domain.IsActive)
-                {
-                    context.Output.Info(ClaimNote(host));
-                }
+                context.Output.Info(ClaimNote(domain));
             }
         }
         else if (pending)
