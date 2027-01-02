@@ -12,17 +12,14 @@ namespace Kyberware.Edge.RateLimiting;
 /// The address, from <see cref="EdgeRateLimitPartitions.AddressKey"/>, or an empty text for the whole network.
 /// </param>
 /// <param name="Host">The normalized host of the request.</param>
-/// <param name="IsNavigation">
-/// Whether somebody opened the address. It is <see langword="false"/> when the browser says that the request is for an
-/// image, a frame or another part of a page, or that nobody has opened the link yet. The page can be one of somebody else.
-/// </param>
+/// <param name="Kind">What the browser says about the request. Each kind has a budget and a ban of its own.</param>
 /// <remarks>
-/// A page can make the browser of its visitor send many such requests, and a current browser marks each of them. A prefetch
-/// has the destination <c>document</c> too, so <c>Sec-Purpose</c> counts as well. These requests have a budget and a ban of
-/// their own, and such a page does not take the short links away from its visitors. A client that is no browser can send any
-/// value or none. With both, it only gets two budgets.
+/// A page of somebody else can make the browser of its visitor send any number of requests, and a current browser marks each
+/// of them. They do not count as <see cref="NotFoundKind.Opened"/>, so the visitor can still open the short links. Only a
+/// request that the page sends because of an action of the visitor, for example a click, counts for them. A client that is no
+/// browser can send any value or none, and it only gets one budget for each kind.
 /// </remarks>
-public readonly record struct NotFoundSource(string Network, string Address, string Host, bool IsNavigation)
+public readonly record struct NotFoundSource(string Network, string Address, string Host, NotFoundKind Kind)
 {
     /// <summary>All addresses of the network, on the same host and for the same kind of request.</summary>
     internal NotFoundSource WholeNetwork => this with { Address = string.Empty };
@@ -43,16 +40,49 @@ public readonly record struct NotFoundSource(string Network, string Address, str
             return false;
         }
 
-        IHeaderDictionary headers = context.Request.Headers;
-        StringValues destination = headers[ClientRequestFactory.SecFetchDestHeader];
-
         source = new NotFoundSource(
             network,
             EdgeRateLimitPartitions.AddressKey(context.Connection.RemoteIpAddress),
             host,
-            (destination.Count == 0 || string.Equals(destination[0], "document", StringComparison.OrdinalIgnoreCase))
-                && !headers.ContainsKey(ClientRequestFactory.SecPurposeHeader));
+            KindOf(context.Request.Headers));
 
         return true;
     }
+
+    private static NotFoundKind KindOf(IHeaderDictionary headers)
+    {
+        StringValues destination = headers[ClientRequestFactory.SecFetchDestHeader];
+
+        // A prefetch has the destination of a page too.
+        if ((destination.Count > 0 && !Is(destination, "document")) || headers.ContainsKey(ClientRequestFactory.SecPurposeHeader))
+        {
+            return NotFoundKind.Part;
+        }
+
+        // A browser sends "none" for an address that somebody typed.
+        StringValues site = headers[ClientRequestFactory.SecFetchSiteHeader];
+
+        return (Is(site, "cross-site") || Is(site, "same-site")) && !Is(headers[ClientRequestFactory.SecFetchUserHeader], "?1")
+            ? NotFoundKind.Script
+            : NotFoundKind.Opened;
+    }
+
+    private static bool Is(StringValues header, string value) =>
+        header.Count > 0 && string.Equals(header[0], value, StringComparison.OrdinalIgnoreCase);
+}
+
+/// <summary>What a browser says about a request for a slug that does not exist.</summary>
+public enum NotFoundKind
+{
+    /// <summary>Somebody opened the address, or the client says nothing about it.</summary>
+    Opened = 0,
+
+    /// <summary>
+    /// A page on another host opened the address without an action of its visitor (no <c>Sec-Fetch-User</c>). Some pages
+    /// redirect to a short link in this way, so an image cannot use up their budget.
+    /// </summary>
+    Script = 1,
+
+    /// <summary>The request is for an image, a frame or another part of a page, or nobody has opened the link yet (<c>Sec-Purpose</c>).</summary>
+    Part = 2,
 }

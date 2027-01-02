@@ -1083,6 +1083,8 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     there.
   - Requests that a browser marks as a part of a web page, for example an image, have limits of their own. The same
     applies to a request that the browser sends before a person opens the link.
+  - Requests that a script of a web page sends without a click also have limits of their own. Above them, a page that
+    redirects to a short link with a script gets HTTP `404`. A person can still click on the short links.
   - While the edge nodes of `1.0.0-a3` and of this version run together, each version counts for itself.
 - **Edge node (`kyberware-edge`), `referrer_template` of a routing rule:** a UTM value with braces is a literal text now.
   Before, the edge node replaced a placeholder in the value of another placeholder. The edge node does not send a `dl_cid`
@@ -1676,7 +1678,8 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   reach them from the public internet.
 - **Edge node (`kyberware-edge`), short links of an office or a mobile network:** one person, or a web page that somebody
   opened, could make all short links answer HTTP `404` for the complete network. Now the limit for slugs that do not exist
-  belongs to one address and one domain. The requests of such a page do not count for the person who opens a short link.
+  belongs to one address and one domain. What such a page does without a click does not count for the person who opens a
+  short link. This needs HTTPS and a browser that sends the `Sec-Fetch` headers.
 - **Edge node (`kyberware-edge`), install referrer:** a person with the role `editor` in one tenant could make a short
   link that takes the memory of an edge node. All tenants share this memory. Now the text for Google Play has a limit, and
   the edge node reads the `referrer_template` only one time. This also protects from the short links that exist already.

@@ -152,7 +152,8 @@ public sealed class RateLimitPartitionTests : IDisposable
         [
             Source("203.0.113.8"),
             scanner with { Host = "other.example.com" },
-            scanner with { IsNavigation = false },
+            scanner with { Kind = NotFoundKind.Part },
+            scanner with { Kind = NotFoundKind.Script },
         ])
         {
             Assert.False(guard.IsShadowBanned(other));
@@ -179,7 +180,7 @@ public sealed class RateLimitPartitionTests : IDisposable
         Assert.Equal(NotFoundVerdict.Exhausted, guard.Register(Source("203.0.113.100")));
         Assert.True(guard.IsShadowBanned(neighbour));
         Assert.False(guard.IsShadowBanned(neighbour with { Host = "other.example.com" }));
-        Assert.False(guard.IsShadowBanned(neighbour with { IsNavigation = false }));
+        Assert.False(guard.IsShadowBanned(neighbour with { Kind = NotFoundKind.Part }));
         Assert.False(guard.IsShadowBanned(Source("198.51.100.1")));
 
         clock.Now = Now.AddMinutes(16);
@@ -263,33 +264,47 @@ public sealed class RateLimitPartitionTests : IDisposable
     }
 
     [Theory]
-    [InlineData(null, null, true)]
-    [InlineData("document", null, true)]
-    [InlineData("image", null, false)]
-    [InlineData("iframe", null, false)]
-    [InlineData("empty", null, false)]
-    [InlineData("", null, false)]
-    [InlineData("document", "prefetch", false)]
-    [InlineData("document", "prefetch;prerender", false)]
-    [InlineData(null, "prefetch", false)]
-    public void ASource_KnowsWhetherSomebodyOpenedTheAddress(string? destination, string? purpose, bool isNavigation)
+    [InlineData(null, null, null, null, NotFoundKind.Opened)]
+    [InlineData("document", null, null, null, NotFoundKind.Opened)]
+    [InlineData("document", null, "none", "?1", NotFoundKind.Opened)]
+    [InlineData("document", null, "none", null, NotFoundKind.Opened)]
+    [InlineData("document", null, "same-origin", null, NotFoundKind.Opened)]
+    [InlineData("document", null, "cross-site", "?1", NotFoundKind.Opened)]
+    [InlineData("document", null, "same-site", "?1", NotFoundKind.Opened)]
+    [InlineData("document", null, "cross-site", null, NotFoundKind.Script)]
+    [InlineData("document", null, "same-site", null, NotFoundKind.Script)]
+    [InlineData("document", null, "cross-site", "?0", NotFoundKind.Script)]
+    [InlineData("image", null, null, null, NotFoundKind.Part)]
+    [InlineData("image", null, "cross-site", null, NotFoundKind.Part)]
+    [InlineData("iframe", null, "cross-site", "?1", NotFoundKind.Part)]
+    [InlineData("empty", null, null, null, NotFoundKind.Part)]
+    [InlineData("", null, null, null, NotFoundKind.Part)]
+    [InlineData("document", "prefetch", "cross-site", null, NotFoundKind.Part)]
+    [InlineData("document", "prefetch;prerender", null, null, NotFoundKind.Part)]
+    [InlineData(null, "prefetch", null, null, NotFoundKind.Part)]
+    public void ASource_KnowsWhetherSomebodyOpenedTheAddress(
+        string? destination, string? purpose, string? site, string? user, NotFoundKind kind)
     {
         var context = new DefaultHttpContext();
         context.Request.Host = new HostString("Go.Example.com", 8080);
         context.Connection.RemoteIpAddress = IPAddress.Parse("2001:db8:1:2::7");
 
-        if (destination is not null)
+        foreach ((string name, string? value) in (ReadOnlySpan<(string, string?)>)
+        [
+            ("Sec-Fetch-Dest", destination),
+            ("Sec-Purpose", purpose),
+            ("Sec-Fetch-Site", site),
+            ("Sec-Fetch-User", user),
+        ])
         {
-            context.Request.Headers["Sec-Fetch-Dest"] = destination;
-        }
-
-        if (purpose is not null)
-        {
-            context.Request.Headers["Sec-Purpose"] = purpose;
+            if (value is not null)
+            {
+                context.Request.Headers[name] = value;
+            }
         }
 
         Assert.True(NotFoundSource.TryRead(context, "2001:db8:1::/48", out NotFoundSource source));
-        Assert.Equal(new NotFoundSource("2001:db8:1::/48", "2001:db8:1:2::/64", "go.example.com", isNavigation), source);
+        Assert.Equal(new NotFoundSource("2001:db8:1::/48", "2001:db8:1:2::/64", "go.example.com", kind), source);
     }
 
     /// <summary>Visitors choose the addresses and the hosts, so their number must not decide about the memory.</summary>
@@ -422,7 +437,7 @@ public sealed class RateLimitPartitionTests : IDisposable
 
     /// <summary>A visitor who opens a short link of <c>go.example.com</c>.</summary>
     private static NotFoundSource Source(string address) => new(
-        EdgeRateLimitPartitions.NetworkKey(Hasher(), IPAddress.Parse(address)), address, "go.example.com", IsNavigation: true);
+        EdgeRateLimitPartitions.NetworkKey(Hasher(), IPAddress.Parse(address)), address, "go.example.com", NotFoundKind.Opened);
 
     private NotFoundEnumerationGuard GuardOf(EdgeTestClock clock, int burst, int tokensPerPeriod = 1, int capacity = 50_000) => new(
         Options.Create(new EdgeRateLimitOptions

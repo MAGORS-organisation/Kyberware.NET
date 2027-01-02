@@ -173,7 +173,7 @@ public sealed class ValkeyRateLimitStoreTests
         var replica2 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
         var replica3 = new NotFoundEnumerationGuard(options, clock, metrics, NullLogger<NotFoundEnumerationGuard>.Instance, store);
 
-        NotFoundSource attacker = new("203.0.113.0/24", "203.0.113.7", "go.example.com", IsNavigation: true);
+        NotFoundSource attacker = new("203.0.113.0/24", "203.0.113.7", "go.example.com", NotFoundKind.Opened);
 
         // Split 404 misses across two replicas.
         Assert.Equal(NotFoundVerdict.WithinBudget, await replica1.RegisterAsync(attacker, TestContext.Current.CancellationToken));

@@ -25,7 +25,7 @@ namespace Kyberware.UnitTests.Edge;
 public sealed class EdgeRequestLimiterTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 9, 1, 12, 0, 0, TimeSpan.Zero);
-    private static readonly NotFoundSource Visitor = new("203.0.113.0/24", "203.0.113.42", "go.example.com", IsNavigation: true);
+    private static readonly NotFoundSource Visitor = new("203.0.113.0/24", "203.0.113.42", "go.example.com", NotFoundKind.Opened);
     private readonly EdgeMetrics _metrics = new(meterFactory: null, new DomainVerificationFailureRegistry());
 
     public void Dispose() => _metrics.Dispose();

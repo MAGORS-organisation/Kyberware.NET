@@ -305,7 +305,12 @@ public sealed partial class NotFoundEnumerationGuard
     /// server of a cluster, where the script and the question about the bans need them.
     /// </summary>
     private static string ValkeyName(NotFoundSource network) =>
-        $"404:{{{network.Network}|{network.Host}}}:{(network.IsNavigation ? "page" : "part")}";
+        $"404:{{{network.Network}|{network.Host}}}:{network.Kind switch
+        {
+            NotFoundKind.Part => "part",
+            NotFoundKind.Script => "script",
+            _ => "page",
+        }}";
 
     private bool HasLocalBan(NotFoundSource source)
     {
