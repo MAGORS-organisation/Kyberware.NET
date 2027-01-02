@@ -93,6 +93,18 @@ public sealed record LinkWriteOutcome(
         string detail,
         IReadOnlyDictionary<string, string[]>? fieldErrors = null) =>
         new(null, null, error, detail, fieldErrors);
+
+    /// <summary>Builds the refusal of a URL that is not safe. Each URL that the edge node redirects to gets this one.</summary>
+    /// <param name="member">The member of the request that has the URL.</param>
+    /// <param name="verdict">What the check says.</param>
+    /// <returns>The outcome.</returns>
+    internal static LinkWriteOutcome Unsafe(string member, UrlSafetyVerdict verdict) => Failure(
+        LinkWriteError.UnsafeTarget,
+        string.Create(CultureInfo.InvariantCulture, $"The target was refused by the {verdict.Source} check: {verdict.Reason}"),
+        new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            [member] = [verdict.Reason ?? "The target is not a permitted redirect destination."],
+        });
 }
 
 /// <summary>
@@ -821,24 +833,7 @@ public sealed class LinkWriteService
 
         UrlSafetyVerdict verdict = TargetUrlPolicy.ValidateSyntax(targetUrl);
 
-        if (verdict.Level == UrlSafetyLevel.Safe)
-        {
-            return null;
-        }
-
-        return LinkWriteOutcome.Failure(
-            LinkWriteError.UnsafeTarget,
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"The target was refused by the {verdict.Source} check: {verdict.Reason}"),
-            new Dictionary<string, string[]>(StringComparer.Ordinal)
-            {
-                ["target_url"] =
-                [
-                    verdict.Reason
-                        ?? "The target is not a permitted redirect destination.",
-                ],
-            });
+        return verdict.Level == UrlSafetyLevel.Safe ? null : LinkWriteOutcome.Unsafe("target_url", verdict);
     }
 
     /// <summary>
@@ -893,19 +888,7 @@ public sealed class LinkWriteService
                 continue;
             }
 
-            return LinkWriteOutcome.Failure(
-                LinkWriteError.UnsafeTarget,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The target was refused by the {verdict.Source} check: {verdict.Reason}"),
-                new Dictionary<string, string[]>(StringComparer.Ordinal)
-                {
-                    [candidate.Value] =
-                    [
-                        verdict.Reason
-                            ?? "The target is not a permitted redirect destination.",
-                    ],
-                });
+            return LinkWriteOutcome.Unsafe(candidate.Value, verdict);
         }
 
         return null;

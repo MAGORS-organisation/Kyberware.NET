@@ -30,6 +30,7 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
     private const string Unlisted = "https://files.example/dropper.apk";
     private const string Store = "https://play.example/app";
     private const string NoAddress = "https://no-address.example/app";
+    private const string Faulty = "https://fault.example/";
     private const string Reason = "The URL is on the list of the test.";
 
     private readonly Checker _checker = new();
@@ -94,6 +95,57 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
 
         Task<HttpResponseMessage> PatchAsync(string id, string json) =>
             fixture.Key.PatchRawAsync(client, "/api/v1/apps/" + id, json, Ct);
+    }
+
+    /// <summary>A client gets the same answer for a bad URL of an application as for a bad target of a short link.</summary>
+    [RequiresDockerFact]
+    public async Task AStoreUrl_ThatIsRefused_GetsTheAnswerOfATargetUrl()
+    {
+        Fixture fixture = await SeedAsync("safety-same");
+        Guid app = await TestSeed.AppAsync(
+            Database, fixture.TenantId, fixture.DomainId, "android", "sk.example.old", storeUrl: Store, cancellationToken: Ct);
+        long link = await TestSeed.LinkAsync(Database, fixture.TenantId, fixture.DomainId, "old", Store, cancellationToken: Ct);
+        using HttpClient client = fixture.Control.CreateDirectClient();
+        string longest = "https://files.example/" + new string('a', TargetUrlPolicy.MaxUrlLength - 22);
+        string[] values =
+        [
+            .. new[]
+            {
+                Listed, NoAddress, "javascript:alert(1)", "market://details?id=a", "/path", "files.example/a", "https://", "https:///a",
+                "https://user:secret@files.example/", "https://files.example/a b", "https://files.example/\u0000", "https://localhost/",
+                "http://2130706433/", "https://10.0.0.1/", "https://[::1]/", "https://[::ffff:10.0.0.1]/", "https://[::1/",
+                "https://files..example/", longest + "a", new string('a', 100_000),
+            }.Select(value => JsonSerializer.Serialize(value)),
+            "\"https://files.example/\\ud800\"", "5", "true", "[]", "{}",
+        ];
+
+        foreach (string value in values)
+        {
+            Assert.Equal(
+                await RefusalAsync(fixture.Key.PostRawAsync(
+                    client, "/api/v1/links", $$"""{"domain_id": "{{fixture.DomainId}}", "target_url": {{value}}}""", Ct)),
+                await RefusalAsync(fixture.Key.PostRawAsync(
+                    client, "/api/v1/apps", $$"""{"platform": "android", "bundle_id": "sk.example.new", "store_url": {{value}}}""", Ct)));
+            Assert.Equal(
+                await RefusalAsync(fixture.Key.PatchRawAsync(client, $"/api/v1/links/{link}", $$"""{"target_url": {{value}}}""", Ct)),
+                await RefusalAsync(fixture.Key.PatchRawAsync(client, $"/api/v1/apps/{app}", $$"""{"store_url": {{value}}}""", Ct)));
+        }
+
+        using HttpResponseMessage accepted = await fixture.Key.PatchRawAsync(
+            client, $"/api/v1/apps/{app}", JsonSerializer.Serialize(new { store_url = longest }), Ct);
+        Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+
+        static async Task<string> RefusalAsync(Task<HttpResponseMessage> sent)
+        {
+            using HttpResponseMessage response = await sent;
+            string text = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity, text);
+            JsonObject problem = JsonNode.Parse(text)!.AsObject();
+            _ = problem.Remove("instance");
+            _ = problem.Remove("trace_id");
+
+            return problem.ToJsonString().Replace("target_url", "store_url", StringComparison.Ordinal);
+        }
     }
 
     /// <summary>The links of the domain stay in service. A visitor gets the web URL in place of the store.</summary>
@@ -173,17 +225,7 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
         }
 
         PassEnd end = new();
-        KyberwareTestHost<KyberwareControlOptions> control = StartControl(
-            settings =>
-            {
-                KyberwareTestSettings.RunOnly(settings, "UrlReputation");
-                settings["Kyberware:Workers:UrlReputation:RunAtStartup"] = "true";
-                settings["Kyberware:Abuse:AutoQuarantineOnMaliciousRecheck"] =
-                    reason.StartsWith("the operator", StringComparison.Ordinal) ? "false" : "true";
-                settings["Logging:LogLevel:Kyberware.Control.Workers.UrlReputationWorker"] = "Information";
-            },
-            replaceServices: services => Replace(services.AddSingleton<ILoggerProvider>(end)));
-        using HttpClient client = control.CreateClient();
+        using HttpClient client = StartPass(end, removes: !reason.StartsWith("the operator", StringComparison.Ordinal)).CreateClient();
 
         string line = await end.Line.WaitAsync(TimeSpan.FromSeconds(60), Ct);
 
@@ -191,6 +233,36 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal([stays], await Sql.StringsAsync(Database.DataSource, "SELECT store_url FROM apps", cancellationToken: Ct));
         Assert.Equal(0L, await Sql.ScalarAsync<long>(Database.DataSource, "SELECT count(*) FROM audit_log", cancellationToken: Ct));
         Assert.Contains(fault is null ? "1 store URLs re-checked, 1 flagged, 0 removed." : "failed a pass", line, StringComparison.Ordinal);
+    }
+
+    /// <summary>An error in the check of the short links does not stop the check of the store URLs, and the other way round.</summary>
+    [RequiresDockerTheory]
+    [InlineData(Faulty + "link", Listed)]
+    [InlineData(Listed, Faulty + "app")]
+    [InlineData(Faulty + "link", Faulty + "app")]
+    public async Task ThePass_ChecksBothKinds_WhenOneFails(string target, string storeUrl)
+    {
+        Guid tenantId = await TestSeed.TenantAsync(Database, "safety-fails", cancellationToken: Ct);
+        Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost("safety-fails"), cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(Database, tenantId, domainId, "sale", target, cancellationToken: Ct);
+        _ = await TestSeed.AppAsync(Database, tenantId, domainId, "android", "sk.example.app", storeUrl: storeUrl, cancellationToken: Ct);
+
+        PassEnd end = new();
+        using HttpClient client = StartPass(end, removes: true).CreateClient();
+
+        string line = await end.Line.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+
+        // The line of the log has each error.
+        Assert.Contains("failed a pass", line, StringComparison.Ordinal);
+        Assert.Equal(target != Listed, line.Contains(Faulty + "link", StringComparison.Ordinal));
+        Assert.Equal(storeUrl != Listed, line.Contains(Faulty + "app", StringComparison.Ordinal));
+        Assert.Equal([target, storeUrl], _checker.Checked);
+        Assert.Equal(
+            target == Listed,
+            await Sql.ScalarAsync<bool>(Database.DataSource, "SELECT quarantined_at IS NOT NULL FROM links", cancellationToken: Ct));
+        Assert.Equal(
+            storeUrl == Listed,
+            await Sql.ScalarAsync<bool>(Database.DataSource, "SELECT store_url IS NULL FROM apps", cancellationToken: Ct));
     }
 
     /// <summary>A client sends back the application that it read before the re-check removed the URL.</summary>
@@ -235,6 +307,17 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal(member, Assert.Single(problem["errors"]!.AsObject()).Key);
     }
 
+    /// <summary>Starts a control plane whose only worker checks the stored URLs one time.</summary>
+    private KyberwareTestHost<KyberwareControlOptions> StartPass(PassEnd end, bool removes) => StartControl(
+        settings =>
+        {
+            KyberwareTestSettings.RunOnly(settings, "UrlReputation");
+            settings["Kyberware:Workers:UrlReputation:RunAtStartup"] = "true";
+            settings["Kyberware:Abuse:AutoQuarantineOnMaliciousRecheck"] = removes ? "true" : "false";
+            settings["Logging:LogLevel:Kyberware.Control.Workers.UrlReputationWorker"] = "Information";
+        },
+        replaceServices: services => Replace(services.AddSingleton<ILoggerProvider>(end)));
+
     private void Replace(IServiceCollection services) => services.AddSingleton<IUrlSafetyChecker>(_checker);
 
     private async Task<Fixture> SeedAsync(string name)
@@ -250,7 +333,10 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
     private sealed record Fixture(
         KyberwareTestHost<KyberwareControlOptions> Control, ControlCredentials Key, Guid TenantId, Guid DomainId);
 
-    /// <summary>Checks the syntax. Then <see cref="Listed"/> is malicious, and the host of <see cref="NoAddress"/> does not resolve.</summary>
+    /// <summary>
+    /// Checks the syntax. Then <see cref="Listed"/> is malicious, the host of <see cref="NoAddress"/> does not resolve, and the
+    /// check of a URL of <see cref="Faulty"/> ends with an error.
+    /// </summary>
     private sealed class Checker : IUrlSafetyChecker
     {
         public ConcurrentQueue<string> Checked { get; } = new();
@@ -266,6 +352,7 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
             {
                 Listed => UrlSafetyVerdict.Reject(UrlSafetyLevel.Malicious, "test", Reason),
                 NoAddress => UrlSafetyVerdict.Reject(UrlSafetyLevel.Blocked, TargetUrlPolicy.AddressSource, Reason),
+                _ when url.StartsWith(Faulty, StringComparison.Ordinal) => throw new InvalidOperationException("No verdict for " + url),
                 _ => TargetUrlPolicy.ValidateSyntax(url),
             };
         }
@@ -290,7 +377,7 @@ public sealed class UrlSafetyTests(KyberwareInfrastructureFixture infrastructure
         {
             if (eventId.Id is 5612 or 5613)
             {
-                _ = _line.TrySetResult(formatter(state, exception));
+                _ = _line.TrySetResult(formatter(state, exception) + exception);
             }
         }
 

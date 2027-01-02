@@ -127,6 +127,24 @@ public sealed partial class UrlReputationWorker : LeaderElectedBackgroundService
         UrlReputationWorkerOptions options = _options.CurrentValue.UrlReputation;
         AbuseOptions abuse = _abuse.CurrentValue;
 
+        // An error in one check must not stop the other one. After both, the pass fails with each error.
+        Task<string> links = CheckLinksAsync(options, abuse, cancellationToken);
+        await ((Task)links).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        Task<string[]> both = Task.WhenAll(links, CheckStoreUrlsAsync(options, abuse, cancellationToken));
+        await ((Task)both).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+        return both.Exception is { } errors ? throw errors : string.Join(' ', await both);
+    }
+
+    /// <summary>Re-checks the targets of the active links, and puts the links with a malicious one into quarantine.</summary>
+    /// <returns>What the check did, for the log.</returns>
+    private async Task<string> CheckLinksAsync(
+        UrlReputationWorkerOptions options,
+        AbuseOptions abuse,
+        CancellationToken cancellationToken)
+    {
         List<LinkTarget> targets;
         using (IServiceScope listScope = _scopes.CreateScope())
         {
@@ -189,22 +207,17 @@ public sealed partial class UrlReputationWorker : LeaderElectedBackgroundService
                 }
             });
 
-        (int checkedApps, int flaggedApps, int removed) = await CheckStoreUrlsAsync(options, abuse, cancellationToken);
-
         Metrics.Items(Job, "link", checkedLinks);
         Metrics.Items(Job, "quarantined_link", quarantined);
-        Metrics.Items(Job, "app", checkedApps);
-        Metrics.Items(Job, "removed_store_url", removed);
 
         return string.Create(
             CultureInfo.InvariantCulture,
-            $"{checkedLinks} targets re-checked, {flagged} flagged, {quarantined} quarantined. "
-                + $"{checkedApps} store URLs re-checked, {flaggedApps} flagged, {removed} removed.");
+            $"{checkedLinks} targets re-checked, {flagged} flagged, {quarantined} quarantined.");
     }
 
     /// <summary>Re-checks the store URLs of the applications, and removes the malicious ones.</summary>
-    /// <returns>How many URLs were checked, how many were not safe, and how many were removed.</returns>
-    private async Task<(int Checked, int Flagged, int Removed)> CheckStoreUrlsAsync(
+    /// <returns>What the check did, for the log.</returns>
+    private async Task<string> CheckStoreUrlsAsync(
         UrlReputationWorkerOptions options,
         AbuseOptions abuse,
         CancellationToken cancellationToken)
@@ -247,7 +260,12 @@ public sealed partial class UrlReputationWorker : LeaderElectedBackgroundService
                 }
             });
 
-        return (storeUrls.Count, flagged, removed);
+        Metrics.Items(Job, "app", storeUrls.Count);
+        Metrics.Items(Job, "removed_store_url", removed);
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"{storeUrls.Count} store URLs re-checked, {flagged} flagged, {removed} removed.");
     }
 
     /// <summary>

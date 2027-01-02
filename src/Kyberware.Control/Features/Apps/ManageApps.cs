@@ -1,3 +1,4 @@
+using Kyberware.Control.Features.Links;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Identity;
 using Kyberware.Control.Infrastructure;
@@ -646,7 +647,7 @@ public static class ManageApps
         }
     }
 
-    /// <summary>Puts a new store URL through the same check as the target of a short link.</summary>
+    /// <summary>Puts a new store URL through the same check as the target of a short link, with the same answer.</summary>
     /// <param name="storeUrl">The trimmed URL, or <see langword="null"/> for none.</param>
     /// <param name="safety">The target URL safety pipeline.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -669,17 +670,6 @@ public static class ManageApps
 
         return verdict.Level == UrlSafetyLevel.Safe
             ? null
-            : KyberwareProblem.Create(
-                StatusCodes.Status422UnprocessableEntity,
-                ProblemCodes.UnsafeTarget,
-                "The store URL was refused.",
-                string.Create(CultureInfo.InvariantCulture, $"The store URL was refused by the {verdict.Source} check: {verdict.Reason}"),
-                new Dictionary<string, object?>(StringComparer.Ordinal)
-                {
-                    [ProblemMembers.Errors] = new Dictionary<string, string[]>(StringComparer.Ordinal)
-                    {
-                        ["store_url"] = [verdict.Reason ?? "The store URL is not a permitted redirect destination."],
-                    },
-                });
+            : LinkWriteProblem.ToResult(LinkWriteOutcome.Unsafe("store_url", verdict));
     }
 }
