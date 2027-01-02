@@ -35,6 +35,10 @@ public sealed class AnalyticsGate
     public const int ExportsPerTenant = 1;
 
     /// <summary>The most analytics exports of one replica at the same time.</summary>
+    /// <remarks>
+    /// An export with the most rows and with long keys keeps about 66 MiB until its client has the file. With more places, the
+    /// exports could fill the memory that <c>deploy/docker-compose.yml</c> gives to the control plane (512 MiB).
+    /// </remarks>
     public const int ExportsPerReplica = 2;
 
     /// <summary>The most archives of one tenant at the same time.</summary>
@@ -93,18 +97,21 @@ public sealed class AnalyticsGate
     /// <summary>The most archives of this replica at the same time.</summary>
     internal int ArchivesAtOnce { get; }
 
-    /// <summary>Takes a place for the queries of one report, and waits some seconds for it.</summary>
+    /// <summary>
+    /// Takes a place for one report, and waits some seconds for it. The rows of a report are in memory until its client has the
+    /// answer. So the caller gives the place back to the other tenants after the queries, and disposes it at the end of the answer.
+    /// </summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The place, or <see langword="null"/> when the answer is <see cref="TooManyReports"/>.</returns>
-    internal Task<IDisposable?> EnterReportAsync(Guid tenantId, CancellationToken cancellationToken) =>
+    internal Task<WorkPlace?> EnterReportAsync(Guid tenantId, CancellationToken cancellationToken) =>
         _reports.EnterAsync(tenantId, Patience, cancellationToken);
 
     /// <summary>Takes a place for one poll of a stream, and waits for it as long as necessary.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The place.</returns>
-    internal Task<IDisposable> EnterPollAsync(Guid tenantId, CancellationToken cancellationToken) =>
+    internal Task<WorkPlace> EnterPollAsync(Guid tenantId, CancellationToken cancellationToken) =>
         _reports.EnterInBackgroundAsync(tenantId, cancellationToken);
 
     /// <summary>
@@ -114,14 +121,14 @@ public sealed class AnalyticsGate
     /// <param name="tenantId">The tenant.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The place, or <see langword="null"/> when the answer is <see cref="TooManyExports"/>.</returns>
-    internal Task<IDisposable?> EnterExportAsync(Guid tenantId, CancellationToken cancellationToken) =>
+    internal Task<WorkPlace?> EnterExportAsync(Guid tenantId, CancellationToken cancellationToken) =>
         _exports.EnterAsync(tenantId, ExportPatience, cancellationToken);
 
     /// <summary>Takes the place for the archive of a tenant, until the end of the answer. It waits as an analytics export does.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The place, or <see langword="null"/> when the answer is <see cref="TooManyExports"/>.</returns>
-    internal Task<IDisposable?> EnterArchiveAsync(Guid tenantId, CancellationToken cancellationToken) =>
+    internal Task<WorkPlace?> EnterArchiveAsync(Guid tenantId, CancellationToken cancellationToken) =>
         _archives.EnterAsync(tenantId, ExportPatience, cancellationToken);
 
     /// <summary>The answer to a request for a report that got no place.</summary>

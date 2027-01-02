@@ -68,8 +68,8 @@ These changes do not break a client or an installation, and each release can hav
 - a new configuration key, if its default keeps the behavior;
 - a different default of a configuration key. `CHANGELOG.md` names it;
 - a check that permits more than before, for example a longer text in a request;
-- a new or a lower limit for the requests in a period or at the same time, if the OpenAPI document has the status `429` for
-  the route. `CHANGELOG.md` names it;
+- a new or a lower limit for requests in a period or at the same time, if the route has the status `429` in the OpenAPI
+  document. `CHANGELOG.md` names it;
 - a further part of the signature of a webhook, and a further kind of key (see below).
 
 **Signature of a webhook:** a later release can add a further part to the header `Kyberware-Signature`, for example a version
@@ -172,10 +172,10 @@ Each route follows these conventions.
   import without a `Content-Length` ends at this limit: the last line of the answer has the error `payload-too-large`, and
   the short links of the rows before it exist. The body of `POST /abuse-reports` can have 128 KiB. An answer can have a longer
   value than a request, because an older release stored it.
-- **Limits for the number of requests:** each route that has the status `429` in the OpenAPI document can refuse a request
-  because there are too many in a period or at the same time. The control plane did not act on this request. Wait for the
-  number of seconds in `Retry-After`, and then send it again. A client must handle this answer, because a later release can
-  have a lower limit. [README.md](../README.md#rate-limits) has the limits of this release.
+- **Limits for the number of requests:** each route that has the status `429` in the OpenAPI document can refuse a request.
+  The reason is too many requests in a period or at the same time. The control plane did not act on the refused request.
+  Wait for the number of seconds in `Retry-After`, and then send it again. A client must handle this answer, because a
+  later release can have a lower limit. [README.md](../README.md#rate-limits) has the limits of this release.
 - **Errors:** an error of the control plane is a problem document (RFC 9457). Use its `type`, not its `title` or its
   `detail`. One cause has one type, and `about:blank` is the type of an error that has no type of its own.
   `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It can

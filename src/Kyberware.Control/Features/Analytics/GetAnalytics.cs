@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Kyberware.Analytics.Postgres;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
@@ -26,7 +27,8 @@ namespace Kyberware.Control.Features.Analytics;
 /// decision; see <see cref="AnalyticsQueryBinder"/> for why.
 /// </para>
 /// <para>
-/// Each handler holds a place of the <see cref="AnalyticsGate"/> during its queries, and not while the client reads the answer.
+/// Each handler holds a place of the <see cref="AnalyticsGate"/> during its queries. The report counts for its tenant until the
+/// client has the answer.
 /// </para>
 /// </remarks>
 public static class GetAnalytics
@@ -62,15 +64,17 @@ public static class GetAnalytics
             return binding.Problem!;
         }
 
-        using IDisposable? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+        WorkPlace? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
 
         if (place is null)
         {
             return AnalyticsGate.TooManyReports();
         }
 
+        context.Response.RegisterForDispose(place);
         IReadOnlyList<TimeSeriesPoint> points = await store.GetTimeSeriesAsync(query, cancellationToken);
         FunnelSummary totals = await store.GetFunnelAsync(query, cancellationToken);
+        place.EndSharedPart();
 
         return TypedResults.Json(
             new TimeSeriesResponse
@@ -126,14 +130,16 @@ public static class GetAnalytics
             return binding.Problem!;
         }
 
-        using IDisposable? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+        WorkPlace? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
 
         if (place is null)
         {
             return AnalyticsGate.TooManyReports();
         }
 
+        context.Response.RegisterForDispose(place);
         IReadOnlyList<BreakdownRow> rows = await store.GetBreakdownAsync(query, resolved, cancellationToken);
+        place.EndSharedPart();
 
         return TypedResults.Json(
             new BreakdownResponse
@@ -173,14 +179,16 @@ public static class GetAnalytics
             return binding.Problem!;
         }
 
-        using IDisposable? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+        WorkPlace? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
 
         if (place is null)
         {
             return AnalyticsGate.TooManyReports();
         }
 
+        context.Response.RegisterForDispose(place);
         FunnelSummary summary = await store.GetFunnelAsync(query, cancellationToken);
+        place.EndSharedPart();
 
         return TypedResults.Json(summary, AnalyticsJsonContext.Default.FunnelSummary);
     }
@@ -226,14 +234,16 @@ public static class GetAnalytics
             return binding.Problem!;
         }
 
-        using IDisposable? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+        WorkPlace? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
 
         if (place is null)
         {
             return AnalyticsGate.TooManyReports();
         }
 
+        context.Response.RegisterForDispose(place);
         IReadOnlyList<MatchTypeSummary> rows = await store.GetMatchTypesAsync(query, cancellationToken);
+        place.EndSharedPart();
 
         return TypedResults.Json(
             AttributionQuality.From(rows),

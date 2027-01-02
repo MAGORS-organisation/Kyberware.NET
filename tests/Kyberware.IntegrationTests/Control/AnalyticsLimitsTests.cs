@@ -117,6 +117,42 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
         }
     }
 
+    /// <summary>The rows of a report stay in memory until its client has the answer.</summary>
+    [RequiresDockerFact]
+    public async Task AReportThatNobodyReads_CountsForItsTenant_AndNotForTheOthers()
+    {
+        const string Large = "/api/v1/analytics/breakdown?dimension=referrer_host&limit=5000";
+        SlowStore store = new(rows: 100_000);
+        store.Open();
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(TimeProvider.System, store);
+        using HttpClient client = new() { BaseAddress = host.ClientOptions.BaseAddress };
+        ControlCredentials other = await KeyOfNewTenantAsync(host, "limits-unread-other");
+        List<ControlCredentials> keys = [];
+        List<HttpResponseMessage> unread = [];
+
+        // As many unread answers as a replica has places.
+        for (int i = 0; i < AnalyticsGate.ReportsPerReplica / AnalyticsGate.ReportsPerTenant; i++)
+        {
+            keys.Add(await KeyOfNewTenantAsync(host, $"limits-unread-{i}"));
+
+            for (int report = 0; report < AnalyticsGate.ReportsPerTenant; report++)
+            {
+                unread.Add(await keys[i].OpenAsync(client, Large, Ct));
+                Assert.Equal(HttpStatusCode.OK, unread[^1].StatusCode);
+            }
+        }
+
+        Task<HttpResponseMessage> next = keys[0].GetAsync(client, Funnel, Ct);
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(client, other, Funnel));
+        await Task.Delay(500, Ct);
+        Assert.False(next.IsCompleted);
+
+        _ = await unread[0].Content.ReadAsByteArrayAsync(Ct);
+        using HttpResponseMessage answer = await next.WaitAsync(Patience, Ct);
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+        unread.ForEach(response => response.Dispose());
+    }
+
     [RequiresDockerFact]
     public async Task TheStreamsOfATenant_LeavePlacesForItsReports()
     {

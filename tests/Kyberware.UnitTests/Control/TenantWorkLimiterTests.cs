@@ -21,7 +21,7 @@ public sealed class TenantWorkLimiterTests
         IDisposable first = await EnterAsync(limiter, _busy);
         using IDisposable second = await EnterAsync(limiter, _busy);
 
-        Task<IDisposable?> waiting = limiter.EnterAsync(_busy, Long, Ct);
+        Task<WorkPlace?> waiting = limiter.EnterAsync(_busy, Long, Ct);
         using IDisposable other = await EnterAsync(limiter, _other);
 
         Assert.False(waiting.IsCompleted);
@@ -37,8 +37,8 @@ public sealed class TenantWorkLimiterTests
         using IDisposable busy = await EnterAsync(limiter, _busy);
         IDisposable stranger = await EnterAsync(limiter, Guid.NewGuid());
 
-        Task<IDisposable?> ofBusy = limiter.EnterAsync(_busy, Long, Ct);
-        Task<IDisposable?> ofOther = limiter.EnterAsync(_other, Long, Ct);
+        Task<WorkPlace?> ofBusy = limiter.EnterAsync(_busy, Long, Ct);
+        Task<WorkPlace?> ofOther = limiter.EnterAsync(_other, Long, Ct);
         stranger.Dispose();
 
         using IDisposable? place = await ofOther.WaitAsync(StepClock.Patience, Ct);
@@ -56,8 +56,8 @@ public sealed class TenantWorkLimiterTests
         TenantWorkLimiter limiter = Limiter(perTenant: 2, perReplica: 2);
         IDisposable first = await EnterAsync(limiter, _busy);
         IDisposable second = await EnterAsync(limiter, _busy);
-        Task<IDisposable?>[] ofBusy = [.. Enumerable.Range(0, 5).Select(_ => limiter.EnterAsync(_busy, Long, Ct))];
-        Task<IDisposable?> ofOther = limiter.EnterAsync(_other, Long, Ct);
+        Task<WorkPlace?>[] ofBusy = [.. Enumerable.Range(0, 5).Select(_ => limiter.EnterAsync(_busy, Long, Ct))];
+        Task<WorkPlace?> ofOther = limiter.EnterAsync(_other, Long, Ct);
 
         first.Dispose();
 
@@ -79,7 +79,7 @@ public sealed class TenantWorkLimiterTests
         IDisposable busy = await EnterAsync(limiter, _busy);
 
         Assert.Null(await limiter.EnterAsync(_busy, Long, Ct));
-        Task<IDisposable?> waiting = limiter.EnterAsync(_other, Long, Ct);
+        Task<WorkPlace?> waiting = limiter.EnterAsync(_other, Long, Ct);
         Assert.Null(await limiter.EnterAsync(_other, Long, Ct));
         Assert.False(waiting.IsCompleted);
 
@@ -89,22 +89,45 @@ public sealed class TenantWorkLimiterTests
     }
 
     [Fact]
+    public async Task AfterItsSharedPart_WorkCountsOnlyForItsOwnTenant()
+    {
+        TenantWorkLimiter limiter = Limiter(perTenant: 1, perReplica: 1);
+        WorkPlace first = await limiter.EnterAsync(_busy, TimeSpan.Zero, Ct) ?? throw new InvalidOperationException("No place is free.");
+        Task<WorkPlace?> ofBusy = limiter.EnterAsync(_busy, Long, Ct);
+        Task<WorkPlace?> ofOther = limiter.EnterAsync(_other, Long, Ct);
+
+        first.EndSharedPart();
+        first.EndSharedPart();
+        WorkPlace? other = await ofOther.WaitAsync(StepClock.Patience, Ct);
+        Assert.NotNull(other);
+
+        // The second tenant has the only place of the replica. The end of the first work gives no second one.
+        first.Dispose();
+        first.Dispose();
+        Assert.False(ofBusy.IsCompleted);
+        other.Dispose();
+        using WorkPlace? next = await ofBusy.WaitAsync(StepClock.Patience, Ct);
+        Assert.NotNull(next);
+        Assert.Null(await limiter.EnterAsync(_other, TimeSpan.Zero, Ct));
+    }
+
+    [Fact]
     public async Task BackgroundWork_HasASmallerLimit_AndTakesNoPlaceInTheQueueOfTheRequests()
     {
         TenantWorkLimiter limiter = Limiter(perTenant: 3, perReplica: 10, background: 1, queue: 1);
-        IDisposable poll = await limiter.EnterInBackgroundAsync(_busy, Ct);
-        Task<IDisposable>[] polls = [limiter.EnterInBackgroundAsync(_busy, Ct), limiter.EnterInBackgroundAsync(_busy, Ct)];
+        WorkPlace poll = await limiter.EnterInBackgroundAsync(_busy, Ct);
+        Task<WorkPlace>[] polls = [limiter.EnterInBackgroundAsync(_busy, Ct), limiter.EnterInBackgroundAsync(_busy, Ct)];
 
         using IDisposable first = await EnterAsync(limiter, _busy);
         using IDisposable second = await EnterAsync(limiter, _busy);
-        Task<IDisposable?> queued = limiter.EnterAsync(_busy, Long, Ct);
+        Task<WorkPlace?> queued = limiter.EnterAsync(_busy, Long, Ct);
         Assert.Null(await limiter.EnterAsync(_busy, Long, Ct));
         Assert.All(polls, waiting => Assert.False(waiting.IsCompleted));
         Assert.False(queued.IsCompleted);
 
         // The polls came first, but only one can run. So the request gets its place next.
         poll.Dispose();
-        using IDisposable next = await polls[0].WaitAsync(StepClock.Patience, Ct);
+        using WorkPlace next = await polls[0].WaitAsync(StepClock.Patience, Ct);
         Assert.False(queued.IsCompleted);
         first.Dispose();
         using IDisposable? request = await queued.WaitAsync(StepClock.Patience, Ct);
@@ -121,7 +144,7 @@ public sealed class TenantWorkLimiterTests
         TenantWorkLimiter limiter = Limiter(perTenant: 1, perReplica: 1, clock: clock);
         IDisposable place = await EnterAsync(limiter, _busy);
 
-        Task<IDisposable?> waiting = limiter.EnterAsync(_busy, TimeSpan.FromSeconds(10), Ct);
+        Task<WorkPlace?> waiting = limiter.EnterAsync(_busy, TimeSpan.FromSeconds(10), Ct);
         int[] waits = await clock.EndWaitsAsync(1);
         Assert.Equal([10], waits);
         Assert.Null(await waiting.WaitAsync(StepClock.Patience, Ct));
@@ -138,8 +161,8 @@ public sealed class TenantWorkLimiterTests
         TenantWorkLimiter limiter = Limiter(perTenant: 1, perReplica: 1);
         IDisposable place = await EnterAsync(limiter, _busy);
         using CancellationTokenSource gone = new();
-        Task<IDisposable?> waiting = limiter.EnterAsync(_busy, Long, gone.Token);
-        Task<IDisposable> poll = limiter.EnterInBackgroundAsync(_other, gone.Token);
+        Task<WorkPlace?> waiting = limiter.EnterAsync(_busy, Long, gone.Token);
+        Task<WorkPlace> poll = limiter.EnterInBackgroundAsync(_other, gone.Token);
 
         await gone.CancelAsync();
 

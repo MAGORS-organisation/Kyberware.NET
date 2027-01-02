@@ -10,6 +10,10 @@ namespace Kyberware.Control.Infrastructure;
 /// <para>
 /// Background work, for example a poll of a stream, has a smaller limit of its own inside the limit of the tenant.
 /// </para>
+/// <para>
+/// Work can have a last part that needs nothing of the other tenants except some memory, for example an answer that its client
+/// reads. <see cref="WorkPlace.EndSharedPart"/> then gives the place back to the replica, and the work counts only for its tenant.
+/// </para>
 /// </remarks>
 /// <param name="perTenant">The most work of one tenant at the same time.</param>
 /// <param name="perReplica">The most work of all tenants at the same time.</param>
@@ -36,17 +40,17 @@ internal sealed class TenantWorkLimiter(
     /// <param name="patience">The longest wait. With zero, the work does not wait.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The place, which the caller disposes, or <see langword="null"/> when the queue is full or the wait was too long.</returns>
-    internal Task<IDisposable?> EnterAsync(Guid tenantId, TimeSpan patience, CancellationToken cancellationToken) =>
+    internal Task<WorkPlace?> EnterAsync(Guid tenantId, TimeSpan patience, CancellationToken cancellationToken) =>
         EnterAsync(tenantId, isBackground: false, patience, cancellationToken);
 
     /// <summary>Takes a place for background work, and waits for it as long as necessary.</summary>
     /// <param name="tenantId">The tenant.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The place, which the caller disposes.</returns>
-    internal async Task<IDisposable> EnterInBackgroundAsync(Guid tenantId, CancellationToken cancellationToken) =>
+    internal async Task<WorkPlace> EnterInBackgroundAsync(Guid tenantId, CancellationToken cancellationToken) =>
         (await EnterAsync(tenantId, isBackground: true, Timeout.InfiniteTimeSpan, cancellationToken))!;
 
-    private async Task<IDisposable?> EnterAsync(
+    private async Task<WorkPlace?> EnterAsync(
         Guid tenantId,
         bool isBackground,
         TimeSpan patience,
@@ -64,7 +68,7 @@ internal sealed class TenantWorkLimiter(
             if (HasPlace(load, isBackground))
             {
                 Start(load, waiter);
-                return new WorkPlace(this, waiter);
+                return PlaceOf(waiter);
             }
 
             if (!isBackground
@@ -102,19 +106,22 @@ internal sealed class TenantWorkLimiter(
             // The place can come at the same instant as the end of the wait.
             if (exception is TimeoutException)
             {
-                return isWaiting ? null : new WorkPlace(this, waiter);
+                return isWaiting ? null : PlaceOf(waiter);
             }
 
             if (!isWaiting)
             {
-                Release(waiter);
+                Release(waiter, endsSharedPart: true, ends: true);
             }
 
             throw;
         }
 
-        return new WorkPlace(this, waiter);
+        return PlaceOf(waiter);
     }
+
+    private WorkPlace PlaceOf(Waiter waiter) =>
+        new((endsSharedPart, ends) => Release(waiter, endsSharedPart, ends));
 
     private Load LoadOf(Guid tenantId)
     {
@@ -146,14 +153,14 @@ internal sealed class TenantWorkLimiter(
         ForgetWhenIdle(waiter.TenantId, load);
     }
 
-    private void Release(Waiter waiter)
+    private void Release(Waiter waiter, bool endsSharedPart, bool ends)
     {
         lock (_gate)
         {
             Load load = _tenants[waiter.TenantId];
-            _active--;
-            load.Active--;
-            load.Background -= waiter.IsBackground ? 1 : 0;
+            _active -= endsSharedPart ? 1 : 0;
+            load.Active -= ends ? 1 : 0;
+            load.Background -= ends && waiter.IsBackground ? 1 : 0;
 
             while (Next() is { } next)
             {
@@ -213,18 +220,5 @@ internal sealed class TenantWorkLimiter(
         public bool IsBackground { get; } = isBackground;
 
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    }
-
-    private sealed class WorkPlace(TenantWorkLimiter limiter, Waiter waiter) : IDisposable
-    {
-        private int _isFree;
-
-        public void Dispose()
-        {
-            if (Interlocked.Exchange(ref _isFree, 1) == 0)
-            {
-                limiter.Release(waiter);
-            }
-        }
     }
 }

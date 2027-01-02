@@ -2,6 +2,7 @@ using System.Net.ServerSentEvents;
 
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Features.Analytics;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Analytics;
 using Kyberware.Persistence;
 
@@ -62,7 +63,7 @@ public sealed class AnalyticsGateTests
         {
             StepClock clock = new();
             AnalyticsGate gate = new(clock, Persistence());
-            Func<Guid, CancellationToken, Task<IDisposable?>> enter = isArchive ? gate.EnterArchiveAsync : gate.EnterExportAsync;
+            Func<Guid, CancellationToken, Task<WorkPlace?>> enter = isArchive ? gate.EnterArchiveAsync : gate.EnterExportAsync;
             Guid[] tenants = [.. Enumerable.Range(0, isArchive ? AnalyticsGate.ArchivesPerReplica : AnalyticsGate.ExportsPerReplica).Select(_ => Guid.NewGuid())];
             List<IDisposable?> places = [];
 
@@ -74,13 +75,13 @@ public sealed class AnalyticsGateTests
             Assert.DoesNotContain(null, places);
             Assert.Null(await enter(tenants[0], Ct));
 
-            Task<IDisposable?> late = enter(Guid.NewGuid(), Ct);
+            Task<WorkPlace?> late = enter(Guid.NewGuid(), Ct);
             Assert.False(late.IsCompleted);
             int[] waits = await clock.EndWaitsAsync(1);
             Assert.Equal([30], waits);
             Assert.Null(await late.WaitAsync(StepClock.Patience, Ct));
 
-            Task<IDisposable?> next = enter(Guid.NewGuid(), Ct);
+            Task<WorkPlace?> next = enter(Guid.NewGuid(), Ct);
             places[0]!.Dispose();
             using IDisposable? place = await next.WaitAsync(StepClock.Patience, Ct);
             Assert.NotNull(place);

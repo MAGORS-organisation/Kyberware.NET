@@ -159,10 +159,10 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         // install whose click falls outside the reported range is therefore not counted here; the
         // funnel, which counts installs by their own timestamp, is the report that answers that.
         //
-        // The amounts go the same way as in the PostgreSQL provider, and they have the same limits: an SDK event names no click, so it
-        // belongs to the click of the attribution of its installation. No alias has the name of a
-        // column in these tables, because ClickHouse can read the alias in place of the column. A LEFT
-        // JOIN fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
+        // The amounts go the same way as in the PostgreSQL provider, and they have the same limits: an
+        // SDK event names no click, so it belongs to the click of the attribution of its installation. No
+        // alias has the name of a column in these tables, because ClickHouse can read the alias in place of
+        // the column. A LEFT JOIN fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
         string sql = $$"""
             WITH
             attributed AS
