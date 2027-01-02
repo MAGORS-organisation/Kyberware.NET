@@ -1088,7 +1088,8 @@ kyberware domains history go.example.com
   `--timeout`.
 - **Setting of the server:** `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION` (Helm:
   `control.config.requireDomainOwnershipVerification`) changes this rule. With `true`, each new domain needs the record.
-  With `false`, no domain needs it. With `KYBERWARE_SINGLE_TENANT=true` and an empty value, no domain needs it either.
+  With `false`, no domain needs it. With an empty value, no domain needs it either if `KYBERWARE_SINGLE_TENANT` is `true`
+  and `KYBERWARE_INSTANCE_TENANT_ID` is empty.
 - **Check `DNS`:** it fails when the host does not resolve, or when one of its addresses is not public. The output does
   not say which of the two it is. The log of the control plane has the reason: look for `is not a permitted destination`.
 - **Association files:** `/.well-known/apple-app-site-association` for iOS, and `/.well-known/assetlinks.json` for
