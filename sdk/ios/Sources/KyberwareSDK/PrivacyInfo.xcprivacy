@@ -24,11 +24,11 @@
         app has .probabilistic AND the user granted attribution consent; otherwise the SDK
         omits them entirely. The control plane compares them with the clicks and does not store
         their values. But a probabilistic match keeps which of them agreed with the click.
-  - The login key is not collected data. It is a hash of an account that the host app can give to
-    resolve(loginKey:). The control plane compares it with the login hints of the website, and
+  - The login key is not collected data. It is a secret of the account, made by the server of the
+    host app, that the app can give to resolve(loginKey:). The control plane compares it with the login hints of the website, and
     does not store it. Apple counts data as collected only when somebody can use it for longer
-    than the request needs. A login hint has a hash of the account too, but this hash comes from
-    the website. After a match, the click identifier connects the login hint with the installation
+    than the request needs. A login hint has a hash of this key, but the key of a hint
+    comes from the website. After a match, the click identifier connects the login hint with the installation
     until the control plane deletes the hint, after about two days. A control plane before
     1.0.0-b1 stores a hash of the key with the installation. Thus update the control plane before
     the app.

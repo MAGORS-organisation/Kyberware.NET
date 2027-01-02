@@ -220,7 +220,7 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal(HttpStatusCode.TooManyRequests, await StatusAsync("8.8.8.8"));
         Assert.Equal(HttpStatusCode.Accepted, await StatusAsync("9.9.9.9"));
 
-        // All clients without a public address are one network, and this network has places of its own.
+        // All clients without a public address share one key, and this key has places of its own.
         Assert.Equal(HttpStatusCode.Accepted, await StatusAsync("10.0.0.7"));
 
         foreach (Pipe upload in uploads)

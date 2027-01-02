@@ -51,7 +51,7 @@ namespace Kyberware.Control.Features.Attribution;
 /// than a second.
 /// </para>
 /// </remarks>
-public sealed class AttributionRateLimiters : IDisposable
+public sealed partial class AttributionRateLimiters : IDisposable
 {
     /// <summary>The largest body that needs no place, in bytes. A batch is normally much smaller.</summary>
     internal const int LargeBodyBytes = 128 * 1024;
@@ -61,6 +61,9 @@ public sealed class AttributionRateLimiters : IDisposable
 
     /// <summary>How many of them one network can send. Each person who has the app can send bodies that never end.</summary>
     internal const int LargeBodiesOfANetwork = 4;
+
+    /// <summary>How many of them all callers of a tenant without a public address can send together.</summary>
+    internal const int LargeBodiesWithoutAPublicAddress = 16;
 
     /// <summary>
     /// How many of them it handles at the same time. The events of a body of 1 MiB can need 30 MiB of memory, and each person who
@@ -103,7 +106,10 @@ public sealed class AttributionRateLimiters : IDisposable
     private readonly PartitionedRateLimiter<string> _largeBodiesOfANetwork = PartitionedRateLimiter.Create<string, string>(
         static key => RateLimitPartition.GetConcurrencyLimiter(
             key,
-            static _ => new ConcurrencyLimiterOptions { PermitLimit = LargeBodiesOfANetwork }));
+            static network => new ConcurrencyLimiterOptions
+            {
+                PermitLimit = HasNoPublicAddress(network) ? LargeBodiesWithoutAPublicAddress : LargeBodiesOfANetwork,
+            }));
     private readonly ConcurrencyLimiter _largeBodiesAtWork = new(
         new ConcurrencyLimiterOptions { PermitLimit = LargeBodiesAtWork, QueueLimit = LargeBodies });
     private readonly int _eventsNetworkLimit;
@@ -235,15 +241,9 @@ public sealed class AttributionRateLimiters : IDisposable
             return string.Concat(tenant, "|", KyberwareKeyCredentialReader.AddressPrefix(canonical) ?? "unknown");
         }
 
-        if (Interlocked.Exchange(ref _hasWarned, 1) == 0)
+        if (_logger is not null && Interlocked.Exchange(ref _hasWarned, 1) == 0)
         {
-            _logger?.LogWarning(
-                "A request of an SDK came from an address that is not public. All these clients of a tenant share one limit, "
-                + "{Networks} times the limit of one network, so one of them can cause HTTP 429 for all others. If a proxy is in "
-                + "front of the control plane, it must send X-Forwarded-For, and Kyberware:Control:Network must trust it: "
-                + "UseForwardedHeaders is true, KnownNetworks or KnownProxies has the address of the proxy, and ForwardLimit is "
-                + "the number of proxies.",
-                NetworksWithoutAPublicAddress);
+            LogNoPublicAddress(_logger, NetworksWithoutAPublicAddress);
         }
 
         return tenant + WithoutAPublicAddress;
@@ -253,7 +253,10 @@ public sealed class AttributionRateLimiters : IDisposable
     /// <param name="callerKey">The result of <see cref="KeyOf"/>.</param>
     /// <returns>1 for a network, and <see cref="NetworksWithoutAPublicAddress"/> for the callers without a public address.</returns>
     internal static int NetworksOf(string callerKey) =>
-        callerKey.EndsWith(WithoutAPublicAddress, StringComparison.Ordinal) ? NetworksWithoutAPublicAddress : 1;
+        HasNoPublicAddress(callerKey) ? NetworksWithoutAPublicAddress : 1;
+
+    private static bool HasNoPublicAddress(string callerKey) =>
+        callerKey.EndsWith(WithoutAPublicAddress, StringComparison.Ordinal);
 
     /// <summary>Takes a place for a body of more than <see cref="LargeBodyBytes"/>, before its rest arrives.</summary>
     /// <param name="callerKey">Tenant and truncated network prefix of the caller.</param>
@@ -538,4 +541,13 @@ public sealed class AttributionRateLimiters : IDisposable
         _largeBodiesOfANetwork.Dispose();
         _largeBodiesAtWork.Dispose();
     }
+
+    [LoggerMessage(
+        EventId = 5304,
+        Level = LogLevel.Warning,
+        Message = "A request of an SDK came from an address that is not public. All these clients of a tenant share one limit, "
+            + "{Networks} times the limit of one network, so one of them can cause HTTP 429 for all others. If a proxy is in front "
+            + "of the control plane, it must send X-Forwarded-For, and Kyberware:Control:Network must trust it: UseForwardedHeaders "
+            + "is true, KnownNetworks or KnownProxies has the address of the proxy, and ForwardLimit is the number of proxies.")]
+    private static partial void LogNoPublicAddress(ILogger logger, int networks);
 }

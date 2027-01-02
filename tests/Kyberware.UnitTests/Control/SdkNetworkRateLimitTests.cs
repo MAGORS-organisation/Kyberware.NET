@@ -232,7 +232,8 @@ public sealed class SdkNetworkRateLimitTests
         _ = limiters.KeyOf(Tenant, IPAddress.Parse("172.28.0.1"));
         _ = limiters.KeyOf(OtherTenant, IPAddress.Parse("10.0.0.1"));
 
-        (LogLevel level, string text) = Assert.Single(log.Lines);
+        (LogLevel level, int id, string text) = Assert.Single(log.Lines);
+        Assert.Equal(5304, id);
         Assert.Equal(LogLevel.Warning, level);
         Assert.All(
             ["20 times", "X-Forwarded-For", "Kyberware:Control:Network", "UseForwardedHeaders", "KnownNetworks", "KnownProxies", "ForwardLimit"],
@@ -240,18 +241,44 @@ public sealed class SdkNetworkRateLimitTests
         Assert.DoesNotContain("172.28", text, StringComparison.Ordinal);
     }
 
-    /// <summary>One network must not keep all places of a replica.</summary>
-    [Fact]
-    public void LargeBodies_OfOneNetwork_GetOnlySomeOfThePlaces()
+    /// <summary>One network must not keep all places of a replica, and the clients without a public address must not either.</summary>
+    [Theory]
+    [InlineData("8.8.8.8", "8.8.8.9", 4)]
+    [InlineData("10.0.0.1", "192.168.7.7", 16)]
+    public void LargeBodies_OfOneKey_GetOnlySomeOfThePlaces(string address, string sameKey, int count)
     {
         using var limiters = Limiters(new AttributionRateLimitOptions());
-        string key = limiters.KeyOf(Tenant, IPAddress.Parse("10.0.0.1"));
-        string sameKey = limiters.KeyOf(Tenant, IPAddress.Parse("192.168.7.7"));
 
-        RateLimitLease[] places = [.. Enumerable.Range(0, 4).Select(_ => limiters.AcquireLargeBody(key).First())];
+        RateLimitLease[] places = [.. Enumerable.Range(0, count).SelectMany(_ => Take(Tenant, address))];
+        Assert.Equal(2 * count, places.Length);
         Assert.All(places, static place => Assert.True(place.IsAcquired));
-        Assert.False(limiters.AcquireLargeBody(sameKey).First().IsAcquired);
-        Assert.True(limiters.AcquireLargeBody(limiters.KeyOf(OtherTenant, IPAddress.Parse("10.0.0.1"))).First().IsAcquired);
+        Assert.False(Take(Tenant, sameKey)[0].IsAcquired);
+        Assert.All(Take(OtherTenant, address), static place => Assert.True(place.IsAcquired));
+        Assert.All(Take(Tenant, "1.1.1.1"), static place => Assert.True(place.IsAcquired));
+
+        foreach (RateLimitLease place in places)
+        {
+            place.Dispose();
+        }
+
+        Assert.All(Take(Tenant, sameKey), static place => Assert.True(place.IsAcquired));
+
+        RateLimitLease[] Take(Guid tenant, string from)
+        {
+            List<RateLimitLease> taken = [];
+
+            foreach (RateLimitLease place in limiters.AcquireLargeBody(limiters.KeyOf(tenant, IPAddress.Parse(from))))
+            {
+                taken.Add(place);
+
+                if (!place.IsAcquired)
+                {
+                    break;
+                }
+            }
+
+            return [.. taken];
+        }
     }
 
     /// <summary>
@@ -394,7 +421,7 @@ public sealed class SdkNetworkRateLimitTests
 
     private sealed class CapturingLogger : ILogger<AttributionRateLimiters>
     {
-        internal List<(LogLevel Level, string Text)> Lines { get; } = [];
+        internal List<(LogLevel Level, int Id, string Text)> Lines { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
@@ -402,6 +429,6 @@ public sealed class SdkNetworkRateLimitTests
         public bool IsEnabled(LogLevel logLevel) => true;
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
-            Lines.Add((logLevel, formatter(state, exception)));
+            Lines.Add((logLevel, eventId.Id, formatter(state, exception)));
     }
 }
