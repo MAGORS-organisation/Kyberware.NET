@@ -50,7 +50,7 @@ namespace Kyberware.Cli.Http;
 /// <see cref="WriteRetryPolicy.MaxAttempts"/> times with the same key and the same body bytes, each
 /// time in a new request message, when <see cref="WriteRetryPolicy"/> says the failure is worth
 /// another attempt, within the <see cref="WriteReplay"/> the caller passes. <see cref="GetAsync{T}"/> retries only
-/// a rate limit, and only when asked to; <see cref="SendRawAsync"/> never retries. A wait of 5 seconds or more is
+/// a rate limit, and only when asked to; <see cref="SendRawAsync"/> never retries by itself. A wait of 5 seconds or more is
 /// announced through the notice callback; with a verbose log every retry is logged.
 /// </para>
 /// <para>
@@ -569,6 +569,37 @@ internal sealed class KyberwareApiClient
         }
 
         return response;
+    }
+
+    /// <summary>
+    /// Sends a request without a body that the caller builds, and waits out a rate limit as
+    /// <see cref="GetAsync{T}"/> does with <c>retryOnRateLimit</c>.
+    /// </summary>
+    /// <param name="create">Builds the request. Each attempt needs a new one.</param>
+    /// <param name="cancellationToken">Cancels the request and any wait between attempts.</param>
+    /// <returns>The answer, which the caller disposes.</returns>
+    /// <exception cref="KyberwareApiException">The server answered with a status outside 2xx and 3xx.</exception>
+    /// <exception cref="CliException">As for <see cref="SendRawAsync"/>.</exception>
+    public async Task<HttpResponseMessage> SendRawWithWaitAsync(
+        Func<HttpRequestMessage> create,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(create);
+
+        for (int attempt = 1; ; attempt++)
+        {
+            using HttpRequestMessage request = create();
+            try
+            {
+                return await SendRawAsync(request, cancellationToken);
+            }
+            catch (KyberwareApiException refused) when (
+                RetryDelay(attempt, refused, retryWrites: false, WriteRetryPolicy.MaxRetryAfter, WriteReplay.Safe) is TimeSpan wait)
+            {
+                await WaitBeforeRetryAsync(
+                    request.Method.Method, request.RequestUri!, wait, DescribeRetryReason(refused), attempt + 1, cancellationToken);
+            }
+        }
     }
 
     /// <summary>

@@ -206,6 +206,9 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         parameters.Add(
             "rowLimit",
             Math.Clamp(query.Limit, 1, AnalyticsLimits.MaxExportRows));
+        parameters.Add("currencies", CurrencyCodes.Known.ToArray());
+        parameters.Add("amountsPerKey", AnalyticsLimits.MaxAmountsPerKey);
+        parameters.Add("amountsPerReport", AnalyticsLimits.MaxBreakdownAmounts);
 
         await using NpgsqlConnection connection = await _connections.OpenAsync(ct);
 
@@ -249,6 +252,9 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
         // further rule for the events, because each click is newer: it limits the partitions.
         //
         // Two parts read the attributed clicks. PostgreSQL then finds them only once.
+        //
+        // An app can send each code of three letters as a currency, so the amounts of a key have a limit of their own. The
+        // first amount of each key comes before the second one of another key, so each key stays in the report.
         string sql = $"""
             WITH attributed AS (
                 SELECT {Bind(resolved.RawExpression, "ce")} AS key,
@@ -294,21 +300,37 @@ public sealed partial class PostgresClickAnalyticsStore : IClickAnalyticsStore
                   AND s.occurred_at >= @from
                   AND s.occurred_at >= t.clicked_at
                 GROUP BY 1, 2
+            ),
+            numbered AS (
+                SELECT key,
+                       currency,
+                       value,
+                       row_number() OVER (
+                           PARTITION BY key
+                           ORDER BY coalesce(currency = ANY(@currencies), false) DESC, abs(value) DESC, currency ASC) AS place,
+                       count(*) OVER (PARTITION BY key) AS amount_count
+                FROM amounts
+            ),
+            kept AS (
+                SELECT r.key, r.clicks, r.installs, v.currency, v.value, v.place, v.amount_count
+                FROM ranked AS r
+                LEFT JOIN numbered AS v ON v.key = r.key AND v.place <= @amountsPerKey
+                ORDER BY coalesce(v.place, 1) ASC, r.clicks DESC, r.key ASC
+                LIMIT @amountsPerReport
             )
-            SELECT r.key      AS "Key",
-                   r.clicks   AS "Clicks",
-                   r.installs AS "Installs",
-                   v.currency AS "Currency",
-                   v.value    AS "Value"
-            FROM ranked AS r
-            LEFT JOIN amounts AS v ON v.key = r.key
-            ORDER BY r.clicks DESC, r.key ASC
+            SELECT key                       AS "Key",
+                   clicks                    AS "Clicks",
+                   installs                  AS "Installs",
+                   currency                  AS "Currency",
+                   value                     AS "Value",
+                   coalesce(amount_count, 0) AS "AmountCount"
+            FROM kept
+            ORDER BY clicks DESC, key ASC
             """;
 
-        IEnumerable<BreakdownRawRow> rows = await connection.QueryAsync<BreakdownRawRow>(
-            Command(sql, parameters, ct));
-
-        return BreakdownRow.Group(rows.Select(row => (row.Key, row.Clicks, row.Installs, row.Currency, row.Value)));
+        return await BreakdownRow.ReadAsync(
+            connection.QueryUnbufferedAsync<BreakdownAmount>(sql, parameters, commandTimeout: _connections.CommandTimeoutSeconds),
+            ct);
     }
 
     /// <inheritdoc />

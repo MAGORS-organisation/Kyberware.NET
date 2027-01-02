@@ -101,6 +101,7 @@ public static class KyberwarePersistenceServiceCollectionExtensions
                 CoreEventId.PossibleIncorrectRequiredNavigationWithQueryFilterInteractionWarning));
         });
 
+        services.TryAddScoped<RowByRowDbContextFactory>();
         services.TryAddScoped<TenantRepository>();
         services.TryAddScoped<ITenantLookup>(
             provider => provider.GetRequiredService<TenantRepository>());

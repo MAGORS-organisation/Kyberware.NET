@@ -38,9 +38,9 @@ public sealed class CsvFormulaCommandTests
         Assert.Equal(ExitCodes.Success, exit);
         Assert.Equal(
             [
-                "from,to,dimension,key,clicks,installs,values,share",
+                "from,to,dimension,key,clicks,installs,values,share,values_truncated",
                 "2026-11-05T17:42:13.0000000+00:00,2026-12-05T17:42:13.0000000+00:00,referrer_host,"
-                    + "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\",5,1,EUR=-5;unknown=-1,1.0000",
+                    + "\"'=HYPERLINK(\"\"http://x\"\",\"\"y\"\")\",5,1,EUR=-5;unknown=-1,1.0000,",
             ],
             cli.StdoutLines);
     }

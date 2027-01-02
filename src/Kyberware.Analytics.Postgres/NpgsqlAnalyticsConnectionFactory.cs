@@ -16,6 +16,12 @@ namespace Kyberware.Analytics.Postgres;
 /// </remarks>
 public sealed class NpgsqlAnalyticsConnectionFactory : IAnalyticsConnectionFactory, IAsyncDisposable
 {
+    /// <summary>
+    /// The least connections of the pool: one for the rollup, one for the retention, and one for a report. With fewer, a
+    /// report can stop the two jobs.
+    /// </summary>
+    public const int SmallestPoolSize = 3;
+
     private const int DefaultMaxPoolSize = 16;
     private const string DefaultApplicationName = "kyberware-analytics";
 
@@ -35,10 +41,14 @@ public sealed class NpgsqlAnalyticsConnectionFactory : IAnalyticsConnectionFacto
         ArgumentNullException.ThrowIfNull(options);
 
         var connectionBuilder = new NpgsqlConnectionStringBuilder(connectionString);
-        if (!connectionBuilder.ContainsKey("Maximum Pool Size"))
+
+        // ContainsKey is true for each key that Npgsql knows, also when the text does not have it.
+        if (!connectionBuilder.ShouldSerialize("Maximum Pool Size"))
         {
-            connectionBuilder.MaxPoolSize = DefaultMaxPoolSize;
+            connectionBuilder.MaxPoolSize = Math.Max(DefaultMaxPoolSize, connectionBuilder.MinPoolSize);
         }
+
+        connectionBuilder.MaxPoolSize = Math.Max(connectionBuilder.MaxPoolSize, SmallestPoolSize);
 
         if (string.IsNullOrWhiteSpace(connectionBuilder.ApplicationName))
         {
@@ -46,6 +56,7 @@ public sealed class NpgsqlAnalyticsConnectionFactory : IAnalyticsConnectionFacto
         }
 
         string effectiveConnectionString = connectionBuilder.ConnectionString;
+        MaxConnections = connectionBuilder.MaxPoolSize;
         _options = options;
         _dataSource = new Lazy<NpgsqlDataSource>(
             () => new NpgsqlDataSourceBuilder(effectiveConnectionString).Build(),
@@ -54,6 +65,9 @@ public sealed class NpgsqlAnalyticsConnectionFactory : IAnalyticsConnectionFacto
 
     /// <inheritdoc />
     public int CommandTimeoutSeconds => _options.CurrentValue.CommandTimeoutSeconds;
+
+    /// <inheritdoc />
+    public int MaxConnections { get; }
 
     /// <inheritdoc />
     public async Task<NpgsqlConnection> OpenAsync(CancellationToken ct) =>

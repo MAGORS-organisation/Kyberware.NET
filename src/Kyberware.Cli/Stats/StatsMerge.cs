@@ -78,7 +78,7 @@ internal static class StatsMerge
 
     /// <summary>
     /// The rows of several parts: rows with the same key (ordinal) summed, their amounts for each currency on its own
-    /// (<see cref="CurrencyAmount.Sum"/>), ranked by clicks descending, then by key ascending (ordinal).
+    /// (<see cref="CurrencyAmount.Sum"/>) and marked when a part does not have all of them, ranked by clicks descending, then by key ascending (ordinal).
     /// </summary>
     /// <param name="parts">The rows of the parts.</param>
     /// <returns>The rows.</returns>
@@ -97,6 +97,7 @@ internal static class StatsMerge
                         Clicks = seen.Clicks + row.Clicks,
                         Installs = seen.Installs + row.Installs,
                         Values = CurrencyAmount.Sum([.. seen.Values, .. row.Values]),
+                        ValuesTruncated = seen.ValuesTruncated is true || row.ValuesTruncated is true ? true : null,
                     }
                     : row;
             }

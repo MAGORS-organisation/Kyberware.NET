@@ -162,6 +162,33 @@ public sealed class StatsBreakdownCommandTests
     }
 
     [Fact]
+    public async Task A_row_without_all_its_amounts_is_named_in_each_format()
+    {
+        const string Warning = "! Some rows do not have all their values: the server gives at most 200 currencies for one row, the real ones first.";
+        using CliHarness cli = StatsFixtures.Harness();
+        await cli.SeedSignedInAsync();
+        JsonObject cut = AnalyticsFixtures.RowObject("SK", 20, 2, ("EUR", 2.5000m));
+        cut["values_truncated"] = true;
+        StatsFixtures.AnswerJson(
+            cli, StatsFixtures.BreakdownPath, AnalyticsFixtures.Breakdown("country", cut, AnalyticsFixtures.RowObject("CZ", 10, 1)));
+
+        Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country"));
+        Assert.Contains(Warning, cli.StderrLines);
+
+        cli.ClearOutput();
+        Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country", "--json"));
+        JsonArray rows = JsonNode.Parse(cli.Stdout)!["rows"]!.AsArray();
+        Assert.True((bool)rows[0]!["values_truncated"]!);
+        Assert.False(rows[1]!.AsObject().ContainsKey("values_truncated"));
+        Assert.Contains(Warning, cli.StderrLines);
+
+        cli.ClearOutput();
+        Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country", "--output", "csv"));
+        Assert.EndsWith(",EUR=2.5000,0.6667,true", cli.StdoutLines[1], StringComparison.Ordinal);
+        Assert.EndsWith(",,0.3333,", cli.StdoutLines[2], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task The_json_and_yaml_rows_carry_one_amount_for_each_currency()
     {
         using CliHarness cli = StatsFixtures.Harness();
@@ -204,9 +231,9 @@ public sealed class StatsBreakdownCommandTests
         const string Period = "2026-11-05T17:42:13.0000000+00:00,2026-12-05T17:42:13.0000000+00:00,";
         Assert.Equal(
             [
-                "from,to,dimension,key,clicks,installs,values,share",
-                Period + "country,SK,20,2,EUR=2.5000;unknown=1.0000,0.6667",
-                Period + "country,CZ,10,1,,0.3333",
+                "from,to,dimension,key,clicks,installs,values,share,values_truncated",
+                Period + "country,SK,20,2,EUR=2.5000;unknown=1.0000,0.6667,",
+                Period + "country,CZ,10,1,,0.3333,",
             ],
             cli.StdoutLines);
         Assert.Equal(string.Empty, cli.Stderr);
@@ -476,7 +503,7 @@ public sealed class StatsBreakdownCommandTests
 
         cli.ClearOutput();
         Assert.Equal(ExitCodes.Success, await cli.RunAsync("stats", "breakdown", "country", "--output", "csv"));
-        Assert.Equal(["from,to,dimension,key,clicks,installs,values,share"], cli.StdoutLines);
+        Assert.Equal(["from,to,dimension,key,clicks,installs,values,share,values_truncated"], cli.StdoutLines);
     }
 
     [Fact]

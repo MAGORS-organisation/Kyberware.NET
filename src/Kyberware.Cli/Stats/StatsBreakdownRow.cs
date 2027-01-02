@@ -3,7 +3,7 @@ using Kyberware.Domain.Analytics;
 namespace Kyberware.Cli.Stats;
 
 /// <summary>
-/// One row of a breakdown in the documents: <c>{"key", "clicks", "installs", "values", "share"}</c>, the key as the
+/// One row of a breakdown in the documents: <c>{"key", "clicks", "installs", "values", "values_truncated", "share"}</c>, the key as the
 /// server sent it and the share of the clicks of every row.
 /// </summary>
 internal sealed record StatsBreakdownRow
@@ -19,6 +19,9 @@ internal sealed record StatsBreakdownRow
 
     /// <summary>The summed conversion values, one amount for each currency, with the server's scale; empty when there was none.</summary>
     public required IReadOnlyList<CurrencyAmount> Values { get; init; }
+
+    /// <summary><see langword="true"/> when the server left amounts out of <see cref="Values"/>; left out otherwise.</summary>
+    public bool? ValuesTruncated { get; init; }
 
     /// <summary>The share of the clicks of every row, with four decimals.</summary>
     public required decimal Share { get; init; }
@@ -36,6 +39,7 @@ internal sealed record StatsBreakdownRow
             Clicks = row.Clicks,
             Installs = row.Installs,
             Values = row.Values,
+            ValuesTruncated = row.ValuesTruncated,
             Share = StatsFormat.Share(row.Clicks, totalClicks),
         };
     }

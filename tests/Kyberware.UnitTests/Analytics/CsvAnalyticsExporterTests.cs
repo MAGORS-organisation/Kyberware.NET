@@ -52,7 +52,7 @@ public sealed class CsvAnalyticsExporterTests
         string csv = Encoding.UTF8.GetString(output.ToArray());
         string[] lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
 
-        Assert.Equal("country,SK,12,3,EUR=42.5", lines[1]);
+        Assert.Equal("country,SK,12,3,EUR=42.5,", lines[1]);
     }
 
     [Fact]
@@ -74,12 +74,12 @@ public sealed class CsvAnalyticsExporterTests
                         new CurrencyAmount { Value = 3.0000m },
                     ],
                 },
-                new BreakdownRow("DE", Clicks: 7, Installs: 1) { Values = [] },
+                new BreakdownRow("DE", Clicks: 7, Installs: 1) { Values = [], ValuesTruncated = true },
             ],
             TestContext.Current.CancellationToken);
 
         Assert.Equal(
-            "dimension,key,clicks,installs,values\r\ncountry,SK,12,3,EUR=120.5000;USD=-5.0000;unknown=3.0000\r\ncountry,DE,7,1,\r\n",
+            "dimension,key,clicks,installs,values,values_truncated\r\ncountry,SK,12,3,EUR=120.5000;USD=-5.0000;unknown=3.0000,\r\ncountry,DE,7,1,,true\r\n",
             Encoding.UTF8.GetString(output.ToArray()));
     }
 }
