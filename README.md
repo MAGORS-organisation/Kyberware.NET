@@ -102,7 +102,7 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 | **L3** | PostgreSQL, on disk | The complete installation | No end |
 
 - **Size of L1:** L1 takes at most a quarter of the memory limit of an edge node. When it is full, the edge node first deletes the entries that it did not use for the longest time.
-- **Other lifetimes:** An association file stays in the caches for 15 minutes. A slug or an association file that does not exist stays there for 15 seconds. An address that asks for too many of these slugs gets HTTP `404` for each short link of this domain for 15 minutes ([Rate Limits](#rate-limits)).
+- **Other lifetimes:** An association file stays in the caches for 15 minutes. A slug or an association file that does not exist stays there for 15 seconds. An address that asks for too many of these slugs gets HTTP `404` for each short link of this domain for 15 minutes. A network has a limit of its own ([Rate Limits](#rate-limits)).
 - **Changes:** When you change a short link or a custom domain, the control plane first writes the change to PostgreSQL. Then it deletes the entries of this short link or domain in Valkey, and tells all edge nodes to delete their own copies (channel `kyberware:cache:invalidation`).
 - **Read replica of PostgreSQL** (`ConnectionStrings__PostgresRead`): A replica gets each change a little later. Thus the edge nodes delete the entries a second time, 3 to 6 seconds later. If the replica is more than 3 seconds behind, an old value can stay in use for up to 10 minutes.
 - **Clicks:** A redirect never waits for the statistics. An edge node keeps up to 100,000 click events in memory. It writes them to PostgreSQL when it has 5,000 events, or after 250 ms. If the process stops abnormally, it loses the events in memory.
@@ -772,6 +772,7 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 | **Edge nodes** | | |
 | Visits, for each network | 600 per minute | `Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow` |
 | Visits of slugs that do not exist, for each address and domain | 40 at once, and then 20 per minute | `Kyberware:RateLimits:Edge:NotFound` |
+| Visits of slugs that do not exist, for each network and domain | 200 at once, and then 100 per minute | 5 times the two values above |
 | QR codes, for each address | 30 per minute | `Kyberware:RateLimits:Edge:Qr` |
 | **Management API** | | |
 | New short links, for each API key | 60 per minute, but 10 per minute in the first 7 days of a tenant | `Kyberware:RateLimits:LinkCreatePerMinute`, `Kyberware:RateLimits:NewTenantLinkCreatePerMinute` |
@@ -798,7 +799,7 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 - **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
 - **Slugs that do not exist, on the edge nodes:**
   - Above the limit, the address gets HTTP `429` one time. Then it gets HTTP `404` for each short link of this domain for 15 minutes, also for a short link that exists. With IPv6, an address is a `/64` range.
-  - When five addresses of a network are above the limit within 15 minutes, the complete network gets HTTP `404` for this domain for 15 minutes.
+  - Above the limit of a network, the same applies to all its addresses, also to an address that did not open such a slug. One address alone cannot get there, because its own limit is lower.
   - A browser marks its requests for images and for other parts of a web page (`Sec-Fetch-Dest`). It also marks a request that it sends before a person opens the link (`Sec-Purpose`). All these requests have a limit of their own. Above it, a person can still open the short links.
 - **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
 - **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
@@ -1058,7 +1059,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | No domain answers, and `docker compose ps -a` shows that `caddy` starts again and again. | `deploy/Caddyfile` has a mistake. | Do steps 3 and 4 for Docker Compose in [Add a Custom Domain](#add-a-custom-domain). Step 3 names the mistake. |
 | The API and the short links that are not in a cache return HTTP `503`. `/readyz` shows `database: Degraded`. | PostgreSQL does not answer, or the role of the edge nodes has no rights. | Run `docker compose logs postgres`, and then `docker compose up -d postgres`. If the log of the edge nodes has `permission denied`, see the next table. |
 | Country rules do not match, and `/readyz` shows `resolve: Degraded`. | An edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Look for `Geographic database` in the log of the edge nodes. If the control plane downloads the file, look for `geoip-update` in its log. |
-| All short links of a domain return HTTP `404`, but only for some visitors. | Their address, or five addresses of their network, opened too many slugs that do not exist ([Rate Limits](#rate-limits)). | Wait 15 minutes. If this occurs frequently, make sure that the edge nodes see the real address of each visitor. |
+| All short links of a domain return HTTP `404`, but only for some visitors. | Their address, or the addresses of their network together, opened too many slugs that do not exist ([Rate Limits](#rate-limits)). | Wait 15 minutes. If this occurs frequently, make sure that the edge nodes see the real address of each visitor. |
 | The consent form of the interstitial (`POST /_dl/consent`) fails. | Valkey does not answer. | Run `docker compose logs valkey`, and then `docker compose up -d valkey`. |
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
 | SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server. | See the last points of [Rate Limits](#rate-limits). |
