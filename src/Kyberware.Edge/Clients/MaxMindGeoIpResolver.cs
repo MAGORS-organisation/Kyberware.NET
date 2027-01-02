@@ -283,6 +283,9 @@ public sealed partial class MaxMindGeoIpResolver : IGeoIpResolver, IDisposable
         {
             FileInfo file = new(path);
 
+            // On Linux, a link has a size and a time of its own, and they say nothing about its file.
+            file = file.LinkTarget is null ? file : file.ResolveLinkTarget(returnFinalTarget: true) as FileInfo ?? file;
+
             if (!file.Exists)
             {
                 if (IsNewProblem("missing"))

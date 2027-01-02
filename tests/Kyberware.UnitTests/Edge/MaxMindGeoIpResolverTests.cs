@@ -220,6 +220,29 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
         Assert.Single(_log.Events, 1012);
     }
 
+    /// <summary>The system gives a link the length of its own path, and the time of its own creation.</summary>
+    [Fact]
+    public void ALink_HasTheSizeAndTheTimeOfItsFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows permits a link only to some users.");
+
+        string file = Path.Combine(_directory, "GeoLite2-Country.mmdb");
+        File.WriteAllBytes(file, Country("SK"));
+        _ = File.CreateSymbolicLink(DatabasePath, file);
+        long size = new FileInfo(file).Length;
+
+        using MaxMindGeoIpResolver small = Create(memoryLimit: MaxMindGeoIpResolver.ReservedBytes + size - 1);
+        Assert.False(small.IsAvailable);
+
+        using MaxMindGeoIpResolver resolver = Create(memoryLimit: MaxMindGeoIpResolver.ReservedBytes + (2 * size));
+        Assert.Equal("SK", resolver.Resolve(Client)?.Country);
+
+        File.WriteAllBytes(file, Country("CZ"));
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(1));
+        Assert.True(resolver.Reload());
+        Assert.Equal("CZ", resolver.Resolve(Client)?.Country);
+    }
+
     /// <summary>The library never releases the copy of a file that it refuses, so each one leaves less room.</summary>
     [Fact]
     public void TheCopiesOfRefusedFiles_CountAsUsedMemory()
