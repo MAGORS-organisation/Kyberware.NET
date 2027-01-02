@@ -39,6 +39,10 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     private const string Issuer = "https://login.example.test/";
 
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(60);
+
+    /// <summary>For a test in which a client reads nothing for some time. On a busy computer, this can be longer than an export waits.</summary>
+    private static readonly TimeProvider SlowClock = new ScaledClock(0.05);
+
     private static readonly SymmetricSecurityKey SigningKey = new(RandomNumberGenerator.GetBytes(32));
 
     [RequiresDockerFact]
@@ -264,7 +268,9 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     [RequiresDockerFact]
     public async Task TheArchive_ReadsATableRowByRow_AlsoWhenTheDatabaseIsAskedAgainAfterAnError()
     {
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl(settings => settings["Kyberware:Persistence:MaxRetryCount"] = "3");
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(
+            settings => settings["Kyberware:Persistence:MaxRetryCount"] = "3",
+            replaceServices: services => services.AddSingleton(SlowClock));
         using HttpClient client = host.CreateDirectClient();
         ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-rows");
         const int Installations = 40_000;
@@ -305,7 +311,7 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     [RequiresDockerFact]
     public async Task ATenant_HasOneArchiveAtATime_UntilTheClientHasIt()
     {
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl();
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(replaceServices: services => services.AddSingleton(SlowClock));
         using HttpClient client = host.CreateDirectClient();
         List<ControlCredentials> keys = [];
 
@@ -330,8 +336,10 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
             Assert.Equal(HttpStatusCode.OK, others[^1].StatusCode);
         }
 
-        Task<HttpResponseMessage> waiting = late.OpenAsync(client, Archive, Ct);
-        await AssertRefusedAsync(await late.GetAsync(client, Archive, Ct), seconds: 30);
+        Task<HttpResponseMessage>[] ofLate = [late.OpenAsync(client, Archive, Ct), late.OpenAsync(client, Archive, Ct)];
+        Task<HttpResponseMessage> refused = await Task.WhenAny(ofLate).WaitAsync(Patience, Ct);
+        await AssertRefusedAsync(await refused, seconds: 30);
+        Task<HttpResponseMessage> waiting = ofLate.Single(request => request != refused);
         Assert.False(waiting.IsCompleted);
 
         // The place is free when the client has the last byte, and also when it goes away.
@@ -347,7 +355,7 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     {
         SlowStore store = new(rows: 100_000);
         store.Open();
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl(replaceServices: services => services.AddSingleton<IClickAnalyticsStore>(store));
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(replaceServices: services => services.AddSingleton<IClickAnalyticsStore>(store).AddSingleton(SlowClock));
         using HttpClient client = host.CreateDirectClient();
         ControlCredentials[] keys =
             [await KeyOfNewTenantAsync(host, "limits-csv-1"), await KeyOfNewTenantAsync(host, "limits-csv-2"), await KeyOfNewTenantAsync(host, "limits-csv-3")];
@@ -407,7 +415,7 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     {
         SlowStore store = new(rows: 100_000);
         store.Open();
-        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(new FastClock(20), store);
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(new ScaledClock(20), store);
         using HttpClient client = new() { BaseAddress = host.ClientOptions.BaseAddress };
         ControlCredentials late = await KeyOfNewTenantAsync(host, "limits-slow-late");
         List<ControlCredentials> keys = [];
@@ -427,7 +435,8 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
 
         // One client reads, but slowly. The others read nothing.
         Task slow = ReadSlowlyAsync(answers[0], bytes: 4096, pause: TimeSpan.FromMilliseconds(50));
-        await Eventually.TrueAsync(async () => await StatusAsync(client, late, path) == HttpStatusCode.OK, "a place", Ct, Patience);
+        // This is less than the longest time of an export.
+        await Eventually.TrueAsync(async () => await StatusAsync(client, late, path) == HttpStatusCode.OK, "a place", Ct, TimeSpan.FromSeconds(30));
         _ = await Assert.ThrowsAnyAsync<IOException>(() => slow.WaitAsync(Patience, Ct));
 
         // A tenant can start its next export only when the one before has ended.
@@ -449,7 +458,7 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     [RequiresDockerFact]
     public async Task AClientThatIsFastEnough_GetsTheCompleteArchive()
     {
-        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(new FastClock(20), new SlowStore());
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(new ScaledClock(20), new SlowStore());
         using HttpClient client = new() { BaseAddress = host.ClientOptions.BaseAddress };
         ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-steady");
         await SeedInstallationsAsync(key.TenantId, 40_000);
@@ -466,10 +475,10 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     [RequiresDockerFact]
     public async Task AnArchive_Ends_BeforeTheNextTable_WhenItsKeyIsNotValidAnymore()
     {
-        KyberwareTestHost<KyberwareControlOptions> host = StartControl();
+        KyberwareTestHost<KyberwareControlOptions> host = StartControl(replaceServices: services => services.AddSingleton(SlowClock));
         using HttpClient client = host.CreateDirectClient();
         ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-revoked-table");
-        await SeedInstallationsAsync(key.TenantId, 5_000);
+        await SeedInstallationsAsync(key.TenantId, 40_000);
         using HttpResponseMessage response = await key.OpenAsync(client, Archive, Ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         await Eventually.TrueAsync(async () => await QueriesThatWaitForAReaderAsync() == 1, "the table of the installations", Ct, Patience);
@@ -530,7 +539,7 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
     [RequiresDockerFact]
     public async Task AnArchiveWhoseQueryFails_IsNotACompleteFile_AlsoInHttp10()
     {
-        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(TimeProvider.System, new SlowStore());
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(SlowClock, new SlowStore());
         using HttpClient client = new(new OldClient()) { BaseAddress = host.ClientOptions.BaseAddress };
         ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-failed");
         await SeedInstallationsAsync(key.TenantId, 40_000);
@@ -650,8 +659,8 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
             Ct);
     }
 
-    /// <summary>A clock whose timer for one length ends only when the test says so. The other timers are real.</summary>
-    private sealed class AlarmClock(TimeSpan length) : TimeProvider
+    /// <summary>A clock whose timer for one length ends only when the test says so. The other timers are slow.</summary>
+    private sealed class AlarmClock(TimeSpan length) : ScaledClock(0.05)
     {
         private readonly ConcurrentStack<Action> _alarms = new();
 
@@ -675,19 +684,19 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
         }
     }
 
-    /// <summary>A clock that runs faster than the real one. The time of day is the real one.</summary>
-    private sealed class FastClock(int factor) : TimeProvider
+    /// <summary>A clock that runs faster or slower than the real one. The time of day is the real one.</summary>
+    private class ScaledClock(double factor) : TimeProvider
     {
-        public override long TimestampFrequency => base.TimestampFrequency / factor;
+        public override long TimestampFrequency => (long)(base.TimestampFrequency / factor);
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
-            new FastTimer(base.CreateTimer(callback, state, Shorten(dueTime), Shorten(period)), Shorten);
+            new ScaledTimer(base.CreateTimer(callback, state, Scale(dueTime), Scale(period)), Scale);
 
-        private TimeSpan Shorten(TimeSpan time) => time == Timeout.InfiniteTimeSpan ? time : time / factor;
+        private TimeSpan Scale(TimeSpan time) => time == Timeout.InfiniteTimeSpan ? time : time / factor;
 
-        private sealed class FastTimer(ITimer timer, Func<TimeSpan, TimeSpan> shorten) : ITimer
+        private sealed class ScaledTimer(ITimer timer, Func<TimeSpan, TimeSpan> scale) : ITimer
         {
-            public bool Change(TimeSpan dueTime, TimeSpan period) => timer.Change(shorten(dueTime), shorten(period));
+            public bool Change(TimeSpan dueTime, TimeSpan period) => timer.Change(scale(dueTime), scale(period));
 
             public void Dispose() => timer.Dispose();
 
