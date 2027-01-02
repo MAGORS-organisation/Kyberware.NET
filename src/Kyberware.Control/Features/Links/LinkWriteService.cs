@@ -93,6 +93,18 @@ public sealed record LinkWriteOutcome(
         string detail,
         IReadOnlyDictionary<string, string[]>? fieldErrors = null) =>
         new(null, null, error, detail, fieldErrors);
+
+    /// <summary>Builds the refusal of a URL that is not safe. Each URL that the edge node redirects to gets this one.</summary>
+    /// <param name="member">The member of the request that has the URL.</param>
+    /// <param name="verdict">What the check says.</param>
+    /// <returns>The outcome.</returns>
+    internal static LinkWriteOutcome Unsafe(string member, UrlSafetyVerdict verdict) => Failure(
+        LinkWriteError.UnsafeTarget,
+        string.Create(CultureInfo.InvariantCulture, $"The target was refused by the {verdict.Source} check: {verdict.Reason}"),
+        new Dictionary<string, string[]>(StringComparer.Ordinal)
+        {
+            [member] = [verdict.Reason ?? "The target is not a permitted redirect destination."],
+        });
 }
 
 /// <summary>
@@ -821,24 +833,7 @@ public sealed class LinkWriteService
 
         UrlSafetyVerdict verdict = TargetUrlPolicy.ValidateSyntax(targetUrl);
 
-        if (verdict.Level == UrlSafetyLevel.Safe)
-        {
-            return null;
-        }
-
-        return LinkWriteOutcome.Failure(
-            LinkWriteError.UnsafeTarget,
-            string.Create(
-                CultureInfo.InvariantCulture,
-                $"The target was refused by the {verdict.Source} check: {verdict.Reason}"),
-            new Dictionary<string, string[]>(StringComparer.Ordinal)
-            {
-                ["target_url"] =
-                [
-                    verdict.Reason
-                        ?? "The target is not a permitted redirect destination.",
-                ],
-            });
+        return verdict.Level == UrlSafetyLevel.Safe ? null : LinkWriteOutcome.Unsafe("target_url", verdict);
     }
 
     /// <summary>
@@ -850,8 +845,9 @@ public sealed class LinkWriteService
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>A failure, or <see langword="null"/> when every target passed.</returns>
     /// <remarks>
-    /// Every distinct URL is checked once. That matters for a bulk import: a ten thousand row batch
-    /// pointing at one campaign landing page performs one reputation lookup per row otherwise, and
+    /// Every distinct URL is checked once. Two URLs are the same only when each character is the same, because a reputation
+    /// source can list one of two URLs that differ only in the case of a letter. That matters for a bulk import: a ten
+    /// thousand row batch pointing at one campaign landing page performs one reputation lookup per row otherwise, and
     /// the checker's own network work is the slowest part of a create.
     /// </remarks>
     private async Task<LinkWriteOutcome?> ValidateTargetsAsync(
@@ -860,7 +856,7 @@ public sealed class LinkWriteService
         IReadOnlyList<RoutingRule> rules,
         CancellationToken cancellationToken)
     {
-        Dictionary<string, string> candidates = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> candidates = new(StringComparer.Ordinal);
 
         Add(candidates, targetUrl, "target_url");
         Add(candidates, expiredUrl, "expired_url");
@@ -892,19 +888,7 @@ public sealed class LinkWriteService
                 continue;
             }
 
-            return LinkWriteOutcome.Failure(
-                LinkWriteError.UnsafeTarget,
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"The target was refused by the {verdict.Source} check: {verdict.Reason}"),
-                new Dictionary<string, string[]>(StringComparer.Ordinal)
-                {
-                    [candidate.Value] =
-                    [
-                        verdict.Reason
-                            ?? "The target is not a permitted redirect destination.",
-                    ],
-                });
+            return LinkWriteOutcome.Unsafe(candidate.Value, verdict);
         }
 
         return null;

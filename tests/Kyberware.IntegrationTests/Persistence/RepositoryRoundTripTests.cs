@@ -144,13 +144,21 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         Assert.Equal(["EE:FF"], read.PlaySigningFingerprints);
         Assert.Equal("example", read.CustomScheme);
 
-        IReadOnlyList<Kyberware.Domain.WellKnown.AndroidAppEntry> entries = await apps.GetAssetLinkEntriesAsync(host, Ct);
+        IReadOnlyList<Kyberware.Domain.WellKnown.AndroidAppEntry> entries = await apps.GetAssetLinkEntriesAsync(domainId, Ct);
 
         Assert.Single(entries);
         Assert.Equal("sk.example.app", entries[0].PackageName);
 
-        IReadOnlyList<App> forHost = await apps.ListForHostAsync(host, AppRepository.AndroidPlatform, Ct);
-        Assert.Single(forHost);
+        IReadOnlyList<App> forDomain = await apps.ListForDomainAsync(domainId, AppRepository.AndroidPlatform, Ct);
+        Assert.Single(forDomain);
+
+        // A domain that differs from this one only in a label that the normalization removes.
+        Guid other = await TestSeed.TenantAsync(Database, "app-rt-other", cancellationToken: Ct);
+        Guid otherDomain = await TestSeed.DomainAsync(Database, other, "www." + host, cancellationToken: Ct);
+        await using ControlPlaneScope otherScope = ControlPlaneScope.Open(Database, other);
+        AppRepository otherApps = otherScope.Resolve<AppRepository>();
+        Assert.Empty(await otherApps.GetAssetLinkEntriesAsync(otherDomain, Ct));
+        Assert.Empty(await otherApps.GetAssetLinkEntriesAsync(domainId, Ct));
     }
 
     [RequiresDockerFact]
@@ -206,7 +214,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         Assert.Equal(2, revisions[0].Version);
         Assert.Equal("extended by a week", revisions[0].ChangeNote);
 
-        LinkSnapshot? snapshot = await links.GetSnapshotAsync(host, "SUMMERSALE", Ct);
+        LinkSnapshot? snapshot = await links.GetSnapshotAsync(id, Ct);
 
         Assert.NotNull(snapshot);
         Assert.Equal(id, snapshot.Id);

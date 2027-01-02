@@ -105,6 +105,33 @@ public sealed class LinkTestCommandTests
     }
 
     [Fact]
+    public async Task A_value_that_is_too_long_for_the_server_is_named()
+    {
+        using CliHarness cli = new();
+        await ToolTestSupport.SignInWithLinkAsync(cli);
+        cli.AnswerWith(
+            HttpMethod.Post,
+            ToolTestSupport.SimulatePath,
+            _ => CliHarness.ProblemResponse(
+                HttpStatusCode.BadRequest,
+                "validation-failed",
+                "One or more fields are unusable.",
+                new Dictionary<string, string[]>(StringComparer.Ordinal) { ["click_id"] = ["The value can have at most 128 characters."] }));
+
+        int exit = await cli.RunAsync("links", "test", LinkFixtures.LinkId, "--click-id", new string('c', 129));
+
+        Assert.Equal(ExitCodes.InvalidData, exit);
+        Assert.Equal(
+            [
+                "✗ The server rejected the request because some values are not valid.",
+                "  click_id: The value can have at most 128 characters.",
+                "  Correct the listed values and run the command again.",
+            ],
+            cli.StderrLines);
+        Assert.Empty(cli.Stdout);
+    }
+
+    [Fact]
     public async Task The_link_is_required_unless_presets_are_listed()
     {
         using CliHarness cli = new();

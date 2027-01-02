@@ -18,6 +18,11 @@ public static class AppEndpointExtensions
         $"A domain can have at most {AppRepository.MaxAppsPerDomain} applications. If a domain of `domain_ids` already has them, the "
         + $"answer is `409` with the type `quota-exceeded`, and nothing changes.");
 
+    /// <summary>The check of the store URL, for the two routes that store one.</summary>
+    private const string SafeStoreUrl =
+        "The control plane checks a new `store_url` as the target URL of a short link. If the URL is not safe, the answer is `422` "
+        + "with the type `unsafe-target`, and nothing changes.";
+
     /// <summary>Maps <c>/api/v1/apps</c> and everything beneath it.</summary>
     /// <param name="app">The endpoint route builder.</param>
     /// <returns>The same builder, for chaining.</returns>
@@ -56,9 +61,10 @@ public static class AppEndpointExtensions
                 + "others. The association file has both. With only the fingerprint of your upload certificate, the App Links "
                 + "work in a build from your computer, but not in an installation from Google Play. `warnings` of the answer says "
                 + "what can go wrong.\n\n"
-                + AppsOfADomain)
+                + AppsOfADomain + "\n\n" + SafeStoreUrl)
             .Produces<AppResponse>(StatusCodes.Status201Created)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         apps.MapPatch("/{id:guid}", ManageApps.UpdateAsync)
             .RequireAuthorization(KyberwarePolicies.AppsWrite)
@@ -69,10 +75,11 @@ public static class AppEndpointExtensions
             .WithDescription(
                 "An absent member does not change, `null` clears the member, and another value replaces it. A list is "
                 + "replaced as a whole. The platform and the bundle identifier cannot change.\n\n"
-                + AppsOfADomain)
+                + AppsOfADomain + "\n\n" + SafeStoreUrl)
             .Produces<AppResponse>()
             .ProducesProblem(StatusCodes.Status404NotFound)
-            .ProducesProblem(StatusCodes.Status409Conflict);
+            .ProducesProblem(StatusCodes.Status409Conflict)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
         apps.MapDelete("/{id:guid}", ManageApps.DeleteAsync)
             .RequireAuthorization(KyberwarePolicies.AppsWrite)

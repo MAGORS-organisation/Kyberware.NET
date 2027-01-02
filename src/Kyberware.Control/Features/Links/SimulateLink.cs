@@ -1,3 +1,4 @@
+using Kyberware.Control.Features.Attribution;
 using Kyberware.Control.Features.Shared;
 using Kyberware.Control.Infrastructure;
 
@@ -27,11 +28,19 @@ public static class SimulateLink
     /// <summary>Click identifier used when the caller supplies none, so a simulation is reproducible.</summary>
     private const string SampleClickId = "simulation";
 
+    /// <summary>The most characters of a user agent. Browsers inside of an app have the longest ones, with some hundred.</summary>
+    internal const int MaxUserAgentLength = 4_096;
+
+    /// <summary>
+    /// The most characters of a country, a region, a language, or a version, also in a sentence of the trace. The trace can repeat
+    /// the value for each rule.
+    /// </summary>
+    internal const int MaxFactLength = 64;
+
     /// <summary>Runs the simulation.</summary>
     /// <param name="id">The link identifier, as text because identifiers are 64 bit.</param>
     /// <param name="request">The client to simulate.</param>
     /// <param name="links">Link storage.</param>
-    /// <param name="domains">Domain storage, used to resolve the serving host.</param>
     /// <param name="engine">The routing engine the edge itself runs.</param>
     /// <param name="classifier">
     /// The edge client classifier, when this deployment co-hosts one. Absent in the ordinary
@@ -45,7 +54,6 @@ public static class SimulateLink
         string id,
         SimulateRequest request,
         LinkRepository links,
-        DomainRepository domains,
         IRoutingEngine engine,
         IClientClassifier? classifier,
         TimeProvider timeProvider,
@@ -53,7 +61,6 @@ public static class SimulateLink
     {
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(links);
-        ArgumentNullException.ThrowIfNull(domains);
         ArgumentNullException.ThrowIfNull(engine);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
@@ -68,6 +75,14 @@ public static class SimulateLink
         {
             errors["channel"] = ["The channel must be one of: " + string.Join(", ", ChannelNames.All) + "."];
         }
+
+        TextLimit.Check(request.UserAgent, MaxUserAgentLength, "user_agent", errors);
+        TextLimit.Check(request.Country, MaxFactLength, "country", errors);
+        TextLimit.Check(request.Region, MaxFactLength, "region", errors);
+        TextLimit.Check(request.Language, MaxFactLength, "language", errors);
+        TextLimit.Check(request.OsVersion, MaxFactLength, "os_version", errors);
+        TextLimit.Check(request.AppVersion, MaxFactLength, "app_version", errors);
+        TextLimit.Check(request.ClickId, IssueClaimCode.MaxClickIdLength, "click_id", errors);
 
         if (errors.Count > 0)
         {
@@ -88,16 +103,9 @@ public static class SimulateLink
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
 
-        LinkDomain? domain = await domains.GetAsync(link.DomainId, cancellationToken);
+        LinkSnapshot? snapshot = await links.GetSnapshotAsync(link.Id, cancellationToken);
 
-        if (domain is null)
-        {
-            return KyberwareProblem.NotFound("There is no link with that identifier.");
-        }
-
-        LinkSnapshot? snapshot = await links.GetSnapshotAsync(domain.Host, link.Slug, cancellationToken);
-
-        if (snapshot is null)
+        if (snapshot is null || snapshot.Id != link.Id || snapshot.TenantId != link.TenantId)
         {
             return KyberwareProblem.NotFound("There is no link with that identifier.");
         }
@@ -398,17 +406,17 @@ public static class SimulateLink
             RuleConditionField.Platform => SimulationVocabulary.Format(
                 words.ReasonPlatform, PlatformNames.From(client.Platform), Join(when.Platform)),
             RuleConditionField.Country => SimulationVocabulary.Format(
-                words.ReasonCountry, client.Country ?? words.Unknown, Join(when.Country)),
+                words.ReasonCountry, Named(client.Country, words), Join(when.Country)),
             RuleConditionField.Region => SimulationVocabulary.Format(
-                words.ReasonRegion, client.Region ?? words.Unknown, Join(when.Region)),
+                words.ReasonRegion, Named(client.Region, words), Join(when.Region)),
             RuleConditionField.Language => SimulationVocabulary.Format(
-                words.ReasonLanguage, client.Language ?? words.Unknown, Join(when.Language)),
+                words.ReasonLanguage, Named(client.Language, words), Join(when.Language)),
             RuleConditionField.Channel => SimulationVocabulary.Format(
                 words.ReasonChannel, ChannelNames.From(client.Channel), Join(when.Channel)),
             RuleConditionField.OsVersion => SimulationVocabulary.Format(
-                words.ReasonOsVersion, client.OsVersion ?? words.Unknown),
+                words.ReasonOsVersion, Named(client.OsVersion, words)),
             RuleConditionField.AppVersion => SimulationVocabulary.Format(
-                words.ReasonAppVersion, client.AppVersion ?? words.Unknown),
+                words.ReasonAppVersion, Named(client.AppVersion, words)),
             RuleConditionField.TimeWindow => SimulationVocabulary.Format(
                 words.ReasonTimeWindow, at.ToString("O", CultureInfo.InvariantCulture)),
             RuleConditionField.Ab => SimulationVocabulary.Format(
@@ -416,6 +424,13 @@ public static class SimulateLink
             _ => throw new System.Diagnostics.UnreachableException(
                 "The routing engine reported a condition field the simulator cannot explain."),
         };
+
+    /// <summary>Renders a value of the client, cut to <see cref="MaxFactLength"/> characters.</summary>
+    /// <param name="value">The value, or <see langword="null"/>.</param>
+    /// <param name="words">The vocabulary, with the word for a value that the client does not have.</param>
+    /// <returns>The text for a sentence.</returns>
+    private static string Named(string? value, SimulationVocabulary words) =>
+        ClippedText.Of(value, MaxFactLength) ?? words.Unknown;
 
     /// <summary>
     /// Renders the values a rule accepts as the engine reads them: trimmed, blank values left out.

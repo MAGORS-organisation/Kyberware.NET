@@ -70,10 +70,6 @@ public sealed partial class LimitTextTests(OpenApiDocumentFixture api)
             // The answer has the value, and nobody stores it. The line of the import has a limit.
             "BulkLinkItem.ref",
 
-            // A simulation stores nothing.
-            "SimulateRequest.app_version", "SimulateRequest.click_id", "SimulateRequest.country", "SimulateRequest.language",
-            "SimulateRequest.os_version", "SimulateRequest.region", "SimulateRequest.user_agent",
-
             // It is a number.
             "IssueClaimCodeRequest.link_id",
 

@@ -94,7 +94,10 @@ public sealed class PrimitivesPropertyTests
 
     /// <summary>Host-shaped input: letters, digits, separators, and the characters that carry meaning.</summary>
     private static readonly Gen<string> HostishGen =
-        Gen.String["abcdefghijklmnopqrstuvwxyzABCDEFGHJKLMNOPQRSTUVWXYZ0123456789.-:/@wwwáč"];
+        Gen.Select(
+            Gen.OneOf<string>("", "", "www.", "www.WWW.", "www.www.www.", "www\u3002"),
+            Gen.String["abcdefghijklmnopqrstuvwxyzABCDEFGHJKLMNOPQRSTUVWXYZ0123456789.-:/@wwwáč\u3002"],
+            Gen.OneOf<string>("", "", ".", "\u3002")).Select(static (before, host, after) => before + host + after);
 
     [Fact]
     public void SlugPolicy_TryNormalize_IsIdempotent()

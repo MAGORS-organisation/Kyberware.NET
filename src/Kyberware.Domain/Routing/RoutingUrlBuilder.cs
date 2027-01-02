@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Text;
+using Kyberware.Domain.Abuse;
 
 namespace Kyberware.Domain.Routing;
 
@@ -71,6 +72,21 @@ public static class RoutingUrlBuilder
     private const string UtmCampaignKey = "utm_campaign";
     private const string UtmTermKey = "utm_term";
     private const string UtmContentKey = "utm_content";
+
+    private const string ClickIdKey = "click_id";
+    private const string LinkIdKey = "link_id";
+
+    /// <summary>The placeholders of a referrer template, each with the name of its value.</summary>
+    private static readonly (string Placeholder, string Key)[] ReferrerPlaceholders =
+    [
+        ("{click_id}", ClickIdKey),
+        ("{utm_source}", UtmSourceKey),
+        ("{utm_medium}", UtmMediumKey),
+        ("{utm_campaign}", UtmCampaignKey),
+        ("{utm_term}", UtmTermKey),
+        ("{utm_content}", UtmContentKey),
+        ("{link_id}", LinkIdKey),
+    ];
 
     private const string AppleCampaignParameter = "ct";
 
@@ -404,6 +420,18 @@ public static class RoutingUrlBuilder
         };
     }
 
+    /// <summary>
+    /// Expands the referrer template in one pass. The value of a placeholder is a literal text: braces in it are no
+    /// placeholder.
+    /// </summary>
+    /// <returns>
+    /// The pairs, without the ones that cannot stay. The text of a pair ends after <see cref="MaxEncodedReferrerLength"/>
+    /// characters, because it cannot fit then, and <see cref="DropTail"/> removes it.
+    /// </returns>
+    /// <remarks>
+    /// All pairs together have a limit too. A template that an older release stored can have thousands of them, and the edge node
+    /// does this work for each visit.
+    /// </remarks>
     private static List<string> ExpandReferrer(
         string template,
         LinkSnapshot link,
@@ -413,37 +441,105 @@ public static class RoutingUrlBuilder
         string effectiveClickId = consent.AllowClickIdLinking ? clickId ?? string.Empty : string.Empty;
         string[] rawSegments = template.Split('&', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var expanded = new List<string>(rawSegments.Length);
+        Span<char> text = stackalloc char[MaxEncodedReferrerLength + 1];
+        int clickIdLength = 0;
+        int otherLength = 0;
 
         foreach (string rawSegment in rawSegments)
         {
-            string segment = rawSegment
-                .Replace("{click_id}", effectiveClickId, StringComparison.OrdinalIgnoreCase)
-                .Replace("{utm_source}", Utm(link, UtmSourceKey), StringComparison.OrdinalIgnoreCase)
-                .Replace("{utm_medium}", Utm(link, UtmMediumKey), StringComparison.OrdinalIgnoreCase)
-                .Replace("{utm_campaign}", Utm(link, UtmCampaignKey), StringComparison.OrdinalIgnoreCase)
-                .Replace("{utm_term}", Utm(link, UtmTermKey), StringComparison.OrdinalIgnoreCase)
-                .Replace("{utm_content}", Utm(link, UtmContentKey), StringComparison.OrdinalIgnoreCase)
-                .Replace("{link_id}", link.Id.ToString(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase);
+            ReadOnlySpan<char> rest = rawSegment;
+            int kept = 0;
+            long length = 0;
+            long equals = -1;
+
+            while (!rest.IsEmpty)
+            {
+                ReadOnlySpan<char> part = NextPart(ref rest, link, effectiveClickId);
+
+                if (equals < 0 && part.IndexOf('=') is >= 0 and int index)
+                {
+                    equals = length + index;
+                }
+
+                ReadOnlySpan<char> fits = part[..Math.Min(part.Length, text.Length - kept)];
+                fits.CopyTo(text[kept..]);
+                kept += fits.Length;
+                length += part.Length;
+            }
 
             // A pair whose placeholder resolved to nothing — an unset UTM field, or the click id under a
             // consent mode that forbids linking — is dropped rather than sent as "utm_term=".
-            int equals = segment.IndexOf('=');
-
-            if (segment.Length == 0 || (equals >= 0 && equals == segment.Length - 1))
+            if (length == 0 || (equals >= 0 && equals == length - 1))
             {
                 continue;
             }
 
-            expanded.Add(segment);
+            ReadOnlySpan<char> pair = text[..kept];
+
+            if (IsClickIdSegment(pair))
+            {
+                // A click id that is cut would name a different click. And with so many of these pairs, the URL is too long for
+                // the edge node.
+                if (length > MaxEncodedReferrerLength || clickIdLength > TargetUrlPolicy.MaxUrlLength)
+                {
+                    continue;
+                }
+
+                clickIdLength += kept;
+            }
+            else
+            {
+                // The pairs before this one fill the referrer, and DropTail removes the last pairs first.
+                if (otherLength > MaxEncodedReferrerLength)
+                {
+                    continue;
+                }
+
+                otherLength += kept;
+            }
+
+            expanded.Add(new string(pair));
         }
 
         return expanded;
     }
 
-    private static bool IsClickIdSegment(string segment)
+    /// <summary>Takes the next part of a pair: the value of a placeholder, or the text before the next brace.</summary>
+    /// <param name="rest">The part of the template that is not expanded yet.</param>
+    /// <param name="link">The link snapshot.</param>
+    /// <param name="clickId">The click identifier, empty without the consent.</param>
+    /// <returns>The text to append. It is empty for a placeholder without a value.</returns>
+    private static ReadOnlySpan<char> NextPart(ref ReadOnlySpan<char> rest, LinkSnapshot link, string clickId)
+    {
+        if (rest[0] == '{')
+        {
+            foreach ((string placeholder, string key) in ReferrerPlaceholders)
+            {
+                if (rest.StartsWith(placeholder, StringComparison.OrdinalIgnoreCase))
+                {
+                    rest = rest[placeholder.Length..];
+
+                    return key switch
+                    {
+                        ClickIdKey => clickId,
+                        LinkIdKey => link.Id.ToString(CultureInfo.InvariantCulture),
+                        _ => Utm(link, key),
+                    };
+                }
+            }
+        }
+
+        int next = rest[1..].IndexOf('{');
+        ReadOnlySpan<char> literal = next < 0 ? rest : rest[..(next + 1)];
+        rest = rest[literal.Length..];
+
+        return literal;
+    }
+
+    private static bool IsClickIdSegment(ReadOnlySpan<char> segment)
     {
         int equals = segment.IndexOf('=');
-        ReadOnlySpan<char> key = equals < 0 ? segment.AsSpan() : segment.AsSpan(0, equals);
+        ReadOnlySpan<char> key = equals < 0 ? segment : segment[..equals];
 
         return key.Trim().Equals(ClickIdParameter, StringComparison.OrdinalIgnoreCase);
     }
