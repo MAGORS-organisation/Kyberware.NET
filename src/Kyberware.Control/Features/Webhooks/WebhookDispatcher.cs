@@ -54,8 +54,8 @@ public sealed record WebhookAttempt(
 /// <para>
 /// The bytes are the contract. The payload is rendered once, when the event is recorded, stored as
 /// text, and posted here without re-serialization; the signature is computed over exactly those
-/// bytes plus the timestamp and, for <c>v2</c>, the webhook. A retry therefore sends the same body as the first attempt, and a body
-/// altered anywhere in between fails verification. The signature of a retry is a new one: it carries
+/// bytes plus the timestamp and, for <c>v2</c>, the webhook. A retry therefore sends the same body as the first
+/// attempt, and a body altered anywhere in between fails verification. The signature of a retry is a new one: it carries
 /// the time of the retry, and another <c>kid</c> when the signing key was replaced in between.
 /// </para>
 /// <para>
