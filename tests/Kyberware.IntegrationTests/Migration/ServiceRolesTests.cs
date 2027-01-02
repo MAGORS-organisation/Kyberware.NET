@@ -319,14 +319,14 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
             END $$;
             DO $do$
             DECLARE
-                types text[] := '{oid,regclass,regproc,regprocedure,regnamespace,regtype,name,text,varchar,bpchar,"\"char\"",smallint,integer,bigint,boolean}';
+                types text[] := '{oid,regclass,regproc,regprocedure,regnamespace,regtype,name,text,varchar,bpchar,"\"char\"",smallint,integer,bigint,boolean,text[],varchar[],smallint[]}';
                 l     text;
                 r     text;
                 sign  text;
             BEGIN
                 FOREACH l IN ARRAY types LOOP
                     FOREACH r IN ARRAY types LOOP
-                        CONTINUE WHEN l = r;
+                        -- Also for two equal types, because PostgreSQL has no operator of its own for varchar or for one type of array.
                         -- The edge node signs in too, and then it reads the types with its own operator.
                         EXECUTE format(
                             'CREATE FUNCTION public.same(%1$s, %2$s) RETURNS boolean LANGUAGE plpgsql AS $$
@@ -359,6 +359,17 @@ public sealed class ServiceRolesTests(KyberwareInfrastructureFixture infrastruct
         Assert.DoesNotContain("REASSIGN", refusal.MessageText, StringComparison.Ordinal);
         Assert.False(await Sql.ScalarAsync<bool>(
             Database.DataSource, "SELECT is_called FROM public.calls_of_the_owner", cancellationToken: Ct), "the code of the edge node ran");
+
+        // A migration with such an expression makes this test fail. With a cast to text, the operator of PostgreSQL has priority.
+        foreach (string condition in (string[])["status = 'x'", "ARRAY[status::text] = '{x}'", "ARRAY[status] = ARRAY[status]"])
+        {
+            PostgresException planted = await Assert.ThrowsAsync<PostgresException>(() => Sql.ExecuteAsync(
+                Database.DataSource, $"SELECT FROM (VALUES ('a'::varchar)) AS rows (status) WHERE {condition}", cancellationToken: Ct));
+            Assert.StartsWith("the code of the edge node runs as", planted.MessageText, StringComparison.Ordinal);
+        }
+
+        _ = await Sql.ExecuteAsync(
+            Database.DataSource, "SELECT FROM (VALUES ('a'::varchar)) AS rows (status) WHERE status::text = 'x'", cancellationToken: Ct);
 
         _ = await Sql.ExecuteAsync(Database.DataSource, "DROP OWNED BY kyberware_edge", cancellationToken: Ct);
         Assert.Contains("The role kyberware_edge can create objects of its own", await MigrateAsync(owner, control: null, edge), StringComparison.Ordinal);
