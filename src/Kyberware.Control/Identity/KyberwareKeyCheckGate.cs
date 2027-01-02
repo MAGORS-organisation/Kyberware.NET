@@ -81,6 +81,8 @@ public sealed partial class KyberwareKeyCheckGate : IDisposable
 
     private async Task<RateLimitLease?> TakePlaceAsync(KeyCheck check)
     {
+        check.IsAtGate = true;
+
         // Also when all clients hung up: a free place costs nobody a wait, and the next request finds the key in memory.
         RateLimitLease place = _places.AttemptAcquire();
 
@@ -92,7 +94,6 @@ public sealed partial class KyberwareKeyCheckGate : IDisposable
         place.Dispose();
         using CancellationTokenSource time = new(LongestWait, _timeProvider);
         using CancellationTokenSource end = CancellationTokenSource.CreateLinkedTokenSource(time.Token, check.Abandoned);
-        check.IsInQueue = true;
 
         try
         {
@@ -112,10 +113,6 @@ public sealed partial class KyberwareKeyCheckGate : IDisposable
         catch (OperationCanceledException)
         {
             // The longest wait is over.
-        }
-        finally
-        {
-            check.IsInQueue = false;
         }
 
         WarnSometimes();

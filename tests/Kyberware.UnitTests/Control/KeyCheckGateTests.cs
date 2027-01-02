@@ -170,6 +170,53 @@ public sealed class KeyCheckGateTests
         _ = await Task.WhenAll(running);
     }
 
+    /// <summary>
+    /// The two seconds of a request can end in the calculation, directly after a long wait of its check in the queue. A second check
+    /// would take one more place, and one more attempt of the network.
+    /// </summary>
+    [Fact]
+    public async Task ACheckThatGotItsPlace_DoesNotHang()
+    {
+        StepClock clock = new();
+        using KyberwareKeyCheckGate gate = new(clock, NullLogger<KyberwareKeyCheckGate>.Instance);
+        using KyberwareCredentialCache cache = CreateCache(clock);
+        using ManualResetEventSlim end = new();
+        using ManualResetEventSlim calculated = new();
+        SdkKeyCandidate key = new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "active", DateTimeOffset.UtcNow);
+        int calculations = 0;
+        Task<bool?>[] running = Occupy(gate, end);
+        await WaitUntilAsync(() => gate.Running == gate.Places);
+
+        Task<KeyCheckResult<SdkKeyCandidate>>[] requests = [.. Enumerable.Range(0, 5).Select(number => cache.CheckOnceAsync<SdkKeyCandidate>(
+            "sdk",
+            "kybsdk_prefix_secret",
+            async (check, token) =>
+            {
+                _ = await gate.RunAsync(
+                    check,
+                    () =>
+                    {
+                        _ = Interlocked.Increment(ref calculations);
+                        return calculated.Wait(StepClock.Patience, Ct);
+                    });
+                return new KeyCheckResult<SdkKeyCandidate>(key);
+            },
+            Ct))];
+        end.Set();
+        _ = await Task.WhenAll(running);
+        await WaitUntilAsync(() => Volatile.Read(ref calculations) == 1);
+
+        // The longest wait in the queue, which is over, and the waits of the four other requests.
+        Assert.Equal((int[])[3, 2, 2, 2, 2], await clock.EndWaitsAsync(5));
+        await clock.WaitedForAsync();
+        await Task.Delay(TimeSpan.FromMilliseconds(200), Ct);
+        Assert.Equal(1, Volatile.Read(ref calculations));
+        calculated.Set();
+
+        Assert.All(await Task.WhenAll(requests), result => Assert.Same(key, result.Candidate));
+        Assert.Equal(1, calculations);
+    }
+
     private static bool MustNotRun() => throw new InvalidOperationException("This check has no place.");
 
     private static async Task<KeyCheckResult<SdkKeyCandidate>> RequestAsync(

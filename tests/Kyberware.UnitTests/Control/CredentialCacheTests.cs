@@ -269,7 +269,7 @@ public sealed class CredentialCacheTests
         ObservedCheck check = new(cache);
 
         Task<SdkKeyCandidate?> first = check.RequestAsync();
-        check.Last!.IsInQueue = true;
+        check.Last!.IsAtGate = true;
         Task<SdkKeyCandidate?>[] others = [.. Enumerable.Range(0, 5).Select(_ => check.RequestAsync())];
         Assert.All(await clock.EndWaitsAsync(5), static seconds => Assert.Equal(2, seconds));
         _ = await clock.EndWaitsAsync(5);
@@ -303,6 +303,50 @@ public sealed class CredentialCacheTests
 
         check.EndWith(check.Key);
         Assert.Same(check.Key, await started);
+    }
+
+    /// <summary>
+    /// Each client of a check hung up, so it left the queue without a calculation. That says nothing about the key of a client that comes
+    /// at this moment.
+    /// </summary>
+    [Fact]
+    public async Task ACheckThatEachClientLeft_IsNotTheAnswerForTheNextOne()
+    {
+        using KyberwareCredentialCache cache = CreateCache(new StepClock());
+        ObservedCheck key = new(cache);
+        TaskCompletionSource<KeyCheckResult<SdkKeyCandidate>> end = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        using CancellationTokenSource client = new();
+
+        Task<KeyCheckResult<SdkKeyCandidate>> left = cache.CheckOnceAsync("sdk", ObservedCheck.Presented, (_, _) => end.Task, client.Token);
+        await client.CancelAsync();
+        Task<SdkKeyCandidate?> next = key.RequestAsync();
+        end.SetResult(new KeyCheckResult<SdkKeyCandidate>(Candidate: null, IsBusy: true));
+        Assert.True((await left.WaitAsync(StepClock.Patience, TestContext.Current.CancellationToken)).IsBusy);
+
+        await key.StartedAsync(1);
+        key.EndWith(key.Key);
+        Assert.Same(key.Key, await next.WaitAsync(StepClock.Patience, TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>A second check of the same key can have a success while this one waits for a place. A key in memory needs no place.</summary>
+    [Fact]
+    public async Task ACheckWithoutAPlace_LooksIntoTheMemoryAgain()
+    {
+        using KyberwareCredentialCache cache = CreateCache(new StepClock());
+        ObservedCheck key = new(cache);
+
+        KeyCheckResult<SdkKeyCandidate> result = await cache.CheckOnceAsync(
+            "sdk",
+            ObservedCheck.Presented,
+            (_, _) =>
+            {
+                cache.Set("sdk", ObservedCheck.Presented, key.Key);
+                return Task.FromResult(new KeyCheckResult<SdkKeyCandidate>(Candidate: null, IsBusy: true));
+            },
+            TestContext.Current.CancellationToken);
+
+        Assert.Same(key.Key, result.Candidate);
+        Assert.False(result.IsBusy);
     }
 
     /// <summary>The check read the key before the revocation. A request that comes after the revocation must not use it.</summary>

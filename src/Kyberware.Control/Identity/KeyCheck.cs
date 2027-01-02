@@ -11,16 +11,18 @@ public sealed class KeyCheck
 {
     private readonly CancellationTokenSource _abandoned = new();
     private int _clients = 1;
-    private volatile bool _isInQueue;
+    private volatile bool _isAtGate;
 
     /// <summary>Ends when each client hung up.</summary>
     internal CancellationToken Abandoned => _abandoned.Token;
 
-    /// <summary>The check waits for a place (<see cref="KyberwareKeyCheckGate"/>), so it does not hang.</summary>
-    internal bool IsInQueue
+    /// <summary>
+    /// The check needs only its calculation now (<see cref="KyberwareKeyCheckGate"/>). It can wait for a place, but it does not hang.
+    /// </summary>
+    internal bool IsAtGate
     {
-        get => _isInQueue;
-        set => _isInQueue = value;
+        get => _isAtGate;
+        set => _isAtGate = value;
     }
 
     /// <summary>The row behind the key, <see langword="null"/>, or the sign that nobody checked the key.</summary>

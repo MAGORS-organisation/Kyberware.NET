@@ -41,7 +41,7 @@ public sealed partial class KyberwareCredentialCache : IDisposable
 
     /// <summary>
     /// Longest wait for one check of another request. A check needs less than one second, but one with a dead connection to the
-    /// database can hang for more than one minute. The Web SDK waits 4 seconds for an answer. A check that waits for a place
+    /// database can hang for more than one minute. The Web SDK waits 4 seconds for an answer. A check that needs only its calculation
     /// (<see cref="KyberwareKeyCheckGate"/>) does not hang, so this time then starts again.
     /// </summary>
     private static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(2);
@@ -196,7 +196,8 @@ public sealed partial class KyberwareCredentialCache : IDisposable
             _ = _runningChecks.TryRemove(KeyValuePair.Create(fingerprint, own));
             own.Result.SetResult(result switch
             {
-                { IsBusy: true } => Busy,
+                // When each client hung up, the check left the queue. This is no answer for a client that comes at this moment.
+                { IsBusy: true } when !own.Abandoned.IsCancellationRequested => Busy,
                 { Candidate: { } row } when !WasInvalidatedAfter(row.KeyId, row.TenantId, row.OwnerApp, generation) => row,
                 _ => null,
             });
@@ -211,6 +212,12 @@ public sealed partial class KyberwareCredentialCache : IDisposable
             }
 
             KeyCheckResult<TCandidate> found = await check(own, token);
+
+            // A second check of this key can have had a success during the wait for a place.
+            if (found.IsBusy && TryGet(scheme, presentedKey, out known))
+            {
+                return new KeyCheckResult<TCandidate>(known);
+            }
 
             if (found.Candidate is { } row)
             {
@@ -243,7 +250,7 @@ public sealed partial class KyberwareCredentialCache : IDisposable
                 {
                     return await running.Result.Task.WaitAsync(LongestWait, _timeProvider, cancellationToken);
                 }
-                catch (TimeoutException) when (running.IsInQueue)
+                catch (TimeoutException) when (running.IsAtGate)
                 {
                     // The queue has a longest wait of its own, so this ends.
                 }
