@@ -34,7 +34,13 @@ public sealed record AttributedLink(
     IReadOnlyList<RoutingRule>? RoutingRules = null,
     bool IsServable = true,
     ConsentMode? DomainConsentMode = null,
-    Guid? CampaignId = null);
+    Guid? CampaignId = null)
+{
+    /// <summary>Whether a client with an SDK key of a tenant may know that the link exists.</summary>
+    /// <param name="tenantId">The tenant of the SDK key.</param>
+    /// <returns><see langword="false"/> for a link that is answered exactly like one that does not exist.</returns>
+    public bool IsKnownTo(Guid tenantId) => IsServable && TenantId == tenantId;
+}
 
 /// <summary>A custom domain of the tenant, reduced to what decides about an SDK call.</summary>
 /// <param name="ConsentMode">The consent mode override of the domain, if it has one.</param>

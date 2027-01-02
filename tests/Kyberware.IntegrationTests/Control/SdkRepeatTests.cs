@@ -220,7 +220,7 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         Assert.Equal(HttpStatusCode.TooManyRequests, await StatusAsync("8.8.8.8"));
         Assert.Equal(HttpStatusCode.Accepted, await StatusAsync("9.9.9.9"));
 
-        // A proxy whose forwarded headers nobody trusts, or a server that relays the events, is in a private network.
+        // All clients without a public address share one key, and this key has places of its own.
         Assert.Equal(HttpStatusCode.Accepted, await StatusAsync("10.0.0.7"));
 
         foreach (Pipe upload in uploads)
@@ -253,7 +253,7 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
         string large = LargeEvent();
         byte[] body = Encoding.UTF8.GetBytes(Installation.BatchOf(large));
         Pipe[] uploads = [.. Enumerable.Range(0, 8).Select(static _ => new Pipe(new PipeOptions(pauseWriterThreshold: 1, resumeWriterThreshold: 1)))];
-        Task<HttpResponseMessage>[] answers = [.. uploads.Select(upload => installation.PostAsync(upload.Reader, "10.0.0.7"))];
+        Task<HttpResponseMessage>[] answers = [.. uploads.Select((upload, i) => installation.PostAsync(upload.Reader, $"8.8.{i}.7"))];
 
         // With this threshold, a write ends when the server took the bytes.
         foreach (Pipe upload in uploads)
@@ -317,6 +317,8 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
 
     private sealed class Installation(HttpClient client, string host, ControlCredentials sdkKey, ControlCredentials apiKey)
     {
+        private int _networks;
+
         internal string Host { get; } = host;
 
         /// <summary>Sends one batch, and gives the number of the accepted events.</summary>
@@ -330,8 +332,9 @@ public sealed class SdkRepeatTests(KyberwareInfrastructureFixture infrastructure
             return counters.RootElement.GetProperty("accepted").GetInt32();
         }
 
-        /// <summary>Sends one batch from an address without the limits of a network.</summary>
-        internal Task<HttpResponseMessage> PostAsync(params string[] events) => PostFromAsync("10.0.0.7", events);
+        /// <summary>Sends one batch from a new network, so that only the limits of the replica and of the installation count.</summary>
+        internal Task<HttpResponseMessage> PostAsync(params string[] events) =>
+            PostFromAsync($"9.0.{Interlocked.Increment(ref _networks)}.7", events);
 
         internal Task<HttpResponseMessage> PostFromAsync(string address, params string[] events) =>
             PostAsync(new StringContent(BatchOf(events)), address);

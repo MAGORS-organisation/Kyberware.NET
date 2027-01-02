@@ -7,7 +7,6 @@ using Kyberware.Persistence.Repositories;
 using Kyberware.Persistence.Tenancy;
 
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -27,7 +26,8 @@ namespace Kyberware.Control.Features.Abuse;
 /// <para>
 /// The answer never reveals whether the reported link exists. A form that answers "unknown link"
 /// is an oracle: it tells anyone with a list of candidate slugs which ones are live, which is slug
-/// enumeration with the rate limit of a public form rather than of the resolve path.
+/// enumeration with the rate limit of a public form rather than of the resolve path. So the identifier and the time of the
+/// answer come from one reading of the clock for each URL, and each answer needs the same time.
 /// </para>
 /// </remarks>
 public static class SubmitAbuseReport
@@ -43,6 +43,12 @@ public static class SubmitAbuseReport
 
     /// <summary>The most characters of an e-mail address: 64 before the @, and 255 after it.</summary>
     internal const int MaxReporterEmailLength = 320;
+
+    /// <summary>
+    /// How long after the start of its request a report gets its answer. A report about a link needs one transaction more, and a
+    /// faster answer to the other ones would tell which links exist.
+    /// </summary>
+    internal static readonly TimeSpan TimeOfAnAnswer = TimeSpan.FromMilliseconds(500);
 
     /// <summary>Handles a submission.</summary>
     /// <param name="request">The report.</param>
@@ -81,6 +87,7 @@ public static class SubmitAbuseReport
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(loggerFactory);
 
+        long start = timeProvider.GetTimestamp();
         ILogger logger = loggerFactory.CreateLogger(LogCategory);
 
         AbuseOptions current = options.CurrentValue;
@@ -129,7 +136,16 @@ public static class SubmitAbuseReport
                 errors);
         }
 
+        // PostgreSQL stores microseconds, so the answer has no finer time than the stored report.
         DateTimeOffset now = timeProvider.GetUtcNow();
+        now = now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMicrosecond));
+
+        AbuseReportResponse answer = new()
+        {
+            Id = Guid.CreateVersion7(now),
+            Status = AbuseReasonNames.StatusNew,
+            CreatedAt = now,
+        };
         LocatedLink? located = await locator.FindAsync(request.Url, cancellationToken);
 
         if (located is null)
@@ -145,12 +161,7 @@ public static class SubmitAbuseReport
                     reason);
             }
 
-            return Accepted(new AbuseReportResponse
-            {
-                Id = Guid.CreateVersion7(now),
-                Status = AbuseReasonNames.StatusNew,
-                CreatedAt = now,
-            });
+            return await AcceptedAsync(answer, start, timeProvider, cancellationToken);
         }
 
         byte[]? reporterHash = hasher.Hash(request.ReporterEmail);
@@ -162,6 +173,8 @@ public static class SubmitAbuseReport
         {
             stored = await audit.RecordAsync(
                 token => reports.CreateReportAsync(
+                    answer.Id,
+                    answer.CreatedAt,
                     located.LinkId,
                     reason,
                     request.Details,
@@ -189,12 +202,7 @@ public static class SubmitAbuseReport
             // same acknowledgement, for the same reason as above.
             metrics.ReportAccepted(reason, matched: false);
 
-            return Accepted(new AbuseReportResponse
-            {
-                Id = Guid.CreateVersion7(now),
-                Status = AbuseReasonNames.StatusNew,
-                CreatedAt = now,
-            });
+            return await AcceptedAsync(answer, start, timeProvider, cancellationToken);
         }
 
         metrics.ReportAccepted(reason, matched: true);
@@ -208,21 +216,32 @@ public static class SubmitAbuseReport
                 reason);
         }
 
-        return Accepted(new AbuseReportResponse
-        {
-            Id = stored.Id,
-            Status = stored.Status,
-            CreatedAt = stored.CreatedAt,
-        });
+        return await AcceptedAsync(answer, start, timeProvider, cancellationToken);
     }
 
-    /// <summary>Builds the acknowledgement, identical for a matched and an unmatched report.</summary>
+    /// <summary>Gives the acknowledgement, identical for a matched and an unmatched report.</summary>
     /// <param name="response">The acknowledgement body.</param>
-    /// <returns>202 Accepted.</returns>
+    /// <param name="start">The timestamp at which the request started.</param>
+    /// <param name="timeProvider">Clock.</param>
+    /// <param name="cancellationToken">Ends the wait when the client is gone.</param>
+    /// <returns>202 Accepted, not before <see cref="TimeOfAnAnswer"/>.</returns>
     /// <remarks>
     /// 202 rather than 201: the report has been received, and whether anything is created — or
     /// acted upon — is the operator's decision, not the reporter's.
     /// </remarks>
-    private static Accepted<AbuseReportResponse> Accepted(AbuseReportResponse response) =>
-        TypedResults.Accepted((string?)null, response);
+    internal static async Task<IResult> AcceptedAsync(
+        AbuseReportResponse response,
+        long start,
+        TimeProvider timeProvider,
+        CancellationToken cancellationToken)
+    {
+        TimeSpan rest = TimeOfAnAnswer - timeProvider.GetElapsedTime(start);
+
+        if (rest > TimeSpan.Zero)
+        {
+            await Task.Delay(rest, timeProvider, cancellationToken);
+        }
+
+        return TypedResults.Accepted((string?)null, response);
+    }
 }

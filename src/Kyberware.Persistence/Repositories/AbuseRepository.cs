@@ -47,6 +47,8 @@ public sealed class AbuseRepository
     /// <summary>
     /// Records a report submitted through the public form.
     /// </summary>
+    /// <param name="reportId">The identifier of the new report.</param>
+    /// <param name="createdAt">When the report was received.</param>
     /// <param name="linkId">The reported link.</param>
     /// <param name="reason">Category: <c>phishing</c>, <c>malware</c>, <c>spam</c>, <c>illegal</c>,
     /// <c>copyright</c> or <c>other</c>.</param>
@@ -61,6 +63,8 @@ public sealed class AbuseRepository
     /// who reported someone, which is what an address column would be.
     /// </remarks>
     public async Task<AbuseReport?> CreateReportAsync(
+        Guid reportId,
+        DateTimeOffset createdAt,
         long linkId,
         string reason,
         string? details,
@@ -87,13 +91,14 @@ public sealed class AbuseRepository
 
         AbuseReport report = new()
         {
+            Id = reportId,
             LinkId = linkId,
             TenantId = owner,
             Reason = reason,
             Details = details,
             ReporterEmailHash = reporterEmailHash,
             Status = "new",
-            CreatedAt = _timeProvider.GetUtcNow(),
+            CreatedAt = createdAt,
         };
 
         _db.AbuseReports.Add(report);

@@ -61,7 +61,7 @@ We will not pursue anyone who acts in good faith under this policy: test only ag
 Treat these inputs as untrusted:
 
 - Every request to an edge node (`kyberware-edge`). Visitors are anonymous.
-- Every request with an SDK key (`kybsdk_*`). Client apps contain the SDK key, so any person can extract it.
+- Every request with an SDK key (`kybsdk_*`). Client apps contain the SDK key, so any person can extract it. The login key of `/v1/login-hints` and `/v1/resolve` is the only proof of an account on these routes. So only the server of the tenant can make it, as an HMAC with a secret key, and only the signed-in person gets it. The control plane cannot check this.
 - Every value that a tenant controls: its display name, short link targets, custom domains, app metadata, webhook URLs, Open Graph metadata. This also applies when Kyberware shows the value to another party or gives it to an AI agent through a future MCP server.
 - Every response from an external URL (webhook receivers, domain verification endpoints, the source of the GeoIP database and its redirects).
 

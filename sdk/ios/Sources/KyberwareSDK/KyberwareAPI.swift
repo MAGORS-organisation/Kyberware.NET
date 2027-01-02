@@ -131,7 +131,7 @@ struct ResolveRequestBody: Encodable, Sendable, Hashable {
     var referrer: String?
     /// `claim_code`, already normalised.
     var claimCode: String?
-    /// `login_key`, an opaque already-hashed account identifier.
+    /// `login_key`, the secret of the account from the server of the host app.
     var loginKey: String?
     /// `signals`. `nil` means the member is absent from the body entirely.
     var signals: DeviceSignalsBody?

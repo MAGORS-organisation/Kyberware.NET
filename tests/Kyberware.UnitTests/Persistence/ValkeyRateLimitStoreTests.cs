@@ -278,29 +278,6 @@ public sealed class ValkeyRateLimitStoreTests
         Assert.True(limiter.IdleDuration < TimeSpan.FromMinutes(1));
     }
 
-    [Theory]
-    [InlineData("8.8.8.8", true)]
-    [InlineData("1.1.1.1", true)]
-    [InlineData("2606:4700:4700::1111", true)]
-    [InlineData("::ffff:8.8.8.8", true)]
-    [InlineData("10.1.2.3", false)]
-    [InlineData("172.28.0.5", false)]
-    [InlineData("192.168.1.10", false)]
-    [InlineData("100.64.0.1", false)]
-    [InlineData("127.0.0.1", false)]
-    [InlineData("::1", false)]
-    [InlineData("fd00::5", false)]
-    [InlineData("fe80::1", false)]
-    [InlineData("::ffff:10.1.2.3", false)]
-    public void NetworkLimits_ApplyOnlyToPublicCallerAddresses(string address, bool limited) =>
-        // A private or loopback address is a proxy whose forwarded headers are not trusted; charging
-        // it would put every client of the deployment into one budget.
-        Assert.Equal(limited, AttributionRateLimiters.LimitsNetworkOf(System.Net.IPAddress.Parse(address)));
-
-    [Fact]
-    public void NetworkLimits_ApplyToARequestWithoutAnAddress() =>
-        Assert.True(AttributionRateLimiters.LimitsNetworkOf(null));
-
     private sealed class CountingLogger : ILogger<ValkeyRateLimitStore>
     {
         private int _lines;

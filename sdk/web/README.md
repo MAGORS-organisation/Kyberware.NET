@@ -238,10 +238,16 @@ off: without it, the control plane compares the network and the version of the o
 A login hint connects a click with an account. When the same user signs in to your app later, the app finds the short
 link with it.
 
-> **CAUTION — Personal Data:** The SDK sends the login key to the control plane. Do not use an e-mail address or a user
-> ID as the key. Use a hash that only your server can calculate, for example an HMAC of the user ID.
+> **WARNING — Wrong Match:** The login key is a secret of the account. A person who can calculate it can connect an
+> installation of this account with a different short link. A plain hash of an e-mail address or of a user number is not
+> sufficient, because each person can calculate it. The control plane cannot check this. Make the key only on your
+> server, as an HMAC of the user ID. The secret key of the HMAC must be in no app and on no page.
 
-1. Calculate the login key of the account on your own server. Your app needs the same key later.
+> **CAUTION — Personal Data:** The SDK sends the login key to the control plane. Never use an e-mail address or a user
+> ID as the key.
+
+1. Calculate the login key of the account on your own server. Give it only to the person who is signed in. Your app needs
+   the same key later.
 
    > **CAUTION — Lost Match:** A click counts for one installation only, and the browser of the visitor is an
    > installation too. If your page calls `resolve()`, the browser gets the click of `dl_cid`, and your app gets no match

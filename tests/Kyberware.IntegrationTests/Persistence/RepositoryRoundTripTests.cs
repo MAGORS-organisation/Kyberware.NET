@@ -383,7 +383,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
         AbuseRepository abuse = scope.Resolve<AbuseRepository>();
 
-        AbuseReport? report = await abuse.CreateReportAsync(linkId, "phishing", "looks like a bank", [9, 9, 9], Ct);
+        AbuseReport? report = await abuse.CreateReportAsync(Guid.CreateVersion7(), DateTimeOffset.UtcNow, linkId, "phishing", "looks like a bank", [9, 9, 9], Ct);
 
         Assert.NotNull(report);
         Assert.Equal("phishing", report.Reason);

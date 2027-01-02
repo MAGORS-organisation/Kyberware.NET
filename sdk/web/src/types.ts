@@ -124,7 +124,7 @@ export interface ResolveResult {
 export interface ResolveOptions {
   /** One-time code the user pasted or typed. Never transported over a custom URI scheme. */
   readonly claimCode?: string;
-  /** Deterministic login-based match key (a pseudonymous, app-supplied identifier). */
+  /** Login key of the account, the same as in {@link LoginHintOptions.loginKey}. */
   readonly loginKey?: string;
   /**
    * Explicit referrer string in Install-Referrer form (`dl_cid=…&utm_source=…`, percent
@@ -328,7 +328,12 @@ export interface PlatformInfo {
 
 /** Options for `recordLoginHint` (`POST /v1/login-hints`). */
 export interface LoginHintOptions {
-  /** Account identifier or client-side hash, re-keyed server-side. */
+  /**
+   * Login key: a secret of the account. Only your server makes it, as an HMAC with a secret key that is in no app and on
+   * no page, and gives it only to the person who is signed in. A plain hash of an e-mail address or of a user number is not
+   * sufficient, because each person can calculate it. This person can then connect an installation of the account with a
+   * different link. The control plane cannot check this.
+   */
   readonly loginKey: string;
   /** Public click identifier (`dl_cid`), auto-extracted from the page URL when omitted. */
   readonly clickId?: string;

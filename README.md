@@ -194,7 +194,7 @@ To remove the stack with its data, run `docker compose down --volumes` in the `d
 
 In addition to the [Prerequisites](#prerequisites), you need:
 
-- A DNS record that points your domain to the IP address of the server.
+- A DNS record of the type A that points your domain to the IPv4 address of the server. The domain must have no AAAA record. The network of the Compose file has only IPv4, so the services see each visitor with IPv6 as the Docker gateway.
 - The `deploy` directory of the release: `git clone --depth 1 --branch v<release> https://github.com/MAGORS-organisation/Kyberware.NET.git`.
 - These values for the file `.env`:
 
@@ -442,7 +442,7 @@ Docker Compose and Helm configure TLS and routing for one domain. You configure 
 
 **Docker Compose:**
 
-1. Add a DNS record that points the new domain to the server.
+1. Add a DNS record of the type A that points the new domain to the server. The domain must have no AAAA record ([Option A](#option-a-single-server-docker-compose)).
 2. Add these lines to the end of `deploy/Caddyfile`. Write your domain in place of `go2.example.com`:
    ```text
    go2.example.com {
@@ -781,7 +781,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 | `kyberware_geoip_build_timestamp_seconds` | The time at which the provider built the GeoIP database. An alert rule for an old database is `time() - kyberware_geoip_build_timestamp_seconds > 30 * 86400`. |
 | `kyberware_edge_domain_verification_failures` | The registered domains whose association file an edge node could not make at its last try. Without this file, a short link of the domain opens the website and not the app. |
 | `kyberware_worker_runs_total` with `outcome="failed"` | The background jobs that failed. The refresh of the GeoIP database has the label `job="kyberware.worker.geoip-update"`. In Prometheus, this label is `exported_job`, because Prometheus uses `job` for its own target. |
-| `kyberware_attribution_rejected_total` with `outcome="network_rate_limited"` | The requests of SDKs that one of the last three limits in [Rate Limits](#rate-limits) refused. It also counts the requests of a network that named too many slugs that do not exist. The statistics then do not have the direct opens of this network, and no other metric shows this. |
+| `kyberware_attribution_rejected_total` with `outcome="network_rate_limited"` | The requests of SDKs that one of the last three limits in [Rate Limits](#rate-limits) refused. It also counts the requests of a network that named too many unknown slugs. The statistics then do not have the direct opens of this network, and no other metric shows this. |
 
 ### Rate Limits
 
@@ -816,16 +816,16 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 | `/v1/events`, for each network | 6,000 events per minute | `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` |
 
 - **"See below":** The setting is in the section `Kyberware:RateLimits` of the control plane. [AttributionOptions.cs](src/Kyberware.Control/Features/Attribution/AttributionOptions.cs) has its name. A new release can change these names.
-- **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
+- **The last three limits:** With Helm, they are in `control.config.rateLimits`. All clients of a tenant without a public address share 20 times each of these limits (see "Proxy" below). The value `0` switches a limit off for all clients. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
 - **Slugs that do not exist, on the edge nodes:** Above the limit, the network gets HTTP `429` one time. Then it gets HTTP `404` for each short link for 15 minutes, also for a short link that exists.
 - **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
 - **Checks of keys at the same time:** Each check needs about 19 MiB of memory and one processor. When a replica makes its largest number of checks, the next 100 wait for up to 3 seconds. Requests with the same key wait together as one check. A request whose check does not get its turn receives HTTP `429` with `Retry-After: 10`, also with a correct key. A correct key in memory needs no check, so its requests do not wait.
-- **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
-  - Each call of `/v1/resolve-link` gets HTTP `429`.
+- **Unknown slugs, on the SDK routes:** A slug on one of your domains is unknown when no short link has it. It is also unknown when its short link is switched off, has not started, has ended, or is in quarantine. A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and `/v1/login-hints` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. All clients of a tenant without a public address share 20 times this number, that is 400. The same slug counts one time, also when many people open the same ended short link. After these slugs, and until the minute is over:
+  - Each call of `/v1/resolve-link` gets HTTP `429`, and so does each call of `/v1/login-hints` that needs its `url`.
   - `/v1/events` stores each `link_open` as usual, but makes no `direct_open` attribution from it. The statistics count a direct open only by its attribution, so they do not have these opens.
-- **Large requests of the SDKs:** A request with many events can have a body of up to 1 MiB. For the limit of a network, it counts as at least one event for each 10 KiB. A replica takes at most 32 requests with a body of more than 128 KiB at the same time, because they need much memory. From one network with a public address, it takes at most 4 of them. The next ones get HTTP `429`, and the SDKs send them again some seconds later. A normal request is much smaller.
-- **Proxy:** The services must see the real address of each client. Configure the forwarded headers of each proxy in front of them. Without these headers, all clients share the network of the proxy. With Helm, `edge.config.network.forwardLimit` is the number of these proxies, and the Ingress controller is one of them.
-- **Your own server that relays the calls of the SDKs:** All its users share one network. Raise the last three limits together. The limit for the checks of a key can stay: every 60 seconds, each replica checks the SDK key again, and one check is enough for all users. But each request with a revoked SDK key needs a check. If many users still have a version of your app with such a key, also raise `Kyberware:RateLimits:AuthAttemptBurst` and `Kyberware:RateLimits:AuthAttemptsPerMinute`.
+- **Large requests of the SDKs:** A request with many events can have a body of up to 1 MiB. For the limit of a network, it counts as at least one event for each 10 KiB. A replica takes at most 32 requests with a body of more than 128 KiB at the same time, because they need much memory. From one network, it takes at most 4 of them. From all clients of a tenant without a public address together, it takes at most 16. The next ones get HTTP `429`, and the SDKs send them again some seconds later. A normal request is much smaller.
+- **Proxy:** The services must see the public address of each client. Configure the forwarded headers of each proxy in front of them. Without these headers, all clients share the network of the proxy. On the SDK routes, all clients of a tenant without a public address share their limits, because a private address says nothing about the client. They share 20 times the last three limits, 20 times the unknown slugs, and 16 places for large requests. For each other limit of these routes, they count as one network. Thus one client can cause HTTP `429` for all others, and only their public addresses prevent this. The control plane writes one warning into its log when such a request arrives ([Messages in a Log](#messages-in-a-log)). With Helm, `edge.config.network.forwardLimit` is the number of these proxies, and the Ingress controller is one of them.
+- **Your own server that relays the calls of the SDKs:** All its users share the limits of one network. If the server has a private address, they share 20 times the last three limits. Raise these three limits together. The limit for the checks of a key can stay: every 60 seconds, each replica checks the SDK key again, and one check is enough for all users. But each request with a revoked SDK key needs a check. If many users still have a version of your app with such a key, also raise `Kyberware:RateLimits:AuthAttemptBurst` and `Kyberware:RateLimits:AuthAttemptsPerMinute`.
 - **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports, of statistics streams, of large requests, and of checks at the same time always apply to each replica.
 
 ### Webhook Signing Keys
@@ -1117,8 +1117,9 @@ First find the service that does not work, and read its log ([Check the State](#
 | All short links return HTTP `404`, but only for some visitors. | Their network opened too many slugs that do not exist ([Rate Limits](#rate-limits)). | Wait 15 minutes. If this occurs frequently, make sure that the edge nodes see the real address of each visitor. |
 | The consent form of the interstitial (`POST /_dl/consent`) fails. | Valkey does not answer. | Run `docker compose logs valkey`, and then `docker compose up -d valkey`. |
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
-| SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server. | See the last points of [Rate Limits](#rate-limits). |
+| SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server, or the control plane sees no public address. | See the points "Proxy" and "Your own server" of [Rate Limits](#rate-limits). |
 | The server says `The host does not resolve, or not all of its addresses are public`, but the host has a DNS record. | The DNS server of the control plane gives an internal address for this host, or it does not know the host. | Look for `is not a permitted destination` in the log of the control plane. This line has the reason and the addresses. Then correct the DNS record. |
+| Visitors with IPv6 share one limit, or their country is not known, with Docker Compose. | The domain has an AAAA record, but the network of the Compose file has only IPv4. The services see the address of the Docker gateway. | Remove the AAAA record of the domain. |
 | `kyberware domains verify localhost` fails. | `localhost` is an internal name. | No action is necessary on your own computer. |
 | `kyberware links qr <link>` fails with the Quick Start. | This stack serves the edge node over HTTP on port `8080`. | Add `--edge-url http://localhost:8080`. |
 
@@ -1135,6 +1136,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | Control plane | `could not check a key in time` | Too many different keys needed a check at the same time ([Rate Limits](#rate-limits)). If this occurs without an attack, give the control plane more processors or more replicas. |
 | `migrate` | `because this belongs to the role` | [Objects of a Service](#objects-of-a-service) |
 | Control plane | `Kyberware:Workers:GeoIpUpdate` | A setting of the GeoIP refresh is absent or not valid. The text after it names the setting: `DatabasePath` is `KYBERWARE_GEOIP_PATH`. Correct it, and then run `docker compose up -d` or `helm upgrade`. |
+| Control plane | `came from an address that is not public` (event ID 5304) | All clients of a tenant without a public address share 20 times the limits of one network, so one client can cause HTTP `429` for all others. If a proxy is in front of the control plane, configure its forwarded headers ("Proxy" in [Rate Limits](#rate-limits)). For your own server in a private network, see "Your own server" there. With the Quick Start, this message is normal. |
 | Control plane | `answered 401` | The account ID or the license key of the GeoIP source is wrong. |
 | Control plane | `cannot write to` | The path of the GeoIP database is not in the volume `geoip_data`. |
 | Control plane | `is not a permitted destination` | A short link, a webhook, a domain, or the GeoIP source has this host. The line says that the host does not resolve, or it names the addresses. Correct the DNS record of the host. The answer to the tenant does not say which of the two it is. |
@@ -1180,7 +1182,7 @@ Each tenant has a consent mode. It decides what Kyberware stores about visitors 
 
 [docs/arch.md](docs/arch.md#3-main-data-flows) has the full list of the data.
 
-The rate limits work in each consent mode. They use the network or the IP address of a request, its `install_id`, and the slugs that do not exist. They keep these values only in memory or in Valkey, for one hour at most by default.
+The rate limits work in each consent mode. They use the network or the IP address of a request, its `install_id`, and the unknown slugs. They keep these values only in memory or in Valkey, for one hour at most by default.
 
 **How to set the consent mode:**
 
