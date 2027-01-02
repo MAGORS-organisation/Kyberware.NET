@@ -112,7 +112,8 @@ jobs:
             --set secrets.edgeSecret="$RENDER_EDGE_SECRET" \
             --set postgresql.enabled=true \
             --set postgresql.auth.password=render-only-postgres \
-            --set valkey.enabled=true
+            --set valkey.enabled=true \
+            --set valkey.auth.password=render-only-valkey
 
       - name: Lint (production values)
         run: |
@@ -160,6 +161,7 @@ jobs:
             --set postgresql.auth.controlPassword=renderonlycontrol \
             --set postgresql.auth.edgePassword=renderonlyedge \
             --set valkey.enabled=true \
+            --set valkey.auth.password=render-only-valkey \
             > rendered/bundled.yaml
           helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
             -f "$CHART_DIR/values-production.yaml" \
@@ -276,6 +278,51 @@ jobs:
               echo "::error::bundled profile renders bitnami/${image} by tag"; exit 1
             fi
           done
+
+      - name: The bundled Valkey has a password, and only the services reach it
+        # A pod that can write to the cache can change where each short link goes. Without a password in the values, the subchart
+        # would make a random one, and no service could sign in. So the chart must stop with a message, also with an existing Secret.
+        run: |
+          set -euo pipefail
+          inline=(--set secrets.masterSecret="$RENDER_MASTER_SECRET" --set secrets.edgeSecret="$RENDER_EDGE_SECRET"
+            --set externalPostgres.connectionString='Host=pg-primary.db;Database=kyberware;Username=kyberware;Password=render-only')
+          existing=(--set secrets.existingSecret=my-secret)
+          render() {
+            helm template kyberware "$CHART_DIR" --namespace kyberware --kube-version "$KUBERNETES_VERSION" \
+              --set ingress.host="$RENDER_HOST" --set valkey.enabled=true "$@"
+          }
+          refuses() {
+            local expected="$1" message; shift
+            if message="$(render "$@" 2>&1 > /dev/null)"; then echo "::error::rendered, expected \"$expected\""; exit 1; fi
+            case "$message" in
+              *"$expected"*) ;;
+              *) echo "::error::the chart stops for another reason than \"$expected\": $message"; exit 1 ;;
+            esac
+          }
+          refuses 'valkey.auth.password is required when valkey.enabled=true' "${inline[@]}"
+          refuses 'in the Secret my-secret, key valkey-connection-string: kyberware-valkey-primary:6379,password=' "${existing[@]}"
+          refuses 'valkey.auth.existingSecret needs secrets.existingSecret' "${inline[@]}" --set valkey.auth.existingSecret=my-valkey
+          refuses 'has a comma or white space' "${inline[@]}" --set-string 'global.valkey.password=one\,two'
+          line='  valkey-connection-string: "kyberware-valkey-primary:6379'
+          grep -qxF "$line,password=render-only-valkey\"" rendered/bundled.yaml || { echo "::error::the services do not get the password"; exit 1; }
+          awk '
+            BEGIN { RS = "\n---" }
+            $0 !~ /(^|\n)kind: Secret(\n|$)/ && index($0, "render-only-valkey") { bad = 1 }
+            END { exit bad }' rendered/bundled.yaml || { echo "::error::the password of Valkey is outside a Secret"; exit 1; }
+          render "${inline[@]}" --set valkey.auth.password=ignored --set global.valkey.password=global > rendered-valkey.yaml
+          grep -qxF "$line,password=global\"" rendered-valkey.yaml || { echo "::error::the services do not use the password of the subchart"; exit 1; }
+          render "${inline[@]}" --set valkey.auth.enabled=false > rendered-valkey.yaml
+          grep -qxF "$line\"" rendered-valkey.yaml || { echo "::error::valkey.auth.enabled=false does not work anymore"; exit 1; }
+          render "${existing[@]}" --set valkey.auth.password=render-only-valkey > /dev/null
+          render "${existing[@]}" --set valkey.auth.existingSecret=my-secret --set valkey.auth.existingSecretPasswordKey=valkey-password > /dev/null
+          # Policies add up. So there must be one for Valkey, and each rule for its port must name its pods. The subchart lets its own
+          # pods in, and pods with its client label.
+          policy="$(awk 'BEGIN { RS = "\n---" } /\nkind: NetworkPolicy\n/ && /\n  name: kyberware-valkey\n/' rendered/bundled.yaml)"
+          [ "$(grep -c 'port: 6379$' <<< "$policy")" -eq 2 ] || { echo "::error::expected two rules for the port of Valkey"; exit 1; }
+          [ "$(grep -cE '^ +(- )?from:$' <<< "$policy")" -eq 2 ] || { echo "::error::a rule lets each pod reach Valkey"; exit 1; }
+          if grep -qE 'namespaceSelector|ipBlock' <<< "$policy"; then echo "::error::other namespaces reach Valkey"; exit 1; fi
+          [ "$(sed -n '/key: app.kubernetes.io\/component/,$p' <<< "$policy" | grep -oE '^ +- (edge|control)$' | xargs)" = "- edge - control" ] ||
+            { echo "::error::the edge and control pods do not reach Valkey"; exit 1; }
 
       - name: Only the path of the bulk import permits a large body
         # ingress-nginx refuses a body above 1 MiB by default, and an import can have 64 MiB. The size must not apply to a complete

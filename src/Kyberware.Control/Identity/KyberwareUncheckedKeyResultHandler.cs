@@ -5,9 +5,11 @@ using Microsoft.AspNetCore.Authorization.Policy;
 
 namespace Kyberware.Control.Identity;
 
-/// <summary>Says that nobody checked the key of the request, because the attempts of its network are used up.</summary>
+/// <summary>Says that nobody checked the key of the request.</summary>
 /// <param name="Scheme">The authentication scheme of the key.</param>
-internal sealed record KyberwareUncheckedKey(string Scheme);
+/// <param name="IsBusy">This replica checks too many other keys (<see cref="KyberwareKeyCheckGate"/>). If not, the attempts of the
+/// network are used up.</param>
+internal sealed record KyberwareUncheckedKey(string Scheme, bool IsBusy = false);
 
 /// <summary>Answers a request whose key nobody checked with <c>429</c>, and not with <c>401</c>.</summary>
 /// <remarks>
@@ -30,10 +32,13 @@ internal sealed class KyberwareUncheckedKeyResultHandler : IAuthorizationMiddlew
         authorizeResult.Challenged
             && context.Features.Get<KyberwareUncheckedKey>() is { } key
             && policy.AuthenticationSchemes.Contains(key.Scheme)
+            ? (key.IsBusy
 
-            // The attempts are there again after one minute.
-            ? KyberwareProblem
-                .RateLimited(60, "This network needed too many checks of a key in the last minute, so nobody checked this key. It can be correct.")
+                // Each try uses an attempt of the network. With this pause, a client does not use up its ten attempts in one minute.
+                ? KyberwareProblem.RateLimited(10, "The server checks too many keys at this moment, so nobody checked this key. It can be correct.")
+
+                // The attempts are there again after one minute.
+                : KyberwareProblem.RateLimited(60, "This network needed too many checks of a key in the last minute, so nobody checked this key. It can be correct."))
                 .ExecuteAsync(context)
             : _framework.HandleAsync(next, context, policy, authorizeResult);
 }

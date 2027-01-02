@@ -210,6 +210,10 @@ internal static class KyberwarePostgresScripts
     /// work. These functions pre-create the days ahead and drop the days past retention, which is
     /// the whole of what pg_partman is asked to do here, and a cron entry can call them on the same
     /// daily schedule.
+    /// <para>
+    /// A cron entry calls them with the rights of the owner. The fixed <c>search_path</c> and the schema before each name of
+    /// <c>public</c> are there for the same reason as in <see cref="KyberwarePartitionScripts"/>.
+    /// </para>
     /// </remarks>
     internal const string CreateFallbackMaintenanceFunction = """
         CREATE OR REPLACE FUNCTION kyberware_partitions_maintain(
@@ -218,6 +222,7 @@ internal static class KyberwarePostgresScripts
             p_retention_days int DEFAULT 180)
         RETURNS int
         LANGUAGE plpgsql
+        SET search_path = pg_catalog, pg_temp
         AS $kyberware_fn$
         DECLARE
             today_utc      date := (now() AT TIME ZONE 'UTC')::date;
@@ -347,8 +352,9 @@ internal static class KyberwarePostgresScripts
             p_retention_days int DEFAULT 180)
         RETURNS int
         LANGUAGE sql
+        SET search_path = pg_catalog, pg_temp
         AS $kyberware_fn$
-            SELECT kyberware_partitions_maintain('click_events', p_days_ahead, p_retention_days);
+            SELECT public.kyberware_partitions_maintain('click_events'::text, p_days_ahead, p_retention_days);
         $kyberware_fn$;
 
         COMMENT ON FUNCTION kyberware_click_events_maintain(int, int) IS
@@ -359,8 +365,9 @@ internal static class KyberwarePostgresScripts
             p_retention_days int DEFAULT 180)
         RETURNS int
         LANGUAGE sql
+        SET search_path = pg_catalog, pg_temp
         AS $kyberware_fn$
-            SELECT kyberware_partitions_maintain('sdk_events', p_days_ahead, p_retention_days);
+            SELECT public.kyberware_partitions_maintain('sdk_events'::text, p_days_ahead, p_retention_days);
         $kyberware_fn$;
 
         COMMENT ON FUNCTION kyberware_sdk_events_maintain(int, int) IS

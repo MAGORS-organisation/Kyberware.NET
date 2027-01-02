@@ -40,6 +40,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
     private readonly KyberwareCredentialStore _store;
     private readonly KyberwareCredentialCache _cache;
     private readonly KyberwareAuthAttemptLimiter _limiter;
+    private readonly KyberwareKeyCheckGate _gate;
     private readonly KyberwareDecoyCredential _decoy;
     private readonly TimeProvider _timeProvider;
 
@@ -50,6 +51,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
     /// <param name="store">Cross-tenant credential lookup.</param>
     /// <param name="cache">Short-lived verification cache.</param>
     /// <param name="limiter">The authentication attempt limiter.</param>
+    /// <param name="gate">The places for the calculations of all networks.</param>
     /// <param name="decoy">Hash verified against when no candidate row exists.</param>
     /// <param name="timeProvider">Clock used for expiry and for the last-used stamp.</param>
     public KyberwareApiKeyAuthenticationHandler(
@@ -59,6 +61,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
         KyberwareCredentialStore store,
         KyberwareCredentialCache cache,
         KyberwareAuthAttemptLimiter limiter,
+        KyberwareKeyCheckGate gate,
         KyberwareDecoyCredential decoy,
         TimeProvider timeProvider)
         : base(options, logger, encoder)
@@ -66,12 +69,14 @@ public sealed class KyberwareApiKeyAuthenticationHandler
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(cache);
         ArgumentNullException.ThrowIfNull(limiter);
+        ArgumentNullException.ThrowIfNull(gate);
         ArgumentNullException.ThrowIfNull(decoy);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         _store = store;
         _cache = cache;
         _limiter = limiter;
+        _gate = gate;
         _decoy = decoy;
         _timeProvider = timeProvider;
     }
@@ -111,19 +116,24 @@ public sealed class KyberwareApiKeyAuthenticationHandler
         }
 
         bool isChecked = false;
-        ApiKeyCandidate? candidate = await _cache.CheckOnceAsync(
+        KeyCheckResult<ApiKeyCandidate> result = await _cache.CheckOnceAsync<ApiKeyCandidate>(
             Scheme.Name,
             presented,
-            async cancellationToken =>
+            async (check, cancellationToken) =>
             {
-                ApiKeyCandidate? verified = await CheckAsync(presented, prefix, cancellationToken);
-                isChecked = verified is not null;
+                KeyCheckResult<ApiKeyCandidate> found = await CheckAsync(check, presented, prefix, cancellationToken);
+                isChecked = found.Candidate is not null;
 
-                return verified;
+                return found;
             },
             Context.RequestAborted);
 
-        if (candidate is null)
+        if (result.IsBusy)
+        {
+            Context.Features.Set(new KyberwareUncheckedKey(Scheme.Name, IsBusy: true));
+        }
+
+        if (result.Candidate is not { } candidate)
         {
             return AuthenticateResult.Fail(Refused);
         }
@@ -139,11 +149,12 @@ public sealed class KyberwareApiKeyAuthenticationHandler
     }
 
     /// <summary>Checks a key that is not in the cache.</summary>
+    /// <param name="check">This check, for the queue of the gate.</param>
     /// <param name="presented">The key as received.</param>
     /// <param name="prefix">Its non-secret prefix.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The row behind the key, or <see langword="null"/> when the key is refused.</returns>
-    private async Task<ApiKeyCandidate?> CheckAsync(string presented, string prefix, CancellationToken cancellationToken)
+    /// <returns>What the check found.</returns>
+    private async Task<KeyCheckResult<ApiKeyCandidate>> CheckAsync(KeyCheck check, string presented, string prefix, CancellationToken cancellationToken)
     {
         if (!await _limiter.TryAcquireAsync(
                 KyberwareKeyCredentialReader.AddressPrefix(Context.Connection.RemoteIpAddress),
@@ -154,18 +165,18 @@ public sealed class KyberwareApiKeyAuthenticationHandler
                 "Authentication attempts exhausted for key prefix {KeyPrefix}.", prefix);
 
             Context.Features.Set(new KyberwareUncheckedKey(Scheme.Name));
-            return null;
+            return default;
         }
 
         ApiKeyCandidate? candidate = await _store.FindApiKeyAsync(prefix, cancellationToken);
 
         // The verification runs even when the prefix is unknown, against a hash that cannot match,
         // so that a present key and an absent one take the same time to refuse.
-        bool verified = ApiKeyHasher.Verify(presented, candidate?.Hash ?? _decoy.Hash);
+        bool? verified = await _gate.RunAsync(check, () => ApiKeyHasher.Verify(presented, candidate?.Hash ?? _decoy.Hash));
 
-        if (candidate is null || !verified)
+        if (candidate is null || verified != true)
         {
-            return null;
+            return new KeyCheckResult<ApiKeyCandidate>(Candidate: null, IsBusy: verified is null);
         }
 
         if (candidate.ExpiresAt is DateTimeOffset expiry && expiry <= _timeProvider.GetUtcNow())
@@ -175,7 +186,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
                 Logger.LogInformation("Expired API key presented, prefix {KeyPrefix}.", prefix);
             }
 
-            return null;
+            return default;
         }
 
         if (!string.Equals(candidate.TenantStatus, TenantStatuses.Active, StringComparison.Ordinal))
@@ -186,7 +197,7 @@ public sealed class KyberwareApiKeyAuthenticationHandler
                     "API key {KeyPrefix} belongs to a tenant that is not active.", prefix);
             }
 
-            return null;
+            return default;
         }
 
         if (!KyberwareRoles.IsKnown(candidate.Role))
@@ -196,10 +207,10 @@ public sealed class KyberwareApiKeyAuthenticationHandler
             Logger.LogWarning(
                 "API key {KeyPrefix} carries the unknown role {Role}.", prefix, candidate.Role);
 
-            return null;
+            return default;
         }
 
-        return candidate;
+        return new KeyCheckResult<ApiKeyCandidate>(candidate);
     }
 
     /// <inheritdoc />

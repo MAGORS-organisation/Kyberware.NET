@@ -20,6 +20,8 @@
 #   secrets.edgeSecret                 the edge's own secret, at least 32 characters and different
 #                                      from masterSecret
 #   externalPostgres.connectionString  or postgresql.enabled=true with postgresql.auth.password
+# One more is required with valkey.enabled=true, also with secrets.existingSecret:
+#   valkey.auth.password               the password of the bundled Valkey
 # Replace one more whenever ingress.enabled is true (the default):
 #   ingress.host                       the public host name of your links. The chart does not
 #                                      enforce it: the go.example.com placeholder below renders and
@@ -144,7 +146,7 @@ secrets:
 # click_events and sdk_events partitions with 180-day retention — pg_partman (deploy/docker/Dockerfile.postgres
 # shows the package). pg_partman is optional: the control plane creates and drops the partitions itself while its
 # rollup and retention workers run. Only if they do not run, or with control.config.analytics.provider=clickhouse,
-# call kyberware_click_events_maintain() and kyberware_sdk_events_maintain() daily (pg_cron or a CronJob) with the
+# call kyberware_click_events_maintain(7, 180) and kyberware_sdk_events_maintain(7, 180) daily (pg_cron or a CronJob) with the
 # role that owns the tables.
 # Ignored when secrets.existingSecret is set (the Secret carries the strings) or when
 # postgresql.enabled is true (the subchart's service is used).
@@ -255,10 +257,32 @@ valkey:
     # bitnami/valkey:latest on 2026-12-17: Valkey 9.2.2, multi-arch index (amd64, arm64).
     digest: sha256:67111b663b484d6bc540890084215bc970ac0e7a9aa8f1c80cc6c26dd63df859
   auth:
-    # Cache only, reachable only from this namespace's pods with the network policy on; an
-    # unauthenticated in-cluster cache keeps the connection string free of a second password.
-    # When enabling auth, set valkey.auth.password alongside it; there is no default on purpose.
-    enabled: false
+    # A pod that can write to this cache can change where each short link goes. Thus the cache needs a password.
+    # REQUIRED when enabled: set valkey.auth.password, for example to the output of  openssl rand -hex 24 . A comma or
+    # white space in it is not permitted. There is no default on purpose: the templates refuse to render without it.
+    # The chart puts it into the connection string of both services. With secrets.existingSecret, put it there yourself:
+    #   <release>-valkey-primary:6379,password=<the same password>
+    # With such a Secret, valkey.auth.existingSecret and .existingSecretPasswordKey can name the password of Valkey too.
+    # false = a cache without a password, only for a cluster in which you trust each pod.
+    enabled: true
+  # The network policy of the subchart. By default, it lets each pod of the cluster in. Here, only the edge and control
+  # pods of this release can connect. It has no effect when the network plugin of the cluster does not apply policies.
+  networkPolicy:
+    allowExternal: false
+    extraIngress:
+      - from:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/instance: '{{ .Release.Name }}'
+              matchExpressions:
+                - key: app.kubernetes.io/component
+                  operator: In
+                  values:
+                    - edge
+                    - control
+        ports:
+          - port: 6379
+            protocol: TCP
   primary:
     persistence:
       enabled: false

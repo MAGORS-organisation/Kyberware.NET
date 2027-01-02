@@ -256,6 +256,7 @@ Helm stores the values of an installation in the cluster, also the secrets. For 
    - **Ingress controller:** the example is for ingress-nginx in the namespace `ingress-nginx`. For a different one, change `ingress.className`, and also set `ingress.controller` and `networkPolicy.ingressController`.
    - **Large bulk imports:** an import can have 64 MiB. If your Ingress controller or a proxy in front of it limits the size of a request, permit this size for the path `/api/v1/links/bulk`. For ingress-nginx, the chart does this with an Ingress of its own. By default, Traefik ends a request when its body needs more than 60 seconds (`respondingTimeouts.readTimeout`). An API client of your own must send a `Content-Length` or use HTTP/2, because some proxies end a large import without them.
    - **Valkey:** keep the connection string in this file. Helm divides a value of `--set` at each comma.
+   - **Bundled PostgreSQL and Valkey (only for an evaluation):** omit `externalPostgres`, `externalValkey` and `networkPolicy`. Set `postgresql.enabled` and `valkey.enabled` to `true`, and set `postgresql.auth.password` and `valkey.auth.password`. For each password, use the output of `openssl rand -hex 24`. Without them, the chart stops with a message.
    - **Network policy:** the edge nodes and the migration job can connect only to the servers in `networkPolicy`. If a server does not use the port `5432` or `6379`, also set `networkPolicy.postgres.port` or `networkPolicy.valkey.port`.
 3. Generate a bootstrap owner key and two secrets:
    ```sh
@@ -290,7 +291,7 @@ With a Secret of your own, the chart reads all secrets and connection strings fr
 
    > **WARNING — Too Many Rights:** If you omit the next step, both services use the role that owns the tables. A person who takes control of an edge node can then read and change all data.
 4. Remove the comment sign and one space in front of `keys` and of the two key names, below `secrets`.
-5. Remove `externalPostgres` and `externalValkey` from `my-values.yaml`. The chart does not use them with a Secret of your own.
+5. Remove `externalPostgres` and `externalValkey` from `my-values.yaml`. The chart does not use them with a Secret of your own. If you use the bundled Valkey (`valkey.enabled=true`), its password must be the same in two places: in `valkey.auth.password`, and in the connection string in your Secret.
 6. Run the command `helm install` of step 4 above without the three `--set` options. Write `-f values-production.yaml` in front of `-f my-values.yaml`, because the last file has priority.
 7. **Verification:** Do step 5 of the installation.
 
@@ -624,6 +625,24 @@ A line with `WARNING: The role` names a right that a service does not need. The 
    - If the service is a member of a different role, end this membership, for example with `REVOKE pg_read_all_data FROM kyberware_edge;`.
 3. **Verification:** Start the migration again with `docker compose run --rm migrate` or `helm upgrade`. Its output must not have `WARNING: The role`.
 
+#### Objects of a Service
+
+The migration ends with `because this belongs to the role` when a service owns a part of the database. A person who took control of the service can have made some of its objects. If you gave such an object to the role `kyberware`, its code could run with all rights. Therefore look at each object first. Do these steps in the database of Kyberware, as a superuser of the PostgreSQL server:
+
+1. List everything that the role in the message owns. Do not omit the first statement. Without it, PostgreSQL can run code of the service with your rights.
+   ```sql
+   SET search_path = pg_catalog, pg_temp;
+   SELECT object.type, object.identity
+   FROM pg_shdepend, pg_identify_object(classid, objid, objsubid) AS object
+   WHERE deptype = 'o' AND refobjid = 'kyberware_control'::regrole
+     AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()));
+   SELECT tablename, rulename FROM pg_rules WHERE schemaname = 'public';
+   ```
+2. If the message has the words `also owns other objects`, look at each object that it names. Also look at each rule in the second list: Kyberware has no rules. If Kyberware did not make an object, drop it, or give it to a role that no service uses. If Kyberware made it, change its owner, for example with `ALTER FUNCTION public.kyberware_uuidv7() OWNER TO kyberware;`.
+3. Start the migration again with `docker compose run --rm migrate` or `helm upgrade`.
+4. If the message now has a statement with `REASSIGN OWNED BY`, run this statement. The role then owns only objects of Kyberware. If your managed service has no superuser, first run `GRANT kyberware_control, kyberware TO CURRENT_USER;`.
+5. **Verification:** Start the migration again. Its output must have the line `The control plane uses the role kyberware_control.` For the edge nodes, the line names `kyberware_edge`.
+
 #### PgBouncer
 
 - **Edge nodes:** PgBouncer can use `pool_mode = transaction`.
@@ -781,6 +800,7 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 | Statistics streams at the same time, for each tenant | 10 | None |
 | Checks of an API key or an SDK key, for each network and key | 10 at once, and then 10 per minute | `Kyberware:RateLimits:AuthAttemptBurst`, `Kyberware:RateLimits:AuthAttemptsPerMinute` |
 | Checks of all keys together, for each network | 60 at once, and then 60 per minute | 6 times the two values above |
+| Checks of keys at the same time, for all networks together | One for each processor, but at least 2 and at most 8 | None |
 | Abuse reports, for each address | 5 per hour | `Kyberware:Abuse:ReportsPerHourPerIp` |
 | **SDK routes and claim codes, for each tenant** | | |
 | `/v1/resolve`, for each `install_id` | 5 per hour | See below |
@@ -798,13 +818,14 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 - **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
 - **Slugs that do not exist, on the edge nodes:** Above the limit, the network gets HTTP `429` one time. Then it gets HTTP `404` for each short link for 15 minutes, also for a short link that exists.
 - **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
+- **Checks of keys at the same time:** Each check needs about 19 MiB of memory and one processor. When a replica makes its largest number of checks, the next 100 wait for up to 3 seconds. Requests with the same key wait together as one check. A request whose check does not get its turn receives HTTP `429` with `Retry-After: 10`, also with a correct key. A correct key in memory needs no check, so its requests do not wait.
 - **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
   - Each call of `/v1/resolve-link` gets HTTP `429`.
   - `/v1/events` stores each `link_open` as usual, but makes no `direct_open` attribution from it. The statistics count a direct open only by its attribution, so they do not have these opens.
 - **Large requests of the SDKs:** A request with many events can have a body of up to 1 MiB. For the limit of a network, it counts as at least one event for each 10 KiB. A replica takes at most 32 requests with a body of more than 128 KiB at the same time, because they need much memory. From one network with a public address, it takes at most 4 of them. The next ones get HTTP `429`, and the SDKs send them again some seconds later. A normal request is much smaller.
 - **Proxy:** The services must see the real address of each client. Configure the forwarded headers of each proxy in front of them. Without these headers, all clients share the network of the proxy. With Helm, `edge.config.network.forwardLimit` is the number of these proxies, and the Ingress controller is one of them.
 - **Your own server that relays the calls of the SDKs:** All its users share one network. Raise the last three limits together. The limit for the checks of a key can stay: every 60 seconds, each replica checks the SDK key again, and one check is enough for all users. But each request with a revoked SDK key needs a check. If many users still have a version of your app with such a key, also raise `Kyberware:RateLimits:AuthAttemptBurst` and `Kyberware:RateLimits:AuthAttemptsPerMinute`.
-- **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports, of statistics streams, and of large requests always apply to each replica.
+- **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports, of statistics streams, of large requests, and of checks at the same time always apply to each replica.
 
 ### Webhook Signing Keys
 
@@ -1072,6 +1093,8 @@ First find the service that does not work, and read its log ([Check the State](#
 | `migrate` | `ConnectionStrings__PostgresControl` or `ConnectionStrings__PostgresEdge` | A role has no name or no password, its password is wrong, or it does not exist on an external server. Set the name and the password of both roles in `deploy/.env` ([Database Roles](#database-roles)). |
 | `migrate` | `password authentication failed for user "kyberware"` | `POSTGRES_PASSWORD` is not the password in PostgreSQL ([Change a Password](#change-a-password)). |
 | `migrate` | `WARNING: The role` | [Warnings of the Migration](#warnings-of-the-migration) |
+| Control plane | `could not check a key in time` | Too many different keys needed a check at the same time ([Rate Limits](#rate-limits)). If this occurs without an attack, give the control plane more processors or more replicas. |
+| `migrate` | `because this belongs to the role` | [Objects of a Service](#objects-of-a-service) |
 | Control plane | `Kyberware:Workers:GeoIpUpdate` | A setting of the GeoIP refresh is absent or not valid. The text after it names the setting: `DatabasePath` is `KYBERWARE_GEOIP_PATH`. Correct it, and then run `docker compose up -d` or `helm upgrade`. |
 | Control plane | `answered 401` | The account ID or the license key of the GeoIP source is wrong. |
 | Control plane | `cannot write to` | The path of the GeoIP database is not in the volume `geoip_data`. |
