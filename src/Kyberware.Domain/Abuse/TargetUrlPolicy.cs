@@ -334,26 +334,26 @@ public static class TargetUrlPolicy
             return true;
         }
 
-        // Documentation ranges 2001:db8::/32 and 3fff::/20, the IPv6 counterparts of TEST-NET.
+        // Documentation ranges 2001:db8::/32 (RFC 3849) and 3fff::/20 (RFC 9637), the IPv6 counterparts of TEST-NET.
         if ((b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0D && b[3] == 0xB8)
             || (b[0] == 0x3F && b[1] == 0xFF && b[2] < 0x10))
         {
             return true;
         }
 
-        // Benchmarking 2001:2::/48, the IPv6 counterpart of 198.18/15.
+        // Benchmarking 2001:2::/48 (RFC 5180), the IPv6 counterpart of 198.18/15.
         if (b[..6].SequenceEqual((ReadOnlySpan<byte>)[0x20, 0x01, 0x00, 0x02, 0x00, 0x00]))
         {
             return true;
         }
 
-        // Discard only 100::/64 and the dummy prefix 100:0:0:1::/64.
+        // Discard only 100::/64 (RFC 6666) and the dummy prefix 100:0:0:1::/64 (RFC 9780).
         if (b[0] == 0x01 && IsAllZero(b[1..7]) && b[7] <= 0x01)
         {
             return true;
         }
 
-        // Segment routing identifiers 5f00::/16 are valid only inside the network of a provider.
+        // Segment routing identifiers 5f00::/16 (RFC 9602) are valid only inside the network of a provider.
         if (b[0] == 0x5F && b[1] == 0x00)
         {
             return true;
