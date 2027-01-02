@@ -15,7 +15,8 @@ namespace Kyberware.Edge.RateLimiting;
 /// <para>
 /// The limit over all resolves is keyed by network prefix rather than by address — /24 for IPv4, /48 for IPv6 — because an
 /// attacker with a single IPv6 allocation otherwise has 2^80 free buckets. The budget for 404 is keyed by address, with the
-/// /64 for IPv6, and by host. It can end in a ban, and a ban of a network also hits people who did nothing.
+/// /64 for IPv6, and by host. It can end in a ban, and a ban of a network also hits people who did nothing. So the network has
+/// a budget of its own for 404, which is five times as large.
 /// </para>
 /// </remarks>
 public sealed class EdgeRateLimitOptions
@@ -33,7 +34,7 @@ public sealed class EdgeRateLimitOptions
     /// <summary>Sliding window over every resolve request, keyed by network prefix.</summary>
     public ResolveRateLimitOptions Resolve { get; set; } = new();
 
-    /// <summary>Token bucket over resolve requests that ended in 404, keyed by address and host.</summary>
+    /// <summary>Token bucket over resolve requests that ended in 404, keyed by address and host. The network has five times as much.</summary>
     public NotFoundRateLimitOptions NotFound { get; set; } = new();
 
     /// <summary>Sliding window over QR rendering, keyed by address.</summary>

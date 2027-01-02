@@ -34,26 +34,22 @@ namespace Kyberware.Edge.RateLimiting;
 /// </para>
 /// <para>
 /// The people of an office, of a mobile network or of a VPN share a network, and they must not lose their short links
-/// because of one of them. So the budget and the ban belong to one <see cref="NotFoundSource"/>. The whole network gets a
-/// ban only when <see cref="AddressesForNetworkBan"/> of its addresses have one at the same time.
+/// because of one of them. So the budget and the ban belong to one <see cref="NotFoundSource"/>. The whole network has a
+/// budget of its own, which is <see cref="NetworkBudgetFactor"/> times as large, and a ban when that one is empty.
 /// </para>
 /// </remarks>
 public sealed partial class NotFoundEnumerationGuard
 {
-    /// <summary>How many addresses of a network must have a ban before the whole network gets one.</summary>
+    /// <summary>How many times the budget of an address a network has, on the same host and for the same kind of request.</summary>
     /// <remarks>
-    /// With IPv4, one person has one or two addresses, for example a line at home and a telephone, so five of them are not one
-    /// person. With the default limits, a scanner that changes its address after each ban gets 5 × 40 slugs from its network. One
-    /// address that never drains its budget can ask for 340 slugs in the same 15 minutes, so to change the address after a ban
-    /// gives no advantage. This is true for up to eight addresses. With IPv6, one line can have 256 ranges of the size
-    /// <c>/64</c>, so one person can still get the ban for a <c>/48</c>. A number above 256 would give a scanner with such a line
-    /// more than 10,000 slugs.
+    /// A scanner that spreads its requests over the addresses of a network gets what this number of addresses gets. With IPv4,
+    /// one person has one or two addresses, for example a line at home and a telephone, and cannot empty the budget of the
+    /// network. With IPv6, one line can have 256 ranges of the size <c>/64</c>, so one person can get the ban for a <c>/48</c>.
     /// </remarks>
-    internal const int AddressesForNetworkBan = 5;
+    internal const int NetworkBudgetFactor = 5;
 
     private readonly Lock _gate = new();
     private readonly Dictionary<NotFoundSource, Bucket> _budgets = [];
-    private readonly Dictionary<NotFoundSource, List<BannedAddress>> _bannedAddresses = [];
     private readonly ConcurrentDictionary<NotFoundSource, long> _bans = new();
     private readonly TimeProvider _timeProvider;
     private readonly EdgeMetrics _metrics;
@@ -98,14 +94,14 @@ public sealed partial class NotFoundEnumerationGuard
         _period = TimeSpan.FromSeconds(notFound.ReplenishmentPeriodSeconds);
     }
 
-    /// <summary>How many budgets, bans and counted networks this replica keeps, for diagnostics.</summary>
+    /// <summary>How many budgets and bans this replica keeps, for diagnostics.</summary>
     internal int Tracked
     {
         get
         {
             lock (_gate)
             {
-                return _budgets.Count + _bannedAddresses.Count + _bans.Count;
+                return _budgets.Count + _bans.Count;
             }
         }
     }
@@ -223,7 +219,7 @@ public sealed partial class NotFoundEnumerationGuard
     }
 
     /// <summary>
-    /// Charges one 404 to its source across replicas when Valkey is available and falls back
+    /// Charges one 404 to its source and to the network of the source, across replicas when Valkey is available and falls back
     /// to the local token bucket when Valkey is absent or degraded.
     /// </summary>
     /// <param name="source">Who asked, and for which host.</param>
@@ -245,7 +241,7 @@ public sealed partial class NotFoundEnumerationGuard
                 _tokensPerPeriod,
                 _period,
                 ShadowBanWindow,
-                AddressesForNetworkBan,
+                NetworkBudgetFactor,
                 cancellationToken).ConfigureAwait(false);
 
             if (decision is { } result)
@@ -257,7 +253,7 @@ public sealed partial class NotFoundEnumerationGuard
 
                 lock (_gate)
                 {
-                    Ban(source, result.IsGroupBanned);
+                    Ban(result.IsGroupBanned ? source.WholeNetwork : source);
                 }
 
                 return NotFoundVerdict.Exhausted;
@@ -268,14 +264,14 @@ public sealed partial class NotFoundEnumerationGuard
     }
 
     /// <summary>
-    /// Charges one 404 to its source on this replica alone, with the rules that the script of
+    /// Charges one 404 to its source and to the network of the source on this replica alone, with the rules that the script of
     /// <see cref="ValkeyRateLimitStore.TryAcquireOrBanAsync"/> has.
     /// </summary>
     /// <param name="source">Who asked, and for which host.</param>
     /// <returns>
-    /// <see cref="NotFoundVerdict.WithinBudget"/> while the source has tokens, and
-    /// <see cref="NotFoundVerdict.Exhausted"/> for the request that drains the bucket — which also
-    /// arms the shadow ban.
+    /// <see cref="NotFoundVerdict.WithinBudget"/> while the source and its network have tokens, and
+    /// <see cref="NotFoundVerdict.Exhausted"/> for the request that finds one of the buckets empty — which also
+    /// arms the shadow ban of its owner.
     /// </returns>
     public NotFoundVerdict Register(NotFoundSource source)
     {
@@ -286,15 +282,22 @@ public sealed partial class NotFoundEnumerationGuard
 
         lock (_gate)
         {
-            if (TryTakeToken(source))
+            // The network pays only for what the address could pay. Otherwise, one address with many requests at the same time
+            // would empty the budget of its network alone.
+            if (!TryTakeToken(source))
             {
-                return NotFoundVerdict.WithinBudget;
+                Ban(source);
+                return NotFoundVerdict.Exhausted;
             }
 
-            Ban(source, isNetworkBanned: CountBan(source));
+            if (!TryTakeToken(source.WholeNetwork))
+            {
+                Ban(source.WholeNetwork);
+                return NotFoundVerdict.Exhausted;
+            }
         }
 
-        return NotFoundVerdict.Exhausted;
+        return NotFoundVerdict.WithinBudget;
     }
 
     /// <summary>
@@ -338,7 +341,6 @@ public sealed partial class NotFoundEnumerationGuard
         lock (_gate)
         {
             DropFullBudgets(now);
-            DropEndedAddresses(now);
             DropEndedBans(now);
         }
     }
@@ -348,23 +350,9 @@ public sealed partial class NotFoundEnumerationGuard
     {
         foreach ((NotFoundSource source, Bucket stored) in _budgets)
         {
-            if (Refill(stored, now).Tokens >= _burst)
+            if (Refill(source, stored, now).Tokens >= BurstOf(source))
             {
                 _ = _budgets.Remove(source);
-            }
-        }
-    }
-
-    /// <summary>Drops the networks whose addresses have no ban anymore.</summary>
-    private void DropEndedAddresses(long now)
-    {
-        foreach ((NotFoundSource network, List<BannedAddress> stored) in _bannedAddresses)
-        {
-            _ = stored.RemoveAll(address => address.Until <= now);
-
-            if (stored.Count == 0)
-            {
-                _ = _bannedAddresses.Remove(network);
             }
         }
     }
@@ -389,7 +377,7 @@ public sealed partial class NotFoundEnumerationGuard
     {
         long now = _timeProvider.GetUtcNow().UtcTicks;
         bool isKnown = _budgets.TryGetValue(source, out Bucket known);
-        Bucket bucket = isKnown ? Refill(known, now) : new Bucket(_burst, now);
+        Bucket bucket = isKnown ? Refill(source, known, now) : new Bucket(BurstOf(source), now);
 
         if (!isKnown && _budgets.Count >= _capacity)
         {
@@ -407,50 +395,20 @@ public sealed partial class NotFoundEnumerationGuard
         return hasToken;
     }
 
-    private Bucket Refill(Bucket bucket, long now)
+    private static int FactorOf(NotFoundSource source) => source.IsWholeNetwork ? NetworkBudgetFactor : 1;
+
+    private long BurstOf(NotFoundSource source) => (long)_burst * FactorOf(source);
+
+    private Bucket Refill(NotFoundSource source, Bucket bucket, long now)
     {
+        long burst = BurstOf(source);
         long periods = Math.Max(0, now - bucket.Since) / _period.Ticks;
-        long tokens = Math.Min(_burst, bucket.Tokens + (periods * _tokensPerPeriod));
+        long tokens = Math.Min(burst, bucket.Tokens + (periods * _tokensPerPeriod * FactorOf(source)));
 
-        return new Bucket((int)tokens, tokens >= _burst ? now : bucket.Since + (periods * _period.Ticks));
+        return new Bucket(tokens, tokens >= burst ? now : bucket.Since + (periods * _period.Ticks));
     }
 
-    /// <summary>
-    /// Notes the ban of an address and says whether its network has enough of them. The caller holds the lock.
-    /// </summary>
-    private bool CountBan(NotFoundSource source)
-    {
-        NotFoundSource network = source.WholeNetwork;
-        long now = _timeProvider.GetUtcNow().UtcTicks;
-
-        if (!_bannedAddresses.TryGetValue(network, out List<BannedAddress>? addresses))
-        {
-            if (_bannedAddresses.Count >= _capacity)
-            {
-                DropEndedAddresses(now);
-
-                if (_bannedAddresses.Count > _capacity / 2)
-                {
-                    _bannedAddresses.Clear();
-                }
-            }
-
-            _bannedAddresses[network] = addresses = [];
-        }
-
-        _ = addresses.RemoveAll(address => address.Until <= now || address.Address == source.Address);
-        addresses.Add(new BannedAddress(source.Address, now + ShadowBanWindow.Ticks));
-
-        if (addresses.Count < AddressesForNetworkBan)
-        {
-            return false;
-        }
-
-        _ = _bannedAddresses.Remove(network);
-        return true;
-    }
-
-    /// <summary>Puts a source on the ban list, and its network when that has a ban too, keeping the list bounded.</summary>
+    /// <summary>Puts an address or a whole network on the ban list, keeping the list bounded.</summary>
     /// <remarks>
     /// The list is capacity bounded because its key space is chosen by the attacker: a scan from a
     /// large IPv6 allocation walks through many prefixes, and an unbounded dictionary would make the
@@ -458,7 +416,7 @@ public sealed partial class NotFoundEnumerationGuard
     /// entries are dropped first and only the earliest-expiring excess entries are evicted so active
     /// bans stay intact.
     /// </remarks>
-    private void Ban(NotFoundSource source, bool isNetworkBanned)
+    private void Ban(NotFoundSource source)
     {
         DateTimeOffset now = _timeProvider.GetUtcNow();
 
@@ -467,27 +425,22 @@ public sealed partial class NotFoundEnumerationGuard
             Prune(now.UtcTicks);
         }
 
-        long expiresAt = now.Add(ShadowBanWindow).UtcTicks;
         int minutes = (int)ShadowBanWindow.TotalMinutes;
 
+        // One line for each ban, although several requests at the same time can find the bucket empty.
         if (!_bans.ContainsKey(source))
         {
-            EdgeLog.ShadowBanned(_logger, source.Network, source.Host, minutes);
+            if (source.IsWholeNetwork)
+            {
+                EdgeLog.NetworkShadowBanned(_logger, source.Network, source.Host, minutes);
+            }
+            else
+            {
+                EdgeLog.ShadowBanned(_logger, source.Network, source.Host, minutes);
+            }
         }
 
-        _bans[source] = expiresAt;
-
-        if (!isNetworkBanned)
-        {
-            return;
-        }
-
-        if (!_bans.ContainsKey(source.WholeNetwork))
-        {
-            EdgeLog.NetworkShadowBanned(_logger, source.Network, source.Host, minutes);
-        }
-
-        _bans[source.WholeNetwork] = expiresAt;
+        _bans[source] = now.Add(ShadowBanWindow).UtcTicks;
     }
 
     private void Prune(long now)
@@ -520,10 +473,7 @@ public sealed partial class NotFoundEnumerationGuard
     }
 
     /// <summary>The tokens of one source, and since when it waits for the next ones.</summary>
-    private readonly record struct Bucket(int Tokens, long Since);
-
-    /// <summary>An address with a ban, and when the ban ends.</summary>
-    private readonly record struct BannedAddress(string Address, long Until);
+    private readonly record struct Bucket(long Tokens, long Since);
 
     /// <summary>The ban lookup of a request that is on its way to Valkey or back.</summary>
     private sealed record StartedLookup(NotFoundSource Source, Task<bool?> Answer);
@@ -538,9 +488,9 @@ public sealed partial class NotFoundEnumerationGuard
 /// <summary>Outcome of charging one 404 to its source.</summary>
 public enum NotFoundVerdict
 {
-    /// <summary>The source still has tokens; answer the 404 normally.</summary>
+    /// <summary>The source and its network still have tokens; answer the 404 normally.</summary>
     WithinBudget = 0,
 
-    /// <summary>The source drained its bucket; it is now shadow banned and gets 429 once.</summary>
+    /// <summary>The bucket of the source or of its network is empty; its owner is now shadow banned, and the request gets 429.</summary>
     Exhausted = 1,
 }

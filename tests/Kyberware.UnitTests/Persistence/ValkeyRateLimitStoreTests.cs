@@ -405,6 +405,23 @@ public sealed class ValkeyRateLimitStoreTests
                 RedisValue[] values = (RedisValue[])args[2]!;
                 string key = keys[0].ToString();
 
+                if (keys.Length == 4)
+                {
+                    // Budget or ban: the bucket and the ban of a member, then the ones of its group. ARGV[1]=burst, ARGV[5]=times.
+                    bool hasMember = Take(keys[0], (long)values[0]);
+                    bool hasGroup = hasMember && Take(keys[2], (long)values[0] * (long)values[4]);
+
+                    if (!hasGroup)
+                    {
+                        State.Strings[keys[hasMember ? 3 : 1].ToString()] = "1";
+                    }
+
+                    return Task.FromResult(BudgetResult(hasGroup, isGroupBanned: hasMember && !hasGroup));
+
+                    bool Take(RedisKey bucket, long burst) =>
+                        State.Counters.AddOrUpdate(bucket.ToString(), burst - 1, static (_, old) => Math.Max(-1, old - 1)) >= 0;
+                }
+
                 // Both FixedWindow/TokenBucket track remaining vs limit simply here for deterministic unit assertions:
                 if (script.Contains("HMGET", StringComparison.Ordinal))
                 {
@@ -412,27 +429,6 @@ public sealed class ValkeyRateLimitStoreTests
                     long burst = (long)values[0];
                     long cost = (long)values[3];
                     long currentTokens = State.Counters.GetOrAdd(key, burst);
-                    if (currentTokens < cost && script.Contains("ZADD", StringComparison.Ordinal))
-                    {
-                        // Budget or ban: KEYS[2]=ban, KEYS[3]=banned members, KEYS[4]=ban of the group, ARGV[6]=members, ARGV[7]=member
-                        HashSet<string> banned = State.Sets.GetOrAdd(keys[2].ToString(), static _ => new(StringComparer.Ordinal));
-                        State.Strings[keys[1].ToString()] = "1";
-                        bool isGroupBanned;
-
-                        lock (banned)
-                        {
-                            _ = banned.Add(values[6].ToString());
-                            isGroupBanned = banned.Count >= (long)values[5];
-                        }
-
-                        if (isGroupBanned)
-                        {
-                            State.Strings[keys[3].ToString()] = "1";
-                        }
-
-                        return Task.FromResult(BudgetResult(isAcquired: false, isGroupBanned));
-                    }
-
                     if (currentTokens < cost)
                     {
                         return Task.FromResult(DecisionResult(0, currentTokens, 1000));
@@ -444,9 +440,7 @@ public sealed class ValkeyRateLimitStoreTests
                         return Task.FromResult(DecisionResult(0, 0, 1000));
                     }
 
-                    return Task.FromResult(script.Contains("ZADD", StringComparison.Ordinal)
-                        ? BudgetResult(isAcquired: true, isGroupBanned: false)
-                        : DecisionResult(1, next, 0));
+                    return Task.FromResult(DecisionResult(1, next, 0));
                 }
 
                 long limit = (long)values[0];

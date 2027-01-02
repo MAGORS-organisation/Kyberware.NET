@@ -165,22 +165,37 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Found, await VisitAsync(address));
     }
 
+    /// <summary>The network has five times the budget of an address, so many addresses give a scanner no more than five of them.</summary>
     [Theory]
     [InlineData("203.0.119.{0}", "203.0.119.200")]
     [InlineData("2001:db8:77:{0}::1", "2001:db8:77:beef::1")]
-    public async Task Resolve_AScanThatChangesItsAddress_IsStoppedForTheWholeNetwork(string addresses, string neighbour)
+    public async Task Resolve_AScanThatSpreadsOverManyAddresses_IsStoppedForTheWholeNetwork(string addresses, string neighbour)
     {
-        for (int i = 1; i <= 4; i++)
+        const int guesses = 10;
+
+        for (int i = 1; i <= 5 * Burst / guesses; i++)
         {
-            await ScanAsync(string.Format(CultureInfo.InvariantCulture, addresses, i));
-            Assert.Equal(HttpStatusCode.Found, await VisitAsync(neighbour));
+            await ScanAsync(string.Format(CultureInfo.InvariantCulture, addresses, i), guesses: guesses);
         }
 
-        await ScanAsync(string.Format(CultureInfo.InvariantCulture, addresses, 5));
+        Assert.Equal(HttpStatusCode.Found, await VisitAsync(neighbour));
+
+        using HttpClient next = _edge.CreateClientFrom(string.Format(CultureInfo.InvariantCulture, addresses, 99));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await StatusOfAsync(next, "/one-more"));
         long before = _edge.Links.Lookups;
 
         Assert.Equal(HttpStatusCode.NotFound, await VisitAsync(neighbour));
         Assert.Equal(before, _edge.Links.Lookups);
+    }
+
+    [Fact]
+    public async Task Resolve_ManyRequestsOfOneAddressAtTheSameTime_DoNotTakeTheLinksFromItsNeighbours()
+    {
+        using HttpClient scanner = _edge.CreateClientFrom("203.0.123.7");
+        _ = await Task.WhenAll(Enumerable.Range(0, 10 * Burst).Select(i => StatusOfAsync(scanner, $"/together{i}")));
+
+        Assert.Equal(HttpStatusCode.NotFound, await VisitAsync("203.0.123.7"));
+        Assert.Equal(HttpStatusCode.Found, await VisitAsync("203.0.123.8"));
     }
 
     [Fact]
@@ -347,16 +362,20 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
     }
 
     /// <summary>Asks for unknown slugs until the budget is empty.</summary>
-    private async Task ScanAsync(string address, string? destination = null, string? purpose = null)
+    /// <summary>Uses up the budget of an address, or only a part of it.</summary>
+    private async Task ScanAsync(string address, string? destination = null, string? purpose = null, int guesses = Burst)
     {
-        for (int i = 0; i < Burst; i++)
+        for (int i = 0; i < guesses; i++)
         {
             Assert.Equal(
                 HttpStatusCode.NotFound,
                 await VisitAsync(address, destination, purpose, slug: "scan" + i.ToString(CultureInfo.InvariantCulture)));
         }
 
-        Assert.Equal(HttpStatusCode.TooManyRequests, await VisitAsync(address, destination, purpose, slug: "scan-last"));
+        if (guesses == Burst)
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, await VisitAsync(address, destination, purpose, slug: "scan-last"));
+        }
     }
 
     private async Task<HttpStatusCode> VisitAsync(

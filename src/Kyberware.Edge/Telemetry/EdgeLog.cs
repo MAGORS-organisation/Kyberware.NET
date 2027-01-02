@@ -75,7 +75,7 @@ public static partial class EdgeLog
         Message = "An address in {NetworkPrefix} exhausted its 404 budget on {Host} and is shadow banned there for {Minutes} minutes.")]
     public static partial void ShadowBanned(ILogger logger, string networkPrefix, string host, int minutes);
 
-    /// <summary>Logs that a whole network entered the shadow ban, because several of its addresses did.</summary>
+    /// <summary>Logs that a whole network entered the shadow ban, because its addresses together used up its budget.</summary>
     /// <param name="logger">The logger.</param>
     /// <param name="networkPrefix">The banned /24 or /48 network prefix.</param>
     /// <param name="host">Normalized host that the ban is for.</param>
@@ -83,7 +83,7 @@ public static partial class EdgeLog
     [LoggerMessage(
         EventId = 1005,
         Level = LogLevel.Warning,
-        Message = "Several addresses in {NetworkPrefix} exhausted their 404 budget on {Host}, and the whole network is shadow banned there for {Minutes} minutes.")]
+        Message = "The addresses in {NetworkPrefix} together exhausted the 404 budget of their network on {Host}, and the whole network is shadow banned there for {Minutes} minutes.")]
     public static partial void NetworkShadowBanned(ILogger logger, string networkPrefix, string host, int minutes);
 
     /// <summary>Logs a successful load of the geographic database.</summary>

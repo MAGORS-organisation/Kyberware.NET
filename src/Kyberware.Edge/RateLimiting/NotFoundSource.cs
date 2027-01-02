@@ -27,6 +27,9 @@ public readonly record struct NotFoundSource(string Network, string Address, str
     /// <summary>All addresses of the network, on the same host and for the same kind of request.</summary>
     internal NotFoundSource WholeNetwork => this with { Address = string.Empty };
 
+    /// <summary>Whether this is a whole network, and not one address.</summary>
+    internal bool IsWholeNetwork => string.IsNullOrEmpty(Address);
+
     /// <summary>Reads the source of a request.</summary>
     /// <param name="context">The request.</param>
     /// <param name="network">The network of the client.</param>

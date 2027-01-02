@@ -16,7 +16,8 @@ namespace Kyberware.UnitTests.Edge;
 /// <summary>
 /// The keys of the request limit are fixed: a /24 for IPv4 and a /48 for IPv6, so that one household or one
 /// mobile carrier NAT is one bucket rather than one bucket per address. The budget for 404 answers
-/// belongs to one address on one host. It is a separate partition from the budget for successful resolves — and it has to be, because a
+/// belongs to one address on one host, and the network has one that is five times as large. Both are separate partitions from the
+/// budget for successful resolves — and they have to be, because a
 /// legitimate campaign spike would otherwise drain the anti-enumeration defence exactly when the
 /// service is most worth scanning.
 /// </summary>
@@ -159,38 +160,55 @@ public sealed class RateLimitPartitionTests : IDisposable
         }
     }
 
+    /// <summary>A scanner that changes its address before it empties a budget gets what five addresses get.</summary>
     [Fact]
-    public void ANetwork_IsBanned_WhenFiveOfItsAddressesAreBannedAtTheSameTime()
+    public void ANetwork_HasFiveTimesTheBudgetOfAnAddress_AndABanWhenItIsEmpty()
     {
         var clock = new EdgeTestClock(Now);
-        NotFoundEnumerationGuard guard = GuardOf(clock, burst: 1);
+        NotFoundEnumerationGuard guard = GuardOf(clock, burst: 4, tokensPerPeriod: 2);
         NotFoundSource neighbour = Source("203.0.113.200");
+        int address = 0;
 
-        // The first ban ends before the fifth one starts, so it does not count anymore.
-        Drain(guard, Source("203.0.113.1"));
-        clock.Now = Now.AddMinutes(14);
-
-        for (int i = 2; i <= 4; i++)
-        {
-            Drain(guard, Source($"203.0.113.{i}"));
-        }
-
-        clock.Now = Now.AddMinutes(15);
-        Drain(guard, Source("203.0.113.5"));
+        TakeFromNewAddresses(20);
         Assert.False(guard.IsShadowBanned(neighbour));
 
-        // An address counts one time, whatever it does.
-        Drain(guard, Source("203.0.113.5"));
+        clock.Now = Now.AddSeconds(60);
+        TakeFromNewAddresses(10);
         Assert.False(guard.IsShadowBanned(neighbour));
 
-        Drain(guard, Source("203.0.113.6"));
+        Assert.Equal(NotFoundVerdict.Exhausted, guard.Register(Source("203.0.113.100")));
         Assert.True(guard.IsShadowBanned(neighbour));
         Assert.False(guard.IsShadowBanned(neighbour with { Host = "other.example.com" }));
         Assert.False(guard.IsShadowBanned(neighbour with { IsNavigation = false }));
-        Assert.False(guard.IsShadowBanned(new NotFoundSource("198.51.100.0/24", "198.51.100.1", neighbour.Host, IsNavigation: true)));
+        Assert.False(guard.IsShadowBanned(Source("198.51.100.1")));
 
-        clock.Now = Now.AddMinutes(30);
+        clock.Now = Now.AddMinutes(16);
         Assert.False(guard.IsShadowBanned(neighbour));
+        Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(neighbour));
+
+        void TakeFromNewAddresses(int tokens)
+        {
+            for (int i = 0; i < tokens; i++)
+            {
+                Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(Source($"203.0.113.{++address}")));
+            }
+        }
+    }
+
+    /// <summary>Requests that arrive together all pass the question about the ban, so the budget sees each of them.</summary>
+    [Fact]
+    public void OneAddress_NeverEmptiesTheBudgetOfItsNetwork()
+    {
+        NotFoundEnumerationGuard guard = GuardOf(new EdgeTestClock(Now), burst: 4);
+
+        for (int i = 0; i < 1_000; i++)
+        {
+            _ = guard.Register(Source("203.0.113.7"));
+        }
+
+        Assert.True(guard.IsShadowBanned(Source("203.0.113.7")));
+        Assert.False(guard.IsShadowBanned(Source("203.0.113.8")));
+        Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(Source("203.0.113.8")));
     }
 
     [Fact]

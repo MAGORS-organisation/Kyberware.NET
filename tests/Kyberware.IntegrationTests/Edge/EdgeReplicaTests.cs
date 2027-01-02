@@ -83,41 +83,57 @@ public sealed class EdgeReplicaTests(KyberwareInfrastructureFixture infrastructu
     }
 
     [RequiresDockerFact]
-    public async Task ANetworkWithFiveBannedAddresses_GetsNoLinkFromAnyNode()
+    public async Task ANetworkWithAnEmptyBudget_GetsNoLinkFromAnyNode()
     {
         string host = await SeedAsync();
-        HttpClient[] nodes = [.. Enumerable.Range(0, 2).Select(_ => StartNode(static settings =>
-        {
-            settings["Kyberware:RateLimits:Edge:NotFound:TokensPerPeriod"] = "1";
-            settings["Kyberware:RateLimits:Edge:NotFound:Burst"] = "1";
-        }))];
+        HttpClient[] nodes = StartNodesWithABudgetOfOneSlug();
 
+        // The network has five times the budget of an address. The requests go to both nodes, so only Valkey can count them.
         for (int address = 1; address <= 5; address++)
         {
-            Assert.Equal(HttpStatusCode.Found, await StatusAsync(nodes[1], "campaign", 200));
-
-            // The two requests go to different nodes, so only Valkey can count them together.
-            Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(nodes[0], "guess", address));
-            Assert.Equal(HttpStatusCode.TooManyRequests, await StatusAsync(nodes[1], "guess", address));
+            Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(nodes[address % 2], host, "guess", $"203.0.120.{address}"));
+            Assert.Equal(HttpStatusCode.Found, await StatusAsync(nodes[1], host, "campaign", "203.0.120.200"));
         }
 
-        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(nodes[0], "campaign", 200));
-        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(nodes[1], "campaign", 200));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await StatusAsync(nodes[0], host, "guess", "203.0.120.6"));
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(nodes[0], host, "campaign", "203.0.120.200"));
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(nodes[1], host, "campaign", "203.0.120.200"));
 
-        // Each key ends, at the latest with the ban.
+        // Each key ends, at the latest with the ban: six budgets of an address, the budget of the network, and its ban.
         await using ConnectionMultiplexer valkey = await ConnectionMultiplexer.ConnectAsync(Infrastructure.ValkeyConnectionString);
         RedisKey[] keys = [.. valkey.GetServer(valkey.GetEndPoints()[0]).Keys(pattern: $"*|{host}}}*")];
 
-        // Five budgets, five bans of an address, the list of these addresses, and the ban of the network.
-        Assert.Equal(12, keys.Length);
+        Assert.Equal(8, keys.Length);
         Assert.All(keys, key => Assert.InRange(valkey.GetDatabase().KeyTimeToLive(key) ?? TimeSpan.MaxValue, TimeSpan.Zero, TimeSpan.FromMinutes(15)));
+    }
 
-        async Task<HttpStatusCode> StatusAsync(HttpClient node, string path, int address)
-        {
-            using HttpResponseMessage response = await VisitAsync(node, host, path, $"203.0.120.{address}");
+    [RequiresDockerFact]
+    public async Task OneAddressWithManyRequestsAtTheSameTime_DoesNotEmptyTheBudgetOfItsNetwork()
+    {
+        string host = await SeedAsync();
+        HttpClient[] nodes = StartNodesWithABudgetOfOneSlug();
 
-            return response.StatusCode;
-        }
+        HttpStatusCode[] guesses = await Task.WhenAll(
+            Enumerable.Range(0, 60).Select(i => StatusAsync(nodes[i % 2], host, $"guess-{i}", "203.0.121.7")));
+
+        // More than one refusal shows that requests were on their way while the address got its ban.
+        Assert.True(guesses.Count(static status => status == HttpStatusCode.TooManyRequests) > 5);
+        Assert.Equal(HttpStatusCode.Found, await StatusAsync(nodes[0], host, "campaign", "203.0.121.8"));
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(nodes[1], host, "guess", "203.0.121.8"));
+        Assert.Equal(HttpStatusCode.Found, await StatusAsync(nodes[1], host, "campaign", "203.0.121.9"));
+    }
+
+    private HttpClient[] StartNodesWithABudgetOfOneSlug() => [.. Enumerable.Range(0, 2).Select(_ => StartNode(static settings =>
+    {
+        settings["Kyberware:RateLimits:Edge:NotFound:TokensPerPeriod"] = "1";
+        settings["Kyberware:RateLimits:Edge:NotFound:Burst"] = "1";
+    }))];
+
+    private static async Task<HttpStatusCode> StatusAsync(HttpClient node, string host, string path, string address)
+    {
+        using HttpResponseMessage response = await VisitAsync(node, host, path, address);
+
+        return response.StatusCode;
     }
 
     private static async Task<HttpResponseMessage> VisitAsync(HttpClient node, string host, string path, string address)

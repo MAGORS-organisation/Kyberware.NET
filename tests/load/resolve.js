@@ -42,8 +42,8 @@
 //     always on: about 100 misses a second from one IPv4 address or one IPv6 /64 drain the default
 //     bucket of the host in under a second, and the address is then shadow banned on this host for
 //     Kyberware:RateLimits:Edge:NotFound:ShadowBanMinutes. During the ban every request from it, hits
-//     included, is answered 404, and the run fails kyberware_correct_outcome. Five banned addresses
-//     ban their whole /24 or /48 on the host.
+//     included, is answered 404, and the run fails kyberware_correct_outcome. The whole /24 or /48 has
+//     five times this budget, and the same ban when it is empty.
 
 import http from 'k6/http';
 import exec from 'k6/execution';

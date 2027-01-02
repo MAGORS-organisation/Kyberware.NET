@@ -18,8 +18,8 @@ public readonly record struct ValkeyRateLimitDecision(
     TimeSpan? RetryAfter);
 
 /// <summary>Outcome of <see cref="ValkeyRateLimitStore.TryAcquireOrBanAsync"/>.</summary>
-/// <param name="IsAcquired"><see langword="true"/> when the member had a token. Otherwise, it has a ban now.</param>
-/// <param name="IsGroupBanned"><see langword="true"/> when its whole group has a ban now too.</param>
+/// <param name="IsAcquired"><see langword="true"/> when the member and its group had a token. Otherwise, one of them has a ban now.</param>
+/// <param name="IsGroupBanned"><see langword="true"/> when the whole group has the ban, and not the member.</param>
 public readonly record struct ValkeyBudgetDecision(bool IsAcquired, bool IsGroupBanned);
 
 /// <summary>
@@ -148,24 +148,23 @@ public sealed partial class ValkeyRateLimitStore
         """;
 
     /// <summary>
-    /// A token bucket for one member of a group. Without a token, the member gets a ban, and the group gets one when enough of
-    /// its members have a ban at the same time. The scores of the sorted set are the ends of these bans.
+    /// A token bucket for one member of a group, and a larger one for the group. The one that is empty gives its owner a ban.
+    /// The group pays only when the member had a token, so a member alone cannot empty the bucket of the group.
     /// </summary>
     private const string BudgetOrBanScript = $$"""
-        local function take()
+        local function take(KEYS, ARGV)
         {{TokenBucketScript}}
         end
-        if take()[1] == 1 then return { 1, 0 } end
-        local t = redis.call('TIME')
-        local nowMs = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
-        local banMs = tonumber(ARGV[5])
-        redis.call('SET', KEYS[2], '1', 'PX', banMs)
-        redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', nowMs)
-        redis.call('ZADD', KEYS[3], nowMs + banMs, ARGV[7])
-        redis.call('PEXPIRE', KEYS[3], banMs)
-        if redis.call('ZCARD', KEYS[3]) < tonumber(ARGV[6]) then return { 0, 0 } end
-        redis.call('SET', KEYS[4], '1', 'PX', banMs)
-        return { 0, 1 }
+        local times = tonumber(ARGV[5])
+        if take({ KEYS[1] }, { ARGV[1], ARGV[2], ARGV[3], 1 })[1] == 0 then
+          redis.call('SET', KEYS[2], '1', 'PX', ARGV[4])
+          return { 0, 0 }
+        end
+        if take({ KEYS[3] }, { ARGV[1] * times, ARGV[2] * times, ARGV[3], 1 })[1] == 0 then
+          redis.call('SET', KEYS[4], '1', 'PX', ARGV[4])
+          return { 0, 1 }
+        end
+        return { 1, 0 }
         """;
 
     private readonly IConnectionMultiplexer? _redis;
@@ -369,16 +368,16 @@ public sealed partial class ValkeyRateLimitStore
     }
 
     /// <summary>
-    /// Takes one token of a member of a group. Without a token, the same step gives the member a ban, and the whole group too
-    /// when <paramref name="membersForGroupBan"/> of its members have one at the same time.
+    /// Takes one token of a member of a group, and then one of the group, whose bucket is <paramref name="groupFactor"/> times
+    /// as large. When one of them has no token, the same step gives it a ban.
     /// </summary>
     /// <param name="group">The group, with a part in braces as in <see cref="IsBannedAsync"/>.</param>
     /// <param name="member">The member.</param>
-    /// <param name="burst">Tokens of a full bucket.</param>
-    /// <param name="tokensPerPeriod">New tokens after each period.</param>
+    /// <param name="burst">Tokens of a full bucket of a member.</param>
+    /// <param name="tokensPerPeriod">New tokens of a member after each period.</param>
     /// <param name="period">The period.</param>
     /// <param name="ban">How long a ban lasts.</param>
-    /// <param name="membersForGroupBan">Members with a ban that give the group one.</param>
+    /// <param name="groupFactor">How many times the tokens of a member the group has.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The decision, or <see langword="null"/> when Valkey gives none.</returns>
     public async ValueTask<ValkeyBudgetDecision?> TryAcquireOrBanAsync(
@@ -388,7 +387,7 @@ public sealed partial class ValkeyRateLimitStore
         int tokensPerPeriod,
         TimeSpan period,
         TimeSpan ban,
-        int membersForGroupBan,
+        int groupFactor,
         CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(group);
@@ -397,7 +396,7 @@ public sealed partial class ValkeyRateLimitStore
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(tokensPerPeriod);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(period, TimeSpan.Zero);
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(ban, TimeSpan.Zero);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(membersForGroupBan);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(groupFactor);
 
         if (cancellationToken.IsCancellationRequested || !IsAvailable)
         {
@@ -419,10 +418,8 @@ public sealed partial class ValkeyRateLimitStore
                         burst,
                         tokensPerPeriod,
                         Math.Max(1, (long)Math.Ceiling(period.TotalMilliseconds)),
-                        1,
                         Math.Max(1, (long)Math.Ceiling(ban.TotalMilliseconds)),
-                        membersForGroupBan,
-                        member,
+                        groupFactor,
                     ])
                 .WaitAsync(LongestWait, CancellationToken.None).ConfigureAwait(false);
 
