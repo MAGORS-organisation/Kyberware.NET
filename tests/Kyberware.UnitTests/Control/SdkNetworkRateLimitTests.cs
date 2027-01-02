@@ -244,7 +244,7 @@ public sealed class SdkNetworkRateLimitTests
     /// <summary>One network must not keep all places of a replica, and the clients without a public address must not either.</summary>
     [Theory]
     [InlineData("8.8.8.8", "8.8.8.9", 4)]
-    [InlineData("10.0.0.1", "192.168.7.7", 16)]
+    [InlineData("10.0.0.1", "192.168.7.7", 8)]
     public void LargeBodies_OfOneKey_GetOnlySomeOfThePlaces(string address, string sameKey, int count)
     {
         using var limiters = Limiters(new AttributionRateLimitOptions());
@@ -280,6 +280,11 @@ public sealed class SdkNetworkRateLimitTests
             return [.. taken];
         }
     }
+
+    /// <summary>Two tenants whose clients have no public address must not keep the places that the clients of other tenants need.</summary>
+    [Fact]
+    public void LargeBodies_OfTwoTenantsWithoutAPublicAddress_LeaveHalfOfThePlaces() => Assert.Equal(
+        AttributionRateLimiters.LargeBodies / 2, 2 * AttributionRateLimiters.LargeBodiesWithoutAPublicAddress);
 
     /// <summary>
     /// The answers of Valkey come after all of these calls started. If the question and the charge were two steps, each call

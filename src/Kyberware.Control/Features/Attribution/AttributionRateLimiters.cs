@@ -63,7 +63,7 @@ public sealed partial class AttributionRateLimiters : IDisposable
     internal const int LargeBodiesOfANetwork = 4;
 
     /// <summary>How many of them all callers of a tenant without a public address can send together.</summary>
-    internal const int LargeBodiesWithoutAPublicAddress = 16;
+    internal const int LargeBodiesWithoutAPublicAddress = 8;
 
     /// <summary>
     /// How many of them it handles at the same time. The events of a body of 1 MiB can need 30 MiB of memory, and each person who
